@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid Edge compound directory access.
 
+use std::collections::BTreeSet;
+
 use cadmpeg_container::compound::{
     CompoundClassId, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
 };
@@ -198,6 +200,32 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         self.member
             .as_ref()
             .is_none_or(|member| member.listed.contains(&id))
+    }
+
+    /// Charge the occurrence objects on which the record of the active member
+    /// and the references `stored` of the member storage disagree.
+    pub(crate) fn charge_mismatch(&self, stored: &[u32], losses: &mut Vec<LossNote>) {
+        let Some(member) = &self.member else {
+            return;
+        };
+        let stored: BTreeSet<u32> = stored.iter().copied().collect();
+        for id in stored.difference(&member.listed) {
+            losses.push(SolidEdgeLossCode::FamilyOccurrenceMismatch.note(format!(
+                "the member storage references occurrence object {id:#x} and the record of the \
+                 active member does not list it; it is read as no occurrence of the member"
+            )));
+        }
+        for id in member.listed.difference(&stored) {
+            let state = if member.excluded.contains(id) {
+                "excludes"
+            } else {
+                "places"
+            };
+            losses.push(SolidEdgeLossCode::FamilyOccurrenceMismatch.note(format!(
+                "the record of the active member lists occurrence object {id:#x}, which it \
+                 {state}, and the member storage does not reference it; it is not transferred"
+            )));
+        }
     }
 
     /// Whether the active member excludes the occurrence object `id`.

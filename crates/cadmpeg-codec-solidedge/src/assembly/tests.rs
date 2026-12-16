@@ -414,6 +414,72 @@ fn family_places_the_occurrences_the_active_member_lists() {
     assert_eq!(occurrences(&result).len(), 2);
 }
 
+/// The notes of the occurrences on which the member record and the member
+/// storage disagree.
+fn mismatches(result: &DecodeResult) -> Vec<String> {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "family.occurrence-mismatch")
+        .map(|loss| loss.message.to_string())
+        .collect()
+}
+
+#[test]
+fn family_record_and_storage_that_agree_add_no_mismatch() {
+    let members = [member("alpha", &[20, 21], &[20, 21])];
+    let result = decode(family_document(
+        family_info("alpha"),
+        None,
+        &members,
+        &[site()],
+    ));
+    assert!(mismatches(&result).is_empty());
+}
+
+#[test]
+fn stored_occurrence_the_member_record_does_not_list_is_named() {
+    let members = [member("alpha", &[20], &[20, 21])];
+    let result = decode(family_document(
+        family_info("alpha"),
+        None,
+        &members,
+        &[site()],
+    ));
+    assert_eq!(ids(&result), ["solidedge:model:occurrence#20"]);
+    let notes = mismatches(&result);
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("0x15"), "{notes:?}");
+}
+
+#[test]
+fn listed_occurrence_the_member_storage_does_not_reference_is_named() {
+    // The record lists 20 and 21; the storage holds 21 only.
+    for (excluded, state) in [(&[20][..], "excludes"), (&[], "places")] {
+        let table = member_table_of(&[RecordSpec {
+            name: "alpha",
+            excluded,
+            listed: &[20, 21],
+            word: 3,
+        }]);
+        let members = [member("alpha", &[20, 21], &[21])];
+        let result = decode(family_document(
+            family_info("alpha"),
+            Some(table),
+            &members,
+            &[site()],
+        ));
+        assert_eq!(ids(&result), ["solidedge:model:occurrence#21"]);
+        let notes = mismatches(&result);
+        assert_eq!(notes.len(), 1);
+        assert!(
+            notes[0].contains("0x14") && notes[0].contains(state),
+            "{notes:?}"
+        );
+    }
+}
+
 #[test]
 fn family_without_a_member_record_keeps_every_occurrence() {
     let members = [member("alpha", &[20], &[20, 21])];

@@ -37,6 +37,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeaturePatternUnread,
     FamilyMemberUnread,
     FamilyReplacementAssumed,
+    FamilyOccurrenceMismatch,
     FeaturePatternSenseUnread,
     AssemblyGroundingUnread,
     AssemblyStorageUnread,
@@ -130,6 +131,9 @@ impl SolidEdgeLossCode {
                 ("family.replacement-assumed", LossTaxonomy::DecodeDiagnostic)
             }
             Self::FamilyMemberUnread => ("family.member-unread", LossTaxonomy::DecodeDiagnostic),
+            Self::FamilyOccurrenceMismatch => {
+                ("family.occurrence-mismatch", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::SettingsNotTransferred => (
                 "settings.not-transferred",
                 LossTaxonomy::MetadataNotTransferred,

@@ -1056,11 +1056,13 @@ object, the 13 `f64` words of the placement of §9.2 (rotation, translation and
 the word `1`) and 3 bytes. A record ends before the next record tag or at the
 end of the stream. The last `u32` of a record is its state word.
 
-The second list of every record names every occurrence of the family. The first list of a record names the
-occurrences that the member excludes; it is empty for a member that excludes
-none. The member storage of a member holds the `CLSID_JAsmReference` objects of
-the occurrences that the member does not exclude, and its references
-collection (§9.1) lists those objects. The placement of an occurrence is equal
+The first list of a record names the occurrences that the member excludes; it
+is empty for a member that excludes none. Where a record and its member storage
+agree, the second list names every occurrence of the family, and the references
+collection (§9.1) of the member storage lists the `CLSID_JAsmReference` objects
+of the same occurrences. The two can disagree: a storage can omit an occurrence
+that the record lists, and a storage can hold an occurrence that the record does
+not list. What each disagreement states is not settled (DR-1102). The placement of an occurrence is equal
 in every member storage that holds its object.
 
 A replacement entry starts with an occurrence identifier, followed by two
@@ -1081,8 +1083,11 @@ length; the state word remains the last word of the record.
 
 The active member places the occurrences of its record's second list, taken
 from the references collection of the storage that `FamilyInfo` names. An
-occurrence in the first list of the active member's record is excluded: it
-keeps its object and placement and is suppressed in the active state.
+occurrence in the first list of the active member's record is excluded. Where
+the member storage holds its object, it keeps its object and placement and is
+suppressed in the active state. The decoder transfers the occurrences that both
+the record and the storage list, and reports each other occurrence with
+`family.occurrence-mismatch`.
 
 ## 10. Kernel stream map
 

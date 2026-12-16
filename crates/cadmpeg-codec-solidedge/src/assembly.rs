@@ -497,6 +497,7 @@ pub(crate) fn project<'a>(
         )));
     }
     let Some(listing) = listing else {
+        snapshot.charge_mismatch(&[], losses);
         return Ok(());
     };
     let use_collection = listing.ids.len() == listing.declared
@@ -524,6 +525,7 @@ pub(crate) fn project<'a>(
             .map(|object| object.id)
             .collect()
     };
+    snapshot.charge_mismatch(&ids, losses);
     let mut definitions: BTreeMap<u32, ProductDefinitionId> = BTreeMap::new();
     let mut placed = BTreeSet::new();
     let mut new_definitions = Vec::new();
