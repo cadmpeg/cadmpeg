@@ -77,6 +77,7 @@ fn scalar_archive_classes_map_each_value_offset() {
         known_tags: std::collections::HashMap::new(),
         marks: Vec::new(),
         native_body_lists: Vec::new(),
+        hole_scopes: Vec::new(),
         cabinet_tails: Vec::new(),
         scale_tails: Vec::new(),
         macro_meshes: Vec::new(),

@@ -150,58 +150,20 @@ impl<'a> Objects<'a> {
             if classify(record) != Some(FeatureClass::Hole) {
                 continue;
             }
-            let mut scopes = Vec::new();
-            for lane in lanes {
-                let Some(name) =
-                    crate::resolved_features::scalars::feature_object_name(record, lane)
-                else {
-                    continue;
-                };
-                let Some(tags) = witnessed.exact_profiles.known_tags(&lane.id) else {
-                    continue;
-                };
-                let Some(at) = usize::try_from(name.offset)
-                    .ok()
-                    .and_then(|offset| offset.checked_sub(2))
-                else {
-                    continue;
-                };
-                let known = tags
-                    .iter()
-                    .map(|(tag, class)| {
-                        (
-                            u32::from(*tag & 0x7fff),
-                            std::sync::Arc::<str>::from(class.as_str()),
-                        )
-                    })
-                    .collect();
-                let mut reader = crate::carchive::reader::Reader::new(
-                    ctx,
-                    &lane.native_payload,
-                    at,
-                    known,
-                    0x8000,
-                    None,
-                );
-                match crate::carchive::rules::feature::hole_scope(&mut reader) {
-                    Ok(scope) => {
-                        let ids = scope.get("ids").as_list().and_then(|ids| {
-                            ids.iter()
-                                .map(|id| u32::try_from(id.as_int()?).ok())
-                                .collect::<Option<Vec<_>>>()
-                        });
-                        scopes.push(ids);
-                    }
-                    Err(crate::carchive::reader::Stop::Refused(limit)) => {
-                        return Err(CodecError::ResourceLimit(limit));
-                    }
-                    Err(_) => scopes.push(None),
-                }
-            }
-            if let Some(Some(ids)) = scopes.first() {
-                if !ids.is_empty() && scopes.iter().all(|scope| scope.as_ref() == Some(ids)) {
-                    hole_bodies.insert(record.id.clone(), ids.clone());
-                }
+            let Some(object) = record.source_value() else {
+                continue;
+            };
+            let mut scopes = lanes
+                .iter()
+                .filter(|lane| {
+                    crate::resolved_features::scalars::feature_object_name(record, lane).is_some()
+                })
+                .map(|lane| witnessed.exact_profiles.hole_scope(&lane.id, object));
+            let Some(Some(ids)) = scopes.next() else {
+                continue;
+            };
+            if !ids.is_empty() && scopes.all(|scope| scope == Some(ids)) {
+                hole_bodies.insert(record.id.clone(), ids.to_vec());
             }
         }
         Ok(Self {

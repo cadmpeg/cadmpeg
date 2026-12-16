@@ -60,9 +60,7 @@ pub(super) fn read_body_scope(reader: &mut Reader<'_>) -> Res<super::V> {
     use super::{isclass, ptrs, u32s, V};
 
     let word = reader.pu16(reader.p)?;
-    let bodies = if 0 < word
-        && word < 64
-        && isclass(reader, reader.p + 2, &["moCompSolidBody_c"])?
+    let bodies = if 0 < word && word < 64 && isclass(reader, reader.p + 2, &["moCompSolidBody_c"])?
     {
         let count = reader.u16()?;
         Some(ptrs(reader, usize::from(count))?)
@@ -87,9 +85,12 @@ pub(super) fn read_body_scope(reader: &mut Reader<'_>) -> Res<super::V> {
     let ids = u32s(reader, count)?;
     let words = u32s(reader, 4)?;
     Ok(V::map([
-        ("bodies", bodies.map_or(V::None, |bodies| {
-            V::List(bodies.into_iter().map(V::from).collect())
-        })),
+        (
+            "bodies",
+            bodies.map_or(V::None, |bodies| {
+                V::List(bodies.into_iter().map(V::from).collect())
+            }),
+        ),
         ("ids", V::List(ids)),
         ("words", V::List(words)),
     ]))

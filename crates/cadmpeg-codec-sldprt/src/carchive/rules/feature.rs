@@ -7984,15 +7984,6 @@ fn hole_body_ids_at(r: &Reader<'_>) -> Option<u32> {
         .map(|_| k)
 }
 
-pub(crate) fn hole_scope(reader: &mut Reader<'_>) -> Res<V> {
-    feature(reader, "moHoleWzd_c")?;
-    let head = bodyhead(reader, "moHoleWzd_c")?;
-    if hd_x_is_1(&head) {
-        units(reader)?;
-    }
-    hole_data::read_body_scope(reader)
-}
-
 /// `moHoleWzd_c`.
 pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     let count_ = feature(reader, "moHoleWzd_c")?;
@@ -8004,6 +7995,18 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
         units(reader)?;
     }
     let scope = hole_data::read_body_scope(reader)?;
+    let oid = count_
+        .get("oid")
+        .as_int()
+        .and_then(|oid| u32::try_from(oid).ok());
+    let ids = scope.get("ids").as_list().and_then(|ids| {
+        ids.iter()
+            .map(|id| u32::try_from(id.as_int()?).ok())
+            .collect::<Option<Vec<_>>>()
+    });
+    if let (Some(oid), Some(ids)) = (oid, ids) {
+        reader.hole_scopes.push((oid, ids));
+    }
     if let Some(at) = (reader.p..reader.p + HOLE_BODY_FLAGS_REACH)
         .find(|&q| isclass(reader, q, PMARK).unwrap_or(false))
         .filter(|&at| at > reader.p)
