@@ -99,20 +99,41 @@ impl EntityRewrite for Scope<'_, '_> {
     }
 }
 
-/// Rewrites every text of a JSON value that is an Alibre identity.
-fn rescope_value(value: &mut Value, keyed: Keyed<'_>) {
+/// Whether `text` has the shape of an Alibre entity identity,
+/// `alibre:<scope>:<kind>#<local>`. Codec names such as `alibre:guid` or
+/// `alibre:LF` have no kind and no `#`, and keep their text.
+fn is_identity(text: &str) -> bool {
+    text.strip_prefix(FORMAT)
+        .and_then(|rest| rest.strip_prefix(':'))
+        .and_then(|rest| rest.split_once(':'))
+        .is_some_and(|(_, tail)| tail.contains('#'))
+}
+
+/// Rewrites every text of a JSON value that is an Alibre identity. A
+/// `design` value is a merged design record: only identity-shaped text moves,
+/// so codec names keep their text, and an object key that is an identity is
+/// rewritten too, for maps keyed by entity. A native record keeps its keys.
+fn rescope_value(value: &mut Value, keyed: Keyed<'_>, design: bool) {
     match value {
         Value::String(text) => {
-            if let Some(scoped) = keyed.rescope(text) {
-                *text = scoped;
+            if !design || is_identity(text) {
+                if let Some(scoped) = keyed.rescope(text) {
+                    *text = scoped;
+                }
             }
         }
-        Value::Array(items) => items.iter_mut().for_each(|item| rescope_value(item, keyed)),
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| rescope_value(item, keyed, design)),
         Value::Object(members) => {
             let source = std::mem::take(members);
             for (name, mut member) in source {
-                rescope_value(&mut member, keyed);
-                members.insert(keyed.rescope(&name).unwrap_or(name), member);
+                rescope_value(&mut member, keyed, design);
+                let name = match design && is_identity(&name) {
+                    true => keyed.rescope(&name).unwrap_or(name),
+                    false => name,
+                };
+                members.insert(name, member);
             }
         }
         _ => {}
@@ -122,7 +143,7 @@ fn rescope_value(value: &mut Value, keyed: Keyed<'_>) {
 fn rescope_record(record: &NativeRecord, keyed: Keyed<'_>) -> Result<NativeRecord, CodecError> {
     let mut fields = record.fields().map_err(CodecError::from)?;
     for value in fields.values_mut() {
-        rescope_value(value, keyed);
+        rescope_value(value, keyed, false);
     }
     let id = keyed
         .rescope(record.id())
@@ -178,7 +199,7 @@ fn rescope_design_record<T: serde::Serialize, U: serde::de::DeserializeOwned>(
         record,
         "Alibre component design projection",
     )?;
-    rescope_value(&mut value, rewrite.keyed);
+    rescope_value(&mut value, rewrite.keyed, true);
     cadmpeg_core::serde_erase::json::from_value(value).map_err(CodecError::malformed)
 }
 
@@ -226,7 +247,9 @@ fn merge_design(
 /// The identity that `text`, an identity of the decode of a component file,
 /// takes in the assembly when the file merges under `key`.
 pub(crate) fn scoped(key: &str, text: &str) -> Option<String> {
-    Keyed { key, root: None }.rescope(text)
+    is_identity(text)
+        .then(|| Keyed { key, root: None }.rescope(text))
+        .flatten()
 }
 
 /// What a merged component leaves for the assembly to place.

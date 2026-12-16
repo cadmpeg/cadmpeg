@@ -971,6 +971,15 @@ fn corpus_component_designs_equal_their_standalone_decodes() {
             0
         );
         let actual = cadmpeg_core::serde_erase::json::to_value(&result.ir().design).unwrap();
+        // Codec names are no entity identities: a merged design keeps
+        // `alibre:guid` and `alibre:LF` as the standalone decode states them.
+        let text = actual.to_string();
+        for codec_name in ["guid", "LF"] {
+            assert!(
+                !text.contains(&format!("@{codec_name}\"")),
+                "{name}: scoped codec name {codec_name}"
+            );
+        }
         for definition in &result.ir().model.product_definitions {
             let Storage::File { document, .. } = &definition.storage else {
                 continue;
