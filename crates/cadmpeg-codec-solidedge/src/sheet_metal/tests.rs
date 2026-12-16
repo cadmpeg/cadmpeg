@@ -162,6 +162,21 @@ fn a_rule_with_one_positive_relief_value_states_it_and_keeps_the_zero_native() {
 }
 
 #[test]
+fn a_zero_bend_radius_stays_native_with_a_loss() {
+    let mut records = records(0.0);
+    for record in &mut records {
+        if record.0 == 5 {
+            record.1 = 0.0;
+        }
+    }
+    let result = base_tab(0.002, 2.0, Some(variable_table(12, &records)));
+    let rule = &result.ir().design.sheet_metal_rules[0];
+    assert!(rule.bend.radius.is_none());
+    assert!(length_option(&rule.native_options, "bend_radius").abs() <= EPS_VALUE);
+    assert!(codes(&result).contains(&"sheet-metal.bend-value-unstated".to_owned()));
+}
+
+#[test]
 fn twelve_records_state_a_rule() {
     let result = base_tab(0.002, 2.0, Some(variable_table(12, &records(0.0))));
     let rules = &result.ir().design.sheet_metal_rules;

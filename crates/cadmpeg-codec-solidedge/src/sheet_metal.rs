@@ -182,6 +182,13 @@ fn rule(
     let width = values[RELIEF_WIDTH].and_then(positive);
     let depth = values[RELIEF_LENGTH].and_then(positive);
     let mut unstated = Vec::new();
+    if let (None, Some(value)) = (&radius, values[BEND_RADIUS]) {
+        losses.push(SolidEdgeLossCode::SheetMetalBendValueUnstated.note(format!(
+            "the bend radius {value} is not a positive length; it stays the native option \
+             bend_radius and the rule states no bend radius"
+        )));
+        unstated.push(("bend_radius", BEND_RADIUS));
+    }
     for (field, what, name, index) in [
         (&width, "relief width", "relief_width", RELIEF_WIDTH),
         (&depth, "relief length", "relief_length", RELIEF_LENGTH),
