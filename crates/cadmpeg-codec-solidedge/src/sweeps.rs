@@ -60,15 +60,15 @@ fn scale(
     })))
 }
 
+/// The sweep of the feature, and why its scale does not read where it does not.
 fn sweep(
     cluster: &Cluster<'_>,
     types: &TypeTable,
-    losses: &mut Vec<LossNote>,
     ir: &CadIr,
     owner: &FeatureId,
     object: &Object<'_>,
     end: usize,
-) -> Result<FeatureOperation, String> {
+) -> Result<(FeatureOperation, Option<String>), String> {
     let lists = sweep_profiles(object, end)
         .ok_or_else(|| "the feature block has no profile lists".to_owned())?;
     let (path, guides) = lists
@@ -89,14 +89,11 @@ fn sweep(
             extent: None,
         });
     }
-    let scaling = match scale(cluster, types, object, lists.end) {
-        Ok(value) => value,
-        Err(reason) => {
-            losses.push(SolidEdgeLossCode::FeatureSweepScaleUnread.note(reason));
-            None
-        }
+    let (scaling, unread) = match scale(cluster, types, object, lists.end) {
+        Ok(value) => (value, None),
+        Err(reason) => (None, Some(reason)),
     };
-    Ok(FeatureOperation::Sweep(Box::new(Sweep {
+    let operation = FeatureOperation::Sweep(Box::new(Sweep {
         section: SweepSection::Profile(profile_selection(&section)?),
         path: profile_selection(&path)?,
         controls: SweepControls {
@@ -115,12 +112,15 @@ fn sweep(
         output: output(false),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
-    })))
+    }));
+    Ok((operation, unread))
 }
 
 /// State the sweep of each swept protrusion whose path, guides and section
 /// are stated sketches. A feature that does not read keeps its unresolved
-/// operation and adds `feature.extent-unread`.
+/// operation and adds `feature.extent-unread`. A sweep whose scale does not
+/// read states no scale, is marked as incomplete and adds
+/// `feature.sweep-scale-unread`.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -145,11 +145,17 @@ pub(crate) fn project(
             continue;
         };
         let id = feature_id(entry.object);
-        match sweep(cluster, types, losses, ir, &id, &object, end) {
-            Ok(operation) => {
+        match sweep(cluster, types, ir, &id, &object, end) {
+            Ok((operation, unread)) => {
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
                     feature.definition.operation = operation;
+                    if unread.is_some() {
+                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                    }
                 }
+                losses.extend(
+                    unread.map(|reason| SolidEdgeLossCode::FeatureSweepScaleUnread.note(reason)),
+                );
             }
             Err(reason) => losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
                 "the sweep of feature object {:#x} ({function}) does not read: {reason}; the \

@@ -447,7 +447,8 @@ Relative to the end of the section list, the start reference is at byte 600
 and the end reference is at byte 628. Each value is a dimensionless scale.
 The decoder states a linear scale law from the path start to the path end.
 A pair of 1.0 states no scaling. An unread or non-finite pair adds
-`feature.sweep-scale-unread`; the sweep retains its profiles and guides.
+`feature.sweep-scale-unread` and marks the feature as incomplete; the sweep
+retains its profiles and guides.
 
 ## 6. Feature extents
 

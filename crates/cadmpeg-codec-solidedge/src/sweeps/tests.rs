@@ -202,6 +202,12 @@ fn scale_law_follows_both_variable_profile_lists() {
     }
 }
 
+/// The incompleteness mark of each feature.
+fn marks(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<Option<cadmpeg_ir::topology::Unstated>> {
+    let features = &result.ir().design.features;
+    features.iter().map(|feature| feature.unstated).collect()
+}
+
 #[test]
 fn unread_scale_retains_sweep_and_reports_loss() {
     use crate::test_support::sweep::scaled_sweep_document;
@@ -215,6 +221,10 @@ fn unread_scale_retains_sweep_and_reports_loss() {
         ));
         assert!(sweep_of(&result).controls.scaling.is_none());
         assert!(codes(&result).contains(&"feature.sweep-scale-unread".to_owned()));
+        assert_eq!(
+            marks(&result),
+            [Some(cadmpeg_ir::topology::Unstated::Members)]
+        );
     }
 }
 
@@ -228,4 +238,5 @@ fn unit_scale_pair_has_no_scale_law() {
     ));
     assert!(sweep_of(&result).controls.scaling.is_none());
     assert!(!codes(&result).contains(&"feature.sweep-scale-unread".to_owned()));
+    assert_eq!(marks(&result), [None]);
 }
