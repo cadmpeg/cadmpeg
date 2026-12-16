@@ -2925,6 +2925,8 @@ fn build_ir(
         linear,
     )?;
     let pmi_dimensions = crate::pmi::dimensions(ctx, scan, native_annotations, &mut pmi_losses)?;
+    let walked_starts =
+        crate::resolved_features::extrusion_start::WalkedStartTags::of(&exact_profiles);
     let mut design_history = project_design_history(
         ctx,
         &mut ir,
@@ -2934,6 +2936,7 @@ fn build_ir(
             supplemental_lanes: &supplemental_config_lanes,
             pmi_dimensions: &pmi_dimensions,
             scene_feature_classes: &scene_feature_classes,
+            walked_starts: &walked_starts,
         },
         scan,
         &mut pmi_losses,
@@ -4747,6 +4750,7 @@ struct DesignHistoryInput<'a> {
     supplemental_lanes: &'a [crate::records::FeatureInputLane],
     pmi_dimensions: &'a [crate::records::PmiDimension],
     scene_feature_classes: &'a HashMap<u32, String>,
+    walked_starts: &'a crate::resolved_features::extrusion_start::WalkedStartTags,
 }
 
 /// What the design reads of the history with the lanes.
@@ -4775,6 +4779,7 @@ fn project_design_history(
         supplemental_lanes,
         pmi_dimensions,
         scene_feature_classes,
+        walked_starts,
     } = input;
     if !ctx.wants(Product::ModelingHistory) {
         ir.model.pmi = crate::history::project::project_notes(histories)?;
@@ -4799,7 +4804,7 @@ fn project_design_history(
         lanes,
         supplemental_lanes,
         pmi_dimensions,
-        crate::history::configuration::HistoryEnrichment::Read,
+        crate::history::configuration::HistoryEnrichment::Read(walked_starts),
         length_unit,
     )?;
     losses.extend(notes);

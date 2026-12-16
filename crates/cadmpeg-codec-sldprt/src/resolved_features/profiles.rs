@@ -119,6 +119,9 @@ impl NodePositions {
     }
 }
 
+/// Bit 15 of a class tag, set over the class's map index.
+const CLASS_TAG_BIT: u16 = 0x8000;
+
 /// The profile bodies and proved feature inputs of each lane (§2.3).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ExactProfiles {
@@ -195,6 +198,22 @@ impl ExactProfiles {
     /// Where the walk of the lane `lane` stopped.
     pub(crate) fn walk_stop(&self, lane: &str) -> Option<crate::carchive::WalkStop> {
         self.stops.get(lane).copied()
+    }
+
+    /// The class tags that the walk of each lane gives the class `class`, by
+    /// lane id: bit 15 set over the class's map index.
+    pub(crate) fn class_tags(&self, class: &str) -> HashMap<String, Vec<u16>> {
+        self.known_tags
+            .iter()
+            .map(|(lane, known)| {
+                let tags = known
+                    .iter()
+                    .filter(|(&index, name)| name.as_str() == class && index & CLASS_TAG_BIT == 0)
+                    .map(|(&index, _)| index | CLASS_TAG_BIT)
+                    .collect();
+                (lane.clone(), tags)
+            })
+            .collect()
     }
 
     fn of(&self, lane: &str) -> Option<&[crate::carchive::SketchProfile]> {

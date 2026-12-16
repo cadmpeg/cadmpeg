@@ -17,6 +17,27 @@ const DEPTH_M: f64 = 0.012_345_678;
 
 const EPS_VALUE: f64 = 1.0e-9;
 
+/// A feature of the part: its Keywords element, name and type.
+struct Owner {
+    element: &'static str,
+    name: &'static str,
+    kind: &'static str,
+}
+
+/// A boss extrusion, whose `D1` is a length.
+const BOSS: Owner = Owner {
+    element: "Extrusion",
+    name: "Boss",
+    kind: "BossExtrude",
+};
+
+/// A sketch, whose `D1` no feature dimension types.
+const SKETCH: Owner = Owner {
+    element: "Feature",
+    name: "Sketch1",
+    kind: "ProfileFeature",
+};
+
 /// The `D1` parameter and the notes of a part in millimetres, whose units
 /// table states two decimal places, with one boss extrusion whose `D1`
 /// Keywords shows as `display`, whose decoder parameter holds `reading`,
@@ -26,28 +47,47 @@ fn dimension(
     reading: Stored,
     named: &[NamedScalar],
 ) -> (DesignParameter, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    dimension_of(&BOSS, display, reading, named, (&[], &[]))
+}
+
+/// As [`dimension`], of the feature `owner`, where the decoder bound the
+/// dimensions of `records` to a PMI record and the equation manager confirms
+/// the metres it stores beside its others (see
+/// [`parameters_with_scalars_and_records`]).
+fn dimension_of(
+    owner: &Owner,
+    display: &str,
+    reading: Stored,
+    named: &[NamedScalar],
+    records: Records<'_>,
+) -> (DesignParameter, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let Owner {
+        element,
+        name,
+        kind,
+    } = owner;
     let keywords = format!(
         r#"<Keywords Name="Bracket">
-    <Extrusion Name="Boss" Type="BossExtrude" id="7">
+    <{element} Name="{name}" Type="{kind}" id="7">
         <Dimension Name="D1">{display}</Dimension>
-    </Extrusion>
+    </{element}>
 </Keywords>"#
     );
-    let readings = [("Boss", "D1", reading, None)];
+    let readings = [(*name, "D1", reading, None)];
     let named = named
         .iter()
-        .map(|scalar| ("Boss", "D1", *scalar))
+        .map(|scalar| (*name, "D1", *scalar))
         .collect::<Vec<_>>();
-    let (ir, parameters, notes) = parameters_with_scalars(
+    let (ir, parameters, notes) = parameters_with_scalars_and_records(
         keywords.as_bytes(),
         &readings,
         &[],
         &[],
         &named,
-        Some(UnitSymbol::Mm),
-        Some(2),
+        records,
+        (Some(UnitSymbol::Mm), Some(2)),
     );
-    let owner = ParameterOwner::Feature(feature_named(&ir, "Boss").id.clone());
+    let owner = ParameterOwner::Feature(feature_named(&ir, name).id.clone());
     let parameter = parameters
         .into_iter()
         .find(|parameter| parameter.owner.as_ref() == Some(&owner))
@@ -196,4 +236,64 @@ fn an_angle_display_without_decimals_takes_only_its_exact_number() {
     let (parameter, notes) = angle("45", 45.0, &[unclassed(std::f64::consts::FRAC_PI_4, None)]);
     assert!((number(&parameter, Quantity::ANGLE) - std::f64::consts::FRAC_PI_4).abs() <= EPS_VALUE);
     assert_eq!(charged(&notes), (false, true), "{notes:#?}");
+}
+
+#[test]
+fn a_pmi_bound_dimension_takes_no_unclassed_scalar() {
+    // The PMI record's length differs from the display, and equals it.
+    for (pmi, expected) in [(12.345, 12.345), (12.35, 12.35)] {
+        let (parameter, notes) = dimension_of(
+            &BOSS,
+            "12.35",
+            Stored::Length(Length::new(pmi).unwrap()),
+            &[unclassed(DEPTH_M, None)],
+            (&[("Boss", "D1")], &[]),
+        );
+        assert!(
+            (number(&parameter, Quantity::LENGTH) - expected).abs() <= EPS_VALUE,
+            "{pmi}: {parameter:#?}"
+        );
+        assert!(!charged(&notes).1, "{pmi}: {notes:#?}");
+    }
+}
+
+#[test]
+fn a_manager_confirmed_dimension_takes_no_unclassed_scalar() {
+    // The manager stores 12.4 mm, which `12.35` does not show.
+    let (parameter, notes) = dimension_of(
+        &BOSS,
+        "12.35",
+        Stored::Length(Length::new(12.35).unwrap()),
+        &[unclassed(DEPTH_M, None)],
+        (&[], &[("Boss", "D1", 0.0124)]),
+    );
+    assert!(
+        (number(&parameter, Quantity::LENGTH) - 12.35).abs() <= EPS_VALUE,
+        "{parameter:#?}"
+    );
+    assert!(!charged(&notes).1, "{notes:#?}");
+}
+
+#[test]
+fn a_dimension_whose_kind_no_source_gives_takes_no_unclassed_scalar() {
+    let (parameter, notes) = dimension_of(
+        &SKETCH,
+        "12.35",
+        Stored::Real(cadmpeg_ir::scalar::FiniteReal::new(12.35).unwrap()),
+        &[unclassed(DEPTH_M, None)],
+        (&[], &[]),
+    );
+    assert!(
+        !matches!(
+            parameter.kind,
+            Some(ValueKind::Quantity(Quantity::LENGTH | Quantity::ANGLE))
+        ),
+        "{parameter:#?}"
+    );
+    assert!(
+        !matches!(parameter.value, Some(ParameterValue::Number(value))
+            if (value.get() - DEPTH_M * 1000.0).abs() <= EPS_VALUE),
+        "{parameter:#?}"
+    );
+    assert!(!charged(&notes).1, "{notes:#?}");
 }
