@@ -421,6 +421,7 @@
           "solve": {
             "status": "current"
           },
+          "loops": [],
           "native_options": {},
           "source_settings": {},
           "native_ref": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-sketch-placement#3182"
@@ -1708,6 +1709,7 @@
           }
         ],
         "design_surface_trim_operations": [],
+        "design_timeline_groups": [],
         "design_types": [
           {
             "id": "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#1089",
@@ -2270,6 +2272,7 @@
           }
         ],
         "sketch_curve_links": [],
+        "sketch_derivations": [],
         "sketch_geometry_groups": [],
         "sketch_points": [
           {
@@ -2791,6 +2794,18 @@
           "fields": {
             "geometry.value.normal": "derived",
             "geometry.value.u_axis": "derived"
+          },
+          "kind": "fields"
+        },
+        "f3d:model:parameter#52:f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat1201": {
+          "fields": {
+            "definition.value": "derived"
+          },
+          "kind": "fields"
+        },
+        "f3d:model:parameter#52:f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat1204": {
+          "fields": {
+            "definition.value": "derived"
           },
           "kind": "fields"
         }

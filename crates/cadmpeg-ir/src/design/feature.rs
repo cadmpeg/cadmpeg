@@ -335,10 +335,17 @@ pub enum FeatureOperation {
         #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
         source_settings: NativeOptions,
     },
-    /// An operation whose meaning is not established.
+    /// An operation whose complete meaning is not established.
     Native {
         /// The operation's kind, written `codec:kind`.
         kind: CodecName,
+        /// The known effect of a non-modeling timeline item, if established.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_marker"
+        )]
+        marker: Option<TimelineMarker>,
         /// Options whose meaning is not established.
         #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
         native_options: NativeOptions,
@@ -346,6 +353,23 @@ pub enum FeatureOperation {
         #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
         source_settings: NativeOptions,
     },
+}
+
+/// The effect of a timeline item that does not construct or change bodies.
+/// This does not identify an occurrence or resolve any native operands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
+pub enum TimelineMarker {
+    /// Displays an image as a modeling reference.
+    ReferenceImage,
+    /// Records creation of an assembly component without a resolved placement.
+    ComponentCreation,
+    /// Records fixing an occurrence in place.
+    Grounding,
+    /// Records a snapshot of occurrence positions.
+    PositionCapture,
 }
 
 impl FeatureOperation {
@@ -647,6 +671,7 @@ cadmpeg_core::named_optional_field!(deserialize_component<T>, T, "component");
 cadmpeg_core::named_optional_field!(deserialize_document<T>, T, "document");
 cadmpeg_core::named_optional_field!(deserialize_driven_by<T>, T, "driven_by");
 cadmpeg_core::named_optional_field!(deserialize_fuzzy_tolerance<T>, T, "fuzzy_tolerance");
+cadmpeg_core::named_optional_field!(deserialize_marker<T>, T, "marker");
 cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_placement<T>, T, "placement");

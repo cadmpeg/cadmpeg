@@ -61,6 +61,7 @@ pub(crate) fn checked_solved_frame(
 pub(crate) struct DecodedPlacements {
     pub(crate) records: Vec<DesignPlacementConstruction>,
     pub(crate) unparsed: usize,
+    pub(crate) given_up: Vec<crate::design::decode::record::GivenUpFrame>,
 }
 
 fn prefix(mut view: View<'_>, length: usize) -> Option<View<'_>> {
@@ -154,6 +155,7 @@ pub(crate) fn decode(
     let mut result = DecodedPlacements {
         records: Vec::new(),
         unparsed: 0,
+        given_up: Vec::new(),
     };
     for entry in &scan.entries {
         let Some(prefix_name) = entry.name.strip_suffix("MetaStream.dat") else {
@@ -221,7 +223,24 @@ pub(crate) fn decode(
                     ":design-placement-construction#",
                     u64_from_index(frame.start),
                 );
-                let Some(record) = decode_frame(ctx, id, view, kind.version)? else {
+                let Some(parsed) = crate::design::decode::record::recover_frame(
+                    decode_frame(ctx, id, view, kind.version),
+                    &mut result.given_up,
+                    cadmpeg_ir::unknown::part::Cause::Unreadable,
+                    crate::design::decode::record::RecordFrame::new(
+                        &bulk_name,
+                        frame.start,
+                        frame.end,
+                    ),
+                    format_args!(
+                        "Placement construction record {} version {} in {bulk_name}",
+                        frame.entity_id, kind.version
+                    ),
+                )?
+                else {
+                    continue;
+                };
+                let Some(record) = parsed else {
                     result.unparsed += 1;
                     continue;
                 };

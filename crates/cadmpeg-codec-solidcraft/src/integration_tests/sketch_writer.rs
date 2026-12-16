@@ -32,6 +32,7 @@ pub(super) fn body_operation_ir(operation: &serde_json::Value) -> CadIr {
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             }])
             .unwrap(),
         ),
@@ -194,8 +195,8 @@ pub(super) fn scenario_b_ir() -> cadmpeg_ir::document::CadIr {
             .outer
             .iter()
             .map(|edge| BoundaryUse {
-                entity: edge.entity.clone(),
                 fragment: edge.fragment,
+                ..BoundaryUse::whole(edge.entity.clone())
             })
             .collect(),
         holes: Vec::new(),
@@ -203,6 +204,7 @@ pub(super) fn scenario_b_ir() -> cadmpeg_ir::document::CadIr {
     let FeatureOperation::Extrude(extrude) = &mut ir.design.features[1].definition.operation else {
         panic!()
     };
+    extrude.loops = None;
     extrude.profile.picks = Picks::Named(
         Members::new(vec![Picked {
             target: PickTarget::SketchRegion { sketch, region },
@@ -211,6 +213,7 @@ pub(super) fn scenario_b_ir() -> cadmpeg_ir::document::CadIr {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         }])
         .unwrap(),
     );
@@ -261,8 +264,8 @@ fn divided_circle_selects_both_regions() {
                         .outer
                         .iter()
                         .map(|edge| BoundaryUse {
-                            entity: edge.entity.clone(),
                             fragment: edge.fragment,
+                            ..BoundaryUse::whole(edge.entity.clone())
                         })
                         .collect(),
                     holes: Vec::new(),
@@ -273,6 +276,7 @@ fn divided_circle_selects_both_regions() {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         })
         .collect();
     let FeatureOperation::Extrude(extrude) = &mut ir.design.features[1].definition.operation else {
@@ -327,6 +331,7 @@ fn selected_circle_curve_takes_both_faces() {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         }])
         .unwrap(),
     );
@@ -649,6 +654,7 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
                     domain: None,
                     witness: None,
                     resolved: None,
+                    resolution: None,
                 }])
                 .unwrap(),
             ),
@@ -719,6 +725,7 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
                 ..Witness::default()
             }),
             resolved: None,
+            resolution: None,
         };
         let outer_line = ir
             .design
@@ -763,6 +770,7 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
                 ..Witness::default()
             }),
             resolved: None,
+            resolution: None,
         };
         let cadmpeg_ir::design::feature::FeatureOperation::Fillet(value) =
             &mut ir.design.features[4].definition.operation
@@ -1031,6 +1039,7 @@ pub(crate) fn dependency_cut_ir() -> CadIr {
     ir.model.product_definitions[0].bodies = vec![body.clone()];
     ir.design.features[0].definition.operation = FeatureOperation::Native {
         kind: cadmpeg_ir::codec_name!("solidcraft:unsupported"),
+        marker: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     };
@@ -1049,6 +1058,7 @@ pub(crate) fn dependency_cut_ir() -> CadIr {
                     domain: None,
                     witness: None,
                     resolved: Some(vec![EntityRef::Body(body)]),
+                    resolution: None,
                 }])
                 .unwrap(),
             ),
@@ -1171,6 +1181,7 @@ pub(super) fn revolve_ir() -> cadmpeg_ir::document::CadIr {
                         domain: None,
                         witness: None,
                         resolved: None,
+                        resolution: None,
                     }])
                     .unwrap(),
                 ),
@@ -1332,6 +1343,7 @@ pub(super) fn shell_ir() -> CadIr {
                     ..Witness::default()
                 }),
                 resolved: None,
+                resolution: None,
             }])
             .unwrap(),
         ),
@@ -1733,6 +1745,7 @@ pub(super) fn isolated_fillet_ir() -> CadIr {
                         ..Witness::default()
                     }),
                     resolved: None,
+                    resolution: None,
                 }])
                 .unwrap(),
             ),

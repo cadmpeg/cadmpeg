@@ -108,10 +108,14 @@ fn normal(
     if chart.singular_at(point, alpha) {
         return Ok(None);
     }
-    let Some([u, v]) = chart.invert(eval, point, None, alpha)? else {
+    let Some(([u, v], partials)) = chart.invert_with_partials_charged(eval, point, None, alpha)?
+    else {
         return Ok(None);
     };
-    let partials = chart.partials(eval, u, v)?;
+    let partials = match partials {
+        Some(partials) => partials,
+        None => chart.partials(eval, u, v)?,
+    };
     let normal = partials.du.cross(partials.dv);
     let length = normal.norm();
     if length == 0.0 {

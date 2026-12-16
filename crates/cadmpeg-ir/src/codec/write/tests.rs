@@ -364,13 +364,14 @@ impl EncoderBackend for LoweringEncoder {
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
-        Ok(ExportBody::synthesized(
+        let mut body = ExportBody::synthesized(
             Vec::new(),
             input.ir,
             ArenaCoverage::Complete,
             NativeDispositions::written(),
-        )
-        .with_lowering(reported_lowering()))
+        );
+        body.lowering = Some(reported_lowering());
+        Ok(body)
     }
 }
 
@@ -822,6 +823,7 @@ fn an_omitted_design_sketch_arena_is_charged() {
     let owner = crate::design::ids::FeatureId::mint("test:design:feature#1").unwrap();
     let mut ir = CadIr::empty();
     ir.design.sketches.push(Sketch {
+        loops: Vec::new(),
         id: crate::design::ids::SketchId::mint("test:design:sketch#1").unwrap(),
         owner: owner.clone(),
         name: None,

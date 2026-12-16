@@ -249,7 +249,7 @@ fn face_bounds<'a>(
     }
     // A closed surface is covered where each boundary is a seam or a pole.
     let covered = uses.iter().all(|(edge, uses)| {
-        let curve = b.edges.get(*edge).and_then(|edge| edge.curve());
+        let curve = b.edges.get(edge).and_then(|edge| edge.curve());
         let curve = curve.and_then(|curve| b.curves.get(curve.as_str()));
         let pole = curve.is_none_or(|curve| {
             matches!(

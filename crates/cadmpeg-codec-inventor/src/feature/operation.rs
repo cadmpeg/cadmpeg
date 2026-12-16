@@ -154,7 +154,23 @@ pub(crate) enum PatternLaw {
 #[derive(Clone)]
 pub(crate) enum PathRead {
     Native(String),
-    Curves { curves: Vec<SketchEntityId> },
+    Curves {
+        curves: Vec<SketchEntityId>,
+    },
+    /// The stored wire edges, each a straight line, in chain order from the
+    /// first end of the path. They join no sketch curve.
+    Wire {
+        native: String,
+        edges: Vec<WireEdge>,
+    },
+}
+
+/// One straight edge of a stored sweep path wire, run from its start to its
+/// end along the path.
+#[derive(Clone)]
+pub(crate) struct WireEdge {
+    pub(crate) name: i64,
+    pub(crate) geometry: crate::feature::edge_selection::geometry::EdgeGeometry,
 }
 
 /// What partitions a body.
@@ -162,6 +178,18 @@ pub(crate) enum PathRead {
 pub(crate) enum SplitTool {
     Plane { plane: FeatureId },
     Surface { native: String },
+}
+
+/// What divides selected faces.
+#[derive(Clone)]
+pub(crate) enum SplitFaceTool {
+    Plane {
+        plane: FeatureId,
+    },
+    Sketch {
+        native: String,
+        curves: Vec<cadmpeg_ir::design::ids::SketchEntityId>,
+    },
 }
 
 /// The operation a feature record states.
@@ -190,7 +218,7 @@ pub(crate) enum Operation {
     },
     SplitFace {
         targets: String,
-        plane: FeatureId,
+        tool: SplitFaceTool,
     },
     MoveBody {
         bodies: BodyOperand,
@@ -207,6 +235,7 @@ pub(crate) enum Operation {
         gap: Option<PositiveLength>,
     },
     Extrude {
+        profile_normal: Option<bool>,
         profile: ProfileRead,
         direction: UnitVector3,
         origin: ExtrudeOrigin,

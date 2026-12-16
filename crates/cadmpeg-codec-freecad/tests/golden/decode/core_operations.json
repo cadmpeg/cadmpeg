@@ -13538,18 +13538,11 @@
           "definition": {
             "kind": "expression",
             "value": {
-              "kind": "source",
+              "kind": "neutral",
               "value": {
-                "dialect": {
-                  "kind": "free_cad"
-                },
-                "tokens": [
-                  {
-                    "kind": "text",
-                    "value": "4"
-                  }
-                ],
-                "unplaced": []
+                "measures": [],
+                "refs": [],
+                "text": "4"
               }
             }
           },
@@ -13576,18 +13569,11 @@
           "definition": {
             "kind": "expression",
             "value": {
-              "kind": "source",
+              "kind": "neutral",
               "value": {
-                "dialect": {
-                  "kind": "free_cad"
-                },
-                "tokens": [
-                  {
-                    "kind": "text",
-                    "value": "1"
-                  }
-                ],
-                "unplaced": []
+                "measures": [],
+                "refs": [],
+                "text": "1"
               }
             }
           },
@@ -13688,18 +13674,11 @@
           "definition": {
             "kind": "expression",
             "value": {
-              "kind": "source",
+              "kind": "neutral",
               "value": {
-                "dialect": {
-                  "kind": "free_cad"
-                },
-                "tokens": [
-                  {
-                    "kind": "text",
-                    "value": "4"
-                  }
-                ],
-                "unplaced": []
+                "measures": [],
+                "refs": [],
+                "text": "4"
               }
             }
           },
@@ -14430,6 +14409,7 @@
       "sketches": [
         {
           "id": "fcstd:design:sketch#HoleProfile",
+          "loops": [],
           "native_options": {},
           "native_ref": "fcstd:native:object#HoleProfile",
           "owner": "fcstd:design:feature#HoleProfile",
@@ -14471,6 +14451,7 @@
         },
         {
           "id": "fcstd:design:sketch#RevolutionProfile",
+          "loops": [],
           "native_options": {},
           "native_ref": "fcstd:native:object#RevolutionProfile",
           "owner": "fcstd:design:feature#RevolutionProfile",

@@ -129,9 +129,7 @@ impl DesignSketchProfileOperand {
     /// The nested region selection when it names planar Sketch curves:
     /// every member stores a zero secondary identity.
     pub(crate) fn planar_region_selection(&self) -> Option<&DesignSketchProfileRegionSelection> {
-        self.region_selection
-            .as_ref()
-            .filter(|selection| !selection.has_secondary_identity())
+        self.region_selection.as_ref()
     }
 
     pub(crate) fn byte_offset(&self) -> u64 {
@@ -475,6 +473,8 @@ impl DesignSketchProfileRegion {
     into = "DesignSketchProfileRegionMemberWire"
 )]
 pub(crate) struct DesignSketchProfileRegionMember {
+    /// Native member-kind code (`2` or `3`).
+    pub(crate) kind: u32,
     /// Byte offset of the member-kind code.
     pub(crate) kind_offset: u64,
     /// Primary persistent identity of the selected Sketch curve.
@@ -531,11 +531,16 @@ struct DesignSketchProfileRegionMemberWire {
     incidence_words_offset: u64,
 }
 
+/// Native member-kind word admitted on a profile-region curve member.
+pub(crate) fn valid_member_kind(kind: u32) -> bool {
+    matches!(kind, 2 | 3)
+}
+
 impl TryFrom<DesignSketchProfileRegionMemberWire> for DesignSketchProfileRegionMember {
     type Error = String;
     fn try_from(wire: DesignSketchProfileRegionMemberWire) -> Result<Self, Self::Error> {
-        if wire.kind != 3 {
-            return Err("kind must be 3 for a profile-region curve member".into());
+        if !valid_member_kind(wire.kind) {
+            return Err("kind must be 2 or 3 for a profile-region curve member".into());
         }
         let curve_primary_id = u32::try_from(wire.curve_primary_id)
             .ok()
@@ -553,6 +558,7 @@ impl TryFrom<DesignSketchProfileRegionMemberWire> for DesignSketchProfileRegionM
             _ => return Err("incidence_words first value must be 0 or 1".into()),
         };
         Ok(Self {
+            kind: wire.kind,
             kind_offset: wire.kind_offset,
             curve_primary_id,
             curve_primary_id_offset: wire.curve_primary_id_offset,
@@ -570,7 +576,7 @@ impl TryFrom<DesignSketchProfileRegionMemberWire> for DesignSketchProfileRegionM
 impl From<DesignSketchProfileRegionMember> for DesignSketchProfileRegionMemberWire {
     fn from(member: DesignSketchProfileRegionMember) -> Self {
         Self {
-            kind: 3,
+            kind: member.kind,
             kind_offset: member.kind_offset,
             curve_primary_id: u64::from(member.curve_primary_id.get()),
             curve_primary_id_offset: member.curve_primary_id_offset,

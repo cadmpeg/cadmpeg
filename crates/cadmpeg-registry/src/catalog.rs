@@ -75,37 +75,15 @@ impl InputDescriptor {
         }
     }
 
-    pub(crate) fn scan_compound_match(
-        &self,
-        entries: &[cadmpeg_container::compound::scan::ScanCompoundEntry],
-        budget: &cadmpeg_core::scan::ScanBudget<'_>,
-    ) -> Result<bool, cadmpeg_core::scan::StopReason> {
-        if let InputKind::Native { native, .. } = &self.kind {
-            if let Some(probe) = native.compound_scan_probe {
-                return probe(entries, budget);
-            }
-        }
-        Ok(false)
-    }
-
     pub(crate) fn scan(
         &self,
         input: View<'_>,
         budget: &cadmpeg_core::scan::ScanBudget<'_>,
     ) -> cadmpeg_core::scan::DesignScan {
         if let InputKind::Native { native, .. } = &self.kind {
-            if let Some(scan) = native.scanner {
-                return scan(input, budget);
-            }
+            return native.scan_with_budget(input, budget);
         }
-        let mut scan = cadmpeg_core::scan::DesignScan::new(Some(self.format_id().as_str()));
-        scan.finish(
-            budget,
-            Err(cadmpeg_core::scan::StopReason::Unsupported(
-                "reader has no design scan".into(),
-            )),
-        );
-        scan
+        crate::scan::no_design_scan(self.format_id().as_str(), budget)
     }
 
     /// Decoder and inspector implementation for a native format.
@@ -628,7 +606,7 @@ mod tests {
             .descriptors()
             .find(|descriptor| descriptor.format_id().as_str() == "solidedge")
             .expect("Solid Edge descriptor exists");
-        assert_eq!(descriptor.extensions(), ["par", "psm", "asm"]);
+        assert_eq!(descriptor.extensions(), ["par", "psm", "asm", "dft"]);
         assert!(descriptor.codec().is_some());
         assert!(crate::Format::from_name("solidedge")
             .expect("registry loads")

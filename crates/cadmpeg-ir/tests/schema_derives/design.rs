@@ -33,9 +33,9 @@ use cadmpeg_ir::design::refs::{
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{
     Anchor, BoundaryUse, Continuity, DatumPart, DefinitionRef, Fragment, Members, NativeOwner,
-    OccurrencePath, Ordered, PathStep, PickContext, PickDomain, PickTarget, Picked, Picks,
-    PrincipalEntity, Propagation, RuleTerm, Selection, SelectionRule, SketchRegion, StepRef,
-    Unordered, Witness,
+    OccurrencePath, Ordered, PathStep, PickContext, PickDomain, PickResolution, PickTarget, Picked,
+    Picks, PrincipalEntity, Propagation, RuleTerm, Selection, SelectionRule, SketchRegion, StepRef,
+    Unordered, UnresolvedPick, UnresolvedPickReason, Witness,
 };
 use cadmpeg_ir::design::units::{
     AngularSpeed, Duration, Feed, PositiveArea, Quantity, Unit, UnitFactor, UnitSymbol, UnitSystem,
@@ -82,6 +82,9 @@ fn every_design_type_has_a_schema() {
     generates::<Picks<Ordered>>(&mut generator);
     generates::<Picks<Unordered>>(&mut generator);
     generates::<Picked>(&mut generator);
+    generates::<PickResolution>(&mut generator);
+    generates::<UnresolvedPick>(&mut generator);
+    generates::<UnresolvedPickReason>(&mut generator);
     generates::<PickTarget>(&mut generator);
     generates::<NativeOwner>(&mut generator);
     generates::<PickContext>(&mut generator);

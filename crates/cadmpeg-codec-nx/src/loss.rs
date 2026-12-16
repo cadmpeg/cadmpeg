@@ -204,8 +204,9 @@ cadmpeg_ir::loss_codes! {
     TopologyShellWithheld => ("topology.shell-withheld", Warning, TopologyNotTransferred),
     /// An emitted BODY holds a non-null `lattice`, `mesh`, `polyline`,
     /// `boundary_lattice`, `boundary_mesh`, `boundary_polyline`,
-    /// `mesh_offset_data`, or `child`, or a nonzero `lowest_node_id`, which
-    /// has no projected role: the value is not transferred.
+    /// `mesh_offset_data`, or a `child` whose list the decoder does not read
+    /// as the parts of the BODY, or a nonzero `lowest_node_id`, which has no
+    /// projected role: the value is not transferred.
     TopologyBodyFieldsUnprojected => ("topology.body-fields-unprojected", Warning, TopologyNotTransferred),
     /// A BODY that a read SHELL names lists child BODY nodes, each the owner
     /// of one REGION of the BODY with that region's SHELL: the decoder reads

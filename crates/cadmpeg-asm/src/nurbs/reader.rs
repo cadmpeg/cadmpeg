@@ -23,11 +23,18 @@ pub(super) enum ReadPoles3 {
 
 impl ReadPoles3 {
     /// Start a read of poles in the marker-selected form.
+    #[cfg(test)]
     pub(super) fn empty(rational: bool) -> Self {
+        Self::with_capacity(rational, 0)
+    }
+
+    /// Start a read of poles in the marker-selected form, reserving `capacity`
+    /// slots.
+    pub(super) fn with_capacity(rational: bool, capacity: usize) -> Self {
         if rational {
-            Self::Rational(Vec::new())
+            Self::Rational(Vec::with_capacity(capacity))
         } else {
-            Self::Polynomial(Vec::new())
+            Self::Polynomial(Vec::with_capacity(capacity))
         }
     }
 
@@ -84,9 +91,9 @@ impl ReadPoles3 {
     ) -> Option<NurbsPoleGrid> {
         fn transpose<T: Clone>(flat: &[T], u_count: usize, v_count: usize) -> Option<Vec<Vec<T>>> {
             (flat.len() == u_count.checked_mul(v_count)?).then_some(())?;
-            let mut rows = Vec::new();
+            let mut rows = Vec::with_capacity(u_count);
             for u in 0..u_count {
-                let mut row = Vec::new();
+                let mut row = Vec::with_capacity(v_count);
                 for v in 0..v_count {
                     row.push(flat.get(v.checked_mul(u_count)?.checked_add(u)?)?.clone());
                 }
@@ -375,7 +382,7 @@ pub(super) fn read_control_points(
     count: usize,
     marker: BsplineMarker,
 ) -> Option<ReadPoles3> {
-    let mut poles = ReadPoles3::empty(marker.rational());
+    let mut poles = ReadPoles3::with_capacity(marker.rational(), count);
     for _ in 0..count {
         let mut comps = [0.0f64; 4];
         for comp in comps.iter_mut().take(marker.cp_dims()) {

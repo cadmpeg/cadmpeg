@@ -112,8 +112,14 @@ pub(super) fn project<'a>(
         .iter()
         .map(|entity| &entity.id)
         .collect::<HashSet<_>>();
-    let generators = SideGenerators::derive(stated, read.histories, read.lanes)
-        .retain_stated(|id| designed.contains(id));
+    let generators = SideGenerators::derive(
+        stated,
+        read.histories,
+        read.lanes,
+        read.tag_classes(),
+        scope.outside_profile,
+    )
+    .retain_stated(|id| designed.contains(id));
     let names = Names::new(persistent, read.histories, &timeline.features_by_record)
         .with_generators(generators.clone().into_stated(|_| true));
     let order = timeline
@@ -246,8 +252,6 @@ pub(super) fn project<'a>(
     crate::resolved_features::projections::note_blend_edge_generators(
         &timeline.features,
         read.lanes,
-        read.histories,
-        &generators,
         &mut notes,
     );
     notes.extend(sheet.notes);

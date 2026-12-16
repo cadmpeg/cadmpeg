@@ -10,6 +10,7 @@ use tempfile::tempdir;
 use crate::support::minimal_rhino_archive;
 use crate::support::{cube_with_source, fixture};
 
+mod design;
 mod geometry;
 
 #[test]
@@ -254,7 +255,7 @@ fn diff_input_format_forces_the_reader_per_input() {
             "diff",
             a.to_str().unwrap(),
             b.to_str().unwrap(),
-            "--input-format-a",
+            "--from-a",
             "rhino",
         ])
         .assert()
@@ -267,7 +268,7 @@ fn diff_input_format_forces_the_reader_per_input() {
             "diff",
             a.to_str().unwrap(),
             b.to_str().unwrap(),
-            "--input-format-b",
+            "--from-b",
             "rhino",
         ])
         .assert()

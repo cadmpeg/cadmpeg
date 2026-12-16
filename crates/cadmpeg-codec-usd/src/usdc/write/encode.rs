@@ -68,25 +68,47 @@ fn sequence(
     Ok(())
 }
 
-/// The match-finder slot of the four bytes at the start of `bytes`, in a
-/// table of `slots` entries.
-fn slot(bytes: &[u8], slots: usize) -> usize {
-    let word = bytes[..MIN_MATCH]
-        .iter()
-        .rev()
-        .fold(0_u64, |word, byte| word << 8 | u64::from(*byte));
-    usize::try_from((word * HASH_FACTOR) >> 16).unwrap_or(0) % slots
+#[derive(Default)]
+struct Lz4Scratch {
+    generation: u32,
+    slots: Vec<(u32, u32)>,
 }
 
-/// One LZ4 block that expands to `data`.
-fn block(data: &[u8], out: &mut Vec<u8>) -> Result<(), CodecError> {
-    let mut table = vec![None; 0x10000];
+impl Lz4Scratch {
+    fn begin(&mut self) {
+        if self.slots.is_empty() {
+            self.slots.resize(1 << 16, (0, 0));
+        }
+        self.generation = if let Some(next) = self.generation.checked_add(1) {
+            next
+        } else {
+            self.slots.fill((0, 0));
+            1
+        };
+    }
+}
+
+thread_local! {
+    static SCRATCH:std::cell::RefCell<Lz4Scratch>=std::cell::RefCell::default();
+}
+
+fn block(data: &[u8], out: &mut Vec<u8>, scratch: &mut Lz4Scratch) -> Result<(), CodecError> {
+    scratch.begin();
     let mut anchor = 0;
     let mut at = 0;
     while at + MATCH_LIMIT <= data.len() {
-        let slot = slot(&data[at..], table.len());
-        let candidate: Option<usize> = table[slot];
-        table[slot] = Some(at);
+        let bytes = [data[at], data[at + 1], data[at + 2], data[at + 3]];
+        // endian-exception: reconstructed-scalar
+        let word = u64::from(u32::from_le_bytes(bytes));
+        let slot =
+            usize::try_from(((word * HASH_FACTOR) >> 16) & 0xffff).map_err(|_| too_large())?;
+        let (generation, prior) = scratch.slots[slot];
+        scratch.slots[slot] = (
+            scratch.generation,
+            u32::try_from(at).map_err(|_| too_large())?,
+        );
+        let candidate =
+            (generation == scratch.generation).then(|| usize::try_from(prior).unwrap_or_default());
         let Some(candidate) = candidate.filter(|candidate| {
             at - candidate <= MAX_OFFSET
                 && data[*candidate..*candidate + MIN_MATCH] == data[at..at + MIN_MATCH]
@@ -109,24 +131,30 @@ fn block(data: &[u8], out: &mut Vec<u8>) -> Result<(), CodecError> {
 /// `data` as a compressed buffer.
 pub(super) fn compress(data: &[u8]) -> Result<Vec<u8>, CodecError> {
     let mut out = Vec::with_capacity(data.len() + data.len() / 255 + 16);
-    if data.len() <= MAX_CHUNK {
-        out.push(0);
-        block(data, &mut out)?;
-        return Ok(out);
-    }
-    let chunks = data.chunks(MAX_CHUNK);
-    out.push(u8::try_from(chunks.len()).map_err(|_| too_large())?);
-    for chunk in chunks {
-        let mut body = Vec::new();
-        block(chunk, &mut body)?;
-        out.extend_from_slice(
-            &i32::try_from(body.len())
-                .map_err(|_| too_large())?
-                .to_le_bytes(),
-        );
-        out.extend_from_slice(&body);
-    }
+    append(data, &mut out)?;
     Ok(out)
+}
+
+fn append(data: &[u8], out: &mut Vec<u8>) -> Result<(), CodecError> {
+    SCRATCH.with_borrow_mut(|scratch| {
+        if data.len() <= MAX_CHUNK {
+            out.push(0);
+            return block(data, out, scratch);
+        }
+        let chunks = data.chunks(MAX_CHUNK);
+        out.push(u8::try_from(chunks.len()).map_err(|_| too_large())?);
+        for chunk in chunks {
+            let mut body = Vec::new();
+            block(chunk, &mut body, scratch)?;
+            out.extend_from_slice(
+                &i32::try_from(body.len())
+                    .map_err(|_| too_large())?
+                    .to_le_bytes(),
+            );
+            out.extend_from_slice(&body);
+        }
+        Ok(())
+    })
 }
 
 /// The bytes of the narrowest difference of a `width` sequence that
@@ -154,15 +182,23 @@ fn narrowest(value: i64, width: Width) -> (u8, usize) {
 /// The coded form of an integer sequence with `differences` (spec §9.4):
 /// the most frequent difference as the common difference, two-bit codes,
 /// then the other differences at the narrowest width that holds them.
-fn coded(differences: &[i64], width: Width) -> Vec<u8> {
-    let mut counts: std::collections::BTreeMap<i64, usize> = std::collections::BTreeMap::new();
-    for difference in differences {
-        *counts.entry(*difference).or_default() += 1;
+fn coded(differences: impl ExactSizeIterator<Item = i64> + Clone, width: Width) -> Vec<u8> {
+    let mut small = [0_u32; 256];
+    let mut large = super::FastMap::<i64, u32>::default();
+    let mut common = 0;
+    let mut highest = 0;
+    for difference in differences.clone() {
+        let count = if let Ok(d) = i8::try_from(difference) {
+            &mut small[usize::from(d.cast_unsigned())]
+        } else {
+            large.entry(difference).or_default()
+        };
+        *count += 1;
+        if *count > highest || (*count == highest && difference < common) {
+            common = difference;
+            highest = *count;
+        }
     }
-    let common = counts
-        .iter()
-        .max_by_key(|(difference, count)| (**count, std::cmp::Reverse(**difference)))
-        .map_or(0, |(difference, _)| *difference);
     let common_bytes = match width {
         Width::Bits32 => 4,
         Width::Bits64 => 8,
@@ -170,11 +206,11 @@ fn coded(differences: &[i64], width: Width) -> Vec<u8> {
     let mut out = common.to_le_bytes()[..common_bytes].to_vec();
     let codes_start = out.len();
     out.resize(codes_start + (2 * differences.len()).div_ceil(8), 0);
-    for (index, difference) in differences.iter().enumerate() {
-        let code = if *difference == common {
+    for (index, difference) in differences.enumerate() {
+        let code = if difference == common {
             0
         } else {
-            let (code, bytes) = narrowest(*difference, width);
+            let (code, bytes) = narrowest(difference, width);
             out.extend_from_slice(&difference.to_le_bytes()[..bytes]);
             code
         };
@@ -186,32 +222,33 @@ fn coded(differences: &[i64], width: Width) -> Vec<u8> {
 /// `coded` as a compressed integer sequence: its `uint64` byte size, then
 /// the compressed buffer.
 fn sequence_of(coded: &[u8], out: &mut Vec<u8>) -> Result<(), CodecError> {
-    let buffer = compress(coded)?;
-    out.extend_from_slice(
-        &u64::try_from(buffer.len())
-            .map_err(|_| too_large())?
-            .to_le_bytes(),
-    );
-    out.extend_from_slice(&buffer);
+    let at = out.len();
+    out.extend_from_slice(&[0; 8]);
+    append(coded, out)?;
+    let len = u64::try_from(out.len() - at - 8).map_err(|_| too_large())?;
+    out[at..at + 8].copy_from_slice(&len.to_le_bytes());
     Ok(())
 }
 
-/// `values` as a compressed 32-bit integer sequence.
 pub(super) fn integers(values: &[i32], out: &mut Vec<u8>) -> Result<(), CodecError> {
-    if values.is_empty() {
+    sequence32(values.iter().copied(), out)
+}
+
+pub(super) fn sequence32(
+    values: impl ExactSizeIterator<Item = i32> + Clone,
+    out: &mut Vec<u8>,
+) -> Result<(), CodecError> {
+    if values.len() == 0 {
         return sequence_of(&[], out);
     }
     let mut previous = 0_i32;
-    let differences: Vec<i64> = values
-        .iter()
-        .map(|value| {
-            // wrapping-exception: integer differences are modulo 2^32 (spec §9.4)
-            let difference = value.wrapping_sub(previous);
-            previous = *value;
-            i64::from(difference)
-        })
-        .collect();
-    sequence_of(&coded(&differences, Width::Bits32), out)
+    let differences = values.map(move |value| {
+        // wrapping-exception: integer differences are modulo 2^32 (spec §9.4)
+        let difference = value.wrapping_sub(previous);
+        previous = value;
+        i64::from(difference)
+    });
+    sequence_of(&coded(differences, Width::Bits32), out)
 }
 
 /// `values` as a compressed 64-bit integer sequence.
@@ -220,22 +257,18 @@ pub(super) fn wide_integers(values: &[i64], out: &mut Vec<u8>) -> Result<(), Cod
         return sequence_of(&[], out);
     }
     let mut previous = 0_i64;
-    let differences: Vec<i64> = values
-        .iter()
-        .map(|value| {
-            // wrapping-exception: integer differences are modulo 2^64 (spec §9.4)
-            let difference = value.wrapping_sub(previous);
-            previous = *value;
-            difference
-        })
-        .collect();
-    sequence_of(&coded(&differences, Width::Bits64), out)
+    let differences = values.iter().map(move |value| {
+        // wrapping-exception: integer differences are modulo 2^64 (spec §9.4)
+        let difference = value.wrapping_sub(previous);
+        previous = *value;
+        difference
+    });
+    sequence_of(&coded(differences, Width::Bits64), out)
 }
 
 /// `values` as indices of a compressed 32-bit sequence.
 pub(super) fn indices(values: &[u32], out: &mut Vec<u8>) -> Result<(), CodecError> {
-    let signed: Vec<i32> = values.iter().map(|value| value.cast_signed()).collect();
-    integers(&signed, out)
+    sequence32(values.iter().map(|value| value.cast_signed()), out)
 }
 
 #[cfg(test)]

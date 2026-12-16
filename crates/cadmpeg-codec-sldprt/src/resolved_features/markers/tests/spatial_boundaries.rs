@@ -305,3 +305,36 @@ fn current_indexed_spatial_xyz_points_accept_terminal_geometry_tails() {
         .copy_from_slice(&1u16.to_le_bytes());
     assert_eq!(marker_spatial_coordinates(&invalid_terminal_tail, 4), None);
 }
+
+#[test]
+fn spatial_point_construction_reads_selector_or_remains_absent() {
+    use super::super::super::LEGACY_SKETCH_MARKER;
+    use crate::layout::sketch_record_head as head;
+    use crate::resolved_features::markers::spatial_marker_construction;
+    for (selector, expected) in [(4u16, false), (12u16, true)] {
+        let mut payload = compact_spatial_point();
+        payload[head::SELECTOR..head::SELECTOR + 2].copy_from_slice(&selector.to_le_bytes());
+        assert_eq!(spatial_marker_construction(&payload, 0), Some(expected));
+    }
+
+    for (selector, expected) in [(0x04u8, false), (0x0cu8, true)] {
+        let mut packed = vec![0u8; 74];
+        packed[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
+        packed[5..13].fill(0xff);
+        packed[19..23].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
+        packed[23..25].copy_from_slice(&1u16.to_le_bytes());
+        packed[29] = selector;
+        packed[40..48].copy_from_slice(&1.0f64.to_le_bytes());
+        assert_eq!(spatial_marker_construction(&packed, 0), Some(expected));
+
+        let mut compact = vec![0u8; 68];
+        compact[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
+        compact[5..13].fill(0xff);
+        compact[19..23].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
+        compact[23..25].copy_from_slice(&1u16.to_le_bytes());
+        compact[31] = selector;
+        assert_eq!(spatial_marker_construction(&compact, 0), Some(expected));
+    }
+
+    assert_eq!(spatial_marker_construction(&[], 0), None);
+}

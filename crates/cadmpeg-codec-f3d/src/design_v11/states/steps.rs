@@ -15,7 +15,7 @@ use cadmpeg_ir::ids::{BodyId, ProceduralCurveId, ProceduralSurfaceId};
 use cadmpeg_ir::schema::ArenaRecord;
 use cadmpeg_ir::unknown::UnknownRecord;
 
-use crate::decode::geometry_admission::Note;
+use crate::geometry_admission::Note;
 use crate::history::stored_states::patch::{Candidates, DirtyArenas};
 use crate::history::stored_states::{Revisions, Sink, Slots, StateRecords, Want};
 

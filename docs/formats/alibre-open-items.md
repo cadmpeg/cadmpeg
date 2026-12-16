@@ -32,7 +32,7 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** Which entities and attributes store a pattern, mirror, shell, thread, draft, and rib, and which attributes of a sweep state its condition, its orientation, and its other settings?
 
-**Known.** `alibre.md` §4 lists the operation entities of the extrusion, revolution, fillet, chamfer, hole, loft, sweep, offset plane, and sketch. A sweep of a circle along a path of two lines and an arc (P10a, P10b) stores the profile sketch at attribute 2 and the path sketches at attribute 3 of `SWEEPSKETCHOPERATION`. Its other attributes are the integer 0, three nulls, a logical `.F.`, the integer 2, a `SWEEPENTIREPATHCONDITION` record with no attribute, and a logical `.F.`; the decoder does not map them and reports `alibre/history.sweep-settings-unmapped`. A state with another operation entity is a `DESIGNSTATE` whose operation attribute references that entity. The decoder keeps the state as a native feature named after the entity and reports `alibre/history.operation-unmapped`.
+**Known.** `alibre.md` §4 lists the operation entities of the extrusion, revolution, fillet, chamfer, hole, loft, sweep, offset plane, and sketch. A sweep of a circle along a path of two lines and an arc (P10a, P10b) stores the profile sketch at attribute 2 and the path sketches at attribute 3 of `SWEEPSKETCHOPERATION`. Its other attributes are the integer 0, three nulls, a logical `.F.`, the integer 2, a `SWEEPENTIREPATHCONDITION` record with no attribute, and a logical `.F.`; the decoder does not map them and reports `alibre/history.sweep-settings-unmapped`. A state with another operation entity is a `DESIGNSTATE` whose operation attribute references that entity. A sweep profile and each planar path sketch use the same whole-sketch selection as an extrusion profile. A `DESIGNSKETCHXYZ` path has no decoded sketch state and reports `alibre/history.sweep-sketch-unresolved` with its role and record class. The decoder keeps the state as a native feature named after the entity and reports `alibre/history.operation-unmapped`.
 
 **Need.** Parts with one feature of each family, saved in turn, with the new entity families compared against the state list. A sweep saved with each setting changed in turn (a partial path condition, a twist, a guide curve, a corner type, a path of several sketches, and a profile that is not a circle), with the attributes compared against the settings.
 
@@ -60,13 +60,29 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Need.** The `FF` and `BF` records of a revolution and of a loft, with the cap of each; the signature of an edge or a face used by a feature other than a fillet or a sketch (a hole direction, an extrusion to a face); and a face that a later feature merges with another, to show what its record then names.
 
+### ALB-16. Variable fillet chain origin
+
+**Question.** Which stored relation binds attribute 3 of `FILLETOPERATION` to an endpoint of the selected edge?
+
+**Known.** A variable `FILLETOPERATION` has an empty list at attribute 0, one `OPERATIONTARGETPROXY` at attribute 1, null at attribute 2, one `DOUBLEPARAMETER` in each list at attributes 3 and 4, and false logicals at attributes 5 and 6. The proxy has null at attribute 0, a `TOPOLOGYSIGNATURE` at attribute 1, and the integers `0,0,3,0` at attributes 2 to 5. The signature selects an edge by its two adjacent faces. The radius at attribute 3 applies at the sketch-plane end in the form described in `alibre.md` §4.5. These attributes give no explicit vertex or station point. The decoder binds the start vertex for a single edge between two lateral faces of one extrusion when its unsplit `FF` cap resolves. Other forms retain `alibre/history.variable-fillet-direction-assumed`.
+
+**Need.** Save a variable fillet on a revolution with reversed start and end radii, then repeat on a multiple-edge chain. Compare historical edge vertex order and coedge sense with the STEP geometry; the proxy integer tuple alone does not distinguish an endpoint.
+
 ### ALB-08. Loft settings and sketch constraint kinds
 
 **Question.** What do the loft attributes after the section list state, and which kinds of `CONSTRAINTPAIRUV` besides 2, 4, and 6 exist?
 
-**Known.** `LOFTOPERATION` holds after the section list an empty list, the integer 2048, two lists of two reals `(1.,1.)` and `(0.1,0.1)` and `(0.,0.)`, a list of two logicals, the integer 4, and a logical. A `CONSTRAINTPAIRUV` of another kind, or with another pair of operands, is reported by `alibre/history.sketch-constraint-unmapped`.
+**Known.** `CONSTRAINTDISTANCEUV` holds two point references at attribute 0 and an aligned distance at attribute 2. The decoder maps it when the decoded point separation agrees. Unmapped constraint losses state the class, pair-kind code, and reader reason. `LOFTOPERATION` holds after the section list an empty list, the integer 2048, two lists of two reals `(1.,1.)` and `(0.1,0.1)` and `(0.,0.)`, a list of two logicals, the integer 4, and a logical. A `CONSTRAINTPAIRUV` of another kind, or with another pair of operands, is reported by `alibre/history.sketch-constraint-unmapped`.
 
 **Need.** A loft with tangent end conditions and a changed section count, and sketches with one constraint of each kind (tangent, equal, perpendicular, dimension), with the records compared.
+
+### ALB-15. Counterbore parameter order
+
+**Question.** Which roles do the three counterbore parameters have?
+
+**Known.** `COUNTERBOREDHOLE` attribute 1 holds three parameter references. Attribute 2 references the end condition. The decoder reads the list as bore diameter, recess diameter, and recess depth with `alibre/history.hole-shape-assumed`.
+
+**Need.** Save a counterbore with each diameter and depth changed in turn. Compare the parameter references.
 
 ### ALB-13. Spatial sketch curves and constraints
 
@@ -133,3 +149,11 @@ This document uses ASD-STE100 Simplified Technical English.
 **Known.** Attribute 10 of the inclusion states a flexible subassembly, and attribute 27 of the configuration lists the flexible inclusions. A hidden nested member stores true at attribute 3 and is named by the hidden list of the configuration (`alibre.md` §5.2.2). The decoder states both. The API could not suppress a nested component, and it could not move a child of a flexible instance.
 
 **Need.** A subassembly with one suppressed component, and a flexible subassembly with a moved component, with the members, the configuration lists, and the placement compared.
+
+### ALB-17. Extrusion, revolution, and sweep output body form
+
+**Question.** Which records distinguish solid and thin extrusion, revolution, and sweep output?
+
+**Known.** The decoder leaves these body forms unset. `LOFTOPERATION` has solid output; the loft record has no thickness parameter.
+
+**Need.** Save each thin variant with a changed thickness and compare its operation and parameter records.

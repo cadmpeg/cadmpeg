@@ -2458,6 +2458,14 @@ impl WireWalk for SheetMetalKind {
             } => {
                 corners.walk_wire(owner, out);
             }
+            Self::CornerSeam {
+                seam: _,
+                rule: _,
+                relief: _,
+                corners,
+            } => {
+                corners.walk_wire(owner, out);
+            }
             Self::ExtendWall { to, edge } => {
                 to.walk_wire(owner, out);
                 edge.walk_wire(owner, out);

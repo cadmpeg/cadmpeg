@@ -129,8 +129,9 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
         .iter()
         .map(|row| row.arena)
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(crate::native::F3D_FAMILIES.len(), 97);
+    assert_eq!(crate::native::F3D_FAMILIES.len(), 99);
     assert!(catalogue_names.contains("cam_tool_documents"));
+    assert!(catalogue_names.contains("sketch_derivations"));
     assert!(catalogue_names.contains("asm_face_boundaries"));
     assert!(catalogue_names.contains("display_poses"));
     assert!(catalogue_names.contains("design_intent_failures"));
@@ -1569,7 +1570,7 @@ fn write_path_protein_bounds_remain_local_constants() {
     // The write-path rewriter has no DecodeContext and keeps these local caps.
     assert_eq!(crate::container::MAX_ARCHIVE_BYTES, 256 * 1024 * 1024);
     assert_eq!(
-        crate::container::MAX_INFLATED_ENTRY_BYTES,
+        crate::zip_write::MAX_INFLATED_ENTRY_BYTES,
         128 * 1024 * 1024
     );
 }

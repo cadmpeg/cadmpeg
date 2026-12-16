@@ -1667,16 +1667,14 @@ impl DesignAssemblyOperandPath {
         self.identity_pair_words = words;
         Ok(self)
     }
-    /// This path with the occurrence identity lists that follow its identity
-    /// GUIDs, two entries per pair, in source order after its first
-    /// occurrence. A continued path keeps each record's pairs, so a pair can
-    /// precede a continuation's identities.
+    /// This path with the ordered occurrence lists after its identity GUIDs.
+    /// A continued path keeps each record's lists before the next record's lists.
     pub(crate) fn with_occurrence_lists(
         mut self,
         lists: Vec<Vec<Located<DesignOccurrenceKey>>>,
     ) -> Result<Self, String> {
-        if lists.iter().any(|list| list.len() < 2) {
-            return Err("occurrence_lists must hold at least two keys per list".into());
+        if lists.iter().any(Vec::is_empty) {
+            return Err("occurrence_lists must hold at least one key per list".into());
         }
         let mut previous = self
             .occurrence_guids

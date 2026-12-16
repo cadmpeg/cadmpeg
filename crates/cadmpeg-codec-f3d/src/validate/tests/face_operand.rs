@@ -216,3 +216,15 @@ fn a_face_operand_next_index_agrees_with_the_header_at_its_next_offset() {
     assert!(matches_next(None, 105, false));
     assert!(!matches_next(None, 105, true));
 }
+
+#[test]
+fn draft_neutral_plane_admits_face_and_bounded_face_recipes() {
+    use super::super::face_operands::draft_face_recipe_admitted as admitted;
+    use crate::records::recipes::ConstructionRecipeKind as Kind;
+    use crate::records::topology::extrude_selection::DesignOperandRole as Role;
+    assert!(admitted(Role::ROLE_0X21, Kind::Face));
+    assert!(admitted(Role::ROLE_0X21, Kind::BoundedFace));
+    assert!(admitted(Role::ROLE_0X10, Kind::BoundedFace));
+    assert!(!admitted(Role::ROLE_0X10, Kind::Face));
+    assert!(!admitted(Role::ROLE_0X5, Kind::BoundedFace));
+}

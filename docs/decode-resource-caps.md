@@ -1,24 +1,24 @@
 # Decode resource caps
 
-Classifies every limit that bounds decoding and defines its exhaustion behavior. Consult this guide before introducing a bound; keep codec-local limits out of `ResourceLimits`.
+This guide classifies every resource bound used during decoding and defines its behavior at exhaustion. Consult it before introducing a new bound, and keep codec-local limits out of `ResourceLimits`.
 
-Exact profile numbers and proportional-allowance constants live in `ResourceLimits::desktop()` and `ResourceLimits::service()` in `crates/cadmpeg-core/src/decode/policy.rs`, which is authoritative.
+Exact profile numbers and proportional-allowance constants are defined by `ResourceLimits::desktop()` and `ResourceLimits::service()` in [`crates/cadmpeg-core/src/decode/policy.rs`](../crates/cadmpeg-core/src/decode/policy.rs), which is authoritative.
 
 ## Policy kinds
 
 Classification follows the outcome at exhaustion:
 
-1. **Format or reader invariant (`1`).** A fixed structural bound defined by the format or reader (field width, fixed record layout, framing window, admitted degree). Violations fail as malformed, unsupported, or non-matching independently of policy profile.
+1. **Format or reader invariant (`1`).** A fixed structural bound defined by the format or reader (field width, fixed record layout, framing window, admitted degree). Violations fail as malformed, unsupported, or non-matching independently of the policy profile.
 2. **Per-input bound (`2`).** Bounds a file-declared count, size, or nesting depth before allocation, copy, or expansion (validated against remaining bytes with `bounded_len`, `View::counted`, `take`, or codec helpers). Excess refuses or skips the record or decode without tripping the session fuse.
-3. **Session ceiling (`3`).** Exclusively `ResourceLimits` fields. `DecodeContext` enforces `max_input_bytes`, `max_decompressed_bytes_total`, `max_decompressed_bytes_per_expand`, `max_retained_bytes`, `max_entities`, and `max_recursion_depth`; excess refuses the session and sets the fuse. Document reads also enforce `max_state_chain_depth` on evaluation base chains (refusing cycles as malformed and deep chains with `CodecError::ResourceLimit` without setting a fuse). Document and expression depths (`MAX_DOCUMENT_DEPTH`, `MAX_EXPRESSION_DEPTH`) are CADIR wire bounds (section 2.5).
-4. **Local work cap (`4`).** Bounds a search, solver iteration, derived walk, or derived output size via `WorkBudget` or a local counter. Exhaustion skips that item with a loss and leaves the session usable. Fixed caps apply only per item; shared cross-decode counters must scale with input size plus a fixed floor so larger models keep parity with smaller ones.
+3. **Session ceiling (`3`).** Exclusively `ResourceLimits` fields. `DecodeContext` enforces `max_input_bytes`, `max_decompressed_bytes_total`, `max_decompressed_bytes_per_expand`, `max_retained_bytes`, `max_entities`, and `max_recursion_depth`; excess refuses the session and sets the fuse. Document reads also enforce `max_state_chain_depth` on evaluation base chains, refusing cycles as malformed and deep chains with `CodecError::ResourceLimit` without setting a fuse. Document and expression depths (`MAX_DOCUMENT_DEPTH`, `MAX_EXPRESSION_DEPTH`) are CADIR wire bounds ([section 2.5](cadir-v11.md#25-wire-form)).
+4. **Local work cap (`4`).** Bounds a search, solver iteration, derived walk, or derived output size via `WorkBudget` or a local counter. Exhaustion skips that item with a loss and leaves the session usable. Fixed caps apply only per item; shared cross-decode counters must scale with input size plus a fixed floor so larger models retain parity with smaller ones.
 
-Constants outside decode bounding (numeric limits, encode/CLI bounds, non-semantic cache sizes) use kind **`N`**.
+Constants outside decode bounding (numeric limits, encode/CLI bounds, and non-semantic cache sizes) use kind **`N`**.
 
 ## Exhaustion outcomes
 
 - **Session ceiling:** `DecodeBudget::charge` records the refusal (`ResourceDimension`: `InputBytes`, `DecompressedBytes`, `RetainedBytes`, `Entities`, `RecursionDepth`; `ResourceFailure`: `BudgetExceeded`, `AllocationFailed`) and trips the fuse. Subsequent charges and `DecodeContext::finish_session` return that refusal even if intermediate code caught it. Allocation failures in `alloc_filled`, `concat_views`, `concat_retained`, and Zstd decoding fuse as `RetainedBytes` / `AllocationFailed`. Only `cadmpeg-core` sets the fuse.
-- **Local work cap:** on `WorkBudget::exhausted`, drop the in-progress item and emit a loss naming the bound. Use `WorkBudget::charging_slice` for nested phases (child caps at the lesser of its limit and the parent's remainder, charging upward without exhausting the parent when the child stops) and `WorkBudget::recursion_guard` for local recursion. Use detached `child_slice` + `consume_child` only for isolated phases consumed before the parent charges again.
+- **Local work cap:** on `WorkBudget::exhausted`, drop the in-progress item and emit a loss naming the bound. For nested phases, use `WorkBudget::charging_slice`: the child caps at the lesser of its own limit and the parent's remainder, charging work upward as it runs without exhausting the parent if the child stops early. Use `WorkBudget::recursion_guard` for local recursion, and use detached `child_slice` plus `consume_child` only for isolated phases that must be consumed before the parent charges again.
 - **Per-input bound:** refuses or skips one record or decode without fusing the session.
 
 Always use checked arithmetic and treat overflow as excess.
@@ -28,32 +28,32 @@ Always use checked arithmetic and treat overflow as excess.
 `max_decompressed_bytes_total`, `max_decompressed_bytes_per_expand`, and `max_retained_bytes` apply an input-proportional allowance: `min(ceiling, base + per_input_byte * input_len)` (overflow clamps to `ceiling`). Input bytes, entities, and recursion depth apply their ceilings directly.
 
 - `begin_expand` checks declared sizes against per-expand and remaining total allowances; `ExpandWriter::write` charges each chunk.
-- `open_zstd` checks frame window sizes before allocating a decoder (treating oversized windows as kind-2 `NotImplemented` so callers skip that member with a loss).
+- `open_zstd` checks frame window sizes before allocating a decoder, treating oversized windows as kind-2 `NotImplemented` so callers skip that member with a loss.
 - Codecs reading declared sizes compare against `DecodeContext::per_expand_allowance()` before calling `begin_expand`.
 - Already-loaded inputs start with `DecodeContext::for_loaded_input`, passing physical byte length.
 
 ## Retained bytes and XML/JSON charging
 
-Retained bytes charge exclusively through `DecodeContext::retain_bytes` at three chokepoints:
+Retained bytes are charged exclusively through `DecodeContext::retain_bytes` at three chokepoints:
 
 - native record text (`NativeRecord` serialization and unknown-record attachment in `cadmpeg-ir`);
 - arena buffers (`concat_views`, `concat_retained` in `cadmpeg-core`);
-- retained codec copies (raw records, logical streams, mesh channels, embedded images, Parasolid streams).
+- retained codec copies (raw records, logical streams, mesh channels, embedded images, and Parasolid streams).
 
 Decompression output charges decompressed bytes only. Working parse trees and caches are bounded by pre-parse estimates, per-input bounds, entity charges, and work caps.
 
-- **`parse_xml` / `parse_input_xml`:** pre-scans XML depth (charging `enter_nested`) and estimates `roxmltree 0.21.1` allocation plus namespace-comparison work, charging `max_decompressed_bytes_total` directly (no proportional scaling) and fusing on refusal. `parse_input_xml` also charges attributes and distinct namespace prefixes as entities.
+- **`parse_xml` / `parse_input_xml`:** pre-scans XML depth (charging `enter_nested`) and estimates `roxmltree 0.21.1` allocation plus namespace-comparison work, charging `max_decompressed_bytes_total` directly without proportional scaling and fusing on refusal. `parse_input_xml` also charges attributes and distinct namespace prefixes as entities.
 - **`parse_json_value` / `parse_json`:** pre-scans nesting depth and estimates `serde_json::Value` tree bytes from delimiter counts against `max_decompressed_bytes_total`.
 
 ## Retained-byte availability and scratch decodes
 
-`DecodeContext::retained_bytes_available()` returns remaining retained-byte allowance (or `0` once fused) without charging or fusing. Use it strictly to skip optional enrichment with a loss before building (for example, Fusion `admit_history_binding` skipping delta-state binding with `history.binding-budget-exceeded`, followed by `MAX_HISTORY_BINDING_WORK` / `history.binding-work-exceeded`). Built enrichment still charges `retain_bytes`.
+`DecodeContext::retained_bytes_available()` returns the remaining retained-byte allowance (or `0` once fused) without charging or fusing. Use it strictly to skip optional enrichment with a loss before building (for example, Fusion `admit_history_binding` skipping delta-state binding with `history.binding-budget-exceeded`, followed by `MAX_HISTORY_BINDING_WORK` / `history.binding-work-exceeded`). Built enrichment still charges `retain_bytes`.
 
-`DecodeContext::scratch` runs optional evidence work (such as Inventor history bodies, state views, profile wires, and Loft/key probes) in a separate arena and allowance scaled by carrier length. Kept results admit bytes and entities together; refusal drops that evidence without fusing the session. F3Z composition applies identical evidence allowances at every position.
+`DecodeContext::scratch` isolates optional evidence work—such as Inventor history bodies, state views, profile wires, and Loft or key probes—in a separate arena whose allowance scales with carrier length. Kept results admit their bytes and entities together into the main session, whereas a refusal drops only that evidence without fusing the session. F3Z composition applies identical evidence allowances at every assembly position.
 
 ## Scan limits
 
-`ScanLimits` (`crates/cadmpeg-core/src/scan/mod.rs`) bounds feature-only design scans via a cumulative `ScanBudget`. Exhaustion halts the scan with `StopReason` while preserving already-admitted rows.
+`ScanLimits` in [`crates/cadmpeg-core/src/scan/mod.rs`](../crates/cadmpeg-core/src/scan/mod.rs) bounds feature-only design scans via a cumulative `ScanBudget`. Exhaustion halts the scan with `StopReason` while preserving already-admitted rows.
 
 | Field | Default | `StopReason` |
 | --- | --- | --- |
@@ -68,7 +68,7 @@ Parser and result storage charge `retained_bytes` before allocation and call `Sc
 
 ## Production classifications
 
-Every production `const MAX_*` carries `// resource-cap: MAX_NAME = KIND` on the line before its declaration. Run `python3 scripts/check-resource-caps.py` to verify all markers and print current counts.
+Every production `const MAX_*` requires a `// resource-cap: MAX_NAME = KIND` marker on the line immediately before its declaration. Run `python3 scripts/check-resource-caps.py` to verify all markers and print current counts.
 
 ### `WorkBudget::new` sites without a `MAX_*` constant
 
@@ -97,27 +97,31 @@ Sites forwarding a `MAX_*` parameter (CATIA mesh-quotient face slice, zero-entit
 
 ## Routing new bounds and codec summary
 
-Routing rules:
+### Routing rules
 
-- File-declared count/size: kind `2`; validate against remaining bytes and allocate via `alloc_filled`.
-- Input recursion: charge `enter_nested`; add a local depth constant only when the format defines one.
-- Decompression: route through `begin_expand` (check kind-2 codec limits beforehand).
-- Kept document bytes: charge `retain_bytes`.
-- Emitted entities: charge `admit_entities` or `charge_entities`.
-- Searches, solvers, derived walks: named `WorkBudget` + `charging_slice`; skip with a loss at exhaustion.
-- Optional pre-sized enrichment: check `retained_bytes_available()` and skip with a loss.
+| Construct | Kind | Mechanism and exhaustion handling |
+| --- | --- | --- |
+| File-declared count or size | `2` | Validate against remaining bytes and allocate via `alloc_filled`. |
+| Input recursion | `3` | Charge `enter_nested`; add a local depth constant only when the format defines one. |
+| Decompression | `2` + `3` | Check kind-2 codec limits first, then expand through `begin_expand`. |
+| Kept document bytes | `3` | Charge `retain_bytes`. |
+| Emitted entities | `3` | Charge `admit_entities` or `charge_entities`. |
+| Searches, solvers, derived walks | `4` | Bound with a named `WorkBudget` and `charging_slice`; skip the item with a loss at exhaustion. |
+| Optional pre-sized enrichment | `3` / `4` | Check `retained_bytes_available()` before building and skip with a loss when exhausted. |
 
-Per-codec routing notes:
+### Per-codec routing notes
 
-- **STEP:** nesting, anchor/REFERENCE, style, PMI, unit, and pcurve walks charge `enter_nested` with memoized visited sets; tessellation association caps at `MAX_ITEM_PLACEMENTS`; anchor/REFERENCE payload caps omit overflowing items as `decode/record.undecoded`; occurrence expansion caps at `MAX_OCCURRENCES` and `max_recursion_depth`.
-- **Creo View (`.pvz`):** PVS child lists charge `enter_nested` and entities; PVS/OL GZIP streams expand through `begin_expand`; string-pool text entering the model charges `retain_bytes`; occurrences cap at `MAX_OCCURRENCES` and `max_recursion_depth`.
-- **OpenUSD:** prim bodies, metadata, collections, time samples, variants, and composition arcs charge `enter_nested` (cycle detection reports a loss) and entities; prim names and tessellation arrays charge `retain_bytes`.
-- **IGES:** occurrence expansion, Type 124 chains, and composite flattening charge `enter_nested` (clamped to `max_recursion_depth`); planar polyline checks share `PlanarPairBudget`; Bezier operations check `MAX_BEZIER_BLENDS`.
-- **Rhino:** instance expansion uses `ExpansionBudget`; mesh inflation charges decompression ceilings, and `MeshBudget` skips individual meshes without fusing.
-- **NX:** `GeometryWorkBudget` slices report `intersection.pcurve-completion-bounded` or `geometry.adaptive-work-bounded`; source scans, `MAX_STABLE_GRAPH_WORK`, and `MAX_ARITHMETIC_WORK` report `source.scan-bounded`, `native.record-identity-bounded`, and `container.display-jt-arithmetic-lane-bounded` (unresolvable Display-JT meshes drop with `carrier.display-jt-tessellations-dropped`).
-- **Fusion (`.f3d`):** recipe, pattern, parameter-order, spatial-profile, extrude-profile, and history-binding bounds report losses naming their constant; history binding checks `retained_bytes_available()`.
-- **FreeCAD:** link-array occurrences admit against `max_entities` before building; sketch profile chaining uses one `WorkBudget` per sketch.
-- **Creo:** relation evaluation bounds text with `curve-expression.text-capped`; spline, plane-support, and section-sign caps skip individual items with losses.
-- **Inventor:** measures shared parameter expression nodes once, skipping past `MAX_EXPRESSION_TEXT_BYTES` (`parameter.expression-bounded`) and charging emitted text to `retain_bytes`.
-- **SAT/ASM:** no production `MAX_*` constants.
-- **CATIA:** zero-entity, object-stream, `7C02` catalog, planar-loop, and B5 caps emit bound-specific losses; standard-family evidence searches emit `topology.standard-search-bounded`, and topology-search exhaustion reports bounded topology search exhaustion.
+| Codec | Routing summary |
+| --- | --- |
+| STEP | Nesting, anchor/`REFERENCE`, style, PMI, unit, and pcurve walks charge `enter_nested` with memoized visited sets; tessellation association caps at `MAX_ITEM_PLACEMENTS`; anchor/`REFERENCE` payload caps omit overflowing items as `decode/record.undecoded`; occurrence expansion caps at `MAX_OCCURRENCES` and `max_recursion_depth`. |
+| Creo View (`.pvz`) | PVS child lists charge `enter_nested` and entities; PVS and OL GZIP streams expand through `begin_expand`; string-pool text entering the model charges `retain_bytes`; occurrences cap at `MAX_OCCURRENCES` and `max_recursion_depth`. |
+| OpenUSD | Prim bodies, metadata, collections, time samples, variants, and composition arcs charge `enter_nested` (cycle detection emits a loss) and entities; prim names and tessellation arrays charge `retain_bytes`. |
+| IGES | Occurrence expansion, Type 124 chains, and composite flattening charge `enter_nested` (clamped to `max_recursion_depth`); planar polyline checks share `PlanarPairBudget`; Bezier operations check `MAX_BEZIER_BLENDS`. |
+| Rhino | Instance expansion uses `ExpansionBudget`; mesh inflation charges decompression ceilings, and `MeshBudget` skips individual meshes without fusing. |
+| NX | `GeometryWorkBudget` slices emit `intersection.pcurve-completion-bounded` or `geometry.adaptive-work-bounded`; source scans, `MAX_STABLE_GRAPH_WORK`, and `MAX_ARITHMETIC_WORK` emit `source.scan-bounded`, `native.record-identity-bounded`, and `container.display-jt-arithmetic-lane-bounded` (unresolvable Display-JT meshes drop with `carrier.display-jt-tessellations-dropped`). |
+| Fusion (`.f3d`) | Recipe, pattern, parameter-order, spatial-profile, extrude-profile, and history-binding bounds emit losses naming their constant; history binding checks `retained_bytes_available()`. |
+| FreeCAD | Link-array occurrences admit against `max_entities` before building; sketch profile chaining uses one `WorkBudget` per sketch. |
+| Creo | Relation evaluation bounds text with `curve-expression.text-capped`; spline, plane-support, and section-sign caps skip individual items with losses. |
+| Inventor | Measures shared parameter expression nodes once, skipping past `MAX_EXPRESSION_TEXT_BYTES` (`parameter.expression-bounded`) and charging emitted text to `retain_bytes`. |
+| SAT/ASM | Defines no production `MAX_*` constants. |
+| CATIA | Zero-entity, object-stream, `7C02` catalog, planar-loop, and B5 caps emit bound-specific losses; standard-family evidence searches emit `topology.standard-search-bounded`; local topology-search exhaustion leaves the candidate unsolved as `TopologySearchExhausted` (recorded in coverage). |

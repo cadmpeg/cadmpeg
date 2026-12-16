@@ -20,6 +20,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(crate) mod graph_ops;
 
+pub(crate) fn brep_identity_namespace(entry: &str) -> Option<&str> {
+    entry.rsplit('/').next()?.strip_prefix("BREP.")
+}
+
 fn merge_brep_counts(target: &mut BTreeMap<String, usize>, source: BTreeMap<String, usize>) {
     for (kind, count) in source {
         *target.entry(kind).or_default() += count;
@@ -131,7 +135,7 @@ impl Brep {
         let mut asm = other.asm;
         macro_rules! append_vecs {
             ($($field:ident),+ $(,)?) => {
-                $(self.asm.$field.append(&mut asm.$field);)+
+                $(append_vec(&mut self.asm.$field, &mut asm.$field);)+
             };
         }
         append_vecs!(
@@ -165,6 +169,8 @@ impl Brep {
             unknowns,
             annotation_records,
             unbounded_faces,
+            undecoded_procedural_curve_edges,
+            approximated_procedural_curve_edges,
         );
         self.asm.stats.mesh_surface_faces += asm.stats.mesh_surface_faces;
         self.asm.stats.nurbs_surfaces += asm.stats.nurbs_surfaces;
@@ -186,7 +192,7 @@ impl Brep {
         let mut other = Self { asm, ..other };
         macro_rules! append_derived {
             ($($field:ident),+ $(,)?) => {
-                $(self.$field.append(&mut other.$field);)+
+                $(append_vec(&mut self.$field, &mut other.$field);)+
             };
         }
         append_derived!(
@@ -195,6 +201,16 @@ impl Brep {
             persistent_subentity_tags,
             creation_timestamps,
         );
+    }
+}
+
+/// Moves the elements of `from` to the end of `to`, without a copy where
+/// `to` is empty.
+fn append_vec<T>(to: &mut Vec<T>, from: &mut Vec<T>) {
+    if to.is_empty() {
+        std::mem::swap(to, from);
+    } else {
+        to.append(from);
     }
 }
 

@@ -37,6 +37,7 @@ pub(crate) mod primitives;
 pub(crate) mod rib;
 pub(crate) mod scope;
 pub(crate) mod scope_joint;
+pub(crate) mod scope_layout;
 pub(crate) mod sheet_metal;
 pub(crate) mod silhouette_split;
 pub(crate) mod split_face;
@@ -47,6 +48,7 @@ mod test_support;
 #[cfg(test)]
 mod tests;
 pub(crate) mod thread;
+pub(crate) mod timeline_group;
 pub(crate) mod unstitch;
 pub(crate) mod work_axes;
 pub(crate) mod work_geometry;

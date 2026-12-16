@@ -3,7 +3,6 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::dressup::{
@@ -19,7 +18,7 @@ use super::read::Read;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadForm};
+use crate::records::feature::thread::DesignThreadConstruction;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 mod helix_hand;
@@ -132,11 +131,10 @@ fn detail(
     scope: &DesignParameterScope,
     source: &mut Source<'_>,
 ) {
-    let starts_off = matches!(stored.form, DesignThreadForm::CompactExtended(_))
-        && source
-            .read
-            .local_owner(scope, 0)
-            .is_some_and(|owner| owner.evaluated_value().get() > 0.0);
+    let starts_off = source
+        .read
+        .local_owner(scope, 0)
+        .is_some_and(|owner| owner.evaluated_value().get() > 0.0);
     if starts_off {
         source.unstated("the start of the thread");
     }
@@ -264,7 +262,7 @@ fn spec(stored: &DesignThreadConstruction, length: Option<ThreadLength>) -> Thre
             standard: stored.profile.clone(),
             kind: None,
             size: Some(Dimension::Literal(stored.designation.clone())),
-            class: stored.class().and_then(NonBlankString::new),
+            class: Some(stored.class.clone()),
         }),
         major_diameter: millimetres(stored.diameters.major()),
         minor_diameter: millimetres(stored.diameters.minor()),

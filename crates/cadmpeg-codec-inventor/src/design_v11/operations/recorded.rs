@@ -12,7 +12,8 @@ use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetal;
 use cadmpeg_ir::design::ops::{body as body_ops, swept as new};
-use cadmpeg_ir::design::options::{BooleanOp, SymmetricMeasure};
+use cadmpeg_ir::design::options::{BooleanOp, ProjectionDirection, SymmetricMeasure};
+use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::NonzeroVector3;
 use cadmpeg_ir::units::UnitVector3;
@@ -20,8 +21,8 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::feature::maps::ProfileRead;
 use crate::feature::operation::operands::{ChamferSize, HoleEnd};
 use crate::feature::operation::{
-    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, Operation, PlaneTarget, SplitTool, Termination,
-    TrimSide,
+    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, Operation, PlaneTarget, SplitFaceTool,
+    SplitTool, Termination, TrimSide,
 };
 
 use super::selections::SketchData;
@@ -223,13 +224,37 @@ fn project(
                 }),
             )
         }
-        Operation::SplitFace { targets, plane } => body::split(
-            selections::native(targets)?,
-            body_ops::SplitTool::Plane(Box::new(swept::datum_plane(plane)?)),
-            Some(body_ops::Kept::All {
-                form: Some(body_ops::PieceForm::Faces),
-            }),
-        ),
+        Operation::SplitFace { targets, tool } => {
+            let (tools, method) = match tool {
+                SplitFaceTool::Plane { plane } => (
+                    body_ops::SplitTool::Plane(Box::new(swept::datum_plane(plane)?)),
+                    Some(body_ops::SplitMethod::Intersect),
+                ),
+                SplitFaceTool::Sketch { native, curves } => (
+                    body_ops::SplitTool::Geometry {
+                        tools: selections::grouped(
+                            curves
+                                .iter()
+                                .map(|id| selections::picked(PickTarget::SketchEntity(id.clone())))
+                                .collect(),
+                            native,
+                        )?,
+                        extend: None,
+                    },
+                    Some(body_ops::SplitMethod::Project(Box::new(
+                        ProjectionDirection::SketchNormal,
+                    ))),
+                ),
+            };
+            body::split_with_method(
+                selections::native(targets)?,
+                tools,
+                method,
+                Some(body_ops::Kept::All {
+                    form: Some(body_ops::PieceForm::Faces),
+                }),
+            )
+        }
         Operation::MoveBody {
             bodies,
             translation,
@@ -257,13 +282,24 @@ fn project(
             }))
         }
         Operation::Extrude {
+            profile_normal,
             profile,
             direction,
             origin,
             extent,
             op,
             solid,
-        } => return extrude(profile, *direction, origin, extent, *op, *solid, sketches),
+        } => {
+            return extrude(
+                profile,
+                (*direction, *profile_normal),
+                origin,
+                extent,
+                *op,
+                *solid,
+                sketches,
+            );
+        }
         Operation::Coil {
             profile,
             helix,
@@ -458,7 +494,7 @@ fn project(
 
 fn extrude(
     profile: &ProfileRead,
-    direction: UnitVector3,
+    direction: (UnitVector3, Option<bool>),
     origin: &ExtrudeOrigin,
     extent: &Extent,
     op: BodyBoolean,
@@ -466,9 +502,14 @@ fn extrude(
     sketches: SketchData<'_>,
 ) -> Projected<(FeatureOperation, Vec<String>)> {
     let mut reasons = Vec::new();
-    let travel = Some(new::ExtrudeDirection::Along {
-        direction: Box::new(swept::direction(NonzeroVector3::from(direction))?),
-        lengths_along_normal: None,
+    let travel = Some(match direction {
+        (_, Some(reversed)) => new::ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(reversed)),
+        },
+        (direction, None) => new::ExtrudeDirection::Along {
+            direction: Box::new(swept::direction(NonzeroVector3::from(direction))?),
+            lengths_along_normal: None,
+        },
     });
     let origin = Some(match origin {
         ExtrudeOrigin::ProfilePlane => new::ExtrudeOrigin::ProfilePlane,

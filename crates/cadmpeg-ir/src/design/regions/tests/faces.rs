@@ -7,10 +7,13 @@ use cadmpeg_core::nonblank_literal;
 use super::{
     arc, arrange, circle, construction, entity, entity_id, line, point, sketch, square_and_cut,
 };
-use crate::design::ids::SketchId;
+use crate::design::evaluation::EvaluationStatus;
+use crate::design::ids::{FeatureId, SketchId};
 use crate::design::names::{NativeName, NativeNameValue};
-use crate::design::ops::sketch::{Planar, PlanarCurve, SketchEntity};
-use crate::design::options::ProfileRef;
+use crate::design::ops::sketch::{
+    Planar, PlanarCurve, Sketch, SketchEntity, SketchLoop, SketchPlane, SketchSolve,
+};
+use crate::design::options::{LoopNesting, ProfileRef};
 use crate::design::regions::faces::LOOPS_MEET;
 use crate::design::regions::{Arrangement, Face, FaceUse, Projected, UNREAD_CURVE};
 use crate::design::selection::{
@@ -82,6 +85,7 @@ fn pick(target: PickTarget) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 
@@ -113,8 +117,8 @@ fn region(outer: &[Use<'_>], holes: &[&[Use<'_>]]) -> PickTarget {
     let ring = |ring: &[Use<'_>]| {
         ring.iter()
             .map(|(key, piece)| BoundaryUse {
-                entity: entity_id(key),
-                fragment: piece.map(|(index, count)| Fragment { index, count }),
+                fragment: piece.map(|(index, count)| Fragment::of(index, count)),
+                ..BoundaryUse::whole(entity_id(key))
             })
             .collect::<Vec<_>>()
     };
@@ -204,6 +208,95 @@ fn a_line_across_a_rectangle_bounds_two_faces() {
         taken(&arrangement, &entities(&whole)),
         Ok(vec![vec![right, left]])
     );
+}
+
+fn definition(loops: Vec<SketchLoop>) -> Sketch {
+    Sketch {
+        id: sketch(),
+        owner: FeatureId::mint("inventor:design:feature#synthetic").unwrap(),
+        name: None,
+        plane: SketchPlane::Block,
+        solve: SketchSolve {
+            state: None,
+            status: EvaluationStatus::Current,
+        },
+        loops,
+        native_options: crate::design::options::NativeOptions::new(),
+        source_settings: crate::design::options::NativeOptions::new(),
+        native_ref: None,
+    }
+}
+
+#[test]
+fn every_level_can_use_alternating_nesting_only_for_a_whole_single_face() {
+    let definition = definition(vec![]);
+    let rule = Some(LoopNesting::EveryLevel);
+    let outer = circle("outer", (0.0, 0.0), 3.0);
+    let disc = arrange(std::slice::from_ref(&outer));
+    assert_eq!(
+        disc.taken_as_alternate(&whole(), &definition, rule)
+            .unwrap(),
+        disc.taken(&whole()).unwrap()
+    );
+    assert!(disc
+        .taken_as_alternate(&entities(&["outer"]), &definition, rule)
+        .is_err());
+    let nested = arrange(&[outer, circle("inner", (0.0, 0.0), 1.0)]);
+    assert!(nested
+        .taken_as_alternate(&whole(), &definition, rule)
+        .is_err());
+    assert_eq!(
+        nested
+            .taken_as_alternate(&whole(), &definition, Some(LoopNesting::Alternate))
+            .unwrap(),
+        nested.taken(&whole()).unwrap()
+    );
+}
+
+#[test]
+fn loop_indices_select_stored_boundaries_not_face_numbers() {
+    let arrangement = arrange(&[
+        circle("inner", (0.0, 0.0), 1.0),
+        circle("middle", (0.0, 0.0), 2.0),
+        circle("outer", (0.0, 0.0), 3.0),
+    ]);
+    let ring = |key| SketchLoop::Boundary(vec![BoundaryUse::whole(entity_id(key))]);
+    let mut definition = definition(vec![
+        SketchLoop::Unread,
+        ring("inner"),
+        ring("middle"),
+        ring("outer"),
+        SketchLoop::Boundary(vec![]),
+    ]);
+    let indexed = |outer, holes| {
+        profile(vec![PickTarget::SketchLoopRegion {
+            sketch: sketch(),
+            outer,
+            holes,
+        }])
+    };
+    let selected = indexed(3, vec![1]);
+    let explicit = profile(vec![region(&[("outer", None)], &[&[("inner", None)]])]);
+    let expected = arrangement.taken(&explicit).unwrap();
+    assert_eq!(expected[0].len(), 2);
+    assert_eq!(
+        arrangement.taken_in(&selected, &definition).unwrap(),
+        expected
+    );
+    assert!(arrangement.taken(&selected).is_err());
+    for invalid in [
+        indexed(0, vec![]),
+        indexed(3, vec![0]),
+        indexed(3, vec![3]),
+        indexed(3, vec![1, 1]),
+        indexed(4, vec![]),
+        indexed(u32::MAX, vec![]),
+        indexed(1, vec![3]),
+    ] {
+        assert!(arrangement.taken_in(&invalid, &definition).is_err());
+    }
+    definition.id = SketchId::mint("inventor:design:sketch#other").unwrap();
+    assert!(arrangement.taken_in(&selected, &definition).is_err());
 }
 
 #[test]

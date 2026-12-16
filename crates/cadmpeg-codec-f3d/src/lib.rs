@@ -90,11 +90,11 @@ mod design;
 mod design_v11;
 mod dialect;
 mod f3z;
+mod f3z_observer;
+mod geometry_admission;
 mod scoped;
-pub use f3z::{
-    observe_f3z_members, F3zDecodedMember, F3zMember, F3zMemberKind, F3zMemberObserver, F3zPhase,
-    F3zSession,
-};
+pub use f3z::{F3zDecodedMember, F3zMember, F3zMemberKind, F3zSession};
+pub use f3z_observer::{observe_f3z_members, F3zMemberObserver, F3zPhase};
 mod history;
 mod history_records;
 mod ids;
@@ -106,6 +106,7 @@ mod materials;
 mod metastream;
 mod native;
 mod paramesh;
+mod record_ids;
 mod records;
 mod report;
 mod repro;
@@ -116,6 +117,7 @@ mod tsm;
 mod validate;
 mod writer;
 mod xref;
+mod xref_compose;
 mod zip_write;
 
 use cadmpeg_core::bytes::contains;
@@ -236,7 +238,7 @@ impl CodecBackend for F3dCodec {
     }
 
     fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-        decode::decode(ctx, root)
+        f3z::decode_input(ctx, root)
     }
 }
 
@@ -248,7 +250,6 @@ impl EncoderBackend for F3dCodec {
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     const EDIT_SUPPORT: EditSupport = EditSupport::UnverifiedHistory;
-    const REPORT_STALE_CURRENT: bool = false;
     type Target = Catalog;
     const TARGET: Catalog =
         Catalog::new(dialect::TARGETS, Some(0)).with_replay_rows(dialect::REPLAY_ROWS);

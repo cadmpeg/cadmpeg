@@ -28,16 +28,17 @@ use serde::{Deserialize, Serialize};
 
 use cadmpeg_ir::native::catalogue::{Catalogue, FamilyRow, Phase};
 
-use crate::decode::design_intent::DesignIntentFailure;
 use crate::history_records::{
     AsmBulletinBoard, AsmDeltaState, AsmHistoricalTransition, AsmHistory,
 };
 use crate::records::{
     act::{ActComponentLink, ActEntity, ActGuid, ActRegistryChannel, ActTableReference},
     bodies::{BodyVisibility, DesignBodyBinding, DesignBodyBounds, DesignBodyMember},
+    cam::{ManufacturingOperation, ManufacturingSetup, ManufacturingTool},
     canvas::DesignCanvasImage,
     configuration::DesignConfiguration,
     decal::{DesignDecalImage, DesignRecordHeader},
+    design_intent::DesignIntentFailure,
     dimension_locus_arenas::{DesignDimensionLocusPairs, DesignDimensionNullLocusPairs},
     dimensions::{
         DesignDimensionAnnotationFrame, DesignDimensionLocusGroup,
@@ -47,7 +48,7 @@ use crate::records::{
     feature::{
         assembly_features::DesignComponentOccurrence, new_component::DesignNewComponent,
         scope::DesignParameterScope, surface_ops::DesignSurfaceTrimOperation,
-        work_geometry::DesignEdgeTreatmentVertexOperand,
+        timeline_group::DesignTimelineGroup, work_geometry::DesignEdgeTreatmentVertexOperand,
     },
     mesh::DesignMeshFeature,
     parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner},
@@ -55,7 +56,8 @@ use crate::records::{
     recipes::{ConstructionRecipe, CreationTimestamp, DesignComponentNamingSpace},
     references::{DesignMaterialAssignment, LostEdgeReference, PersistentReference},
     sketch_geometry::{
-        SketchCurveIdentity, SketchGeometryGroup, SketchPoint, SketchSurface, SketchText,
+        SketchCurveIdentity, SketchDerivation, SketchGeometryGroup, SketchPoint, SketchSurface,
+        SketchText,
     },
     sketch_links::{PersistentDesignLink, PersistentSubentityTag, SketchCurveLink},
     sketch_placement::DesignSketchPlacement,
@@ -235,6 +237,7 @@ pub(crate) const F3D_ARENA_NAMES: &[&str] = &[
     "design_sheet_metal_settings",
     "design_sketch_placements",
     "design_surface_trim_operations",
+    "design_timeline_groups",
     "design_types",
     "display_poses",
     "edge_continuities",
@@ -248,6 +251,7 @@ pub(crate) const F3D_ARENA_NAMES: &[&str] = &[
     "persistent_subentity_tags",
     "sketch_curve_identities",
     "sketch_curve_links",
+    "sketch_derivations",
     "sketch_geometry_groups",
     "sketch_points",
     "sketch_relations",
@@ -1387,6 +1391,16 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         counts_toward_emptiness: true,
     },
     F3dFamilyRow {
+        arena: "design_timeline_groups",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            store_rows(namespace, ctx, row.arena, &model.design_timeline_groups)
+        },
+        len: |model| model.design_timeline_groups.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
         arena: "design_fillet_radius_groups",
         exactness: (),
         phase: Phase::ArenaOnly,
@@ -1732,6 +1746,16 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         counts_toward_emptiness: true,
     },
     F3dFamilyRow {
+        arena: "sketch_derivations",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            store_rows(namespace, ctx, row.arena, &model.sketch_derivations)
+        },
+        len: |model| model.sketch_derivations.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
         arena: "sketch_geometry_groups",
         exactness: (),
         phase: Phase::ArenaOnly,
@@ -1988,11 +2012,11 @@ const F3D_CATALOGUE: Catalogue<'static, F3dNative, (), cadmpeg_ir::NativeNamespa
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct F3dNative {
     #[serde(default)]
-    pub(crate) cam_setups: Vec<crate::cam::records::ManufacturingSetup>,
+    pub(crate) cam_setups: Vec<ManufacturingSetup>,
     #[serde(default)]
-    pub(crate) cam_operations: Vec<crate::cam::records::ManufacturingOperation>,
+    pub(crate) cam_operations: Vec<ManufacturingOperation>,
     #[serde(default)]
-    pub(crate) cam_tools: Vec<crate::cam::records::ManufacturingTool>,
+    pub(crate) cam_tools: Vec<ManufacturingTool>,
     #[serde(default)]
     pub(crate) cam_parameters: Vec<serde_json::Value>,
     #[serde(default)]
@@ -2094,6 +2118,9 @@ pub(crate) struct F3dNative {
     /// New-component groups joined to their occurrence steps.
     #[serde(default)]
     pub(crate) design_new_components: Vec<DesignNewComponent>,
+    /// Timeline groups with their member items.
+    #[serde(default)]
+    pub(crate) design_timeline_groups: Vec<DesignTimelineGroup>,
     /// Counted construction-operand groups owned by feature parameter scopes.
     #[serde(default)]
     pub(crate) design_construction_operand_groups: Vec<DesignConstructionOperandGroup>,
@@ -2136,7 +2163,7 @@ pub(crate) struct F3dNative {
     /// their stream.
     #[serde(default)]
     pub(crate) design_hidden_occurrences:
-        Vec<crate::design::decode::hidden_occurrences::DesignHiddenOccurrence>,
+        Vec<crate::records::hidden_occurrences::DesignHiddenOccurrence>,
     /// MetaStream-bounded common sheet-metal settings frames.
     #[serde(default)]
     pub(crate) design_sheet_metal_settings:
@@ -2218,6 +2245,10 @@ pub(crate) struct F3dNative {
     pub(crate) sketch_surfaces: Vec<SketchSurface>,
     #[serde(default)]
     pub(crate) sketch_geometry_groups: Vec<SketchGeometryGroup>,
+    /// The projections, inclusions and intersections of model geometry
+    /// into sketches.
+    #[serde(default)]
+    pub(crate) sketch_derivations: Vec<SketchDerivation>,
     /// Persistent text entities owned by planar sketches.
     #[serde(default)]
     pub(crate) sketch_texts: Vec<SketchText>,
@@ -2252,7 +2283,7 @@ pub(crate) struct F3dNative {
     #[serde(default)]
     pub(crate) derived_references: Vec<DerivedReference>,
     #[serde(default)]
-    pub(crate) display_poses: Vec<crate::scene::DisplayPose>,
+    pub(crate) display_poses: Vec<crate::records::scene::DisplayPose>,
     /// Container outgoing XREF placements
     /// ([spec §1.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#14-external-references)).
     #[serde(default)]
@@ -2317,6 +2348,7 @@ impl F3dNative {
             + self.sketch_curve_identities.len()
             + self.sketch_surfaces.len()
             + self.sketch_geometry_groups.len()
+            + self.sketch_derivations.len()
             + self.sketch_texts.len()
             + self.sketch_relations.len()
             + self.design_component_occurrences.len()
@@ -2501,7 +2533,13 @@ impl F3dNative {
         for (history, states) in native.asm_histories.iter_mut().zip(states_by_history) {
             *history.states_mut() = states;
         }
-        if let Err(error) = crate::records::feature::path_features::pipe::admit_native(&native) {
+        if let Err(error) = crate::records::feature::path_features::pipe::admit_scopes(
+            &native.design_parameter_scopes,
+            &native.design_types,
+            &native.design_record_headers,
+            &native.design_parameter_owners,
+            &native.design_construction_operand_groups,
+        ) {
             match skipped {
                 Some(skipped) => skipped.push(format!("pipe stream admission: {error}")),
                 None => return Err(error),
@@ -2632,6 +2670,7 @@ impl F3dNative {
             design_face_source_groups,
             design_feature_timelines,
             design_new_components,
+            design_timeline_groups,
             design_construction_operand_groups,
             design_construction_operand_identities,
             design_extrude_selection_groups,
@@ -2670,6 +2709,7 @@ impl F3dNative {
             sketch_curve_identities,
             sketch_surfaces,
             sketch_geometry_groups,
+            sketch_derivations,
             sketch_texts,
             lost_edge_references,
             mesh_surface_sentinels,
@@ -2715,6 +2755,7 @@ impl F3dNative {
         namespace: &mut cadmpeg_ir::NativeNamespace,
         archive: bool,
         assembly: bool,
+        reads_arena: impl Fn(&str) -> bool,
     ) -> Result<(), cadmpeg_ir::NativeConvertError> {
         use cadmpeg_core::decode::Product;
         for row in F3D_FAMILIES {
@@ -2733,6 +2774,7 @@ impl F3dNative {
                 }
                 "design_feature_timelines"
                 | "design_new_components"
+                | "design_timeline_groups"
                 | "design_parameter_owners"
                 | "design_joint_motions"
                 | "design_body_bindings"
@@ -2740,10 +2782,7 @@ impl F3dNative {
                     ctx.wants(Product::ModelingHistory)
                         || (archive && ctx.depth() == cadmpeg_core::decode::DecodeDepth::Design)
                 }
-                _ => {
-                    ctx.wants(Product::ModelingHistory)
-                        && crate::design_v11::records::Records::reads(row.arena)
-                }
+                _ => ctx.wants(Product::ModelingHistory) && reads_arena(row.arena),
             };
             if needed {
                 (row.emit)(ctx, self, row, namespace)?;

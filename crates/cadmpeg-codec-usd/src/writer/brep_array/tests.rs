@@ -137,7 +137,7 @@ fn preparation_follows_the_requested_bodies_and_skips_arena_neighbours() {
 }
 
 #[test]
-fn preparation_finishes_the_body_that_reaches_either_face_target() {
+fn preparation_finishes_the_body_that_reaches_the_face_target() {
     let source = crate::test_support::decode(
         "#usda 1.0\ndef Cube \"Box\"\n{\n}\ndef Sphere \"Round\"\n{\n}\n",
     );
@@ -147,9 +147,105 @@ fn preparation_finishes_the_body_that_reaches_either_face_target() {
     };
     crate::test_support::with_context(&[], |ctx| {
         let mut writer = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0);
-        // A sphere contributes one export face, a cube six fallback faces.
+        // The face target counts both export and fallback faces.
         assert_eq!(writer.mesh_ahead(&[sphere, sphere, cube], 2), 2);
-        assert_eq!(writer.mesh_ahead(&[cube, sphere, cube, sphere], 7), 3);
+        assert_eq!(writer.mesh_ahead(&[cube, sphere, cube, sphere], 7), 2);
+        assert_eq!(writer.mesh_ahead(&[cube, sphere, cube, sphere], 8), 3);
         assert_eq!(writer.mesh_ahead(&[cube, sphere], 1), 1);
     });
+}
+
+/// What a prepared body writes: its prims by kind, a meshed prim's
+/// tessellation, and the records it leaves to each loss.
+fn written(prepared: &super::Prepared<'_>) -> String {
+    let prims = prepared
+        .prims
+        .iter()
+        .map(|prim| match prim {
+            super::super::Geometry::Brep(_) => "brep".to_owned(),
+            super::super::Geometry::Mesh(mesh) => format!("mesh {}", mesh.id),
+            super::super::Geometry::Meshed(mesh, id, triangles, props) => format!(
+                "meshed {} {} {} {}",
+                id,
+                mesh.as_deref()
+                    .map_or_else(String::new, |m| serde_json::to_string(m).unwrap()),
+                triangles.len(),
+                props.as_deref().map_or(0, |p| p.text.len()),
+            ),
+            super::super::Geometry::Patch(face, _) => format!("patch {}", face.id),
+            super::super::Geometry::Wires(wires) => format!("wires {}", wires.len()),
+        })
+        .collect::<Vec<_>>();
+    format!(
+        "{} {prims:?} {:?} {:?} {:?} {:?} {}",
+        prepared.body,
+        prepared.breps,
+        prepared.untrimmed_breps,
+        prepared.pole_breps,
+        prepared.unmeshed,
+        prepared.tessellated
+    )
+}
+
+#[test]
+fn batch_boundaries_do_not_change_prepared_bodies() {
+    let source = crate::test_support::decode(
+        "#usda 1.0\ndef Cube \"A\"\n{\n}\ndef Sphere \"B\"\n{\n}\ndef Cone \"C\"\n{\n}\ndef Cube \"D\"\n{\n}\n",
+    );
+    let ir = source.ir();
+    let bodies: Vec<_> = ir.geometry.bodies.iter().collect();
+    crate::test_support::with_context(&[], |ctx| {
+        let mut one = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0);
+        let mut alone = Vec::new();
+        let mut at = 0;
+        while at < bodies.len() {
+            at += one.mesh_ahead(&bodies[at..], 1);
+            alone.extend(std::mem::take(&mut one.prepared).iter().map(written));
+        }
+        let mut all = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0);
+        assert_eq!(all.mesh_ahead(&bodies, usize::MAX), bodies.len());
+        let together: Vec<_> = all.prepared.iter().map(written).collect();
+        assert_eq!(alone.len(), bodies.len());
+        assert_eq!(together, alone);
+    });
+}
+
+#[test]
+fn cone_sectors_share_the_apex_position_and_bound_the_normal_turn() {
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_tessellate::Tessellator;
+
+    let decoded = crate::test_support::decode(
+        "#usda 1.0\ndef Cone \"Funnel\" {\n double radius = 2\n double height = 3\n}\n",
+    );
+    let ir = decoded.ir();
+    let index = ModelIndex::new_model_only(ir);
+    let options = super::super::brep::mesh_options(&index, &ir.geometry.bodies[0]);
+    let mut tessellator = Tessellator::new(ir, options);
+    let side = ir
+        .geometry
+        .faces
+        .iter()
+        .find(|face| {
+            index
+                .surfaces(face.surface.as_str(), cadmpeg_ir::index::StandardIndex)
+                .is_some_and(|s| {
+                    matches!(
+                        s.geometry.solved(),
+                        Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cone(_))
+                    )
+                })
+        })
+        .unwrap();
+    let mesh = tessellator.face(&side.id).unwrap();
+    assert!(!mesh.refinement_exhausted);
+    assert!(mesh.triangles.len() >= 3);
+    let apex = mesh.positions.last().copied().unwrap();
+    for &[a, b, c] in &mesh.triangles {
+        assert!([a, b, c].iter().any(|&i| mesh.positions[i] == apex));
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            let (x, y) = (mesh.normals[u], mesh.normals[v]);
+            assert!(x.x * y.x + x.y * y.y + x.z * y.z >= options.angle.cos());
+        }
+    }
 }

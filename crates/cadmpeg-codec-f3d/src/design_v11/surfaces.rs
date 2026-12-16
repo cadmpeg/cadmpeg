@@ -479,7 +479,7 @@ fn removed(targets: &SetSelection, source: &Source<'_>) -> Option<Kept<Dimension
                 .checked_sub(1)
                 .filter(|index| *index < count && pieces.insert(*index))?;
             Some(Picked {
-                domain: Some(PickDomain::Fragment(Fragment { index, count })),
+                domain: Some(PickDomain::Fragment(Fragment::of(index, count))),
                 ..read::named(target.clone(), entry.record_index)
             })
         })
@@ -569,6 +569,7 @@ pub(super) fn reverse_normal(
     }
     FeatureOperation::Native {
         kind: cadmpeg_ir::codec_name!("f3d:reverse_shape"),
+        marker: None,
         native_options: NativeOptions::from([(
             cadmpeg_ir::codec_name!("f3d:bodies"),
             NativeOption::Selection(bodies),

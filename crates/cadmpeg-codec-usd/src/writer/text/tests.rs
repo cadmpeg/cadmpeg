@@ -345,3 +345,118 @@ fn an_array_with_a_value_past_range_is_written_as_text() {
     assert!(finished.stored.is_empty());
     assert_eq!(finished.prims, ["/Mesh"]);
 }
+
+#[test]
+fn prepared_arrays_take_their_parent_indentation_and_held_indices() {
+    let properties = |out: &mut Emitter| {
+        out.values("int[] counts", &[0; 19], "", &Constant(3));
+        out.values("int[] indices", &[4, 5, 6], "", &Integers);
+    };
+    for holding in [false, true] {
+        let write = |prepare| {
+            let mut layer = if holding {
+                Emitter::holding()
+            } else {
+                Emitter::default()
+            };
+            layer.open();
+            properties(&mut layer);
+            layer.open();
+            if prepare {
+                layer.append(Emitter::properties(holding, properties).unwrap());
+            } else {
+                properties(&mut layer);
+            }
+            layer.close();
+            layer.close();
+            layer.finish()
+        };
+        let (direct, prepared) = (write(false), write(true));
+        assert_eq!(direct.text, prepared.text);
+        assert_eq!(direct.stored.len(), prepared.stored.len());
+    }
+}
+
+#[test]
+fn chunked_depth_aware_emitter_byte_identical() {
+    let payload: Vec<[f64; 3]> = (0..1024)
+        .map(|i| [f64::from(i) * 0.1, f64::from(i) * 0.2, 1.5])
+        .collect();
+    let indices: Vec<u32> = (0..3072).collect();
+    let write_props = |out: &mut Emitter, include_past_range: bool| {
+        out.values("int[] faceVertexIndices", &indices, "", &Integers);
+        out.values("point3f[] points", &payload, "", &POINTS);
+        if include_past_range {
+            out.values("float3[] bad", &[[f64::MAX, 0.0, 0.0]], "", &FLOATS);
+        }
+    };
+
+    for holding in [false, true] {
+        for emit_depth in [1_usize, 2, 3] {
+            for prep_depth in [0_usize, 1, 2, 3] {
+                let mut direct = if holding {
+                    Emitter::holding()
+                } else {
+                    Emitter::default()
+                };
+                for _ in 0..emit_depth {
+                    direct.open();
+                }
+                write_props(&mut direct, false);
+                for _ in 0..emit_depth {
+                    direct.close();
+                }
+                let direct_finished = direct.finish();
+
+                let mut chunked = if holding {
+                    Emitter::holding()
+                } else {
+                    Emitter::default()
+                };
+                for _ in 0..emit_depth {
+                    chunked.open();
+                }
+                let props = Emitter::properties_at_depth(prep_depth, holding, |out| {
+                    write_props(out, false);
+                })
+                .expect("finite properties");
+                chunked.append(props);
+                for _ in 0..emit_depth {
+                    chunked.close();
+                }
+                let chunked_finished = chunked.finish();
+
+                assert_eq!(
+                    chunked_finished.text, direct_finished.text,
+                    "mismatch for holding={holding}, emit_depth={emit_depth}, prep_depth={prep_depth}"
+                );
+                assert_eq!(chunked_finished.stored.len(), direct_finished.stored.len());
+                assert_eq!(chunked_finished.rounded, direct_finished.rounded);
+            }
+        }
+
+        assert!(Emitter::properties_at_depth(2, holding, |out| {
+            write_props(out, true);
+        })
+        .is_none());
+    }
+
+    // Exercise multi-chunk flush (> 8 MiB) and past-range prim truncation across chunk boundary.
+    let mut big = Emitter::default();
+    let big_line = "x".repeat(64 * 1024);
+    for _ in 0..140 {
+        big.line(&big_line);
+    }
+    big.name_next("BadPrim");
+    big.line("def Mesh \"BadPrim\"");
+    big.open();
+    for _ in 0..140 {
+        big.line(&big_line);
+    }
+    big.values("point3f[] points", &[[0.0, 0.0, f64::MAX]], "", &POINTS);
+    big.close();
+    let big_finished = big.finish();
+    assert_eq!(big_finished.prims, ["/BadPrim"]);
+    assert!(!big_finished.text.contains("BadPrim"));
+    assert_eq!(big_finished.text.matches(&big_line).count(), 140);
+}

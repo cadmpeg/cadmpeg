@@ -2,7 +2,8 @@
 //! Typed conversion refusals.
 //!
 //! The command-report envelope serializes [`RefusalCode`] under `refusal.code`
-//! with `status: "refused"`. [`ConversionRefusal::evidence`] is the one
+//! with `status: "refused"` for a refusal that exits 1 and `status: "failed"`
+//! for one that exits 2. [`ConversionRefusal::evidence`] is the one
 //! projection every surface reads.
 
 use std::borrow::Cow;
@@ -73,6 +74,24 @@ impl ApplicationError {
         {
             if let ConversionRefusal::ResourceLimit { stage: current, .. } = refusal.as_mut() {
                 *current = stage;
+            }
+        }
+        self
+    }
+
+    /// Names the features an edit before a failed write affected.
+    #[must_use]
+    pub(crate) fn after_edit(mut self, features: &[String]) -> Self {
+        if let Self::Refusal(ref mut refusal)
+        | Self::RefusalWithLoad {
+            ref mut refusal, ..
+        } = self
+        {
+            if let ConversionRefusal::EncodeFailed {
+                edited_features, ..
+            } = refusal.as_mut()
+            {
+                *edited_features = Some(features.to_vec());
             }
         }
         self
@@ -242,6 +261,8 @@ pub(crate) enum RefusalCode {
     StrictExportRejected,
     /// The measurement's strictness refused a loss of its report.
     StrictMeasureRejected,
+    /// The measured state is not current.
+    StaleStateRejected,
     /// The encoder cannot write the dialect `--to` named.
     UnsupportedTarget,
     /// The document records less of its source than measurement needs.
@@ -268,7 +289,7 @@ impl RefusalCode {
             Self::UnsupportedDialect | Self::StrictDecodeRejected => (RefusalStage::Decode, 1),
             Self::CheckFailed => (RefusalStage::Check, 1),
             Self::StrictExportRejected => (RefusalStage::Export, 1),
-            Self::StrictMeasureRejected => (RefusalStage::Measure, 1),
+            Self::StrictMeasureRejected | Self::StaleStateRejected => (RefusalStage::Measure, 1),
             Self::UnsupportedTarget | Self::InsufficientDepth | Self::UnsupportedOutputFormat => {
                 (RefusalStage::Plan, 1)
             }
@@ -291,6 +312,7 @@ impl fmt::Display for RefusalCode {
             Self::CheckFailed => "check_failed",
             Self::StrictExportRejected => "strict_export_rejected",
             Self::StrictMeasureRejected => "strict_measure_rejected",
+            Self::StaleStateRejected => "stale_state_rejected",
             Self::UnsupportedTarget => "unsupported_target",
             Self::InsufficientDepth => "insufficient_depth",
             Self::UnsupportedOutputFormat => "unsupported_output_format",
@@ -409,6 +431,14 @@ pub(crate) enum ConversionRefusal {
         /// The loss that caused refusal.
         loss: Box<LossNote>,
     },
+    /// The selected state, or a current state under `--reject-stale`, is not
+    /// current.
+    StaleStateRejected {
+        /// Human-readable message.
+        message: String,
+        /// Decode report available for an optional `--report`.
+        decode_report: Option<DecodeReport>,
+    },
     /// The command-line target cannot select a writable output format.
     UnsupportedOutputFormat {
         /// Human-readable selection failure.
@@ -427,6 +457,9 @@ pub(crate) enum ConversionRefusal {
     EncodeFailed {
         /// The writer's failure.
         failure: WriterFailure,
+        /// The features whose states an edit before the write invalidated,
+        /// by name, when the document was edited.
+        edited_features: Option<Vec<String>>,
         /// Decode report available for an optional `--report`.
         decode_report: Option<DecodeReport>,
         /// Validation report of a check that ran to its end.
@@ -439,6 +472,8 @@ pub(crate) enum ConversionRefusal {
     },
     /// The document records less of its source than measurement needs.
     InsufficientMeasureDepth {
+        /// The input that records too little, where a command reads more than one.
+        input: Option<String>,
         /// The depth measurement needs and the depth the document records.
         depth: DepthReport,
         /// Decode report available for an optional `--report`.
@@ -680,6 +715,19 @@ impl ConversionRefusal {
                     export: None,
                 },
             },
+            Self::StaleStateRejected {
+                message,
+                decode_report,
+            } => RefusalEvidence {
+                code: RefusalCode::StaleStateRejected,
+                message: Cow::Borrowed(message),
+                detail: None,
+                reports: RefusalReports {
+                    decode: decode_report.as_ref(),
+                    check: None,
+                    export: None,
+                },
+            },
             Self::UnsupportedOutputFormat { message } => RefusalEvidence {
                 code: RefusalCode::UnsupportedOutputFormat,
                 message: Cow::Borrowed(message),
@@ -702,11 +750,21 @@ impl ConversionRefusal {
             },
             Self::EncodeFailed {
                 failure,
+                edited_features,
                 decode_report,
                 validation,
             } => RefusalEvidence {
                 code: RefusalCode::EncodeFailed,
-                message: Cow::Owned(format!("encode failed: {failure}")),
+                message: Cow::Owned(match edited_features {
+                    None => format!("encode failed: {failure}"),
+                    Some(features) if features.is_empty() => {
+                        format!("encode failed after the edit, which affects no feature: {failure}")
+                    }
+                    Some(features) => format!(
+                        "encode failed after the edit, which affects the features {}: {failure}",
+                        features.join(", ")
+                    ),
+                }),
                 detail: None,
                 reports: RefusalReports {
                     decode: decode_report.as_ref(),
@@ -721,13 +779,16 @@ impl ConversionRefusal {
                 reports: RefusalReports::default(),
             },
             Self::InsufficientMeasureDepth {
+                input,
                 depth,
                 decode_report,
             } => RefusalEvidence {
                 code: RefusalCode::InsufficientDepth,
                 message: Cow::Owned(format!(
-                    "measurement needs a {}-depth decode, but the document records {} depth",
-                    depth.needed, depth.recorded
+                    "measurement needs a {}-depth decode, but {} records {} depth",
+                    depth.needed,
+                    input.as_deref().unwrap_or("the document"),
+                    depth.recorded
                 )),
                 detail: Some(RefusalDetail::Depth(*depth)),
                 reports: RefusalReports {
@@ -783,7 +844,7 @@ impl ConversionRefusal {
     /// Semantic model refusals exit 1. Resource, codec, and binary-stdout
     /// failures exit 2.
     #[must_use]
-    fn exit_code(&self) -> u8 {
+    pub(crate) fn exit_code(&self) -> u8 {
         self.code().disposition().exit_code
     }
 }
@@ -886,6 +947,7 @@ mod tests {
     #[test]
     fn a_measure_depth_refusal_reports_both_depths_at_plan() {
         let refusal = ConversionRefusal::InsufficientMeasureDepth {
+            input: None,
             depth: DepthReport {
                 needed: DecodeDepth::Geometry,
                 recorded: DecodeDepth::Container,
@@ -1039,6 +1101,23 @@ mod tests {
         assert_eq!(refusal.exit_code(), 1);
         let report = report_value(&refusal);
         assert_eq!(report["code"], "strict_measure_rejected");
+        assert_eq!(report["stage"], "measure");
+    }
+
+    #[test]
+    fn a_stale_state_refusal_maps_to_measure_stage() {
+        let refusal = ConversionRefusal::StaleStateRejected {
+            message: "the measured state cfg has status stale".to_owned(),
+            decode_report: None,
+        };
+        assert_eq!(refusal.code(), RefusalCode::StaleStateRejected);
+        assert_eq!(refusal.exit_code(), 1);
+        assert_eq!(
+            refusal.to_string(),
+            "the measured state cfg has status stale"
+        );
+        let report = report_value(&refusal);
+        assert_eq!(report["code"], "stale_state_rejected");
         assert_eq!(report["stage"], "measure");
     }
 

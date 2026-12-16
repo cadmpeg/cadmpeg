@@ -578,6 +578,12 @@ pub(super) fn compact_surface_selections(
             .and_then(|(next, _, _)| usize::try_from(next.offset).ok())
             .unwrap_or(lane.native_payload.len());
         let candidates = match kind {
+            // A conversion writes its fixed face after its bend objects.
+            _ if feature.input_class.as_deref() == Some(super::conversions::CONVERT_CLASS) => {
+                super::conversions::fixed_face(ctx, histories, lane, feature)?
+                    .into_iter()
+                    .collect()
+            }
             NativeClassKind::Thicken => {
                 let mut candidates = Vec::new();
                 if let (Some(token), Some(scan_end)) = (surface_token, end.checked_sub(105)) {
@@ -2337,6 +2343,20 @@ fn inline_surface_components_at(
     payload: &[u8],
     offset: usize,
 ) -> Option<impl Iterator<Item = Option<FeatureInputComponentPathEntry>> + '_> {
+    if payload.get(offset..offset + COMPACT_EDGE_VECTOR_MARKER.len())
+        == Some(COMPACT_EDGE_VECTOR_MARKER.as_slice())
+        || offset.checked_sub(8).is_some_and(|start| {
+            payload.get(start..start + COMPACT_EDGE_VECTOR_MARKER.len())
+                == Some(COMPACT_EDGE_VECTOR_MARKER.as_slice())
+        })
+        || payload.get(offset..offset + 16).is_some_and(|window| {
+            window
+                .windows(CLASS_MARKER.len())
+                .any(|w| w == CLASS_MARKER)
+        })
+    {
+        return None;
+    }
     let prefix: [u8; 4] = payload.get(offset..offset + 4)?.try_into().ok()?;
     let family = View::u16_le_at(&prefix, 0)?;
     let variant = View::u16_le_at(&prefix, 2)?;

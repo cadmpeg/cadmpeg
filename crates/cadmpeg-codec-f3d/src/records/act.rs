@@ -307,6 +307,16 @@ impl Serialize for ActEntity {
     }
 }
 
+pub(crate) fn is_entity_key(key: &str) -> bool {
+    let Some((segment, entity)) = key.split_once('_') else {
+        return false;
+    };
+    !segment.is_empty()
+        && !entity.is_empty()
+        && segment.bytes().all(|byte| byte.is_ascii_digit())
+        && entity.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 impl ActEntity {
     /// Returns the admitted native identity.
     pub(crate) fn id(&self) -> &String {
@@ -328,7 +338,7 @@ impl ActEntity {
         channel_group: ActChannelGroup,
     ) -> Result<Self, String> {
         let id = NativeRecordId::try_new(id, "act-entity", record_index)?;
-        if !crate::act::is_entity_key(&entity_id) {
+        if !is_entity_key(&entity_id) {
             return Err("ACT entity_id must be a decimal segment_entity key".into());
         }
         if table_row.is_none() && channel_group.entity_id_offset.is_none() {
@@ -346,7 +356,7 @@ impl ActEntity {
         &self.entity_id
     }
     pub(crate) fn try_set_entity_id(&mut self, entity_id: String) -> Result<(), String> {
-        if !crate::act::is_entity_key(&entity_id) {
+        if !is_entity_key(&entity_id) {
             return Err("ACT entity_id must be a decimal segment_entity key".into());
         }
         self.entity_id = entity_id;
@@ -1242,7 +1252,7 @@ impl ActComponentLayout {
         display_name: String,
         padding: u64,
     ) -> Result<Self, String> {
-        if !crate::act::is_entity_key(&entity_id) {
+        if !is_entity_key(&entity_id) {
             return Err("entity_id must be an ACT entity key".into());
         }
         if padding > 8 {

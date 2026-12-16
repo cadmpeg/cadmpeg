@@ -8,6 +8,7 @@
 //! accounting.
 
 use std::collections::HashMap;
+type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::DecodeContext;
@@ -20,7 +21,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{
     CoedgeId, CurveId, EdgeId, FaceId, Identity, IdentityKey, IdentityKeyTail, LoopId, PcurveId,
-    PointId, VertexId,
+    PointId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::topology::{
     Body, Coedge as IrCoedge, Edge, Face, FaceLoops, Loop, Point, Region, Sense, Shell, Vertex,
@@ -736,6 +737,135 @@ impl<'a> BrepArenas<'a> {
     }
 }
 
+/// Shared lookup tables built once across all derived boundary-pcurve passes.
+pub(crate) struct BrepLookup<'a> {
+    loop_faces: FastMap<&'a LoopId, &'a FaceId>,
+    faces: FastMap<&'a FaceId, &'a Face>,
+    surfaces: FastMap<&'a SurfaceId, &'a Surface>,
+    edges: FastMap<&'a EdgeId, &'a Edge>,
+    curves: FastMap<&'a CurveId, &'a Curve>,
+    points: FastMap<&'a PointId, &'a Point>,
+    vertices: FastMap<&'a VertexId, &'a Vertex>,
+    vertex_points: FastMap<&'a VertexId, &'a Point>,
+}
+
+impl<'a> BrepLookup<'a> {
+    #[cfg(test)]
+    pub(crate) fn new(arenas: BrepArenas<'a>) -> Self {
+        Self::from_parts(
+            arenas.faces,
+            arenas.surfaces,
+            arenas.loops,
+            arenas.edges,
+            arenas.curves,
+            arenas.points,
+            arenas.vertices,
+        )
+    }
+
+    pub(crate) fn from_parts(
+        faces: &'a [Face],
+        surfaces: &'a [Surface],
+        loops: &'a [IrLoop],
+        edges: &'a [Edge],
+        curves: &'a [Curve],
+        points: &'a [Point],
+        vertices: &'a [Vertex],
+    ) -> Self {
+        let loop_faces = loops
+            .iter()
+            .map(|lp| (&lp.id, &lp.face))
+            .collect::<FastMap<_, _>>();
+        let faces = faces
+            .iter()
+            .map(|face| (&face.id, face))
+            .collect::<FastMap<_, _>>();
+        let surfaces = surfaces
+            .iter()
+            .map(|surface| (&surface.id, surface))
+            .collect::<FastMap<_, _>>();
+        let edges = edges
+            .iter()
+            .map(|edge| (&edge.id, edge))
+            .collect::<FastMap<_, _>>();
+        let curves = curves
+            .iter()
+            .map(|curve| (&curve.id, curve))
+            .collect::<FastMap<_, _>>();
+        let points = points
+            .iter()
+            .map(|point| (&point.id, point))
+            .collect::<FastMap<_, _>>();
+        let vertices = vertices
+            .iter()
+            .map(|vertex| (&vertex.id, vertex))
+            .collect::<FastMap<_, _>>();
+        let vertex_points = vertices
+            .values()
+            .filter_map(|vertex| points.get(&vertex.point).map(|point| (&vertex.id, *point)))
+            .collect::<FastMap<_, _>>();
+        Self {
+            loop_faces,
+            faces,
+            surfaces,
+            edges,
+            curves,
+            points,
+            vertices,
+            vertex_points,
+        }
+    }
+}
+
+/// Maximum worker threads for derived boundary-pcurve passes.
+// resource-cap: MAX_DERIVED_PCURVE_WORKERS = N
+const MAX_DERIVED_PCURVE_WORKERS: usize = 12;
+
+/// Minimum candidate count before [`derive_cylindrical_pcurves_with_lookup`]
+/// fans out across workers.
+const PARALLEL_CYLINDRICAL_MIN_CANDIDATES: usize = 32;
+
+/// Minimum candidate count before [`derive_spherical_pcurves_with_lookup`]
+/// fans out across workers.
+const PARALLEL_SPHERICAL_MIN_CANDIDATES: usize = 16;
+
+/// Minimum candidate count before
+/// [`derive_nurbs_isoparametric_pcurves_with_lookup`] fans out across workers.
+const PARALLEL_NURBS_MIN_CANDIDATES: usize = 4;
+
+fn ordered_derive<I: Sync, T: Send>(
+    ctx: &DecodeContext<'_>,
+    solves: Option<&ReplaySolves>,
+    inputs: &[I],
+    evaluate: impl Fn(&DecodeContext<'_>, &I) -> Result<T, CodecError> + Sync,
+) -> Result<Vec<T>, CodecError> {
+    if inputs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let workers = cadmpeg_core::parallelism()
+        .min(MAX_DERIVED_PCURVE_WORKERS)
+        .min(inputs.len());
+    let mut results = Vec::new();
+    if workers > 1 {
+        let permit = solves.map(|shared| shared.blend_workers(workers));
+        let workers = permit.as_ref().map_or(workers, |lease| lease.count);
+        if workers > 1 {
+            let shared = crate::xt::carrier::geometry_work::projections::Projections::current();
+            results = ctx.fork_prefix(workers, inputs, |ctx, input| {
+                crate::xt::carrier::geometry_work::projections::Projections::scoped(
+                    shared.as_ref(),
+                    || evaluate(ctx, input),
+                )
+                .ok()
+            });
+        }
+    }
+    for input in inputs.iter().skip(results.len()) {
+        results.push(evaluate(ctx, input)?);
+    }
+    Ok(results)
+}
+
 /// Tolerance in radians for a circle or ellipse edge range that spans a full
 /// turn.
 const PERIODIC_FULL_TURN_TOLERANCE: f64 = 1.0e-9;
@@ -846,40 +976,20 @@ pub(crate) struct PlanarPcurves {
 ///
 /// Returns [`CodecError::Malformed`] when a minted pcurve identity does not
 /// admit.
-pub(crate) fn derive_planar_pcurves(
-    arenas: BrepArenas<'_>,
+pub(crate) fn derive_planar_pcurves_with_lookup(
+    lookup: &BrepLookup<'_>,
+    coedges: &[IrCoedge],
     policy: &dyn EmittedProjectionHost,
     scope_role: XtScopeRole,
 ) -> Result<PlanarPcurves, CodecError> {
-    let BrepArenas {
+    let BrepLookup {
+        loop_faces,
         faces,
-        loops,
         surfaces,
         edges,
         curves,
-        coedges,
         ..
-    } = arenas;
-    let loop_faces = loops
-        .iter()
-        .map(|lp| (&lp.id, &lp.face))
-        .collect::<HashMap<_, _>>();
-    let faces = faces
-        .iter()
-        .map(|face| (&face.id, face))
-        .collect::<HashMap<_, _>>();
-    let surfaces = surfaces
-        .iter()
-        .map(|surface| (&surface.id, surface))
-        .collect::<HashMap<_, _>>();
-    let edges = edges
-        .iter()
-        .map(|edge| (&edge.id, edge))
-        .collect::<HashMap<_, _>>();
-    let curves = curves
-        .iter()
-        .map(|curve| (&curve.id, curve))
-        .collect::<HashMap<_, _>>();
+    } = lookup;
     let mut derived = Vec::new();
     for (index, coedge) in coedges.iter().enumerate() {
         let Some(face_id) = loop_faces.get(&coedge.owner_loop) else {
@@ -1078,6 +1188,7 @@ pub(crate) struct CylindricalPcurves {
 ///
 /// Propagates the evaluator's resource refusal and returns
 /// [`CodecError::Malformed`] when a minted pcurve identity does not admit.
+#[cfg(test)]
 pub(crate) fn derive_cylindrical_pcurves(
     ctx: &DecodeContext<'_>,
     arenas: BrepArenas<'_>,
@@ -1085,80 +1196,67 @@ pub(crate) fn derive_cylindrical_pcurves(
     scope_role: XtScopeRole,
     key_prefix: &'static str,
 ) -> Result<CylindricalPcurves, CodecError> {
-    let BrepArenas {
+    let lookup = BrepLookup::new(arenas);
+    derive_cylindrical_pcurves_with_lookup(
+        ctx,
+        &lookup,
+        arenas.coedges,
+        policy,
+        scope_role,
+        key_prefix,
+    )
+}
+
+pub(crate) fn derive_cylindrical_pcurves_with_lookup(
+    ctx: &DecodeContext<'_>,
+    lookup: &BrepLookup<'_>,
+    coedges: &[IrCoedge],
+    policy: &dyn EmittedProjectionHost,
+    scope_role: XtScopeRole,
+    key_prefix: &'static str,
+) -> Result<CylindricalPcurves, CodecError> {
+    struct CylindricalCandidate<'a> {
+        index: usize,
+        coedge: &'a IrCoedge,
+        cylinder: &'a cadmpeg_ir::geometry::analytic::CylinderSurface,
+        edge: &'a Edge,
+        curve: &'a Curve,
+    }
+    enum CylindricalOutcome {
+        Derived {
+            geometry: PcurveGeometry,
+            parameter_range: Option<[f64; 2]>,
+            fit_tolerance: Option<f64>,
+        },
+        Ambiguous,
+        Refusal(String),
+        Skip,
+    }
+    let BrepLookup {
+        loop_faces,
         faces,
-        loops,
         surfaces,
         edges,
         curves,
-        points,
-        vertices,
-        coedges,
-    } = arenas;
+        vertex_points,
+        ..
+    } = lookup;
     let mut refusals = Vec::new();
     let mut ambiguous_pcurve_parameters = 0_usize;
     let mut approximations = Vec::new();
-    let loop_faces = loops
-        .iter()
-        .map(|lp| (&lp.id, &lp.face))
-        .collect::<HashMap<_, _>>();
-    let faces = faces
-        .iter()
-        .map(|face| (&face.id, face))
-        .collect::<HashMap<_, _>>();
-    let surfaces = surfaces
-        .iter()
-        .map(|surface| (&surface.id, surface))
-        .collect::<HashMap<_, _>>();
-    let edges = edges
-        .iter()
-        .map(|edge| (&edge.id, edge))
-        .collect::<HashMap<_, _>>();
-    let curves = curves
-        .iter()
-        .map(|curve| (&curve.id, curve))
-        .collect::<HashMap<_, _>>();
-    let points = points
-        .iter()
-        .map(|point| (&point.id, point))
-        .collect::<HashMap<_, _>>();
-    let vertex_points = vertices
-        .iter()
-        .filter_map(|vertex| points.get(&vertex.point).map(|point| (&vertex.id, *point)))
-        .collect::<HashMap<_, _>>();
     let position = |vertex_id: &VertexId| {
         vertex_points
             .get(vertex_id)
             .map(|point| point.position().get())
     };
-    let mut derived = Vec::new();
-    for (index, coedge) in coedges.iter().enumerate() {
-        if !coedge.pcurves.is_empty() {
-            continue;
-        }
-        let Some(face_id) = loop_faces.get(&coedge.owner_loop) else {
-            continue;
-        };
-        let Some(face) = faces.get(face_id) else {
-            continue;
-        };
-        let Some(surface) = surfaces.get(&face.surface) else {
-            continue;
-        };
-        let Some(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) = surface.geometry.solved()
-        else {
-            continue;
-        };
+    let evaluate_candidate = |ctx: &DecodeContext<'_>, candidate: &CylindricalCandidate<'_>| {
+        let cylinder_surface = candidate.cylinder;
+        let edge = candidate.edge;
+        let curve = candidate.curve;
         let origin = cylinder_surface.origin().get();
         let axis = cylinder_surface.frame().axis().as_raw();
         let u_reference = cylinder_surface.frame().reference().as_raw();
         let radius = cylinder_surface.radius().get();
-        let Some(edge) = edges.get(&coedge.edge) else {
-            continue;
-        };
-        let Some(curve) = edge.curve().and_then(|id| curves.get(id).copied()) else {
-            continue;
-        };
         let cross = cadmpeg_ir::math::Vector3::new(
             axis.y * u_reference.z - axis.z * u_reference.y,
             axis.z * u_reference.x - axis.x * u_reference.z,
@@ -1201,12 +1299,12 @@ pub(crate) fn derive_cylindrical_pcurves(
                 .sqrt()
                     > EPS_PLANAR_DISTANCE
                 {
-                    continue;
+                    return Ok(CylindricalOutcome::Skip);
                 }
                 let Some((phase, sense)) =
                     circle_azimuth_parameter(*axis, *u_reference, *circle_axis, *circle_reference)
                 else {
-                    continue;
+                    return Ok(CylindricalOutcome::Skip);
                 };
                 let departure = tilted_circle_line_departure(
                     *axis,
@@ -1222,15 +1320,13 @@ pub(crate) fn derive_cylindrical_pcurves(
                 if departure > crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM {
                     fit_tolerance = Some(departure);
                 }
-                PcurveGeometry::Line(
-                    match cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                        cadmpeg_ir::math::Point2::new(phase, axial),
-                        cadmpeg_ir::math::Point2::new(sense, 0.0),
-                    ) {
-                        Ok(payload) => payload,
-                        Err(_) => continue,
-                    },
-                )
+                let Ok(payload) = cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+                    cadmpeg_ir::math::Point2::new(phase, axial),
+                    cadmpeg_ir::math::Point2::new(sense, 0.0),
+                ) else {
+                    return Ok(CylindricalOutcome::Skip);
+                };
+                PcurveGeometry::Line(payload)
             }
             CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
                 let curve_origin = line_curve.origin().get();
@@ -1246,7 +1342,7 @@ pub(crate) fn derive_cylindrical_pcurves(
                     cadmpeg_ir::math::Vector3::new(transverse[0], transverse[1], transverse[2]),
                 ) > 2.0 * EPS_AXIS_ALIGNMENT
                 {
-                    continue;
+                    return Ok(CylindricalOutcome::Skip);
                 }
                 let d = [
                     curve_origin.x - origin.x,
@@ -1262,18 +1358,16 @@ pub(crate) fn derive_cylindrical_pcurves(
                 .sqrt();
                 let tolerance = EPS_RADIUS_ABSOLUTE.max(radius.abs() * EPS_RADIUS_RELATIVE);
                 if (radial_distance - radius.abs()).abs() > tolerance {
-                    continue;
+                    return Ok(CylindricalOutcome::Skip);
                 }
                 let u = dot(radial, cross).atan2(dot(radial, *u_reference));
-                PcurveGeometry::Line(
-                    match cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                        cadmpeg_ir::math::Point2::new(u, v),
-                        cadmpeg_ir::math::Point2::new(0.0, axial_rate),
-                    ) {
-                        Ok(payload) => payload,
-                        Err(_) => continue,
-                    },
-                )
+                let Ok(payload) = cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+                    cadmpeg_ir::math::Point2::new(u, v),
+                    cadmpeg_ir::math::Point2::new(0.0, axial_rate),
+                ) else {
+                    return Ok(CylindricalOutcome::Skip);
+                };
+                PcurveGeometry::Line(payload)
             }
             CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)) => {
                 let center = ellipse_curve.center().get();
@@ -1319,21 +1413,19 @@ pub(crate) fn derive_cylindrical_pcurves(
                     || (norm(radial_sin) - radius.abs()).abs() > tolerance
                     || product(radial_cos, radial_sin).abs() > tolerance * radius.abs()
                 {
-                    continue;
+                    return Ok(CylindricalOutcome::Skip);
                 }
-                PcurveGeometry::PolarHarmonic(
-                    match cadmpeg_ir::geometry::pcurve::PolarHarmonicPcurve::try_new(
-                        radial_center,
-                        radial_cos,
-                        radial_sin,
-                        dot(relative, *axis),
-                        dot(major, *axis),
-                        dot(minor, *axis),
-                    ) {
-                        Ok(payload) => payload,
-                        Err(_) => continue,
-                    },
-                )
+                let Ok(payload) = cadmpeg_ir::geometry::pcurve::PolarHarmonicPcurve::try_new(
+                    radial_center,
+                    radial_cos,
+                    radial_sin,
+                    dot(relative, *axis),
+                    dot(major, *axis),
+                    dot(minor, *axis),
+                ) else {
+                    return Ok(CylindricalOutcome::Skip);
+                };
+                PcurveGeometry::PolarHarmonic(payload)
             }
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
                 let project = |point: cadmpeg_ir::math::Point3| {
@@ -1361,7 +1453,7 @@ pub(crate) fn derive_cylindrical_pcurves(
                     nurbs.knots(),
                     cylinder_surface.radius(),
                 ) {
-                    continue;
+                    return Ok(CylindricalOutcome::Skip);
                 }
                 parameter_range = if let Some(range) = edge.param_range() {
                     Some(range.get())
@@ -1370,7 +1462,7 @@ pub(crate) fn derive_cylindrical_pcurves(
                         edge.start().and_then(position),
                         edge.end().and_then(position),
                     ) else {
-                        continue;
+                        return Ok(CylindricalOutcome::Skip);
                     };
                     match (
                         nurbs_parameter_at_point(ctx, nurbs, start)?,
@@ -1380,14 +1472,11 @@ pub(crate) fn derive_cylindrical_pcurves(
                             Some([start.min(end), start.max(end)])
                         }
                         (InverseResolution::Ambiguous, _) | (_, InverseResolution::Ambiguous) => {
-                            ambiguous_pcurve_parameters += 1;
-                            continue;
+                            return Ok(CylindricalOutcome::Ambiguous);
                         }
-                        _ => continue,
+                        _ => return Ok(CylindricalOutcome::Skip),
                     }
                 };
-                // One pole row carries its radial and axial halves together,
-                // so the two projections are built into one list.
                 let mut poles = Vec::new();
                 for (index, radial) in radial_control_points.iter().enumerate() {
                     let Some(point) = nurbs.pole_rows().point_at(index) else {
@@ -1420,15 +1509,89 @@ pub(crate) fn derive_cylindrical_pcurves(
                 ) {
                     Ok(polar) => polar,
                     Err(error) => {
-                        refusals.push(format!("cylindrical pcurve for edge {}: {error}", edge.id));
-                        continue;
+                        return Ok(CylindricalOutcome::Refusal(format!(
+                            "cylindrical pcurve for edge {}: {error}",
+                            edge.id
+                        )));
                     }
                 };
                 PcurveGeometry::PolarNurbs { nurbs: polar }
             }
-            _ => continue,
+            _ => return Ok(CylindricalOutcome::Skip),
         };
-        let key = format!("{key_prefix}{}", coedge.id.key());
+        Ok(CylindricalOutcome::Derived {
+            geometry,
+            parameter_range,
+            fit_tolerance,
+        })
+    };
+    let mut candidates = Vec::new();
+    let mut nurbs_without_range = 0_usize;
+    for (index, coedge) in coedges.iter().enumerate() {
+        if !coedge.pcurves.is_empty() {
+            continue;
+        }
+        let Some(face_id) = loop_faces.get(&coedge.owner_loop) else {
+            continue;
+        };
+        let Some(face) = faces.get(face_id) else {
+            continue;
+        };
+        let Some(surface) = surfaces.get(&face.surface) else {
+            continue;
+        };
+        let Some(SolvedSurfaceGeometry::Cylinder(cylinder)) = surface.geometry.solved() else {
+            continue;
+        };
+        let Some(edge) = edges.get(&coedge.edge) else {
+            continue;
+        };
+        let Some(curve) = edge.curve().and_then(|id| curves.get(id).copied()) else {
+            continue;
+        };
+        if matches!(
+            curve.geometry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_))
+        ) && edge.param_range().is_none()
+        {
+            nurbs_without_range += 1;
+        }
+        candidates.push(CylindricalCandidate {
+            index,
+            coedge,
+            cylinder,
+            edge,
+            curve,
+        });
+    }
+    let outcomes =
+        if candidates.len() >= PARALLEL_CYLINDRICAL_MIN_CANDIDATES || nurbs_without_range >= 4 {
+            ordered_derive(ctx, None, &candidates, evaluate_candidate)?
+        } else {
+            candidates
+                .iter()
+                .map(|candidate| evaluate_candidate(ctx, candidate))
+                .collect::<Result<Vec<_>, _>>()?
+        };
+    let mut derived = Vec::new();
+    for (candidate, outcome) in candidates.into_iter().zip(outcomes) {
+        let (geometry, parameter_range, fit_tolerance) = match outcome {
+            CylindricalOutcome::Derived {
+                geometry,
+                parameter_range,
+                fit_tolerance,
+            } => (geometry, parameter_range, fit_tolerance),
+            CylindricalOutcome::Ambiguous => {
+                ambiguous_pcurve_parameters += 1;
+                continue;
+            }
+            CylindricalOutcome::Refusal(message) => {
+                refusals.push(message);
+                continue;
+            }
+            CylindricalOutcome::Skip => continue,
+        };
+        let key = format!("{key_prefix}{}", candidate.coedge.id.key());
         let id: PcurveId = mint(
             policy,
             scope_role,
@@ -1454,7 +1617,7 @@ pub(crate) fn derive_cylindrical_pcurves(
             approximations.push(ApproximationEvent::TiltedCircleLine(tolerance.get()));
         }
         derived.push((
-            index,
+            candidate.index,
             Pcurve {
                 id,
                 geometry,
@@ -1621,41 +1784,21 @@ pub(crate) struct RevolvedCirclePcurves {
 ///
 /// Returns [`CodecError::Malformed`] when a minted pcurve identity does not
 /// admit.
-pub(crate) fn derive_revolved_circle_pcurves(
-    arenas: BrepArenas<'_>,
+pub(crate) fn derive_revolved_circle_pcurves_with_lookup(
+    lookup: &BrepLookup<'_>,
+    coedges: &[IrCoedge],
     policy: &dyn EmittedProjectionHost,
     scope_role: XtScopeRole,
     key_prefix: &'static str,
 ) -> Result<RevolvedCirclePcurves, CodecError> {
-    let BrepArenas {
+    let BrepLookup {
+        loop_faces,
         faces,
-        loops,
         surfaces,
         edges,
         curves,
-        coedges,
         ..
-    } = arenas;
-    let loop_faces = loops
-        .iter()
-        .map(|lp| (&lp.id, &lp.face))
-        .collect::<HashMap<_, _>>();
-    let faces = faces
-        .iter()
-        .map(|face| (&face.id, face))
-        .collect::<HashMap<_, _>>();
-    let surfaces = surfaces
-        .iter()
-        .map(|surface| (&surface.id, surface))
-        .collect::<HashMap<_, _>>();
-    let edges = edges
-        .iter()
-        .map(|edge| (&edge.id, edge))
-        .collect::<HashMap<_, _>>();
-    let curves = curves
-        .iter()
-        .map(|curve| (&curve.id, curve))
-        .collect::<HashMap<_, _>>();
+    } = lookup;
     let dot = |a: [f64; 3], b: cadmpeg_ir::math::Vector3| a[0] * b.x + a[1] * b.y + a[2] * b.z;
     let mut derived = Vec::new();
     for (index, coedge) in coedges.iter().enumerate() {
@@ -1961,6 +2104,7 @@ pub(crate) fn meridian_line(
 ///
 /// Propagates the evaluator's resource refusal and returns
 /// [`CodecError::Malformed`] when a minted pcurve identity does not admit.
+#[cfg(test)]
 pub(crate) fn derive_spherical_pcurves(
     ctx: &DecodeContext<'_>,
     arenas: BrepArenas<'_>,
@@ -1968,78 +2112,52 @@ pub(crate) fn derive_spherical_pcurves(
     scope_role: XtScopeRole,
     key_prefix: &'static str,
 ) -> Result<SphericalPcurves, CodecError> {
-    let BrepArenas {
+    let lookup = BrepLookup::new(arenas);
+    derive_spherical_pcurves_with_lookup(
+        ctx,
+        &lookup,
+        arenas.coedges,
+        policy,
+        scope_role,
+        key_prefix,
+    )
+}
+
+pub(crate) fn derive_spherical_pcurves_with_lookup(
+    ctx: &DecodeContext<'_>,
+    lookup: &BrepLookup<'_>,
+    coedges: &[IrCoedge],
+    policy: &dyn EmittedProjectionHost,
+    scope_role: XtScopeRole,
+    key_prefix: &'static str,
+) -> Result<SphericalPcurves, CodecError> {
+    struct SphericalCandidate<'a> {
+        index: usize,
+        coedge: &'a IrCoedge,
+        surface: &'a Surface,
+        sphere: &'a cadmpeg_ir::geometry::analytic::SphereSurface,
+        edge: &'a Edge,
+        circle: &'a cadmpeg_ir::geometry::analytic::CircleCurve,
+    }
+    let BrepLookup {
+        loop_faces,
         faces,
-        loops,
         surfaces,
         edges,
         curves,
-        points,
-        vertices,
-        coedges,
-    } = arenas;
-    let loop_faces = loops
-        .iter()
-        .map(|lp| (&lp.id, &lp.face))
-        .collect::<HashMap<_, _>>();
-    let faces = faces
-        .iter()
-        .map(|face| (&face.id, face))
-        .collect::<HashMap<_, _>>();
-    let surfaces = surfaces
-        .iter()
-        .map(|surface| (&surface.id, surface))
-        .collect::<HashMap<_, _>>();
-    let edges = edges
-        .iter()
-        .map(|edge| (&edge.id, edge))
-        .collect::<HashMap<_, _>>();
-    let curves = curves
-        .iter()
-        .map(|curve| (&curve.id, curve))
-        .collect::<HashMap<_, _>>();
-    let points = points
-        .iter()
-        .map(|point| (&point.id, point))
-        .collect::<HashMap<_, _>>();
-    let vertex_points = vertices
-        .iter()
-        .filter_map(|vertex| {
-            let point = points.get(&vertex.point)?;
-            Some((&vertex.id, point.position().get()))
-        })
-        .collect::<HashMap<_, _>>();
-    let mut derived = Vec::new();
-    for (index, coedge) in coedges.iter().enumerate() {
-        if !coedge.pcurves.is_empty() {
-            continue;
-        }
-        let Some(face_id) = loop_faces.get(&coedge.owner_loop) else {
-            continue;
-        };
-        let Some(face) = faces.get(face_id) else {
-            continue;
-        };
-        let Some(surface) = surfaces.get(&face.surface) else {
-            continue;
-        };
-        let Some(SolvedSurfaceGeometry::Sphere(sphere_surface)) = surface.geometry.solved() else {
-            continue;
-        };
+        vertex_points,
+        ..
+    } = lookup;
+    let evaluate_candidate = |ctx: &DecodeContext<'_>, candidate: &SphericalCandidate<'_>| {
+        let sphere_surface = candidate.sphere;
+        let circle_curve = candidate.circle;
+        let coedge = candidate.coedge;
+        let edge = candidate.edge;
+        let surface = candidate.surface;
         let sphere_center = sphere_surface.center().get();
         let v_reference = *sphere_surface.frame().axis().as_raw();
         let u_reference = *sphere_surface.frame().reference().as_raw();
         let radius = sphere_surface.radius().get();
-        let Some(edge) = edges.get(&coedge.edge) else {
-            continue;
-        };
-        let Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve))) = edge
-            .curve()
-            .and_then(|id| curves.get(id).copied())
-            .map(|curve| &curve.geometry)
-        else {
-            continue;
-        };
         let center = circle_curve.center().get();
         let axis = *circle_curve.frame().axis().as_raw();
         let circle_radius = circle_curve.radius().get();
@@ -2058,14 +2176,14 @@ pub(crate) fn derive_spherical_pcurves(
                 offset.z - height * v_reference.z,
             );
             let Some(latitude) = sphere_latitude(height, radius) else {
-                continue;
+                return Ok(Vec::new());
             };
             let sine = (height / radius).clamp(-1.0, 1.0);
             let section_radius = radius * ((1.0 - sine.abs()) * (1.0 + sine.abs())).sqrt();
             if transverse.norm() > fit_tolerance
                 || (section_radius - circle_radius).abs() > fit_tolerance
             {
-                continue;
+                return Ok(Vec::new());
             }
             let phase = reference.dot(tangent).atan2(reference.dot(u_reference));
             vec![SphereLineSpan {
@@ -2086,13 +2204,14 @@ pub(crate) fn derive_spherical_pcurves(
                 .finite_cross(*circle_curve.frame().axis())
                 .unit_nonzero()
             else {
-                continue;
+                return Ok(Vec::new());
             };
             let longitude = equator.dot(tangent).atan2(equator.dot(u_reference));
             let phase = reference.dot(v_reference).atan2(reference.dot(equator));
             let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(*circle_curve));
             let angle = |vertex: Option<&VertexId>| {
-                carrier_angle(&circle, *vertex_points.get(vertex?)?, f64::INFINITY)
+                let point = vertex_points.get(vertex?)?.position().get();
+                carrier_angle(&circle, point, f64::INFINITY)
             };
             let vertex_angles = angle(edge.start()).zip(angle(edge.end()));
             let interval = meridian_interval(
@@ -2109,7 +2228,7 @@ pub(crate) fn derive_spherical_pcurves(
                 coedge.sense == Sense::Reversed,
             )?
         } else {
-            continue;
+            return Ok(Vec::new());
         };
         let mut pieces = Vec::with_capacity(spans.len());
         for span in &spans {
@@ -2165,15 +2284,63 @@ pub(crate) fn derive_spherical_pcurves(
             }
             pieces.push((geometry, span.range));
         }
+        Ok(pieces)
+    };
+    let mut candidates = Vec::new();
+    for (index, coedge) in coedges.iter().enumerate() {
+        if !coedge.pcurves.is_empty() {
+            continue;
+        }
+        let Some(face_id) = loop_faces.get(&coedge.owner_loop) else {
+            continue;
+        };
+        let Some(face) = faces.get(face_id) else {
+            continue;
+        };
+        let Some(surface) = surfaces.get(&face.surface) else {
+            continue;
+        };
+        let Some(SolvedSurfaceGeometry::Sphere(sphere)) = surface.geometry.solved() else {
+            continue;
+        };
+        let Some(edge) = edges.get(&coedge.edge) else {
+            continue;
+        };
+        let Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle))) = edge
+            .curve()
+            .and_then(|id| curves.get(id).copied())
+            .map(|curve| &curve.geometry)
+        else {
+            continue;
+        };
+        candidates.push(SphericalCandidate {
+            index,
+            coedge,
+            surface,
+            sphere,
+            edge,
+            circle,
+        });
+    }
+    let evaluated = if candidates.len() >= PARALLEL_SPHERICAL_MIN_CANDIDATES {
+        ordered_derive(ctx, None, &candidates, evaluate_candidate)?
+    } else {
+        candidates
+            .iter()
+            .map(|candidate| evaluate_candidate(ctx, candidate))
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let mut derived = Vec::new();
+    for (candidate, pieces) in candidates.into_iter().zip(evaluated) {
         if pieces.is_empty() {
             continue;
         }
         let chained = pieces.len() > 1;
         for (piece, (geometry, range)) in pieces.into_iter().enumerate() {
             let key = if chained {
-                format!("{key_prefix}{}:{piece}", coedge.id.key())
+                format!("{key_prefix}{}:{piece}", candidate.coedge.id.key())
             } else {
-                format!("{key_prefix}{}", coedge.id.key())
+                format!("{key_prefix}{}", candidate.coedge.id.key())
             };
             let id: PcurveId = mint(
                 policy,
@@ -2186,7 +2353,7 @@ pub(crate) fn derive_spherical_pcurves(
                 },
             )?;
             derived.push((
-                index,
+                candidate.index,
                 Pcurve {
                     id,
                     geometry,
@@ -2224,16 +2391,17 @@ pub(crate) struct DerivedPcurveUse {
 /// # Errors
 ///
 /// Propagates the host's admission refusal.
-pub(crate) fn stage_derived_pcurve(
-    sink: &mut ProjectedSink<'_>,
+pub(crate) fn stage_derived_pcurve_arenas(
+    pcurves: &mut Vec<Pcurve>,
+    annotations: &mut AnnotationBuilder,
     host: &mut dyn EdgeAdmission,
     coedge: usize,
     pcurve: Pcurve,
     parameter_range: Option<cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange>,
 ) -> Result<DerivedPcurveUse, CodecError> {
-    sink.annotations.exactness(&pcurve.id, Exactness::Derived);
+    annotations.exactness(&pcurve.id, Exactness::Derived);
     host.admit_entity()?;
-    sink.brep.pcurves.push(pcurve.clone());
+    pcurves.push(pcurve.clone());
     Ok(DerivedPcurveUse {
         coedge,
         uses: vec![PcurveUse {
@@ -2287,99 +2455,56 @@ pub(crate) struct NurbsIsoparametricPcurves {
 ///
 /// Propagates the host's resource refusal and returns
 /// [`CodecError::Malformed`] when a minted pcurve identity does not admit.
-pub(crate) fn derive_nurbs_isoparametric_pcurves(
+pub(crate) fn derive_nurbs_isoparametric_pcurves_with_lookup(
     ctx: &DecodeContext<'_>,
     solves: Option<&ReplaySolves>,
-    arenas: BrepArenas<'_>,
+    lookup: &BrepLookup<'_>,
+    coedges: &[IrCoedge],
     policy: &dyn EmittedProjectionHost,
     scope_role: XtScopeRole,
-    cache_key_prefix: &'static str,
-    isoparametric_key_prefix: &'static str,
+    key_prefixes: (&'static str, &'static str),
 ) -> Result<NurbsIsoparametricPcurves, CodecError> {
-    let BrepArenas {
+    struct NurbsCandidate<'a> {
+        index: usize,
+        coedge: &'a IrCoedge,
+        surface: &'a cadmpeg_ir::geometry::nurbs::NurbsSurface,
+        edge: &'a Edge,
+        curve: &'a CurveGeometry,
+        endpoints: Option<[cadmpeg_ir::math::Point3; 2]>,
+    }
+    enum NurbsOutcome {
+        Derived {
+            geometry: PcurveGeometry,
+            parameter_range: Option<[f64; 2]>,
+            fit_tolerance: Option<f64>,
+            cache: bool,
+        },
+        Refusal(cadmpeg_ir::geometry::nurbs::NurbsError),
+        OffSurface,
+        Ambiguous,
+        Skip,
+    }
+    let (cache_key_prefix, isoparametric_key_prefix) = key_prefixes;
+    let BrepLookup {
+        loop_faces,
         faces,
-        loops,
         surfaces,
         edges,
         curves,
         vertices,
         points,
-        coedges,
-    } = arenas;
-    let loop_faces = loops
-        .iter()
-        .map(|lp| (&lp.id, &lp.face))
-        .collect::<HashMap<_, _>>();
-    let faces = faces
-        .iter()
-        .map(|face| (&face.id, face))
-        .collect::<HashMap<_, _>>();
-    let surfaces = surfaces
-        .iter()
-        .map(|surface| (&surface.id, surface))
-        .collect::<HashMap<_, _>>();
-    let edges = edges
-        .iter()
-        .map(|edge| (&edge.id, edge))
-        .collect::<HashMap<_, _>>();
-    let curves = curves
-        .iter()
-        .map(|curve| (&curve.id, curve))
-        .collect::<HashMap<_, _>>();
-    let vertices = vertices
-        .iter()
-        .map(|vertex| (&vertex.id, vertex))
-        .collect::<HashMap<_, _>>();
-    let points = points
-        .iter()
-        .map(|point| (&point.id, point))
-        .collect::<HashMap<_, _>>();
-    let mut lane_refusals = LaneRefusals::new();
-    let mut derived = Vec::new();
-    let mut off_surface_nurbs_pcurves = 0_usize;
-    let mut ambiguous_pcurve_parameters = 0_usize;
-    let mut approximations = Vec::new();
-    for (index, coedge) in coedges.iter().enumerate() {
-        if !coedge.pcurves.is_empty() {
-            continue;
-        }
-        let Some(face_id) = loop_faces.get(&coedge.owner_loop) else {
-            continue;
-        };
-        let Some(face) = faces.get(face_id) else {
-            continue;
-        };
-        let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface))) =
-            surfaces.get(&face.surface).map(|item| &item.geometry)
-        else {
-            continue;
-        };
-        let Some(edge) = edges.get(&coedge.edge) else {
-            continue;
-        };
-        let Some(curve) = edge
-            .curve()
-            .and_then(|id| curves.get(id).copied())
-            .map(|item| &item.geometry)
-        else {
-            continue;
-        };
-        let endpoints = edge.ends.as_ref().map(|ends| {
-            [&ends.start, &ends.end].map(|vertex_id| {
-                let vertex = vertices.get(&vertex_id)?;
-                Some(points.get(&vertex.point)?.position().get())
-            })
-        });
-        let endpoints = match endpoints {
-            Some([Some(start), Some(end)]) => Some([start, end]),
-            _ => None,
-        };
-        let (geometry, parameter_range, fit_tolerance, cache) = match curve {
+        ..
+    } = lookup;
+    let evaluate_candidate = |ctx: &DecodeContext<'_>, candidate: &NurbsCandidate<'_>| {
+        let surface = candidate.surface;
+        let edge = candidate.edge;
+        let endpoints = candidate.endpoints;
+        match candidate.curve {
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) => {
                 let Some(parameter_range) =
                     nurbs_edge_parameter_range(ctx, solves, edge, curve, endpoints)?
                 else {
-                    continue;
+                    return Ok(NurbsOutcome::Skip);
                 };
                 let resolution = match ReplaySolves::edge_pcurve(
                     solves,
@@ -2389,17 +2514,16 @@ pub(crate) fn derive_nurbs_isoparametric_pcurves(
                     parameter_range,
                 )? {
                     Ok(resolution) => resolution,
-                    Err(error) => {
-                        lane_refusals.note(
-                            format_args!("isoparametric pcurve for edge {}", edge.id.as_str()),
-                            &error,
-                        );
-                        continue;
-                    }
+                    Err(error) => return Ok(NurbsOutcome::Refusal(error)),
                 };
                 match resolution {
                     nurbs::inverse::NurbsPcurveResolution::Exact(geometry) => {
-                        (geometry, Some(parameter_range), None, false)
+                        Ok(NurbsOutcome::Derived {
+                            geometry,
+                            parameter_range: Some(parameter_range),
+                            fit_tolerance: None,
+                            cache: false,
+                        })
                     }
                     nurbs::inverse::NurbsPcurveResolution::Cache {
                         geometry,
@@ -2419,17 +2543,18 @@ pub(crate) fn derive_nurbs_isoparametric_pcurves(
                         };
                         let fit_tolerance =
                             vertex_miss.map_or(fit_tolerance, |miss| fit_tolerance.max(miss));
-                        (geometry, Some(parameter_range), Some(fit_tolerance), true)
+                        Ok(NurbsOutcome::Derived {
+                            geometry,
+                            parameter_range: Some(parameter_range),
+                            fit_tolerance: Some(fit_tolerance),
+                            cache: true,
+                        })
                     }
                     nurbs::inverse::NurbsPcurveResolution::OffSurface => {
-                        off_surface_nurbs_pcurves += 1;
-                        continue;
+                        Ok(NurbsOutcome::OffSurface)
                     }
-                    nurbs::inverse::NurbsPcurveResolution::Ambiguous => {
-                        ambiguous_pcurve_parameters += 1;
-                        continue;
-                    }
-                    nurbs::inverse::NurbsPcurveResolution::NoMatch => continue,
+                    nurbs::inverse::NurbsPcurveResolution::Ambiguous => Ok(NurbsOutcome::Ambiguous),
+                    nurbs::inverse::NurbsPcurveResolution::NoMatch => Ok(NurbsOutcome::Skip),
                 }
             }
             CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
@@ -2457,21 +2582,116 @@ pub(crate) fn derive_nurbs_isoparametric_pcurves(
                             if !nurbs::inverse::line_pcurve_reproduces_vertices(
                                 ctx, surface, &geometry, origin, direction, vertices,
                             )? {
-                                continue;
+                                return Ok(NurbsOutcome::Skip);
                             }
                         }
-                        (geometry, None, None, false)
+                        Ok(NurbsOutcome::Derived {
+                            geometry,
+                            parameter_range: None,
+                            fit_tolerance: None,
+                            cache: false,
+                        })
                     }
-                    InverseResolution::Ambiguous => {
-                        ambiguous_pcurve_parameters += 1;
-                        continue;
-                    }
-                    InverseResolution::NoMatch => continue,
+                    InverseResolution::Ambiguous => Ok(NurbsOutcome::Ambiguous),
+                    InverseResolution::NoMatch => Ok(NurbsOutcome::Skip),
                 }
             }
-            _ => continue,
+            _ => Ok(NurbsOutcome::Skip),
+        }
+    };
+    let mut candidates = Vec::new();
+    for (index, coedge) in coedges.iter().enumerate() {
+        if !coedge.pcurves.is_empty() {
+            continue;
+        }
+        let Some(face_id) = loop_faces.get(&coedge.owner_loop) else {
+            continue;
         };
-        let key = coedge.id.key();
+        let Some(face) = faces.get(face_id) else {
+            continue;
+        };
+        let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface))) =
+            surfaces.get(&face.surface).map(|item| &item.geometry)
+        else {
+            continue;
+        };
+        let Some(edge) = edges.get(&coedge.edge) else {
+            continue;
+        };
+        let Some(curve) = edge
+            .curve()
+            .and_then(|id| curves.get(id).copied())
+            .map(|item| &item.geometry)
+        else {
+            continue;
+        };
+        if !matches!(
+            curve,
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_) | SolvedCurveGeometry::Line(_))
+        ) {
+            continue;
+        }
+        let endpoints = edge.ends.as_ref().map(|ends| {
+            [&ends.start, &ends.end].map(|vertex_id| {
+                let vertex = vertices.get(&vertex_id)?;
+                Some(points.get(&vertex.point)?.position().get())
+            })
+        });
+        let endpoints = match endpoints {
+            Some([Some(start), Some(end)]) => Some([start, end]),
+            _ => None,
+        };
+        candidates.push(NurbsCandidate {
+            index,
+            coedge,
+            surface,
+            edge,
+            curve,
+            endpoints,
+        });
+    }
+    let outcomes = if candidates.len() >= PARALLEL_NURBS_MIN_CANDIDATES {
+        ordered_derive(ctx, solves, &candidates, evaluate_candidate)?
+    } else {
+        candidates
+            .iter()
+            .map(|candidate| evaluate_candidate(ctx, candidate))
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let mut lane_refusals = LaneRefusals::new();
+    let mut derived = Vec::new();
+    let mut off_surface_nurbs_pcurves = 0_usize;
+    let mut ambiguous_pcurve_parameters = 0_usize;
+    let mut approximations = Vec::new();
+    for (candidate, outcome) in candidates.into_iter().zip(outcomes) {
+        let (geometry, parameter_range, fit_tolerance, cache) = match outcome {
+            NurbsOutcome::Derived {
+                geometry,
+                parameter_range,
+                fit_tolerance,
+                cache,
+            } => (geometry, parameter_range, fit_tolerance, cache),
+            NurbsOutcome::Refusal(error) => {
+                lane_refusals.note(
+                    format_args!(
+                        "isoparametric pcurve for edge {}",
+                        candidate.edge.id.as_str()
+                    ),
+                    &error,
+                );
+                continue;
+            }
+            NurbsOutcome::OffSurface => {
+                off_surface_nurbs_pcurves += 1;
+                continue;
+            }
+            NurbsOutcome::Ambiguous => {
+                ambiguous_pcurve_parameters += 1;
+                continue;
+            }
+            NurbsOutcome::Skip => continue,
+        };
+        let key = candidate.coedge.id.key();
         let prefix = if cache {
             cache_key_prefix
         } else {
@@ -2505,7 +2725,7 @@ pub(crate) fn derive_nurbs_isoparametric_pcurves(
             continue;
         };
         derived.push(DerivedNurbsPcurve {
-            coedge: index,
+            coedge: candidate.index,
             pcurve: Pcurve {
                 id,
                 geometry,

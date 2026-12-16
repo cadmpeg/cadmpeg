@@ -127,6 +127,8 @@ const DESIGN_ARENAS_WITHOUT_FORM: &[&str] = &[
     "design_profile_curve_selections",
     "design_sheet_metal_settings",
     "design_surface_trim_operations",
+    "design_timeline_groups",
+    "sketch_derivations",
     "sketch_geometry_groups",
     "sketch_surfaces",
     "xref_designs",
@@ -227,8 +229,8 @@ pub(super) enum Stage {
     /// The records of the root definition's design scope, with the ASM
     /// history of its timeline items.
     NeutralDesign,
-    /// The archive itself: nothing in the document can avoid it.
-    Archive,
+    /// A failure that must not trigger a reduction of the document.
+    Terminal,
 }
 
 /// Native records an attempt cannot write as they stand, and why. The
@@ -330,9 +332,9 @@ impl Failure {
         }
     }
 
-    pub(super) fn archive(error: CodecError) -> Self {
+    pub(super) fn terminal(error: CodecError) -> Self {
         Self {
-            stage: Stage::Archive,
+            stage: Stage::Terminal,
             error,
             culprit: None,
             native: None,
@@ -579,7 +581,7 @@ impl<'a> Reduction<'a> {
         }
         let reason = error.to_string();
         let progressed = match stage {
-            Stage::Archive => false,
+            Stage::Terminal => false,
             Stage::NeutralDesign => {
                 let named = match culprit {
                     Some(culprit) => self.drop_records(&reason, &culprit)?,

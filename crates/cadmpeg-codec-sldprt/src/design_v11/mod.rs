@@ -17,6 +17,7 @@
 
 mod base_flange;
 mod configurations;
+mod convert;
 mod driven;
 mod edge_flange;
 mod equations;
@@ -85,6 +86,8 @@ pub(crate) struct Witnessed<'a> {
     pub(crate) patterns: &'a WalkedPatterns,
     /// The route that gave each planar sketch its plane.
     pub(crate) planes: &'a PlaneBindings,
+    /// Walked sketch plane pointers and `moFaceRef_c` face references per lane.
+    pub(crate) exact_profiles: &'a crate::resolved_features::profiles::ExactProfiles,
 }
 
 /// What a part's design is projected from.
@@ -291,6 +294,7 @@ pub(crate) fn project(
         .map(|sources| states::between::joins(sources, &timeline.features));
     let base_flanges = crate::resolved_features::base_flanges::read(histories, lanes);
     let edge_flanges = crate::resolved_features::edge_flanges::read(histories, lanes);
+    let conversions = crate::resolved_features::conversions::read(ctx, histories, lanes)?;
     if !listed
         && !global_parameters
         && read.sketches.is_empty()
@@ -346,7 +350,15 @@ pub(crate) fn project(
                 lane,
                 own,
                 datums,
-                read::selections::Hops::read(lane, scan, persistent, active, &mut Vec::new()),
+                read::selections::Hops::read(
+                    lane,
+                    histories,
+                    witnessed.exact_profiles,
+                    scan,
+                    persistent,
+                    active,
+                    &mut Vec::new(),
+                ),
                 read::objects::Objects::read(ctx, histories, lane, form_padding, witnessed)?,
                 ir.tolerances.angular.get(),
             ),
@@ -382,7 +394,15 @@ pub(crate) fn project(
         lanes,
         datums,
         datums,
-        read::selections::Hops::read(lanes, scan, persistent, active, losses),
+        read::selections::Hops::read(
+            lanes,
+            histories,
+            witnessed.exact_profiles,
+            scan,
+            persistent,
+            active,
+            losses,
+        ),
         objects,
         ir.tolerances.angular.get(),
     );
@@ -398,6 +418,7 @@ pub(crate) fn project(
             base_flanges: &base_flanges,
             edge_flanges: &edge_flanges,
             rules: &sheet_metal_rules,
+            conversions: &conversions,
         },
     };
     let state = |timeline: &mut tree::Timeline| {
@@ -681,6 +702,10 @@ pub(crate) fn project(
                     feature.definition.operation = resolved.operation;
                 }
             }
+            losses.extend(states::between::blend_edge_geometry_losses(
+                &timeline.features,
+                &between.blend_unavailable,
+            ));
             (states, between)
         } else {
             (
