@@ -2874,6 +2874,7 @@ fn build_ir(
         crate::resolved_features::construction_order::assign(
             &mut histories,
             &lanes,
+            &crate::tessellation::scene_feature_classes(scan),
             &mut pmi_losses,
             active_history_configuration,
         );

@@ -142,3 +142,71 @@ fn written_parts_have_known_construction_order() {
         .iter()
         .all(|loss| loss.code.local_code() != "history.construction-order-assumed"));
 }
+
+fn names_and_order_losses(source: &[u8]) -> (Vec<String>, usize) {
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let native = crate::test_support::native::load_under(
+        decoded.ir().native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        decoded.ir().tolerances.linear,
+    )
+    .unwrap();
+    let names = native.feature_histories[0]
+        .features
+        .iter()
+        .map(|feature| feature.name.clone())
+        .collect();
+    let losses = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "history.construction-order-assumed")
+        .count();
+    (names, losses)
+}
+
+#[test]
+fn sole_configuration_roster_orders_a_history_without_an_active_index() {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords><Feature Name="Later" Type="Custom" id="9"/><Feature Name="Earlier" Type="Custom" id="8"/></Keywords>"#));
+    source.extend(make_block(
+        0x42,
+        "Contents/Config-0-ResolvedFeatures",
+        &resolved_feature_classes_with_ids(&[
+            ("moFeature_c", "Earlier", 8),
+            ("moFeature_c", "Later", 9),
+        ]),
+    ));
+    assert_eq!(
+        names_and_order_losses(&source),
+        (vec!["Earlier".to_owned(), "Later".to_owned()], 0)
+    );
+}
+
+#[test]
+fn scene_light_outside_the_roster_keeps_its_slot_without_loss() {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords><Configuration Name="Default" id="0"/><Feature Name="Light A" Type="Light" id="40"/><Feature Name="Later" Type="Custom" id="9"/><Feature Name="Earlier" Type="Custom" id="8"/></Keywords>"#));
+    source.extend(make_block(
+        0x42,
+        "Contents/Config-0-ResolvedFeatures",
+        &resolved_feature_classes_with_ids(&[
+            ("moFeature_c", "Earlier", 8),
+            ("moFeature_c", "Later", 9),
+        ]),
+    ));
+    let mut scene = vec![0xff, 0xff, 0x01, 0x00];
+    scene.extend_from_slice(&18u16.to_le_bytes());
+    scene.extend_from_slice(b"moDirectionLight_c");
+    scene.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x30, 0x40, 0, 0, 0, 0]);
+    scene.extend_from_slice(&40u32.to_le_bytes());
+    source.extend(make_block(0x42, "Contents/DisplayLists", &scene));
+    let (names, losses) = names_and_order_losses(&source);
+    assert_eq!(names, ["Light A", "Earlier", "Later"]);
+    assert_eq!(losses, 0);
+}
