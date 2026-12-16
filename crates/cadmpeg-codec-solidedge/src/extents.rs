@@ -13,7 +13,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::{FeatureId, SketchId};
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin, Revolve};
