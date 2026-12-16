@@ -292,6 +292,7 @@ fn light_type_tokens_leave_later_history_reachable() {
     for kind in [
         "Ambient",
         "Umgebung",
+        "Gerichtet",
         "Directional1",
         "Gerichtet2",
         "Point3",

@@ -38,12 +38,14 @@ pub(super) fn project(
     instances: &BlockInstances<'_>,
     losses: &mut Vec<LossNote>,
 ) {
-    for record in histories.iter().flat_map(|history| &history.features) {
-        if crate::history::classify::scene_type_role(record).is_some() {
-            losses.push(SldprtLossCode::FeatureSceneRoleAssumed.note(format!(
-                "record {}: history type {:?} is read as a non-geometric light; its native record is retained.",
-                record.id, record.kind
-            )));
+    for history in histories {
+        for record in &history.features {
+            if crate::history::classify::scene_role_is_assumed(record, &history.features) {
+                losses.push(SldprtLossCode::FeatureSceneRoleAssumed.note(format!(
+                    "record {}: history type {:?} is read as a non-geometric light; its native record is retained.",
+                    record.id, record.kind
+                )));
+            }
         }
     }
     let mut records = BTreeMap::new();

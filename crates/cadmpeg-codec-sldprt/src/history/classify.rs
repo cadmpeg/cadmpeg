@@ -85,7 +85,15 @@ pub(crate) fn feature_tree_node_role(
         .or_else(|| mate_reference_role(feature, history_features))
 }
 
-pub(crate) fn scene_type_role(feature: &Feature) -> Option<TreeNodeRole> {
+/// Whether only the type token of `feature` gives it a light role: no reserved
+/// source id and no bound class states one.
+pub(crate) fn scene_role_is_assumed(feature: &Feature, history_features: &[Feature]) -> bool {
+    scene_type_role(feature).is_some()
+        && reserved_feature_tree_node_role(feature, history_features).is_none()
+}
+
+/// The light role that the type token of a classless, empty record names.
+fn scene_type_role(feature: &Feature) -> Option<TreeNodeRole> {
     if !classless_builtin_node(feature) || !feature.xml_tag.eq_ignore_ascii_case("Feature") {
         return None;
     }
