@@ -18183,6 +18183,129 @@ source = "spec"
 anchor = "and four zero bytes. A `moFromEndSpec_c` object follows this tail."
 
 [[record]]
+name = "extrusion_start_block"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/extrusion_start.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "In the 76-byte block, the bytes at +2 are `01 00 00 01 00 00`"
+size = 76
+endianness = "little"
+note = "The 72-byte block ends after four of the trailing zero bytes; the 74-byte block lacks the first two bytes."
+
+[[record.gap]]
+offset = 0
+size = 2
+note = "Zero in the plain block; an up-to-surface end writes a nonzero byte at +1. The 74-byte block lacks these bytes."
+
+[[record.field]]
+name = "anchor"
+offset = 2
+type = "bytes[6]"
+source = "spec"
+anchor = "the bytes at +2 are `01 00 00 01 00 00`"
+
+[[record.field]]
+name = "surface_offset"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "the f64 at +8 is the offset of an up-to-surface end"
+
+[[record.field]]
+name = "head_zeros"
+offset = 16
+type = "bytes[8]"
+source = "spec"
+anchor = "the bytes from +16 to +24 are zero"
+
+[[record.field]]
+name = "first_flag"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "the little-endian u32 words at +24 and +28 are `0` or `1`"
+
+[[record.field]]
+name = "second_flag"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "the little-endian u32 words at +24 and +28 are `0` or `1`"
+
+[[record.field]]
+name = "middle_zeros"
+offset = 32
+type = "bytes[8]"
+source = "spec"
+anchor = "the bytes from +32 to +40 are zero"
+
+[[record.field]]
+name = "pointer_slot"
+offset = 40
+type = "u16"
+source = "spec"
+anchor = "the u16 at +40 is the pointer slot"
+
+[[record.field]]
+name = "slot_zeros"
+offset = 42
+type = "bytes[22]"
+source = "spec"
+anchor = "the bytes from +42 to +64 are zero"
+
+[[record.field]]
+name = "word"
+offset = 64
+type = "u32"
+source = "spec"
+anchor = "the little-endian u32 at +64 is `0` or `1`, and eight zero bytes end the block"
+
+[[record.field]]
+name = "trailing_zeros"
+offset = 68
+type = "bytes[8]"
+source = "spec"
+anchor = "eight zero bytes end the block"
+
+[[record]]
+name = "extrusion_vertex_block_head"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/extrusion_start.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "An extrusion that ends at a vertex writes"
+size = 26
+endianness = "little"
+note = "The run of i32 -12345 words follows at +26."
+
+[[record.field]]
+name = "lead"
+offset = 0
+type = "bytes[5]"
+source = "spec"
+anchor = "An extrusion that ends at a vertex writes `00 00 01 00 00`"
+
+[[record.field]]
+name = "lead_zeros"
+offset = 5
+type = "bytes[5]"
+source = "spec"
+anchor = "`00 00 01 00 00`, five zero bytes"
+
+[[record.field]]
+name = "token"
+offset = 10
+type = "u16"
+source = "spec"
+anchor = "five zero bytes, a little-endian u16, fourteen zero bytes"
+
+[[record.field]]
+name = "zeros"
+offset = 12
+type = "bytes[14]"
+source = "spec"
+anchor = "a little-endian u16, fourteen zero bytes"
+
+[[record]]
 name = "named_two_sentinel_sketch_handle"
 kind = "byte"
 section = "Sketch objects"

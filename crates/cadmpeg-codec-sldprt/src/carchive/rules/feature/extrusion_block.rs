@@ -3,13 +3,9 @@
 //! a zero word, the 74-byte block, the 72-byte block and the block of an
 //! extrusion that ends at a vertex.
 
-use super::{is76, is76_bytes, objat, SHORT_BLOCK, SHORT_BLOCK_LEADS};
-use crate::carchive::reader::{Reader, Res};
+use super::{is76, objat, SHORT_BLOCK, SHORT_BLOCK_LEADS};
+use crate::carchive::reader::Reader;
 
-/// i32 `-12345`, little-endian.
-const MINUS_12345: [u8; 4] = (-12345i32).to_le_bytes();
-/// Where the vertex of an up-to-vertex extrusion's block stands.
-const VERTEX_POINT: usize = 58;
 /// Length of the extrusion block that lacks the 76-byte block's first two zero bytes.
 const BLOCK74: usize = 74;
 
@@ -25,44 +21,32 @@ pub(super) fn block_after_zero_word(reader: &Reader<'_>) -> bool {
 /// A 74-byte extrusion block at the reader that ends at an object: the 76-byte block without its
 /// first two zero bytes. Moves the reader behind it and returns whether it was there.
 pub(super) fn block74_at(reader: &mut Reader<'_>) -> bool {
-    let mut joined = vec![0, 0];
-    joined.extend_from_slice(reader.slice(reader.p, BLOCK74));
-    if is76_bytes(&joined) && objat(reader, reader.p + BLOCK74) {
+    if crate::resolved_features::extrusion_start::block74_at(reader.slice(reader.p, BLOCK74), 0)
+        && objat(reader, reader.p + BLOCK74)
+    {
         reader.p += BLOCK74;
         return true;
     }
     false
 }
 
-/// The block of an extrusion that ends at a vertex, at the reader: `00 00 01 00 00`, five zero
-/// bytes, a little-endian u16, fourteen zero bytes, three i32 `-12345`, u32 `0`, a little-endian
-/// u32 identifier, twelve zero bytes, the vertex as three f64, then the 74-byte block and an
-/// object. Moves the reader behind it and returns whether it was there.
-pub(super) fn vertex_block_at(reader: &mut Reader<'_>) -> Res<bool> {
+/// The block of an extrusion that ends at a vertex, at the reader: the block
+/// head, a run of two or more i32 `-12345`, u32 `0`, the schema version, as
+/// many zero u32 words as the run holds, the vertex as three f64, then the
+/// 74-byte block and an object. Moves the reader behind it and returns whether
+/// it was there.
+pub(super) fn vertex_block_at(reader: &mut Reader<'_>) -> bool {
     let at = reader.p;
-    if !(reader.eq(at, &[0, 0, 1, 0, 0])
-        && reader.zeros(at + 5, 5)
-        && reader.zeros(at + 12, 14)
-        && (0..3).all(|i| reader.eq(at + 26 + 4 * i, &MINUS_12345))
-        && reader.zeros(at + 38, 4)
-        && reader.zeros(at + 46, 12))
-    {
-        return Ok(false);
+    let Some((_, end)) =
+        crate::resolved_features::extrusion_start::vertex_block(reader.slice(at, usize::MAX), 0)
+    else {
+        return false;
+    };
+    if objat(reader, at + end) {
+        reader.p = at + end;
+        return true;
     }
-    let mut point = [0.0; 3];
-    for (i, value) in point.iter_mut().enumerate() {
-        *value = reader.pf64(at + VERTEX_POINT + 8 * i)?;
-    }
-    if !point.iter().all(|value| value.is_finite()) {
-        return Ok(false);
-    }
-    let saved = reader.p;
-    reader.p = at + VERTEX_POINT + 24;
-    if block74_at(reader) {
-        return Ok(true);
-    }
-    reader.p = saved;
-    Ok(false)
+    false
 }
 
 /// A 72-byte extrusion block that starts [`super::SHORT_BLOCK_LEAD`] bytes behind the reader or at the
