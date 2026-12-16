@@ -1179,6 +1179,27 @@ The feature that creates a construction body is an object of class
 converted to a design body, and a `JMBodyStateToggleAssocFunction` feature is
 added. The class of the object does not state the role of the body.
 
+A construction object with the counted ASCII function name
+`JMOffsetSurfaceAssocFunc` stores an offset surface. The count includes the
+terminal zero byte. After the name, these slots hold object identifiers:
+
+| Offset after name | Field |
+| ---: | --- |
+| 40 | source feature |
+| 68 | face topology proxy |
+| 124 | distance dimension |
+
+The source must have class `CLSID_JMPart` or `CLSID_JMConstruction`.
+The face reference must have class `CLSID_JMTopologyProxy`. The distance
+reference must resolve to a finite dimension or scalar through the measure
+reader. A missing or invalid operand leaves the operation unresolved and
+charges `feature.construction-offset-unread`. The
+reader retains the source and proxy as a native selection. It reads the
+dimension in metres as the offset distance along the surface normals and
+the operation as a copy offset. This reading charges
+`feature.construction-offset-assumed`: face membership, direction selection
+and output closure remain unresolved.
+
 ### 12.2 Body entries of PartsLiteData
 
 The root stream `PartsLiteData` holds entries. An entry starts with the ASCII

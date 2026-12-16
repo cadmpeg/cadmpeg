@@ -2672,3 +2672,48 @@ offset = 522
 type = "u32"
 source = "spec"
 anchor = "and 522 select construction parents."
+
+[[record]]
+name = "construction_offset_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/construction_features.rs"
+section = "12.1"
+anchor = "A construction object with the counted ASCII function name"
+size = 128
+note = "Offsets start after the function name, including its zero byte."
+
+[[record.gap]]
+offset = 0
+size = 40
+note = "Fields before the source identifier."
+
+[[record.field]]
+name = "source"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "| 40 | source feature |"
+
+[[record.gap]]
+offset = 44
+size = 24
+note = "Fields before the face proxy identifier."
+
+[[record.field]]
+name = "faces"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| 68 | face topology proxy |"
+
+[[record.gap]]
+offset = 72
+size = 52
+note = "Fields before the distance dimension identifier."
+
+[[record.field]]
+name = "distance"
+offset = 124
+type = "u32"
+source = "spec"
+anchor = "| 124 | distance dimension |"

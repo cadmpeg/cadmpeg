@@ -191,3 +191,11 @@ the opaque prefix and name-extension fields.
 **Known.** Section 8.2 states the resolved point and normal, the construction selector reference and three parent identifiers. The decoder states a datum at its stored position. It keeps the selector and parent identifiers as native options and charges `feature.plane-construction-assumed`: the plane does not follow its parents.
 
 **Need.** Save offset, angled, coincident and tangent planes, with a second unchanged save of each baseline. Change one parent or one construction parameter per save. Change each parent in turn. Reopen and rebuild each variant. Compare the selector, parent identifiers and resolved placement to establish the parent constraint and its response to edits.
+
+### DR-3808. Construction offset direction and face membership
+
+**Question.** Which fields select offset direction, face membership and output closure?
+
+**Known.** Section 12.1 states the counted offset function and its source, topology proxy and distance slots. The reader checks operand classes. It assumes a copy offset along surface normals and charges `feature.construction-offset-assumed`.
+
+**Need.** Save a base part with one construction offset and an unchanged second save. Save one variant per change: reverse direction, select a different face, change distance, enable closure, and use a construction surface as the source. Reopen and rebuild each variant. Compare the function slots and proxy payloads.

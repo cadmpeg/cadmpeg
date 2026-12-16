@@ -1142,6 +1142,27 @@ Unstated regions:
 - `470..494` (24 B): Other construction fields.
 - `498..522` (24 B): Other construction fields.
 
+## `construction_offset_slots`
+
+Spec §12.1 · layout: byte offsets · size: 128 B
+
+Offsets start after the function name, including its zero byte.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/construction_features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 40 | 4 | `source` | `u32` | little | spec | \| 40 \| source feature \| |
+| 68 | 4 | `faces` | `u32` | little | spec | \| 68 \| face topology proxy \| |
+| 124 | 4 | `distance` | `u32` | little | spec | \| 124 \| distance dimension \| |
+
+Unstated regions:
+
+- `0..40` (40 B): Fields before the source identifier.
+- `44..68` (24 B): Fields before the face proxy identifier.
+- `72..124` (52 B): Fields before the distance dimension identifier.
+
 ## Not tabulated
 
 | Area | Spec | Reason |
