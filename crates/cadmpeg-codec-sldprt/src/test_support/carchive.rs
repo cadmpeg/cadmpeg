@@ -201,13 +201,40 @@ pub(crate) fn stopped_resolved_features_stream() -> Vec<u8> {
     stream
 }
 
-fn sldprt_with_resolved_features(resolved: &[u8]) -> Vec<u8> {
+/// A part whose `Config-0` stream is [`config_object_stream`] and whose
+/// `Config-0-ResolvedFeatures` stream is `resolved`.
+pub(crate) fn sldprt_with_resolved_features(resolved: &[u8]) -> Vec<u8> {
     let mut file = outer_header();
     file.extend_from_slice(&make_block(
         0x20,
         "Contents/Config-0",
         &config_object_stream(),
     ));
+    file.extend_from_slice(&make_block(
+        0x21,
+        "Contents/Config-0-ResolvedFeatures",
+        resolved,
+    ));
+    file
+}
+
+/// A part with [`config_object_stream`] and the `Config-0-ResolvedFeatures`
+/// stream `resolved`. With `version`, its envelope declares that `swVersion`;
+/// without one, the file states no `swVersion`.
+pub(crate) fn sldprt_with_version(resolved: &[u8], version: Option<u32>) -> Vec<u8> {
+    let mut config = config_object_stream();
+    let mut file = outer_header();
+    if let Some(version) = version {
+        file.extend_from_slice(&make_block(
+            0x43,
+            "Contents/SolidWorks",
+            format!("<swSolidWorks swVersion=\"{version}\"/>").as_bytes(),
+        ));
+    } else {
+        // No `swVersion` fallback in the configuration stream either.
+        config[22..26].fill(0);
+    }
+    file.extend_from_slice(&make_block(0x20, "Contents/Config-0", &config));
     file.extend_from_slice(&make_block(
         0x21,
         "Contents/Config-0-ResolvedFeatures",
@@ -240,6 +267,34 @@ pub(crate) fn sldprt_with_archive_parameter() -> Vec<u8> {
 /// A part whose archive walk stops at an unknown inline class.
 pub(crate) fn sldprt_with_stopped_archive_walk() -> Vec<u8> {
     sldprt_with_resolved_features(&stopped_resolved_features_stream())
+}
+
+/// How a compound-file stream writes one parameter object: after a class
+/// declared in place, or after the tag of a map index.
+#[derive(Clone, Copy)]
+pub(crate) enum Written {
+    Declared(&'static str),
+    Tagged(u16),
+}
+
+/// A `Config-0-ResolvedFeatures` stream that opens as in a compound-file
+/// part, a u16 and then the first object, and holds `objects`: each written
+/// as given, with an integer parameter body when its flag is set and a real
+/// parameter body otherwise.
+pub(crate) fn compound_parameters(objects: &[(Written, bool)]) -> Vec<u8> {
+    let mut stream = vec![0, 0];
+    for (written, integer) in objects {
+        match written {
+            Written::Declared(class) => stream.extend(declaration(class)),
+            Written::Tagged(index) => stream.extend_from_slice(&tag(*index)),
+        }
+        if *integer {
+            stream.extend(integer_parameter_body(7));
+        } else {
+            stream.extend(real_parameter_body(PARAMETER_VALUE.to_le_bytes()));
+        }
+    }
+    stream
 }
 
 /// The class name of the named-object name node.

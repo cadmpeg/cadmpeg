@@ -6,8 +6,9 @@ use super::super::Status;
 use super::{known, stream, walk_with, walk_with_known};
 use crate::test_support::carchive::{
     config_object_stream, inline_declaration, integer_parameter_body, name_body,
-    named_feature_object, put_u32, reader_over, real_parameter_body, resolved_features_stream,
-    toleranced_and_integer_parameters_stream, AFTER_NAMED_OBJECT, NODE_NAME,
+    named_feature_object, put_f64s, put_u32, reader_over, real_parameter_body,
+    resolved_features_stream, toleranced_and_integer_parameters_stream, AFTER_NAMED_OBJECT,
+    NODE_NAME,
 };
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
 use std::collections::{BTreeMap, HashMap};
@@ -1278,6 +1279,75 @@ fn folder_with_no_tail_walks_on(folder: &str) {
     assert_eq!(walk.tops, 2);
     let classes: Vec<&str> = walk.trace.iter().map(|trace| &*trace.class).collect();
     assert_eq!(classes, [folder, NODE_NAME, NODE_NAME]);
+}
+
+/// A favourites folder whose u16 item count is zero, then the next object.
+fn favourite_folder_with_no_items() -> Vec<u8> {
+    const FOLDER: &str = "moFavoriteFolder_c";
+    let mut object = vec![0xff, 0xff, 0, 0];
+    object.extend_from_slice(&u16::try_from(FOLDER.len()).unwrap().to_le_bytes());
+    object.extend_from_slice(FOLDER.as_bytes());
+    let mut named = named_feature_object(false, false);
+    named.truncate(named.len() - AFTER_NAMED_OBJECT.len());
+    object.extend(named);
+    object.extend([0, 0, 0x01, 0x80]);
+    object.extend(name_body());
+    stream(2, &object)
+}
+
+/// A favourites folder of a file below `swVersion` 8000 writes a u16 count,
+/// zero included, and that many item objects; from 8000 a count is at
+/// least one.
+#[test]
+fn a_favourite_folder_reads_an_item_count_of_zero_only_below_8000() {
+    let bytes = favourite_folder_with_no_items();
+    let walk = walk_version(&bytes, 7999);
+    assert_eq!(walk.status, Status::End);
+    assert_eq!(walk.tops, 2);
+    assert_ne!(walk_version(&bytes, 8000).status, Status::End);
+}
+
+/// A declared `moRefPlane_c` with no inputs: its named block, a body head
+/// with one empty body group, and the plane's own bytes, with 40 and four
+/// zero bytes when `short` and 44 and six otherwise.
+fn reference_plane(short: bool) -> Vec<u8> {
+    const PLANE: &str = "moRefPlane_c";
+    let mut object = vec![0xff, 0xff, 0, 0];
+    object.extend_from_slice(&u16::try_from(PLANE.len()).unwrap().to_le_bytes());
+    object.extend_from_slice(PLANE.as_bytes());
+    let mut named = named_feature_object(false, false);
+    named.truncate(named.len() - AFTER_NAMED_OBJECT.len());
+    object.extend(named);
+    object.extend_from_slice(&[0; 12]);
+    for word in [0_u32, 0, 0, 1] {
+        put_u32(&mut object, word);
+    }
+    object.extend_from_slice(&[0; 2]);
+    object.extend_from_slice(&[0; 6]);
+    put_u32(&mut object, 0);
+    object.extend(vec![0; if short { 40 } else { 44 }]);
+    put_f64s(&mut object, &[1.0, 2.0, 3.0]);
+    put_u32(&mut object, 0);
+    object.extend(vec![0; if short { 4 } else { 6 }]);
+    stream(2, &object)
+}
+
+/// A reference plane of a file below `swVersion` 7000 writes 40 zero bytes
+/// before its three f64 and four after its u32.
+#[test]
+fn a_reference_plane_below_7000_writes_the_short_layout() {
+    assert_eq!(
+        walk_version(&reference_plane(true), 6000).status,
+        Status::End
+    );
+    assert_eq!(
+        walk_version(&reference_plane(false), 7000).status,
+        Status::End
+    );
+    assert_ne!(
+        walk_version(&reference_plane(true), 7000).status,
+        Status::End
+    );
 }
 
 #[test]

@@ -204,14 +204,28 @@ const CSTRING_MARK: [u8; 3] = [0xff, 0xfe, 0xff];
 /// The bytes of a sketch's settings block, which a `CString` follows.
 const SETTINGS_BLOCK: usize = 76;
 
-/// The bytes of a sketch's settings block with the two zero bytes that can lead it.
-const SETTINGS_BLOCK_PADDED: usize = 78;
+/// The zero bytes that can lead a sketch's settings block behind its zero word.
+const SETTINGS_BLOCK_LEAD: usize = 2;
+
+/// The bytes of a sketch's settings block for the reader's swVersion: 74 from 6000 up to 7000
+/// and 70 below 6000, where the block holds one u32 less.
+fn settings_block(reader: &Reader<'_>) -> usize {
+    match ver_or(reader, 0) {
+        1..6000 => SETTINGS_BLOCK - 6,
+        6000..7000 => SETTINGS_BLOCK - 2,
+        _ => SETTINGS_BLOCK,
+    }
+}
 
 /// The length of a sketch's settings block at the reader, with the zero bytes
 /// that lead it, told by where its `CString` lies.
 fn settings_block_length(reader: &Reader<'_>) -> usize {
     let ver = ver_or(reader, 0);
-    let mut length = if ver >= 19000 { 78 } else { 76 };
+    let mut length = if ver >= 19000 {
+        78
+    } else {
+        settings_block(reader)
+    };
     if !reader.eq(reader.p + length, &[0xff, 0xfe, 0xff]) {
         if let Some(found) = [76, 78]
             .into_iter()
@@ -219,7 +233,7 @@ fn settings_block_length(reader: &Reader<'_>) -> usize {
         {
             length = found;
         } else if let Some(found) = (2..=SETTINGS_ZERO_LEAD).step_by(2).find_map(|lead| {
-            [76, 78]
+            [settings_block(reader), 76, 78]
                 .into_iter()
                 .find(|&other| {
                     reader.zeros(reader.p, lead)
@@ -243,21 +257,26 @@ fn settings_zeros_behind(reader: &Reader<'_>) -> bool {
     if reader.zeros(at, 4) || !at.checked_sub(4).is_some_and(|back| reader.zeros(back, 4)) {
         return false;
     }
-    reader.eq(at + SETTINGS_BLOCK, &CSTRING_MARK)
-        || (reader.zeros(at, 2) && reader.eq(at + SETTINGS_BLOCK_PADDED, &CSTRING_MARK))
+    reader.eq(at + settings_block(reader), &CSTRING_MARK)
+        || (reader.zeros(at, SETTINGS_BLOCK_LEAD)
+            && reader.eq(
+                at + SETTINGS_BLOCK_LEAD + settings_block(reader),
+                &CSTRING_MARK,
+            ))
 }
 
 #[cfg(test)]
 mod tests;
 
 use super::feature::dimension::tail_displays;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::super::reader::{
     bad, Ptr, Reader, Res, Stop, TextSize, WalkedCharFormat, WalkedText, V,
 };
 use super::feature::dimension::SPATIAL_DIM_HANDLE;
-use super::feature::{before_named_string, is_handle_block_version};
+use super::feature::{before_named_string, is_handle_block_version, FIRST_BLOCK_CONTAINER_VERSION};
 use super::feature::{feature, isclass, isver, objat, ver_or, FFFEFF, M12345, TWO_HANDLE_RUN, UCS};
 use super::refs::refblock;
 use crate::layout::block_definition_identity as block_identity;
@@ -267,6 +286,7 @@ use crate::layout::named_two_sentinel_sketch_handle as named_handle;
 use crate::layout::relation_handle_cell_narrow as handle_cell;
 use crate::layout::sketch_block_map_entry as block_map;
 use crate::layout::sketch_block_object_head as block_head;
+use crate::layout::sketch_dimension_tail_before_8000 as dim_tail_8000;
 use crate::layout::sketch_pattern_member_relation as pattern_member;
 use crate::layout::sketch_relation_head_10000 as relation_head_10000;
 use crate::layout::sketch_relation_head_before_10000 as relation_head;
@@ -470,10 +490,24 @@ fn is_placeholder(x: &Ptr) -> bool {
     x.is_obj() && x.value() == Some(&V::Int(0x777f))
 }
 
+/// The first `swVersion` whose handle objects write a u32 after their i32.
+const HANDLE_WORD_VERSION: u32 = 7000;
+
+/// Whether the handle objects of the reader's file write a u32 after their i32.
+fn handle_word(r: &Reader<'_>) -> bool {
+    ver_or(r, HANDLE_WORD_VERSION) >= HANDLE_WORD_VERSION
+}
+
 /// `sgPointHandle`, `sgLineHandle`, ... (`handle`).
 pub(crate) fn handle(r: &mut Reader<'_>) -> Res<V> {
     let slot = r.u16()?;
     let m1 = r.u32()?;
+    if !handle_word(r) {
+        if m1 != 0xffff_ffff && m1 != 0xffff_fffe {
+            return Err(bad("handle -1"));
+        }
+        return Ok(V::from(slot));
+    }
     let z = r.u32()?;
     if slot == HANDLE_PLACEHOLDER
         && m1 != 0xffff_ffff
@@ -5410,6 +5444,147 @@ const DIM_TAIL_LENGTHS: [usize; 5] = [30, 32, 34, 36, 14];
 /// The zero bytes before a relation group count that ends a dimension's tail.
 const DIM_COUNT_LEAD_ZEROS: usize = 10;
 
+/// The bytes of a handle object after its class.
+const HANDLE_BODY: usize = 10;
+/// The bytes of a handle object after its class below [`HANDLE_WORD_VERSION`].
+const HANDLE_BODY_BEFORE_7000: usize = 6;
+/// The bytes of a placeholder handle object after its class.
+const PLACEHOLDER_HANDLE_BODY: usize = 14;
+/// The bytes of an `sgEntHandle` object after its class.
+const ENT_HANDLE_BODY: usize = 12;
+/// The bytes of an `sgSlotHandle` cell after its handle's body and selector: a u16 point index,
+/// i32 `-1` and u32 `0`.
+const SLOT_HANDLE_CELL: usize = 10;
+
+/// The bytes of the body of a handle object of `class` at `at`, and whether its body opens a
+/// further object in place. `None` where `class` is no handle class.
+fn handle_body_length(
+    r: &Reader<'_>,
+    at: usize,
+    class: &str,
+    classes: &[(u32, String)],
+) -> Option<(usize, bool)> {
+    if !class.ends_with("Handle") {
+        return None;
+    }
+    if class == "sgEntHandle" {
+        return Some((ENT_HANDLE_BODY, false));
+    }
+    let body = if handle_word(r) {
+        let slot = r.pu16(at).ok()?;
+        let first = r.pu32(at + 2).ok()?;
+        let placeholder = slot == HANDLE_PLACEHOLDER
+            && first != 0xffff_ffff
+            && first != 0xffff_fffe
+            && r.pu32(at + 6).ok()? == 0xffff_ffff
+            && r.zeros(at + HANDLE_BODY, 4);
+        if placeholder {
+            PLACEHOLDER_HANDLE_BODY
+        } else {
+            HANDLE_BODY
+        }
+    } else {
+        HANDLE_BODY_BEFORE_7000
+    };
+    if class != "sgSlotHandle" {
+        return Some((body, false));
+    }
+    let selector = r.pu16(at + body).ok()?;
+    let (head, index) = if selector == 0x7fff {
+        let long = r.pu32(at + body + 2).ok()?;
+        (6, (long & 0x8000_0000 != 0).then_some(long & 0x7fff_ffff))
+    } else {
+        (
+            2,
+            (selector & 0x8000 != 0 && selector != 0xffff).then_some(u32::from(selector & 0x7fff)),
+        )
+    };
+    let nested = index
+        .and_then(|index| {
+            classes
+                .iter()
+                .find(|(declared, _)| *declared == index)
+                .map(|(_, class)| class.as_str())
+                .or_else(|| r.known.get(&index).map(|class| &**class))
+        })
+        .is_some_and(|class| class == "sgSlotHandle");
+    Some((body + head + SLOT_HANDLE_CELL, nested))
+}
+
+/// Whether the tail of a dimension before swVersion 8000 stands at `at`.
+fn short_tail_at(r: &Reader<'_>, at: usize) -> bool {
+    r.eq(at + dim_tail_8000::ONES, &dim_tail_8000::ONES_VALUE)
+        && r.pu32(at + dim_tail_8000::ZERO)
+            .is_ok_and(|word| word == dim_tail_8000::ZERO_VALUE)
+}
+
+/// The count of handle objects from the reader's position and the offset of the tail that
+/// follows them in a dimension before swVersion 8000, where that tail follows them. The run
+/// counts map indices as the reader does: a declaration takes two, a class tag one, and a
+/// back-reference none.
+fn handles_before_short_tail(r: &Reader<'_>) -> Option<(usize, usize)> {
+    let mut at = r.p;
+    let mut counter = r.counter;
+    let mut classes: Vec<(u32, String)> = Vec::new();
+    let mut objects: Vec<(u32, String)> = Vec::new();
+    let named = |list: &[(u32, String)], map: &HashMap<u32, Arc<str>>, index: u32| {
+        list.iter()
+            .find(|(at, _)| *at == index)
+            .map(|(_, class)| class.clone())
+            .or_else(|| map.get(&index).map(ToString::to_string))
+    };
+    let mut handles = 0;
+    while !short_tail_at(r, at) {
+        let word = r.pu16(at).ok()?;
+        let (head, class, opens) = if word == 0xffff {
+            let len = usize::from(r.pu16(at + 4).ok()?);
+            let class: String = r
+                .slice(at + 6, len)
+                .iter()
+                .map(|&b| char::from(b))
+                .collect();
+            classes.push((counter, class.clone()));
+            counter = counter.checked_add(1)?;
+            (6 + len, class, true)
+        } else if word == 0x7fff {
+            let long = r.pu32(at + 2).ok()?;
+            let index = long & 0x7fff_ffff;
+            if long & 0x8000_0000 == 0 {
+                (6, named(&objects, &r.objs, index)?, false)
+            } else {
+                (6, named(&classes, &r.known, index)?, true)
+            }
+        } else if word & 0x8000 != 0 {
+            (
+                2,
+                named(&classes, &r.known, u32::from(word & 0x7fff))?,
+                true,
+            )
+        } else if word != 0 {
+            (2, named(&objects, &r.objs, u32::from(word))?, false)
+        } else {
+            return None;
+        };
+        let mut body = 0;
+        if opens {
+            objects.push((counter, class.clone()));
+            counter = counter.checked_add(1)?;
+            let (length, nested) = handle_body_length(r, at + head, &class, &classes)?;
+            body = length;
+            if nested {
+                // A further slot handle written in place takes the next index.
+                objects.push((counter, "sgSlotHandle".to_owned()));
+                counter = counter.checked_add(1)?;
+            }
+        } else if !class.ends_with("Handle") {
+            return None;
+        }
+        at += head + body;
+        handles += 1;
+    }
+    Some((handles, at))
+}
+
 /// `sgPntPntDist`, `sgCircleDim`, ... (`pntpntdist`).
 pub(crate) fn pntpntdist(r: &mut Reader<'_>) -> Res<V> {
     r.expect_zeros(4, "dim u32 0")?;
@@ -5428,6 +5603,18 @@ pub(crate) fn pntpntdist(r: &mut Reader<'_>) -> Res<V> {
     } else {
         r.obj(None)?
     };
+    if ver_or(r, FIRST_BLOCK_CONTAINER_VERSION) < FIRST_BLOCK_CONTAINER_VERSION {
+        if let Some((handles, end)) = handles_before_short_tail(r) {
+            for _ in 0..handles {
+                r.ptr(None)?;
+            }
+            if r.p != end {
+                return Err(bad(format!("dimension handles end at +{}", r.p)));
+            }
+            r.skip(dim_tail_8000::LEN);
+            return Ok(V::from(p));
+        }
+    }
     let mut l = 34;
     if r.st.sk.dimlast()
         && r.pu16(r.p + DIM_LAST_SHORT_TAIL)
