@@ -429,11 +429,11 @@ fn a_revolved_triangle_is_a_cone_frustum_ring() {
 }
 
 #[test]
-fn a_loft_keeps_its_spline_faces_as_cached_carriers() {
+fn a_loft_keeps_its_spline_faces_as_cached_ruled_surfaces() {
     let result = decode(LOFT);
     assert_eq!(result.ir().geometry.faces.len(), 6);
     assert_eq!(result.ir().geometry.procedural_surfaces.len(), 4);
-    assert!(loss_kinds(&result).contains(&AlibreLossCode::GeometryProceduralSurfaceUntyped.kind()));
+    assert!(!loss_kinds(&result).contains(&AlibreLossCode::GeometryProceduralSurfaceUntyped.kind()));
     assert!(!result.ir().geometry.pcurves.is_empty());
     assert_eq!(
         result
@@ -459,6 +459,199 @@ fn a_loft_keeps_its_spline_faces_as_cached_carriers() {
         })
         .count();
     assert_eq!(nurbs, 4);
+}
+
+/// Each two-section loft face is typed as a ruled surface, and the ruled
+/// surface between its two directrices is the solved surface of its record
+/// within the stored fit tolerance.
+#[test]
+fn a_loft_ruled_surface_reproduces_its_solved_surface() {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::eval::decode::{curve_point, surface_point_solved};
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+
+    const SAMPLES: u32 = 24;
+    let result = decode(LOFT);
+    let geometry = &result.ir().geometry;
+    assert_eq!(geometry.procedural_surfaces.len(), 4);
+    for procedural in &geometry.procedural_surfaces {
+        let ProceduralSurfaceDefinition::Ruled { first, second, .. } = procedural.definition()
+        else {
+            panic!("loft construction is a ruled surface");
+        };
+        let surface = geometry
+            .surfaces
+            .iter()
+            .find(|surface| surface.geometry.procedural_construction() == Some(&procedural.id))
+            .unwrap();
+        let cache = surface.geometry.solved().unwrap();
+        let SolvedSurfaceGeometry::Nurbs(nurbs) = cache else {
+            panic!("loft cache is a NURBS surface");
+        };
+        let fit = procedural.cache_fit_tolerance().unwrap().get();
+        let [first, second] = [first, second].map(|id| {
+            &geometry
+                .curves
+                .iter()
+                .find(|curve| &curve.id == id)
+                .unwrap()
+                .geometry
+        });
+        let u_knots = nurbs.u_knots().as_slice();
+        let (low, high) = (u_knots[0], u_knots[u_knots.len() - 1]);
+        for i in 0..=SAMPLES {
+            let u = low + (high - low) * f64::from(i) / f64::from(SAMPLES);
+            let start = curve_point(EvaluationAdmission::Standard, first, u)
+                .unwrap()
+                .get();
+            let end = curve_point(EvaluationAdmission::Standard, second, u)
+                .unwrap()
+                .get();
+            for j in 0..=SAMPLES {
+                let v = f64::from(j) / f64::from(SAMPLES);
+                let solved = surface_point_solved(EvaluationAdmission::Standard, cache, u, v)
+                    .unwrap()
+                    .get();
+                let off = (start.x + (end.x - start.x) * v - solved.x)
+                    .hypot(start.y + (end.y - start.y) * v - solved.y)
+                    .hypot(start.z + (end.z - start.z) * v - solved.z);
+                assert!(off <= fit, "{off} exceeds {fit} at ({u}, {v})");
+            }
+        }
+    }
+}
+
+/// Distance from `point` to the segment between `start` and `end`.
+fn distance_to_segment(
+    point: [f64; 3],
+    start: &cadmpeg_ir::math::Point3,
+    end: &cadmpeg_ir::math::Point3,
+) -> f64 {
+    let step = [end.x - start.x, end.y - start.y, end.z - start.z];
+    let offset = [point[0] - start.x, point[1] - start.y, point[2] - start.z];
+    let length = step.iter().map(|part| part * part).sum::<f64>();
+    let along = step.iter().zip(&offset).map(|(s, o)| s * o).sum::<f64>();
+    let fraction = if length > 0.0 {
+        (along / length).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (offset[0] - fraction * step[0])
+        .hypot(offset[1] - fraction * step[1])
+        .hypot(offset[2] - fraction * step[2])
+}
+
+/// The variable fillet face of the revolved part has no typed carrier, but its
+/// four coedges keep their pcurves. Mapped through the fillet face of the STEP
+/// twin, each pcurve lies on its edge.
+#[test]
+fn variable_fillet_pcurves_follow_their_edges_on_the_step_twin_face() {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv, surface_point_solved};
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+
+    /// Chordal allowance of the sampled edge and of the approximated fillet
+    /// face, in millimetres.
+    const ON_EDGE_MM: f64 = 0.01;
+    const EDGE_SAMPLES: u32 = 4000;
+
+    let result = decode(include_bytes!(
+        "../../../corpus/alibre/varfillet_revolve.AD_PRT"
+    ));
+    assert!(!loss_kinds(&result).contains(&AlibreLossCode::GeometryPcurveUndecoded.kind()));
+    let twin = cadmpeg_codec_step::StepCodec::default()
+        .decode(
+            &mut Cursor::new(include_bytes!(
+                "../../../corpus/alibre/varfillet_revolve.stp"
+            )),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let blend = twin
+        .ir()
+        .geometry
+        .surfaces
+        .iter()
+        .find_map(|surface| match surface.geometry.solved() {
+            Some(solved @ SolvedSurfaceGeometry::Nurbs(_)) => Some(solved),
+            _ => None,
+        })
+        .unwrap();
+    let geometry = &result.ir().geometry;
+    let mut uses = 0;
+    for coedge in &geometry.coedges {
+        let owner = geometry
+            .loops
+            .iter()
+            .find(|owner| owner.id == coedge.owner_loop)
+            .unwrap();
+        let face = geometry
+            .faces
+            .iter()
+            .find(|face| face.id == owner.face)
+            .unwrap();
+        let surface = geometry
+            .surfaces
+            .iter()
+            .find(|surface| surface.id == face.surface)
+            .unwrap();
+        if !matches!(
+            surface.geometry.solved(),
+            Some(SolvedSurfaceGeometry::Unknown { .. })
+        ) {
+            continue;
+        }
+        let [use_] = coedge.pcurves.as_slice() else {
+            panic!("each fillet coedge has one pcurve");
+        };
+        let pcurve = geometry
+            .pcurves
+            .iter()
+            .find(|pcurve| pcurve.id == use_.pcurve)
+            .unwrap();
+        let edge = geometry
+            .edges
+            .iter()
+            .find(|edge| edge.id == coedge.edge)
+            .unwrap();
+        let curve_id = edge.carrier.curve().unwrap();
+        let curve = &geometry
+            .curves
+            .iter()
+            .find(|curve| &curve.id == curve_id)
+            .unwrap()
+            .geometry;
+        let [from, to] = edge.carrier.param_range().unwrap().get();
+        let on_edge = (0..=EDGE_SAMPLES)
+            .map(|i| {
+                let t = (from + (to - from) * f64::from(i) / f64::from(EDGE_SAMPLES)).min(to);
+                curve_point(EvaluationAdmission::Standard, curve, t)
+                    .unwrap()
+                    .get()
+            })
+            .collect::<Vec<_>>();
+        let [start, end] = use_.parameter_range.unwrap().endpoints();
+        for i in 0..=32 {
+            let t =
+                (start + (end - start) * f64::from(i) / 32.0).clamp(start.min(end), start.max(end));
+            let uv = pcurve_uv(EvaluationAdmission::Standard, &pcurve.geometry, t)
+                .unwrap()
+                .get();
+            // The stored end parameters pass the `u` domain by rounding.
+            let across = uv.u.clamp(0.0, 1.0);
+            let at = surface_point_solved(EvaluationAdmission::Standard, blend, across, uv.v)
+                .unwrap()
+                .get();
+            let off = on_edge
+                .windows(2)
+                .map(|ends| distance_to_segment([at.x, at.y, at.z], &ends[0], &ends[1]))
+                .fold(f64::INFINITY, f64::min);
+            assert!(off <= ON_EDGE_MM, "{off} at {t}");
+        }
+        uses += 1;
+    }
+    assert_eq!(uses, 4);
 }
 
 /// The distinct vertex positions of an IR, in millimetres, rounded to a
@@ -683,7 +876,12 @@ fn every_loft_edge_has_a_three_dimensional_carrier() {
     let result = decode(LOFT);
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.edges.len(), 12);
-    assert_eq!(geometry.curves.len(), 12);
+    // Twelve edge curves and the two directrices of each ruled face.
+    assert_eq!(geometry.curves.len(), 20);
+    assert!(geometry
+        .edges
+        .iter()
+        .all(|edge| edge.carrier.curve().is_some()));
     let nurbs = geometry
         .curves
         .iter()
@@ -694,7 +892,7 @@ fn every_loft_edge_has_a_three_dimensional_carrier() {
             )
         })
         .count();
-    assert_eq!(nurbs, 4);
+    assert_eq!(nurbs, 12);
 }
 
 #[test]

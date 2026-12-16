@@ -1909,6 +1909,566 @@
             }
           },
           "id": "alibre:brep:entity#97"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "degree": 3,
+              "kind": "nurbs",
+              "knots": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.5,
+                0.5,
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "periodic": false,
+              "poles": {
+                "kind": "polynomial",
+                "points": [
+                  {
+                    "x": 10.0,
+                    "y": 10.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": 10.0,
+                    "y": 6.666666666666668,
+                    "z": 0.0
+                  },
+                  {
+                    "x": 10.0,
+                    "y": 3.333333333333333,
+                    "z": 0.0
+                  },
+                  {
+                    "x": 10.0,
+                    "y": -3.333333333333333,
+                    "z": 0.0
+                  },
+                  {
+                    "x": 10.0,
+                    "y": -6.666666666666668,
+                    "z": 0.0
+                  },
+                  {
+                    "x": 10.0,
+                    "y": -10.0,
+                    "z": 0.0
+                  }
+                ]
+              }
+            }
+          },
+          "id": "alibre:brep:procedural_surface#20:profile0"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "degree": 3,
+              "kind": "nurbs",
+              "knots": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.5,
+                0.5,
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "periodic": false,
+              "poles": {
+                "kind": "polynomial",
+                "points": [
+                  {
+                    "x": 8.0,
+                    "y": 0.0,
+                    "z": 20.0
+                  },
+                  {
+                    "x": 8.0,
+                    "y": -1.047197551196598,
+                    "z": 20.0
+                  },
+                  {
+                    "x": 7.791781413346525,
+                    "y": -2.093983074874242,
+                    "z": 20.0
+                  },
+                  {
+                    "x": 6.990291106834063,
+                    "y": -4.028951842967197,
+                    "z": 20.0
+                  },
+                  {
+                    "x": 6.39733473918544,
+                    "y": -4.9163737597993205,
+                    "z": 20.0
+                  },
+                  {
+                    "x": 5.656854249492378,
+                    "y": -5.6568542494923815,
+                    "z": 20.0
+                  }
+                ]
+              }
+            }
+          },
+          "id": "alibre:brep:procedural_surface#20:profile1"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "degree": 3,
+              "kind": "nurbs",
+              "knots": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.375,
+                0.375,
+                0.75,
+                0.75,
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "periodic": false,
+              "poles": {
+                "kind": "polynomial",
+                "points": [
+                  {
+                    "x": 10.0,
+                    "y": -10.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": 7.5,
+                    "y": -10.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": 5.0,
+                    "y": -10.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": 0.0,
+                    "y": -10.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": -2.5,
+                    "y": -10.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": -6.666666666666666,
+                    "y": -10.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": -8.333333333333334,
+                    "y": -10.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": -10.0,
+                    "y": -10.0,
+                    "z": 0.0
+                  }
+                ]
+              }
+            }
+          },
+          "id": "alibre:brep:procedural_surface#31:profile0"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "degree": 3,
+              "kind": "nurbs",
+              "knots": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.375,
+                0.375,
+                0.75,
+                0.75,
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "periodic": false,
+              "poles": {
+                "kind": "polynomial",
+                "points": [
+                  {
+                    "x": 5.656854249492378,
+                    "y": -5.6568542494923815,
+                    "z": 20.0
+                  },
+                  {
+                    "x": 4.546133514952786,
+                    "y": -6.767574984031972,
+                    "z": 20.0
+                  },
+                  {
+                    "x": 3.1013364919609216,
+                    "y": -7.539835082009676,
+                    "z": 20.0
+                  },
+                  {
+                    "x": 0.02010866029712788,
+                    "y": -8.152729404442011,
+                    "z": 20.0
+                  },
+                  {
+                    "x": -1.6102408828510026,
+                    "y": -7.992153989974641,
+                    "z": 20.0
+                  },
+                  {
+                    "x": -4.028951842967195,
+                    "y": -6.990291106834063,
+                    "z": 20.0
+                  },
+                  {
+                    "x": -4.91637375979932,
+                    "y": -6.397334739185441,
+                    "z": 20.0
+                  },
+                  {
+                    "x": -5.65685424949238,
+                    "y": -5.65685424949238,
+                    "z": 20.0
+                  }
+                ]
+              }
+            }
+          },
+          "id": "alibre:brep:procedural_surface#31:profile1"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "degree": 3,
+              "kind": "nurbs",
+              "knots": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.375,
+                0.375,
+                0.75,
+                0.75,
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "periodic": false,
+              "poles": {
+                "kind": "polynomial",
+                "points": [
+                  {
+                    "x": -10.0,
+                    "y": -10.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": -10.0,
+                    "y": -7.5,
+                    "z": 0.0
+                  },
+                  {
+                    "x": -10.0,
+                    "y": -5.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": -10.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": -10.0,
+                    "y": 2.5,
+                    "z": 0.0
+                  },
+                  {
+                    "x": -10.0,
+                    "y": 6.666666666666666,
+                    "z": 0.0
+                  },
+                  {
+                    "x": -10.0,
+                    "y": 8.333333333333334,
+                    "z": 0.0
+                  },
+                  {
+                    "x": -10.0,
+                    "y": 10.0,
+                    "z": 0.0
+                  }
+                ]
+              }
+            }
+          },
+          "id": "alibre:brep:procedural_surface#53:profile0"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "degree": 3,
+              "kind": "nurbs",
+              "knots": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.375,
+                0.375,
+                0.75,
+                0.75,
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "periodic": false,
+              "poles": {
+                "kind": "polynomial",
+                "points": [
+                  {
+                    "x": -5.6568542494923815,
+                    "y": -5.65685424949238,
+                    "z": 20.0
+                  },
+                  {
+                    "x": -6.767574984031973,
+                    "y": -4.546133514952788,
+                    "z": 20.0
+                  },
+                  {
+                    "x": -7.539835082009676,
+                    "y": -3.1013364919609243,
+                    "z": 20.0
+                  },
+                  {
+                    "x": -8.152729404442011,
+                    "y": -0.02010866029712982,
+                    "z": 20.0
+                  },
+                  {
+                    "x": -7.992153989974641,
+                    "y": 1.6102408828510038,
+                    "z": 20.0
+                  },
+                  {
+                    "x": -6.990291106834063,
+                    "y": 4.028951842967196,
+                    "z": 20.0
+                  },
+                  {
+                    "x": -6.397334739185441,
+                    "y": 4.916373759799319,
+                    "z": 20.0
+                  },
+                  {
+                    "x": -5.65685424949238,
+                    "y": 5.65685424949238,
+                    "z": 20.0
+                  }
+                ]
+              }
+            }
+          },
+          "id": "alibre:brep:procedural_surface#53:profile1"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "degree": 3,
+              "kind": "nurbs",
+              "knots": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.25,
+                0.25,
+                0.5,
+                0.5,
+                0.75,
+                0.75,
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "periodic": false,
+              "poles": {
+                "kind": "polynomial",
+                "points": [
+                  {
+                    "x": -10.0,
+                    "y": 10.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": -8.333333333333334,
+                    "y": 10.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": -6.666666666666666,
+                    "y": 10.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": -3.333333333333334,
+                    "y": 10.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": -1.6666666666666665,
+                    "y": 10.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": 1.6666666666666665,
+                    "y": 10.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": 3.333333333333334,
+                    "y": 10.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": 6.666666666666666,
+                    "y": 10.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": 8.333333333333334,
+                    "y": 10.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": 10.0,
+                    "y": 10.0,
+                    "z": 0.0
+                  }
+                ]
+              }
+            }
+          },
+          "id": "alibre:brep:procedural_surface#91:profile0"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "degree": 3,
+              "kind": "nurbs",
+              "knots": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.25,
+                0.25,
+                0.5,
+                0.5,
+                0.75,
+                0.75,
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "periodic": false,
+              "poles": {
+                "kind": "polynomial",
+                "points": [
+                  {
+                    "x": -5.65685424949238,
+                    "y": 5.65685424949238,
+                    "z": 20.0
+                  },
+                  {
+                    "x": -4.546133514952789,
+                    "y": 6.767574984031972,
+                    "z": 20.0
+                  },
+                  {
+                    "x": -3.1013364919609225,
+                    "y": 7.539835082009676,
+                    "z": 20.0
+                  },
+                  {
+                    "x": -0.020108660297128433,
+                    "y": 8.152729404442011,
+                    "z": 20.0
+                  },
+                  {
+                    "x": 1.6102408828510038,
+                    "y": 7.992153989974641,
+                    "z": 20.0
+                  },
+                  {
+                    "x": 4.512694034990434,
+                    "y": 6.789918530205949,
+                    "z": 20.0
+                  },
+                  {
+                    "x": 5.779069217116586,
+                    "y": 5.750631277003232,
+                    "z": 20.0
+                  },
+                  {
+                    "x": 7.524444579724136,
+                    "y": 3.1384924513104027,
+                    "z": 20.0
+                  },
+                  {
+                    "x": 8.0,
+                    "y": 1.5707963267948966,
+                    "z": 20.0
+                  },
+                  {
+                    "x": 8.0,
+                    "y": 0.0,
+                    "z": 20.0
+                  }
+                ]
+              }
+            }
+          },
+          "id": "alibre:brep:procedural_surface#91:profile1"
         }
       ],
       "edges": [
@@ -2916,10 +3476,17 @@
             "cache": {
               "fit_tolerance": 0.0004941761660728137
             },
-            "kind": "unknown",
-            "record": "alibre:brep:spline#20"
+            "first": "alibre:brep:procedural_surface#20:profile0",
+            "kind": "ruled",
+            "second": "alibre:brep:procedural_surface#20:profile1"
           },
           "id": "alibre:brep:procedural_surface#20",
+          "record_bounds": [
+            null,
+            null,
+            null,
+            null
+          ],
           "surface": "alibre:brep:entity#20"
         },
         {
@@ -2927,10 +3494,17 @@
             "cache": {
               "fit_tolerance": 0.002493735575215311
             },
-            "kind": "unknown",
-            "record": "alibre:brep:spline#31"
+            "first": "alibre:brep:procedural_surface#31:profile0",
+            "kind": "ruled",
+            "second": "alibre:brep:procedural_surface#31:profile1"
           },
           "id": "alibre:brep:procedural_surface#31",
+          "record_bounds": [
+            null,
+            null,
+            null,
+            null
+          ],
           "surface": "alibre:brep:entity#31"
         },
         {
@@ -2938,10 +3512,17 @@
             "cache": {
               "fit_tolerance": 0.0024937355752144104
             },
-            "kind": "unknown",
-            "record": "alibre:brep:spline#53"
+            "first": "alibre:brep:procedural_surface#53:profile0",
+            "kind": "ruled",
+            "second": "alibre:brep:procedural_surface#53:profile1"
           },
           "id": "alibre:brep:procedural_surface#53",
+          "record_bounds": [
+            null,
+            null,
+            null,
+            null
+          ],
           "surface": "alibre:brep:entity#53"
         },
         {
@@ -2949,10 +3530,17 @@
             "cache": {
               "fit_tolerance": 0.0024937355752159556
             },
-            "kind": "unknown",
-            "record": "alibre:brep:spline#91"
+            "first": "alibre:brep:procedural_surface#91:profile0",
+            "kind": "ruled",
+            "second": "alibre:brep:procedural_surface#91:profile1"
           },
           "id": "alibre:brep:procedural_surface#91",
+          "record_bounds": [
+            null,
+            null,
+            null,
+            null
+          ],
           "surface": "alibre:brep:entity#91"
         }
       ],
@@ -3002,7 +3590,6 @@
           "geometry": {
             "kind": "solved",
             "value": {
-              "cache_fit_tolerance": 0.0004941761660728137,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -3176,7 +3763,6 @@
           "geometry": {
             "kind": "solved",
             "value": {
-              "cache_fit_tolerance": 0.002493735575215311,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -3396,7 +3982,6 @@
           "geometry": {
             "kind": "solved",
             "value": {
-              "cache_fit_tolerance": 0.0024937355752144104,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -3640,7 +4225,6 @@
           "geometry": {
             "kind": "solved",
             "value": {
-              "cache_fit_tolerance": 0.0024937355752159556,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -6827,24 +7411,6 @@
         "tolerant_edge_tails": [],
         "tolerant_vertex_tails": [],
         "transform_hints": [],
-        "unknowns": [
-          {
-            "id": "alibre:brep:spline#20",
-            "links": []
-          },
-          {
-            "id": "alibre:brep:spline#31",
-            "links": []
-          },
-          {
-            "id": "alibre:brep:spline#53",
-            "links": []
-          },
-          {
-            "id": "alibre:brep:spline#91",
-            "links": []
-          }
-        ],
         "vertex_ownerships": [],
         "wire_topologies": []
       }
@@ -6914,7 +7480,7 @@
   },
   "report": {
     "coverage": {
-      "unknown_records": 4,
+      "unknown_records": 0,
       "unknown_surface_faces": 0
     },
     "identity": {
@@ -6978,18 +7544,6 @@
           }
         },
         "message": "the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "geometry.procedural-surface-untyped",
-            "kind": "geometry_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "4 surface construction(s) are untyped; solved caches and source records retained",
         "severity": "warning"
       },
       {
@@ -7946,95 +8500,68 @@
           "stream": "alibre:SAB_DATA",
           "tag": "procedural_surface"
         },
+        "alibre:brep:procedural_surface#20:profile0": {
+          "offset": 1899,
+          "stream": "alibre:SAB_DATA",
+          "tag": "procedural_curve_child"
+        },
+        "alibre:brep:procedural_surface#20:profile1": {
+          "offset": 1899,
+          "stream": "alibre:SAB_DATA",
+          "tag": "procedural_curve_child"
+        },
         "alibre:brep:procedural_surface#31": {
           "offset": 3978,
           "stream": "alibre:SAB_DATA",
           "tag": "procedural_surface"
+        },
+        "alibre:brep:procedural_surface#31:profile0": {
+          "offset": 3978,
+          "stream": "alibre:SAB_DATA",
+          "tag": "procedural_curve_child"
+        },
+        "alibre:brep:procedural_surface#31:profile1": {
+          "offset": 3978,
+          "stream": "alibre:SAB_DATA",
+          "tag": "procedural_curve_child"
         },
         "alibre:brep:procedural_surface#53": {
           "offset": 7211,
           "stream": "alibre:SAB_DATA",
           "tag": "procedural_surface"
         },
+        "alibre:brep:procedural_surface#53:profile0": {
+          "offset": 7211,
+          "stream": "alibre:SAB_DATA",
+          "tag": "procedural_curve_child"
+        },
+        "alibre:brep:procedural_surface#53:profile1": {
+          "offset": 7211,
+          "stream": "alibre:SAB_DATA",
+          "tag": "procedural_curve_child"
+        },
         "alibre:brep:procedural_surface#91": {
           "offset": 13768,
           "stream": "alibre:SAB_DATA",
           "tag": "procedural_surface"
         },
-        "alibre:brep:spline#20": {
-          "offset": 1899,
-          "stream": "alibre:SAB_DATA",
-          "tag": "spline-surface"
-        },
-        "alibre:brep:spline#31": {
-          "offset": 3978,
-          "stream": "alibre:SAB_DATA",
-          "tag": "spline-surface"
-        },
-        "alibre:brep:spline#53": {
-          "offset": 7211,
-          "stream": "alibre:SAB_DATA",
-          "tag": "spline-surface"
-        },
-        "alibre:brep:spline#91": {
+        "alibre:brep:procedural_surface#91:profile0": {
           "offset": 13768,
           "stream": "alibre:SAB_DATA",
-          "tag": "spline-surface"
+          "tag": "procedural_curve_child"
+        },
+        "alibre:brep:procedural_surface#91:profile1": {
+          "offset": 13768,
+          "stream": "alibre:SAB_DATA",
+          "tag": "procedural_curve_child"
         }
       }
     },
     "codec_digests": {},
-    "content_digest": "60ea32f46d4aed5d15741dcbadfa248a8d8f8fe6315d238ff02f60cabcb2b0fc",
+    "content_digest": "a9deee8299acbf19f3631a3926de589636231abd1de4ed6e6453d3dc4b1ffddf",
     "decode_digest": "fd43d82345eca4cb065d5390bd60c7d3569f6428dedb0baa639986feebfc3f46",
     "file_digests": {},
-    "retained_records": {
-      "alibre:brep:spline#20": {
-        "bytes": {
-          "data": "DgtzcGxpbmUlEQAAAA0FJQ0AAAAM/////wT/////BP////8M/////wsPDQxza2luc3VyJRIAAAAEAAAAAAsKCwQCAAAABgAAAAAAAPC/BgAAAAAAAPC/BgAAAAAAAPC/BgAAAAAAAPC/BgAAAAAAAAAADQ1zdHJhaWdodCUTAAAAEwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAABQAAAAAAAAAAAAAAAAAAPC/AAAAAAAAAAAGAAAAAAAA8D8KBgAAAAAAAAAACgYAAAAAAAAAQBQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAANEW51bGxfc3VyZmFjZSUUAAAABgAAAAAAAAAABwhudWxsX2xhdw0QbnVsbF9wY3VydmUlFQAAAAYAAAAAAADwvwYAAAAAAADwvwYAAAAAAADwvwYAAAAAAADwvwYAAAAAAADwPw0MZWxsaXBzZSUWAAAAEwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQBQAAAAAAAAAgAAAAAAAAACAAAAAAAAA8L8UmpmZmZmZ6T8AAAAAAAAAAAAAAAAAAAAABgAAAAAAAPA/CgYAAAAAAAAAgAoGGi1EVPsh6T8UAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADQUlFAAAAAYAAAAAAAAAAAcIbnVsbF9sYXcNBSUVAAAABAAAAAAVAAAAAA0JbnVicyUXAAAABAMAAAAEAwAAABUAAAAAFQAAAAAVAAAAABUAAAAABAMAAAAEAgAAAAYAAAAAAAAAAAQDAAAABgAAAAAAAOA/BAIAAAAGAAAAAAAA8D8EAwAAAAYAAAAAAAAAAAQDAAAABgAAAAAAAPA/BAMAAAAGAAAAAAAA8D8GAAAAAAAA8D8GAAAAAAAAAAAGAAAAAAAA8D8GVlVVVVVV5T8GAAAAAAAAAAAGAAAAAAAA8D8GVVVVVVVV1T8GAAAAAAAAAAAGAAAAAAAA8D8GVVVVVVVV1b8GAAAAAAAAAAAGAAAAAAAA8D8GVlVVVVVV5b8GAAAAAAAAAAAGAAAAAAAA8D8GAAAAAAAA8L8GAAAAAAAAAAAG3t3d3d3d7T8GVlVVVVVV5T8GVVVVVVVV5T8G3t3d3d3d7T8Gd3MnSN412j8GVVVVVVVV5T8GpsMdVQKl7T8G3ZpcAZeCwz8GVVVVVVVV5T8GxJhjGSbK7D8GG/2T2TvR1r8GVVVVVVVV5T8GuB/ccTso7D8GiLCx/WJ3478GVVVVVVVV5T8GAyFVGwhe6z8GBCFVGwhe678GVVVVVVVV5T8GvLu7u7u76z8GVVVVVVVV1T8GVlVVVVVV9T8GvLu7u7u76z8GfnhIyyOCwz8GVlVVVVVV9T8GTIc7qgRK6z8GoKeLP+Urnb8GVlVVVVVV9T8GiDHHMkyU6T8G4qTSXSJN2L8GVlVVVVVV9T8Gbz+443ZQ6D8GuwsOpnCZ4b8GVlVVVVVV9T8GBUKqNhC85j8GB0KqNhC85r8GVlVVVVVV9T8GmpmZmZmZ6T8GAAAAAAAAAAAGAAAAAAAAAEAGmpmZmZmZ6T8G2Ot78+nOur8GAAAAAAAAAEAG8kpZ/wbv6D8GwYQ/UZDNyr8GAAAAAAAAAEAGTMoqTHJe5j8GqEwR4gjJ2b8GAAAAAAAAAEAGJ1+UVbJ45D8G2s3UnPx2378GAAAAAAAAAEAGCGP/URga4j8GC2P/URga4r8GAAAAAAAAAEAGlAudYLjoCT8EAAAAAAQAAAAABAAAAAAEAAAAAAQAAAAABAAAAAAQCwsLCxE=",
-          "kind": "inline"
-        },
-        "offset": 1899,
-        "stream": "alibre:SAB_DATA",
-        "untyped": [
-          "model"
-        ]
-      },
-      "alibre:brep:spline#31": {
-        "bytes": {
-          "data": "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",
-          "kind": "inline"
-        },
-        "offset": 3978,
-        "stream": "alibre:SAB_DATA",
-        "untyped": [
-          "model"
-        ]
-      },
-      "alibre:brep:spline#53": {
-        "bytes": {
-          "data": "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",
-          "kind": "inline"
-        },
-        "offset": 7211,
-        "stream": "alibre:SAB_DATA",
-        "untyped": [
-          "model"
-        ]
-      },
-      "alibre:brep:spline#91": {
-        "bytes": {
-          "data": "DgUlEQAAAA0FJQ0AAAAM/////wT/////BP////8M/////wsPDQUlGwAAAAQGAAAAEAsLCwsR",
-          "kind": "inline"
-        },
-        "offset": 13768,
-        "stream": "alibre:SAB_DATA",
-        "untyped": [
-          "model"
-        ]
-      }
-    },
-    "unrepresented": [
-      "model"
-    ]
+    "retained_records": {},
+    "unrepresented": []
   }
 }
