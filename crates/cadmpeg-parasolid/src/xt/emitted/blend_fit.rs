@@ -597,8 +597,8 @@ fn spine_samples(
 }
 
 /// Fit the cache of a blend whose spine and supports are given, over the
-/// spine interval of `vertices` widened by [`DOMAIN_MARGIN_FRACTION`], or the
-/// [`FitFailure`] that left it without one.
+/// spine interval of `vertices`, widened by [`DOMAIN_MARGIN_FRACTION`] when
+/// the added stations solve, or the [`FitFailure`] that left it without one.
 ///
 /// # Errors
 ///
@@ -1421,7 +1421,29 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             return None;
         };
         let margin = (high - low) * DOMAIN_MARGIN_FRACTION;
-        let [low, high] = self.clamp([low - margin, high + margin]);
+        let expanded = self.clamp([low - margin, high + margin]);
+        let fitted = self.fit_interval(expanded);
+        if fitted.is_some() || self.refusal.borrow().is_some() {
+            return fitted;
+        }
+        let station = match self.failure.get()? {
+            FitFailure::Foot { s, .. }
+            | FitFailure::Center { s }
+            | FitFailure::Contact { s, .. } => s,
+            _ => return None,
+        };
+        if (low..=high).contains(&station) {
+            return None;
+        }
+        self.reset_seed();
+        for blend in side_blends([self.sides[0].first()?, self.sides[1].first()?]) {
+            blend.reset_seed();
+        }
+        self.fit_interval(self.clamp([low, high]))
+    }
+
+    fn fit_interval(&self, [low, high]: [f64; 2]) -> Option<BlendFit> {
+        self.failure.set(None);
         if high.partial_cmp(&low) != Some(std::cmp::Ordering::Greater) {
             self.fail(FitFailure::SpineInterval);
             return None;
@@ -2419,6 +2441,75 @@ mod tests {
         )
         .unwrap()
         .is_err());
+    }
+
+    #[test]
+    fn a_blend_fit_stops_at_the_face_when_the_margin_has_no_contact() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+
+        let floor = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+            NurbsSurface::from_lanes(
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 2.0, 2.0], false),
+                NurbsSurfaceLanes::new(
+                    vec![
+                        vec![Point3::new(-4.0, 0.0, 0.0), Point3::new(-4.0, 2.0, 0.0)],
+                        vec![Point3::new(4.0, 0.0, 0.0), Point3::new(4.0, 2.0, 0.0)],
+                    ],
+                    None,
+                ),
+                false,
+            )
+            .unwrap(),
+        ));
+        let wall = plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        );
+        let spine = line(Point3::new(1.0, 0.0, 1.0), Vector3::new(0.0, 1.0, 0.0));
+        let vertices = [
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(0.0, 0.0, 1.0),
+            Point3::new(1.0, 2.0, 0.0),
+            Point3::new(0.0, 2.0, 1.0),
+        ];
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let geometry = super::BlendGeometry::with_sides(
+            &ctx,
+            &spine,
+            [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
+            1.0,
+            &solved_spines,
+        );
+        assert!(geometry.fit_interval([-0.1, 2.1]).is_none());
+        let station = match geometry.failure.get().unwrap() {
+            super::FitFailure::Foot { s, .. }
+            | super::FitFailure::Center { s }
+            | super::FitFailure::Contact { s, .. } => s,
+            failure => panic!("unexpected failure: {failure}"),
+        };
+        assert!(!(0.0..=2.0).contains(&station));
+        geometry.reset_seed();
+        let fit = geometry.fit(&vertices).unwrap();
+        let surface = SolvedSurfaceGeometry::Nurbs(fit.surface);
+        for u in [0.0, 0.5, 1.0, 1.5, 2.0] {
+            for (v, expected) in [
+                (0.0, Point3::new(1.0, u, 0.0)),
+                (1.0, Point3::new(0.0, u, 1.0)),
+            ] {
+                let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, u, v)
+                    .unwrap()
+                    .into_raw()
+                    .point;
+                assert!(point.distance(expected) <= super::BLEND_FIT_TOLERANCE_MM);
+            }
+        }
+        let outside = vertices.map(|p| Point3::new(p.x, p.y + 4.0, p.z));
+        assert!(geometry.fit(&outside).is_none());
     }
 
     #[test]
