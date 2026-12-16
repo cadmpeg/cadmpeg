@@ -175,38 +175,245 @@ pub fn nurbs_surface_partials(
     )?)
 }
 
-/// The point of a B-spline surface carrier nearest `point` and the unit
-/// normal there, or `None` when the surface is not a solved B-spline or the
+/// Local second-order Newton step limit for seeded NURBS surface foot
+/// projection.
+// resource-cap: MAX_LOCAL_FOOT_STEPS = 4
+const MAX_LOCAL_FOOT_STEPS: usize = 16;
+/// Model-space step tolerance for seeded NURBS surface foot convergence, mm.
+const LOCAL_FOOT_STEP_TOLERANCE_MM: f64 = 1.0e-13;
+
+fn local_nurbs_surface_foot(
+    ctx: &DecodeContext<'_>,
+    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    point: cadmpeg_ir::math::Point3,
+    seed: cadmpeg_ir::math::Point2,
+) -> Result<
+    Option<(
+        cadmpeg_ir::math::Point3,
+        cadmpeg_ir::math::Vector3,
+        cadmpeg_ir::math::Point2,
+    )>,
+    CodecError,
+> {
+    let Some(u_degree) = usize::try_from(nurbs.u_degree()).ok() else {
+        return Ok(None);
+    };
+    let Some(v_degree) = usize::try_from(nurbs.v_degree()).ok() else {
+        return Ok(None);
+    };
+    let (Some(&u_start), Some(&u_end)) = (
+        nurbs.u_knots().get(u_degree),
+        nurbs.u_knots().get(nurbs.u_count()),
+    ) else {
+        return Ok(None);
+    };
+    let (Some(&v_start), Some(&v_end)) = (
+        nurbs.v_knots().get(v_degree),
+        nurbs.v_knots().get(nurbs.v_count()),
+    ) else {
+        return Ok(None);
+    };
+    if !(u_start < u_end
+        && v_start < v_end
+        && u_start.is_finite()
+        && u_end.is_finite()
+        && v_start.is_finite()
+        && v_end.is_finite())
+    {
+        return Ok(None);
+    }
+    let project_axis = |periodic: bool, start: f64, end: f64, value: f64| {
+        if periodic {
+            cadmpeg_ir::math::wrap_parameter(value, start, end).map_or_else(
+                || value.clamp(start, end),
+                cadmpeg_ir::scalar::FiniteReal::get,
+            )
+        } else {
+            value.clamp(start, end)
+        }
+    };
+    let project_uv = |u: f64, v: f64| {
+        (
+            project_axis(nurbs.u_periodic(), u_start, u_end, u),
+            project_axis(nurbs.v_periodic(), v_start, v_end, v),
+        )
+    };
+    let mut uv = project_uv(seed.u, seed.v);
+    let mut prev_dist_sq = f64::INFINITY;
+    let mut prev_grad_sq = f64::INFINITY;
+    for iter in 0..MAX_LOCAL_FOOT_STEPS {
+        let Some(jet) = cadmpeg_ir::eval::finite_or_refusal(
+            cadmpeg_ir::eval::nurbs_surface_second_partials(ctx, nurbs, uv.0, uv.1),
+        )?
+        else {
+            return Ok(None);
+        };
+        let p = jet.point.get();
+        let du = jet.du.get();
+        let dv = jet.dv.get();
+        let normal = du.cross(dv);
+        let length = normal.norm();
+        if !(length > 0.0 && length.is_finite()) {
+            return Ok(None);
+        }
+        let r = p.vector_from(point);
+        let dist_sq = r.dot(r);
+        let gu = du.dot(r);
+        let gv = dv.dot(r);
+        let grad_sq = gu * gu + gv * gv;
+        if iter > 0 && dist_sq > prev_dist_sq * 1.01 + 1.0e-18 && grad_sq > prev_grad_sq * 16.0 {
+            return Ok(None);
+        }
+        prev_dist_sq = prev_dist_sq.min(dist_sq);
+        prev_grad_sq = grad_sq;
+        let duu = jet.duu.get();
+        let duv = jet.duv.get();
+        let dvv = jet.dvv.get();
+        let huu = du.dot(du) + r.dot(duu);
+        let huv = du.dot(dv) + r.dot(duv);
+        let hvv = dv.dot(dv) + r.dot(dvv);
+        let h_det = huu * hvv - huv * huv;
+        let (mut step_u, mut step_v) =
+            if huu > 0.0 && hvv > 0.0 && h_det.is_finite() && h_det > 1.0e-24 * (huu * hvv) {
+                (
+                    -(hvv * gu - huv * gv) / h_det,
+                    -(huu * gv - huv * gu) / h_det,
+                )
+            } else {
+                let juu = du.dot(du);
+                let juv = du.dot(dv);
+                let jvv = dv.dot(dv);
+                let j_det = juu * jvv - juv * juv;
+                if !(j_det > 0.0 && j_det.is_finite()) {
+                    return Ok(None);
+                }
+                (
+                    -(jvv * gu - juv * gv) / j_det,
+                    -(juu * gv - juv * gu) / j_det,
+                )
+            };
+        if !(step_u.is_finite() && step_v.is_finite()) {
+            return Ok(None);
+        }
+        // If a non-periodic coordinate is already on a domain wall and wants to
+        // step outside, solve the 1D step along the remaining free axis.
+        let clamped_u = !nurbs.u_periodic()
+            && ((uv.0 <= u_start && step_u < 0.0) || (uv.0 >= u_end && step_u > 0.0));
+        let clamped_v = !nurbs.v_periodic()
+            && ((uv.1 <= v_start && step_v < 0.0) || (uv.1 >= v_end && step_v > 0.0));
+        if clamped_u && clamped_v {
+            step_u = 0.0;
+            step_v = 0.0;
+        } else if clamped_u {
+            step_u = 0.0;
+            let denom = if hvv > 0.0 { hvv } else { dv.dot(dv) };
+            step_v = if denom > 0.0 && denom.is_finite() {
+                -gv / denom
+            } else {
+                0.0
+            };
+        } else if clamped_v {
+            step_v = 0.0;
+            let denom = if huu > 0.0 { huu } else { du.dot(du) };
+            step_u = if denom > 0.0 && denom.is_finite() {
+                -gu / denom
+            } else {
+                0.0
+            };
+        }
+        if !(step_u.is_finite() && step_v.is_finite()) {
+            return Ok(None);
+        }
+        let move_x = du.x * step_u + dv.x * step_v;
+        let move_y = du.y * step_u + dv.y * step_v;
+        let move_z = du.z * step_u + dv.z * step_v;
+        let move_norm = (move_x * move_x + move_y * move_y + move_z * move_z).sqrt();
+        let next = project_uv(uv.0 + step_u, uv.1 + step_v);
+        if move_norm <= LOCAL_FOOT_STEP_TOLERANCE_MM || (next.0 == uv.0 && next.1 == uv.1) {
+            return Ok(Some((
+                p,
+                cadmpeg_ir::math::Vector3::new(
+                    normal.x / length,
+                    normal.y / length,
+                    normal.z / length,
+                ),
+                cadmpeg_ir::math::Point2::new(uv.0, uv.1),
+            )));
+        }
+        uv = next;
+    }
+    Ok(None)
+}
+
+/// The point of a B-spline surface carrier nearest `point`, the unit normal
+/// there, and the surface parameters `(u, v)`, seeded from `seed` when
+/// supplied, or `None` when the surface is not a solved B-spline or the
 /// inversion has no finite normal.
 ///
 /// # Errors
 ///
 /// Propagates the evaluator's resource refusal.
-pub(crate) fn nurbs_surface_foot(
+pub(crate) fn nurbs_surface_foot_seeded(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::SurfaceGeometry,
     point: cadmpeg_ir::math::Point3,
-) -> Result<Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)>, CodecError> {
+    seed: Option<cadmpeg_ir::math::Point2>,
+) -> Result<
+    Option<(
+        cadmpeg_ir::math::Point3,
+        cadmpeg_ir::math::Vector3,
+        cadmpeg_ir::math::Point2,
+    )>,
+    CodecError,
+> {
     let cadmpeg_ir::geometry::SurfaceGeometry::Solved(
         cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(nurbs),
     ) = surface
     else {
         return Ok(None);
     };
-    let Some(uv) = nurbs_surface_parameter_near_point(ctx, nurbs, point, None)? else {
+    let foot_at = |uv: cadmpeg_ir::math::Point2| -> Result<
+        Option<(
+            cadmpeg_ir::math::Point3,
+            cadmpeg_ir::math::Vector3,
+            cadmpeg_ir::math::Point2,
+        )>,
+        CodecError,
+    > {
+        let Some(partials) = nurbs_surface_partials(ctx, nurbs, uv.u, uv.v)? else {
+            return Ok(None);
+        };
+        let normal = partials.du.get().cross(partials.dv.get());
+        let length = normal.norm();
+        Ok((length > 0.0 && length.is_finite()).then(|| {
+            (
+                partials.point.get(),
+                cadmpeg_ir::math::Vector3::new(
+                    normal.x / length,
+                    normal.y / length,
+                    normal.z / length,
+                ),
+                uv,
+            )
+        }))
+    };
+    if let Some(seed) = seed {
+        if let Some(found) = local_nurbs_surface_foot(ctx, nurbs, point, seed)? {
+            return Ok(Some(found));
+        }
+        if let Some(uv) =
+            cadmpeg_ir::eval::nurbs_surface_parameter_near_point(ctx, nurbs, point, Some(seed))?
+        {
+            if let Some(found) = foot_at(uv.get())? {
+                return Ok(Some(found));
+            }
+        }
+    }
+    let Some(uv) = cadmpeg_ir::eval::nurbs_surface_parameter_near_point(ctx, nurbs, point, None)?
+    else {
         return Ok(None);
     };
-    let Some(partials) = nurbs_surface_partials(ctx, nurbs, uv.get().u, uv.get().v)? else {
-        return Ok(None);
-    };
-    let normal = partials.du.get().cross(partials.dv.get());
-    let length = normal.norm();
-    Ok((length > 0.0 && length.is_finite()).then(|| {
-        (
-            partials.point.get(),
-            cadmpeg_ir::math::Vector3::new(normal.x / length, normal.y / length, normal.z / length),
-        )
-    }))
+    foot_at(uv.get())
 }
 
 /// The point and first partials of a surface carrier at `(u, v)`, or `None`

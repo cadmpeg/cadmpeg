@@ -356,6 +356,9 @@ pub fn refine_intersection_charts(
             if super::super::chart_refine::stored_on_supports(ctx, &chart, [first, second])? {
                 return Ok(None);
             }
+            for blend in memo.borrow().values().flatten() {
+                blend.reset_seed();
+            }
             let Some(solved) = ReplaySolves::refine_chart(solves, ctx, &chart, [first, second])?
             else {
                 return Ok(None);
