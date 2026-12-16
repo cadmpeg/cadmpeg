@@ -1365,7 +1365,51 @@ pub(crate) fn project(
         });
     }
     trim_edges(ctx, &mut ir, &fit_tolerances, document_linear, losses)?;
+    select_spindle_sheets(ctx, &mut ir, stream, losses)?;
     Ok((ir, stored_resolutions))
+}
+
+fn select_spindle_sheets(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    stream: u32,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::geometry::torus_sheet::spindle_sheet_selections;
+    use cadmpeg_ir::geometry::ProceduralSurface;
+    use cadmpeg_ir::ids::ProceduralSurfaceId;
+    for selection in spindle_sheet_selections(ir, ctx)? {
+        let surface = selection.surface;
+        let sheet = match selection.sheet {
+            Ok(sheet) => sheet,
+            Err(reason) => {
+                losses.push(SolidEdgeLossCode::SurfaceTorusSheetUnresolved.note(format!(
+                    "torus surface {surface} carries no sheet selection: {reason}"
+                )));
+                continue;
+            }
+        };
+        let id = ProceduralSurfaceId::compose(
+            &cadmpeg_ir::identity_namespace!("solidedge", "brep", "torus-sheet"),
+            (u64::from(stream) << 32) | u64_from_index(ir.geometry.procedural_surfaces.len()),
+        );
+        let procedural = ProceduralSurface::new(
+            id,
+            ProceduralSurfaceDefinition::DegenerateTorus {
+                select_outer: sheet.select_outer(),
+            },
+            None,
+        );
+        if let Err(error) = ir
+            .geometry
+            .add_procedural_surfaces(vec![(surface.clone(), procedural)])?
+        {
+            losses.push(SolidEdgeLossCode::SurfaceTorusSheetUnresolved.note(format!(
+                "torus surface {surface}: sheet selection was refused: {error}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Drops the surface of each face of `dropped` that no stated face uses and

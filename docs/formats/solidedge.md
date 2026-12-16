@@ -976,7 +976,19 @@ Primary partition node indices identify bodies, regions, shells, faces,
 loops, fins, edges, vertices, and their carriers. References are local to
 the partition. Topology ownership and carrier fields use the Parasolid
 schema named in the binary header. Kernel model-space lengths are in metres.
-Direction vectors are dimensionless. A line's distance
+Direction vectors are dimensionless.
+
+After topology is complete, a spindle torus receives a
+`DegenerateTorus` construction when the boundary vertices and interior
+edge samples of every face select the same sheet. Existing constructions
+are retained. Faces on different sheets, a face with samples on both
+sheets, a boundary only at the poles, or samples that fit neither sheet
+leave the plain torus and charge `surface.torus-sheet-unresolved` with the
+reason. Ring tori are unchanged. Parasolid can store a negative major
+radius. The shared Parasolid reader maps it to a positive radius; sheet
+selection uses geometry and does not use the stored sign.
+
+A line's distance
 parameter has the model-space length unit. A body's `res_linear` field is
 its positive linear resolution in metres. The part's linear and angular
 tolerances follow [`parasolid.md`](parasolid.md) §8 over

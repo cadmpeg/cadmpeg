@@ -18,6 +18,7 @@ serde.workspace = true
 cadmpeg-parasolid.workspace = true
 
 [dev-dependencies]
+cadmpeg-parasolid = { workspace = true, features = ["test-support"] }
 cadmpeg-test-support.workspace = true
 serde_json.workspace = true
 
