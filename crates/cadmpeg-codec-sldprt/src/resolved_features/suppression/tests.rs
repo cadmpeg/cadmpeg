@@ -73,7 +73,7 @@ fn lane(objects: &[(u32, Vec<u8>)]) -> FeatureInputLane {
 }
 
 fn flag_of(form: Form, inputs: (u16, &[u8]), flag: u16) -> Option<Flag> {
-    flags(&lane(&[(9, object(form, 9, inputs, flag))]), &[])
+    flags(&lane(&[(9, object(form, 9, inputs, flag))]))
         .get(&9)
         .copied()
 }
@@ -110,7 +110,7 @@ fn a_flag_other_than_zero_or_one_is_unread() {
 #[test]
 fn a_header_of_another_identifier_states_no_flag() {
     let lane = lane(&[(9, object(Form::String, 10, (0, &[]), 1))]);
-    assert!(flags(&lane, &[]).is_empty());
+    assert!(flags(&lane).is_empty());
 }
 
 #[test]
@@ -118,23 +118,5 @@ fn a_later_read_flag_replaces_an_unread_one() {
     let unread = object(Form::String, 9, (0, &[]), 2);
     let read = object(Form::String, 9, (0, &[]), 1);
     let lane = lane(&[(9, unread), (9, read)]);
-    assert_eq!(flags(&lane, &[]).get(&9), Some(&Flag::Suppressed));
-}
-
-#[test]
-fn a_walked_flag_gives_the_flag_that_an_input_written_in_place_leaves_unread() {
-    let lane = lane(&[(9, object(Form::String, 9, (1, &[0x01, 0x80]), 0))]);
-    assert_eq!(flags(&lane, &[]).get(&9), Some(&Flag::Unread));
-    assert_eq!(flags(&lane, &[(9, true)]).get(&9), Some(&Flag::Suppressed));
-    assert_eq!(
-        flags(&lane, &[(9, false), (9, true)]).get(&9),
-        Some(&Flag::Built)
-    );
-    assert_eq!(flags(&lane, &[(7, true)]).get(&7), Some(&Flag::Suppressed));
-}
-
-#[test]
-fn a_walked_flag_keeps_the_flag_the_bytes_read() {
-    let lane = lane(&[(9, object(Form::String, 9, (0, &[]), 0))]);
-    assert_eq!(flags(&lane, &[(9, true)]).get(&9), Some(&Flag::Built));
+    assert_eq!(flags(&lane).get(&9), Some(&Flag::Suppressed));
 }

@@ -143,47 +143,6 @@ fn a_configuration_table_folder_holds_a_design_table_feature() {
         .any(|trace| &*trace.class == "moDesignTableFeature_c"));
 }
 
-#[test]
-fn the_walk_reads_the_suppression_flag_after_an_input_written_in_place() {
-    let mut suppressed = block_tail();
-    suppressed[4] = 1;
-    let mut object = inline_declaration("moConfigTableFolder_c");
-    object.extend(named_header());
-    object.extend_from_slice(&[0, 0, 0, 0, 0, 0, 1, 0]);
-    object.extend(inline_declaration("moDesignTableFeature_c"));
-    object.extend(named_header());
-    object.extend_from_slice(&[0; 8]);
-    object.extend(block_tail());
-    put_u32(&mut object, 1);
-    object.extend(suppressed);
-    put_u32(&mut object, 1);
-    put_u32(&mut object, 0);
-    object.extend_from_slice(&[0, 0]);
-    let walk = walk_with(&stream(2, &object), &DecodePolicy::desktop());
-    assert_eq!(walk.status, Status::End);
-    assert_eq!(walk.block_flags, [(0x4e, false), (0x4e, true)]);
-}
-
-#[test]
-fn a_flag_word_above_one_states_no_suppression_flag() {
-    let mut other = block_tail();
-    other[4] = 2;
-    let mut object = inline_declaration("moConfigTableFolder_c");
-    object.extend(named_header());
-    object.extend_from_slice(&[0, 0, 0, 0, 0, 0, 1, 0]);
-    object.extend(inline_declaration("moDesignTableFeature_c"));
-    object.extend(named_header());
-    object.extend_from_slice(&[0; 8]);
-    object.extend(block_tail());
-    put_u32(&mut object, 1);
-    object.extend(other);
-    put_u32(&mut object, 1);
-    put_u32(&mut object, 0);
-    object.extend_from_slice(&[0, 0]);
-    let walk = walk_with(&stream(2, &object), &DecodePolicy::desktop());
-    assert_eq!(walk.block_flags, [(0x4e, false)]);
-}
-
 /// An extrusion whose mark record and end specification are null pointers:
 /// the head, its units, the two null pointers, no end block, the from-end
 /// specification and its two trailing pointers.

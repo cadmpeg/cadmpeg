@@ -1755,7 +1755,6 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     if count != 0 && word != 0 && word & 0x8000 == 0 {
         ftrlink(reader, &format!("{class} children"))?;
     }
-    let head = reader.p;
     let mut found = None;
     for zeros_ in [12_usize, 14, 10, 16, 8, 2] {
         if reader.zeros(reader.p, zeros_)
@@ -1831,29 +1830,31 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
             }
         }
     };
-    if reader.p == head && zeros_ + fixed(class) == FLAG_HEAD_TO_TAIL {
-        reader.st.part.block_flag = block_flag(reader, head);
-    }
     reader.skip(zeros_);
     reader.skip(fixed(class));
     let Some(kind) = tailat(reader, reader.p)? else {
         return Err(bad(format!("{class}: block +55 string and tail")));
     };
     let identifier = class == "moSketchBlockMgr_c";
-    let preferred = if before_named_string(reader) {
+    let end = if before_named_string(reader) {
         BLOCK_END_BEFORE_NAMED_STRING
     } else {
-        reader.p = kind + BLOCK_END;
+        BLOCK_END
+    };
+    let preferred = if before_named_string(reader) {
+        end
+    } else {
+        reader.p = kind + end;
         let link = endtag && backlink(reader, reader.p);
         if new(reader)
             && (identifier || (!objat(reader, reader.p) && !ownnext(reader, class) && !link))
         {
-            BLOCK_END + 4
+            end + 4
         } else {
-            BLOCK_END
+            end
         }
     };
-    let framed = thread_frame_lead(reader, class, kind);
+    let framed = thread_frame_lead(reader, class, kind, end)?;
     let preferred = framed.unwrap_or(preferred);
     let mut selected = (identifier || framed.is_some()).then_some(preferred);
     for length in [preferred, 60, 64, 68] {
@@ -1894,30 +1895,18 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     Ok(V::from(kids))
 }
 
-/// The bytes from the end of a feature block's inputs to its +55 string.
-const FLAG_HEAD_TO_TAIL: usize = 47;
-/// The offset of the suppression flag (u16) from the end of a feature block's inputs.
-const FLAG_AT: usize = 4;
-
-/// The suppression flag of the feature block whose inputs end at `head`: u16 `0` (built) or `1`
-/// (suppressed) at [`FLAG_AT`], followed by u16 `0`.
-fn block_flag(reader: &Reader<'_>, head: usize) -> Option<bool> {
-    let flag = reader.pu16(head + FLAG_AT).ok()?;
-    (flag <= 1 && reader.pu16(head + FLAG_AT + 2).ok()? == 0).then_some(flag == 1)
-}
-
-/// The block tail length of a cosmetic thread whose tail ending at `kind` is followed by u16 `0`
-/// and the first object of the thread's frame: the tail and the u16.
-fn thread_frame_lead(reader: &Reader<'_>, class: &str, kind: usize) -> Option<usize> {
-    let end = if before_named_string(reader) {
-        BLOCK_END_BEFORE_NAMED_STRING
-    } else {
-        BLOCK_END
-    };
-    (COSMETIC_THREADS.contains(&class)
+/// The block tail length of a cosmetic thread whose tail, ending at `kind` with `end` bytes, is
+/// followed by u16 `0` and the thread's first `moCompEdge_c` edge: the tail and the u16.
+fn thread_frame_lead(
+    reader: &Reader<'_>,
+    class: &str,
+    kind: usize,
+    end: usize,
+) -> Res<Option<usize>> {
+    Ok((COSMETIC_THREADS.contains(&class)
         && reader.zeros(kind + end, THREAD_FRAME_LEAD)
-        && objat(reader, kind + end + THREAD_FRAME_LEAD))
-    .then_some(end + THREAD_FRAME_LEAD)
+        && isclass(reader, kind + end + THREAD_FRAME_LEAD, &["moCompEdge_c"])?)
+    .then_some(end + THREAD_FRAME_LEAD))
 }
 
 /// Whether the block ends the stream with eight zero bytes, references to
@@ -1961,17 +1950,8 @@ pub(crate) fn feature(r: &mut Reader<'_>, c: &str) -> Res<V> {
     let mut n = named(r)?;
     let et = n.get("name").as_str().is_some_and(end_tag_name);
     r.st.part.message_at = None;
-    r.st.part.block_flag = None;
     let kids = block(r, c, et)?;
     n.set("kids", kids);
-    if let (Some(flag), Some(oid)) = (
-        r.st.part.block_flag.take(),
-        n.get("oid")
-            .as_int()
-            .and_then(|oid| u32::try_from(oid).ok()),
-    ) {
-        r.block_flags.push((oid, flag));
-    }
     if let Some(at) = r.st.part.message_at.take() {
         let resume = r.p;
         r.p = at;
