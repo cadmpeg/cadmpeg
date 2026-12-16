@@ -286,7 +286,7 @@ fn negative_setback_leaves_the_width_unread() {
 }
 
 #[test]
-fn square_relief_is_a_native_shape_and_zero_length_states_no_depth() {
+fn square_relief_is_a_native_shape_and_a_zero_length_stays_native_with_a_loss() {
     let result = decode(&[FlangeSpec {
         relief_type: 51.0,
         ..FlangeSpec::default()
@@ -298,6 +298,18 @@ fn square_relief_is_a_native_shape_and_zero_length_states_no_depth() {
     assert_eq!(name.as_str(), "square");
     assert!((millimetres(relief.width.as_ref()) - 1.0).abs() <= EPS_VALUE);
     assert!(relief.depth.is_none());
+    let options = &sheet_metal(&result, 0).native_options;
+    let Some((_, NativeOption::Length(Dimension::Literal(length)))) = options
+        .iter()
+        .find(|(key, _)| key.as_str() == "solidedge:relief_length")
+    else {
+        panic!("expected the stored relief length");
+    };
+    assert!(length.get().abs() <= EPS_VALUE);
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code.local_code() == "sheet-metal.flange-field-unread"
+            && loss.message.contains("relief length is zero")
+    }));
 }
 
 #[test]
