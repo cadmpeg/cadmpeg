@@ -1808,3 +1808,115 @@ fn combine_operand_lists_accept_null_and_typed_local_references() {
         }
     }
 }
+
+#[test]
+fn combine_compact_and_extended_reference_accept_localized_and_non_387_tags() {
+    let make_scope = |class_tag: &str,
+                      paired_class_tag: &str,
+                      frame_length: u64,
+                      kind_name: &str,
+                      type_guid: Option<&str>| {
+        let scope_record_index = 90u32;
+        let is_extended = class_tag == "329";
+        let ref_count_at = if is_extended { 51 } else { 66 };
+        let ref_pairs = if is_extended { 9usize } else { 6usize };
+        let references: Vec<u32> = (91u32..91u32 + u32::try_from(ref_pairs * 2).unwrap()).collect();
+        let total = usize::try_from(frame_length).unwrap();
+        let mut bytes = vec![0; total];
+        bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
+        bytes[4..7].copy_from_slice(class_tag.as_bytes());
+        bytes[7..11].copy_from_slice(&scope_record_index.to_le_bytes());
+        if is_extended {
+            bytes[29] = 1;
+            bytes[30] = 1;
+            bytes[31..35].copy_from_slice(&2u32.to_le_bytes());
+            bytes[35] = 1;
+            bytes[36..44].copy_from_slice(&700u64.to_le_bytes());
+        } else {
+            bytes[21..25].copy_from_slice(&1u32.to_le_bytes());
+            bytes[25] = 0;
+            bytes[29..31].copy_from_slice(&[1, 0]);
+            bytes[31..35].copy_from_slice(&1u32.to_le_bytes());
+            bytes[35] = 1;
+            bytes[36..44].copy_from_slice(&200u64.to_le_bytes());
+        }
+        bytes[ref_count_at..ref_count_at + 4]
+            .copy_from_slice(&u32::try_from(references.len()).unwrap().to_le_bytes());
+        for (i, reference) in references.iter().enumerate() {
+            let at = ref_count_at + 4 + i * 11;
+            bytes[at] = 1;
+            bytes[at + 1..at + 5].copy_from_slice(&reference.to_le_bytes());
+        }
+        let kind_at = ref_count_at + 4 + references.len() * 11 + 4;
+        let mut kind = Vec::new();
+        lp_utf16(&mut kind, kind_name);
+        bytes[kind_at..kind_at + kind.len()].copy_from_slice(&kind);
+        let ordinal_at = kind_at + kind.len();
+        bytes[ordinal_at..ordinal_at + 4].copy_from_slice(&17u32.to_le_bytes());
+        indexed_header(
+            &mut bytes,
+            paired_class_tag.as_bytes().try_into().unwrap(),
+            scope_record_index,
+        );
+        for (ordinal, pair) in references.chunks_exact(2).enumerate() {
+            indexed_header(&mut bytes, *b"304", pair[0]);
+            if ordinal + 1 == ref_pairs {
+                bytes.extend_from_slice(&[0; 10]);
+            } else {
+                bytes.extend_from_slice(&[0; 9]);
+                bytes.push(1);
+                bytes.extend_from_slice(&1u32.to_le_bytes());
+                bytes.extend_from_slice(&24u32.to_le_bytes());
+                bytes.extend_from_slice(b"DcFeatureOperationIdFlag");
+                bytes.extend_from_slice(&23u32.to_le_bytes());
+                bytes.extend_from_slice(b"IntrinsicMetaTypeuint64");
+                bytes.extend_from_slice(&7u64.to_le_bytes());
+            }
+            bytes.extend_from_slice(&1u32.to_le_bytes());
+            bytes.push(1);
+            bytes.extend_from_slice(&pair[1].to_le_bytes());
+            bytes.extend_from_slice(&[0; 6]);
+            indexed_header(&mut bytes, *b"261", pair[0]);
+            indexed_header(&mut bytes, *b"389", pair[1]);
+            lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000001");
+            lp_utf16(&mut bytes, "10000000-0000-0000-0000-000000000001");
+            indexed_header(&mut bytes, *b"306", pair[1]);
+        }
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+        let scope = parse_parameter_scope_with_type_guid(
+            &bytes,
+            &records,
+            scope_record_index,
+            &class_tag.to_owned().try_into().unwrap(),
+            0,
+            type_guid,
+        )
+        .unwrap()
+        .expect(kind_name);
+        let operation =
+            exact_combine_operation(&bytes, &records, &scope, &HashMap::new(), &mut Vec::new())
+                .unwrap()
+                .expect(kind_name);
+        (scope, operation)
+    };
+
+    let (compact_scope, compact_op) = make_scope(
+        "370",
+        "260",
+        336,
+        "Kombinieren",
+        Some("2A94257F-2020-4B19-9A68-103A2672F1B7"),
+    );
+    assert_eq!(compact_op.form, DesignCombineForm::Compact);
+    assert_eq!(compact_scope.source_kind.as_deref(), Some("Kombinieren"));
+
+    let (extended_scope, extended_op) = make_scope(
+        "329",
+        "261",
+        371,
+        "Kombinieren",
+        Some("2A94257F-2020-4B19-9A68-103A2672F1B7"),
+    );
+    assert_eq!(extended_op.form, DesignCombineForm::ExtendedReference);
+    assert_eq!(extended_scope.canonical_name_frame_length(), Some(363));
+}

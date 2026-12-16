@@ -84,23 +84,69 @@ fn word(object: &Object<'_>, at: usize, what: &str) -> Result<u32, String> {
         .ok_or_else(|| format!("the group object is too short for the {what}"))
 }
 
-/// The listed feature `id` names.
+/// The feature `id` names, listed before the group object `group`.
 fn seed_of(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     listed: &[Listed],
+    group: u32,
     id: u32,
 ) -> Result<u32, String> {
     if listed
         .iter()
-        .any(|entry| entry.object == id && !matches!(entry.kind, Kind::Folder(_)))
+        .take_while(|entry| entry.object != group)
+        .any(|entry| {
+            entry.object == id && !matches!(entry.kind, Kind::Folder(_) | Kind::Unreadable)
+        })
     {
-        return Ok(id);
+        Ok(id)
+    } else {
+        let (_, class) = named(cluster, types, id, "seed")?;
+        Err(format!(
+            "the seed {id:#x} of class {class} is not a readable feature listed before the group"
+        ))
     }
-    let (_, class) = named(cluster, types, id, "seed")?;
-    Err(format!(
-        "the seed {id:#x} of class {class} is not a listed feature"
-    ))
+}
+
+fn seeds(ids: &[u32]) -> Result<PatternSeeds, String> {
+    let picks = ids
+        .iter()
+        .map(|&id| Picked {
+            target: PickTarget::FeatureResult(feature_id(id)),
+            context: None,
+            native: None,
+            domain: None,
+            witness: None,
+            resolved: None,
+            resolution: None,
+        })
+        .collect();
+    let features: OrderedSelection = Selection {
+        at: Anchor::Input,
+        picks: Picks::Named(
+            Members::new(picks).map_err(|_| "the seed selection is invalid".to_owned())?,
+        ),
+        native: None,
+    };
+    Ok(PatternSeeds::Features {
+        features,
+        method: None,
+    })
+}
+
+fn pattern(seeds: PatternSeeds, layout: PatternLayout) -> FeatureOperation {
+    FeatureOperation::Pattern(Box::new(Pattern {
+        seeds,
+        layout,
+        instances: PatternInstances::Implicit(Vec::new()),
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }))
+}
+
+fn finite_point(at: Vector3) -> Result<FinitePoint3, String> {
+    FinitePoint3::new(Point3::new(at.x, at.y, at.z))
+        .ok_or_else(|| "a stored point is not finite".to_owned())
 }
 
 /// The reference triples of a pattern object that name a curve of `class`, as
@@ -219,6 +265,7 @@ fn read_pattern(
         cluster,
         types,
         listed,
+        group.id,
         word(group, pattern_group::SEED, "seed")?,
     )?;
     let profile = slot(part, end, PROFILE_AFTER_NAME_SHORT)?;
@@ -330,7 +377,13 @@ fn mirror_seeds(
             .checked_mul(WORD)
             .and_then(|offset| offset.checked_add(mirror_group::FIRST_SEED))
             .ok_or_else(overflow)?;
-        ids.push(seed_of(cluster, types, listed, word(group, at, "seed")?)?);
+        ids.push(seed_of(
+            cluster,
+            types,
+            listed,
+            group.id,
+            word(group, at, "seed")?,
+        )?);
     }
     Ok((ids, plane_at))
 }
@@ -390,6 +443,7 @@ fn read_fast_mirror(
         cluster,
         types,
         listed,
+        group.id,
         word(group, pattern_group::SEED, "seed slot at 337")?,
     )
     .map_err(|reason| format!("seed slot at 337: {reason}"))?;

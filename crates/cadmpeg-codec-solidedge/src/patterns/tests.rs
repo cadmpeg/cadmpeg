@@ -15,7 +15,8 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
 use crate::features::feature_id;
 use crate::test_support::{
-    mirror_document, pattern_document, Member2d, MirrorSpec, PatternSpec, ProfileFrame,
+    mirror_document, mirror_document_listing, pattern_document, Member2d, MirrorSpec, PatternSpec,
+    ProfileFrame,
 };
 use crate::SolidEdgeCodec;
 
@@ -441,6 +442,27 @@ fn mirror_with_an_unlisted_seed_is_unread() {
 }
 
 #[test]
+fn mirror_whose_seed_is_not_an_earlier_readable_feature_is_unread() {
+    // An unreadable entry, the group itself, and a feature listed after it.
+    for (seed, listed) in [
+        (999, [999, 10, 11]),
+        (11, [10, 11, 999]),
+        (10, [999, 11, 10]),
+    ] {
+        let result = decode(mirror_document_listing(
+            &MirrorSpec {
+                count: 1,
+                seeds: &[seed],
+                plane: Some(([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])),
+            },
+            &listed,
+        ));
+        assert!(unresolved(&result), "seed {seed}");
+        assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
+    }
+}
+
+#[test]
 fn pattern_without_the_parameter_guid_is_unread() {
     let result = decode(pattern_document(&PatternSpec {
         frame: &XY,
@@ -523,12 +545,12 @@ fn an_unlisted_seed_is_refused_with_its_class() {
         kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
         suppressed: Some(false),
     }];
-    assert_eq!(super::seed_of(&cluster, &types, &listed, 1).unwrap(), 1);
-    assert!(super::seed_of(&cluster, &types, &[], 1)
+    assert_eq!(super::seed_of(&cluster, &types, &listed, 9, 1).unwrap(), 1);
+    assert!(super::seed_of(&cluster, &types, &[], 9, 1)
         .unwrap_err()
         .contains("CLSID_JMPart"));
-    assert!(super::seed_of(&cluster, &types, &listed, 2)
+    assert!(super::seed_of(&cluster, &types, &listed, 9, 2)
         .unwrap_err()
         .contains("ReferencePlaneObject"));
-    assert!(super::seed_of(&cluster, &types, &listed, 3).is_err());
+    assert!(super::seed_of(&cluster, &types, &listed, 9, 3).is_err());
 }

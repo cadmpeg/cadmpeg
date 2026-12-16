@@ -87,7 +87,7 @@ pub(crate) struct Blob<'a> {
 }
 
 /// One state of a history, with the consumed bodies it keeps.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Want {
     pub(crate) state: i64,
     /// The body-map keys of the consumed bodies of the head that the state
@@ -142,6 +142,7 @@ pub(crate) struct Read {
 }
 
 /// The revision of each slot of a record table at one state.
+#[derive(Clone)]
 pub(crate) struct Revisions(FastMap<i64, i64>);
 
 /// Slots of a record table.
@@ -186,6 +187,28 @@ impl Slots {
     }
 }
 
+/// Result of compacting one state step inside a parallel segment worker.
+pub(crate) struct CompactStep {
+    pub(crate) outcome: Result<Box<dyn std::any::Any + Send>, String>,
+    pub(crate) sequence: u64,
+    pub(crate) records: Option<Box<StateRecords>>,
+}
+
+/// Optional worker-local compactor used during parallel state walks.
+pub(crate) trait StepCompactor: Sync {
+    fn can_compact(&self, prev: &Want, curr: &Want) -> bool;
+
+    fn compact_step(
+        &self,
+        restored_prev: Option<&StateRecords>,
+        prev_sequence: u64,
+        curr: &mut StateRecords,
+        before_revs: Option<&Revisions>,
+        after_revs: Option<&Revisions>,
+        head_revs: Option<&Revisions>,
+    ) -> CompactStep;
+}
+
 /// What takes the records of the head of a history and of its wanted
 /// states as the walk reads them.
 pub(crate) trait Sink {
@@ -208,6 +231,16 @@ pub(crate) trait Sink {
     fn done(&self) -> bool {
         false
     }
+    /// Optional compactor for computing consecutive state deltas inside
+    /// parallel segment workers.
+    fn step_compactor<'a>(
+        &'a self,
+        _walk_wants: &[&'a Want],
+    ) -> Option<Box<dyn StepCompactor + 'a>> {
+        None
+    }
+    /// Commits a pre-computed compact step produced by [`Self::step_compactor`].
+    fn commit_compact_step(&mut self, _want: &Want, _step: CompactStep) {}
 }
 
 /// The bodies of the head of a history that a read keeps.
@@ -256,6 +289,7 @@ impl StateReader {
     /// failure to read it leaves the earlier wants readable, and its table
     /// charges the work budget once with the head. The outer error is a
     /// decode ceiling. The inner error says why the history gives no states.
+    #[cfg(test)]
     pub(crate) fn read(
         &self,
         ctx: &DecodeContext<'_>,
@@ -263,6 +297,18 @@ impl StateReader {
         held: &HeadBodies<'_>,
         wanted: &BTreeSet<Want>,
         sink: &mut dyn Sink,
+    ) -> Result<Result<Read, String>, CodecError> {
+        self.read_with_workers(ctx, blob, held, wanted, sink, cadmpeg_core::parallelism())
+    }
+
+    pub(crate) fn read_with_workers(
+        &self,
+        ctx: &DecodeContext<'_>,
+        blob: &Blob<'_>,
+        held: &HeadBodies<'_>,
+        wanted: &BTreeSet<Want>,
+        sink: &mut dyn Sink,
+        max_workers: usize,
     ) -> Result<Result<Read, String>, CodecError> {
         let prefix = held.prefix;
         let Some(header) = cadmpeg_asm::asm_header::parse(blob.bytes) else {
@@ -301,8 +347,10 @@ impl StateReader {
             #[cfg(test)]
             shadow: std::cell::Cell::new(None),
         };
-        let workers = cadmpeg_core::parallelism();
-        if workers > 1 && wanted.len() >= 24 && blob.bytes.len() <= (24 << 20) {
+        let est_worker_bytes = (blob.bytes.len().min(usize::MAX / 20) * 20).max(8 << 20);
+        let mem_budget: usize = 1024 << 20;
+        let wave_width = (mem_budget / est_worker_bytes).min(max_workers);
+        if wave_width > 1 && wanted.len() >= 16 {
             return self.read_parallel(
                 ctx,
                 &ParallelInput {
@@ -313,7 +361,7 @@ impl StateReader {
                 },
                 (&decoder, held, wanted),
                 sink,
-                workers,
+                wave_width,
             );
         }
         let mut revisions = BTreeSet::new();
@@ -471,7 +519,7 @@ impl StateReader {
             want: Want,
             projection: bool,
             charge: usize,
-            revs: Option<(i64, Vec<(i64, i64)>)>,
+            revs: Option<(i64, std::sync::Arc<Revisions>)>,
         }
         struct PlannedSegment {
             start_versions: crate::history_records::fast_map::FastMap<i64, i64>,
@@ -488,7 +536,15 @@ impl StateReader {
                 revs: Option<(i64, Vec<(i64, i64)>)>,
                 reason: String,
                 projection: bool,
+                exhaust_work: bool,
             },
+        }
+        enum SegmentItemOutcome {
+            Full(Result<Box<StateRecords>, String>),
+            Compact(CompactStep),
+        }
+        struct SegmentOutput {
+            items: Vec<SegmentItemOutcome>,
         }
         let &ParallelInput {
             states,
@@ -517,9 +573,11 @@ impl StateReader {
             #[cfg(test)]
             shadow: std::cell::Cell::new(None),
         };
-        let seg_size = (wanted.len() / workers).clamp(8, 24);
+        let wave_width = workers.max(2);
+        let seg_size = (wanted.len() / (2 * wave_width)).clamp(4, 16);
         let mut in_parallel = false;
         let mut revisions = BTreeSet::new();
+        let mut state_revs_map: FastMap<i64, std::sync::Arc<Revisions>> = FastMap::default();
         let mut head = None::<Result<(i64, Head), String>>;
         let mut stopped = None::<String>;
         let mut failure = None::<CodecError>;
@@ -545,7 +603,7 @@ impl StateReader {
                 if failure.is_some() || stop_emitting || (head.is_some() && sink.done()) {
                     return;
                 }
-                if !in_parallel && head.is_some() {
+                if !in_parallel && matches!(head, Some(Ok(_))) {
                     in_parallel = true;
                 }
                 if let Some(later) = undone.replace(index) {
@@ -558,6 +616,7 @@ impl StateReader {
                 }
                 let state_id = states[index].state_id;
                 let mut state_revs = None::<(i64, Vec<(i64, i64)>)>;
+                let mut arc_state_revs = None::<(i64, std::sync::Arc<Revisions>)>;
                 let needs_revs = (head.is_none()
                     || wanted.iter().any(|want| want.state == state_id))
                     && !revisions.contains(&state_id);
@@ -584,8 +643,12 @@ impl StateReader {
                         .iter()
                         .map(|(&slot, &revision)| (slot, revision))
                         .collect::<Vec<_>>();
+                    let arc_revs =
+                        std::sync::Arc::new(pairs.iter().copied().collect::<Revisions>());
+                    state_revs_map.insert(state_id, std::sync::Arc::clone(&arc_revs));
                     if in_parallel {
                         state_revs = Some((state_id, pairs));
+                        arc_state_revs = Some((state_id, arc_revs));
                     } else {
                         self.work.charge_by(pairs.len());
                         sink.revisions(state_id, pairs.iter().copied().collect());
@@ -693,6 +756,7 @@ impl StateReader {
                             revs: state_revs.take(),
                             reason: reason.clone(),
                             projection: at_head && want.consumed.is_empty(),
+                            exhaust_work: false,
                         });
                         continue;
                     }
@@ -704,6 +768,7 @@ impl StateReader {
                             revs: state_revs.take(),
                             reason,
                             projection: at_head && want.consumed.is_empty(),
+                            exhaust_work: false,
                         });
                         continue;
                     }
@@ -721,6 +786,7 @@ impl StateReader {
                             revs: state_revs.take(),
                             reason,
                             projection,
+                            exhaust_work: true,
                         });
                         continue;
                     }
@@ -739,7 +805,7 @@ impl StateReader {
                         want: want.clone(),
                         projection,
                         charge,
-                        revs: state_revs.take(),
+                        revs: arc_state_revs.take(),
                     });
                     if current_items.len() >= seg_size {
                         if let Some(start_versions) = current_start_versions.take() {
@@ -766,17 +832,19 @@ impl StateReader {
         if !complete {
             return Ok(Err("the walk of its states is incomplete".to_owned()));
         }
-        let Some(Ok((_head_id, ref found))) = head else {
+        let Some(Ok((head_id, ref found))) = head else {
             return match head {
                 Some(Err(reason)) => Ok(Err(reason)),
                 _ => Ok(Err("the history stores no state".to_owned())),
             };
         };
 
+        let head_revs = state_revs_map.get(&head_id).map(std::sync::Arc::as_ref);
         let tolerances = &self.tolerances;
         let run_segment = |local_ctx: &DecodeContext<'_>,
-                           seg: &PlannedSegment|
-         -> Option<Vec<Result<StateRecords, String>>> {
+                           seg: &PlannedSegment,
+                           compactor: Option<&dyn StepCompactor>|
+         -> Option<SegmentOutput> {
             let noop_budget = WorkBudget::new(usize::MAX);
             let local_decoder = StateDecoder {
                 blob,
@@ -796,35 +864,83 @@ impl StateReader {
                 shadow: std::cell::Cell::new(None),
             };
             let mut versions = seg.start_versions.clone();
-            let mut results: Vec<Result<StateRecords, String>> =
-                Vec::with_capacity(seg.items.len());
+            let mut outcomes: Vec<SegmentItemOutcome> = Vec::with_capacity(seg.items.len());
             let mut seg_stopped: Option<String> = None;
-            for item in &seg.items {
+            let mut prev_state: Option<StateRecords> = None;
+            for i in 0..seg.items.len() {
+                let item = &seg.items[i];
                 if let Some(reason) = &seg_stopped {
-                    results.push(Err(reason.clone()));
+                    prev_state = None;
+                    outcomes.push(SegmentItemOutcome::Full(Err(reason.clone())));
                     continue;
                 }
                 for &later in &item.undo_indices {
                     undo_versions(&mut versions, &states[later]);
                     local_decoder.table.borrow_mut().undo(&states[later]);
                 }
-                if let Some(Ok(prev)) = results.last() {
-                    *local_decoder.prior.borrow_mut() = Some(prior_for_patch(prev));
+                let can_compact_curr = i > 0
+                    && !seg.items[i - 1].projection
+                    && !item.projection
+                    && prev_state.is_some()
+                    && compactor.is_some_and(|c| c.can_compact(&seg.items[i - 1].want, &item.want));
+                let prev_seq = prev_state.as_ref().map_or(0, |prev| prev.sequence);
+                if let Some(prev_rec) = prev_state.take() {
+                    *local_decoder.prior.borrow_mut() = Some(prev_rec);
                 }
                 let decoded = task(local_ctx, "its record table", |attempt| {
                     local_decoder.state(attempt, &versions, held, found, &item.want.consumed, false)
                 });
-                local_decoder.prior.borrow_mut().take();
+                let restored_prev = local_decoder.prior.borrow_mut().take();
+                let next_will_compact = i + 1 < seg.items.len()
+                    && !item.projection
+                    && !seg.items[i + 1].projection
+                    && compactor.is_some_and(|c| c.can_compact(&item.want, &seg.items[i + 1].want));
                 match decoded {
                     Ok(Ok(mut records)) => {
+                        if can_compact_curr {
+                            if let Some(compactor) = compactor {
+                                let before_revs = state_revs_map
+                                    .get(&seg.items[i - 1].want.state)
+                                    .map(std::sync::Arc::as_ref);
+                                let after_revs = state_revs_map
+                                    .get(&item.want.state)
+                                    .map(std::sync::Arc::as_ref);
+                                let mut step = compactor.compact_step(
+                                    restored_prev.as_ref(),
+                                    prev_seq,
+                                    &mut records,
+                                    before_revs,
+                                    after_revs,
+                                    head_revs,
+                                );
+                                drop(restored_prev);
+                                if step.outcome.is_ok() {
+                                    if next_will_compact {
+                                        prev_state = Some(records);
+                                    } else {
+                                        if i + 1 < seg.items.len() {
+                                            prev_state = Some(prior_for_patch(&records));
+                                        }
+                                        step.records = Some(Box::new(records));
+                                    }
+                                }
+                                outcomes.push(SegmentItemOutcome::Compact(step));
+                                continue;
+                            }
+                        }
+                        drop(restored_prev);
                         records.prior = None;
-                        results.push(Ok(records));
+                        if i + 1 < seg.items.len() {
+                            prev_state = Some(prior_for_patch(&records));
+                        }
+                        outcomes.push(SegmentItemOutcome::Full(Ok(Box::new(records))));
                     }
                     Ok(Err(reason)) => {
+                        drop(restored_prev);
                         if !item.projection {
                             seg_stopped = Some(format!("a later state is not read ({reason})"));
                         }
-                        results.push(Err(reason));
+                        outcomes.push(SegmentItemOutcome::Full(Err(reason)));
                     }
                     Err(_) => return None,
                 }
@@ -832,18 +948,26 @@ impl StateReader {
             if local_ctx.resource_refusal().is_some() {
                 return None;
             }
-            Some(results)
+            Some(SegmentOutput { items: outcomes })
         };
 
         let mut committed_segments = 0usize;
         let mut commit_stopped = None::<String>;
         if !segments.is_empty() && !sink.done() {
-            let wave_width = workers.max(1);
+            let walk_wants: Vec<&Want> = segments
+                .iter()
+                .flat_map(|seg| seg.items.iter().map(|item| &item.want))
+                .collect();
             for wave in segments.chunks(wave_width) {
                 if sink.done() {
                     break;
                 }
-                let forks = ctx.fork_each(wave_width, wave, |local, seg| run_segment(local, seg));
+                let compactor = sink.step_compactor(&walk_wants);
+                let forks = ctx.fork_each(wave_width, wave, |local, seg| {
+                    run_segment(local, seg, compactor.as_deref())
+                });
+                drop(compactor);
+                let forks_len = forks.len();
                 let mut wave_aborted = false;
                 for (seg, fork) in wave.iter().zip(forks) {
                     if sink.done() {
@@ -853,7 +977,7 @@ impl StateReader {
                         wave_aborted = true;
                         break;
                     }
-                    for (item, outcome) in seg.items.iter().zip(fork.value) {
+                    for (item, outcome) in seg.items.iter().zip(fork.value.items) {
                         if sink.done() {
                             break;
                         }
@@ -867,7 +991,7 @@ impl StateReader {
                                     Some("the state revision work bound is reached".to_owned());
                                 break;
                             }
-                            sink.revisions(*sid, pairs.iter().copied().collect());
+                            sink.revisions(*sid, (**pairs).clone());
                         }
                         if let Some(reason) = &commit_stopped {
                             sink.state(&item.want, Err(reason.clone()));
@@ -884,19 +1008,27 @@ impl StateReader {
                             sink.state(&item.want, Err(reason));
                             continue;
                         }
-                        match (&outcome, item.projection) {
-                            (Err(reason), false) => {
-                                commit_stopped =
-                                    Some(format!("a later state is not read ({reason})"));
+                        match outcome {
+                            SegmentItemOutcome::Full(outcome) => {
+                                let outcome = outcome.map(|records| *records);
+                                match (&outcome, item.projection) {
+                                    (Err(reason), false) => {
+                                        commit_stopped =
+                                            Some(format!("a later state is not read ({reason})"));
+                                    }
+                                    (Err(reason), true) => unread = Some(reason.clone()),
+                                    (Ok(_), _) => {}
+                                }
+                                sink.state(&item.want, outcome);
                             }
-                            (Err(reason), true) => unread = Some(reason.clone()),
-                            (Ok(_), _) => {}
+                            SegmentItemOutcome::Compact(step) => {
+                                sink.commit_compact_step(&item.want, step);
+                            }
                         }
-                        sink.state(&item.want, outcome);
                     }
                     committed_segments += 1;
                 }
-                if wave_aborted || sink.done() {
+                if wave_aborted || forks_len < wave.len() || sink.done() {
                     break;
                 }
             }
@@ -935,7 +1067,7 @@ impl StateReader {
                         sink.state(&item.want, Err(reason));
                         break;
                     }
-                    sink.revisions(*sid, pairs.iter().copied().collect());
+                    sink.revisions(*sid, (**pairs).clone());
                 }
                 if let Some(reason) = &commit_stopped {
                     sink.state(&item.want, Err(reason.clone()));
@@ -977,6 +1109,7 @@ impl StateReader {
                 }
                 match stopped_item {
                     PostStop::RevExhausted { want, reason } => {
+                        self.work.exhaust();
                         sink.state(&want, Err(reason));
                         break;
                     }
@@ -985,6 +1118,7 @@ impl StateReader {
                         revs,
                         reason,
                         projection,
+                        exhaust_work,
                     } => {
                         if let Some((sid, pairs)) = revs {
                             if !self.work.charge_by(pairs.len()) {
@@ -999,6 +1133,9 @@ impl StateReader {
                         if let Some(reason) = &commit_stopped {
                             sink.state(&want, Err(reason.clone()));
                             continue;
+                        }
+                        if exhaust_work {
+                            self.work.exhaust();
                         }
                         if projection {
                             unread = Some(reason.clone());

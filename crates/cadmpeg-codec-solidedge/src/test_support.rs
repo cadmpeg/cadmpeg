@@ -1357,7 +1357,8 @@ pub(crate) fn dressup_document(
 
 mod patterns;
 pub(crate) use patterns::{
-    fast_mirror_document, mirror_document, pattern_document, MirrorSpec, PatternSpec,
+    fast_mirror_document, mirror_document, mirror_document_listing, pattern_document, MirrorSpec,
+    PatternSpec,
 };
 
 mod assembly;
