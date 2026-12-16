@@ -45,6 +45,8 @@ const F64_MINUS_ONE: [u8; 8] = [0, 0, 0, 0, 0, 0, 0xf0, 0xbf];
 const I32_MINUS_TWO: [u8; 4] = [0xfe, 0xff, 0xff, 0xff];
 /// The length of the `sgSketch` header before the first point record.
 const SKETCH_HEADER_LEN: usize = 14;
+/// Where the u16 external flag of a record stands, before its head.
+const EXTERNAL_FLAG_BEFORE: usize = 10;
 /// The largest point count read as an `sgSketch` header.
 // resource-cap: MAX_SKETCH_POINTS = 2
 const MAX_SKETCH_POINTS: usize = 4096;
@@ -251,6 +253,15 @@ impl SketchRecordLists {
         ) && curve_record(payload, offset)
     }
 
+    /// Whether a curve record or a point record of a sketch's own starts at
+    /// `offset`.
+    pub(crate) fn is_entity(&self, payload: &[u8], offset: usize) -> bool {
+        self.is_curve(payload, offset)
+            || (matches!(self.records.get(&offset), Some((_, RecordPlace::Point)))
+                && (point_record(payload, offset) || opaque_point_record(payload, offset))
+                && !external_record(payload, offset))
+    }
+
     /// The form of the curve record of a sketch's first curve list that
     /// starts at `offset`, when it is in the current layout with selector `4`
     /// or `12` and [`curve_form`] reads it as a line or an arc.
@@ -375,38 +386,33 @@ pub(super) fn curve_list_header(payload: &[u8], offset: usize) -> Option<(u32, u
     ))
 }
 
-/// The ids of the markers of `lane` whose record is a curve record of an
-/// `sgSketch` object. Such a marker is a curve of its sketch, whatever its
-/// u32 at +17, and states no relation.
-pub(crate) fn curve_record_markers(lane: &FeatureInputLane) -> HashSet<&str> {
+/// The ids of the markers of `lane` whose record is a curve record or a
+/// point record of an `sgSketch` object ([`SketchRecordLists::is_entity`]).
+/// Such a marker is a curve or a point of its sketch, whatever its u32 at
+/// +17, and states no relation.
+pub(crate) fn record_markers(lane: &FeatureInputLane) -> HashSet<&str> {
     let lists = SketchRecordLists::new(&lane.native_payload);
     lane.sketch_entities
         .iter()
         .filter(|marker| {
             usize::try_from(marker.offset())
-                .is_ok_and(|offset| lists.is_curve(&lane.native_payload, offset))
+                .is_ok_and(|offset| lists.is_entity(&lane.native_payload, offset))
         })
         .map(SketchInputEntity::id)
         .collect()
 }
 
 /// The sketch whose first point record is `heads[first]`: the 14-byte header
-/// before it states *N*, the *N* heads from there are point records (or
-/// records projected from outside the sketch), and the next head is a curve
-/// record or a record projected from outside the sketch. The curve list is
-/// the run of curve records and projected records from there, up to its last
-/// curve record.
+/// before it states *N*, and the *N* heads from there are point records (or
+/// records projected from outside the sketch). The curve list is the run of
+/// curve records and projected records after them, up to its last curve
+/// record. A sketch of points alone has no curve record: at least one of its
+/// *N* records is a point record of its own, and the next record is a
+/// projected record, whose external flag ten bytes before it is `1`, or the
+/// first point record of the next sketch.
 fn sketch_at(payload: &[u8], heads: &[usize], first: usize) -> Option<SketchRecordList> {
     let head = *heads.get(first)?;
-    let header = head.checked_sub(SKETCH_HEADER_LEN)?;
-    let count = usize::try_from(View::u32_le_at(payload, header)?).ok()?;
-    if count == 0
-        || count > MAX_SKETCH_POINTS
-        || !matches!(View::u16_le_at(payload, header.checked_add(4)?)?, 0 | 1)
-        || View::u16_le_at(payload, header.checked_add(8)?)? != 0
-    {
-        return None;
-    }
+    let count = list_count(payload, head)?;
     let end = first.checked_add(count)?;
     let points = heads.get(first..end)?;
     if !points.iter().all(|&point| {
@@ -424,14 +430,40 @@ fn sketch_at(payload: &[u8], heads: &[usize], first: usize) -> Option<SketchReco
         .collect::<Vec<_>>();
     // Projected records stand among the curve records; the list ends at its
     // last curve record.
-    let last = run
-        .iter()
-        .rposition(|&curve| curve_record(payload, curve))?;
-    let curves = run.get(..=last)?.to_vec();
+    let curves = match run.iter().rposition(|&curve| curve_record(payload, curve)) {
+        Some(last) => run.get(..=last)?.to_vec(),
+        None => {
+            let own = points.iter().any(|&point| !external_record(payload, point));
+            let next = *heads.get(end)?;
+            let closed = (external_record(payload, next)
+                && next
+                    .checked_sub(EXTERNAL_FLAG_BEFORE)
+                    .and_then(|at| View::u16_le_at(payload, at))
+                    == Some(1))
+                || (point_record(payload, next) && list_count(payload, next).is_some());
+            if !(own && closed) {
+                return None;
+            }
+            Vec::new()
+        }
+    };
     Some(SketchRecordList {
         points: points.to_vec(),
         curves,
     })
+}
+
+/// The record count *N* that the 14-byte header before the record at `head`
+/// states, where the header is a sketch's: *N* from 1 to the cap, a u16 flag
+/// `0` or `1`, and u16 `0` at +8.
+fn list_count(payload: &[u8], head: usize) -> Option<usize> {
+    let header = head.checked_sub(SKETCH_HEADER_LEN)?;
+    let count = usize::try_from(View::u32_le_at(payload, header)?).ok()?;
+    (count != 0
+        && count <= MAX_SKETCH_POINTS
+        && matches!(View::u16_le_at(payload, header.checked_add(4)?)?, 0 | 1)
+        && View::u16_le_at(payload, header.checked_add(8)?)? == 0)
+        .then_some(count)
 }
 
 /// The offsets of every record head: `ff ff`, the schema version `1f 00` or
@@ -698,7 +730,7 @@ pub(super) fn construction_record(payload: &[u8], offset: usize) -> bool {
 /// curve record is none: those with selector bit 0 set are open item EV-27.
 /// An external record (`sgExtEnt_c` at +35) is none. `classes` names the
 /// classes of the lane's archive by index.
-pub(super) fn helper_record(
+pub(crate) fn helper_record(
     payload: &[u8],
     lists: &SketchRecordLists,
     offset: usize,
@@ -720,7 +752,7 @@ pub(super) fn helper_record(
     }
     match point_type(payload, offset)? {
         2 | 19 => Some(Helper::Stated),
-        6 | 8 => Some(Helper::PointType),
+        kind @ (6 | 8) => Some(Helper::PointType(kind)),
         _ => None,
     }
 }

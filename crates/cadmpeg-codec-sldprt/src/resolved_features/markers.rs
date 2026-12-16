@@ -61,6 +61,7 @@ pub(crate) fn spatial_sketches(
     nodes: &mut [Node],
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    cache: Option<&super::lane_cache::LaneScanCache<'_>>,
 ) -> (Vec<SpatialSketch>, Vec<SpatialSketchEntity>) {
     let records = crate::records::HistoryFeatures::new(histories);
     let lane_objects = lanes
@@ -187,6 +188,13 @@ pub(crate) fn spatial_sketches(
                 None
             };
             let native_lane_ref = lane.id.clone();
+            let owned_lists;
+            let lists = if let Some(cached) = cache.and_then(|cache| cache.get(lane)) {
+                cached.record_lists()
+            } else {
+                owned_lists = SketchRecordLists::new(&lane.native_payload);
+                &owned_lists
+            };
             sketches.push(SpatialSketch {
                 id: sketch_record_id,
                 name,
@@ -202,6 +210,14 @@ pub(crate) fn spatial_sketches(
                 entities.push({
                     let mut entity = SpatialSketchEntity::new(entity_id, owner, geometry);
                     entity.construction = spatial_marker_construction(&lane.native_payload, offset);
+                    if native_ref.is_some() {
+                        entity.helper = super::sketch_lists::helper_record(
+                            &lane.native_payload,
+                            lists,
+                            offset,
+                            None,
+                        );
+                    }
                     entity.with_native_ref(native_ref)
                 });
             }

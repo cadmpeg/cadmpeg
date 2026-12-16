@@ -882,6 +882,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
 
     fn positions(
         (missing, duplicate, other_configuration, indexed): (bool, bool, bool, bool),
+        helper: Option<crate::design_read::sketches::Helper>,
     ) -> Picks<cadmpeg_ir::design::selection::Ordered> {
         let ir = part_with_history(
             br#"<Keywords Name="Part"><Sketch Name="Position" id="7"/><Feature Name="Hole1" id="9"/></Keywords>"#,
@@ -922,6 +923,18 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         marker.feature_ref = Some(position_id.clone());
         let marker_id = marker.id().to_owned();
         lane.sketch_entities.push(marker);
+        if helper.is_some() {
+            let mut extra = SketchInputEntity::new(
+                "synthetic:test:marker#helper",
+                "lane",
+                2,
+                2,
+                SketchInputKind::Point,
+            )
+            .with_test_identity(Some(2), None);
+            extra.feature_ref = Some(position_id.clone());
+            lane.sketch_entities.push(extra);
+        }
         let mut anchor = SketchInputEntity::new(
             "synthetic:test:marker#anchor",
             "lane",
@@ -974,6 +987,16 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
                 .with_native_ref(Some(marker_id.clone())),
             );
         }
+        if helper.is_some() {
+            let mut entity = SpatialSketchEntity::new(
+                SpatialSketchEntityId::mint("synthetic:test:spatial-entity#helper").unwrap(),
+                spatial.clone(),
+                geometry.clone(),
+            )
+            .with_native_ref(Some("synthetic:test:marker#helper".into()));
+            entity.helper = helper;
+            read.spatial_sketch_entities.push(entity);
+        }
         if duplicate {
             read.spatial_sketch_entities.push(
                 SpatialSketchEntity::new(
@@ -1014,19 +1037,36 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         points.picks.clone()
     }
 
-    let Picks::Named(points) = positions((false, false, false, true)) else {
+    use crate::design_read::sketches::Helper;
+    let Picks::Named(points) = positions((false, false, false, true), None) else {
         panic!("named point")
     };
     assert!(
         matches!(&points.as_slice()[0].target, PickTarget::SpatialSketchEntity(id) if id.as_str() == "synthetic:test:spatial-entity#point")
     );
-    assert_eq!(positions((true, false, false, true)), Picks::Unread);
-    assert_eq!(positions((false, true, false, true)), Picks::Unread);
+    assert_eq!(positions((true, false, false, true), None), Picks::Unread);
+    assert_eq!(positions((false, true, false, true), None), Picks::Unread);
     assert_eq!(
-        positions((false, false, true, true)),
+        positions((false, false, true, true), None),
         Picks::Named(points.clone())
     );
-    assert_eq!(positions((false, false, false, false)), Picks::Unread);
+    assert_eq!(positions((false, false, false, false), None), Picks::Unread);
+    for helper in [Helper::Stated, Helper::PointType(8)] {
+        assert_eq!(
+            positions((false, false, false, true), Some(helper)),
+            Picks::Named(points.clone()),
+            "{helper:?} is no position"
+        );
+    }
+    let Picks::Named(with_six) = positions((false, false, false, true), Some(Helper::PointType(6)))
+    else {
+        panic!("named points")
+    };
+    assert_eq!(
+        with_six.as_slice().len(),
+        2,
+        "a point record of type 6 is a position"
+    );
 }
 
 #[test]
