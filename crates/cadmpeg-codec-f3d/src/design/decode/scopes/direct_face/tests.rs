@@ -591,8 +591,20 @@ fn rigid_motion_retains_partial_reference_slots_and_options() {
                     fixture.constructor_offset,
                     fixture.bytes.len() - crate::layout::indexed_design_record_header::LEN,
                     806,
+                    true,
                 )
                 .unwrap();
+                let strict = super::move_transform_at(
+                    &fixture.bytes,
+                    fixture.constructor_offset,
+                    fixture.bytes.len() - crate::layout::indexed_design_record_header::LEN,
+                    806,
+                    false,
+                );
+                assert_eq!(
+                    strict.is_some(),
+                    form != DesignMoveForm::Form2 || present[2..].iter().all(|value| *value)
+                );
                 assert_eq!(operation.transform.rows(), ALIGN_MOTION_MATRIX);
                 assert_eq!(operation.form, form);
                 let prefix = operation.prefix.unwrap();

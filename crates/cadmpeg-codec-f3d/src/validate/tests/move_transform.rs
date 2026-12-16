@@ -238,3 +238,30 @@ fn move_face_native_links_reject_group_provenance_on_body_moves() {
     });
     assert!(!move_operation_links_hold(&scope, Some(&header)));
 }
+
+#[test]
+fn partial_form_two_requires_a_marked_body_move() {
+    use crate::records::feature::direct_face::{DesignMovePrefix, DesignMoveReference};
+
+    let (mut scope, header) = fixture("452");
+    let marked = scope.byte_offset()
+        + u64::try_from(crate::layout::move_marked_transform_prologue::TRANSFORM_REFERENCE)
+            .unwrap();
+    let DesignScopePayloadMut::Move(Some(operation)) = scope.payload_mut() else {
+        panic!("Move payload");
+    };
+    operation.form = DesignMoveForm::Form2;
+    operation.prefix = Some(DesignMovePrefix {
+        leading: None,
+        references: std::array::from_fn(|_| DesignMoveReference::Null),
+        codes: [0; 2],
+        matrix_omitted: false,
+    });
+    operation.transform_reference_offset = Some(marked);
+    assert!(move_operation_links_hold(&scope, Some(&header)));
+    let DesignScopePayloadMut::Move(Some(operation)) = scope.payload_mut() else {
+        panic!("Move payload");
+    };
+    operation.transform_reference_offset = None;
+    assert!(!move_operation_links_hold(&scope, Some(&header)));
+}
