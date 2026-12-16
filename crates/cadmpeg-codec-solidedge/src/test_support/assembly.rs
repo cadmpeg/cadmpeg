@@ -144,8 +144,26 @@ fn occurrence_body(spec: &OccurrenceSpec) -> Vec<u8> {
     body
 }
 
+/// Bytes before the count of the visibility table (§9.12).
+const VISIBILITY_HEADER_LEN: usize = 104;
+/// The first word of a hidden-occurrence record (§9.12).
+const HIDDEN_RECORD_WORD: u32 = 0x4000_0002;
+
+/// The `IOT/Default` stream that states `hidden` as the hidden occurrences.
+pub(crate) fn visibility_stream(hidden: &[u32]) -> Vec<u8> {
+    let mut bytes = vec![0_u8; VISIBILITY_HEADER_LEN];
+    bytes.extend_from_slice(&u32::try_from(hidden.len()).unwrap().to_le_bytes());
+    for id in hidden {
+        bytes.extend_from_slice(&HIDDEN_RECORD_WORD.to_le_bytes());
+        bytes.extend_from_slice(&0_u32.to_le_bytes());
+        bytes.extend_from_slice(&id.to_le_bytes());
+    }
+    bytes
+}
+
 /// A document whose references collection lists `listed` and that holds the
-/// occurrence objects `occurrences` and the sites `sites`.
+/// occurrence objects `occurrences` and the sites `sites`. It has no
+/// visibility table.
 pub(crate) fn assembly_document(
     listed: &[u32],
     occurrences: &[OccurrenceSpec],
@@ -176,7 +194,34 @@ pub(crate) fn assembly_document_with_structure(
     sites: &[SiteSpec<'_>],
     structure: Option<Vec<u8>>,
 ) -> Vec<u8> {
-    assembly_document_full(listed, occurrences, sites, structure, Vec::new())
+    assembly_document_with_streams(listed, occurrences, sites, structure, None)
+}
+
+pub(crate) fn assembly_document_with_table(
+    listed: &[u32],
+    occurrences: &[OccurrenceSpec],
+    sites: &[SiteSpec<'_>],
+    table: Option<Vec<u8>>,
+) -> Vec<u8> {
+    assembly_document_with_streams(listed, occurrences, sites, None, table)
+}
+
+fn assembly_document_with_streams(
+    listed: &[u32],
+    occurrences: &[OccurrenceSpec],
+    sites: &[SiteSpec<'_>],
+    structure: Option<Vec<u8>>,
+    table: Option<Vec<u8>>,
+) -> Vec<u8> {
+    assembly_document_with_classes(
+        listed,
+        occurrences,
+        sites,
+        structure,
+        Vec::new(),
+        table,
+        &ASSEMBLY_CLASSES,
+    )
 }
 
 /// One relation object of an assembly.
@@ -533,6 +578,7 @@ fn assembly_document_full(
         sites,
         structure,
         extra,
+        None,
         &ASSEMBLY_CLASSES,
     )
 }
@@ -545,7 +591,7 @@ pub(crate) fn assembly_document_unprefixed(
     let mut classes = ASSEMBLY_CLASSES;
     classes[1] = "JAsmReference";
     classes[2] = "JSite";
-    assembly_document_with_classes(listed, occurrences, sites, None, Vec::new(), &classes)
+    assembly_document_with_classes(listed, occurrences, sites, None, Vec::new(), None, &classes)
 }
 
 fn assembly_document_with_classes(
@@ -554,6 +600,7 @@ fn assembly_document_with_classes(
     sites: &[SiteSpec<'_>],
     structure: Option<Vec<u8>>,
     extra: Vec<Object>,
+    table: Option<Vec<u8>>,
     classes: &[&str],
 ) -> Vec<u8> {
     let mut collection = vec![0_u8; 12];
@@ -603,11 +650,25 @@ fn assembly_document_with_classes(
     if let Some(structure) = structure {
         files.push(("Preview/Structure/IOT".to_owned(), structure));
     }
+    if let Some(table) = table {
+        files.push(("IOT/Default".to_owned(), table));
+    }
     let borrowed: Vec<(&str, Vec<u8>)> = files
         .iter()
         .map(|(name, bytes)| (name.as_str(), bytes.clone()))
         .collect();
     document(&borrowed)
+}
+
+/// As [`assembly_document`], with a visibility table that hides the objects
+/// `hidden`.
+pub(crate) fn assembly_document_with_visibility(
+    listed: &[u32],
+    occurrences: &[OccurrenceSpec],
+    sites: &[SiteSpec<'_>],
+    hidden: &[u32],
+) -> Vec<u8> {
+    assembly_document_with_table(listed, occurrences, sites, Some(visibility_stream(hidden)))
 }
 
 pub(crate) fn plane_pick_bytes(point: [f64; 3], normal: [f64; 3]) -> Vec<u8> {

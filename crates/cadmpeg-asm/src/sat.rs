@@ -954,7 +954,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
         records.push(Record {
             index: records.len(),
             name,
-            tokens: record_tokens,
+            tokens: record_tokens.into(),
             offset: rec_start,
             len: reader.pos - rec_start,
         });
@@ -1237,13 +1237,12 @@ impl<'a> Cur<'a, '_, '_> {
         if self.resource.is_some() {
             return;
         }
-        let copy = value.to_owned();
         self.push_token(
             out,
             if string {
-                Token::Str(copy)
+                Token::Str(value.to_owned())
             } else {
-                Token::Ident(copy)
+                Token::Ident(value.into())
             },
         );
     }
@@ -1641,7 +1640,7 @@ fn bs_curve_block(cur: &mut Cur<'_, '_, '_>, kind: BsKind, out: &mut Vec<Token>)
         "nurbs" => true,
         _ => return None,
     };
-    push_token!(cur, out, Token::Ident(marker.to_string()));
+    push_token!(cur, out, Token::Ident(marker.into()));
     let degree = cur.long()?;
     push_token!(cur, out, Token::Long(degree));
     cur.enum_word(CLOSURE, out)?;
@@ -1681,7 +1680,7 @@ fn bs_surface_block(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<(
         "nurbs" => true,
         _ => return None,
     };
-    push_token!(cur, out, Token::Ident(marker.to_string()));
+    push_token!(cur, out, Token::Ident(marker.into()));
     let degree_u = cur.long()?;
     let degree_v = cur.long()?;
     push_token!(cur, out, Token::Long(degree_u));
@@ -1752,11 +1751,11 @@ fn exact_int_cur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option
     push_token!(cur, out, Token::Double(cur.length(tolerance)?));
     for _ in 0..2 {
         cur.word_is("null_surface")?;
-        push_token!(cur, out, Token::Ident("null_surface".to_string()));
+        push_token!(cur, out, Token::Ident("null_surface".into()));
     }
     for _ in 0..2 {
         cur.word_is("nullbs")?;
-        push_token!(cur, out, Token::Ident("nullbs".to_string()));
+        push_token!(cur, out, Token::Ident("nullbs".into()));
     }
     cur.opt_bound(out)?;
     cur.opt_bound(out)?;
@@ -1783,7 +1782,7 @@ fn exp_par_cur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<(
     let tolerance = cur.num()?;
     push_token!(cur, out, Token::Double(tolerance));
     cur.word_is("spline")?;
-    push_token!(cur, out, Token::Ident("spline".to_string()));
+    push_token!(cur, out, Token::Ident("spline".into()));
     let sense = cur.word()?;
     push_token!(
         cur,
@@ -1844,12 +1843,12 @@ fn nullable_surface(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<B
     match word {
         "null_surface" => {
             cur.bump();
-            push_token!(cur, out, Token::Ident("null_surface".to_string()));
+            push_token!(cur, out, Token::Ident("null_surface".into()));
             Some(BsKind::Parameter)
         }
         "spline" => {
             cur.bump();
-            push_token!(cur, out, Token::Ident("spline".to_string()));
+            push_token!(cur, out, Token::Ident("spline".into()));
             sense_word(cur, out)?;
             type_subtype_tabled(cur, out)?;
             for _ in 0..4 {
@@ -1859,7 +1858,7 @@ fn nullable_surface(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<B
         }
         "plane" => {
             cur.bump();
-            push_token!(cur, out, Token::Ident("plane".to_string()));
+            push_token!(cur, out, Token::Ident("plane".into()));
             // The reference vector scales the plane coordinates, which take
             // the stream unit; it is not a length itself.
             for slot in [Slot::P, Slot::VUnit, Slot::VUnit, Slot::UvSense] {
@@ -1872,7 +1871,7 @@ fn nullable_surface(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<B
         }
         "cone" => {
             cur.bump();
-            push_token!(cur, out, Token::Ident("cone".to_string()));
+            push_token!(cur, out, Token::Ident("cone".into()));
             for slot in [Slot::P, Slot::VUnit, Slot::VLen, Slot::D] {
                 take_slot(cur, slot, out)?;
             }
@@ -1888,7 +1887,7 @@ fn nullable_surface(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<B
         }
         "sphere" => {
             cur.bump();
-            push_token!(cur, out, Token::Ident("sphere".to_string()));
+            push_token!(cur, out, Token::Ident("sphere".into()));
             for slot in [Slot::P, Slot::DLen, Slot::VUnit, Slot::VUnit, Slot::UvSense] {
                 take_slot(cur, slot, out)?;
             }
@@ -1899,7 +1898,7 @@ fn nullable_surface(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<B
         }
         "torus" => {
             cur.bump();
-            push_token!(cur, out, Token::Ident("torus".to_string()));
+            push_token!(cur, out, Token::Ident("torus".into()));
             for slot in [
                 Slot::P,
                 Slot::VUnit,
@@ -1924,7 +1923,7 @@ fn nullable_surface(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<B
 fn nullable_bs2(cur: &mut Cur<'_, '_, '_>, kind: BsKind, out: &mut Vec<Token>) -> Option<()> {
     if matches!(cur.peek(), Some(Prim::Word(word)) if word == "nullbs") {
         cur.bump();
-        push_token!(cur, out, Token::Ident("nullbs".to_string()));
+        push_token!(cur, out, Token::Ident("nullbs".into()));
         return Some(());
     }
     bs_curve_block(cur, kind, out)
@@ -1997,7 +1996,7 @@ fn cyl_spl_sur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<(
     let stamp = cur.long()?;
     push_token!(cur, out, Token::Long(stamp));
     cur.word_is("intcurve")?;
-    push_token!(cur, out, Token::Ident("intcurve".to_string()));
+    push_token!(cur, out, Token::Ident("intcurve".into()));
     sense_word(cur, out)?;
     type_subtype_tabled(cur, out)?;
     cur.opt_bound(out)?;
@@ -2983,7 +2982,7 @@ mod tests {
                 Token::Ref(-1),
                 Token::False,
                 Token::SubtypeOpen,
-                Token::Ident("ref".to_string()),
+                Token::Ident("ref".into()),
                 Token::Long(6),
                 Token::SubtypeClose,
                 Token::False,
@@ -3006,8 +3005,8 @@ mod tests {
             assert_eq!(tokens[3], Token::Long(0));
             assert_eq!(tokens[4], Token::False);
             assert_eq!(tokens[5], Token::SubtypeOpen);
-            assert_eq!(tokens[6], Token::Ident(name.to_string()));
-            assert_eq!(tokens[7], Token::Ident("nubs".to_string()));
+            assert_eq!(tokens[6], Token::Ident(name.into()));
+            assert_eq!(tokens[7], Token::Ident("nubs".into()));
             assert_eq!(tokens[8], Token::Long(1));
             // The closure word is an enumeration token, not an identifier.
             assert_eq!(tokens[9], Token::Enum(0));
@@ -3032,10 +3031,10 @@ mod tests {
                     UNEXTENDED } I I #\nEnd-of-ACIS-data \n";
         let stream = parse(text.as_bytes()).expect("exact intcurve");
         let tokens = &stream.records[0].tokens;
-        assert_eq!(tokens[5], Token::Ident("exact_int_cur".to_string()));
+        assert_eq!(tokens[5], Token::Ident("exact_int_cur".into()));
         assert_eq!(tokens[6], Token::Long(23100));
         assert_eq!(tokens[7], Token::Enum(0));
-        assert_eq!(tokens[8], Token::Ident("nubs".to_string()));
+        assert_eq!(tokens[8], Token::Ident("nubs".into()));
         // Knot value stays unscaled; the first control point scales.
         assert!(matches!(tokens[12], Token::Double(v) if approx(v, 0.0)));
         let cp0 = tokens
@@ -3159,7 +3158,7 @@ mod tests {
         let tokens = &stream.records[0].tokens;
         // Field-for-token fidelity: 12 fields, 12 tokens.
         assert_eq!(tokens.len(), 12);
-        assert_eq!(tokens[3], Token::Ident("keep".to_string()));
+        assert_eq!(tokens[3], Token::Ident("keep".into()));
         assert_eq!(tokens[5], Token::Str("abc".to_string()));
         assert!(matches!(tokens[6], Token::Double(v) if approx(v, 1.5)));
         assert_eq!(tokens[7], Token::Long(2));
