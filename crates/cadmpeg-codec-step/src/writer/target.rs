@@ -116,26 +116,38 @@ pub(crate) fn recover_tolerant_edges<'a>(
     cadmpeg_core::decode::ResourceLimit,
 > {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::index::FastBuildHasher;
     use cadmpeg_ir::topology::EdgeCarrier;
-    let pcurve_edges: std::collections::HashSet<_> = ir
+    use std::collections::{HashMap, HashSet};
+
+    let pcurve_edges: HashSet<_, FastBuildHasher> = ir
         .geometry
         .coedges
         .iter()
         .filter(|coedge| !coedge.pcurves.is_empty())
         .map(|coedge| &coedge.edge)
         .collect();
-    let unknown_curves: std::collections::HashSet<_> = ir
-        .geometry
-        .curves
-        .iter()
-        .filter(|curve| {
-            matches!(
-                curve.geometry,
-                CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
-            )
-        })
-        .map(|curve| &curve.id)
-        .collect();
+    let mut curves_by_id =
+        HashMap::with_capacity_and_hasher(ir.geometry.curves.len(), FastBuildHasher::default());
+    let mut unknown_curves = HashSet::with_hasher(FastBuildHasher::default());
+    for curve in &ir.geometry.curves {
+        curves_by_id.entry(&curve.id).or_insert(curve);
+        if matches!(
+            curve.geometry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
+        ) {
+            unknown_curves.insert(&curve.id);
+        }
+    }
+    let mut proc_curves_by_id = HashMap::with_capacity_and_hasher(
+        ir.geometry.procedural_curves.len(),
+        FastBuildHasher::default(),
+    );
+    for procedural in &ir.geometry.procedural_curves {
+        proc_curves_by_id
+            .entry(&procedural.id)
+            .or_insert(procedural);
+    }
     let replaced: Vec<_> = ir
         .geometry
         .edges
@@ -146,26 +158,21 @@ pub(crate) fn recover_tolerant_edges<'a>(
                 && pcurve_edges.contains(&edge.id)
                 && edge.curve().is_some_and(|curve| {
                     unknown_curves.contains(curve)
-                        || ir
-                            .geometry
-                            .curves
-                            .iter()
-                            .find(|c| &c.id == curve)
-                            .is_some_and(|c| {
-                                if let CurveGeometry::Procedural { construction, .. } = &c.geometry
-                                {
-                                    ir.geometry
-                                        .procedural_curves
-                                        .iter()
-                                        .find(|p| &p.id == construction)
-                                        .and_then(cadmpeg_ir::geometry::ProceduralCurve::cache_fit_tolerance)
-                                        .is_some_and(|fit| {
-                                            edge.tolerance.is_some_and(|t| fit.get() > t.get())
-                                        })
-                                } else {
-                                    false
-                                }
-                            })
+                        || curves_by_id.get(curve).copied().is_some_and(|c| {
+                            if let CurveGeometry::Procedural { construction, .. } = &c.geometry {
+                                proc_curves_by_id
+                                    .get(construction)
+                                    .copied()
+                                    .and_then(
+                                        cadmpeg_ir::geometry::ProceduralCurve::cache_fit_tolerance,
+                                    )
+                                    .is_some_and(|fit| {
+                                        edge.tolerance.is_some_and(|t| fit.get() > t.get())
+                                    })
+                            } else {
+                                false
+                            }
+                        })
                 })
         })
         .map(|(ordinal, _)| ordinal)
@@ -181,19 +188,31 @@ pub(crate) fn recover_tolerant_edges<'a>(
         cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(&working, context)?;
     let mut recovered_edges = recovered.recovered_edges;
     let mut document = recovered.document.into_owned();
+    let mut new_index: Option<cadmpeg_ir::index::ModelIndex<'_>> = None;
+    let mut restore_ordinals = Vec::new();
     for ordinal in replaced {
         let original = &ir.geometry.edges[ordinal];
         let unknown = original
             .curve()
             .is_some_and(|id| unknown_curves.contains(id));
         if !unknown && recovered_edges.contains(&original.id) {
-            let new_index = cadmpeg_ir::index::ModelIndex::new_model_only(&document);
             let replacement = &document.geometry.edges[ordinal];
             let refusal = std::cell::Cell::new(None);
             let disagrees = (|| {
                 let old_range = original.param_range()?.get();
                 let new_range = replacement.param_range()?.get();
                 let tolerance = original.tolerance?.get();
+                let old_solved = original
+                    .curve()
+                    .and_then(|id| curves_by_id.get(id).copied())?
+                    .geometry
+                    .solved_cache()?;
+                let replacement_curve = replacement.curve()?;
+                let index = new_index.get_or_insert_with(|| {
+                    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&document);
+                    index.warm_geometry();
+                    index
+                });
                 for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
                     let at = |index: &cadmpeg_ir::index::ModelIndex<'_>, id, range: [f64; 2]| {
                         cadmpeg_ir::eval::finite_or_refusal(
@@ -210,15 +229,10 @@ pub(crate) fn recover_tolerant_edges<'a>(
                         })
                         .map(cadmpeg_ir::units::FinitePoint3::get)
                     };
-                    let old_curve = ir
-                        .geometry
-                        .curves
-                        .iter()
-                        .find(|c| Some(&c.id) == original.curve())?;
                     let old = cadmpeg_ir::eval::finite_or_refusal(
                         cadmpeg_ir::eval::decode::curve_point_solved(
                             cadmpeg_ir::eval::admission::EvaluationAdmission::Write(context),
-                            old_curve.geometry.solved_cache()?,
+                            old_solved,
                             old_range[0] * (1.0 - fraction) + old_range[1] * fraction,
                         ),
                     )
@@ -227,9 +241,7 @@ pub(crate) fn recover_tolerant_edges<'a>(
                         None
                     })?
                     .get();
-                    if old.distance(at(&new_index, replacement.curve()?, new_range)?)
-                        > 2.0 * tolerance
-                    {
+                    if old.distance(at(index, replacement_curve, new_range)?) > 2.0 * tolerance {
                         return Some(true);
                     }
                 }
@@ -244,8 +256,12 @@ pub(crate) fn recover_tolerant_edges<'a>(
             }
         }
         if !recovered_edges.contains(&document.geometry.edges[ordinal].id) {
-            document.geometry.edges[ordinal].carrier = ir.geometry.edges[ordinal].carrier.clone();
+            restore_ordinals.push(ordinal);
         }
+    }
+    drop(new_index);
+    for ordinal in restore_ordinals {
+        document.geometry.edges[ordinal].carrier = ir.geometry.edges[ordinal].carrier.clone();
     }
     Ok(cadmpeg_ir::codec::write::edge_recovery::EdgeRecovery {
         document: std::borrow::Cow::Owned(document),
