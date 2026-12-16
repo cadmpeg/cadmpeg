@@ -1491,6 +1491,10 @@ A square relief ends the notch at the far line. A round relief adds to the
 notch a half-round end of diameter equal to the relief width, centred on the
 far line and lying beyond it.
 
+A relief width or a relief length of zero has no field in the relief of the IR.
+The decoder keeps it as a native option and reports
+`sheet-metal.flange-field-unread`.
+
 The length `CLSID_JDim` stores the flange length. The length runs from the
 outer sharp, the intersection of the outer faces of the base and the flange,
 to the top of the flange. The angle `CLSID_JDim` stores the entered angle
