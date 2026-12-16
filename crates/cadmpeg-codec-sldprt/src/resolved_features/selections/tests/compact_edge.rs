@@ -11,6 +11,7 @@ use crate::records::{
     Feature, FeatureHistory, FeatureInputClass, FeatureInputComponentPathEntry,
     FeatureInputEdgeSelection, FeatureInputLane, FeatureInputName,
 };
+use crate::resolved_features::selections::bounds_a_consumer_face;
 use crate::resolved_features::selections::compact_body_retention_mode;
 use crate::resolved_features::selections::compact_body_selection_at;
 use crate::resolved_features::selections::compact_body_selection_vector;
@@ -29,7 +30,6 @@ use crate::resolved_features::selections::declared_general_curve_profile_prefix;
 use crate::resolved_features::selections::fillet_edge_roster_end;
 use crate::resolved_features::selections::is_component_vector_selector;
 use crate::resolved_features::selections::marker_local_links;
-use crate::resolved_features::selections::names_consumer_first;
 use crate::resolved_features::selections::operation_surface_selection_candidates;
 use crate::resolved_features::selections::surface_reference_matches_at;
 use crate::resolved_features::selections::unique_marker_candidate;
@@ -1589,23 +1589,32 @@ fn compact_edge_terminal_must_resolve_before_predecessor_filtering() {
 }
 
 #[test]
-fn an_edge_vector_whose_first_entry_names_the_blend_is_no_operand() {
-    let entry = |producer: u32, local| {
+fn an_edge_vector_that_a_face_of_the_blend_bounds_is_no_operand() {
+    let hop = |instance: u16, producer: u32, local| {
         let mut signature = [0_u8; 12];
         signature[..4].copy_from_slice(&[0x18, 0x81, 0x01, 0x00]);
         signature[4..8].copy_from_slice(&producer.to_le_bytes());
         signature[8..].copy_from_slice(&0x5507_93fb_u32.to_le_bytes());
         FeatureInputComponentPathEntry {
-            instance: Some(0x8118),
+            instance: Some(instance),
             type_signature: signature.into(),
             local_id: Some(local),
         }
     };
+    let face = |producer, local| vec![hop(0x8118, producer, local)];
     // A blend with object id 90 over an extrusion with object id 20.
-    let output = [entry(90, 1), entry(20, 3), entry(20, 4), entry(20, 5)];
-    let operand = [entry(20, 3), entry(90, 1), entry(20, 4), entry(20, 5)];
-    assert!(names_consumer_first(&output, Some(90)));
-    assert!(!names_consumer_first(&operand, Some(90)));
-    assert!(!names_consumer_first(&output, None));
-    assert!(!names_consumer_first(&[], Some(90)));
+    let first = [face(90, 1), face(20, 3), face(20, 4), face(20, 5)];
+    let second = [face(20, 3), face(90, 1), face(20, 4), face(20, 5)];
+    let vertex_hop = [
+        vec![hop(0x8083, 90, 1), hop(0x8118, 20, 2)],
+        face(20, 3),
+        face(20, 4),
+    ];
+    let operand = [face(20, 3), face(20, 6), face(20, 4), face(20, 5)];
+    assert!(bounds_a_consumer_face(&first, Some(90)));
+    assert!(bounds_a_consumer_face(&second, Some(90)));
+    assert!(bounds_a_consumer_face(&vertex_hop, Some(90)));
+    assert!(!bounds_a_consumer_face(&operand, Some(90)));
+    assert!(!bounds_a_consumer_face(&first, None));
+    assert!(!bounds_a_consumer_face(&[], Some(90)));
 }

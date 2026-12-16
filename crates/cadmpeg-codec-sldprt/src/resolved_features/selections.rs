@@ -8,7 +8,7 @@ use super::endpoints::{
     legacy_wide_profile_roster_curve, marker_profile_curve_role,
     wide_indexed_curve_endpoint_indices,
 };
-use super::feature_sources::{lane_added_source, FeatureSources, SourcedFeature};
+use super::feature_sources::{lane_added_source, FeatureSources};
 use super::markers::{
     linked_profile_point, marker_coordinates, marker_is_geometry_locus, marker_native_code,
 };
@@ -360,8 +360,7 @@ pub(super) fn compact_edge_selections(
         selections.extend(interval);
         selections.sort_unstable_by_key(|left| left.0);
         selections.dedup_by_key(|selection| selection.0);
-        let consumer_source = component_path_consumer(&selection_features, &feature.id)
-            .and_then(SourcedFeature::source_value);
+        let consumer_source = unique_consumer_source(&selection_features, &feature.id);
         let mut feature_selections = Vec::new();
         for (offset, local_edge_ids) in selections {
             let owner_features = owner_features
@@ -372,6 +371,9 @@ pub(super) fn compact_edge_selections(
                 &feature.kind,
             )
             .unwrap_or_default();
+            if bounds_a_consumer_face(&references, consumer_source) {
+                continue;
+            }
             // Keep the established component projection separate from the
             // reference-list projection.  A vertex-bearing multi-hop
             // reference is excluded as a whole from `components`; its
@@ -379,9 +381,6 @@ pub(super) fn compact_edge_selections(
             // roster fallback retained the reference itself.
             let components = compact_edge_component_path_at(ctx, &lane.native_payload, offset)?
                 .unwrap_or_default();
-            if names_consumer_first(&components, consumer_source) {
-                continue;
-            }
             let terminal_feature_ref = compact_edge_owner_feature_at(
                 ctx,
                 &lane.native_payload,
@@ -427,20 +426,34 @@ pub(super) fn compact_edge_selections(
     Ok(result)
 }
 
-/// Whether the first entry of `components` names the consuming feature, whose
-/// native object id is `consumer`: such a vector lists faces that the feature
-/// made, and it is no operand of the feature.
-fn names_consumer_first(
-    components: &[FeatureInputComponentPathEntry],
+/// The native object id of the feature `consumer`, where no other feature of
+/// `features` carries it.
+fn unique_consumer_source(features: &FeatureSources<'_>, consumer: &str) -> Option<u32> {
+    let source = component_path_consumer(features, consumer)?.source_value()?;
+    let mut carriers = features
+        .iter()
+        .filter(|feature| feature.source_value() == Some(source));
+    carriers.next()?;
+    carriers.next().is_none().then_some(source)
+}
+
+/// Whether the first hop of the first or the second reference of `references`,
+/// the two faces that bound the edge, has the producer `consumer`: the edge
+/// lies on a face that the consuming feature made, so it is no operand of the
+/// feature.
+fn bounds_a_consumer_face(
+    references: &[Vec<FeatureInputComponentPathEntry>],
     consumer: Option<u32>,
 ) -> bool {
-    let first = components.first().and_then(|first| {
-        View::u32_le_at(
-            first.type_signature.as_ref(),
-            crate::layout::component_edge_type_signature::NATIVE_FEATURE_OBJECT_ID,
-        )
-    });
-    consumer.is_some() && first == consumer
+    consumer.is_some()
+        && references.iter().take(2).any(|reference| {
+            reference.first().and_then(|hop| {
+                View::u32_le_at(
+                    hop.type_signature.as_ref(),
+                    crate::layout::component_edge_type_signature::NATIVE_FEATURE_OBJECT_ID,
+                )
+            }) == consumer
+        })
 }
 
 fn fillet_edge_roster_end(lane: &FeatureInputLane, start: usize, end: usize) -> Option<usize> {
