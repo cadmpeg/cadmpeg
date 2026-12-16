@@ -174,7 +174,6 @@ pub(super) fn construction_surface(
     depth: usize,
     losses: &mut Vec<LossNote>,
 ) -> Result<bool, CodecError> {
-    let CarrierSource { nodes, stream } = source;
     let lengths = (
         ir.geometry.surfaces.len(),
         ir.geometry.curves.len(),
