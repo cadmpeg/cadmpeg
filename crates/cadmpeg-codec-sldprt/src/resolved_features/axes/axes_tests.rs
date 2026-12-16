@@ -582,20 +582,20 @@ fn revolution_line_reference_inputs_decode_declared_pre_handle_address() {
 
 #[test]
 fn revolution_line_reference_inputs_decode_declared_three_handle_layouts() {
-    let make_payload = |addressed: bool| {
+    let make_payload = |versioned: bool| {
         let mut payload = vec![0; 320];
         let handles = 128;
         let source = handles - 48;
         write_source_cell(&mut payload, source, word(7), token(4));
         payload[source + 20..source + 24]
-            .copy_from_slice(&(if addressed { word(8) } else { word(9) }).to_le_bytes());
+            .copy_from_slice(&(if versioned { word(8) } else { word(9) }).to_le_bytes());
         payload[source + 24..source + 28].copy_from_slice(&1u32.to_le_bytes());
         payload[source + 32..source + 36].copy_from_slice(&word(10).to_le_bytes());
         for offset in [handles, handles + 4, handles + 8] {
             payload[offset..offset + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
         }
         let handles_end = handles + 12;
-        let (frame, values, marker) = if addressed {
+        let (frame, values, marker) = if versioned {
             payload[handles_end + 4..handles_end + 8].copy_from_slice(&word(11).to_le_bytes());
             payload[handles_end + 20..handles_end + 24].copy_from_slice(&[0xff; 4]);
             (

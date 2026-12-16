@@ -2050,4 +2050,4 @@ fn bounded_profile_axis_coordinates(
 mod axes_tests;
 
 #[cfg(test)]
-mod addressed_reference_tests;
+mod versioned_reference_tests;
