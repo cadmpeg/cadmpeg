@@ -505,11 +505,17 @@ fn a_first_cutout_keeps_its_cut() {
 #[test]
 fn consecutive_profiles_share_the_shifted_extent() {
     for function in [EXTRUDE, CUTOUT] {
-        for count in [1, 2, 4] {
+        for (count, profile_side) in [
+            (1, Slot::Double(1.0)),
+            (2, Slot::Double(2.0)),
+            (2, Slot::Empty),
+            (4, Slot::Empty),
+        ] {
             let result = decode(crate::test_support::multi_profile_extent_document(
                 function,
                 count,
                 false,
+                profile_side,
                 Slot::Dim(0.007),
             ));
             assert!(
@@ -546,7 +552,11 @@ fn duplicate_profile_or_missing_shifted_depth_stays_unresolved() {
     for function in [EXTRUDE, CUTOUT] {
         for (duplicate, depth) in [(true, Slot::Dim(0.007)), (false, Slot::Empty)] {
             let result = decode(crate::test_support::multi_profile_extent_document(
-                function, 2, duplicate, depth,
+                function,
+                2,
+                duplicate,
+                Slot::Empty,
+                depth,
             ));
             assert!(matches!(
                 result.ir().design.features[0].definition.operation,
