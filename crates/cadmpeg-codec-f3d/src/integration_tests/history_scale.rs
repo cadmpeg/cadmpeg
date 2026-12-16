@@ -103,9 +103,9 @@ fn assert_history_bound(result: &DecodeResult, scale: DesignScale) {
         .expect("F3D native namespace");
     let states = &native.arenas()["asm_delta_states"];
     assert_eq!(states.len(), scale.states);
-    assert!(states.iter().all(|state| state
-        .field("transition")
-        .is_some_and(|transition| !transition.is_null())));
+    assert!(states
+        .iter()
+        .all(|state| state.field("transition").is_none()));
 }
 
 /// Retained bytes the history partition adds to the same active model.
