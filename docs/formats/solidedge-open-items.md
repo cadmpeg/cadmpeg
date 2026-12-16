@@ -98,9 +98,11 @@
 
 **Question.** What does a hole of type `3` that has a counterbore remove, and which field stores the thread depth method?
 
-**Known.** A tapped M6 hole of type `3` with a 12.7 mm by 12.7 mm counterbore stores a tap drill diameter of 5 mm and the thread values of §7.2. Its solid removes about 200 mm³ more than a 5 mm bore with that counterbore. A tapping treatment without a selected thread does not change the stored type: a counterbore hole stores `2` and a plain hole stores `0`. Both store the thread depth at offset 92.
+**Known.** A hole of type `3` stores the counterbore dimensions and numeric thread depth at the §7.2 offsets. A selected thread with a counterbore removes more material than the tap drill bore with that counterbore. The hole-property object can remain byte-identical when the requested thread depth method changes. The property object has no changed `u32` that directly stores the requested method. A persisted method that distinguishes identical property objects must reside outside that object, in the feature record, a referenced object, or another stream. Its location and encoding remain unresolved.
 
-**Need.** A hole with a selected thread and a counterbore, and a copy with another counterbore depth, each with its removed volume. A tapped hole with each thread depth method, saved with the same thread depth.
+**Need.** Reopen a selected-thread hole with a counterbore and a copy with another counterbore depth. Compare their removed volumes with the bore, counterbore and drill-tip dimensions held fixed except for the counterbore depth. For the method, save copies of one document with two distinct methods selected in the user interface and the same numeric thread depth. Verify both methods after reopen. Compare the hole function record, its referenced objects and the other changed streams when the property objects match. Use a second independent pair to confirm the field.
+
+**Note.** The automation method selector uses a shared feature-property enum. Successful setters and save events alone do not establish that a method survives reopen.
 
 ### DR-1028. Lofted feature operands
 
