@@ -535,6 +535,7 @@ fn validate_model_with_index<'ir>(
     scope: Scope<'_>,
 ) -> Result<ValidationReport, CodecError> {
     let _depth = ctx.enter_nested("IR neutral validation")?;
+    ids.warm_geometry();
 
     let mut findings = Vec::new();
     let design_records = std::sync::Arc::new(design::records::DesignRecords::new(ir));
