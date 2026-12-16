@@ -98,10 +98,9 @@ length (16 symbols)    02 23 24 35 26 17
 distance (64 symbols)  02 14 35 e6 f7 97 f8
 ```
 
-The decoder reads the member at +4 after a u32 LE byte count at +0 when it
-explodes to exactly the count, and otherwise the member at +0 (CM-20). When
-the member at +0 does not explode and the member at +4 explodes to a length
-other than the count, it reads the member at +4 with the loss
+The decoder reads the member at +4 after a u32 LE byte count at +0 when that
+member explodes, and otherwise the member at +0 (CM-20). When the member at +4
+explodes to a length other than the count, it reads that member with the loss
 `sldprt/container.body-count-mismatch`. It retains the stream bytes and
 applies semantic parsers to the exploded bytes.
 

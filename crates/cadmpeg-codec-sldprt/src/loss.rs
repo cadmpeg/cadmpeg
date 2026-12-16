@@ -724,8 +724,9 @@ pub(crate) enum SldprtLossCode {
     /// The suppression of a feature in a configuration is not read: the
     /// configuration has no lane, the lane holds no feature object of the
     /// feature, or the object's block holds an input written in place or a
-    /// flag other than `0` or `1` (DI-110). The feature keeps its suppression
-    /// from the feature tree there.
+    /// flag other than `0` or `1` (DI-110). The feature keeps the base
+    /// suppression there: the active configuration's lane flag, else the
+    /// feature tree's (spec §5.11).
     DesignConfigurationSuppressionUnread,
     /// A feature that the feature tree states suppressed has the flag `0` in a
     /// configuration's lane. The feature keeps the feature tree's suppression.

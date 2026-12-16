@@ -605,7 +605,7 @@
             "namespace": "sldprt"
           }
         },
-        "message": "1 configurations have no lane whose suppression flags are read; their features keep the suppression that the feature tree states: sldprt:model:configuration#247:0",
+        "message": "1 configurations have no lane whose suppression flags are read; their features keep the base suppression: sldprt:model:configuration#247:0",
         "severity": "warning"
       },
       {

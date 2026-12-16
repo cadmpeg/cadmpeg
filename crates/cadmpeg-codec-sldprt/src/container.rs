@@ -1093,22 +1093,22 @@ fn decode_stream_payload(
 }
 
 /// The exploded transmit of a configuration body stream (spec §1): the
-/// member after the u32 LE count where it explodes to exactly that count,
-/// else the member at +0, else the member after the count with that count.
+/// member after the u32 LE count where it explodes, with the count when it
+/// names another length, else the member at +0.
 fn decode_imploded_payload(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
 ) -> Result<(Vec<u8>, Option<u32>), CodecError> {
-    let mut mismatched = None;
     let mut counted_error = None;
     let counted = View::u32_le_at(source.window(), 0)
         .zip(source.child(source.start() + COUNTED_MEMBER_OFFSET, source.end()));
     if let Some((count, member)) = counted {
         match explode_dcl_owned(ctx, member) {
-            Ok(exploded) if u64_from_index(exploded.len()) == u64::from(count) => {
-                return Ok((exploded, None));
+            Ok(exploded) => {
+                let mismatch =
+                    (u64_from_index(exploded.len()) != u64::from(count)).then_some(count);
+                return Ok((exploded, mismatch));
             }
-            Ok(exploded) => mismatched = Some((exploded, count)),
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => counted_error = Some(error),
         }
@@ -1116,13 +1116,12 @@ fn decode_imploded_payload(
     match explode_dcl_owned(ctx, source) {
         Ok(exploded) => Ok((exploded, None)),
         Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(error) => match (mismatched, counted_error) {
-            (Some((exploded, count)), _) => Ok((exploded, Some(count))),
-            (None, Some(counted)) => Err(CodecError::malformed(format_args!(
+        Err(error) => match counted_error {
+            Some(counted) => Err(CodecError::malformed(format_args!(
                 "neither the member at +{COUNTED_MEMBER_OFFSET} ({counted}) nor the member at +0 \
                  ({error}) explodes"
             ))),
-            (None, None) => Err(error),
+            None => Err(error),
         },
     }
 }

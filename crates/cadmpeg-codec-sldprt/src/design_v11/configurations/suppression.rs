@@ -193,7 +193,7 @@ impl Suppression {
             (
                 unread,
                 "configurations have no lane whose suppression flags are read; their features \
-                 keep the suppression that the feature tree states",
+                 keep the base suppression",
                 laneless,
             ),
             (

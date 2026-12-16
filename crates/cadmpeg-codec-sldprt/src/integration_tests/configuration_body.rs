@@ -156,6 +156,22 @@ fn a_count_other_than_the_exploded_length_is_charged() {
     );
 }
 
+/// A count whose low bytes form an implode header still keeps the member
+/// after the count when that member explodes, and costs the count loss.
+#[test]
+fn a_count_that_reads_as_an_implode_header_keeps_the_counted_member() {
+    let decoded = decode(compound_with_stream(BODY, &counted_as(&transmit(), 1024)));
+    assert!(!decoded.ir().geometry.faces.is_empty());
+    let losses: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == SldprtLossCode::ContainerBodyCountMismatch.kind())
+        .collect();
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].message.contains("is 1024;"));
+}
+
 /// With a partition stream, a `Config-<N>-Body` stream is an ordinary stream:
 /// its plain transmit is no site, and the partition is the active site.
 #[test]
