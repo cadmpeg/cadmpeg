@@ -905,12 +905,12 @@ impl SldprtNative {
                 }
                 let references = match usize::try_from(record.offset) {
                     Ok(offset) => {
-                        let feature_kind = features_by_id
-                            .get(record.feature_ref.as_str())
-                            .map(|feature| feature.kind.as_str())
-                            .unwrap_or_default();
+                        let variable_fillet =
+                            features_by_id.get(record.feature_ref.as_str()).is_some_and(
+                                |feature| crate::history::project::modify::variable_fillet(feature),
+                            );
                         crate::resolved_features::selections::compact_edge_reference_list_for_feature(
-                            &lane.native_payload, offset, feature_kind,
+                            &lane.native_payload, offset, variable_fillet,
                         )
                     }
                     Err(_) => None,

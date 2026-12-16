@@ -32,7 +32,7 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** Which entities and attributes store a pattern, mirror, shell, thread, draft, and rib, and which attributes of a sweep state its condition, its orientation, and its other settings?
 
-**Known.** `alibre.md` §4 lists the operation entities of the extrusion, revolution, fillet, chamfer, hole, loft, sweep, offset plane, and sketch. A sweep of a circle along a path of two lines and an arc (P10a, P10b) stores the profile sketch at attribute 2 and the path sketches at attribute 3 of `SWEEPSKETCHOPERATION`. Its other attributes are the integer 0, three nulls, a logical `.F.`, the integer 2, a `SWEEPENTIREPATHCONDITION` record with no attribute, and a logical `.F.`; the decoder does not map them and reports `alibre/history.sweep-settings-unmapped`. A state with another operation entity is a `DESIGNSTATE` whose operation attribute references that entity. A sweep profile and each planar path sketch use the same whole-sketch selection as an extrusion profile. A `DESIGNSKETCHXYZ` path has no decoded sketch state and reports `alibre/history.sweep-sketch-unresolved` with its role and record class. The decoder keeps the state as a native feature named after the entity and reports `alibre/history.operation-unmapped`.
+**Known.** `alibre.md` §4 lists the operation entities of the extrusion, revolution, fillet, chamfer, hole, loft, sweep, offset plane, and sketch. A sweep of a circle along a path of two lines and an arc (P10a, P10b) stores the profile sketch at attribute 2 and the path sketches at attribute 3 of `SWEEPSKETCHOPERATION`. Its other attributes are the integer 0, three nulls, a logical `.F.`, the integer 2, a `SWEEPENTIREPATHCONDITION` record with no attribute, and a logical `.F.`; the decoder does not map them and reports `alibre/history.sweep-settings-unmapped`. A state with another operation entity is a `DESIGNSTATE` whose operation attribute references that entity. A sweep profile and each planar path sketch use the same whole-sketch selection as an extrusion profile. A `DESIGNSKETCHXYZ` path made only of `LINEXYZ` primitives selects spatial line entities in primitive order. A path with an arc or spline reports `alibre/history.sweep-sketch-unresolved` with its role and record class. The decoder keeps the state as a native feature named after the entity and reports `alibre/history.operation-unmapped`.
 
 **Need.** Parts with one feature of each family, saved in turn, with the new entity families compared against the state list. A sweep saved with each setting changed in turn (a partial path condition, a twist, a guide curve, a corner type, a path of several sketches, and a profile that is not a circle), with the attributes compared against the settings.
 
@@ -160,10 +160,10 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Need.** A subassembly with one suppressed component, and a flexible subassembly with a moved component, with the members, the configuration lists, and the placement compared.
 
-### ALB-17. Extrusion, revolution, and sweep output body form
+### ALB-17. Thin extrusion, revolution, and sweep output
 
-**Question.** Which records distinguish solid and thin extrusion, revolution, and sweep output?
+**Question.** Which attributes store the wall thickness and side of a thin extrusion, revolution, or sweep?
 
-**Known.** The decoder leaves these body forms unset. `LOFTOPERATION` has solid output; the loft record has no thickness parameter.
+**Known.** The specification lists the attribute shapes of the full-solid records. The decoder states a solid only for these shapes, and leaves the body form unset for any other. `LOFTOPERATION` has solid output; the loft record has no thickness parameter. No thin specimen has been read.
 
-**Need.** Save each thin variant with a changed thickness and compare its operation and parameter records.
+**Need.** Save a thin extrusion, a thin revolution, and a thin sweep. Change the wall thickness and the wall side in separate saves. Compare the operation attributes and the parameter references.

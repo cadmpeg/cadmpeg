@@ -742,7 +742,12 @@ fn constraint_loss(
             "Sketch constraint {id}: The angle sector selector remains native."
         )));
     }
-    let RelationDecision::Native { parameter, .. } = decision else {
+    let RelationDecision::Native {
+        native_kind,
+        parameter,
+        ..
+    } = decision
+    else {
         return None;
     };
     let missing_parameter = match parameter {
@@ -757,10 +762,10 @@ fn constraint_loss(
     } else {
         "Native relation semantics and source details without a typed home are not stated."
     };
-    Some(
-        InventorLossCode::SketchDesignConstraintNative
-            .note(format!("Sketch constraint {id}: {detail}")),
-    )
+    Some(InventorLossCode::SketchDesignConstraintNative.note(format!(
+        "Sketch constraint {id} ({}): {detail}",
+        relation_kind(native_kind)
+    )))
 }
 
 fn scalar_parameter(
@@ -1002,6 +1007,7 @@ mod tests {
             InventorLossCode::SketchDesignConstraintNative.kind()
         );
         assert!(loss.message.contains("Native relation semantics"));
+        assert!(loss.message.contains("(inventor:spline_point)"));
     }
 
     #[test]
