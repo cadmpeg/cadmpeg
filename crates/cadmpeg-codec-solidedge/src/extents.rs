@@ -592,6 +592,7 @@ fn create_body(operation: &mut FeatureOperation) {
         FeatureOperation::Extrude(extrude) => &mut extrude.output,
         FeatureOperation::Revolve(revolve) => &mut revolve.output,
         FeatureOperation::Sweep(sweep) => &mut sweep.output,
+        FeatureOperation::HelicalSweep(sweep) => &mut sweep.output,
         FeatureOperation::Loft(loft) => &mut loft.output,
         _ => return,
     };

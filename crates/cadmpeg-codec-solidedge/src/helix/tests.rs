@@ -7,7 +7,7 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{HelicalSection, HelicalSweep, HelixLaw, HelixShape};
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, Hand, NativeOption};
+use cadmpeg_ir::design::options::{Boolean, Hand, NativeOption};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
 use crate::sketches::sketch_id;
@@ -36,6 +36,18 @@ fn codes(result: &DecodeResult) -> Vec<String> {
         .losses
         .iter()
         .map(|loss| loss.code.local_code().to_owned())
+        .collect()
+}
+
+fn design_errors(result: &DecodeResult) -> Vec<String> {
+    let mut ir = result.ir().clone();
+    ir.source = None;
+    cadmpeg_ir::validate::validate_neutral(&ir)
+        .expect("validation runs")
+        .findings
+        .into_iter()
+        .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
+        .map(|finding| finding.message)
         .collect()
 }
 
@@ -96,13 +108,8 @@ fn a_right_hand_helix_runs_along_the_axis() {
     assert!((pitch.get() - 5.0).abs() <= EPS_VALUE);
     assert!((height.get() - 20.0).abs() <= EPS_VALUE);
     assert_eq!(sweep.helix.start, None);
-    assert!(matches!(
-        sweep.output.boolean,
-        Some(Boolean::Apply {
-            op: BooleanOp::Join,
-            ..
-        })
-    ));
+    assert!(matches!(sweep.output.boolean, Some(Boolean::NewBody)));
+    assert_eq!(design_errors(&result), Vec::<String>::new());
     let HelicalSection::Profile(profile) = &sweep.section else {
         panic!("expected a profile section");
     };
