@@ -4554,6 +4554,24 @@ pub(crate) mod coil_long_scope_fixed_prologue {
     pub(crate) const NINTH_REFERENCE: usize = 41;
 }
 
+/// Byte offsets for the `coil_prefixed_long_scope_prologue` record.
+///
+/// Spec §3.1. Record length 56 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed scope header. Every later field of the 578-byte form is four bytes later.
+/// ```
+pub(crate) mod coil_prefixed_long_scope_prologue {
+    /// Offset of `zero_run_9` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_9: usize = 11;
+    /// Offset of `one_prefix` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ONE_PREFIX: usize = 20;
+    /// Offset of `zero_run_2` (`bytes[2]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_2: usize = 24;
+    /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const OPERATION: usize = 26;
+}
+
 /// Byte offsets for the `coil_ten_reference_compact_prologue` record.
 ///
 /// Spec §3.1. Record length 58 B.

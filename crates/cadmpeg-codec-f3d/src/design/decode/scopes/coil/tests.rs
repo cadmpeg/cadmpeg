@@ -1291,6 +1291,96 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
 }
 
 #[test]
+fn prefixed_long_coil_scope_reads_the_new_body_fields_four_bytes_later() {
+    let reference_members: [u32; 10] = [1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010];
+    let frame_length = 582;
+    let kind = "CoilPrimitive";
+    let kind_length = 4 + kind.encode_utf16().count() * 2;
+    let tail_length = 78;
+    let kind_at = frame_length - tail_length - kind_length;
+    let reference_count_at = kind_at - 4 - 4 - reference_members.len() * 11;
+    assert_eq!(reference_count_at, 356);
+    let mut bytes = vec![0; reference_count_at];
+    bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
+    bytes[4..7].copy_from_slice(b"345");
+    bytes[7..11].copy_from_slice(&331u32.to_le_bytes());
+    put_u32(&mut bytes, 20, 1);
+    put_u32(&mut bytes, 26, 2);
+    put_u32(&mut bytes, 30, 1);
+    // The body-target group and its member follow the other eight references.
+    for (offset, target) in [(34usize, 1003u32), (45, 1007)] {
+        bytes[offset] = 1;
+        bytes[offset + 1..offset + 5].copy_from_slice(&target.to_le_bytes());
+    }
+    put_u32(&mut bytes, 220, 3);
+    put_u32(&mut bytes, 235, 4);
+    let matrix: [f64; 16] = [
+        0.0, -1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 3.0, 0.0, 0.0, 0.0, 1.0,
+    ];
+    for (ordinal, value) in matrix.into_iter().enumerate() {
+        bytes[81 + ordinal * 8..89 + ordinal * 8].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&10u32.to_le_bytes());
+    for reference in reference_members {
+        bytes.push(1);
+        bytes.extend_from_slice(&reference.to_le_bytes());
+        bytes.extend_from_slice(&[0; 6]);
+    }
+    bytes.extend_from_slice(&310u32.to_le_bytes());
+    lp_utf16(&mut bytes, kind);
+    let mut tail = vec![0; tail_length];
+    tail[0..4].copy_from_slice(&1u32.to_le_bytes());
+    tail[31..35].copy_from_slice(&3u32.to_le_bytes());
+    bytes.extend_from_slice(&tail);
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    bytes.extend_from_slice(b"259");
+    bytes.extend_from_slice(&331u32.to_le_bytes());
+    assert_eq!(bytes.len(), frame_length + 11);
+    let parse = |bytes: &[u8]| {
+        let class_tag =
+            crate::records::references::DesignClassTag::try_from("345".to_owned()).unwrap();
+        parse_parameter_scope(
+            bytes,
+            &crate::design::test_support::indexed_record_offsets_for_test(bytes),
+            331,
+            &class_tag,
+            0,
+        )
+        .unwrap()
+        .expect("prefixed long Coil scope")
+    };
+    let scope = parse(&bytes);
+    assert_eq!(
+        scope.coil_operation(),
+        Some(DesignExtrudeOperation::NewBody)
+    );
+    assert_eq!(scope.coil_operation_offset(), Some(26));
+    assert_eq!(
+        scope.coil_section_placement(),
+        Some(DesignCoilSectionPlacement::Outside)
+    );
+    assert_eq!(scope.coil_section_placement_offset(), Some(220));
+    assert_eq!(
+        scope.coil_section(),
+        Some(DesignCoilSection::InternalTriangle)
+    );
+    assert_eq!(scope.coil_section_offset(), Some(235));
+    let transform = scope
+        .coil_transform()
+        .expect("prefixed long Coil placement");
+    assert_eq!(transform.transform_offset, 81);
+    assert_eq!(
+        transform.transform.rows(),
+        [
+            [0.0, -1.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0, 2.0],
+            [0.0, 0.0, 1.0, 3.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+    );
+}
+
+#[test]
 fn ten_reference_coil_scope_uses_the_compact_discriminator_lanes() {
     let scope_with_flags = |form_constant: u32,
                             operation: u32,

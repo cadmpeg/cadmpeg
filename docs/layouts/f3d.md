@@ -4805,6 +4805,23 @@ Offsets are relative to the primary indexed scope header. The two marked referen
 | 30 | 11 | `fifth_reference` | `bytes[11]` | little | spec | Marked references at offsets 30 and 41 repeat the fifth and ninth ordered scope references. |
 | 41 | 11 | `ninth_reference` | `bytes[11]` | little | spec | Marked references at offsets 30 and 41 repeat the fifth and ninth ordered scope references. |
 
+## `coil_prefixed_long_scope_prologue`
+
+Spec §3.1 · layout: byte offsets · size: 56 B
+
+Offsets are relative to the primary indexed scope header. Every later field of the 578-byte form is four bytes later.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Its eleven-byte indexed header |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 |
+| 20 | 4 | `one_prefix` | `u32` | little | spec | u32 `1` at offset 20 |
+| 24 | 2 | `zero_run_2` | `bytes[2]` | little | spec | two zero bytes at offsets 24 and 25 |
+| 26 | 4 | `operation` | `u32` | little | spec | the operation u32 at offset 26 |
+| 30 | 4 | `structural_constant` | `u32` | little | spec | u32 `1` at offset 30 |
+| 34 | 11 | `first_repeated_reference` | `bytes[11]` | little | spec | marked references at offsets 34 and 45 |
+| 45 | 11 | `second_repeated_reference` | `bytes[11]` | little | spec | marked references at offsets 34 and 45 |
+
 ## `coil_ten_reference_compact_prologue`
 
 Spec §3.1 · layout: byte offsets · size: 58 B

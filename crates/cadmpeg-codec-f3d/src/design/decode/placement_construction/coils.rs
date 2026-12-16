@@ -15,8 +15,8 @@ use crate::records::placement_construction::DesignPlacementConstruction;
 use cadmpeg_core::CodecError;
 
 /// The placement a Coil scope binds: its support selection with the solved
-/// frame, or, in the version-12 forms, the solved frame alone where the
-/// support selection frame carries no persistent identity.
+/// frame, or, in the version-12 and version-16 forms, the solved frame alone
+/// where the support selection frame carries no persistent identity.
 #[derive(Debug)]
 enum Bound {
     Placement(Box<DesignCoilPlacement>),
@@ -36,14 +36,18 @@ fn resolved_placement(
         return None;
     }
     let references = scope.reference_members().len();
-    let (ordinals, version): (&[(usize, usize)], u32) = if scope.coil_has_short_compact_prologue() {
-        (&[(2, 3)], 9)
+    // Each candidate is the ordinal of the support selection, the ordinal of
+    // the placement construction, and the type version of that construction.
+    let candidates: &[(usize, usize, u32)] = if scope.coil_has_short_compact_prologue() {
+        &[(2, 3, 9), (0, 1, 16)]
     } else if scope.frame_length() == 431 && references == 8 {
-        (&[(0, 1)], 8)
+        &[(0, 1, 8)]
+    } else if scope.frame_length() == 432 && references == 8 {
+        &[(0, 1, 16)]
     } else if scope.frame_length() == 444 && references == 8 {
-        (&[(0, 1)], 12)
+        &[(0, 1, 12)]
     } else if scope.frame_length() == 466 && scope.coil_has_ten_reference_target() {
-        (&[(0, 1), (2, 3)], 12)
+        &[(0, 1, 12), (2, 3, 12)]
     } else {
         return None;
     };
@@ -57,12 +61,14 @@ fn resolved_placement(
         let placement = candidates.next()?;
         candidates.next().is_none().then_some((index, placement))
     };
-    let mut found = ordinals.iter().filter_map(|&(selection, placement)| {
-        let (placement_index, placement) = registered(placement)?;
-        let selection_index = *scope.reference_members().values().nth(selection)?;
-        Some((selection_index, placement_index, placement))
-    });
-    let (selection_index, placement_index, placement) = found.next()?;
+    let mut found = candidates
+        .iter()
+        .filter_map(|&(selection, placement, version)| {
+            let (placement_index, placement) = registered(placement)?;
+            let selection_index = *scope.reference_members().values().nth(selection)?;
+            Some((selection_index, placement_index, placement, version))
+        });
+    let (selection_index, placement_index, placement, version) = found.next()?;
     if found.next().is_some()
         || placement.type_version != version
         || placement.fields.inferred_x_axis.value != 0
@@ -85,7 +91,7 @@ fn resolved_placement(
     if candidates.next().is_some() {
         return None;
     }
-    let frame = (version == 12).then_some(Bound::Frame(DesignCoilTransform {
+    let frame = matches!(version, 12 | 16).then_some(Bound::Frame(DesignCoilTransform {
         transform: transform.value,
         transform_offset: transform.offset,
     }));

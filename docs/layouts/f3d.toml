@@ -15378,6 +15378,70 @@ source = "spec"
 anchor = "Marked references at offsets 30 and 41 repeat the fifth and ninth ordered scope references."
 
 [[record]]
+name = "coil_prefixed_long_scope_prologue"
+kind = "byte"
+section = "3.1"
+anchor = "The 582-byte ten-reference `CoilPrimitive` form"
+size = 56
+note = "Offsets are relative to the primary indexed scope header. Every later field of the 578-byte form is four bytes later."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "Its eleven-byte indexed header"
+
+[[record.field]]
+name = "zero_run_9"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "nine zero bytes at offsets 11 through 19"
+
+[[record.field]]
+name = "one_prefix"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "u32 `1` at offset 20"
+
+[[record.field]]
+name = "zero_run_2"
+offset = 24
+type = "bytes[2]"
+source = "spec"
+anchor = "two zero bytes at offsets 24 and 25"
+
+[[record.field]]
+name = "operation"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "the operation u32 at offset 26"
+
+[[record.field]]
+name = "structural_constant"
+offset = 30
+type = "u32"
+source = "spec"
+anchor = "u32 `1` at offset 30"
+
+[[record.field]]
+name = "first_repeated_reference"
+offset = 34
+type = "bytes[11]"
+source = "spec"
+anchor = "marked references at offsets 34 and 45"
+
+[[record.field]]
+name = "second_repeated_reference"
+offset = 45
+type = "bytes[11]"
+source = "spec"
+anchor = "marked references at offsets 34 and 45"
+
+[[record]]
 name = "coil_ten_reference_compact_prologue"
 kind = "byte"
 section = "3.1"
