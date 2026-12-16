@@ -692,7 +692,7 @@ fn the_planar_tail_marker_follows_the_pad_and_three_opaque_bytes() {
 fn a_planar_tail_with_a_nonzero_pad_or_no_reference_run_has_no_marker() {
     let mut bytes = planar_tail(133, 2, 1);
     let pad = 133 + 96 + 22;
-    bytes[pad] = 1;
+    bytes[pad] = 2;
     assert_eq!(
         crate::design::decode::sketch::planar_curve_tail(&bytes, 133),
         None
@@ -713,6 +713,12 @@ fn the_third_pad_byte_of_a_fixed_line_keeps_its_marker() {
     assert_eq!(tail.marker, 1);
     assert_eq!(tail.construction, Some(false));
     assert_eq!(tail.fixed, Some(true));
+    let mut centerline = planar_tail(133, 2, 1);
+    centerline[third_pad - 2] = 1;
+    let tail = crate::design::decode::sketch::planar_curve_tail(&centerline, 133)
+        .expect("a centerline construction tail");
+    assert_eq!(tail.construction, Some(true));
+    assert_eq!(tail.fixed, Some(false));
     let plain = crate::design::decode::sketch::planar_curve_tail(&planar_tail(133, 2, 1), 133)
         .expect("a line tail");
     assert_eq!(plain.fixed, Some(false));
@@ -722,7 +728,7 @@ fn the_third_pad_byte_of_a_fixed_line_keeps_its_marker() {
                 .expect("a tail of one or three references");
         assert_eq!(other.fixed, None, "{references} references");
     }
-    for (at, value) in [(third_pad, 2), (third_pad - 1, 1), (third_pad - 2, 1)] {
+    for (at, value) in [(third_pad, 2), (third_pad - 1, 1), (third_pad - 2, 2)] {
         let mut refused = planar_tail(133, 2, 1);
         refused[at] = value;
         assert_eq!(

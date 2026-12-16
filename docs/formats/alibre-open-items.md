@@ -60,6 +60,14 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Need.** The `FF` and `BF` records of a revolution and of a loft, with the cap of each; the signature of an edge or a face used by a feature other than a fillet or a sketch (a hole direction, an extrusion to a face); and a face that a later feature merges with another, to show what its record then names.
 
+### ALB-16. Variable fillet chain origin
+
+**Question.** Which stored relation binds attribute 3 of `FILLETOPERATION` to an endpoint of the selected edge?
+
+**Known.** A variable `FILLETOPERATION` has an empty list at attribute 0, one `OPERATIONTARGETPROXY` at attribute 1, null at attribute 2, one `DOUBLEPARAMETER` in each list at attributes 3 and 4, and false logicals at attributes 5 and 6. The proxy has null at attribute 0, a `TOPOLOGYSIGNATURE` at attribute 1, and the integers `0,0,3,0` at attributes 2 to 5. The signature selects an edge by its two adjacent faces. The radius at attribute 3 applies at the sketch-plane end in the form described in `alibre.md` §4.5. These attributes give no explicit vertex or station point. The decoder binds the start vertex for a single edge between two lateral faces of one extrusion when its unsplit `FF` cap resolves. Other forms retain `alibre/history.variable-fillet-direction-assumed`.
+
+**Need.** Save a variable fillet on a revolution with reversed start and end radii, then repeat on a multiple-edge chain. Compare historical edge vertex order and coedge sense with the STEP geometry; the proxy integer tuple alone does not distinguish an endpoint.
+
 ### ALB-08. Loft settings and sketch constraint kinds
 
 **Question.** What do the loft attributes after the section list state, and which kinds of `CONSTRAINTPAIRUV` besides 2, 4, and 6 exist?
@@ -142,10 +150,10 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Need.** A subassembly with one suppressed component, and a flexible subassembly with a moved component, with the members, the configuration lists, and the placement compared.
 
-### ALB-15. Thin extrusion, revolution, and sweep output body form
+### ALB-17. Thin extrusion, revolution, and sweep output
 
-**Question.** Which attributes store wall thickness and side for thin extrusion, revolution, and sweep?
+**Question.** Which attributes store the wall thickness and side of a thin extrusion, revolution, or sweep?
 
-**Known.** Full-solid extrusion records have ten attributes: unread attributes 1, 4, 5, 6, 7, 8 and 9 hold 0, null, null, null, 2, null and false. Full-solid revolution records have ten attributes: unread attributes 1, 4, 5, 6 and 9 hold 0, null, null, 2 and false. Full-solid sweep records have eleven attributes: unread attributes 0, 1, 4, 5, 6, 7, 8, 9 and 10 hold an empty list, 0, null, null, null, false, 2, an empty sweep-entire-path condition and false. A thin form must store wall thickness. No thin specimen has been read.
+**Known.** The specification lists the attribute shapes of the full-solid records. The decoder states a solid only for these shapes, and leaves the body form unset for any other. `LOFTOPERATION` has solid output; the loft record has no thickness parameter. No thin specimen has been read.
 
-**Need.** Save a thin extrude, thin revolve, and thin sweep. Change wall thickness and wall side separately in each. Compare the operation attributes and parameter references.
+**Need.** Save a thin extrusion, a thin revolution, and a thin sweep. Change the wall thickness and the wall side in separate saves. Compare the operation attributes and the parameter references.

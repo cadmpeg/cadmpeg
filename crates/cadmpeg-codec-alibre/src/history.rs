@@ -306,18 +306,23 @@ pub(crate) struct History {
 
 fn solid_output_shape(operation: &Instance, part: &Part21) -> bool {
     let (arity, settings): (usize, Vec<(usize, Value)>) = match operation.name.as_str() {
-        "EXTRUDESKETCHOPERATION" => (
-            10,
-            vec![
-                (1, Value::Int(0)),
-                (4, Value::Null),
-                (5, Value::Null),
-                (6, Value::Null),
-                (7, Value::Int(2)),
-                (8, Value::Null),
-                (9, Value::Enum("F".into())),
-            ],
-        ),
+        "EXTRUDESKETCHOPERATION" => {
+            // 0 adds material and 1 removes it. Both make a full solid.
+            if !matches!(operation.arg(1), Some(Value::Int(0 | 1))) {
+                return false;
+            }
+            (
+                10,
+                vec![
+                    (4, Value::Null),
+                    (5, Value::Null),
+                    (6, Value::Null),
+                    (7, Value::Int(2)),
+                    (8, Value::Null),
+                    (9, Value::Enum("F".into())),
+                ],
+            )
+        }
         "REVOLVESKETCHOPERATION" => (
             10,
             vec![
@@ -2191,6 +2196,14 @@ mod body_form_tests {
                 parts: vec![],
             };
             assert!(solid_output_shape(&operation, &part));
+            operation.args[1] = Value::Int(1);
+            assert_eq!(
+                solid_output_shape(&operation, &part),
+                name == "EXTRUDESKETCHOPERATION"
+            );
+            operation.args[1] = Value::Int(2);
+            assert!(!solid_output_shape(&operation, &part));
+            operation.args[1] = Value::Int(0);
             operation.args[4] = Value::Ref(10);
             assert!(!solid_output_shape(&operation, &part));
             operation.args[4] = Value::Null;
