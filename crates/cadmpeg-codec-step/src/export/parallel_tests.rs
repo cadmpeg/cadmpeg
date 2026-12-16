@@ -1335,3 +1335,111 @@ fn periodic_implicit_outer_seam_ring_and_construction_only_are_byte_identical_be
     assert_serial_parallel_identical(&ir, StepSchema::Ap214);
     assert_serial_parallel_identical(&ir, StepSchema::Ap242Edition3);
 }
+
+#[test]
+fn self_contained_regions_with_intersections_surfaces_and_helices_match_1t_and_16t() {
+    use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixFrame};
+
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    append_self_contained_cubes(&mut ir, 0, 20);
+    // Attach an exact intersection edge on cube 0 (self-contained!).
+    attach_early_intersection_edge(&mut ir);
+
+    // Attach an unsolved helix curve on cube 1 (self-contained!).
+    let helix_cid = CurveId::mint("test:model:curve#self_contained_helix").unwrap();
+    let helix_pid = ProceduralCurveId::mint("test:model:proc_curve#self_contained_helix").unwrap();
+    let helix = HelixCurveConstruction::try_new(
+        [0.0, std::f64::consts::TAU],
+        HelixFrame {
+            center: Point3::new(0.0, 0.0, 0.0),
+            major: Vector3::new(1.0, 0.0, 0.0),
+            minor: Vector3::new(0.0, 1.0, 0.0),
+            pitch: Vector3::new(0.0, 0.0, 1.0),
+            axis: Vector3::new(0.0, 0.0, 1.0),
+        },
+        0.0,
+        None,
+    )
+    .unwrap();
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        helix_pid.clone(),
+        ProceduralCurveDefinition::Helix(helix),
+    ));
+    ir.geometry.curves.push(Curve {
+        id: helix_cid.clone(),
+        geometry: CurveGeometry::Procedural {
+            construction: helix_pid,
+            cache: None,
+        },
+        parameter_range: Some(
+            IncreasingParameterInterval::new([0.0, std::f64::consts::TAU]).unwrap(),
+        ),
+        source_object: None,
+    });
+    let cube1_edge = &mut ir.geometry.edges[12];
+    cube1_edge.set_curve(Some(helix_cid)).unwrap();
+    cube1_edge.set_param_range(Some(
+        ParameterInterval::new([0.0, std::f64::consts::TAU]).unwrap(),
+    ));
+
+    // Attach unsolved Sum surfaces (each 256x256 = 65,536 poles, hitting MAX_POLES across 16 blocks)
+    // on cubes 2..=17 to test both parallel surface lookup and exact budget exhaustion fallback!
+    let mut add_line_curve = |tag: &str, axis: Vector3, spans: usize| {
+        let cid = CurveId::mint(format!("test:model:curve#sc_sum_{tag}")).unwrap();
+        let nurbs = linear_nurbs_curve(axis, spans);
+        ir.geometry.curves.push(Curve {
+            id: cid.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+            parameter_range: Some(IncreasingParameterInterval::new([0.0, 10.0]).unwrap()),
+            source_object: None,
+        });
+        cid
+    };
+    let u85 = add_line_curve("u85", Vector3::new(1.0, 0.0, 0.0), 85);
+    let v85 = add_line_curve("v85", Vector3::new(0.0, 1.0, 0.0), 85);
+    for block in 2..=17 {
+        let face_idx = block * 6;
+        let sid = SurfaceId::mint(format!("test:model:surface#sc_approx_{block}")).unwrap();
+        let pid =
+            ProceduralSurfaceId::mint(format!("test:model:proc_surf#sc_approx_{block}")).unwrap();
+        let def = ProceduralSurfaceDefinition::Sum(
+            SumSurfaceConstruction::try_new(
+                u85.clone(),
+                v85.clone(),
+                Vector3::new(0.0, 0.0, 0.0),
+                None,
+            )
+            .unwrap(),
+        );
+        ir.geometry.surfaces.push(Surface {
+            id: sid.clone(),
+            geometry: SurfaceGeometry::Procedural {
+                construction: pid.clone(),
+                cache: None,
+            },
+            source_object: None,
+        });
+        ir.geometry
+            .add_procedural_surface(&sid, ProceduralSurface::new(pid, def, None))
+            .unwrap();
+        ir.geometry.faces[face_idx].surface = sid;
+    }
+
+    let ctx = write_context();
+    let (serial_bytes, serial_outcome) =
+        write_with_workers(&ir, StepSchema::Ap214, 1, ctx).expect("1T");
+    let (par_bytes, par_outcome) =
+        write_with_workers(&ir, StepSchema::Ap214, 16, ctx).expect("16T");
+    assert_eq!(par_bytes, serial_bytes);
+    assert_eq!(par_outcome.census, serial_outcome.census);
+    assert_eq!(par_outcome.losses.len(), serial_outcome.losses.len());
+    for (p, s) in par_outcome.losses.iter().zip(&serial_outcome.losses) {
+        assert_eq!(p.code, s.code);
+        assert_eq!(p.message, s.message);
+    }
+    let text = String::from_utf8(par_bytes).unwrap();
+    assert!(
+        text.contains("B_SPLINE_CURVE_WITH_KNOTS('',3,"),
+        "self-contained intersection curve should be emitted in parallel"
+    );
+}

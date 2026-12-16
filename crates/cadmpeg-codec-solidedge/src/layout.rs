@@ -850,3 +850,15 @@ pub(crate) mod sheet_long_name_prefix {
     /// Offset of `name_count` (`u32`, little-endian). Spec §14.2.
     pub(crate) const NAME_COUNT: usize = 75;
 }
+
+/// Byte offsets for the `multi_profile_slots` record.
+///
+/// Spec §6.1. Record length 160 B.
+///
+/// ```text
+/// Offsets are relative to the end of the function name.
+/// ```
+pub(crate) mod multi_profile_slots {
+    /// Offset of `profile_side` (`u32`, little-endian). Spec §6.1.
+    pub(crate) const PROFILE_SIDE: usize = 156;
+}

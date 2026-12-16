@@ -1019,24 +1019,9 @@ impl Emitter {
             let next_idx = std::sync::atomic::AtomicUsize::new(0);
             let worker_count = workers.min(wave.len());
             let mut ordered: Vec<Option<Vec<u8>>> = (0..wave.len()).map(|_| None).collect();
-            let worker_outputs = std::thread::scope(|scope| {
-                let mut handles = Vec::with_capacity(worker_count);
-                for _ in 1..worker_count {
-                    handles.push(scope.spawn(|| {
-                        let mut local = Vec::new();
-                        loop {
-                            let idx = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            if idx >= wave.len() {
-                                break;
-                            }
-                            let mut buf = Vec::with_capacity(wave[idx].len() * 64);
-                            format_line_slice(wave[idx], arena_bytes, deferred, &mut buf);
-                            local.push((idx, buf));
-                        }
-                        local
-                    }));
-                }
-                let mut main_local = Vec::new();
+            let collected = std::sync::Mutex::new(Vec::new());
+            let worker = || {
+                let mut local = Vec::new();
                 loop {
                     let idx = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     if idx >= wave.len() {
@@ -1044,16 +1029,18 @@ impl Emitter {
                     }
                     let mut buf = Vec::with_capacity(wave[idx].len() * 64);
                     format_line_slice(wave[idx], arena_bytes, deferred, &mut buf);
-                    main_local.push((idx, buf));
+                    local.push((idx, buf));
                 }
-                let mut all = vec![main_local];
-                for handle in handles {
-                    if let Ok(part) = handle.join() {
-                        all.push(part);
-                    }
-                }
-                all
-            });
+                collected
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(local);
+            };
+            let helper_count = worker_count.max(1) - 1;
+            cadmpeg_core::parallelism::join_pool(helper_count, &worker, worker);
+            let worker_outputs = collected
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             for part in worker_outputs {
                 for (idx, buf) in part {
                     ordered[idx] = Some(buf);
