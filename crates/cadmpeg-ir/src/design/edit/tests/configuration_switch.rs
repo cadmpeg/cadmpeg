@@ -385,7 +385,7 @@ fn switching_the_active_configuration_exchanges_each_extent() {
 #[test]
 fn switching_replaces_an_alias_of_the_outgoing_current_state() {
     let mut document = configured();
-    let alias = id("evaluation", 8);
+    let alias: crate::design::ids::EvaluationId = id("evaluation", 8);
     document.design.evaluations.push(evaluation(
         8,
         Evaluated::State(after(3)),
