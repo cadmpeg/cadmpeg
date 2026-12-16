@@ -52,6 +52,8 @@ pub(crate) struct Sampled {
     /// Largest midpoint departure of the polyline from the evaluated curve,
     /// millimetres.
     pub(crate) departure: f64,
+    /// Whether the support is a construction that the model evaluates.
+    pub(crate) through_construction: bool,
 }
 
 /// The `SP_CURVE` node a tolerant edge's fins state, the index of the node
@@ -88,6 +90,7 @@ pub(crate) fn edge_sample(
     nodes: &Nodes<'_>,
     source: Node<'_>,
     target: f64,
+    model: Option<(&cadmpeg_ir::CadIr, &cadmpeg_ir::ids::SurfaceId)>,
 ) -> Result<Option<Sampled>, CodecError> {
     let basis = geometry::trim_basis(nodes, source);
     if basis.kind() != kind::SP_CURVE {
@@ -108,7 +111,7 @@ pub(crate) fn edge_sample(
     } else {
         None
     };
-    sample(ctx, nodes, basis, range, target)
+    sample(ctx, nodes, basis, range, target, model)
 }
 
 /// A support's stored parameters as the IR's: planes state metres on both
@@ -136,17 +139,12 @@ pub(crate) fn sample(
     sp: Node<'_>,
     range: Option<[f64; 2]>,
     target: f64,
+    model: Option<(&cadmpeg_ir::CadIr, &cadmpeg_ir::ids::SurfaceId)>,
 ) -> Result<Option<Sampled>, CodecError> {
-    let Some(support) = sp
+    let support = sp
         .pointer("surface")
         .and_then(|index| nodes.get(&index).copied())
-        .and_then(|node| geometry::surface(nodes, node))
-    else {
-        return Ok(None);
-    };
-    let SurfaceGeometry::Solved(support) = support else {
-        return Ok(None);
-    };
+        .and_then(|node| geometry::surface(nodes, node));
     let Some(BCurve::Planar(stored)) = sp
         .pointer("b_curve")
         .and_then(|index| nodes.get(&index).copied())
@@ -155,12 +153,44 @@ pub(crate) fn sample(
         return Ok(None);
     };
     let mut pcurve = stored;
-    let mapped = pcurve
-        .try_map_control_points_in_place(|point| ir_parameters(&support, point.get()).ok_or(()));
-    if mapped.is_err() {
+    if let Some(SurfaceGeometry::Solved(support)) = support {
+        if pcurve
+            .try_map_control_points_in_place(|point| ir_parameters(&support, point.get()).ok_or(()))
+            .is_err()
+        {
+            return Ok(None);
+        }
+        return polyline(ctx, &support, &pcurve, range, target);
+    }
+    let Some((ir, surface)) = model else {
+        return Ok(None);
+    };
+    let index = &cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    if pcurve
+        .try_map_control_points_in_place(|point| {
+            let uv = point.get();
+            cadmpeg_parasolid::xt::carrier::offset::model_support_parameters(
+                index,
+                surface,
+                [uv.u, uv.v],
+            )
+            .ok_or(())
+        })
+        .is_err()
+    {
         return Ok(None);
     }
-    polyline(ctx, &support, &pcurve, range, target)
+    sample_polyline(ctx, &pcurve, range, target, true, |uv| {
+        let point =
+            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::model_surface_point_by_id(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+                index,
+                surface,
+                uv.u,
+                uv.v,
+            ))?;
+        Ok(point.map(FinitePoint3::get))
+    })
 }
 
 /// Samples `pcurve`, in the IR's parameters of `support`, over `range` (its
@@ -172,6 +202,22 @@ fn polyline(
     pcurve: &PcurveNurbs,
     range: Option<[f64; 2]>,
     target: f64,
+) -> Result<Option<Sampled>, CodecError> {
+    sample_polyline(ctx, pcurve, range, target, false, |uv| {
+        let point = cadmpeg_ir::eval::finite_or_refusal(
+            cadmpeg_ir::eval::decode::surface_point_solved(ctx, support, uv.u, uv.v),
+        )?;
+        Ok(point.map(FinitePoint3::get))
+    })
+}
+
+fn sample_polyline(
+    ctx: &DecodeContext<'_>,
+    pcurve: &PcurveNurbs,
+    range: Option<[f64; 2]>,
+    target: f64,
+    through_construction: bool,
+    surface_point: impl Fn(Point2) -> Result<Option<Point3>, CodecError>,
 ) -> Result<Option<Sampled>, CodecError> {
     let knots = pcurve.knots();
     let Ok(degree) = usize::try_from(pcurve.degree()) else {
@@ -215,11 +261,7 @@ fn polyline(
         else {
             return Ok(None);
         };
-        let uv = uv.get();
-        let solved = cadmpeg_ir::eval::finite_or_refusal(
-            cadmpeg_ir::eval::decode::surface_point_solved(ctx, support, uv.u, uv.v),
-        )?;
-        Ok(solved.map(FinitePoint3::get))
+        surface_point(uv.get())
     };
     let mut parameters = ctx.alloc_filled(seeds + 1, 0.0_f64, "sample tolerant edge parameters")?;
     let mut points = ctx.alloc_filled(
@@ -265,6 +307,9 @@ fn polyline(
             } else {
                 None
             };
+            if through_construction && midpoint.is_none() && middle > start && middle < end {
+                return Ok(None);
+            }
             let sagitta = midpoint.map(|point| {
                 let chord = Point3::new(
                     0.5 * (from.x + to.x),
@@ -323,6 +368,7 @@ fn polyline(
         curve,
         fit_tolerance,
         departure,
+        through_construction,
     }))
 }
 
@@ -396,7 +442,7 @@ mod tests {
                 let arena = DecodeArena::new();
                 let policy = DecodePolicy::default();
                 let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-                let sampled = super::edge_sample(&ctx, &nodes, source, FIT_TOLERANCE_MM)
+                let sampled = super::edge_sample(&ctx, &nodes, source, FIT_TOLERANCE_MM, None)
                     .unwrap()
                     .expect("edge carrier");
                 let points = sampled.curve.control_points();

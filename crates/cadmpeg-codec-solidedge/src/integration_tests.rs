@@ -1959,3 +1959,64 @@ fn empty_display_stream_reports_unread_state() {
         crate::loss::SolidEdgeLossCode::BodyDisplayUnread
     ));
 }
+
+#[test]
+fn tolerant_edges_sample_construction_supports_in_model_parameters() {
+    for support in 0..3 {
+        let result = decode_partition(test_support::construction_tolerant_partition(
+            support, false,
+        ));
+        assert!(charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::EdgeCarrierSampled
+        ));
+        let ir = result.ir();
+        assert_geometry_valid(ir);
+        let sampled = ir
+            .geometry
+            .curves
+            .iter()
+            .find(|curve| {
+                matches!(
+                    &curve.geometry,
+                    cadmpeg_ir::geometry::CurveGeometry::Solved(
+                        cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(_)
+                    )
+                )
+            })
+            .expect("sampled curve");
+        let cadmpeg_ir::geometry::CurveGeometry::Solved(
+            cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(curve),
+        ) = &sampled.geometry
+        else {
+            unreachable!()
+        };
+        let points = curve.control_points();
+        let a = points.first().unwrap().get();
+        let b = points.last().unwrap().get();
+        let origin = cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0);
+        let end = cadmpeg_ir::math::Point3::new(0.0, 2.0, 0.0);
+        assert!(
+            a.distance(origin).max(b.distance(end)) < 1e-9
+                || b.distance(origin).max(a.distance(end)) < 1e-9
+        );
+        assert!(ir
+            .geometry
+            .coedges
+            .iter()
+            .all(|coedge| coedge.pcurves.is_empty()));
+    }
+}
+
+#[test]
+fn tolerant_construction_curve_that_misses_vertices_keeps_loss() {
+    let result = decode_partition(test_support::construction_tolerant_partition(0, true));
+    assert_geometry_valid(result.ir());
+    assert!(!charged(
+        &result,
+        crate::loss::SolidEdgeLossCode::EdgeCarrierSampled
+    ));
+    assert!(result.report().losses.iter().any(|loss| loss
+        .message
+        .contains("does not sample to a model-space carrier")));
+}

@@ -2019,3 +2019,56 @@ pub(crate) fn spun_partition(arc: bool, profile: u16) -> Vec<u8> {
     }
     bytes
 }
+
+pub(crate) fn construction_tolerant_partition(support: u8, misses: bool) -> Vec<u8> {
+    use cadmpeg_parasolid::records::PrimaryRecords;
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+    let mut bytes = cube_partition();
+    let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+    let fin = records.nodes().find(|node| node.index() == 62).unwrap();
+    let edge = records
+        .nodes()
+        .find(|node| Some(node.index()) == fin.pointer("edge"))
+        .unwrap();
+    let face = records
+        .nodes()
+        .find(|node| node.pointer("surface") == Some(10))
+        .unwrap();
+    let patches = [
+        (fin.field_range("curve").unwrap(), 100u16),
+        (edge.field_range("curve").unwrap(), 1u16),
+        (face.field_range("surface").unwrap(), 110u16),
+    ];
+    let tolerance = edge.field_range("tolerance").unwrap();
+    for (range, value) in patches {
+        bytes[range].copy_from_slice(&value.to_be_bytes());
+    }
+    bytes[tolerance].copy_from_slice(&1e-6_f64.to_be_bytes());
+    let shift = if misses { 0.001 } else { 0.0 };
+    let mut nodes = XtNodes::default();
+    let points = match support {
+        0 => {
+            nodes
+                .line(111, [shift, 0.0, 0.0], [0.0, 1.0, 0.0])
+                .swept_surface(110, 111, [1.0, 0.0, 0.0]);
+            [[0.0, 0.0], [0.002, 0.0]]
+        }
+        1 => {
+            nodes
+                .line(111, [shift, 0.0, 0.0], [0.0, 1.0, 0.0])
+                .spun_surface(110, 111, [0.0; 3], [0.0, 0.0, 1.0]);
+            [[0.0, 0.0], [0.002, 0.0]]
+        }
+        _ => {
+            nodes.offset_surface(110, 10, 0.0);
+            [[shift, 0.0], [shift, -0.002]]
+        }
+    };
+    nodes
+        .planar_nurbs_curve(101, 102, 1, &points, &[0.0, 1.0], &[2, 2])
+        .sp_curve(100, 110, 101);
+    let tail = nodes.stream_body();
+    bytes.truncate(bytes.len() - 4);
+    bytes.extend_from_slice(&tail[6..]);
+    bytes
+}

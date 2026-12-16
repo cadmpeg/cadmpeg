@@ -1075,9 +1075,27 @@ pub(crate) fn project(
                 let construction = geometry::trim_basis(&nodes, source);
                 if projected.is_none() && construction.kind() == kind::SP_CURVE {
                     let target = crate::sp_curve::FIT_TOLERANCE_MM.min(0.5 * document_linear);
-                    if let Some(sampled) =
-                        crate::sp_curve::edge_sample(ctx, &nodes, source, target)?
-                    {
+                    if let Some(sampled) = {
+                        let support = construction
+                            .pointer("surface")
+                            .map(|id| resolved_surface(&nodes, stream, id));
+                        crate::sp_curve::edge_sample(
+                            ctx,
+                            &nodes,
+                            source,
+                            target,
+                            support.as_ref().map(|surface| (&ir, surface)),
+                        )?
+                        .filter(|sampled| {
+                            sampled_reaches_vertices(
+                                &nodes,
+                                node,
+                                endpoints,
+                                sampled,
+                                document_linear,
+                            )
+                        })
+                    } {
                         let owner = curve_id(stream, curve_index);
                         fit_tolerances.insert(owner.clone(), sampled.fit_tolerance);
                         if sampled.departure > document_linear {
@@ -1219,7 +1237,22 @@ pub(crate) fn project(
             first.and_then(|first| crate::sp_curve::locate(&nodes, first))
         {
             let target = crate::sp_curve::FIT_TOLERANCE_MM.min(0.5 * document_linear);
-            if let Some(sampled) = crate::sp_curve::sample(ctx, &nodes, sp, range, target)? {
+            if let Some(sampled) = {
+                let support = sp
+                    .pointer("surface")
+                    .map(|id| resolved_surface(&nodes, stream, id));
+                crate::sp_curve::sample(
+                    ctx,
+                    &nodes,
+                    sp,
+                    range,
+                    target,
+                    support.as_ref().map(|surface| (&ir, surface)),
+                )?
+                .filter(|sampled| {
+                    sampled_reaches_vertices(&nodes, node, endpoints, sampled, document_linear)
+                })
+            } {
                 let owner = curve_id(stream, stated);
                 if !emitted.curves.contains_key(&owner) {
                     fit_tolerances.insert(owner.clone(), sampled.fit_tolerance);
@@ -1782,6 +1815,46 @@ fn polyline_endpoint_parameter(
     (runs == 1)
         .then_some(nearest?)
         .map(|(parameter, _)| parameter)
+}
+
+/// Whether a curve sampled through a construction support joins the vertices of
+/// its edge, in either direction. A curve sampled through a solved support is
+/// left to [`trim_edges`].
+fn sampled_reaches_vertices(
+    nodes: &Nodes<'_>,
+    edge: Node<'_>,
+    endpoints: Option<[u32; 2]>,
+    sampled: &crate::sp_curve::Sampled,
+    document_linear: f64,
+) -> bool {
+    if !sampled.through_construction {
+        return true;
+    }
+    let Some(ends) = endpoints else { return true };
+    let [Some(start), Some(end)] = ends.map(|id| vertex_position(nodes, id)) else {
+        return false;
+    };
+    let stated = |node: Node<'_>| {
+        node.real("tolerance")
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .map_or(0.0, |value| value * MM_PER_METRE)
+    };
+    let allowances = ends.map(|id| {
+        nodes
+            .get(&id)
+            .copied()
+            .map_or(0.0, stated)
+            .max(stated(edge))
+            .max(sampled.fit_tolerance)
+            .max(document_linear)
+    });
+    let points = sampled.curve.control_points();
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        return false;
+    };
+    let (first, last) = (first.get(), last.get());
+    (first.distance(start) <= allowances[0] && last.distance(end) <= allowances[1])
+        || (last.distance(start) <= allowances[0] && first.distance(end) <= allowances[1])
 }
 
 /// Places each edge's endpoints on its carrier. The endpoint residual is
