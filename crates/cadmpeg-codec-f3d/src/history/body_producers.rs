@@ -104,7 +104,11 @@ fn slots(
         slots.extend(nodes.filter_map(|node| {
             let creator = creator(native, stream, node.creating_scope_record_index)?;
             (graph.history_id(creator) == Some(history.id.as_str())).then_some(())?;
-            created_body(history, creator.history_state_id()?)
+            created_body(
+                history,
+                creator.history_state_id()?,
+                effective_scope_previous_history_state_id(creator, &native.asm_histories),
+            )
         }));
     }
     if combine.is_none() && scope.kind() != DesignFeatureKind::Move {
@@ -149,14 +153,41 @@ fn slots(
     slots
 }
 
-/// The one body that `state` of `history` inserts.
-fn created_body(history: &AsmHistory, state: i64) -> Option<i64> {
-    let mut states = history.states().iter().filter(|row| row.state_id == state);
-    let (Some(state), None) = (states.next(), states.next()) else {
-        return None;
+/// The one surviving body inserted by the feature interval.
+fn created_body(history: &AsmHistory, state: i64, previous: Option<i64>) -> Option<i64> {
+    let chain = previous.and_then(|previous| {
+        super::output_chain::OutputChain::resolve(
+            std::slice::from_ref(history),
+            state,
+            previous,
+            Some(&history.id),
+        )
+    });
+    let Some(chain) = chain else {
+        let mut matches = history.states().iter().filter(|row| row.state_id == state);
+        let row = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        return match row.transition.as_ref()?.topology.bodies.inserted.as_slice() {
+            [slot] => Some(*slot),
+            _ => None,
+        };
     };
-    match state.transition.as_ref()?.topology.bodies.inserted[..] {
-        [slot] => Some(slot),
+    let outputs = history
+        .states()
+        .iter()
+        .map(|row| {
+            (
+                (0, row.state_id),
+                row.transition
+                    .as_ref()
+                    .map(|transition| transition.topology.bodies.inserted.clone()),
+            )
+        })
+        .collect();
+    match chain.outputs(&outputs)?.as_slice() {
+        [slot] => Some(*slot),
         _ => None,
     }
 }
@@ -464,4 +495,45 @@ pub(super) fn body_revision_without_topology_change(
         return None;
     }
     Some(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::created_body;
+    use crate::test_support::history::{history, linked_state};
+
+    #[test]
+    fn a_creator_interval_keeps_an_intermediate_insertion() {
+        let mut end = linked_state(3, Some(2));
+        let mut middle = linked_state(2, Some(1));
+        end.1.as_mut().unwrap().bodies = vec![7];
+        middle.1.as_mut().unwrap().bodies = vec![7];
+        let history = history(
+            "history".into(),
+            0,
+            None,
+            false,
+            vec![end, middle, linked_state(1, None)],
+        );
+        assert_eq!(created_body(&history, 3, Some(1)), Some(7));
+        assert_eq!(created_body(&history, 3, Some(2)), None);
+    }
+
+    #[test]
+    fn a_creator_interval_omits_transient_and_ambiguous_insertions() {
+        for (final_bodies, expected) in [(vec![], None), (vec![7, 8], None), (vec![8], Some(8))] {
+            let mut end = linked_state(3, Some(2));
+            let mut middle = linked_state(2, Some(1));
+            end.1.as_mut().unwrap().bodies = final_bodies;
+            middle.1.as_mut().unwrap().bodies = vec![7];
+            let history = history(
+                "history".into(),
+                0,
+                None,
+                false,
+                vec![end, middle, linked_state(1, None)],
+            );
+            assert_eq!(created_body(&history, 3, Some(1)), expected);
+        }
+    }
 }
