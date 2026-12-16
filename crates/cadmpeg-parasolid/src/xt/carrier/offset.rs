@@ -3032,15 +3032,16 @@ pub(super) fn support_parameter_map_with_index(
 }
 
 /// The model parameters of the serialized parameters `uv` on the surface
-/// `surface` of the model that `index` reads. A support with no parameter map,
-/// such as a blend, keeps its serialized parameters.
+/// `surface` of the model that `index` reads. Absent when the support has no
+/// established parameter map, such as a blend.
 pub fn model_support_parameters(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
     uv: [f64; 2],
 ) -> Option<FinitePoint2> {
     let surface = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)?;
-    support_surface_parameters(index, &surface.geometry, uv)
+    let [u, v] = support_parameter_map_with_index(index, &surface.geometry)?.model(uv);
+    FinitePoint2::new(Point2::new(u, v))
 }
 
 /// Convert serialized parameters on the support `surface` to its model

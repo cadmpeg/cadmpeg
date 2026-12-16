@@ -1017,11 +1017,12 @@ terminator, a face or loop give-up whose defect is a reference to a node that
 does not resolve charges `record.undecoded`: the node can lie past the stop.
 
 A tolerant edge also samples its SP-curve through a decoded construction
-support: a sweep, revolution, offset, or blend. The shared Parasolid parameter
+support: a sweep, a revolution, or an offset of one or of a solved surface. The shared Parasolid parameter
 map converts serialized parameters to model parameters before evaluation.
 Both polyline ends must reach the edge vertices, in either direction, within
 the edge or vertex tolerance, sampled fit tolerance, or document linear
-precision. An unknown support, failed evaluation, or endpoint mismatch keeps
+precision. A blend support has no established parameter map. A blend or unknown
+support, a failed evaluation, or an endpoint mismatch keeps
 the existing unsampled-carrier loss. This path adds no coedge pcurve.
 
 The reader transfers analytic planes, cylinders, cones, spheres and tori,
