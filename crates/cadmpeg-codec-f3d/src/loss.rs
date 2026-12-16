@@ -3860,6 +3860,7 @@ mod tests {
                 "feature.chamfer-parameter-unit-assumed",
                 "feature.coil-target-members-assumed",
                 "feature.coil-short-controls-assumed",
+                "feature.coil-long-turning-sense-assumed",
                 "configuration.member-unassigned",
                 "configuration.rule-unbound",
                 "configuration.active-row-unbound",

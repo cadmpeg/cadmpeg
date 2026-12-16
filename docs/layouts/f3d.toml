@@ -15620,7 +15620,7 @@ anchor = "78-byte scope trailer at offset 376"
 name = "coil_long_scope_matrix"
 kind = "byte"
 section = "3.1"
-anchor = "The 572-byte form stores a finite 16-value f64 matrix at offset 77 for Boolean operations, and the 578-byte form stores the same matrix for new body"
+anchor = "The 572-byte form stores a finite 16-value f64 matrix at offset 77 for Boolean operations, and the 578-byte form stores the same matrix"
 size = 128
 note = "The block begins at primary indexed scope offset 77. Its final row is `(0, 0, 0, 1)`; the 572-byte form carries Boolean operations and the 578-byte form carries new body."
 
