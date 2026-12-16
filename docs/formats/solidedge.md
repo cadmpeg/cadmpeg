@@ -1088,6 +1088,13 @@ it. Limit records carry a type character and a counted
 point array. Types `L`, `H`, `T`, and `B` place their terminal point first in
 that array.
 
+A finite NURBS section of the supports is an edge carrier only if both
+edge vertices invert on it within the document, edge, or vertex tolerance.
+This test applies through a TRIMMED_CURVE chain. A section that fails this
+test does not prevent chart refinement and continuation; it stays the carrier
+only when no other reading gives one. A clamped support
+boundary can lie in the section plane without containing the edge vertices.
+
 A support surface can be a surface that no face uses. The decoder states such a
 surface only where the stated curve keeps its intersection construction. Where
 the two supports solve to an analytic or NURBS curve, or the curve stays

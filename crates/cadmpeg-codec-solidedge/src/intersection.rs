@@ -22,6 +22,31 @@ const EPS_PARALLEL: f64 = 1.0e-9;
 
 const MM_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 
+/// Whether both ends of an edge invert on a NURBS section within `tolerance`.
+/// A section of another form, or an edge without vertices, is not tested.
+pub(crate) fn reaches_vertices(
+    ctx: &DecodeContext<'_>,
+    curve: &CurveGeometry,
+    ends: Option<[Point3; 2]>,
+    tolerance: f64,
+) -> Result<bool, CodecError> {
+    let (CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)), Some(ends)) = (curve, ends)
+    else {
+        return Ok(true);
+    };
+    let mut seed = cadmpeg_ir::eval::nurbs_curve_parameter_domain(curve)
+        .map_or(0.0, |domain| domain.endpoints()[0]);
+    for point in ends {
+        let Some(parameter) =
+            cadmpeg_ir::eval::nurbs_curve_parameter_near_point(ctx, curve, point, tolerance, seed)?
+        else {
+            return Ok(false);
+        };
+        seed = parameter.get();
+    }
+    Ok(true)
+}
+
 pub(crate) fn support_kinds(nodes: &Nodes<'_>, node: Node<'_>) -> Vec<u16> {
     if node.kind() == cadmpeg_parasolid::records::node_type::SP_CURVE {
         return node
