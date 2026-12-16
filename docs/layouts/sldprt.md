@@ -5219,6 +5219,35 @@ Parsed by:
 | 22 | 4 | `flag` | `u32` | little | spec | a little-endian u32 flag `1` · value `1` |
 | 26 | 4 | `trailing_zeros` | `bytes[4]` | little | spec | and four zero bytes. A `moFromEndSpec_c` object follows this tail. |
 
+## `extrusion_drafted_block_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 34 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/extrusion_start.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 22 | `leading_zeros` | `bytes[22]` | little | spec | 22 zero bytes, u32 `1`, eight zero bytes |
+| 22 | 4 | `flag` | `u32` | little | spec | 22 zero bytes, u32 `1`, eight zero bytes · value `1` |
+| 26 | 8 | `trailing_zeros` | `bytes[8]` | little | spec | 22 zero bytes, u32 `1`, eight zero bytes |
+
+## `extrusion_vertex_block_head`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 26 B
+
+The run of i32 -12345 words follows at +26.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/extrusion_start.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 5 | `lead` | `bytes[5]` | little | spec | An extrusion that ends at a vertex writes `00 00 01 00 00` |
+| 5 | 5 | `lead_zeros` | `bytes[5]` | little | spec | `00 00 01 00 00`, five zero bytes |
+| 10 | 2 | `token` | `u16` | little | spec | five zero bytes, a little-endian u16, fourteen zero bytes |
+| 12 | 14 | `zeros` | `bytes[14]` | little | spec | a little-endian u16, fourteen zero bytes |
+
 ## `named_two_sentinel_sketch_handle`
 
 Spec §Sketch objects · layout: byte offsets · size: 54 B

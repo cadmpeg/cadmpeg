@@ -4840,6 +4840,38 @@ pub(crate) mod extrusion_drafted_short_tail {
     pub(crate) const TRAILING_ZEROS: usize = 26;
 }
 
+/// Byte offsets for the `extrusion_drafted_block_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 34 B.
+pub(crate) mod extrusion_drafted_block_tail {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 34;
+    /// Offset of `flag` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FLAG: usize = 22;
+    /// Stated value of `flag` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const FLAG_VALUE: u32 = 0x0000_0001;
+}
+
+/// Byte offsets for the `extrusion_vertex_block_head` record.
+///
+/// Spec §Extrusion feature objects. Record length 26 B.
+///
+/// ```text
+/// The run of i32 -12345 words follows at +26.
+/// ```
+pub(crate) mod extrusion_vertex_block_head {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 26;
+    /// Offset of `lead` (`bytes[5]`). Spec §Extrusion feature objects.
+    pub(crate) const LEAD: usize = 0;
+    /// Offset of `lead_zeros` (`bytes[5]`). Spec §Extrusion feature objects.
+    pub(crate) const LEAD_ZEROS: usize = 5;
+    /// Offset of `token` (`u16`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const TOKEN: usize = 10;
+    /// Offset of `zeros` (`bytes[14]`). Spec §Extrusion feature objects.
+    pub(crate) const ZEROS: usize = 12;
+}
+
 /// Byte offsets for the `named_two_sentinel_sketch_handle` record.
 ///
 /// Spec §Sketch objects. Record length 54 B.

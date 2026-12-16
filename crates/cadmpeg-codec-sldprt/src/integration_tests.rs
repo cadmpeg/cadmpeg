@@ -13,6 +13,7 @@ mod component_mirrors;
 mod configuration_body;
 mod encode_sets;
 mod extrude_direction;
+mod extrude_start_block;
 mod extrude_start_offset;
 mod extrude_to_vertex;
 mod extrusion_block_74;

@@ -4734,7 +4734,7 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         } else if drafted_block_behind(reader)?
             || short_block_behind(reader)
             || block74_at(reader)
-            || vertex_block_at(reader)?
+            || vertex_block_at(reader)
         {
             // The reader stands inside the block's first bytes.
         } else {

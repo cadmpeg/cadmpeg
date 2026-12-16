@@ -17628,6 +17628,75 @@ source = "spec"
 anchor = "and four zero bytes. A `moFromEndSpec_c` object follows this tail."
 
 [[record]]
+name = "extrusion_drafted_block_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/extrusion_start.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "and the block's last 34 bytes (22 zero bytes, u32 `1`, eight zero bytes) follow the dimension. The extrusion's"
+size = 34
+endianness = "little"
+
+[[record.field]]
+name = "leading_zeros"
+offset = 0
+type = "bytes[22]"
+source = "spec"
+anchor = "22 zero bytes, u32 `1`, eight zero bytes"
+
+[[record.field]]
+name = "flag"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "22 zero bytes, u32 `1`, eight zero bytes"
+value = 1
+
+[[record.field]]
+name = "trailing_zeros"
+offset = 26
+type = "bytes[8]"
+source = "spec"
+anchor = "22 zero bytes, u32 `1`, eight zero bytes"
+
+[[record]]
+name = "extrusion_vertex_block_head"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/extrusion_start.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "An extrusion that ends at a vertex writes"
+size = 26
+endianness = "little"
+note = "The run of i32 -12345 words follows at +26."
+
+[[record.field]]
+name = "lead"
+offset = 0
+type = "bytes[5]"
+source = "spec"
+anchor = "An extrusion that ends at a vertex writes `00 00 01 00 00`"
+
+[[record.field]]
+name = "lead_zeros"
+offset = 5
+type = "bytes[5]"
+source = "spec"
+anchor = "`00 00 01 00 00`, five zero bytes"
+
+[[record.field]]
+name = "token"
+offset = 10
+type = "u16"
+source = "spec"
+anchor = "five zero bytes, a little-endian u16, fourteen zero bytes"
+
+[[record.field]]
+name = "zeros"
+offset = 12
+type = "bytes[14]"
+source = "spec"
+anchor = "a little-endian u16, fourteen zero bytes"
+
+[[record]]
 name = "named_two_sentinel_sketch_handle"
 kind = "byte"
 section = "Sketch objects"

@@ -2,8 +2,8 @@
 //! enrichment that records the start.
 
 use super::{
-    common_condition, condition, insert_condition, object_condition, start_type_at, StartCondition,
-    BLOCK_HEADER, DECLARATION, SHORT_BLOCK_LEN, START_CONDITION, WORD_BLOCK_LEN,
+    common_condition, condition, insert_condition, object_condition, object_starts, start_at,
+    start_tokens, StartCondition, DECLARATION, SHORT_BLOCK_LEN, START_CONDITION, WORD_BLOCK_LEN,
 };
 use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
@@ -29,17 +29,35 @@ fn dimension_child() -> Vec<u8> {
     child
 }
 
-/// The block of an extrusion: with its u32 word (76 bytes) or without (72).
+/// The first eight bytes of the extrusion's 72-byte and 76-byte blocks.
+const BLOCK_HEADER: [u8; 8] = [0, 0, 1, 0, 0, 1, 0, 0];
+
+/// The block of an extrusion: with eight zero bytes after its u32 word (76
+/// bytes) or four (72).
 fn block(with_word: bool) -> Vec<u8> {
     let mut bytes = BLOCK_HEADER.to_vec();
+    bytes.extend_from_slice(&[0; 56]);
     if with_word {
-        bytes.extend_from_slice(&[0; 56]);
         bytes.extend_from_slice(&1u32.to_le_bytes());
         bytes.extend_from_slice(&[0; 8]);
         assert_eq!(bytes.len(), WORD_BLOCK_LEN);
     } else {
-        bytes.extend_from_slice(&[0; 64]);
+        bytes.extend_from_slice(&[0; 8]);
         assert_eq!(bytes.len(), SHORT_BLOCK_LEN);
+    }
+    bytes
+}
+
+/// The bytes of a start object of `kind`, by token: a nonzero type word is
+/// followed by a display dimension.
+fn start_object(kind: u32) -> Vec<u8> {
+    let mut bytes = START_TOKEN.to_vec();
+    if kind == 0 {
+        bytes.extend_from_slice(&[0; 40]);
+    } else {
+        bytes.extend_from_slice(&kind.to_le_bytes());
+        bytes.extend(dimension_child());
+        bytes.extend_from_slice(&[0; 300]);
     }
     bytes
 }
@@ -67,7 +85,7 @@ fn payload(kind: u32, declared: bool, with_word: bool) -> Vec<u8> {
 }
 
 fn condition_of(payload: &[u8]) -> Option<StartCondition> {
-    object_condition(payload, 0..payload.len())
+    object_condition(payload, 0..payload.len(), &start_tokens(payload))
 }
 
 /// The history properties the enrichment gives the extrusion in `payload`.
@@ -174,7 +192,7 @@ fn an_unknown_start_type_is_unresolved() {
 #[test]
 fn an_object_without_the_block_has_no_start() {
     let mut payload = payload(5, false, true);
-    payload[BLOCK_AT] = 1;
+    payload[BLOCK_AT + 2] = 0;
     assert_eq!(condition_of(&payload), None);
     assert!(!enriched(payload).contains_key(START_CONDITION));
 }
@@ -183,6 +201,93 @@ fn an_object_without_the_block_has_no_start() {
 fn a_block_whose_tail_is_not_zero_has_no_start() {
     let mut payload = payload(0, false, true);
     payload[BLOCK_AT + WORD_BLOCK_LEN - 1] = 1;
+    assert_eq!(condition_of(&payload), None);
+}
+
+#[test]
+fn the_74_byte_block_and_the_72_byte_block_with_its_word_precede_a_start() {
+    let mut block74 = vec![7; BLOCK_AT];
+    block74.extend_from_slice(&block(true)[2..]);
+    block74.extend(start_object(5));
+    assert_eq!(condition_of(&block74), Some(StartCondition::Offset));
+    let mut block72 = vec![0; BLOCK_AT];
+    let mut short = block(false);
+    short[64] = 1;
+    block72.extend(short);
+    block72.extend(start_object(0));
+    assert_eq!(condition_of(&block72), Some(StartCondition::ProfilePlane));
+}
+
+#[test]
+fn a_drafted_block_precedes_its_start_by_the_drafted_tail() {
+    for tail in [
+        [&[0; 22][..], &1u32.to_le_bytes(), &[0; 8]].concat(),
+        [&[0; 22][..], &1u32.to_le_bytes(), &[0; 4]].concat(),
+        [&[0; 20][..], &1u32.to_le_bytes(), &[0; 8]].concat(),
+    ] {
+        let mut payload = vec![0; BLOCK_AT];
+        let mut head = BLOCK_HEADER.to_vec();
+        head.extend_from_slice(&[0; 8]);
+        head.extend_from_slice(&1u32.to_le_bytes());
+        head.extend_from_slice(&[0; 20]);
+        payload.extend(head);
+        payload.extend(dimension_child());
+        payload.extend(&tail);
+        payload.extend(start_object(5));
+        assert_eq!(condition_of(&payload), Some(StartCondition::Offset));
+    }
+}
+
+#[test]
+fn a_declared_start_object_is_a_start_after_any_block() {
+    let mut payload = vec![0; BLOCK_AT];
+    payload.extend_from_slice(&[0x5a; 40]);
+    payload.extend_from_slice(DECLARATION);
+    payload.extend_from_slice(&[0; 40]);
+    assert_eq!(condition_of(&payload), Some(StartCondition::ProfilePlane));
+    let mut tokened = vec![0; BLOCK_AT];
+    tokened.extend_from_slice(&[0x5a; 40]);
+    tokened.extend(start_object(0));
+    assert_eq!(condition_of(&tokened), None);
+}
+
+#[test]
+fn a_start_found_by_its_block_and_by_its_declaration_counts_once() {
+    let payload = payload(0, true, true);
+    assert_eq!(
+        object_starts(&payload, 0..payload.len(), &start_tokens(&payload)).len(),
+        1
+    );
+}
+
+#[test]
+fn a_drafted_tail_after_another_block_precedes_a_start_of_a_known_token() {
+    let tail = [&[0; 22][..], &1u32.to_le_bytes(), &[0; 8]].concat();
+    for (token, starts) in [(START_TOKEN, 2), ([0xf0, 0xbf], 1)] {
+        let mut payload = payload(0, false, true);
+        payload.extend_from_slice(&[0x5a; 40]);
+        payload.extend(&tail);
+        let after = payload.len();
+        payload.extend_from_slice(&token);
+        payload.extend_from_slice(&[0; 40]);
+        let found = object_starts(&payload, 0..payload.len(), &start_tokens(&payload));
+        assert_eq!(found.len(), starts);
+        assert_eq!(
+            found.iter().any(|&(body, _)| body == after + 2),
+            starts == 2
+        );
+    }
+}
+
+#[test]
+fn a_drafted_tail_after_another_block_needs_a_token_a_block_identifies() {
+    let mut payload = vec![0; BLOCK_AT];
+    payload.extend_from_slice(&[0x5a; 40]);
+    payload.extend_from_slice(&[0; 22]);
+    payload.extend_from_slice(&1u32.to_le_bytes());
+    payload.extend_from_slice(&[0; 8]);
+    payload.extend(start_object(0));
+    assert_eq!(start_tokens(&payload), Vec::<u16>::new());
     assert_eq!(condition_of(&payload), None);
 }
 
@@ -200,18 +305,27 @@ fn a_nonzero_type_without_an_object_pointer_is_not_a_start() {
     payload.extend_from_slice(&START_TOKEN);
     payload.extend_from_slice(&7u32.to_le_bytes());
     payload.extend_from_slice(&[0; 40]);
-    assert_eq!(start_type_at(&payload, BLOCK_AT), None);
+    assert_eq!(start_at(&payload, BLOCK_AT + WORD_BLOCK_LEN), None);
 }
 
 #[test]
-fn a_type_zero_start_needs_its_twenty_zero_bytes() {
+fn a_type_zero_start_reads_with_any_stamp() {
     let mut payload = payload(0, false, true);
+    payload[BLOCK_AT + WORD_BLOCK_LEN + 2 + 10] = 1;
     assert_eq!(
-        start_type_at(&payload, BLOCK_AT).map(|(_, kind)| kind),
+        start_at(&payload, BLOCK_AT + WORD_BLOCK_LEN).map(|(_, kind)| kind),
         Some(0)
     );
-    payload[BLOCK_AT + WORD_BLOCK_LEN + 2 + 10] = 1;
-    assert_eq!(start_type_at(&payload, BLOCK_AT), None);
+}
+
+#[test]
+fn a_type_word_beyond_the_start_types_is_not_a_start() {
+    let mut payload = vec![0; BLOCK_AT];
+    payload.extend(block(true));
+    payload.extend_from_slice(&START_TOKEN);
+    payload.extend_from_slice(&u32::MAX.to_le_bytes());
+    payload.extend(dimension_child());
+    assert_eq!(condition_of(&payload), None);
 }
 
 #[test]
