@@ -158,7 +158,7 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Need.** Save each thin variant with a changed thickness and compare its operation and parameter records.
 
-### ALB-21. Presentation controls and part configurations
+### ALB-22. Presentation controls and part configurations
 
 **Question.** Which profile controls state decimal precision, which records select a part configuration, and which document fields have portable meaning?
 
