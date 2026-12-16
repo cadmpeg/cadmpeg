@@ -82,6 +82,7 @@ fn walk_of(parameters: Vec<ParameterRecord>, marks: Vec<MarkOwner>) -> Walk {
         marks,
         native_body_lists: Vec::new(),
         cabinet_tails: Vec::new(),
+        block_flags: Vec::new(),
         scale_tails: Vec::new(),
         macro_meshes: Vec::new(),
         layout_assumptions: Vec::new(),

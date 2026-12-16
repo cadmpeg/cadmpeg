@@ -136,9 +136,21 @@ pub(crate) struct ExactProfiles {
     /// end of its stream has no entry.
     stops: HashMap<String, crate::carchive::WalkStop>,
     pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
+    /// The suppression flag fields the walk of each lane read.
+    pub(crate) flag_fields: HashMap<String, super::suppression::WalkedFields>,
 }
 
 impl ExactProfiles {
+    /// Keep the suppression flag fields the walk of the lane `lane` read, in
+    /// stream order; an identifier read more than once keeps its first field.
+    pub(crate) fn insert_flag_fields(&mut self, lane: &str, fields: Vec<(u32, usize)>) {
+        let mut walked = super::suppression::WalkedFields::new();
+        for (id, at) in fields {
+            walked.entry(id).or_insert(at);
+        }
+        self.flag_fields.insert(lane.to_owned(), walked);
+    }
+
     /// Keep the profile bodies of the lane `lane`.
     pub(crate) fn insert(&mut self, lane: &str, profiles: Vec<crate::carchive::SketchProfile>) {
         self.bodies.insert(lane.to_owned(), profiles);

@@ -335,7 +335,7 @@ fn suppressed_as(source: &DecodeResult, flag: bool) -> (DecodeResult, Vec<Option
     let flags = lanes
         .iter()
         .map(|lane| {
-            crate::resolved_features::suppression::fields(lane)[&7].map(|at| {
+            crate::resolved_features::suppression::fields(lane, None)[&7].map(|at| {
                 u16::from_le_bytes([lane.native_payload[at], lane.native_payload[at + 1]])
             })
         })

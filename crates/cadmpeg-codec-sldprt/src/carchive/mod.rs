@@ -62,6 +62,10 @@ pub(crate) struct Walk {
     pub(crate) marks: Vec<reader::MarkOwner>,
     pub(crate) native_body_lists: Vec<reader::V>,
     pub(crate) cabinet_tails: Vec<reader::CabinetTail>,
+    /// The offset of the suppression flag of each feature block read whose
+    /// twelve bytes follow its inputs, with the object identifier of its named
+    /// object, in stream order.
+    pub(crate) block_flags: Vec<(u32, usize)>,
     /// The scale factors of the `moScale_c` objects read.
     pub(crate) scale_tails: Vec<reader::ScaleTail>,
     /// `(vertex_count, face_count)` of walked `moMacroFeature_c` mesh parts.
@@ -367,6 +371,7 @@ fn read<'b>(
         marks: r.marks,
         native_body_lists: r.native_body_lists,
         cabinet_tails: r.cabinet_tails,
+        block_flags: r.block_flags,
         scale_tails: r.scale_tails,
         macro_meshes: r.macro_meshes,
         layout_assumptions: r.layout_assumptions,

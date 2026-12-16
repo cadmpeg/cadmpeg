@@ -533,6 +533,10 @@ pub(crate) struct Reader<'b> {
     pub(crate) marks: Vec<MarkOwner>,
     pub(crate) native_body_lists: Vec<V>,
     pub(crate) cabinet_tails: Vec<CabinetTail>,
+    /// The offset of the suppression flag of each feature block read whose
+    /// twelve bytes follow its inputs, with the object identifier of its named
+    /// object, in stream order.
+    pub(crate) block_flags: Vec<(u32, usize)>,
     pub(crate) scale_tails: Vec<ScaleTail>,
     /// `(vertex_count, face_count)` of walked `moMacroFeature_c` mesh parts.
     pub(crate) macro_meshes: Vec<(u32, u32)>,
@@ -674,6 +678,7 @@ pub(crate) struct Snapshot {
     marks: Vec<MarkOwner>,
     native_body_lists: Vec<V>,
     cabinet_tails: usize,
+    block_flags: usize,
     scale_tails: usize,
     macro_meshes: usize,
     texts: usize,
@@ -726,6 +731,7 @@ impl<'b> Reader<'b> {
             marks: Vec::new(),
             native_body_lists: Vec::new(),
             cabinet_tails: Vec::new(),
+            block_flags: Vec::new(),
             scale_tails: Vec::new(),
             macro_meshes: Vec::new(),
             texts: Vec::new(),
@@ -792,6 +798,7 @@ impl<'b> Reader<'b> {
             marks: self.marks.clone(),
             native_body_lists: self.native_body_lists.clone(),
             cabinet_tails: self.cabinet_tails.len(),
+            block_flags: self.block_flags.len(),
             scale_tails: self.scale_tails.len(),
             macro_meshes: self.macro_meshes.len(),
             texts: self.texts.len(),
@@ -838,6 +845,7 @@ impl<'b> Reader<'b> {
         self.pattern_seeds.truncate(snapshot.pattern_seeds);
         self.base_bodies.truncate(snapshot.base_bodies);
         self.cabinet_tails.truncate(snapshot.cabinet_tails);
+        self.block_flags.truncate(snapshot.block_flags);
         self.scale_tails.truncate(snapshot.scale_tails);
         self.macro_meshes.truncate(snapshot.macro_meshes);
         self.texts.truncate(snapshot.texts);

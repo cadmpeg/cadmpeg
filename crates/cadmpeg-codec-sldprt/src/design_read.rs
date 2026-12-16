@@ -51,4 +51,7 @@ pub(crate) struct DesignRead {
     pub(crate) spatial_sketches: Vec<SpatialSketch>,
     pub(crate) spatial_sketch_entities: Vec<SpatialSketchEntity>,
     pub(crate) spatial_sketch_constraints: Vec<SpatialSketchConstraint>,
+    /// The suppression flag fields that the archive walk of each lane read,
+    /// by lane id.
+    pub(crate) flag_fields: HashMap<String, crate::resolved_features::suppression::WalkedFields>,
 }

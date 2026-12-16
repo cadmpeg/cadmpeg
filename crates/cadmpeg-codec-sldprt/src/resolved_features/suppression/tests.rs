@@ -1,4 +1,4 @@
-use super::{flags, Flag};
+use super::{fields, flags, Flag, WalkedFields};
 use crate::records::{FeatureInputLane, FeatureInputName, ObjectId};
 
 /// The header forms of `sldprt.md` §2.3.
@@ -73,7 +73,7 @@ fn lane(objects: &[(u32, Vec<u8>)]) -> FeatureInputLane {
 }
 
 fn flag_of(form: Form, inputs: (u16, &[u8]), flag: u16) -> Option<Flag> {
-    flags(&lane(&[(9, object(form, 9, inputs, flag))]))
+    flags(&lane(&[(9, object(form, 9, inputs, flag))]), None)
         .get(&9)
         .copied()
 }
@@ -110,7 +110,7 @@ fn a_flag_other_than_zero_or_one_is_unread() {
 #[test]
 fn a_header_of_another_identifier_states_no_flag() {
     let lane = lane(&[(9, object(Form::String, 10, (0, &[]), 1))]);
-    assert!(flags(&lane).is_empty());
+    assert!(flags(&lane, None).is_empty());
 }
 
 #[test]
@@ -118,5 +118,51 @@ fn a_later_read_flag_replaces_an_unread_one() {
     let unread = object(Form::String, 9, (0, &[]), 2);
     let read = object(Form::String, 9, (0, &[]), 1);
     let lane = lane(&[(9, unread), (9, read)]);
-    assert_eq!(flags(&lane).get(&9), Some(&Flag::Suppressed));
+    assert_eq!(flags(&lane, None).get(&9), Some(&Flag::Suppressed));
+}
+
+/// The bytes from a block's flag field to the end of `object`'s bytes.
+const FLAG_TO_END: usize = 55;
+
+/// A lane of one object `9` whose input `0x8005` is written in place, with
+/// the flag `flag`, and the offset of its flag field.
+fn in_place(flag: u16) -> (FeatureInputLane, usize) {
+    let bytes = object(Form::String, 9, (1, &[0x05, 0x80, 0x00, 0x00]), flag);
+    let lane = lane(&[(9, bytes)]);
+    let at = lane.native_payload.len() - FLAG_TO_END;
+    (lane, at)
+}
+
+#[test]
+fn a_walked_field_gives_the_flag_of_a_block_with_an_input_written_in_place() {
+    for (flag, expected) in [(1, Flag::Suppressed), (0, Flag::Built)] {
+        let (lane, at) = in_place(flag);
+        let walked = WalkedFields::from([(9, at)]);
+        assert_eq!(flags(&lane, Some(&walked)).get(&9), Some(&expected));
+        assert_eq!(fields(&lane, Some(&walked)).get(&9), Some(&Some(at)));
+    }
+}
+
+#[test]
+fn a_walked_field_of_another_value_is_unread() {
+    let (lane, at) = in_place(2);
+    let walked = WalkedFields::from([(9, at)]);
+    assert_eq!(flags(&lane, Some(&walked)).get(&9), Some(&Flag::Unread));
+}
+
+#[test]
+fn the_bytes_give_the_flag_of_a_block_whose_inputs_are_references() {
+    let lane = lane(&[(9, object(Form::String, 9, (0, &[]), 1))]);
+    let walked = WalkedFields::from([(9, 0)]);
+    assert_eq!(flags(&lane, Some(&walked)).get(&9), Some(&Flag::Suppressed));
+}
+
+#[test]
+fn a_walked_field_names_an_object_whose_header_the_bytes_do_not_read() {
+    let (lane, at) = in_place(1);
+    let walked = WalkedFields::from([(9, at), (12, at)]);
+    assert_eq!(
+        flags(&lane, Some(&walked)).get(&12),
+        Some(&Flag::Suppressed)
+    );
 }

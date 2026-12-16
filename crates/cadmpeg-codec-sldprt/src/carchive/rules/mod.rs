@@ -65,6 +65,9 @@ pub(crate) struct PartState {
     pub(crate) settings: bool,
     /// Where the last feature block's rebuild message `CString` starts.
     pub(crate) message_at: Option<usize>,
+    /// The offset of the suppression flag of the last feature block read,
+    /// where its twelve bytes follow its inputs.
+    pub(crate) block_flag: Option<usize>,
 }
 
 /// How the configuration part reads the reference it is in.
