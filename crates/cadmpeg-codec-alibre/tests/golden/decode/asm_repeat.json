@@ -4213,19 +4213,47 @@
         "inclusions": [
           {
             "guid": "495088AE-A4E4-46BA-B31D-52CB46269DF4",
-            "id": "alibre:model:inclusion#495088AE-A4E4-46BA-B31D-52CB46269DF4"
+            "id": "alibre:model:inclusion#495088AE-A4E4-46BA-B31D-52CB46269DF4",
+            "members": [
+              {
+                "guid": "0542DADF-959A-4BEE-B364-4D09DEFD6704",
+                "record": 101,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "708F8E50-1A92-48CB-A1B4-E5171F3A4535",
-            "id": "alibre:model:inclusion#708F8E50-1A92-48CB-A1B4-E5171F3A4535"
+            "id": "alibre:model:inclusion#708F8E50-1A92-48CB-A1B4-E5171F3A4535",
+            "members": [
+              {
+                "guid": "20046424-6091-4EEB-9C51-93E0C9742122",
+                "record": 103,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "ADFCFA88-55B6-4A31-AC70-EF60F5CC0FA2",
-            "id": "alibre:model:inclusion#ADFCFA88-55B6-4A31-AC70-EF60F5CC0FA2"
+            "id": "alibre:model:inclusion#ADFCFA88-55B6-4A31-AC70-EF60F5CC0FA2",
+            "members": [
+              {
+                "guid": "1B7BDBFE-ADB9-4F78-96B5-4EAE6DA99205",
+                "record": 100,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "CE0C2527-288A-4C00-B209-713B0ED80909",
-            "id": "alibre:model:inclusion#CE0C2527-288A-4C00-B209-713B0ED80909"
+            "id": "alibre:model:inclusion#CE0C2527-288A-4C00-B209-713B0ED80909",
+            "members": [
+              {
+                "guid": "EF459820-96E8-4E7B-96AB-E336122D244B",
+                "record": 102,
+                "target": null
+              }
+            ]
           }
         ],
         "mesh_surface_sentinels": [],
@@ -4316,18 +4344,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "assembly.member-guid-unmapped",
-            "kind": "object_records_untransferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "4 inclusion(s) list 4 member(s) that state 4 GUID(s) (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of a subassembly); the occurrence carries the GUID of its inclusion only",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "source.record-extensions-unprojected",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
@@ -4345,7 +4361,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component asm_box: streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "component asm_box: streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -4429,7 +4445,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component asm_cylinder: streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "component asm_cylinder: streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -5506,7 +5522,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "f101ee070c725dcd9e03d5f3955cb9ea4e9324e2c8e021da25f0049c794e455f",
+    "content_digest": "bdb6b63f512c2a33a9ba735545619ce80808b3543a42808a4e5cf1952dc5d221",
     "decode_digest": "8be82feb4cb270363c83a6234fe25f048cb12916fe92cd1876a8f0587b159c28",
     "file_digests": {},
     "retained_records": {},

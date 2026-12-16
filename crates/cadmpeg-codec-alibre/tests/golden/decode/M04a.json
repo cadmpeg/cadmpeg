@@ -124,7 +124,48 @@
                     }
                   }
                 },
-                "native_options": {},
+                "native_options": {
+                  "alibre:mate-logicals": {
+                    "kind": "list",
+                    "value": [
+                      {
+                        "kind": "bool",
+                        "value": {
+                          "kind": "literal",
+                          "value": true
+                        }
+                      },
+                      {
+                        "kind": "bool",
+                        "value": {
+                          "kind": "literal",
+                          "value": true
+                        }
+                      },
+                      {
+                        "kind": "bool",
+                        "value": {
+                          "kind": "literal",
+                          "value": false
+                        }
+                      },
+                      {
+                        "kind": "bool",
+                        "value": {
+                          "kind": "literal",
+                          "value": false
+                        }
+                      },
+                      {
+                        "kind": "bool",
+                        "value": {
+                          "kind": "literal",
+                          "value": false
+                        }
+                      }
+                    ]
+                  }
+                },
                 "source_settings": {}
               }
             }
@@ -3317,11 +3358,25 @@
         "inclusions": [
           {
             "guid": "59EB2674-06DA-4182-AC4A-6554FD0E7D98",
-            "id": "alibre:model:inclusion#59EB2674-06DA-4182-AC4A-6554FD0E7D98"
+            "id": "alibre:model:inclusion#59EB2674-06DA-4182-AC4A-6554FD0E7D98",
+            "members": [
+              {
+                "guid": "DA593BC9-92F4-4640-AE9F-CA9FEB2593F3",
+                "record": 106,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "633C669C-0AB2-4858-9639-FD6FC7A45B2B",
-            "id": "alibre:model:inclusion#633C669C-0AB2-4858-9639-FD6FC7A45B2B"
+            "id": "alibre:model:inclusion#633C669C-0AB2-4858-9639-FD6FC7A45B2B",
+            "members": [
+              {
+                "guid": "F197D8B3-644A-406F-A197-40784FBB582B",
+                "record": 105,
+                "target": null
+              }
+            ]
           }
         ],
         "mesh_surface_sentinels": [],
@@ -3417,19 +3472,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "1 constraint(s) state attributes that no joint carries: the logicals at attributes 3 to 6 and 8 of the mate operation, attributes 10 to 12 of a distance or angle mate, and attributes 2 to 5 of each operand; #110 \"Angle\" states the logicals TTFFF",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.member-guid-unmapped",
-            "kind": "object_records_untransferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "2 inclusion(s) list 2 member(s) that state 2 GUID(s) (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of a subassembly); the occurrence carries the GUID of its inclusion only",
+        "message": "1 constraint(s) state unmapped fields; mapped joints retain the logicals at attributes 3 to 6 and 8 as alibre:mate-logicals with unknown semantics; the joint omits attributes 10 to 12 of a distance or angle mate, and attributes 2 to 5 of each operand; #110 \"Angle\" states the logicals TTFFF",
         "severity": "warning"
       },
       {
@@ -3453,7 +3496,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P01a: streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "component P01a: streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -4288,7 +4331,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "713789bb2a1c8e915b74abc455302c7c0d688d2e8c76a860ef207256c59ed7e6",
+    "content_digest": "a4be74fdc9b521dd6a12660449e3f3aedc37f5d4dc85f4f3c7bf726b312ce007",
     "decode_digest": "34601f42a19306748725d7278e18dc454480617f3852fd4fbf61bee6afe08bd4",
     "file_digests": {},
     "retained_records": {},

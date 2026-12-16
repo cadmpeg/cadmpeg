@@ -94,11 +94,19 @@ This document uses ASD-STE100 Simplified Technical English.
 
 ### ALB-03. Other streams
 
-**Question.** What do `PROP_DATA`, `VERSION`, `AUTOGRAPH_DATA`, `DESIGN_PARAMETER_DATA`, `HOLE_OPERATIONS_DATA`, `EXTERNAL_THREAD_OPERATIONS_DATA`, `CUSTOM_ITEM_PROP_DATA`, `STANDARD_DESIGN_PROP_DATA`, `GLOBAL_PARAMETER_DATA_CACHE`, and `LIGHT_CONFIGURATION_DATA` hold?
+**Question.** What do `PROP_DATA`, `VERSION`, `AUTOGRAPH_DATA`, `HOLE_OPERATIONS_DATA`, `EXTERNAL_THREAD_OPERATIONS_DATA`, `CUSTOM_ITEM_PROP_DATA`, `STANDARD_DESIGN_PROP_DATA`, `GLOBAL_PARAMETER_DATA_CACHE`, and `LIGHT_CONFIGURATION_DATA` hold?
 
 **Known.** A part stores all of these streams. `AUTOGRAPH_DATA` holds the face, fillet-face, piece, and signature records of `alibre.md` §4.7, whose fields are all stated there except the zeros: the second and fourth fields of a face record and the two fields of an edge record after its class hold 0 in every record read, and the decoder does not interpret them. The streams other than `PROP_DATA`, `VERSION`, and `AUTOGRAPH_DATA` hold at most 48 bytes.
 
 **Need.** Parts that change one document property, one hole operation, or one thread at a time, with the stream changes compared.
+
+### ALB-21. Design parameter stream with more than one set of values
+
+**Question.** What do the two integers between the entries and the values of `DESIGN_PARAMETER_DATA` state, and how does the stream hold the parameters of a part with more than one configuration?
+
+**Known.** `alibre.md` §4.4.2 gives the form with one set of values. The two integers are 1 and 0 in every corpus part, and each corpus part has one configuration. A stream with other integers is listed by `alibre/source.streams-undecoded`.
+
+**Need.** Save a part with two configurations that give one parameter two values. Then change only the active configuration and save again. Compare the two integers and the values with the configuration records of `STEP_DATA`.
 
 ## 3. Documents other than parts
 
@@ -122,9 +130,11 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What do the logicals of a mate operation state, and what does a signature of an edge name?
 
-**Known.** `alibre.md` §5.2.1 lists the entities of a constraint. The specimens `M01a` to `M05a` hold a coincident, a distance (7.5 and 20 mm), a concentric, and an angle (30 and 60 degrees) mate, and an Insert as two constraints. A bracketed signature is a face record of the `AUTOGRAPH_DATA` stream of the component, and the decoder resolves it to the face that the part names and states the joint: `Coincident` for a coincident or a distance mate of two planar faces (with the signed separation as the offset for a distance), `Concentric` for a concentric mate of two cylindrical faces or two datum axes, and `Angle` for an angle mate of two planar faces, each checked against the solved placements of the file. The decoder reports as `alibre/assembly.constraint-unresolved` an operand that no face of the component states, a face that is neither planar nor cylindrical, and a mate whose placements do not hold its value, and the logicals as `alibre/assembly.constraint-field-unmapped`. The integer after the second zero of a record is 3 in every specimen; the decoder compares it as stated.
+**Known.** `alibre.md` §5.2.1 lists the entities of a constraint. The specimens `M01a` to `M05a` hold a coincident, a distance (7.5 and 20 mm), a concentric, and an angle (30 and 60 degrees) mate, and an Insert as two constraints. A bracketed signature is a face record of the `AUTOGRAPH_DATA` stream of the component, and the decoder resolves it to the face that the part names and states the joint: `Coincident` for a coincident or a distance mate of two planar faces (with the signed separation as the offset for a distance), `Concentric` for a concentric mate of two cylindrical faces or two datum axes, and `Angle` for an angle mate of two planar faces, each checked against the solved placements of the file. The decoder reports as `alibre/assembly.constraint-unresolved` an operand that no face of the component states, a face that is neither planar nor cylindrical, and a mate whose placements do not hold its value, and the logicals as `alibre/assembly.constraint-field-unmapped`. Mapped joints retain the logicals at attributes 3 to 6 and 8 in order as the native boolean list `alibre:mate-logicals`; their control meanings remain unknown. The integer after the second zero of a record is 3 in every specimen; the decoder compares it as stated.
 
 **Need.** A coincident mate with the aligned sense and a mate with the second operand flipped, to compare the logicals at attributes 3 to 6 and 8; a distance mate with a negative distance; a mate on an edge, a cone, a sphere, or a face of a feature that is not an extrusion or a hole, to read the signature that names it; a part whose faces carry a record with an integer other than 3 after the second zero; an angle mate whose second operand is flipped, to state which of the angle and its supplement the mate holds.
+
+**Operand saves needed.** Save an assembly with one mate on a member origin plane, then replace that operand with an offset datum plane. Repeat with an origin axis and a derived axis. Save each state with its component parts and a STEP export. Save separate mates on a split face, a sketch line, and an edge, before and after a parameter edit that changes the referenced feature. Include a suppressed component and a nested member. These saves must distinguish datum GUID lookup, member ownership, and persistent topology selection. A meaning without corpus evidence remains unmapped.
 
 ### ALB-10. Component references and document streams of an assembly
 
