@@ -43,6 +43,17 @@ pub(crate) enum Family {
     Counterbore,
     Countersink,
     Tapped,
+    /// A counterbored slot.
+    CounterboreSlot,
+    /// A straight slot.
+    Slot,
+}
+
+impl Family {
+    /// Whether the hole is a slot.
+    pub(crate) fn is_slot(self) -> bool {
+        matches!(self, Self::CounterboreSlot | Self::Slot)
+    }
 }
 
 /// One field of the data records of a hole.
@@ -191,6 +202,8 @@ fn record(bytes: &[u8], offset: usize) -> Option<HoleData> {
             1 => Some(Family::Counterbore),
             2 => Some(Family::Countersink),
             3 => Some(Family::Tapped),
+            7 => Some(Family::CounterboreSlot),
+            9 => Some(Family::Slot),
             _ => None,
         }),
         designation: Field::of(designation),

@@ -516,7 +516,9 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     let drawn = profile
         .and_then(|profile| hole_profile(reader.context, profile).map(ProfileEvidence::into_hole))
         .map(|hole| match family {
-            Some(Family::Counterbore) => hole.counterbored().unwrap_or(hole),
+            Some(Family::Counterbore | Family::CounterboreSlot) => {
+                hole.counterbored().unwrap_or(hole)
+            }
             _ => hole,
         });
     let owner = profile.and_then(|profile| reader.context.features.get(&profile.id));
@@ -688,6 +690,9 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     if start.is_none() {
         reader.unread("the start face of a hole");
     }
+    if family.is_some_and(Family::is_slot) {
+        reader.unread("the length and the direction of a slot");
+    }
     if family == Some(Family::Tapped) && thread.is_none() {
         reader.unread("the sizes of the thread of a hole");
         thread = Some(UNREAD_THREAD);
@@ -732,8 +737,8 @@ fn named_depth(reader: &mut Reader<'_>) -> Option<Dimension<cadmpeg_ir::scalar::
 /// The recess of a hole of `family`, its sizes unread.
 fn head(family: Family) -> HoleHead {
     match family {
-        Family::Drilled | Family::Tapped => HoleHead::Plain,
-        Family::Counterbore => HoleHead::Counterbore {
+        Family::Drilled | Family::Tapped | Family::Slot => HoleHead::Plain,
+        Family::Counterbore | Family::CounterboreSlot => HoleHead::Counterbore {
             diameter: None,
             depth: None,
         },

@@ -1780,6 +1780,23 @@ fn the_data_family_types_the_recess_and_the_thread_of_an_unread_shape() {
     assert_eq!(standard.standard.as_str(), "ISO");
     assert!(thread.major_diameter.is_none());
     assert!(unread.contains("the sizes of the thread of a hole"));
+    assert!(!unread.contains("the length and the direction of a slot"));
+}
+
+#[test]
+fn a_slot_family_keeps_its_section_and_leaves_the_slot_unread() {
+    let (hole, unread, _) = hole_with_data("", &hole_record(&data_header(1), 210, 7));
+    assert_eq!(
+        bore(&hole).head,
+        Some(HoleHead::Counterbore {
+            diameter: None,
+            depth: None
+        })
+    );
+    assert!(unread.contains("the length and the direction of a slot"));
+    let (hole, unread, _) = hole_with_data("", &hole_record(&data_header(0), 220, 9));
+    assert_eq!(bore(&hole).head, Some(HoleHead::Plain));
+    assert!(unread.contains("the length and the direction of a slot"));
 }
 
 #[test]

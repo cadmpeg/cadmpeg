@@ -91,6 +91,25 @@ fn any_parameter_names_frame_the_record() {
 }
 
 #[test]
+fn slot_families_type_a_slot() {
+    for (words, family) in [
+        ([230, 9], Family::Slot),
+        ([220, 9], Family::Slot),
+        ([210, 7], Family::CounterboreSlot),
+    ] {
+        let value = read(&data(
+            ["Label A", "Label B"],
+            words,
+            0,
+            ["GB", "Kind A", "M3"],
+        ));
+        assert_eq!(value.family, Field::Stated(family));
+        assert!(family.is_slot());
+    }
+    assert!(!Family::Counterbore.is_slot());
+}
+
+#[test]
 fn an_unstated_end_condition_and_a_blank_standard_stay_unread() {
     let mut bytes = data(["Dia.", "Depth"], [0, 5], 1, ["", "", ""]);
     bytes[8..12].copy_from_slice(&0x0426_0000u32.to_le_bytes());
