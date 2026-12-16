@@ -90,6 +90,7 @@ pub(crate) fn refine(
     let refiner = Refiner {
         ctx,
         supports,
+        hoisted_feet: hoist_feet(supports),
         seeds: RefCell::new([None, None]),
         refusal: RefCell::new(None),
     };
@@ -105,32 +106,30 @@ pub(crate) fn refine(
 /// Propagates an evaluator's resource refusal.
 pub(crate) fn stored_on_supports(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    chart: &CurveGeometry,
+    nurbs: &NurbsCurve,
     supports: [Support<'_, '_, '_>; 2],
 ) -> Result<bool, CodecError> {
+    if nurbs.degree() != 1 || nurbs.periodic() {
+        return Ok(false);
+    }
+    let NurbsPoles3::Polynomial { points } = nurbs.pole_rows() else {
+        return Ok(false);
+    };
+    if points.len() < 2
+        || supports
+            .iter()
+            .any(|support| matches!(support, Support::Analytic(surface) if !supported(surface)))
+    {
+        return Ok(false);
+    }
     let refiner = Refiner {
         ctx,
         supports,
+        hoisted_feet: hoist_feet(supports),
         seeds: RefCell::new([None, None]),
         refusal: RefCell::new(None),
     };
     let within = (|| -> Option<bool> {
-        let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = chart else {
-            return Some(false);
-        };
-        if nurbs.degree() != 1 || nurbs.periodic() {
-            return Some(false);
-        }
-        let NurbsPoles3::Polynomial { points } = nurbs.pole_rows() else {
-            return Some(false);
-        };
-        if points.len() < 2
-            || supports
-                .iter()
-                .any(|support| matches!(support, Support::Analytic(surface) if !supported(surface)))
-        {
-            return Some(false);
-        }
         if !point_within_supports(&refiner, points[0].get(), REFINED_CHORD_TOLERANCE_MM)? {
             return Some(false);
         }
@@ -185,8 +184,16 @@ fn finish<T>(refiner: Refiner<'_, '_>, result: Option<T>) -> Result<Option<T>, C
 struct Refiner<'a, 'ctx> {
     ctx: &'a cadmpeg_core::decode::DecodeContext<'ctx>,
     supports: [Support<'a, 'a, 'ctx>; 2],
+    hoisted_feet: [Option<evaluate::HoistedFoot>; 2],
     seeds: RefCell<[Option<Point2>; 2]>,
     refusal: RefCell<Option<CodecError>>,
+}
+
+fn hoist_feet(supports: [Support<'_, '_, '_>; 2]) -> [Option<evaluate::HoistedFoot>; 2] {
+    supports.map(|support| match support {
+        Support::Analytic(surface) => evaluate::HoistedFoot::new(surface),
+        Support::Pipe(_) | Support::Track(..) => None,
+    })
 }
 
 /// One support of a chart: an analytic surface, the pipe surface of a
@@ -674,20 +681,24 @@ fn support_foot(
 ) -> Option<(Point3, Vector3)> {
     match support {
         Support::Analytic(surface) => {
-            evaluate::analytic_surface_foot(surface, point).or_else(|| {
-                let seed = refiner.seeds.borrow()[slot];
-                match evaluate::nurbs_surface_foot_seeded(refiner.ctx, surface, point, seed) {
-                    Ok(Some((foot, normal, uv))) => {
-                        refiner.seeds.borrow_mut()[slot] = Some(uv);
-                        Some((foot, normal))
-                    }
-                    Ok(None) => None,
-                    Err(limit) => {
-                        refiner.refusal.borrow_mut().get_or_insert(limit);
-                        None
-                    }
+            if let Some(foot) = refiner.hoisted_feet[slot]
+                .as_ref()
+                .and_then(|hoisted| hoisted.foot(surface, point))
+            {
+                return Some(foot);
+            }
+            let seed = refiner.seeds.borrow()[slot];
+            match evaluate::nurbs_surface_foot_seeded(refiner.ctx, surface, point, seed) {
+                Ok(Some((foot, normal, uv))) => {
+                    refiner.seeds.borrow_mut()[slot] = Some(uv);
+                    Some((foot, normal))
                 }
-            })
+                Ok(None) => None,
+                Err(limit) => {
+                    refiner.refusal.borrow_mut().get_or_insert(limit);
+                    None
+                }
+            }
         }
         Support::Pipe(blend) => blend.pipe_foot(point),
         Support::Track(..) => None,

@@ -24,7 +24,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
-use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::{
@@ -532,6 +532,7 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
     let guided = model
         .inclusions
         .iter()
+        .filter(|inclusion| inclusion.guid.is_none())
         .map(|inclusion| {
             inclusion
                 .members
@@ -550,7 +551,7 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
         losses.push(AlibreLossCode::AssemblyMemberGuidUnmapped.note(format!(
             "{inclusions} inclusion(s) list {members} member(s) that state {guids} GUID(s) \
              (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of \
-             a subassembly); the occurrence carries the GUID of its inclusion only"
+             a subassembly); the inclusion has no GUID through which the occurrence can reference a native record"
         )));
     }
     losses
@@ -905,6 +906,18 @@ fn place(
             .map_err(CodecError::malformed)?;
         let mut fields = serde_json::Map::new();
         fields.insert("guid".to_owned(), serde_json::Value::String(guid.clone()));
+        fields.insert(
+            "members".to_owned(),
+            cadmpeg_core::json!(inclusion
+                .members
+                .iter()
+                .map(|member| cadmpeg_core::json!({
+                    "record": member.id,
+                    "guid": member.guid,
+                    "target": member.target,
+                }))
+                .collect::<Vec<_>>()),
+        );
         let record = cadmpeg_ir::NativeRecord::new(id.clone(), fields)?;
         build
             .ir
@@ -1252,30 +1265,29 @@ fn mate(
     };
     let (kind, alignment) = match constraint.kind {
         MateKind::Concentric => {
-            if let (Some((origin0, z0)), Some((origin1, z1))) = (first.world, second.world) {
-                // The axes of a concentric mate coincide in the placements of
-                // the file: parallel, and the second origin on the first axis.
-                let apart = [
-                    origin1[0] - origin0[0],
-                    origin1[1] - origin0[1],
-                    origin1[2] - origin0[2],
-                ];
-                let along = dot(apart, z0);
-                let off = norm([
-                    apart[0] - along * z0[0],
-                    apart[1] - along * z0[1],
-                    apart[2] - along * z0[2],
-                ]);
-                if !near(dot(z0, z1).abs(), 1.0) {
-                    return Err(
-                        "the axes are not parallel in the placements of the file".to_owned()
-                    );
-                }
-                if !near(off, 0.0) {
-                    return Err(format!(
-                        "the placements of the file put the axes {off} mm apart, and a concentric mate holds them together"
-                    ));
-                }
+            let (Some((origin0, z0)), Some((origin1, z1))) = (first.world, second.world) else {
+                return Err("an occurrence has no rigid placement to state the axes in".to_owned());
+            };
+            // The axes of a concentric mate coincide in the placements of
+            // the file: parallel, and the second origin on the first axis.
+            let apart = [
+                origin1[0] - origin0[0],
+                origin1[1] - origin0[1],
+                origin1[2] - origin0[2],
+            ];
+            let along = dot(apart, z0);
+            let off = norm([
+                apart[0] - along * z0[0],
+                apart[1] - along * z0[1],
+                apart[2] - along * z0[2],
+            ]);
+            if !near(dot(z0, z1).abs(), 1.0) {
+                return Err("the axes are not parallel in the placements of the file".to_owned());
+            }
+            if !near(off, 0.0) {
+                return Err(format!(
+                    "the placements of the file put the axes {off} mm apart, and a concentric mate holds them together"
+                ));
             }
             (JointKind::Concentric, None)
         }
@@ -1362,7 +1374,16 @@ fn mate(
                 connectors: [first.connector, second.connector],
                 kind,
                 alignment,
-                native_options: NativeOptions::new(),
+                native_options: NativeOptions::from([(
+                    cadmpeg_ir::codec_name!("alibre:mate-logicals"),
+                    NativeOption::List(
+                        constraint
+                            .flags
+                            .iter()
+                            .map(|flag| NativeOption::Bool(Dimension::Literal(*flag)))
+                            .collect(),
+                    ),
+                )]),
                 source_settings: NativeOptions::new(),
             })),
             assembly: None,
@@ -1395,8 +1416,8 @@ fn field_loss(constraints: &[Constraint]) -> Option<LossNote> {
         .map(|flag| if *flag { 'T' } else { 'F' })
         .collect::<String>();
     Some(AlibreLossCode::AssemblyConstraintFieldUnmapped.note(format!(
-        "{} constraint(s) state attributes that no joint carries: the logicals at attributes 3 to 6 and 8 of the mate \
-         operation, attributes 10 to 12 of a distance or angle mate, and attributes 2 to 5 of each operand; \
+        "{} constraint(s) state unmapped fields; mapped joints retain the logicals at attributes 3 to 6 and 8 as alibre:mate-logicals with unknown semantics; \
+         the joint omits attributes 10 to 12 of a distance or angle mate, and attributes 2 to 5 of each operand; \
          #{} {:?} states the logicals {flags}",
         constraints.len(),
         first.id,

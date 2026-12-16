@@ -17,6 +17,7 @@ use std::thread::ThreadId;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace, ResourceLimit};
 use cadmpeg_core::CodecError;
+#[cfg(test)]
 use cadmpeg_ir::eval::nurbs_projection::SurfaceKey;
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsError, NurbsPoleGrid, NurbsPoles3, NurbsSurface, WeightedPole3,
@@ -26,10 +27,9 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::index::FastBuildHasher;
-use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::scalar::NonZeroReal;
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::OrthonormalFrame3;
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 
 use crate::xt::carrier::geometry_work::projections::Projections;
 use crate::xt::emitted::blend_fit::{self, BlendFit, FitFailure, KeyAliases, Side, SolvedSpines};
@@ -70,13 +70,16 @@ pub struct ReplaySolves {
     state: Option<StateVersion>,
 }
 
+type RestateEdgeMemo = RwLock<Memo<(Option<[f64; 2]>, f64), CompactInputKey>>;
+type RestatePcurveMemo = RwLock<Memo<(f64, Option<(PcurveGeometry, f64)>), CompactInputKey>>;
+
 struct SharedSolves {
     blend_workers: AtomicUsize,
     projections: Arc<Projections>,
     spines: SolvedSpines,
-    sections: RwLock<Memo<Option<SolvedBlend>>>,
-    rolling: RwLock<Memo<Result<BlendFit, FitFailure>>>,
-    charts: RwLock<Memo<Option<RefinedChart>>>,
+    sections: RwLock<Memo<Option<SolvedBlend>, CompactInputKey>>,
+    rolling: RwLock<Memo<Result<BlendFit, FitFailure>, CompactInputKey>>,
+    charts: RwLock<Memo<Option<RefinedChart>, CompactInputKey>>,
     /// The budget of the blend and chart fits. The other solves have their
     /// own budget, so the edges that a state solves before its blend faces
     /// cannot take the entries of the fits.
@@ -85,19 +88,25 @@ struct SharedSolves {
     /// changed its boundary misses its section fit and can still span the
     /// stretch an earlier state fitted. These entries hold the surfaces of
     /// the section fits again, so they have their own budget.
-    stretches: RwLock<Memo<Option<BlendCache>>>,
+    stretches: RwLock<Memo<Option<BlendCache>, CompactInputKey>>,
     stretch_fits: Budget,
-    covers: RwLock<Memo<Option<bool>>>,
-    vertex_misses: RwLock<Memo<Option<f64>>>,
-    chart_ranges: RwLock<Memo<Option<ChartEdgeRange>>>,
-    edge_pcurves: RwLock<Memo<Result<NurbsPcurveResolution, NurbsError>>>,
-    surface_curves: RwLock<Memo<Option<NurbsCurve>>>,
+    covers: RwLock<Memo<Option<bool>, CompactInputKey>>,
+    vertex_misses: RwLock<Memo<Option<f64>, CompactInputKey>>,
+    chart_ranges: RwLock<Memo<Option<ChartEdgeRange>, CompactInputKey>>,
+    edge_pcurves: RwLock<Memo<Result<NurbsPcurveResolution, NurbsError>, CompactInputKey>>,
+    surface_curves: RwLock<Memo<Option<NurbsCurve>, CompactInputKey>>,
     edges: Budget,
-    curve_parameters: RwLock<Memo<InverseResolution<f64>>>,
-    surface_residuals: RwLock<Memo<Option<f64>>>,
+    curve_parameters: RwLock<Memo<InverseResolution<f64>, CompactInputKey>>,
+    surface_residuals: RwLock<Memo<Option<f64>, CompactInputKey>>,
     compact_edges: Budget,
     support_deviations: RwLock<CompactMemo<SupportDevKey, (u64, bool)>>,
     support_endpoint_checks: RwLock<CompactMemo<SupportEndpointKey, u8>>,
+    fin_endpoints: RwLock<Memo<Option<[Point3; 2]>, CompactInputKey>>,
+    fin_budget: Budget,
+    restate_edges: RestateEdgeMemo,
+    restate_pcurves: RestatePcurveMemo,
+    restate_budget: Budget,
+    waiting_flights: Arc<AtomicUsize>,
     compact_state: AtomicU64,
     compact_min_active: AtomicU64,
     next_state_ordinal: AtomicU64,
@@ -127,6 +136,12 @@ impl Default for SharedSolves {
             compact_edges: Budget::with_caps(COMPACT_EDGE_BYTES, COMPACT_EDGE_ENTRIES),
             support_deviations: RwLock::default(),
             support_endpoint_checks: RwLock::default(),
+            fin_endpoints: RwLock::default(),
+            fin_budget: Budget::with_caps(8 * 1024 * 1024, 16_384),
+            restate_edges: RwLock::default(),
+            restate_pcurves: RwLock::default(),
+            restate_budget: Budget::with_caps(4 * 1024 * 1024, 8_192),
+            waiting_flights: Arc::default(),
             compact_state: AtomicU64::default(),
             compact_min_active: AtomicU64::default(),
             next_state_ordinal: AtomicU64::default(),
@@ -141,15 +156,30 @@ type FaceFit = (
 );
 
 /// The changes along one main line and the solves scoped to its XMT namespace.
-#[derive(Default)]
 pub struct StateBaseline {
     marks: HashMap<u32, usize, FastBuildHasher>,
+    #[cfg(test)]
     changes: HashMap<u32, Vec<usize>, FastBuildHasher>,
-    faces: RwLock<Memo<FaceFit>>,
-    rails: RwLock<Memo<Option<usize>>>,
+    faces: RwLock<Memo<FaceFit, CompactInputKey>>,
+    rails: RwLock<Memo<Option<usize>, CompactInputKey>>,
     rail_budget: Budget,
-    charts: RwLock<Memo<Option<RefinedChart>>>,
+    charts: RwLock<Memo<Option<RefinedChart>, CompactInputKey>>,
     budget: Budget,
+}
+
+impl Default for StateBaseline {
+    fn default() -> Self {
+        Self {
+            marks: HashMap::default(),
+            #[cfg(test)]
+            changes: HashMap::default(),
+            faces: RwLock::default(),
+            rails: RwLock::default(),
+            rail_budget: Budget::with_caps(CACHE_BYTES, 16_384),
+            charts: RwLock::default(),
+            budget: Budget::with_caps(24 * 1024 * 1024, 16_384),
+        }
+    }
 }
 
 impl StateBaseline {
@@ -159,8 +189,11 @@ impl StateBaseline {
         primary: &crate::records::PrimaryRecords<'_>,
         deltas: &[crate::deltas::replay::Delta<'_>],
     ) -> Self {
-        let Some(changes) = crate::deltas::replay::dependencies::generations(primary, deltas)
-        else {
+        #[cfg(not(test))]
+        // discarded-value: primary is read only when test dependency stamping is compiled.
+        let _ = primary;
+        #[cfg(test)]
+        let Some(changes) = crate::deltas::replay::dependencies::generations(primary, deltas) else {
             return Self::default();
         };
         let marks = deltas
@@ -170,7 +203,16 @@ impl StateBaseline {
             .collect();
         Self {
             marks,
+            #[cfg(test)]
             changes,
+            ..Self::default()
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(marks: &[(u32, usize)]) -> Self {
+        Self {
+            marks: marks.iter().copied().collect(),
             ..Self::default()
         }
     }
@@ -179,10 +221,17 @@ impl StateBaseline {
 #[derive(Clone)]
 pub(crate) struct StateVersion {
     baseline: Arc<StateBaseline>,
+    waiting: Arc<AtomicUsize>,
+    #[cfg(test)]
     step: usize,
 }
 
+/// Wrapper distinguishing a cached `Option` hit from a cache miss.
+#[repr(transparent)]
+pub(crate) struct MemoHit<T>(pub(crate) T);
+
 impl StateVersion {
+    #[cfg(test)]
     pub(crate) fn stamp_parts(&self, id: &str) -> Option<(u32, u64)> {
         let xmt = id.split_once('#')?.1.parse::<u32>().ok()?;
         let generation = self
@@ -193,7 +242,8 @@ impl StateVersion {
         Some((xmt, u64_from_index(generation)))
     }
 
-    pub(crate) fn stamp(&self, key: &mut InputKey, id: &str) -> Option<()> {
+    #[cfg(test)]
+    pub(crate) fn stamp(&self, key: &mut impl KeySink, id: &str) -> Option<()> {
         let (xmt, generation) = self.stamp_parts(id)?;
         key.add([u64::from(xmt), generation].into_iter())
     }
@@ -201,15 +251,14 @@ impl StateVersion {
     pub(super) fn face(
         &self,
         ctx: &DecodeContext<'_>,
-        key: Option<InputKey>,
+        key: Option<CompactInputKey>,
         run: impl FnOnce() -> Result<FaceFit, CodecError>,
     ) -> Result<FaceFit, CodecError> {
         use super::project::site::{BlendCacheIssue, BlendUnsolved};
         let baseline = &self.baseline;
-        baseline.budget.solve(
-            ctx,
-            &[&baseline.faces, &baseline.charts],
-            &baseline.faces,
+        baseline.budget.solve_with_wait(
+            (ctx, Some(&self.waiting)),
+            (&[&baseline.faces, &baseline.charts], &baseline.faces),
             key,
             run,
             |(fit, issue)| {
@@ -229,14 +278,13 @@ impl StateVersion {
     pub(super) fn chart(
         &self,
         ctx: &DecodeContext<'_>,
-        key: Option<InputKey>,
+        key: Option<CompactInputKey>,
         run: impl FnOnce() -> Result<Option<RefinedChart>, CodecError>,
     ) -> Result<Option<RefinedChart>, CodecError> {
         let baseline = &self.baseline;
-        baseline.budget.solve(
-            ctx,
-            &[&baseline.faces, &baseline.charts],
-            &baseline.charts,
+        baseline.budget.solve_with_wait(
+            (ctx, Some(&self.waiting)),
+            (&[&baseline.faces, &baseline.charts], &baseline.charts),
             key,
             run,
             |chart| chart_bytes(chart.as_ref()),
@@ -289,11 +337,125 @@ struct Held {
     exhausted: Option<u64>,
 }
 
-struct Memo<T> {
-    entries: HashMap<InputKey, Entry<T>, FastBuildHasher>,
+pub(crate) trait MemoKey: Eq + std::hash::Hash + Clone + Send + Sync {
+    fn key_bytes(&self) -> u64;
+    fn shrink_storage(&mut self) {}
+}
+
+#[cfg(test)]
+impl MemoKey for InputKey {
+    fn key_bytes(&self) -> u64 {
+        self.bytes()
+    }
+
+    fn shrink_storage(&mut self) {
+        self.0.shrink_to_fit();
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct CompactInputKey {
+    words: u64,
+    digest: [u64; 4],
+}
+
+impl Default for CompactInputKey {
+    fn default() -> Self {
+        Self {
+            words: 0,
+            digest: Self::INIT_DIGEST,
+        }
+    }
+}
+
+impl CompactInputKey {
+    const SEEDS: [(u64, u32); 4] = [
+        (0x9e37_79b9_7f4a_7c15, 29),
+        (0xc2b2_ae3d_27d4_eb4f, 31),
+        (0x1656_67b1_9e37_79f9, 27),
+        (0x85eb_ca77_c2b2_ae63, 33),
+    ];
+    const INIT_DIGEST: [u64; 4] = [
+        0x243f_6a88_85a3_08d3_u64,
+        0x1319_8a2e_0370_7344_u64,
+        0xa409_3822_299f_31d0_u64,
+        0x082e_fa98_ec4e_6c89_u64,
+    ];
+
+    fn push_word(&mut self, word: u64) {
+        for (lane, &(mult, rot)) in Self::SEEDS.iter().enumerate() {
+            // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
+            self.digest[lane] = self.digest[lane].rotate_left(rot).wrapping_mul(mult) ^ word;
+        }
+    }
+
+    fn from_blend_inputs(inputs: &BlendInputs<'_>) -> Option<Self> {
+        let mut key = Self::default();
+        write_blend_inputs(&mut key, inputs)?;
+        Some(key)
+    }
+
+    pub(crate) fn clear(&mut self) {
+        KeySink::clear(self);
+    }
+
+    pub(crate) fn add(&mut self, words: impl ExactSizeIterator<Item = u64>) -> Option<()> {
+        KeySink::add(self, words)
+    }
+
+    pub(crate) fn numbers(&mut self, values: &[f64]) -> Option<()> {
+        KeySink::numbers(self, values)
+    }
+
+    pub(crate) fn points(&mut self, points: &[Point3]) -> Option<()> {
+        KeySink::points(self, points)
+    }
+
+    pub(crate) fn pcurve(&mut self, pcurve: &PcurveGeometry) -> Option<()> {
+        KeySink::pcurve(self, pcurve)
+    }
+
+    pub(crate) fn curve(&mut self, curve: &CurveGeometry) -> Option<()> {
+        KeySink::curve(self, curve)
+    }
+
+    pub(crate) fn solved_curve(&mut self, curve: &SolvedCurveGeometry) -> Option<()> {
+        KeySink::solved_curve(self, curve)
+    }
+
+    pub(crate) fn surface_geometry(&mut self, surface: &SurfaceGeometry) -> Option<()> {
+        KeySink::surface_geometry(self, surface)
+    }
+
+    pub(crate) fn surface(&mut self, surface: &SolvedSurfaceGeometry) -> Option<()> {
+        KeySink::surface(self, surface)
+    }
+
+    pub(crate) fn chart_supports(&mut self, supports: [Support<'_, '_, '_>; 2]) -> Option<()> {
+        KeySink::chart_supports(self, supports)
+    }
+}
+
+impl MemoKey for CompactInputKey {
+    fn key_bytes(&self) -> u64 {
+        u64_from_index(std::mem::size_of::<Self>())
+    }
+}
+
+struct Memo<T, K = CompactInputKey> {
+    entries: HashMap<K, Entry<T>, FastBuildHasher>,
     /// The solves a thread runs now. Another thread that needs one of them
     /// waits for its result instead of running it again.
-    running: HashMap<InputKey, Arc<Flight<T>>, FastBuildHasher>,
+    running: HashMap<K, Arc<Flight<T>>, FastBuildHasher>,
+}
+
+impl<T, K> Default for Memo<T, K> {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::default(),
+            running: HashMap::default(),
+        }
+    }
 }
 
 /// A solve's result and the decode operations it recorded.
@@ -343,14 +505,14 @@ impl<T: Clone> Flight<T> {
 
 /// Ends a running solve, on every return and unwind of the thread that runs
 /// it.
-struct Landing<'m, T> {
-    memo: &'m RwLock<Memo<T>>,
-    key: InputKey,
+struct Landing<'m, T, K: MemoKey = CompactInputKey> {
+    memo: &'m RwLock<Memo<T, K>>,
+    key: K,
     flight: Arc<Flight<T>>,
     outcome: Option<Shared<T>>,
 }
 
-impl<T> Drop for Landing<'_, T> {
+impl<T, K: MemoKey> Drop for Landing<'_, T, K> {
     fn drop(&mut self) {
         write_lock(self.memo).running.remove(&self.key);
         *lock(&self.flight.outcome) = self
@@ -385,15 +547,6 @@ fn write_lock<T>(rw: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
     rw.write().unwrap_or_else(PoisonError::into_inner)
 }
 
-impl<T> Default for Memo<T> {
-    fn default() -> Self {
-        Self {
-            entries: HashMap::default(),
-            running: HashMap::default(),
-        }
-    }
-}
-
 /// The memos of one budget, by the states that last used their entries.
 trait Generations {
     /// The least recent state before `state` that last used an entry.
@@ -403,7 +556,7 @@ trait Generations {
     fn evict(&self, state: u64) -> (u64, usize);
 }
 
-impl<T> Generations for RwLock<Memo<T>> {
+impl<T, K: MemoKey> Generations for RwLock<Memo<T, K>> {
     fn oldest_before(&self, state: u64) -> Option<u64> {
         read_lock(self)
             .entries
@@ -577,9 +730,16 @@ impl ReplaySolves {
     pub fn at_mark(&self, baseline: &Arc<StateBaseline>, mark: u32) -> Self {
         Self {
             shared: Arc::clone(&self.shared),
-            state: baseline.marks.get(&mark).map(|&step| StateVersion {
-                baseline: Arc::clone(baseline),
-                step,
+            state: baseline.marks.get(&mark).map(|&step| {
+                #[cfg(not(test))]
+                // discarded-value: step is read only by test dependency stamping.
+                let _ = step;
+                StateVersion {
+                    baseline: Arc::clone(baseline),
+                    waiting: Arc::clone(&self.shared.waiting_flights),
+                    #[cfg(test)]
+                    step,
+                }
             }),
         }
     }
@@ -598,7 +758,12 @@ impl ReplaySolves {
 
     pub(super) fn blend_workers_within(&self, requested: usize, limit: usize) -> BlendWorkers<'_> {
         let available = |active: usize| {
-            let Some(idle) = limit.checked_sub(active) else {
+            let waiting = self.shared.waiting_flights.load(Ordering::Relaxed);
+            let idle = match active.checked_sub(waiting) {
+                Some(busy) => limit.checked_sub(busy),
+                None => Some(limit),
+            };
+            let Some(idle) = idle else {
                 return 0;
             };
             let count = requested.min(idle);
@@ -713,6 +878,97 @@ impl ReplaySolves {
         Ok((maximum, complete))
     }
 
+    pub(crate) fn lookup_fin_endpoint(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: &CompactInputKey,
+    ) -> Option<MemoHit<Option<[Point3; 2]>>> {
+        self.shared
+            .fin_budget
+            .lookup(ctx, &self.shared.fin_endpoints, key)
+            .map(MemoHit)
+    }
+
+    pub(crate) fn fin_endpoint(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: Option<CompactInputKey>,
+        run: impl FnOnce() -> Result<Option<[Point3; 2]>, cadmpeg_core::decode::ResourceLimit>,
+    ) -> Result<Option<[Point3; 2]>, cadmpeg_core::decode::ResourceLimit> {
+        self.shared.fin_budget.solve_with_wait(
+            (ctx, Some(&self.shared.waiting_flights)),
+            (&[&self.shared.fin_endpoints], &self.shared.fin_endpoints),
+            key,
+            run,
+            |_| Some(u64_from_index(std::mem::size_of::<Option<[Point3; 2]>>())),
+        )
+    }
+
+    pub(crate) fn lookup_restate_chart_edge(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: &CompactInputKey,
+    ) -> Option<(Option<[f64; 2]>, f64)> {
+        self.shared
+            .restate_budget
+            .lookup(ctx, &self.shared.restate_edges, key)
+    }
+
+    pub(crate) fn restate_chart_edge(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: Option<CompactInputKey>,
+        run: impl FnOnce() -> Result<(Option<[f64; 2]>, f64), CodecError>,
+    ) -> Result<(Option<[f64; 2]>, f64), CodecError> {
+        self.shared.restate_budget.solve(
+            ctx,
+            &[&self.shared.restate_edges, &self.shared.restate_pcurves],
+            &self.shared.restate_edges,
+            key,
+            run,
+            |_| {
+                Some(u64_from_index(
+                    std::mem::size_of::<(Option<[f64; 2]>, f64)>(),
+                ))
+            },
+        )
+    }
+
+    pub(crate) fn lookup_restate_chart_pcurve(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: &CompactInputKey,
+    ) -> Option<(f64, Option<(PcurveGeometry, f64)>)> {
+        self.shared
+            .restate_budget
+            .lookup(ctx, &self.shared.restate_pcurves, key)
+    }
+
+    pub(crate) fn restate_chart_pcurve(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: Option<CompactInputKey>,
+        run: impl FnOnce() -> Result<(f64, Option<(PcurveGeometry, f64)>), CodecError>,
+    ) -> Result<(f64, Option<(PcurveGeometry, f64)>), CodecError> {
+        let res = self.shared.restate_budget.solve(
+            ctx,
+            &[&self.shared.restate_edges, &self.shared.restate_pcurves],
+            &self.shared.restate_pcurves,
+            key,
+            run,
+            |(_, replacement)| {
+                let extra = replacement
+                    .as_ref()
+                    .map_or(Some(0), |(geom, _)| pcurve_bytes(geom))?;
+                extra.checked_add(u64_from_index(std::mem::size_of::<(
+                    f64,
+                    Option<(PcurveGeometry, f64)>,
+                )>()))
+            },
+        );
+        res
+    }
+
     pub(crate) fn cached_support_endpoint_check(
         &self,
         ctx: &DecodeContext<'_>,
@@ -750,18 +1006,20 @@ impl ReplaySolves {
     pub(crate) fn rail_order(
         &self,
         ctx: &DecodeContext<'_>,
-        key: Option<InputKey>,
+        key: Option<CompactInputKey>,
         run: impl FnOnce() -> Result<Option<usize>, ResourceLimit>,
     ) -> Result<Option<usize>, ResourceLimit> {
         let Some(state) = self.version() else {
             return run();
         };
         let baseline = &state.baseline;
-        baseline
-            .rail_budget
-            .solve(ctx, &[&baseline.rails], &baseline.rails, key, run, |_| {
-                Some(0)
-            })
+        baseline.rail_budget.solve_with_wait(
+            (ctx, Some(&self.shared.waiting_flights)),
+            (&[&baseline.rails], &baseline.rails),
+            key,
+            run,
+            |_| Some(0),
+        )
     }
 
     /// Read rail orders in input order, sharing worker capacity with blend fits.
@@ -777,18 +1035,22 @@ impl ReplaySolves {
         items: &[I],
         read: impl Fn(&DecodeContext<'_>, &I) -> Result<Option<usize>, ResourceLimit> + Sync,
     ) -> Result<Vec<Option<usize>>, ResourceLimit> {
-        let permit = solves.map(|shared| shared.blend_workers(workers.min(items.len())));
-        let mut starts = match (solves, &permit) {
-            (Some(shared), Some(permit)) => ctx.fork_prefix(permit.count, items, |ctx, item| {
-                shared.with_projections(|| read(ctx, item)).ok()
-            }),
-            _ => Vec::new(),
+        let leased = workers.min(items.len());
+        let permit = solves.map(|shared| shared.blend_workers(leased));
+        let fork_workers = permit.as_ref().map_or(leased, |permit| permit.count);
+        let shared_projections = solves.map(|site| &site.shared.projections);
+        let mut starts = if fork_workers > 1 {
+            ctx.fork_prefix(fork_workers, items, |ctx, item| {
+                Projections::scoped(shared_projections, || read(ctx, item)).ok()
+            })
+        } else {
+            Vec::new()
         };
         drop(permit);
         if starts.len() == items.len() {
             return Ok(starts);
         }
-        Projections::scoped(solves.map(|site| &site.shared.projections), || {
+        Projections::scoped(shared_projections, || {
             for item in items.iter().skip(starts.len()) {
                 starts.push(read(ctx, item)?);
             }
@@ -851,6 +1113,8 @@ impl ReplaySolves {
             &self.shared.fits,
             &self.shared.stretch_fits,
             &self.shared.edges,
+            &self.shared.fin_budget,
+            &self.shared.restate_budget,
             &self.shared.compact_edges,
         ] {
             budget.state.fetch_max(ordinal, Ordering::Relaxed);
@@ -878,6 +1142,8 @@ impl ReplaySolves {
             &self.shared.fits,
             &self.shared.stretch_fits,
             &self.shared.edges,
+            &self.shared.fin_budget,
+            &self.shared.restate_budget,
             &self.shared.compact_edges,
         ] {
             budget.min_active.store(min_active, Ordering::Relaxed);
@@ -887,8 +1153,8 @@ impl ReplaySolves {
     fn fit<T: Clone>(
         &self,
         ctx: &DecodeContext<'_>,
-        memo: &RwLock<Memo<T>>,
-        key: Option<InputKey>,
+        memo: &RwLock<Memo<T, CompactInputKey>>,
+        key: Option<CompactInputKey>,
         run: impl FnOnce() -> Result<T, CodecError>,
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
     ) -> Result<T, CodecError> {
@@ -897,16 +1163,20 @@ impl ReplaySolves {
             &self.shared.rolling,
             &self.shared.charts,
         ];
-        self.shared
-            .fits
-            .solve(ctx, &group, memo, key, run, heap_bytes)
+        self.shared.fits.solve_with_wait(
+            (ctx, Some(&self.shared.waiting_flights)),
+            (&group, memo),
+            key,
+            run,
+            heap_bytes,
+        )
     }
 
     fn edge<T: Clone>(
         &self,
         ctx: &DecodeContext<'_>,
-        memo: &RwLock<Memo<T>>,
-        key: Option<InputKey>,
+        memo: &RwLock<Memo<T, CompactInputKey>>,
+        key: Option<CompactInputKey>,
         run: impl FnOnce() -> Result<T, CodecError>,
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
     ) -> Result<T, CodecError> {
@@ -925,8 +1195,8 @@ impl ReplaySolves {
     fn compact_edge<T: Clone>(
         &self,
         ctx: &DecodeContext<'_>,
-        memo: &RwLock<Memo<T>>,
-        key: Option<InputKey>,
+        memo: &RwLock<Memo<T, CompactInputKey>>,
+        key: Option<CompactInputKey>,
         run: impl FnOnce() -> Result<T, CodecError>,
     ) -> Result<T, CodecError> {
         let group: [&dyn Generations; 2] = [
@@ -955,7 +1225,7 @@ impl ReplaySolves {
             return run();
         };
         let key = (|| {
-            let mut key = InputKey::default();
+            let mut key = CompactInputKey::default();
             key.nurbs_curve(curve)?;
             key.points(&[point])?;
             Some(key)
@@ -978,7 +1248,7 @@ impl ReplaySolves {
         run: impl FnOnce() -> Result<Option<f64>, CodecError>,
     ) -> Result<Option<f64>, CodecError> {
         let key = (|| {
-            let mut key = InputKey::default();
+            let mut key = CompactInputKey::default();
             key.surface(surface)?;
             key.points(&[point])?;
             key.numbers(&[tolerance])?;
@@ -1009,7 +1279,7 @@ impl ReplaySolves {
         solves.fit(
             ctx,
             &solves.shared.sections,
-            InputKey::new(inputs),
+            CompactInputKey::from_blend_inputs(inputs),
             run,
             |fit| surface_bytes(fit.as_ref().map(|fit| &fit.cache.surface)),
         )
@@ -1026,7 +1296,7 @@ impl ReplaySolves {
             return fit();
         };
         let key = (|| {
-            let mut key = InputKey::default();
+            let mut key = CompactInputKey::default();
             key.curve(inputs.spine)?;
             for support in inputs.supports {
                 key.surface(support)?;
@@ -1065,7 +1335,7 @@ impl ReplaySolves {
             return blend_fit::fit(ctx, spine, sides, signed_radius, vertices, solved_spines);
         };
         let key = (|| {
-            let mut key = InputKey::default();
+            let mut key = CompactInputKey::default();
             let mut aliases = KeyAliases::new();
             key.curve(spine)?;
             for side in &sides {
@@ -1101,7 +1371,7 @@ impl ReplaySolves {
             return run();
         };
         let key = (|| {
-            let mut key = InputKey::default();
+            let mut key = CompactInputKey::default();
             key.add([0].into_iter())?;
             key.curve(chart)?;
             key.chart_supports(supports)?;
@@ -1132,7 +1402,7 @@ impl ReplaySolves {
             return run();
         };
         let key = (|| {
-            let mut key = InputKey::default();
+            let mut key = CompactInputKey::default();
             key.curve(spine)?;
             key.nurbs_surface(&cache.surface)?;
             key.numbers(&[cache.fit_tolerance, allowed])?;
@@ -1161,7 +1431,7 @@ impl ReplaySolves {
             return run();
         };
         let key = (|| {
-            let mut key = InputKey::default();
+            let mut key = CompactInputKey::default();
             key.curve(spine)?;
             key.nurbs_surface(&cache.surface)?;
             key.points(vertices)?;
@@ -1188,7 +1458,7 @@ impl ReplaySolves {
             return run();
         };
         let key = (|| {
-            let mut key = InputKey::default();
+            let mut key = CompactInputKey::default();
             key.nurbs_surface(surface)?;
             key.nurbs_curve(curve)?;
             key.numbers(&range)?;
@@ -1236,7 +1506,7 @@ impl ReplaySolves {
             return run();
         };
         let key = (|| {
-            let mut key = InputKey::default();
+            let mut key = CompactInputKey::default();
             match support {
                 carrier::Support::Surface(surface) => {
                     key.add([2].into_iter())?;
@@ -1262,12 +1532,37 @@ enum Found<T> {
 }
 
 impl Budget {
-    fn solve<T: Clone, E>(
+    fn lookup<T: Clone, K: MemoKey>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        memo: &RwLock<Memo<T, K>>,
+        key: &K,
+    ) -> Option<T> {
+        let state = self.state.load(Ordering::Relaxed);
+        let hit = read_lock(memo).entries.get(key).map(|entry| {
+            entry.used.store(state, Ordering::Relaxed);
+            (entry.result.clone(), Arc::clone(&entry.trace))
+        });
+        hit.and_then(|(result, trace)| ctx.accept_trace(&trace).then_some(result))
+    }
+
+    fn solve<T: Clone, K: MemoKey, E>(
         &self,
         ctx: &DecodeContext<'_>,
         group: &[&dyn Generations],
-        memo: &RwLock<Memo<T>>,
-        key: Option<InputKey>,
+        memo: &RwLock<Memo<T, K>>,
+        key: Option<K>,
+        run: impl FnOnce() -> Result<T, E>,
+        heap_bytes: impl FnOnce(&T) -> Option<u64>,
+    ) -> Result<T, E> {
+        self.solve_with_wait((ctx, None), (group, memo), key, run, heap_bytes)
+    }
+
+    fn solve_with_wait<T: Clone, K: MemoKey, E>(
+        &self,
+        (ctx, wait_counter): (&DecodeContext<'_>, Option<&AtomicUsize>),
+        (group, memo): (&[&dyn Generations], &RwLock<Memo<T, K>>),
+        key: Option<K>,
         run: impl FnOnce() -> Result<T, E>,
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
     ) -> Result<T, E> {
@@ -1310,7 +1605,19 @@ impl Budget {
                 return run();
             }
             Found::Running(flight) => {
-                return match flight.wait() {
+                struct WaitGuard<'a>(&'a AtomicUsize);
+                impl Drop for WaitGuard<'_> {
+                    fn drop(&mut self) {
+                        self.0.fetch_sub(1, Ordering::Relaxed);
+                    }
+                }
+                let wait_guard = wait_counter.map(|w| {
+                    w.fetch_add(1, Ordering::Relaxed);
+                    WaitGuard(w)
+                });
+                let res = flight.wait();
+                drop(wait_guard);
+                return match res {
                     Some((result, trace)) if ctx.accept_trace(&trace) => Ok(result),
                     _ => run(),
                 };
@@ -1328,9 +1635,9 @@ impl Budget {
         if ctx.resource_refusal().is_none() {
             let trace = Arc::new(trace);
             landing.outcome = Some((result.clone(), Arc::clone(&trace)));
-            key.0.shrink_to_fit();
+            key.shrink_storage();
             let bytes = (|| {
-                key.bytes()
+                key.key_bytes()
                     .checked_add(trace.retained_bytes_estimate())?
                     .checked_add(heap_bytes(&result)?)
             })();
@@ -1450,43 +1757,24 @@ fn chart_bytes(chart: Option<&RefinedChart>) -> Option<u64> {
     curve_bytes(chart.map(|chart| &chart.curve))
 }
 
-/// Exact solve inputs, including the sign of zero on every floating lane.
-#[derive(Clone, Default, PartialEq, Eq, Hash)]
-pub(crate) struct InputKey(Vec<u64>);
+pub(crate) trait KeySink {
+    fn clear(&mut self);
+    fn add(&mut self, words: impl ExactSizeIterator<Item = u64>) -> Option<()>;
+    fn nurbs_surface(&mut self, surface: &NurbsSurface) -> Option<()>;
 
-impl InputKey {
-    fn new(inputs: &BlendInputs<'_>) -> Option<Self> {
-        let BlendInputs {
-            spine,
-            supports: [first, second],
-            radius,
-            boundary,
-            vertices,
-            tolerance,
-        } = *inputs;
-        let mut key = Self::default();
-        key.curve(spine)?;
-        key.surface(first)?;
-        key.surface(second)?;
-        key.numbers(&[radius, tolerance])?;
-        key.points(boundary)?;
-        key.points(vertices)?;
-        Some(key)
-    }
-
-    pub(crate) fn bytes(&self) -> u64 {
-        u64_from_index(self.0.capacity()) * u64_from_index(std::mem::size_of::<u64>())
-    }
-
-    pub(crate) fn add(&mut self, words: impl ExactSizeIterator<Item = u64>) -> Option<()> {
-        if self.0.len().checked_add(words.len())? > KEY_WORDS {
-            return None;
+    fn text(&mut self, value: &str) -> Option<()> {
+        let bytes = value.as_bytes();
+        self.add([u64_from_index(bytes.len())].into_iter())?;
+        for chunk in bytes.chunks(8) {
+            let mut buf = [0_u8; 8];
+            buf[..chunk.len()].copy_from_slice(chunk);
+            // endian-exception: reconstructed-scalar
+            self.add([u64::from_le_bytes(buf)].into_iter())?;
         }
-        self.0.extend(words);
         Some(())
     }
 
-    pub(crate) fn numbers(&mut self, values: &[f64]) -> Option<()> {
+    fn numbers(&mut self, values: &[f64]) -> Option<()> {
         self.add(values.iter().map(|value| value.to_bits()))
     }
 
@@ -1495,15 +1783,7 @@ impl InputKey {
         self.numbers(values)
     }
 
-    fn parameters(&mut self, points: &[Point2]) -> Option<()> {
-        self.add([u64_from_index(points.len())].into_iter())?;
-        for point in points {
-            self.numbers(&[point.u, point.v])?;
-        }
-        Some(())
-    }
-
-    pub(crate) fn points(&mut self, points: &[Point3]) -> Option<()> {
+    fn points(&mut self, points: &[Point3]) -> Option<()> {
         self.add([u64_from_index(points.len())].into_iter())?;
         for &point in points {
             self.numbers(&<[f64; 3]>::from(point))?;
@@ -1517,10 +1797,21 @@ impl InputKey {
         self.numbers(&<[f64; 3]>::from(*frame.reference().as_raw()))
     }
 
-    pub(crate) fn pcurve(&mut self, pcurve: &PcurveGeometry) -> Option<()> {
+    fn pcurve(&mut self, pcurve: &PcurveGeometry) -> Option<()> {
         if let PcurveGeometry::Line(line) = pcurve {
             self.add([0].into_iter())?;
-            return self.parameters(&[line.origin().get(), *line.direction().as_raw()]);
+            let origin = line.origin().get();
+            let dir = *line.direction().as_raw();
+            return self.add(
+                [
+                    2,
+                    origin.u.to_bits(),
+                    origin.v.to_bits(),
+                    dir.u.to_bits(),
+                    dir.v.to_bits(),
+                ]
+                .into_iter(),
+            );
         }
         self.add([1].into_iter())?;
         let PcurveGeometry::Nurbs { nurbs } = pcurve else {
@@ -1528,36 +1819,32 @@ impl InputKey {
         };
         self.add([u64::from(nurbs.degree()), u64::from(nurbs.periodic())].into_iter())?;
         self.list(nurbs.knots().as_slice())?;
-        self.parameters(
-            &nurbs
-                .control_points()
-                .into_iter()
-                .map(FinitePoint2::get)
-                .collect::<Vec<_>>(),
-        )?;
+        let points = nurbs.control_points();
+        self.add([u64_from_index(points.len())].into_iter())?;
+        for p in points {
+            let pt = p.get();
+            self.numbers(&[pt.u, pt.v])?;
+        }
         match nurbs.weights() {
             Some(weights) => {
-                self.add([1].into_iter())?;
-                self.list(
-                    &weights
-                        .into_iter()
-                        .map(NonZeroReal::get)
-                        .collect::<Vec<_>>(),
-                )?;
+                self.add([1, u64_from_index(weights.len())].into_iter())?;
+                for w in weights {
+                    self.numbers(&[w.get()])?;
+                }
             }
             None => self.add([0].into_iter())?,
         }
         Some(())
     }
 
-    pub(crate) fn curve(&mut self, curve: &CurveGeometry) -> Option<()> {
+    fn curve(&mut self, curve: &CurveGeometry) -> Option<()> {
         let CurveGeometry::Solved(curve) = curve else {
             return None;
         };
         self.solved_curve(curve)
     }
 
-    pub(crate) fn solved_curve(&mut self, curve: &SolvedCurveGeometry) -> Option<()> {
+    fn solved_curve(&mut self, curve: &SolvedCurveGeometry) -> Option<()> {
         match curve {
             SolvedCurveGeometry::Nurbs(curve) => {
                 self.add([0].into_iter())?;
@@ -1582,14 +1869,14 @@ impl InputKey {
         }
     }
 
-    pub(crate) fn surface_geometry(&mut self, surface: &SurfaceGeometry) -> Option<()> {
+    fn surface_geometry(&mut self, surface: &SurfaceGeometry) -> Option<()> {
         let SurfaceGeometry::Solved(surface) = surface else {
             return None;
         };
         self.surface(surface)
     }
 
-    pub(crate) fn surface(&mut self, surface: &SolvedSurfaceGeometry) -> Option<()> {
+    fn surface(&mut self, surface: &SolvedSurfaceGeometry) -> Option<()> {
         match surface {
             SolvedSurfaceGeometry::Nurbs(surface) => {
                 self.add([0].into_iter())?;
@@ -1627,7 +1914,7 @@ impl InputKey {
         }
     }
 
-    pub(super) fn nurbs_curve(&mut self, curve: &NurbsCurve) -> Option<()> {
+    fn nurbs_curve(&mut self, curve: &NurbsCurve) -> Option<()> {
         self.add([u64::from(curve.degree()), u64::from(curve.periodic())].into_iter())?;
         self.list(curve.knots().as_slice())?;
         match curve.pole_rows() {
@@ -1648,11 +1935,10 @@ impl InputKey {
         Some(())
     }
 
-    fn nurbs_surface(&mut self, surface: &NurbsSurface) -> Option<()> {
-        self.add(SurfaceKey::new(surface)?.words().iter().copied())
-    }
-
-    fn chart_supports(&mut self, supports: [Support<'_, '_, '_>; 2]) -> Option<()> {
+    fn chart_supports(&mut self, supports: [Support<'_, '_, '_>; 2]) -> Option<()>
+    where
+        Self: Sized,
+    {
         let mut aliases = KeyAliases::new();
         for support in supports {
             match support {
@@ -1671,6 +1957,132 @@ impl InputKey {
             }
         }
         Some(())
+    }
+}
+
+fn write_blend_inputs(key: &mut impl KeySink, inputs: &BlendInputs<'_>) -> Option<()> {
+    let BlendInputs {
+        spine,
+        supports: [first, second],
+        radius,
+        boundary,
+        vertices,
+        tolerance,
+    } = *inputs;
+    key.curve(spine)?;
+    key.surface(first)?;
+    key.surface(second)?;
+    key.numbers(&[radius, tolerance])?;
+    key.points(boundary)?;
+    key.points(vertices)?;
+    Some(())
+}
+
+impl KeySink for CompactInputKey {
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    fn add(&mut self, words: impl ExactSizeIterator<Item = u64>) -> Option<()> {
+        let next_words = self.words.checked_add(u64_from_index(words.len()))?;
+        if next_words > u64_from_index(KEY_WORDS) {
+            return None;
+        }
+        self.words = next_words;
+        for word in words {
+            self.push_word(word);
+        }
+        Some(())
+    }
+
+    fn nurbs_surface(&mut self, surface: &NurbsSurface) -> Option<()> {
+        self.add(
+            [
+                u64::from(surface.u_degree()),
+                u64::from(surface.v_degree()),
+                u64::from(surface.u_periodic()),
+                u64::from(surface.v_periodic()),
+                u64::from(surface.normal_reversed()),
+            ]
+            .into_iter(),
+        )?;
+        match surface.cache_fit_tolerance() {
+            Some(tol) => self.add([1, tol.get().to_bits()].into_iter())?,
+            None => self.add([0].into_iter())?,
+        }
+        self.list(surface.u_knots().as_slice())?;
+        self.list(surface.v_knots().as_slice())?;
+        match surface.pole_grid() {
+            NurbsPoleGrid::Polynomial { rows } => {
+                self.add([0, u64_from_index(rows.len())].into_iter())?;
+                for row in rows {
+                    self.add([u64_from_index(row.len())].into_iter())?;
+                    for pole in row {
+                        self.numbers(&<[f64; 3]>::from(pole.get()))?;
+                    }
+                }
+            }
+            NurbsPoleGrid::Rational { rows } => {
+                self.add([1, u64_from_index(rows.len())].into_iter())?;
+                for row in rows {
+                    self.add([u64_from_index(row.len())].into_iter())?;
+                    for pole in row {
+                        self.numbers(&<[f64; 3]>::from(pole.point.get()))?;
+                        self.numbers(&[pole.weight.get()])?;
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+}
+
+/// Exact solve inputs, including the sign of zero on every floating lane.
+#[cfg(test)]
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+pub(crate) struct InputKey(Vec<u64>);
+
+#[cfg(test)]
+impl KeySink for InputKey {
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    fn add(&mut self, words: impl ExactSizeIterator<Item = u64>) -> Option<()> {
+        if self.0.len().checked_add(words.len())? > KEY_WORDS {
+            return None;
+        }
+        self.0.extend(words);
+        Some(())
+    }
+
+    fn nurbs_surface(&mut self, surface: &NurbsSurface) -> Option<()> {
+        self.add(SurfaceKey::new(surface)?.words().iter().copied())
+    }
+}
+
+#[cfg(test)]
+impl InputKey {
+    fn new(inputs: &BlendInputs<'_>) -> Option<Self> {
+        let mut key = Self::default();
+        write_blend_inputs(&mut key, inputs)?;
+        Some(key)
+    }
+
+    pub(crate) fn bytes(&self) -> u64 {
+        u64_from_index(self.0.capacity()) * u64_from_index(std::mem::size_of::<u64>())
+    }
+
+    pub(crate) fn add(&mut self, words: impl ExactSizeIterator<Item = u64>) -> Option<()> {
+        KeySink::add(self, words)
+    }
+
+    pub(crate) fn curve(&mut self, curve: &CurveGeometry) -> Option<()> {
+        KeySink::curve(self, curve)
+    }
+
+    pub(crate) fn surface_geometry(&mut self, surface: &SurfaceGeometry) -> Option<()> {
+        KeySink::surface_geometry(self, surface)
     }
 }
 

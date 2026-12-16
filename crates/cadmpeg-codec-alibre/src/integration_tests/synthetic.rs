@@ -934,11 +934,14 @@ fn the_occurrence_carries_the_guid_of_its_inclusion() {
 }
 
 #[test]
-fn a_member_guid_is_reported_once_for_all_inclusions() {
-    let synth = Synth::new(vec![
+fn a_member_guid_without_an_inclusion_guid_is_reported_once() {
+    let mut synth = Synth::new(vec![
         Inc::new("a/asm_box", BOX_GUID),
         Inc::new("a/asm_box", BOX_GUID),
     ]);
+    for inclusion in &mut synth.inclusions {
+        inclusion.occurrence_guid = false;
+    }
     let result = decode_synth(&synth, &Beside::parts());
     let losses = losses_of(&result, AlibreLossCode::AssemblyMemberGuidUnmapped);
     assert_eq!(losses.len(), 1, "{losses:?}");
@@ -953,7 +956,10 @@ fn a_member_guid_is_reported_once_for_all_inclusions() {
 fn a_nested_member_counts_both_of_its_guids() {
     let mut nested = Inc::new("a/asm_box", BOX_GUID);
     nested.nested = Some(false);
-    let synth = Synth::new(vec![nested, Inc::new("a/asm_box", BOX_GUID)]);
+    let mut synth = Synth::new(vec![nested, Inc::new("a/asm_box", BOX_GUID)]);
+    for inclusion in &mut synth.inclusions {
+        inclusion.occurrence_guid = false;
+    }
     let result = decode_synth(&synth, &Beside::parts());
     let losses = losses_of(&result, AlibreLossCode::AssemblyMemberGuidUnmapped);
     assert_eq!(losses.len(), 1, "{losses:?}");
@@ -1173,4 +1179,20 @@ fn constraints_on_datums_state_joints_and_the_others_are_reported() {
         count_loss(&result, AlibreLossCode::AssemblyConstraintFieldUnmapped),
         1
     );
+}
+
+#[test]
+fn an_available_invalid_member_is_undecoded_not_unavailable() {
+    let synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
+    let files = Beside::with(vec![("asm_box.AD_PRT".to_owned(), vec![0; 512])]);
+    let result = decode_synth(&synth, &files);
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyMemberUnavailable),
+        0
+    );
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyMemberUndecoded),
+        1
+    );
+    assert_eq!(files.asked.borrow().len(), 1);
 }
