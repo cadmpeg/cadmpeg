@@ -281,12 +281,14 @@ use super::feature::{feature, isclass, isver, objat, ver_or, FFFEFF, M12345, TWO
 use super::refs::refblock;
 use crate::layout::block_definition_identity as block_identity;
 use crate::layout::compact_mirror_plane_tail as compact_plane;
+use crate::layout::compact_plane_box_lead_before_9000 as plane_box_9000;
 use crate::layout::context_vertex_name_tail as name_tail;
 use crate::layout::edge_context_lead_narrow as edge_lead_narrow;
 use crate::layout::face_support_two_sentinel as wide_support;
 use crate::layout::face_support_two_sentinel_narrow as narrow_support;
 use crate::layout::mfc_new_class_header as class_head;
 use crate::layout::named_two_sentinel_sketch_handle as named_handle;
+use crate::layout::named_two_sentinel_sketch_handle_before_9000 as named_handle_9000;
 use crate::layout::named_two_word_sketch_handle as two_word;
 use crate::layout::relation_handle_cell_narrow as handle_cell;
 use crate::layout::sketch_block_map_entry as block_map;
@@ -295,6 +297,18 @@ use crate::layout::sketch_dimension_tail_before_8000 as dim_tail_8000;
 use crate::layout::sketch_pattern_member_relation as pattern_member;
 use crate::layout::sketch_relation_head_10000 as relation_head_10000;
 use crate::layout::sketch_relation_head_before_10000 as relation_head;
+use crate::layout::temp_axis_pair_block_before_9000 as temp_axis_9000;
+
+/// The first `swVersion` whose two-sentinel handle blocks write eight more zero bytes after their
+/// version: before a plane's box or geometry, a named handle's name or a temporary axis's values
+/// (§2.3).
+const HANDLE_GAP_VERSION: u32 = 9000;
+
+/// Whether the reader's file declares a `swVersion` below [`HANDLE_GAP_VERSION`]. A stream of no
+/// declared version reads as the later layout.
+pub(crate) fn before_handle_gap(r: &Reader<'_>) -> bool {
+    ver_or(r, HANDLE_GAP_VERSION) < HANDLE_GAP_VERSION
+}
 
 /// The rule state shared by the sketch rules.
 #[derive(Debug, Clone, Copy, Default)]
@@ -4369,6 +4383,12 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
         } else {
             0
         };
+    // Before 9000 the block's tail is shorter.
+    let block_len = if before_handle_gap(reader) {
+        named_handle_9000::LEN
+    } else {
+        named_handle::LEN
+    };
     let sentinels = || {
         let version = block + named_handle::VERSION;
         reader.eq(block + named_handle::FIRST_SENTINEL, &M12345[..8])
@@ -4378,17 +4398,19 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
             )
             && (reader.zeros(version, named_handle::TAIL - named_handle::VERSION)
                 || is_handle_block_version(reader, version))
-            && reader.zeros(
-                block + named_handle::TAIL,
-                named_handle::LEN - named_handle::TAIL,
-            )
-            && reader.eq(block + named_handle::LEN, &[0xff, 0xfe, 0xff])
+            && reader.zeros(block + named_handle::TAIL, block_len - named_handle::TAIL)
+            && reader.eq(block + block_len, &[0xff, 0xfe, 0xff])
     };
-    if (eclass == Some("moCompVertex_c") || (in_extent && eclass == Some("moCompFace_c")))
-        && reader.zeros(at, NAMED_VERTEX_LEAD)
-        && (sentinels() || named_words_block(reader, block))
-    {
-        reader.p = block + named_handle::LEN;
+    let named_len = if sentinels() {
+        Some(block_len)
+    } else {
+        named_words_block(reader, block).then_some(two_word::LEN)
+    };
+    if let Some(len) = named_len.filter(|_| {
+        (eclass == Some("moCompVertex_c") || (in_extent && eclass == Some("moCompFace_c")))
+            && reader.zeros(at, NAMED_VERTEX_LEAD)
+    }) {
+        reader.p = block + len;
         let nm = V::Str(reader.cstring()?);
         return Ok(V::List(vec![V::from(entry), V::None, nm]));
     }
@@ -5592,11 +5614,17 @@ fn handle_body_length(
     Some((body + head + SLOT_HANDLE_CELL, nested))
 }
 
+/// The values of each u16 that opens the tail of a dimension before swVersion 8000.
+const SHORT_TAIL_WORDS: std::ops::RangeInclusive<u16> = 1..=3;
+
 /// Whether the tail of a dimension before swVersion 8000 stands at `at`.
 fn short_tail_at(r: &Reader<'_>, at: usize) -> bool {
-    r.eq(at + dim_tail_8000::ONES, &dim_tail_8000::ONES_VALUE)
-        && r.pu32(at + dim_tail_8000::ZERO)
-            .is_ok_and(|word| word == dim_tail_8000::ZERO_VALUE)
+    (0..3).all(|i| {
+        r.pu16(at + dim_tail_8000::WORDS + 2 * i)
+            .is_ok_and(|word| SHORT_TAIL_WORDS.contains(&word))
+    }) && r
+        .pu32(at + dim_tail_8000::ZERO)
+        .is_ok_and(|word| word == dim_tail_8000::ZERO_VALUE)
 }
 
 /// The count of handle objects from the reader's position and the offset of the tail that
@@ -5668,6 +5696,7 @@ fn handles_before_short_tail(r: &Reader<'_>) -> Option<(usize, usize)> {
 
 /// `sgPntPntDist`, `sgCircleDim`, ... (`pntpntdist`).
 pub(crate) fn pntpntdist(r: &mut Reader<'_>) -> Res<V> {
+    let class = r.last_class();
     r.expect_zeros(4, "dim u32 0")?;
     let word = r.pu16(r.p)?;
     let p = if word != 0 && word & 0x8000 == 0 && word != 0x7fff {
@@ -5684,6 +5713,10 @@ pub(crate) fn pntpntdist(r: &mut Reader<'_>) -> Res<V> {
     } else {
         r.obj(None)?
     };
+    if !handle_word(r) && class.as_deref() == Some("sgCircleDim") {
+        // The next dimension or the next group's count follows the parameter.
+        return Ok(V::from(p));
+    }
     if ver_or(r, FIRST_BLOCK_CONTAINER_VERSION) < FIRST_BLOCK_CONTAINER_VERSION {
         if let Some((handles, end)) = handles_before_short_tail(r) {
             for _ in 0..handles {
@@ -5911,6 +5944,12 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
         PLANE_BOX_LEADS
             .into_iter()
             .find(|&lead| box_plane_at(r, r.p + lead).unwrap_or(false))
+            .or_else(|| {
+                (before_handle_gap(r)
+                    && is_handle_block_version(r, r.p + plane_box_9000::VERSION)
+                    && box_plane_at(r, r.p + plane_box_9000::LEN).unwrap_or(false))
+                .then_some(plane_box_9000::LEN)
+            })
     } else if !r.eq(r.p + 30, &m3())
         && r.zeros(r.p + 42, 4)
         && isver(r, r.p + 46)
@@ -6777,6 +6816,13 @@ fn tempaxis_tail(r: &mut Reader<'_>, what: &str) -> Res<()> {
         // Sixteen zero bytes before the axis values.
         r.skip(16);
         Ok(())
+    } else if before_handle_gap(r)
+        && r.zeros(r.p, temp_axis_9000::LEN - temp_axis_9000::ZEROS)
+        && !r.zeros(r.p + temp_axis_9000::LEN - temp_axis_9000::ZEROS, 8)
+    {
+        // Before 9000, eight zero bytes before the axis values.
+        r.skip(temp_axis_9000::LEN - temp_axis_9000::ZEROS);
+        Ok(())
     } else {
         r.expect_zeros(20, "temp axis 20 zero")
     }
@@ -6855,15 +6901,20 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
             r.expect_zeros(12, "temp axis zero bytes")?;
         }
         let pair_end = r.p + TEMP_AXIS_PAIR_LEN + 8;
+        let address_zeros = if before_handle_gap(r) {
+            temp_axis_9000::LEN - temp_axis_9000::ZEROS
+        } else {
+            TEMP_AXIS_ADDRESS_ZEROS
+        };
         if r.eq(r.p, &M12345[..TEMP_AXIS_PAIR_LEN])
             && r.zeros(r.p + TEMP_AXIS_PAIR_LEN, 4)
-            && r.zeros(pair_end, TEMP_AXIS_ADDRESS_ZEROS)
+            && r.zeros(pair_end, address_zeros)
         {
-            // Two handle words, a zero u32, a stream address and sixteen
-            // zero bytes stand where the three-word form has its block.
+            // Two handle words, a zero u32, a stream address and zero bytes stand where the
+            // three-word form has its block.
             r.skip(TEMP_AXIS_PAIR_LEN + 4);
             r.u32()?;
-            r.expect_zeros(TEMP_AXIS_ADDRESS_ZEROS, "temp axis address zero")?;
+            r.skip(address_zeros);
         } else {
             if r.eq(r.p, &m3()) || (r.zeros(r.p + 12, 4) && isver(r, r.p + 16)) {
                 r.skip(12);

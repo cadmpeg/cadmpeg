@@ -9898,6 +9898,44 @@ source = "spec"
 anchor = "and the last u32"
 
 [[record]]
+name = "compact_plane_box_lead_before_9000"
+kind = "byte"
+section = "Sketch objects"
+anchor = "In a file whose `swVersion` is below 9000 the box can follow two i32 `-12345` at +30"
+size = 46
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+note = "The bytes of a `moCompRefPlane_c` from the end of its time stamp to its box in a file whose `swVersion` is below 9000."
+
+[[record.gap]]
+offset = 0
+size = 30
+note = "The handle block's fields before its `-12345` words."
+
+[[record.field]]
+name = "sentinels"
+offset = 30
+type = "bytes[8]"
+source = "spec"
+anchor = "two i32 `-12345` at +30"
+value = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]
+
+[[record.field]]
+name = "zero"
+offset = 38
+type = "u32"
+source = "spec"
+anchor = "u32 `0` at +38"
+value = 0
+
+[[record.field]]
+name = "version"
+offset = 42
+type = "u32"
+source = "spec"
+anchor = "the version at +42"
+
+[[record]]
 name = "sketch_dimension_tail_before_8000"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
 kind = "byte"
@@ -9908,12 +9946,11 @@ endianness = "little"
 note = "The bytes a sketch dimension writes after its handle objects in a file whose `swVersion` is below 8000."
 
 [[record.field]]
-name = "ones"
+name = "words"
 offset = 0
 type = "bytes[6]"
 source = "spec"
-anchor = "u16 `1` three times"
-value = [0x1, 0x0, 0x1, 0x0, 0x1, 0x0]
+anchor = "three little-endian u16 values, each `1`, `2` or `3`"
 
 [[record.field]]
 name = "zero"
@@ -17121,8 +17158,15 @@ anchor = "the u32 at trailer +24"
 
 [[record.gap]]
 offset = 28
-size = 4
-note = "Four bytes."
+size = 2
+note = "A little-endian u16, `0` or `1`, that marks no placement."
+
+[[record.field]]
+name = "placement_before_9000"
+offset = 30
+type = "u16"
+source = "spec"
+anchor = "In a file whose `swVersion` is below 9000 it is the u16 at trailer +30 as well"
 
 [[record]]
 name = "sketch_external_handle_block_54"
@@ -19068,6 +19112,99 @@ offset = 12
 type = "bytes[14]"
 source = "spec"
 anchor = "a little-endian u16, fourteen zero bytes"
+
+[[record]]
+name = "temp_axis_pair_block_before_9000"
+kind = "byte"
+section = "In-context references"
+anchor = "In a file whose `swVersion` is below 9000 that block holds eight zero bytes after the version number in place of sixteen"
+size = 24
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+note = "The handle block of a `moTempAxisRef_w` after a null context pointer and its twelve zero bytes, in the two-sentinel form of a file whose `swVersion` is below 9000."
+
+[[record.field]]
+name = "sentinels"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "can instead hold two i32 `-12345`"
+value = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]
+
+[[record.field]]
+name = "zero"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "u32 `0`, a little-endian u32 version number"
+value = 0
+
+[[record.field]]
+name = "version"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "a little-endian u32 version number"
+
+[[record.field]]
+name = "zeros"
+offset = 16
+type = "bytes[8]"
+source = "spec"
+anchor = "eight zero bytes after the version number"
+
+[[record]]
+name = "named_two_sentinel_sketch_handle_before_9000"
+kind = "byte"
+section = "Sketch objects"
+anchor = "In files of `swVersion` below 9000 the version word is followed by ten zero bytes in place of eighteen"
+size = 46
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+note = "The named two-sentinel sketch handle block in a file whose `swVersion` is below 9000."
+
+[[record.gap]]
+offset = 0
+size = 20
+note = "Native handle fields."
+
+[[record.field]]
+name = "first_sentinel"
+offset = 20
+type = "i32"
+source = "spec"
+anchor = "two little-endian i32 `-12345`, u32 `0`, a version word"
+value = -12345
+
+[[record.field]]
+name = "second_sentinel"
+offset = 24
+type = "i32"
+source = "spec"
+anchor = "two little-endian i32 `-12345`, u32 `0`, a version word"
+value = -12345
+
+[[record.field]]
+name = "reserved"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "two little-endian i32 `-12345`, u32 `0`, a version word"
+value = 0
+
+[[record.field]]
+name = "version"
+offset = 32
+type = "u32"
+source = "spec"
+anchor = "The version word can be zero"
+
+[[record.field]]
+name = "tail"
+offset = 36
+type = "bytes[10]"
+source = "spec"
+anchor = "the version word is followed by ten zero bytes in place of eighteen"
 
 [[record]]
 name = "named_two_sentinel_sketch_handle"

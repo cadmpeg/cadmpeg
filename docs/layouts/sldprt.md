@@ -2509,6 +2509,25 @@ Parsed by:
 | 22 | 4 | `third` | `u32` | little | spec | a u32 in place of the u16 (its high half is zero) |
 | 26 | 4 | `last` | `u32` | little | spec | and the last u32 |
 
+## `compact_plane_box_lead_before_9000`
+
+Spec §Sketch objects · layout: byte offsets · size: 46 B
+
+The bytes of a `moCompRefPlane_c` from the end of its time stamp to its box in a file whose `swVersion` is below 9000.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 30 | 8 | `sentinels` | `bytes[8]` | little | spec | two i32 `-12345` at +30 · value `[199, 207, 255, 255, 199, 207, 255, 255]` |
+| 38 | 4 | `zero` | `u32` | little | spec | u32 `0` at +38 · value `0` |
+| 42 | 4 | `version` | `u32` | little | spec | the version at +42 |
+
+Unstated regions:
+
+- `0..30` (30 B): The handle block's fields before its `-12345` words.
+
 ## `sketch_dimension_tail_before_8000`
 
 Spec §Sketch objects · layout: byte offsets · size: 10 B
@@ -2520,7 +2539,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 6 | `ones` | `bytes[6]` | little | spec | u16 `1` three times · value `[1, 0, 1, 0, 1, 0]` |
+| 0 | 6 | `words` | `bytes[6]` | little | spec | three little-endian u16 values, each `1`, `2` or `3` |
 | 6 | 4 | `zero` | `u32` | little | spec | and u32 `0` · value `0` |
 
 ## `weldment_feature_own_bytes`
@@ -4850,12 +4869,13 @@ Parsed by:
 | 0 | 4 | `object_id` | `u32` | little | spec | the parameter's object identifier as a little-endian u32 at trailer +0 |
 | 22 | 2 | `operand_count` | `u16` | little | spec | the operand count stands at trailer +22 |
 | 24 | 4 | `word` | `u32` | little | spec | the u32 at trailer +24 |
+| 30 | 2 | `placement_before_9000` | `u16` | little | spec | In a file whose `swVersion` is below 9000 it is the u16 at trailer +30 as well |
 
 Unstated regions:
 
 - `4..18` (14 B): Fourteen bytes.
 - `18..22` (4 B): The relation code of the measure, two bytes before its place in later files.
-- `28..32` (4 B): Four bytes.
+- `28..30` (2 B): A little-endian u16, `0` or `1`, that marks no placement.
 
 ## `sketch_external_handle_block_54`
 
@@ -5595,6 +5615,43 @@ Parsed by:
 | 5 | 5 | `lead_zeros` | `bytes[5]` | little | spec | `00 00 01 00 00`, five zero bytes |
 | 10 | 2 | `token` | `u16` | little | spec | five zero bytes, a little-endian u16, fourteen zero bytes |
 | 12 | 14 | `zeros` | `bytes[14]` | little | spec | a little-endian u16, fourteen zero bytes |
+
+## `temp_axis_pair_block_before_9000`
+
+Spec §In-context references · layout: byte offsets · size: 24 B
+
+The handle block of a `moTempAxisRef_w` after a null context pointer and its twelve zero bytes, in the two-sentinel form of a file whose `swVersion` is below 9000.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `sentinels` | `bytes[8]` | little | spec | can instead hold two i32 `-12345` · value `[199, 207, 255, 255, 199, 207, 255, 255]` |
+| 8 | 4 | `zero` | `u32` | little | spec | u32 `0`, a little-endian u32 version number · value `0` |
+| 12 | 4 | `version` | `u32` | little | spec | a little-endian u32 version number |
+| 16 | 8 | `zeros` | `bytes[8]` | little | spec | eight zero bytes after the version number |
+
+## `named_two_sentinel_sketch_handle_before_9000`
+
+Spec §Sketch objects · layout: byte offsets · size: 46 B
+
+The named two-sentinel sketch handle block in a file whose `swVersion` is below 9000.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 4 | `first_sentinel` | `i32` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word · value `-12345` |
+| 24 | 4 | `second_sentinel` | `i32` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word · value `-12345` |
+| 28 | 4 | `reserved` | `u32` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word · value `0` |
+| 32 | 4 | `version` | `u32` | little | spec | The version word can be zero |
+| 36 | 10 | `tail` | `bytes[10]` | little | spec | the version word is followed by ten zero bytes in place of eighteen |
+
+Unstated regions:
+
+- `0..20` (20 B): Native handle fields.
 
 ## `named_two_sentinel_sketch_handle`
 

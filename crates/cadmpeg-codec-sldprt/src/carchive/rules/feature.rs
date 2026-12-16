@@ -3516,7 +3516,12 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
         return Err(Stop::End(r.p));
     }
     let role = r.pu32(q + role_at)?;
-    let placement = if r.pu16(q + role_at + U32_LEN)? == 1 && cnt != 0 {
+    let placement_at = if ver_or(r, PLACEMENT_WORD_VERSION) < PLACEMENT_WORD_VERSION {
+        trailer_before_10000::PLACEMENT_BEFORE_9000
+    } else {
+        role_at + U32_LEN
+    };
+    let placement = if r.pu16(q + placement_at)? == 1 && cnt != 0 {
         V::List(f64s(r, PARAMETER_PLACEMENT_VALUES)?)
     } else {
         V::None
@@ -3576,6 +3581,9 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
         ("ops", V::List(ops)),
     ]))
 }
+
+/// The first `swVersion` whose parameter is read with its placement flag right after its role.
+const PLACEMENT_WORD_VERSION: u32 = 9000;
 
 /// The f64 values a parameter whose word at +30 is `1` writes before its
 /// operands: a 3x3 rotation and six values.

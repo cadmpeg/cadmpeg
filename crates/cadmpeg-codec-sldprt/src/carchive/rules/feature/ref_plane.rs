@@ -576,7 +576,9 @@ pub(crate) fn planegeom(r: &mut Reader<'_>) -> Res<V> {
         if two_handle_at(r, r.p) {
             r.skip(TWO_HANDLE_RUN);
             r.u32()?;
-            r.expect_zeros(8, "plane geom 8 zero after the version")?;
+            if !sketch::before_handle_gap(r) {
+                r.expect_zeros(8, "plane geom 8 zero after the version")?;
+            }
         } else if short_shaped {
             // The shorter handle block: two i32 `-12345`, u32 `0`, the version word and eight zero bytes.
             r.skip(short_handle::LEN);

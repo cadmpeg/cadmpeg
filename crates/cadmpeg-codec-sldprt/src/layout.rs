@@ -2319,6 +2319,20 @@ pub(crate) mod sketch_relation_head_before_10000 {
     pub(crate) const RELATION_TYPE: usize = 14;
 }
 
+/// Byte offsets for the `compact_plane_box_lead_before_9000` record.
+///
+/// Spec §Sketch objects. Record length 46 B.
+///
+/// ```text
+/// The bytes of a `moCompRefPlane_c` from the end of its time stamp to its box in a file whose `swVersion` is below 9000.
+/// ```
+pub(crate) mod compact_plane_box_lead_before_9000 {
+    /// Record length in bytes. Spec §Sketch objects.
+    pub(crate) const LEN: usize = 46;
+    /// Offset of `version` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const VERSION: usize = 42;
+}
+
 /// Byte offsets for the `sketch_dimension_tail_before_8000` record.
 ///
 /// Spec §Sketch objects. Record length 10 B.
@@ -2329,10 +2343,8 @@ pub(crate) mod sketch_relation_head_before_10000 {
 pub(crate) mod sketch_dimension_tail_before_8000 {
     /// Record length in bytes. Spec §Sketch objects.
     pub(crate) const LEN: usize = 10;
-    /// Offset of `ones` (`bytes[6]`). Spec §Sketch objects.
-    pub(crate) const ONES: usize = 0;
-    /// Stated value of `ones` (`bytes[6]`). Spec §Sketch objects.
-    pub(crate) const ONES_VALUE: [u8; 6] = [0x01, 0x00, 0x01, 0x00, 0x01, 0x00];
+    /// Offset of `words` (`bytes[6]`). Spec §Sketch objects.
+    pub(crate) const WORDS: usize = 0;
     /// Offset of `zero` (`u32`, little-endian). Spec §Sketch objects.
     pub(crate) const ZERO: usize = 6;
     /// Stated value of `zero` (`u32`). Spec §Sketch objects.
@@ -4578,6 +4590,8 @@ pub(crate) mod sketch_dimension_parameter_trailer_before_10000 {
     pub(crate) const OPERAND_COUNT: usize = 22;
     /// Offset of `word` (`u32`, little-endian). Spec §Sketch objects.
     pub(crate) const WORD: usize = 24;
+    /// Offset of `placement_before_9000` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const PLACEMENT_BEFORE_9000: usize = 30;
 }
 
 /// Byte offsets for the `mate_list_compact_header` record.
@@ -5264,6 +5278,32 @@ pub(crate) mod extrusion_vertex_block_head {
     pub(crate) const TOKEN: usize = 10;
     /// Offset of `zeros` (`bytes[14]`). Spec §Extrusion feature objects.
     pub(crate) const ZEROS: usize = 12;
+}
+
+/// Byte offsets for the `temp_axis_pair_block_before_9000` record.
+///
+/// Spec §In-context references. Record length 24 B.
+///
+/// ```text
+/// The handle block of a `moTempAxisRef_w` after a null context pointer and its twelve zero bytes, in the two-sentinel form of a file whose `swVersion` is below 9000.
+/// ```
+pub(crate) mod temp_axis_pair_block_before_9000 {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 24;
+    /// Offset of `zeros` (`bytes[8]`). Spec §In-context references.
+    pub(crate) const ZEROS: usize = 16;
+}
+
+/// Byte offsets for the `named_two_sentinel_sketch_handle_before_9000` record.
+///
+/// Spec §Sketch objects. Record length 46 B.
+///
+/// ```text
+/// The named two-sentinel sketch handle block in a file whose `swVersion` is below 9000.
+/// ```
+pub(crate) mod named_two_sentinel_sketch_handle_before_9000 {
+    /// Record length in bytes. Spec §Sketch objects.
+    pub(crate) const LEN: usize = 46;
 }
 
 /// Byte offsets for the `named_two_sentinel_sketch_handle` record.

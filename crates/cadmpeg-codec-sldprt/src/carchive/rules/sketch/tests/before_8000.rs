@@ -1,7 +1,8 @@
 //! Sketch layouts that swVersion below 8000 writes.
 
-use super::super::{enthandle, pntpntdist, settings_block_length};
+use super::super::{comprefplane, enthandle, pntpntdist, settings_block_length};
 use super::*;
+use crate::test_support::carchive::declaration;
 
 /// Runs `read` on a reader at `at` of `bytes` for swVersion `version`, with the map counter at 1.
 fn with_reader<T>(
@@ -183,4 +184,150 @@ fn a_handle_run_below_swversion_7000_reads_an_entity_handle_of_ten_bytes() {
         reader.p
     });
     assert_eq!(end, bytes.len() - 2);
+}
+
+/// [`dimension_with_short_tail`] with `words` in place of the tail's three u16 values.
+fn dimension_with_tail_words(words: [u16; 3]) -> Vec<u8> {
+    let mut bytes = dimension_with_short_tail();
+    let tail = bytes.len() - short_tail().len();
+    for (i, word) in words.into_iter().enumerate() {
+        bytes[tail + 2 * i..tail + 2 * i + 2].copy_from_slice(&word.to_le_bytes());
+    }
+    bytes
+}
+
+#[test]
+fn a_short_tail_holds_three_words_from_one_to_three() {
+    for words in [
+        [1, 1, 1],
+        [2, 2, 1],
+        [1, 1, 3],
+        [1, 3, 1],
+        [1, 2, 1],
+        [3, 3, 3],
+    ] {
+        let bytes = dimension_with_tail_words(words);
+        let end = with_reader(&bytes, 0, 7000, |reader| {
+            pntpntdist(reader).expect("dimension");
+            reader.p
+        });
+        assert_eq!(end, bytes.len() - 2, "{words:?}");
+    }
+}
+
+#[test]
+fn a_short_tail_with_a_word_outside_one_to_three_is_not_read() {
+    for words in [[0, 1, 1], [1, 4, 1], [1, 1, 0], [4, 4, 1]] {
+        let bytes = dimension_with_tail_words(words);
+        let end = with_reader(&bytes, 0, 7000, |reader| {
+            pntpntdist(reader).expect("dimension");
+            reader.p
+        });
+        // The later layout reads the 34 bytes after the parameter block.
+        assert_eq!(end, 74, "{words:?}");
+    }
+}
+
+/// A dimension of `class` declared in place, its body as in [`dimension_head`], then a class
+/// tag and 40 zero bytes. Returns the bytes and the end of the parameter block.
+fn declared_dimension(class: &str) -> (Vec<u8>, usize) {
+    let mut bytes = inline_declaration(class);
+    bytes.extend(dimension_head());
+    let parameter_end = bytes.len();
+    bytes.extend(0x8001_u16.to_le_bytes());
+    bytes.extend([0; 40]);
+    (bytes, parameter_end)
+}
+
+#[test]
+fn a_circle_dimension_below_swversion_7000_ends_after_its_parameter() {
+    let (bytes, parameter_end) = declared_dimension("sgCircleDim");
+    for (version, end) in [
+        (4700, parameter_end),
+        (5000, parameter_end),
+        (6000, parameter_end),
+        (7000, parameter_end + 34),
+    ] {
+        let read = with_reader(&bytes, 0, version, |reader| {
+            reader.ptr(None).expect("dimension");
+            reader.p
+        });
+        assert_eq!(read, end, "{version}");
+    }
+}
+
+#[test]
+fn a_point_distance_below_swversion_7000_reads_bytes_after_its_parameter() {
+    let (bytes, parameter_end) = declared_dimension("sgPntPntDist");
+    let end = with_reader(&bytes, 0, 6000, |reader| {
+        reader.ptr(None).expect("dimension");
+        reader.p
+    });
+    assert_eq!(end, parameter_end + 34);
+}
+
+/// A `moCompRefPlane_c` body in a file below swVersion 9000: its unit component, feature number
+/// `2` and a time stamp, then 46 bytes with two i32 `-12345` at +30, u32 `0` at +38 and
+/// `version` at +42, the box form, 25 zero bytes and a class declaration. Returns the bytes and
+/// the offset of that declaration.
+fn box_plane_before_9000(version: u32) -> (Vec<u8>, usize) {
+    let mut bytes = declaration("moUnitComponent_c");
+    bytes.extend(2_u16.to_le_bytes());
+    bytes.extend([0; 41]);
+    put_u32(&mut bytes, 2);
+    put_u32(&mut bytes, 0x402d_aa01);
+    let mut lead = vec![0_u8; 30];
+    lead[2] = 3;
+    lead[6] = 1;
+    for _ in 0..2 {
+        lead.extend((-12345_i32).to_le_bytes());
+    }
+    lead.extend([0; 4]);
+    lead.extend(version.to_le_bytes());
+    bytes.extend(lead);
+    put_f64s(
+        &mut bytes,
+        &[0.0166, -0.0166, 0.028, -0.028, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+    );
+    bytes.push(0);
+    put_f64s(&mut bytes, &[0.0, 0.0, 0.0, 1.0]);
+    bytes.extend([0; 25]);
+    let end = bytes.len();
+    bytes.extend(declaration("moRefPlane_c"));
+    (bytes, end)
+}
+
+/// Reads [`comprefplane`] from the start of `bytes` for swVersion `version`.
+fn read_plane(bytes: &[u8], version: u32) -> (Result<V, Stop>, usize) {
+    with_reader(bytes, 0, version, |reader| {
+        let plane = comprefplane(reader);
+        (plane, reader.p)
+    })
+}
+
+#[test]
+fn a_plane_below_swversion_9000_writes_its_box_after_the_version() {
+    let (bytes, end) = box_plane_before_9000(5000);
+    for version in [4700, 5000, 6000, 7000, 8000] {
+        let (plane, read) = read_plane(&bytes, version);
+        let plane = plane.expect("plane");
+        assert_eq!(read, end, "{version}");
+        assert_eq!(
+            plane.get("plane"),
+            &V::List([0.0_f64, 0.0, 0.0, 0.0, 0.0, 1.0].map(V::from).to_vec()),
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn a_box_after_the_version_is_not_read_from_swversion_9000() {
+    let (bytes, _) = box_plane_before_9000(5000);
+    assert!(read_plane(&bytes, 9000).0.is_err());
+}
+
+#[test]
+fn a_box_after_a_word_that_is_no_version_is_not_read() {
+    let (bytes, _) = box_plane_before_9000(4321);
+    assert!(read_plane(&bytes, 5000).0.is_err());
 }

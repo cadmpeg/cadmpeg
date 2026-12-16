@@ -79,3 +79,60 @@ fn a_parameter_below_6000_writes_its_value_after_a_14_byte_scalar_header() {
     });
     assert!(result.is_err());
 }
+
+/// A sketch dimension's parameter in a file of swVersion 6000 to 8999: [`parameter_object`] with
+/// two operands, role `1` and `at_28` and `at_30` as the u16 at trailer +28 and +30, then
+/// fifteen f64 when `placed`, then two point handles of six bytes (a declaration and a tag).
+fn dimension_parameter(at_28: u16, at_30: u16, placed: bool) -> Vec<u8> {
+    let mut bytes = parameter_object(true, 0.025);
+    let trailer = bytes.len() - 32;
+    bytes[trailer + 22..trailer + 24].copy_from_slice(&2_u16.to_le_bytes());
+    bytes[trailer + 24..trailer + 28].copy_from_slice(&1_u32.to_le_bytes());
+    bytes[trailer + 28..trailer + 30].copy_from_slice(&at_28.to_le_bytes());
+    bytes[trailer + 30..trailer + 32].copy_from_slice(&at_30.to_le_bytes());
+    if placed {
+        put_f64s(&mut bytes, &[0.5; 15]);
+    }
+    bytes.extend(inline_declaration("sgPointHandle"));
+    bytes.extend(2_u16.to_le_bytes());
+    put_u32(&mut bytes, 0xffff_ffff);
+    // The name object takes index 2 and the declaration class index 3.
+    bytes.extend(0x8003_u16.to_le_bytes());
+    bytes.extend(3_u16.to_le_bytes());
+    put_u32(&mut bytes, 0xffff_ffff);
+    bytes
+}
+
+#[test]
+fn a_parameter_below_9000_reads_its_operands_after_a_one_at_trailer_28() {
+    let bytes = dimension_parameter(1, 0, false);
+    let (result, end) = read_object(&bytes, Some(6000), |r| parameter(r, false));
+    let value = result.expect("parameter");
+    assert_eq!(end, bytes.len());
+    assert_eq!(value.get("ops").as_list().map(<[V]>::len), Some(2));
+    assert_eq!(value.get("placement"), &V::None);
+}
+
+#[test]
+fn a_parameter_below_9000_reads_fifteen_values_after_a_one_at_trailer_30() {
+    let bytes = dimension_parameter(0, 1, true);
+    let (result, end) = read_object(&bytes, Some(6000), |r| parameter(r, false));
+    let value = result.expect("parameter");
+    assert_eq!(end, bytes.len());
+    assert_eq!(value.get("placement").as_list().map(<[V]>::len), Some(15));
+    assert_eq!(value.get("ops").as_list().map(<[V]>::len), Some(2));
+}
+
+#[test]
+fn a_parameter_from_9000_reads_the_placement_flag_at_trailer_28() {
+    let bytes = dimension_parameter(1, 0, false);
+    let (result, _) = read_object(&bytes, Some(9000), |r| parameter(r, false));
+    assert!(result.is_err());
+}
+
+#[test]
+fn a_parameter_with_a_one_at_trailer_30_and_no_values_stops() {
+    let bytes = dimension_parameter(0, 1, false);
+    let (result, _) = read_object(&bytes, Some(6000), |r| parameter(r, false));
+    assert!(result.is_err());
+}

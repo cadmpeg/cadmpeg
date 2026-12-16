@@ -3,7 +3,7 @@
 use super::super::super::reader::{Reader, V};
 use super::{
     core, cseh_tail, line, listed_point_follows, planetrailer, settings_zeros_behind, sketchextref,
-    tempaxis, Rel,
+    tempaxis, tempaxis_tail, Rel,
 };
 use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::M12345;
@@ -826,6 +826,33 @@ fn a_vertex_with_a_name_ends_its_handle_block_at_the_name() {
 }
 
 #[test]
+fn a_vertex_with_a_name_before_9000_writes_ten_zero_bytes_after_the_version() {
+    for (file_version, version) in [
+        (4700, 4400),
+        (5000, 5000),
+        (6000, 4400),
+        (7000, 7000),
+        (8000, 8000),
+    ] {
+        let bytes = external_vertex(file_version, 4, version, 10);
+        assert_eq!(
+            read_external_vertex(&bytes, file_version),
+            Ok((Some("v".to_owned()), bytes.len())),
+            "{file_version}"
+        );
+    }
+}
+
+#[test]
+fn a_vertex_with_a_name_reads_ten_zero_bytes_after_the_version_only_before_9000() {
+    let named = |bytes: &[u8], version| {
+        read_external_vertex(bytes, version) == Ok((Some("v".to_owned()), bytes.len()))
+    };
+    assert!(!named(&external_vertex(9000, 4, 9000, 10), 9000));
+    assert!(!named(&external_vertex(7000, 4, 7000, 9), 7000));
+}
+
+#[test]
 fn a_vertex_with_a_name_before_10000_holds_its_handle_block_four_bytes_nearer() {
     for version in [0, 4400, 9000] {
         let bytes = external_vertex(9000, 4, version, 18);
@@ -979,6 +1006,44 @@ fn a_temporary_axis_with_two_handle_words_holds_an_address_and_sixteen_zero_byte
             );
         }
     }
+}
+
+#[test]
+fn a_temporary_axis_below_9000_holds_eight_zero_bytes_after_its_address() {
+    for version in [4700, 5000, 6000, 7000, 8000] {
+        for address in [0x1130, 0x1388, 0x1b58] {
+            let bytes = temp_axis(&handle_pair_block(address, 8), 7);
+            assert_eq!(
+                read_temp_axis(&bytes, version),
+                Ok(bytes.len()),
+                "{version} {address}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_temporary_axis_reads_eight_zero_bytes_after_its_address_only_below_9000() {
+    let bytes = temp_axis(&handle_pair_block(0x1388, 8), 7);
+    assert_ne!(read_temp_axis(&bytes, 9000), Ok(bytes.len()));
+    let bytes = temp_axis(&handle_pair_block(0x1388, 7), 7);
+    assert_ne!(read_temp_axis(&bytes, 7000), Ok(bytes.len()));
+}
+
+#[test]
+fn a_temporary_axis_tail_below_9000_can_be_eight_zero_bytes() {
+    let mut bytes = vec![0; 8];
+    put_f64s(&mut bytes, &[0.25, 0.5]);
+    let read = |version| {
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(version));
+        tempaxis_tail(&mut reader, "tail").map(|()| reader.p)
+    };
+    assert_eq!(read(7000), Ok(8));
+    assert_eq!(read(8000), Ok(8));
+    assert!(read(9000).is_err());
 }
 
 #[test]
