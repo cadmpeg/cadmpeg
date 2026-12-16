@@ -983,7 +983,8 @@ impl std::fmt::Display for XtLoss {
                         write!(
                             f,
                             "; BLEND_BOUND transfer requires boundary_index 0 or 1 and a solved NURBS \
-                             blend cache clamped at v = 0 and v = 1"
+                             blend cache clamped at v = 0 and v = 1 and an emitted geometry consumer; \
+                             an owner-only boundary has no emitted geometry that uses it"
                         )?;
                     }
                 }

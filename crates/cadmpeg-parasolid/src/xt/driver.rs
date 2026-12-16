@@ -1199,16 +1199,19 @@ fn collect_blend_boundaries(
     primary: &crate::records::PrimaryRecords<'_>,
 ) -> Result<(), CodecError> {
     let host = pass.host;
+    let mut owner_links = BTreeMap::<u32, [usize; 2]>::new();
+    for owner in primary.nodes().filter(|node| node.kind() == 141) {
+        for (slot, role) in ["owner", "shared_geometry"].into_iter().enumerate() {
+            if let Some(target) = owner.pointer(role) {
+                owner_links.entry(target).or_default()[slot] += 1;
+            }
+        }
+    }
     for bound in primary.nodes().filter(|node| node.kind() == 59) {
         if carriers.has_carrier(bound.index()) {
             continue;
         }
-        let mut links = [0; 2];
-        for owner in primary.nodes().filter(|node| node.kind() == 141) {
-            for (slot, role) in ["owner", "shared_geometry"].into_iter().enumerate() {
-                links[slot] += usize::from(owner.pointer(role) == Some(bound.index()));
-            }
-        }
+        let links = owner_links.get(&bound.index()).copied().unwrap_or_default();
         let surface = bound
             .pointer("blend")
             .filter(|xmt| pass.view.blend_surfaces.iter().any(|blend| blend.xmt == *xmt))
@@ -1236,18 +1239,38 @@ fn collect_blend_boundaries(
 }
 
 /// Transfer blend boundaries after the host has completed its blend caches.
-pub fn complete_blend_boundaries(decode: &mut XtDecode) {
+pub fn complete_blend_boundaries(
+    ctx: &DecodeContext<'_>,
+    decode: &mut XtDecode,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
+
     if decode.blend_boundaries.0.is_empty() {
-        return;
+        return Ok(());
     }
+    let mut consumers = BTreeSet::new();
+    decode.ir.geometry.visit_identity_references(ctx, &mut |id| {
+        consumers.insert(id.to_owned());
+        Ok(())
+    })?;
+    let surfaces: BTreeMap<_, _> = decode
+        .ir
+        .geometry
+        .surfaces
+        .iter()
+        .map(|surface| (&surface.id, &surface.geometry))
+        .collect();
+    let mut transferred = BTreeMap::<usize, [usize; 2]>::new();
     let mut annotations = AnnotationBuilder::resume(std::mem::take(&mut decode.annotations));
     for bound in std::mem::take(&mut decode.blend_boundaries).0 {
-        let surfaces = &decode.ir.geometry.surfaces;
+        if !consumers.contains(bound.curve.as_str()) {
+            continue;
+        }
         let geometry = bound
             .surface
             .as_ref()
-            .and_then(|id| surfaces.iter().find(|surface| &surface.id == id))
-            .and_then(|surface| blend_boundary_curve(&surface.geometry, bound.boundary));
+            .and_then(|id| surfaces.get(id))
+            .and_then(|geometry| blend_boundary_curve(geometry, bound.boundary));
         let Some(geometry) = geometry else {
             continue;
         };
@@ -1270,23 +1293,26 @@ pub fn complete_blend_boundaries(decode: &mut XtDecode) {
             source_object: None,
         });
         decode.stats.counts.nurbs_curves += 1;
-        for fact in &mut decode.losses.primary {
-            if let XtLoss::PrimaryFamilyUnread {
-                stream,
-                kind: 141,
-                untransferred_links,
-                ..
-            } = fact
-            {
-                if *stream == bound.stream {
-                    for (role, kind, count) in untransferred_links.iter_mut() {
-                        if *kind == 59 {
-                            let slot = usize::from(*role == "shared_geometry");
-                            *count -= bound.links[slot];
-                        }
+        let counts = transferred.entry(bound.stream).or_default();
+        for (count, links) in counts.iter_mut().zip(bound.links) {
+            *count += links;
+        }
+    }
+    for fact in &mut decode.losses.primary {
+        if let XtLoss::PrimaryFamilyUnread {
+            stream,
+            kind: 141,
+            untransferred_links,
+            ..
+        } = fact
+        {
+            if let Some(counts) = transferred.get(stream) {
+                for (role, kind, count) in untransferred_links.iter_mut() {
+                    if *kind == 59 {
+                        *count -= counts[usize::from(*role == "shared_geometry")];
                     }
-                    untransferred_links.retain(|(_, _, count)| *count != 0);
                 }
+                untransferred_links.retain(|(_, _, count)| *count != 0);
             }
         }
     }
@@ -1301,6 +1327,7 @@ pub fn complete_blend_boundaries(decode: &mut XtDecode) {
             } if untransferred_links.is_empty()
         )
     });
+    Ok(())
 }
 
 fn untransferred_owner_links(
@@ -3491,7 +3518,7 @@ fn finish_decode(
         blend_boundaries,
     };
     if !host.hooks.completes_boundaries() {
-        complete_blend_boundaries(&mut decoded);
+        complete_blend_boundaries(ctx, &mut decoded)?;
     }
     Ok(Ok(decoded))
 }

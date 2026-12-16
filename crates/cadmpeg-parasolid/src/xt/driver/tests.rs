@@ -588,15 +588,29 @@ fn blend_boundaries_extract_both_exact_rational_cache_rows() {
         );
         assert!(super::untransferred_owner_links(&primary, |id| id == bound.index()).is_empty());
         assert!(super::blend_boundary_curve(&geometry, 2).is_none());
+        let mut owner_only = blend_boundary_decode(geometry.clone(), boundary);
+        with_decode_context(|ctx| super::complete_blend_boundaries(ctx, &mut owner_only)).unwrap();
+        assert!(owner_only.ir.geometry.curves.is_empty());
+        assert_eq!(owner_only.stats.counts.nurbs_curves, 0);
+        assert_eq!(owner_only.losses.primary.len(), 1);
+        assert!(owner_only.losses.primary[0]
+            .to_string()
+            .contains("no emitted geometry that uses it"));
         let mut decoded = blend_boundary_decode(geometry, boundary);
-        super::complete_blend_boundaries(&mut decoded);
-        assert_eq!(decoded.ir.geometry.curves.len(), 1);
+        add_blend_boundary_consumer(&mut decoded);
+        with_decode_context(|ctx| super::complete_blend_boundaries(ctx, &mut decoded)).unwrap();
+        assert_eq!(decoded.ir.geometry.curves.len(), 2);
         assert_eq!(
-            decoded.ir.geometry.curves[0].geometry.solved(),
+            decoded.ir.geometry.curves[1].geometry.solved(),
             Some(&cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(curve))
         );
         assert!(decoded.losses.primary.is_empty());
         assert_eq!(decoded.stats.counts.nurbs_curves, 1);
+        let report = cadmpeg_ir::validate::validate_neutral(&decoded.ir).unwrap();
+        assert!(!report.findings.iter().any(|finding| {
+            finding.rule.as_str() == "carriers_parameterization.orphan-carrier"
+                && finding.entity.as_deref() == Some("xt:s0:blend-bound-curve#3")
+        }));
     }
 }
 
@@ -624,8 +638,10 @@ fn blend_boundary_without_solved_cache_keeps_owner_loss() {
     };
     assert!(loss.to_string().contains("solved NURBS blend cache"));
     let mut decoded = blend_boundary_decode(geometry, 0);
-    super::complete_blend_boundaries(&mut decoded);
-    assert!(decoded.ir.geometry.curves.is_empty());
+    add_blend_boundary_consumer(&mut decoded);
+    with_decode_context(|ctx| super::complete_blend_boundaries(ctx, &mut decoded)).unwrap();
+    assert_eq!(decoded.ir.geometry.curves.len(), 1);
+    assert_eq!(decoded.stats.counts.nurbs_curves, 0);
     assert_eq!(decoded.losses.primary.len(), 1);
     assert_eq!(decoded.losses.primary[0].to_string(), loss.to_string());
 }
@@ -678,4 +694,26 @@ fn blend_boundary_decode(
             links: [1, 1],
         }]),
     }
+}
+
+fn add_blend_boundary_consumer(decoded: &mut super::XtDecode) {
+    use cadmpeg_ir::geometry::{CompositeCurveSegment, CompositeCurveTransition, Curve};
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::CurveId;
+
+    decoded.ir.geometry.curves.push(Curve {
+        id: CurveId::mint("xt:s0:consumer#1").unwrap(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+            segments: vec![CompositeCurveSegment {
+                curve: CurveId::mint("xt:s0:blend-bound-curve#3").unwrap(),
+                same_sense: true,
+                transition: CompositeCurveTransition::Discontinuous,
+            }]
+            .try_into()
+            .unwrap(),
+            self_intersect: None,
+        }),
+        parameter_range: None,
+        source_object: None,
+    });
 }
