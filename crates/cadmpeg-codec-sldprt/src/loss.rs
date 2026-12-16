@@ -227,8 +227,10 @@ pub(crate) enum SldprtLossCode {
     SketchBitmapOwnershipAssumed,
     /// A framed list curve drops a constraint-owning reading of +17 (DI-77).
     SketchListedCurveRelationDropped,
-    /// A curve record of curve type `2` states a spline whose fit-point
-    /// list, knot vector or control points do not read as a NURBS curve.
+    /// A curve record of curve type `2` states a spline that gives no
+    /// sketch curve: its layout, knots, control points or weights do not
+    /// read as a NURBS curve, or the curve does not match its fit and
+    /// endpoint point records.
     SketchSplineRecordUnread,
     /// Native sketch relation has no projected neutral constraint.
     SketchRelationUnprojected,
@@ -836,10 +838,12 @@ pub(crate) enum SldprtLossCode {
     /// coincidence: the point states the coincidence, and the design holds
     /// no relation record for it.
     DesignSketchRelationSinglePoint,
-    /// Sketch points and curves whose record states a helper, a text's
-    /// record, a curve record with selector bit 0 set or a point record of
-    /// type 2, 6, 8 or 19, that no relation, profile, feature or name names:
-    /// the design leaves them out.
+    /// Sketch points and curves whose record states a helper (a text's
+    /// record, a point or line record with selector bit 0 set, or a point
+    /// record of type 2 or 19, or of type 6 or 8 that no curve ends or
+    /// centres on), and the points the decoder derived on such curves, that
+    /// no relation, profile, feature or name names: the design leaves them
+    /// out.
     DesignSketchHelperLeftOut,
     /// Sketch curves that repeat a curve record of the same sketch: a state
     /// `0` record that repeats a state `1` curve record, where the design

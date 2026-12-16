@@ -83,7 +83,7 @@ pub(super) mod spatial;
 mod text;
 
 use curves::{ends, frame, planar_curve};
-pub(super) use helpers::{leave_out, Helpers, Repeated};
+pub(super) use helpers::{leave_out, BuiltLine, Helpers, Repeated};
 use points::Points;
 use records::{first, only, Records};
 use relations::{native_name, native_options, Minted, Relations};
@@ -166,7 +166,11 @@ pub(super) struct Sketches {
     pub(super) repeated: Vec<Repeated>,
     /// The lines built for relations left out for the line record between
     /// the same points; their relations name the line record.
-    pub(super) built_lines: Vec<Repeated>,
+    pub(super) built_lines: Vec<BuiltLine>,
+    /// Each curve left out for the stored curve it repeats, with that curve: for
+    /// the readers of features that name the left-out curve or count its
+    /// record.
+    pub(super) merged: Vec<(SketchEntity<Planar>, SketchEntityId)>,
     /// What the decoder read of each planar sketch besides its records.
     pub(super) stored: HashMap<SketchId, Stored>,
     /// The spatial sketches, each the operation of its owner.
@@ -1284,15 +1288,21 @@ fn restate(
         |id| needed.contains(&id) || uses.contains(&id),
         &mut constraints,
     );
-    let gone = repeated
+    let pairs = repeated
         .iter()
-        .chain(&built)
-        .map(|repeat| &repeat.dropped)
-        .collect::<HashSet<_>>();
+        .map(|repeat| (&repeat.dropped, &repeat.kept))
+        .chain(built.iter().map(|line| (&line.dropped, &line.kept)))
+        .collect::<HashMap<_, _>>();
+    let gone = pairs.keys().copied().collect::<HashSet<_>>();
     let tied = repeated
         .iter()
-        .flat_map(|repeat| &repeat.relations)
+        .flat_map(|repeat| &repeat.tied)
         .collect::<HashSet<_>>();
+    out.merged.extend(
+        sketch_entities
+            .iter()
+            .filter_map(|entity| Some((entity.clone(), (*pairs.get(&entity.id)?).clone()))),
+    );
     sketch_entities.retain(|kept| !gone.contains(&kept.id));
     for kept in &mut sketch_entities {
         kept.roles.retain(|role| !gone.contains(&role.of));
@@ -1313,7 +1323,8 @@ fn restate(
         &uses,
         &constraints,
     );
-    out.helpers.entities.extend(sketch_helpers.entities);
+    out.helpers.records.extend(sketch_helpers.records);
+    out.helpers.derived.extend(sketch_helpers.derived);
     out.helpers.relations.extend(sketch_helpers.relations);
     out.repeated.extend(repeated);
     out.built_lines.extend(built);

@@ -1383,7 +1383,7 @@ fn a_sketch_with_an_unbound_dimension_or_an_entity_without_a_curve_is_stated_wit
         SldprtLossCode::DesignSketchEntityNative,
         TEXT,
     );
-    assert!(typed.sketch_notes.iter().any(|note| {
+    assert!(typed.sketch_notes.notes().iter().any(|note| {
         note.code == SldprtLossCode::DesignSketchEntityNative.kind()
             && note.message.contains("sldprt:sketch-text")
             && note
@@ -1496,10 +1496,11 @@ fn assert_sketch_stated(
     assert!(
         typed
             .sketch_notes
+            .notes()
             .iter()
             .any(|note| note.code == code.kind() && note.message.contains(named)),
         "{:#?}",
-        typed.sketch_notes
+        typed.sketch_notes.notes()
     );
     let (mut parameters, _, _) = entries.parameters(
         &ir.design.scopes[0].definition,

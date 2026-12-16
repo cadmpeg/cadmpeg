@@ -52,7 +52,9 @@ pub(super) struct Typed<'a> {
     pub(super) dimension_circles: Option<LossNote>,
     /// The notes of the sketches outside the timeline, the entities stated
     /// by their native kind, and the dimensions that bind no parameter.
-    pub(super) sketch_notes: Vec<LossNote>,
+    /// The notes on sketches, written once the helpers that leave the
+    /// design are known.
+    pub(super) sketch_notes: SketchNotes,
     /// The notes of the operations stated from their records.
     pub(super) operations: Vec<LossNote>,
     /// The features as the lane of each configuration states them.
@@ -119,6 +121,13 @@ pub(super) fn project<'a>(
         read.tag_classes(),
         scope.outside_profile,
     )
+    .redirect(|id| {
+        sketches
+            .merged
+            .iter()
+            .find(|(dropped, _)| &dropped.id == id)
+            .map(|(_, kept)| kept.clone())
+    })
     .retain_stated(|id| designed.contains(id));
     let names = Names::new(persistent, read.histories, &timeline.features_by_record)
         .with_generators(generators.clone().into_stated(|_| true));
@@ -155,6 +164,7 @@ pub(super) fn project<'a>(
             })
             .collect(),
         entities: &sketches.entities,
+        merged: &sketches.merged,
         stored: &sketches.stored,
         surfaces: &scope.geometry.surfaces,
         solid: Evidence::new(scope.geometry, tessellations),
@@ -303,13 +313,15 @@ pub(super) fn project<'a>(
         }
     }
     if !unlinked.is_empty() {
-        sketch_notes.push(
-            SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
-                "{} sketches do not name the lane that states their configuration: {}",
-                unlinked.len(),
-                listed(unlinked.into_iter())
-            )),
-        );
+        sketch_notes
+            .rest
+            .push(
+                SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
+                    "{} sketches do not name the lane that states their configuration: {}",
+                    unlinked.len(),
+                    listed(unlinked.into_iter())
+                )),
+            );
     }
     let measured = std::mem::take(&mut sketches.measured);
     let references = std::mem::take(&mut sketches.references);
@@ -382,7 +394,7 @@ fn stated_profiles(
 /// entities and relations stated by their native kind, dimensions that bind
 /// no parameter of the design, unplaced and ambiguous points of curves, and
 /// coincidences of one point.
-fn sketch_notes(sketches: &Sketches) -> Vec<LossNote> {
+fn sketch_notes(sketches: &Sketches) -> SketchNotes {
     let native_entities = sketches
         .entities
         .iter()
@@ -440,39 +452,6 @@ fn sketch_notes(sketches: &Sketches) -> Vec<LossNote> {
         .map(|constraint| constraint.as_str().to_owned())
         .collect::<Vec<_>>();
     let mut notes = Vec::new();
-    if !native_entities.is_empty() {
-        notes.push(SldprtLossCode::DesignSketchEntityNative.note(format!(
-            "{} sketch entities have no planar or spatial curve and state their native kind \
-             with no solved curve: {}",
-            native_entities.len(),
-            listed(native_entities.into_iter()),
-        )));
-    }
-    if !unbound.is_empty() {
-        notes.push(SldprtLossCode::DesignSketchDimensionUnbound.note(format!(
-            "{} sketch dimensions bind no parameter of the design and state the value their \
-             parameter record stores, or no value: {}",
-            unbound.len(),
-            listed(unbound.into_iter()),
-        )));
-    }
-    if !unplaced.is_empty() {
-        notes.push(SldprtLossCode::DesignSketchLocusUnplaced.note(format!(
-            "{} sketch relations name an end of a closed or unbounded curve, the center of a \
-             curve that has none, or a point whose minted id another entity holds, and state \
-             the curve: {}",
-            unplaced.len(),
-            listed(unplaced.into_iter()),
-        )));
-    }
-    if !native_relations.is_empty() {
-        notes.push(SldprtLossCode::DesignSketchRelationNative.note(format!(
-            "{} sketch relations have no typed relation of their operands and value, and \
-             state their native kind: {}",
-            native_relations.len(),
-            listed(native_relations.into_iter()),
-        )));
-    }
     if !sketches.ambiguous.is_empty() {
         notes.push(SldprtLossCode::DesignSketchLocusAmbiguous.note(format!(
             "{} points of sketch curves hold two or more point entities that the curve \
@@ -492,7 +471,7 @@ fn sketch_notes(sketches: &Sketches) -> Vec<LossNote> {
                 sketches
                     .repeated
                     .iter()
-                    .map(|repeat| repeat.relations.len())
+                    .map(|repeat| repeat.tied.len())
                     .sum::<usize>(),
                 listed(sketches.repeated.iter().map(|repeat| format!(
                     "{} for {}",
@@ -509,7 +488,7 @@ fn sketch_notes(sketches: &Sketches) -> Vec<LossNote> {
             sketches
                 .built_lines
                 .iter()
-                .map(|built| built.relations.len())
+                .map(|built| built.moved.len())
                 .sum::<usize>(),
             listed(sketches.built_lines.iter().map(|built| format!(
                 "{} for {}",
@@ -517,16 +496,6 @@ fn sketch_notes(sketches: &Sketches) -> Vec<LossNote> {
                 built.kept.as_str()
             ))),
         )));
-    }
-    if !single_point.is_empty() {
-        notes.push(
-            SldprtLossCode::DesignSketchRelationSinglePoint.note(format!(
-                "{} sketch relations name one point entity for both operands of a coincidence; \
-             the point states the coincidence, and the design holds no relation record for them: {}",
-                single_point.len(),
-                listed(single_point.into_iter()),
-            )),
-        );
     }
     let ids = |texts: &[cadmpeg_ir::design::ids::SketchEntityId]| {
         listed(texts.iter().map(|text| text.as_str().to_owned()))
@@ -573,7 +542,95 @@ fn sketch_notes(sketches: &Sketches) -> Vec<LossNote> {
             causes.join("; "),
         )));
     }
-    notes
+    SketchNotes {
+        native_entities,
+        unbound,
+        unplaced,
+        native_relations,
+        single_point,
+        rest: notes,
+    }
+}
+
+/// The notes on the sketches of a part: lists that name entities and
+/// relations, which [`SketchNotes::finish`] writes without those that leave
+/// the design, and the notes that name neither.
+#[derive(Debug, Clone)]
+pub(super) struct SketchNotes {
+    native_entities: Vec<String>,
+    unbound: Vec<String>,
+    unplaced: Vec<String>,
+    native_relations: Vec<String>,
+    single_point: Vec<String>,
+    rest: Vec<LossNote>,
+}
+
+impl SketchNotes {
+    /// Every note, no entity or relation left out.
+    #[cfg(test)]
+    pub(super) fn notes(&self) -> Vec<LossNote> {
+        self.clone().finish(&HashSet::new())
+    }
+
+    /// The notes, each list without the entities and relations of `gone`.
+    pub(super) fn finish(self, gone: &HashSet<&str>) -> Vec<LossNote> {
+        let present = |list: Vec<String>| {
+            list.into_iter()
+                .filter(|text| !text.split(' ').next().is_some_and(|id| gone.contains(id)))
+                .collect::<Vec<_>>()
+        };
+        let native_entities = present(self.native_entities);
+        let unbound = present(self.unbound);
+        let unplaced = present(self.unplaced);
+        let native_relations = present(self.native_relations);
+        let single_point = present(self.single_point);
+        let mut notes = Vec::new();
+        if !native_entities.is_empty() {
+            notes.push(SldprtLossCode::DesignSketchEntityNative.note(format!(
+                "{} sketch entities have no planar or spatial curve and state their native kind \
+                 with no solved curve: {}",
+                native_entities.len(),
+                listed(native_entities.into_iter()),
+            )));
+        }
+        if !unbound.is_empty() {
+            notes.push(SldprtLossCode::DesignSketchDimensionUnbound.note(format!(
+                "{} sketch dimensions bind no parameter of the design and state the value their \
+                 parameter record stores, or no value: {}",
+                unbound.len(),
+                listed(unbound.into_iter()),
+            )));
+        }
+        if !unplaced.is_empty() {
+            notes.push(SldprtLossCode::DesignSketchLocusUnplaced.note(format!(
+                "{} sketch relations name an end of a closed or unbounded curve, the center of a \
+                 curve that has none, or a point whose minted id another entity holds, and state \
+                 the curve: {}",
+                unplaced.len(),
+                listed(unplaced.into_iter()),
+            )));
+        }
+        if !native_relations.is_empty() {
+            notes.push(SldprtLossCode::DesignSketchRelationNative.note(format!(
+                "{} sketch relations have no typed relation of their operands and value, and \
+                 state their native kind: {}",
+                native_relations.len(),
+                listed(native_relations.into_iter()),
+            )));
+        }
+        if !single_point.is_empty() {
+            notes.push(
+                SldprtLossCode::DesignSketchRelationSinglePoint.note(format!(
+                    "{} sketch relations name one point entity for both operands of a coincidence; \
+                 the point states the coincidence, and the design holds no relation record for them: {}",
+                    single_point.len(),
+                    listed(single_point.into_iter()),
+                )),
+            );
+        }
+        notes.extend(self.rest);
+        notes
+    }
 }
 
 /// The text naming the first [`NAMED_INSTANCES_PER_NOTE`] of `named`, and

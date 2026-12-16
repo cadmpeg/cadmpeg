@@ -46,8 +46,8 @@ use super::relation_geometry::{declared_entity_handle_circular_marker, owned_rel
 use super::relation_loci::same_dimension_length;
 use super::scalars::FeatureObjectNames;
 use super::sketch_lists::{
-    construction_record, helper_record, listed_entity, off_chord_arc, unchecked_record_conflict,
-    ChordConflict, FramedCurve, ListedEntity, SketchRecordLists,
+    construction_record, helper_record, listed_entity, off_chord_arc, spline_reads,
+    unchecked_record_conflict, ChordConflict, FramedCurve, ListedEntity, SketchRecordLists,
 };
 use super::sketch_projection::is_profile_stream_sketch;
 use super::stream_readings::{
@@ -1419,7 +1419,7 @@ pub(crate) fn finalize_unread_marker_entities(
         else {
             continue;
         };
-        losses.push(SldprtLossCode::SketchArcRecordConflict.note(format!(
+        losses.push(conflict_code(*conflict).note(format!(
             "sketch {} entity {}: the sgSketch curve record of marker {marker} {conflict}; the entity keeps the line its marker reading gives",
             entity.sketch,
             entity.id(),
@@ -1432,13 +1432,26 @@ pub(crate) fn finalize_unread_marker_entities(
                 "its sgSketch record gives no point or curve in the sketch's coordinates".to_owned()
             }
         };
-        losses.push(SldprtLossCode::SketchMarkerRecordUnread.note(format!(
+        let code = match conflict {
+            Some(conflict @ ChordConflict::SplineUnread(_)) => conflict_code(conflict),
+            _ => SldprtLossCode::SketchMarkerRecordUnread,
+        };
+        losses.push(code.note(format!(
             "sketch {sketch}: marker {marker}, which the marker layouts skip, gives no entity: {reason}"
         )));
     }
     Finalized {
         unbound_readings,
         outside_profile,
+    }
+}
+
+/// The loss code of a line whose curve record states `conflict`: a spline
+/// that does not read charges its spline, any other form the arc record.
+fn conflict_code(conflict: ChordConflict) -> crate::loss::SldprtLossCode {
+    match conflict {
+        ChordConflict::SplineUnread(_) => crate::loss::SldprtLossCode::SketchSplineRecordUnread,
+        _ => crate::loss::SldprtLossCode::SketchArcRecordConflict,
     }
 }
 
@@ -2953,8 +2966,15 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     if read {
                         entity.read_construction(construction);
                     }
-                    entity.helper = index_from_u64(marker.offset()).is_some_and(|offset| {
-                        helper_record(&lane.native_payload, record_lists, offset)
+                    entity.helper = index_from_u64(marker.offset()).and_then(|offset| {
+                        helper_record(
+                            &lane.native_payload,
+                            record_lists,
+                            offset,
+                            cached_context
+                                .exact
+                                .and_then(|exact| exact.known_tags(&lane.id)),
+                        )
                     });
                     if let Some(loss) = listed
                         .as_ref()
@@ -2987,14 +3007,26 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 if marker_offsets.contains(u64_from_index(offset)) {
                     continue;
                 }
-                let Some(Ok(listed)) = listed_entity(
+                let listed = match listed_entity(
                     &lane.native_payload,
                     record_lists,
                     offset,
                     &owns,
                     &project_coordinates,
-                ) else {
-                    continue;
+                ) {
+                    Some(Ok(listed)) => listed,
+                    Some(Err(ChordConflict::SplineUnread(reason)))
+                        if spline_reads(&lane.native_payload, offset) =>
+                    {
+                        losses.push(
+                            crate::loss::SldprtLossCode::SketchSplineRecordUnread.note(format!(
+                                "Sketch {sketch_id} (feature {}) curve record at {offset} states a spline that gives no sketch curve: {reason}",
+                                native_feature.name,
+                            )),
+                        );
+                        continue;
+                    }
+                    _ => continue,
                 };
                 let Ok(entity_id) = SketchEntityId::mint(format!(
                     "sldprt:model:sketch-entity#markers:{lane_key}:{}:record:{offset}",
