@@ -571,7 +571,11 @@
                 "origin": {
                   "kind": "profile_plane"
                 },
-                "output": {},
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  }
+                },
                 "profile": {
                   "at": {
                     "kind": "input"
@@ -9346,18 +9350,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "history.body-form-unresolved",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "state Extrude7 has operation settings outside the proven solid form",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.direction-flag-assumed",
             "kind": "feature_history_retained",
             "namespace": "alibre"
@@ -11174,7 +11166,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "969864252fb5ea7780d9a61594a1bf2a02061560afc453ef2353fa931c5dfa13",
+    "content_digest": "f366afa935f085154c0f1194b3e560bb779978eccc3f7aeeee4ba2f84dc5c84d",
     "decode_digest": "ad0a80884e56ced3ebd492d31337393331fb6229070b8a41d5f68aaa40a16c77",
     "file_digests": {},
     "retained_records": {},
