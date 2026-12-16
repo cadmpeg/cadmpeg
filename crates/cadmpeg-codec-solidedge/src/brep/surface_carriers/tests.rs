@@ -209,7 +209,7 @@ fn spun_surface_revolves_line_and_arc_and_keeps_unreadable_profile_unknown() {
 
 #[test]
 fn subtype_e_uses_shared_canal_and_unknown_subtype_is_refused() {
-    for subtype in [b'E', b'?'] {
+    for subtype in *b"E?" {
         use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
         let mut builder = XtNodes::new();
         builder
