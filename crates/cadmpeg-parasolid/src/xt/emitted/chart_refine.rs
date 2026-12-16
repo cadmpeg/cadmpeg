@@ -106,9 +106,22 @@ pub(crate) fn refine(
 /// Propagates an evaluator's resource refusal.
 pub(crate) fn stored_on_supports(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    chart: &CurveGeometry,
+    nurbs: &NurbsCurve,
     supports: [Support<'_, '_, '_>; 2],
 ) -> Result<bool, CodecError> {
+    if nurbs.degree() != 1 || nurbs.periodic() {
+        return Ok(false);
+    }
+    let NurbsPoles3::Polynomial { points } = nurbs.pole_rows() else {
+        return Ok(false);
+    };
+    if points.len() < 2
+        || supports
+            .iter()
+            .any(|support| matches!(support, Support::Analytic(surface) if !supported(surface)))
+    {
+        return Ok(false);
+    }
     let refiner = Refiner {
         ctx,
         supports,
@@ -117,22 +130,6 @@ pub(crate) fn stored_on_supports(
         refusal: RefCell::new(None),
     };
     let within = (|| -> Option<bool> {
-        let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = chart else {
-            return Some(false);
-        };
-        if nurbs.degree() != 1 || nurbs.periodic() {
-            return Some(false);
-        }
-        let NurbsPoles3::Polynomial { points } = nurbs.pole_rows() else {
-            return Some(false);
-        };
-        if points.len() < 2
-            || supports
-                .iter()
-                .any(|support| matches!(support, Support::Analytic(surface) if !supported(surface)))
-        {
-            return Some(false);
-        }
         if !point_within_supports(&refiner, points[0].get(), REFINED_CHORD_TOLERANCE_MM)? {
             return Some(false);
         }

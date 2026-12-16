@@ -2275,6 +2275,36 @@ pub(super) fn attempt_in_order_conflict_aware<'t, T: Sync, B: Sync, R: Send>(
         impl Fn(&BlendGrids, &SurfaceId) -> bool,
     ),
     speculate: impl Fn(&DecodeContext<'_>, &B, &BlendGrids, &'t T) -> Option<R> + Sync,
+    take: impl FnMut(
+        &mut BlendGrids,
+        &'t T,
+        Option<Forked<R>>,
+    ) -> Result<ControlFlow<()>, cadmpeg_core::CodecError>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    attempt_in_order_conflict_aware_with_cap(
+        (ctx, workers),
+        (8 * workers).max(32),
+        tasks,
+        grids,
+        ahead,
+        (conflict_surfaces, is_warm),
+        speculate,
+        take,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn attempt_in_order_conflict_aware_with_cap<'t, T: Sync, B: Sync, R: Send>(
+    (ctx, workers): (&DecodeContext<'_>, usize),
+    launch_cap: usize,
+    tasks: &'t [T],
+    grids: &mut BlendGrids,
+    ahead: impl Fn() -> Option<B>,
+    (conflict_surfaces, is_warm): (
+        impl Fn(&'t T) -> [Option<&'t SurfaceId>; 2],
+        impl Fn(&BlendGrids, &SurfaceId) -> bool,
+    ),
+    speculate: impl Fn(&DecodeContext<'_>, &B, &BlendGrids, &'t T) -> Option<R> + Sync,
     mut take: impl FnMut(
         &mut BlendGrids,
         &'t T,
@@ -2289,8 +2319,8 @@ pub(super) fn attempt_in_order_conflict_aware<'t, T: Sync, B: Sync, R: Send>(
         }
         return Ok(());
     }
-    let window = (32 * workers).max(64);
-    let launch_cap = (8 * workers).max(32);
+    let launch_cap = launch_cap.max(workers).max(16);
+    let window = launch_cap.max((32 * workers).max(64));
     let projections = super::geometry_work::projections::Projections::current();
     let mut cursor = 0usize;
     let mut prefetched: VecDeque<Option<Option<Forked<R>>>> = VecDeque::with_capacity(window);

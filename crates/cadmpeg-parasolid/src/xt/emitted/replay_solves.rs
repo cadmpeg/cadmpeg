@@ -1049,18 +1049,22 @@ impl ReplaySolves {
         items: &[I],
         read: impl Fn(&DecodeContext<'_>, &I) -> Result<Option<usize>, ResourceLimit> + Sync,
     ) -> Result<Vec<Option<usize>>, ResourceLimit> {
-        let permit = solves.map(|shared| shared.blend_workers(workers.min(items.len())));
-        let mut starts = match (solves, &permit) {
-            (Some(shared), Some(permit)) => ctx.fork_prefix(permit.count, items, |ctx, item| {
-                shared.with_projections(|| read(ctx, item)).ok()
-            }),
-            _ => Vec::new(),
+        let leased = workers.min(items.len());
+        let permit = solves.map(|shared| shared.blend_workers(leased));
+        let fork_workers = permit.as_ref().map_or(leased, |permit| permit.count);
+        let shared_projections = solves.map(|site| &site.shared.projections);
+        let mut starts = if fork_workers > 1 {
+            ctx.fork_prefix(fork_workers, items, |ctx, item| {
+                Projections::scoped(shared_projections, || read(ctx, item)).ok()
+            })
+        } else {
+            Vec::new()
         };
         drop(permit);
         if starts.len() == items.len() {
             return Ok(starts);
         }
-        Projections::scoped(solves.map(|site| &site.shared.projections), || {
+        Projections::scoped(shared_projections, || {
             for item in items.iter().skip(starts.len()) {
                 starts.push(read(ctx, item)?);
             }

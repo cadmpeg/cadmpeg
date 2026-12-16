@@ -24,9 +24,10 @@ use super::offset::{
     surface_parameter_periods_with_index, unwrap_periodic_lane,
 };
 use super::support_uv::{
-    attempt_in_order, attempt_in_order_conflict_aware, blend_spine_cache_fit_tolerance_with_index,
-    is_blend_surface, linear_knots, parameterization_equivalent_surfaces_with_index,
-    pcurve_holds_null_parameter, BlendGrids, CompletionLedger, LaneAttemptStop, LaneGrids,
+    attempt_in_order, attempt_in_order_conflict_aware, attempt_in_order_conflict_aware_with_cap,
+    blend_spine_cache_fit_tolerance_with_index, is_blend_surface, linear_knots,
+    parameterization_equivalent_surfaces_with_index, pcurve_holds_null_parameter, BlendGrids,
+    CompletionLedger, LaneAttemptStop, LaneGrids,
 };
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use crate::xt::identity::{XtAnnotationSite, XtIdScope, XtIdentityKind, XtProfiles};
@@ -2228,8 +2229,9 @@ fn boundary_attempts<'t, T: Sync, R: Send, S>(
     commit: impl Fn(&mut S, &T, R),
 ) -> Result<(), cadmpeg_core::CodecError> {
     let projections = Projections::current();
-    attempt_in_order_conflict_aware(
+    attempt_in_order_conflict_aware_with_cap(
         (geometry.ctx, workers.max(1)),
+        workers.max(16),
         tasks,
         &mut BlendGrids::new(),
         || {

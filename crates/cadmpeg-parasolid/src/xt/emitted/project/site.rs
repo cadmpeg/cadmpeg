@@ -395,13 +395,13 @@ pub fn refine_intersection_charts(
         let (Some(first), Some(second)) = (support(0), support(1)) else {
             return Ok(None);
         };
-        let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(stored.clone()));
-        if super::super::chart_refine::stored_on_supports(ctx, &chart, [first, second])? {
+        if super::super::chart_refine::stored_on_supports(ctx, stored, [first, second])? {
             return Ok(None);
         }
         for blend in memo.borrow().values().flatten() {
             blend.reset_seed();
         }
+        let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(stored.clone()));
         let Some(solved) = ReplaySolves::refine_chart(solves, ctx, &chart, [first, second])? else {
             return Ok(None);
         };

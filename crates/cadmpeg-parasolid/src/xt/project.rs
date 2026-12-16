@@ -5322,59 +5322,69 @@ fn shell_face_components(
 /// on a closed surface and states no loop other than vertex loops. Any other
 /// body is a sheet.
 pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
-    let mut region_bodies: Lookup<&str, &BodyId> = Lookup::with_capacity_and_hasher(
+    let body_count = ir.geometry.bodies.len();
+    let mut body_indices: Lookup<&str, usize> =
+        Lookup::with_capacity_and_hasher(body_count, cadmpeg_ir::index::FastBuildHasher::default());
+    for (idx, body) in ir.geometry.bodies.iter().enumerate() {
+        body_indices.insert(body.id.as_str(), idx);
+    }
+    let mut region_bodies: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
         ir.geometry.regions.len(),
         cadmpeg_ir::index::FastBuildHasher::default(),
     );
     for region in &ir.geometry.regions {
-        region_bodies.insert(region.id.as_str(), &region.body);
+        if let Some(&body) = body_indices.get(region.body.as_str()) {
+            region_bodies.insert(region.id.as_str(), body);
+        }
     }
-    let mut shell_bodies: Lookup<&str, &BodyId> = Lookup::with_capacity_and_hasher(
+    let mut shell_bodies: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
         ir.geometry.shells.len(),
         cadmpeg_ir::index::FastBuildHasher::default(),
     );
-    let mut wire_bodies: Membership<&str> = Membership::default();
-    let mut faced_bodies: Membership<&str> = Membership::default();
-    let faced_shells: Membership<&str> = ir
-        .geometry
-        .faces
-        .iter()
-        .map(|face| face.shell.as_str())
-        .collect();
+    let mut wire_bodies = vec![false; body_count];
+    let mut faced_bodies = vec![false; body_count];
+    let mut faced_shells: Membership<&str> = Membership::with_capacity_and_hasher(
+        ir.geometry.faces.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
+    for face in &ir.geometry.faces {
+        faced_shells.insert(face.shell.as_str());
+    }
     for shell in &ir.geometry.shells {
         if let Some(&body) = region_bodies.get(shell.region.as_str()) {
             shell_bodies.insert(shell.id.as_str(), body);
             if shell.wire_edges().next().is_some() || shell.free_vertices().next().is_some() {
-                wire_bodies.insert(body.as_str());
+                wire_bodies[body] = true;
             }
             if faced_shells.contains(shell.id.as_str()) {
-                faced_bodies.insert(body.as_str());
+                faced_bodies[body] = true;
             }
         }
     }
-    let mut face_bodies: Lookup<&str, &BodyId> = Lookup::with_capacity_and_hasher(
+    let mut face_bodies: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
         ir.geometry.faces.len(),
         cadmpeg_ir::index::FastBuildHasher::default(),
     );
-    let mut open_bodies: Membership<&str> = Membership::default();
-    let surfaces: Lookup<&str, &SurfaceGeometry> = ir
-        .geometry
-        .surfaces
-        .iter()
-        .map(|surface| (surface.id.as_str(), &surface.geometry))
-        .collect();
-    let vertex_loops: Membership<&str> = ir
-        .geometry
-        .loops
-        .iter()
-        .filter(|loop_| {
-            matches!(
-                loop_.boundary,
-                cadmpeg_ir::topology::LoopBoundary::Vertex { .. }
-            )
-        })
-        .map(|loop_| loop_.id.as_str())
-        .collect();
+    let mut open_bodies = vec![false; body_count];
+    let mut surfaces: Lookup<&str, &SurfaceGeometry> = Lookup::with_capacity_and_hasher(
+        ir.geometry.surfaces.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
+    for surface in &ir.geometry.surfaces {
+        surfaces.insert(surface.id.as_str(), &surface.geometry);
+    }
+    let mut vertex_loops: Membership<&str> = Membership::with_capacity_and_hasher(
+        ir.geometry.loops.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
+    for loop_ in &ir.geometry.loops {
+        if matches!(
+            loop_.boundary,
+            cadmpeg_ir::topology::LoopBoundary::Vertex { .. }
+        ) {
+            vertex_loops.insert(loop_.id.as_str());
+        }
+    }
     for face in &ir.geometry.faces {
         if let Some(&body) = shell_bodies.get(face.shell.as_str()) {
             face_bodies.insert(face.id.as_str(), body);
@@ -5386,11 +5396,11 @@ pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
                     .get(face.surface.as_str())
                     .is_some_and(|geometry| closed_surface(geometry));
             if !closed {
-                open_bodies.insert(body.as_str());
+                open_bodies[body] = true;
             }
         }
     }
-    let mut loop_bodies: Lookup<&str, &BodyId> = Lookup::with_capacity_and_hasher(
+    let mut loop_bodies: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
         ir.geometry.loops.len(),
         cadmpeg_ir::index::FastBuildHasher::default(),
     );
@@ -5399,37 +5409,25 @@ pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
             loop_bodies.insert(loop_.id.as_str(), body);
         }
     }
-    let mut coedge_bodies: Lookup<&str, &BodyId> = Lookup::with_capacity_and_hasher(
-        ir.geometry.coedges.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
-    );
+    let mut edge_uses: Vec<Lookup<&str, usize>> = (0..body_count)
+        .map(|_| Lookup::with_hasher(cadmpeg_ir::index::FastBuildHasher::default()))
+        .collect();
     for coedge in &ir.geometry.coedges {
-        if let Some(&body) = loop_bodies.get(coedge.owner_loop.as_str()) {
-            coedge_bodies.insert(coedge.id.as_str(), body);
-        }
-    }
-    let mut edge_uses = Lookup::<&str, Lookup<&str, usize>>::default();
-    for coedge in &ir.geometry.coedges {
-        let Some(&body) = coedge_bodies.get(coedge.id.as_str()) else {
+        let Some(&body) = loop_bodies.get(coedge.owner_loop.as_str()) else {
             continue;
         };
-        let edges = edge_uses.entry(body.as_str()).or_default();
-        *edges.entry(coedge.edge.as_str()).or_insert(0) += 1;
+        *edge_uses[body].entry(coedge.edge.as_str()).or_insert(0) += 1;
     }
-    for body in &mut ir.geometry.bodies {
-        let id = body.id.as_str();
-        body.kind = if wire_bodies.contains(id) {
-            if faced_bodies.contains(id) {
+    for (idx, body) in ir.geometry.bodies.iter_mut().enumerate() {
+        body.kind = if wire_bodies[idx] {
+            if faced_bodies[idx] {
                 BodyKind::General
             } else {
                 BodyKind::Wire
             }
-        } else if edge_uses
-            .get(id)
-            .is_some_and(|uses| !uses.is_empty() && uses.values().all(|use_count| *use_count == 2))
-            || (faced_bodies.contains(id)
-                && !open_bodies.contains(id)
-                && edge_uses.get(id).is_none_or(Lookup::is_empty))
+        } else if !edge_uses[idx].is_empty()
+            && edge_uses[idx].values().all(|use_count| *use_count == 2)
+            || (faced_bodies[idx] && !open_bodies[idx] && edge_uses[idx].is_empty())
         {
             BodyKind::Solid
         } else {
