@@ -34,6 +34,7 @@ pub(crate) enum SolidEdgeLossCode {
     SketchUnread,
     SketchRelationsUnread,
     FeatureExtentUnread,
+    FeatureProfileCombinationAssumed,
     FeaturePatternUnread,
     FeaturePatternSenseUnread,
     AssemblyGroundingUnread,
@@ -152,6 +153,10 @@ impl SolidEdgeLossCode {
             Self::FeatureSuppressionUnread => (
                 "feature.suppression-unread",
                 LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::FeatureProfileCombinationAssumed => (
+                "feature.profile-combination-assumed",
+                LossTaxonomy::DecodeDiagnostic,
             ),
             Self::FeatureExtentUnread => ("feature.extent-unread", LossTaxonomy::RecordNotTyped),
             Self::FeatureDressupUnread => ("feature.dressup-unread", LossTaxonomy::RecordNotTyped),

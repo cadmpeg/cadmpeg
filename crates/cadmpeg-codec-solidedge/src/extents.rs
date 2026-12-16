@@ -50,6 +50,7 @@ pub(crate) const SIDE_AFTER_NAME: usize = 128;
 /// The extent kind and side of a hole (§7.2).
 pub(crate) const KIND_AFTER_NAME_HOLE: usize = 208;
 pub(crate) const SIDE_AFTER_NAME_HOLE: usize = 236;
+const PROFILE_SIDE_AFTER_NAME: usize = 156;
 const DEPTH_AFTER_NAME: usize = 184;
 const AXIS_AFTER_NAME: usize = 184;
 const ANGLE_AFTER_NAME: usize = 212;
@@ -212,19 +213,26 @@ pub(crate) fn output(cut: bool) -> SolidOutput {
 }
 
 pub(crate) fn profile_selection(sketch: &SketchId) -> Result<OrderedSelection, String> {
-    let pick = Picked {
-        target: PickTarget::Sketch(sketch.clone()),
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    };
+    profiles_selection(std::slice::from_ref(sketch))
+}
+
+fn profiles_selection(sketches: &[SketchId]) -> Result<OrderedSelection, String> {
+    let picks = sketches
+        .iter()
+        .map(|sketch| Picked {
+            target: PickTarget::Sketch(sketch.clone()),
+            context: None,
+            native: None,
+            domain: None,
+            witness: None,
+            resolved: None,
+            resolution: None,
+        })
+        .collect();
     Ok(Selection {
         at: Anchor::Input,
         picks: Picks::Named(
-            Members::new(vec![pick]).map_err(|_| "the profile selection is invalid".to_owned())?,
+            Members::new(picks).map_err(|_| "the profile selection is invalid".to_owned())?,
         ),
         native: None,
     })
@@ -242,8 +250,22 @@ fn extrude(
     object: &Object<'_>,
     end: usize,
     cut: bool,
-    profile: &Profile,
+    profiles: &[SketchId],
 ) -> Result<FeatureOperation, String> {
+    let shift = (profiles.len() - 1) * crate::sketches::LOFT_SECTION_STRIDE;
+    let end = end
+        .checked_add(shift)
+        .ok_or("the parameter offset overflows")?;
+    if profiles.len() > 1 {
+        double_slot(
+            cluster,
+            types,
+            object,
+            end,
+            PROFILE_SIDE_AFTER_NAME,
+            "profile side",
+        )?;
+    }
     let kind = double_slot(cluster, types, object, end, KIND_AFTER_NAME, "extent kind")?;
     if is(kind, KIND_FROM_TO) {
         return Err(
@@ -294,7 +316,7 @@ fn extrude(
         return Err(format!("the extent kind {kind} is not 13, 14 or 16"));
     };
     Ok(FeatureOperation::Extrude(Box::new(Extrude {
-        profile: profile_selection(&profile.id)?,
+        profile: profiles_selection(profiles)?,
         loops: None,
         direction: Some(ExtrudeDirection::ProfileNormal {
             reversed: Some(Dimension::Literal(against)),
@@ -605,12 +627,29 @@ pub(crate) fn project(
             continue;
         };
         let id = feature_id(entry.object);
-        let Some(profile) = profile_of(ir, &id) else {
-            continue;
-        };
         let read = match shape {
-            Shape::Extrude { cut } => extrude(cluster, types, &object, end, cut, &profile),
-            Shape::Revolve => revolve(cluster, types, &object, end, &profile),
+            Shape::Extrude { cut } => (|| {
+                let profiles = crate::sketches::extrusion_profiles(cluster, types, &object, end)?;
+                let sketches = profiles
+                    .iter()
+                    .map(|profile| {
+                        crate::sketches::stated_sketch(ir, &id, *profile, "extrusion profile")
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let operation = extrude(cluster, types, &object, end, cut, &sketches)?;
+                if sketches.len() > 1 {
+                    losses.push(SolidEdgeLossCode::FeatureProfileCombinationAssumed.note(
+                        format!("feature object {:#x}: consecutive profiles are assumed to form one combined region set", entry.object)
+                    ));
+                }
+                Ok(operation)
+            })(),
+            Shape::Revolve => {
+                let Some(profile) = profile_of(ir, &id) else {
+                    continue;
+                };
+                revolve(cluster, types, &object, end, &profile)
+            }
         };
         match read {
             Ok(operation) => {

@@ -87,16 +87,39 @@ const WORD: usize = 4;
 /// `function` are stored, empty for a function that stores no profile.
 fn profile_offsets(function: &str) -> &'static [usize] {
     match function {
-        "JMProtrusionFunction"
-        | "JMCutoutFunction"
-        | "JMRevolvedProtrusionFunction"
-        | "JMBaseTabFunction" => &[PROFILE_AFTER_NAME],
+        "JMRevolvedProtrusionFunction" | "JMBaseTabFunction" => &[PROFILE_AFTER_NAME],
         "JMMultiSweepProtrusionFunction" => &[PROFILE_AFTER_NAME, SWEEP_SECTION_AFTER_NAME],
         "JMHoleFunction" | "JMFlangeFunction" | "JMFastPatternFunction" => {
             &[PROFILE_AFTER_NAME_SHORT]
         }
         _ => &[],
     }
+}
+
+pub(crate) fn extrusion_profiles(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> Result<Vec<u32>, String> {
+    let mut profiles = Vec::new();
+    let mut at = end.checked_add(PROFILE_AFTER_NAME);
+    while let Some(id) = at.and_then(|at| View::u32_le_at(object.bytes, at)) {
+        if !cluster.object(id).is_some_and(|target| {
+            types.class_name(target.form, target.flags) == Some(PROFILE_CLASS)
+        }) {
+            break;
+        }
+        if profiles.contains(&id) {
+            return Err("the extrusion lists a profile twice".to_owned());
+        }
+        profiles.push(id);
+        at = at.and_then(|at| at.checked_add(LOFT_SECTION_STRIDE));
+    }
+    if profiles.is_empty() {
+        return Err("the extrusion has no profile object".to_owned());
+    }
+    Ok(profiles)
 }
 
 pub(crate) fn sketch_id(profile: u32) -> SketchId {
@@ -432,6 +455,15 @@ fn profile_words(
     let Some((function, end)) = function_span(object) else {
         return Vec::new();
     };
+    if matches!(
+        function.as_str(),
+        "JMProtrusionFunction" | "JMCutoutFunction"
+    ) {
+        return match extrusion_profiles(cluster, types, object, end) {
+            Ok(profiles) => profiles.into_iter().map(Ok).collect(),
+            Err(_) => vec![Err(())],
+        };
+    }
     if function == LOFT_FUNCTION {
         let mut words = loft_section_words(cluster, types, object, end);
         let sections = words.iter().filter(|word| word.is_ok()).count();

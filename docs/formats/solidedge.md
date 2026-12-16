@@ -400,6 +400,12 @@ bytes after the end of its function name. The identifier names a
 `CLSID_JProfile` object, or a `CLSID_JPatternProfile` object for a pattern
 profile. At most one feature names a profile.
 
+A protrusion or cutout stores a run of profile identifiers. The first is
+72 bytes after the end of its function name; each later identifier is 20
+bytes after the preceding identifier. The run ends at the first entry that
+does not name a `CLSID_JProfile` object. Each profile has its own frame and
+member list (§5.1). A repeated profile identifier is invalid.
+
 A feature with function `JMLoftedProtrusionFunction` stores the identifiers
 of its section profiles in loft order. The first is the `u32` 72 bytes after
 the end of its function name. Each later one is 20 bytes after the one
@@ -444,6 +450,9 @@ as `u32` object identifiers after the end of its function name (§4.2):
 | 156 | the profile side |
 | 184 | the depth of an extruded feature, or the axis of a revolved feature |
 | 212 | the sweep angle of a revolved feature |
+
+For a protrusion or cutout with `n` profiles (§5.3), add 20·(`n` − 1)
+to the extent-kind, side, profile-side and depth offsets in the table.
 
 An identifier `0` names no object. A `Double Value Object` stores its value
 as the `f64` at object offset 8. A `CLSID_JDim` stores its value as §7.1

@@ -1122,6 +1122,58 @@ pub(crate) fn extent_document(
     feature_with_groups(body, extra, &EXTENT_CLASSES)
 }
 
+pub(crate) fn multi_profile_extent_document(
+    function: &str,
+    count: usize,
+    duplicate: bool,
+    depth: Slot,
+) -> Vec<u8> {
+    let frame = ProfileFrame {
+        origin: [0.0, 0.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        x_axis: [1.0, 0.0, 0.0],
+    };
+    let mut body = part_body_with_profile(function, 72, 101);
+    let end = body.len() - 72 - 4;
+    let shift = 20 * (count - 1);
+    body.resize(end + shift + 216 + 4, 0);
+    let mut extra = Vec::new();
+    for index in 0..count {
+        let set = 100 + u32::try_from(index).unwrap() * 1000;
+        let profile = if duplicate && index == count - 1 {
+            101
+        } else {
+            set + 1
+        };
+        let at = end + 72 + 20 * index;
+        body[at..at + 4].copy_from_slice(&profile.to_le_bytes());
+        extra.extend(profile_group(
+            set,
+            &frame,
+            1,
+            set + 100,
+            &[Member2d::Circle([index as f64 * 0.01, 0.0, 0.001])],
+        ));
+    }
+    for (index, (after, slot)) in [
+        (100, Slot::Double(13.0)),
+        (128, Slot::Double(2.0)),
+        (156, Slot::Double(0.0)),
+        (184, depth),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = SLOT_OBJECT + u32::try_from(index).unwrap();
+        if let Some(object) = slot_object(id, slot) {
+            let at = end + after + shift;
+            body[at..at + 4].copy_from_slice(&id.to_le_bytes());
+            extra.push(object);
+        }
+    }
+    feature_with_groups(body, extra, &EXTENT_CLASSES)
+}
+
 /// The class names of [`dressup_document`], by form.
 pub(crate) const DRESSUP_CLASSES: [&str; 20] = [
     "ReferencePlaneObject",

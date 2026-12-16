@@ -453,3 +453,63 @@ fn a_first_cutout_keeps_its_cut() {
     let result = extrusion(CUTOUT, 13.0, 2.0, Slot::Dim(0.01));
     assert!(is_cut(extrude_of(&result)));
 }
+
+#[test]
+fn consecutive_profiles_share_the_shifted_extent() {
+    for function in [EXTRUDE, CUTOUT] {
+        for count in [1, 2, 4] {
+            let result = decode(crate::test_support::multi_profile_extent_document(
+                function,
+                count,
+                false,
+                Slot::Dim(0.007),
+            ));
+            assert!(
+                design_errors(&result).is_empty(),
+                "{:?}",
+                design_errors(&result)
+            );
+            let extrude = extrude_of(&result);
+            let Picks::Named(profiles) = &extrude.profile.picks else {
+                panic!("expected profiles");
+            };
+            assert_eq!(profiles.as_slice().len(), count);
+            assert_eq!(result.ir().design.sketches.len(), count);
+            let Some(Span::Between { end, .. }) = &extrude.span else {
+                panic!("expected finite span");
+            };
+            assert!((mm(end) - 7.0).abs() < EPS_VALUE);
+            assert_eq!(
+                codes(&result)
+                    .iter()
+                    .filter(|code| code.as_str() == "feature.profile-combination-assumed")
+                    .count(),
+                usize::from(count > 1)
+            );
+            assert!(!codes(&result)
+                .iter()
+                .any(|code| code == "feature.extent-unread"));
+        }
+    }
+}
+
+#[test]
+fn duplicate_profile_or_missing_shifted_depth_stays_unresolved() {
+    for function in [EXTRUDE, CUTOUT] {
+        for (duplicate, depth) in [(true, Slot::Dim(0.007)), (false, Slot::Empty)] {
+            let result = decode(crate::test_support::multi_profile_extent_document(
+                function, 2, duplicate, depth,
+            ));
+            assert!(matches!(
+                result.ir().design.features[0].definition.operation,
+                FeatureOperation::Unresolved { .. }
+            ));
+            assert!(codes(&result)
+                .iter()
+                .any(|code| code == "feature.extent-unread"));
+            assert!(!codes(&result)
+                .iter()
+                .any(|code| code == "feature.profile-combination-assumed"));
+        }
+    }
+}
