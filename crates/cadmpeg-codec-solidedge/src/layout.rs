@@ -899,32 +899,82 @@ pub(crate) mod sheet_long_name_prefix {
     pub(crate) const NAME_COUNT: usize = 75;
 }
 
-/// Byte offsets for the `sweep_profile_lists` record.
+/// Byte offsets for the `base_tab_slots` record.
 ///
-/// Spec §5.3. Record length 64 B.
-pub(crate) mod sweep_profile_lists {
-    /// Offset of `first_header` (`u32`, little-endian). Spec §5.3.
-    pub(crate) const FIRST_HEADER: usize = 60;
+/// Spec §15.2. Record length 104 B.
+///
+/// ```text
+/// Offsets are relative to the end of the function name.
+/// ```
+pub(crate) mod base_tab_slots {
+    /// Offset of `thickness` (`u32`, little-endian). Spec §15.2.
+    pub(crate) const THICKNESS: usize = 100;
 }
 
-/// Byte offsets for the `sweep_list_header` record.
+/// Byte offsets for the `flange_slots` record.
 ///
-/// Spec §5.3. Record length 12 B.
-pub(crate) mod sweep_list_header {
-    /// Record length in bytes. Spec §5.3.
-    pub(crate) const LEN: usize = 12;
-    /// Offset of `count` (`u32`, little-endian). Spec §5.3.
-    pub(crate) const COUNT: usize = 4;
+/// Spec §15.3. Record length 892 B.
+///
+/// ```text
+/// Offsets are relative to the end of the function name.
+/// ```
+pub(crate) mod flange_slots {
+    /// Offset of `edge` (`u32`, little-endian). Spec §15.3.
+    pub(crate) const EDGE: usize = 72;
+    /// Offset of `length` (`u32`, little-endian). Spec §15.3.
+    pub(crate) const LENGTH: usize = 100;
+    /// Offset of `angle` (`u32`, little-endian). Spec §15.3.
+    pub(crate) const ANGLE: usize = 128;
+    /// Offset of `extent` (`u32`, little-endian). Spec §15.3.
+    pub(crate) const EXTENT: usize = 184;
+    /// Offset of `material_side` (`u32`, little-endian). Spec §15.3.
+    pub(crate) const MATERIAL_SIDE: usize = 212;
+    /// Offset of `side` (`u32`, little-endian). Spec §15.3.
+    pub(crate) const SIDE: usize = 240;
+    /// Offset of `radius` (`u32`, little-endian). Spec §15.3.
+    pub(crate) const RADIUS: usize = 296;
+    /// Offset of `neutral_factor` (`u32`, little-endian). Spec §15.3.
+    pub(crate) const NEUTRAL_FACTOR: usize = 324;
+    /// Offset of `relief_width` (`u32`, little-endian). Spec §15.3.
+    pub(crate) const RELIEF_WIDTH: usize = 380;
+    /// Offset of `relief_length` (`u32`, little-endian). Spec §15.3.
+    pub(crate) const RELIEF_LENGTH: usize = 408;
+    /// Offset of `partial_width` (`u32`, little-endian). Spec §15.3.
+    pub(crate) const PARTIAL_WIDTH: usize = 492;
+    /// Offset of `relief_type` (`u32`, little-endian). Spec §15.3.
+    pub(crate) const RELIEF_TYPE: usize = 496;
+    /// Offset of `width` (`u32`, little-endian). Spec §15.3.
+    pub(crate) const WIDTH: usize = 512;
+    /// Offset of `bend_method` (`u32`, little-endian). Spec §15.3.
+    pub(crate) const BEND_METHOD: usize = 832;
+    /// Offset of `bend_deduction` (`u32`, little-endian). Spec §15.3.
+    pub(crate) const BEND_DEDUCTION: usize = 860;
+    /// Offset of `bend_allowance` (`u32`, little-endian). Spec §15.3.
+    pub(crate) const BEND_ALLOWANCE: usize = 888;
 }
 
-/// Byte offsets for the `sweep_list_entry` record.
+/// Byte offsets for the `flange_centred_extension` record.
 ///
-/// Spec §5.3. Record length 20 B.
-pub(crate) mod sweep_list_entry {
-    /// Record length in bytes. Spec §5.3.
-    pub(crate) const LEN: usize = 20;
-    /// Offset of `profile` (`u32`, little-endian). Spec §5.3.
-    pub(crate) const PROFILE: usize = 0;
+/// Spec §15.3. Record length 24 B.
+///
+/// ```text
+/// Bytes that a centred partial width inserts before the slot at offset 492.
+/// ```
+pub(crate) mod flange_centred_extension {
+    /// Record length in bytes. Spec §15.3.
+    pub(crate) const LEN: usize = 24;
+}
+
+/// Byte offsets for the `flange_offset_extension` record.
+///
+/// Spec §15.3. Record length 44 B.
+///
+/// ```text
+/// Bytes that an offset and a width insert before the slots from offset 492 on.
+/// ```
+pub(crate) mod flange_offset_extension {
+    /// Record length in bytes. Spec §15.3.
+    pub(crate) const LEN: usize = 44;
 }
 
 /// Byte offsets for the `helix_options` record.
@@ -979,6 +1029,34 @@ pub(crate) mod helix_options {
     pub(crate) const THIN_WALL_THICKNESS: usize = 696;
     /// Offset of `thin_wall_side` (`u32`, little-endian). Spec §6.5.
     pub(crate) const THIN_WALL_SIDE: usize = 716;
+}
+
+/// Byte offsets for the `sweep_profile_lists` record.
+///
+/// Spec §5.3. Record length 64 B.
+pub(crate) mod sweep_profile_lists {
+    /// Offset of `first_header` (`u32`, little-endian). Spec §5.3.
+    pub(crate) const FIRST_HEADER: usize = 60;
+}
+
+/// Byte offsets for the `sweep_list_header` record.
+///
+/// Spec §5.3. Record length 12 B.
+pub(crate) mod sweep_list_header {
+    /// Record length in bytes. Spec §5.3.
+    pub(crate) const LEN: usize = 12;
+    /// Offset of `count` (`u32`, little-endian). Spec §5.3.
+    pub(crate) const COUNT: usize = 4;
+}
+
+/// Byte offsets for the `sweep_list_entry` record.
+///
+/// Spec §5.3. Record length 20 B.
+pub(crate) mod sweep_list_entry {
+    /// Record length in bytes. Spec §5.3.
+    pub(crate) const LEN: usize = 20;
+    /// Offset of `profile` (`u32`, little-endian). Spec §5.3.
+    pub(crate) const PROFILE: usize = 0;
 }
 
 /// Byte offsets for the `helix_first_limit` record.

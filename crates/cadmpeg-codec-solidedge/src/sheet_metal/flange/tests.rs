@@ -570,3 +570,55 @@ fn unlisted_bend_method_adds_a_loss() {
     assert!(option(&result, "bend_method").is_none());
     assert!(codes(&result).contains(&"sheet-metal.flange-field-unread".to_owned()));
 }
+
+#[test]
+fn a_named_field_that_does_not_read_marks_the_flange_as_incomplete() {
+    const RELIEF_ROUND: f64 = 52.0;
+    const BEND_DEDUCTION: f64 = 1.0;
+    const BEND_ALLOWANCE: f64 = 2.0;
+    let plain = FlangeSpec::default();
+    let relieved = FlangeSpec {
+        relief_type: RELIEF_ROUND,
+        ..plain.clone()
+    };
+    let deducted = FlangeSpec {
+        bend_method: BEND_DEDUCTION,
+        ..plain.clone()
+    };
+    let allowed = FlangeSpec {
+        bend_method: BEND_ALLOWANCE,
+        ..plain.clone()
+    };
+    for (spec, slot) in [
+        (&plain, 100),
+        (&plain, 128),
+        (&plain, 184),
+        (&plain, 212),
+        (&plain, 240),
+        (&plain, 296),
+        (&plain, 324),
+        (&relieved, 380),
+        (&relieved, 408),
+        (&plain, 496),
+        (&plain, 832),
+        (&deducted, 860),
+        (&allowed, 888),
+    ] {
+        let result = decode(&[FlangeSpec {
+            unread_slot: Some(slot),
+            ..spec.clone()
+        }]);
+        assert_eq!(
+            result.ir().design.features[0].unstated,
+            Some(cadmpeg_ir::topology::Unstated::Members),
+            "slot {slot}"
+        );
+        assert!(codes(&result).contains(&"sheet-metal.flange-field-unread".to_owned()));
+    }
+}
+
+#[test]
+fn a_flange_that_holds_every_field_is_not_marked_as_incomplete() {
+    let result = decode(&[FlangeSpec::default()]);
+    assert_eq!(result.ir().design.features[0].unstated, None);
+}
