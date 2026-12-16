@@ -1142,15 +1142,6 @@ pub(crate) fn project(
             }
         }
     }
-    if history
-        .features
-        .iter()
-        .any(|feature| matches!(feature.operation, Operation::Extrude { .. }))
-    {
-        notes.push(AlibreLossCode::HistoryDirectionFlagAssumed.note(
-            "the logical of a blind end condition is read as the reversal of the sketch normal",
-        ));
-    }
     notes.push(AlibreLossCode::HistoryPresentationUnmapped.note(
         if history.length_unit.is_some() {
             "document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped"

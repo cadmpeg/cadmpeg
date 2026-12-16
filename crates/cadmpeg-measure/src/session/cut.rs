@@ -67,6 +67,14 @@ impl<I, T> Cut<I, T> for Every {
 /// ([`DecodeContext::commit_fork`]) until `cut` ends, and the items after the
 /// committed ones are measured in order on this thread until it ends. No
 /// item after the end reaches the pass or the context.
+#[derive(Clone, Copy)]
+pub(super) struct MeasureRun<'a, 'ctx> {
+    pub(super) ctx: &'a DecodeContext<'ctx>,
+    pub(super) pass: &'a PassAllowance,
+    pub(super) kind: ItemKind,
+    pub(super) workers: usize,
+}
+
 pub(super) fn measured_until<'i, I: Sync, T: Send, C: Cut<I, T> + Clone + Send + Sync>(
     ctx: &DecodeContext<'_>,
     pass: &PassAllowance,
@@ -74,8 +82,35 @@ pub(super) fn measured_until<'i, I: Sync, T: Send, C: Cut<I, T> + Clone + Send +
     workers: usize,
     items: &'i [I],
     measure: impl Fn(&DecodeContext<'_>, &ItemBudget<'_>, &'i I) -> Result<T, ResourceLimit> + Sync,
+    cut: C,
+) -> Result<Vec<(T, bool)>, ResourceLimit> {
+    measured_until_weighted(
+        MeasureRun {
+            ctx,
+            pass,
+            kind,
+            workers,
+        },
+        items,
+        |_| 0,
+        measure,
+        cut,
+    )
+}
+
+pub(super) fn measured_until_weighted<'i, I: Sync, T: Send, C: Cut<I, T> + Clone + Send + Sync>(
+    run: MeasureRun<'_, '_>,
+    items: &'i [I],
+    weigh: impl Fn(&I) -> u64,
+    measure: impl Fn(&DecodeContext<'_>, &ItemBudget<'_>, &'i I) -> Result<T, ResourceLimit> + Sync,
     mut cut: C,
 ) -> Result<Vec<(T, bool)>, ResourceLimit> {
+    let MeasureRun {
+        ctx,
+        pass,
+        kind,
+        workers,
+    } = run;
     let in_slice = |ctx: &DecodeContext<'_>, pass: &PassAllowance, item: &'i I| {
         let slice = pass.item_slice(kind);
         let result = measure(ctx, &slice, item)?;
@@ -130,6 +165,48 @@ pub(super) fn measured_until<'i, I: Sync, T: Send, C: Cut<I, T> + Clone + Send +
                 // discarded-value: the forks left at least a full slice of the pass.
                 let _ = pass.charge_committed(chunk_used);
                 measured.extend(batch);
+            }
+        } else if C::ALWAYS_FULL && matches!(kind, ItemKind::Face) {
+            while measured.len() < items.len() {
+                let remaining = pass.remaining();
+                let Some(spare) = remaining.checked_sub(face_limit) else {
+                    break;
+                };
+                let left = items.len() - measured.len();
+                let guaranteed = (spare / face_limit).min(left);
+                if guaranteed < MIN_PARALLEL_ITEMS || workers < 2 {
+                    break;
+                }
+                let wave = &items[measured.len()..measured.len() + guaranteed];
+                let forks = ctx.fork_each_with(
+                    cadmpeg_core::decode::ForkOptions {
+                        workers,
+                        max_inflight_weight: None,
+                    },
+                    wave,
+                    &weigh,
+                    |ctx, item| {
+                        let local_pass =
+                            PassAllowance::with_limits(remaining, face_limit, edge_limit);
+                        let (result, slice_exhausted) = in_slice(ctx, &local_pass, item).ok()?;
+                        let item_used = local_pass.used();
+                        Some((result, slice_exhausted, item_used))
+                    },
+                );
+                let mut wave_committed = 0;
+                for forked in forks {
+                    if !ctx.commit_fork(&forked) {
+                        break;
+                    }
+                    let (result, slice_exhausted, item_used) = forked.value;
+                    // discarded-value: guaranteed * face_limit <= spare keeps at least one face slice.
+                    let _ = pass.charge_committed(item_used);
+                    measured.push((result, slice_exhausted));
+                    wave_committed += 1;
+                }
+                if wave_committed < wave.len() {
+                    break;
+                }
             }
         } else if C::ALWAYS_FULL {
             let forks = ctx.fork_each(workers, items, |ctx, item| {
@@ -743,5 +820,85 @@ mod tests {
         let ser_err = run_refusal(1).expect_err("refusal");
         assert_eq!(par_err.dimension, ResourceDimension::Entities);
         assert_eq!(par_err, ser_err);
+    }
+
+    #[test]
+    fn guaranteed_safe_wave_lpt_never_executes_past_tight_allowance() {
+        use super::{measured_until_weighted, Every};
+
+        // 1. Tight allowance: 200 total with face_limit=100 -> cutoff after item 1.
+        // Tail item 9 carries a huge LPT weight and must never run with remaining > 0.
+        let items: Vec<(usize, u64)> = (0..10)
+            .map(|i| (i, if i == 9 { 1_000_000 } else { 1 }))
+            .collect();
+        let tail_ran_with_budget = AtomicBool::new(false);
+        let run_tight = |workers: usize| {
+            let ctx = service_context();
+            let pass = PassAllowance::with_limits(200, 100, 100);
+            let out = measured_until_weighted(
+                super::MeasureRun {
+                    ctx: &ctx,
+                    pass: &pass,
+                    kind: ItemKind::Face,
+                    workers,
+                },
+                &items,
+                |&(_, weight)| weight,
+                |_, slice, &(idx, _)| {
+                    if idx == 9 && slice.remaining() > 0 {
+                        tail_ran_with_budget.store(true, Ordering::SeqCst);
+                    }
+                    for _ in 0..10 {
+                        if slice.charge(10).is_err() {
+                            break;
+                        }
+                    }
+                    Ok(idx)
+                },
+                Every,
+            )
+            .unwrap();
+            (out, pass.used())
+        };
+        let (tight_par, tight_par_used) = run_tight(4);
+        let (tight_ser, tight_ser_used) = run_tight(1);
+        assert!(!tail_ran_with_budget.load(Ordering::SeqCst));
+        assert_eq!(tight_par, tight_ser);
+        assert_eq!(tight_par_used, tight_ser_used);
+
+        // 2. Generous allowance: wave LPT runs heavy tail items first in worker pool
+        // while committing identical outputs, order, exhaustion flags, and work.
+        let generous_items: Vec<(usize, u64)> = (0..24)
+            .map(|i| {
+                let idx = u64::try_from(i).unwrap();
+                (i, if i >= 18 { 1_000_000 + idx } else { idx + 1 })
+            })
+            .collect();
+        let run_generous = |workers: usize| {
+            let ctx = service_context();
+            let pass = PassAllowance::with_limits(1 << 20, 100, 100);
+            let out = measured_until_weighted(
+                super::MeasureRun {
+                    ctx: &ctx,
+                    pass: &pass,
+                    kind: ItemKind::Face,
+                    workers,
+                },
+                &generous_items,
+                |&(_, weight)| weight,
+                |_, slice, &(idx, _)| {
+                    let units = (idx % 9 + 1) * 5;
+                    slice.charge(units).unwrap();
+                    Ok((idx, units))
+                },
+                Every,
+            )
+            .unwrap();
+            (out, pass.used())
+        };
+        let (gen_par, gen_par_used) = run_generous(4);
+        let (gen_ser, gen_ser_used) = run_generous(1);
+        assert_eq!(gen_par, gen_ser);
+        assert_eq!(gen_par_used, gen_ser_used);
     }
 }

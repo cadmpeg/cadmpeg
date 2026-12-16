@@ -1922,12 +1922,17 @@ impl<'r> Reader<'r, '_> {
             .map_or(0, |last| last + 1);
         let workers = self.workers.min(parallel);
         if workers > 1 {
-            let light_inner_workers = if workers > 1 {
-                (self.workers / workers).max(1)
-            } else {
-                self.workers
-            };
-            let heavy_inner_workers = (self.workers / 2).max(1);
+            struct OuterGuard<'a>(&'a AtomicUsize);
+            impl Drop for OuterGuard<'_> {
+                fn drop(&mut self) {
+                    self.0.fetch_sub(1, Relaxed);
+                }
+            }
+            let outer_workers = self.workers;
+            let heavy_inner_workers = (outer_workers / 2).max(1);
+            let light_cap = outer_workers.min(4);
+            let light_floor = 2.min(light_cap);
+            let active_outer = AtomicUsize::new(0);
             let indices = (0..parallel).collect::<Vec<_>>();
             let options = ForkOptions {
                 workers,
@@ -1957,6 +1962,8 @@ impl<'r> Reader<'r, '_> {
                     &indices[start..end],
                     |&index| u64_from_index(histories[index].blob.bytes.len()),
                     |ctx, &index| {
+                        active_outer.fetch_add(1, Relaxed);
+                        let _guard = OuterGuard(&active_outer);
                         let reader = stored_states::StateReader::with_budget(
                             ir.tolerances,
                             WorkBudget::drawing_from(&state_pool, work),
@@ -1964,8 +1971,11 @@ impl<'r> Reader<'r, '_> {
                         let revision = Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
                         let item_workers = if histories[index].blob.bytes.len() > (8 << 20) {
                             heavy_inner_workers
+                        } else if outer_workers > 1 {
+                            (outer_workers / active_outer.load(Relaxed).max(1))
+                                .clamp(light_floor, light_cap)
                         } else {
-                            light_inner_workers
+                            1
                         };
                         let result = read(
                             ctx,
