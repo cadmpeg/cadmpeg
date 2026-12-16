@@ -1414,3 +1414,74 @@ The projection-angle control has no established field.
 Model document text occurs in `CLSID_JModelOccurrence`. A text match does
 not establish a persistent view-to-model reference. The decoder keeps
 `drawing.view-model-unread` until the reference chain is established.
+
+### 14.5 Drawing dimensions
+
+`CLSID_JDim` stores a little-endian u16 type selector at body offset 0.
+Selectors 257, 258, 259 and 261 select linear, radius, angular and diameter
+values. Aligned distances use the linear selector. The radius body has a
+four-byte shorter prefix.
+
+The dimension numeric base is 156 plus 38 times the u32 reference count
+at body offset 136. Subtract four from both fixed offsets for radius.
+The measured f64 is at the numeric base. Lengths use metres; angles use
+radians. The secondary f64 is at base plus 89 for linear and angular
+records, and base plus 65 for radius and diameter records. Linear secondary
+values store the display length; radius secondary values store the radius;
+diameter secondary values store the radius. Angular secondary semantics
+remain unresolved. The decoder retains the secondary value in source units.
+The measured value supplies the PMI nominal with
+`drawing.dimension-assumed`. This assumption also marks unread targets and
+presentation fields. A unique sheet reference-list owner supplies a drawing
+placement with absent position and rotation. This sheet attachment does not
+select an owning view. Missing or multiple owners
+charge `drawing.dimension-owner-unread`. Unread fields charge
+`drawing.dimension-unread`.
+
+### 14.6. View curve tables
+
+The view curve table stores a counted sequence of variable-size records in
+`CLSID_ViewTable`. The layout tables define the count and record fields.
+The prefix stores three model-box half-extents in model axes, then two
+three-component vectors in model axes: direction from the model toward the
+viewer and view X direction. Each vector has unit length and the vectors
+are orthogonal. The decoder accepts length error and absolute dot product
+up to 1e-9. It transfers both vectors to the drawing view. An absent,
+truncated or invalid block charges `drawing.view-direction-unread` and
+`drawing.view-x-direction-unread`.
+A line record has kind `0x67`, start coordinates, unit direction, an auxiliary
+scalar, length, one flag byte and a model identifier. Its end is start plus
+direction times length. The line has a fixed length. A secondary counted
+sequence follows the primary sequence. Each secondary entry has a curve
+record and two selector bytes. These bytes can resemble extra line scalars
+when the count and entry boundaries are ignored. Secondary line flag 2
+selects hidden geometry. The model identifier can name a face for a silhouette.
+
+Kind `0x73` stores an ellipse: centre, major radius, major-axis rotation in
+radians, minor/major ratio and flags. Ratio 1 selects a circle. Form 0 or 1
+selects a complete curve. Form 6 stores a segment count, one display byte per
+segment, the internal parameter boundaries, and a model identifier. Parameters
+start at zero and end at one turn. Display byte zero selects a drawn segment.
+Kind `0x74` stores the same conic fields, a flag, start and end parameters,
+a flag and a model identifier. Increasing parameters select counterclockwise
+travel. The intermediate parameter selects the circular arc sweep.
+
+Kind `0x7f` stores a pole count, pairs of pole coordinates, an auxiliary word,
+a knot count and expanded double knots. The tail stores an auxiliary double,
+flags, order, polynomial selector, closed selector and model identifier.
+Degree is order minus one. Polynomial selector 1 selects unweighted poles.
+Other weight forms remain unread. The closed selector selects the periodic
+NURBS admission route with an assumption loss.
+Coordinates and lengths use view-local metres before placement and scale.
+IR drawing curves use millimetres.
+
+A class-qualified direct reference from a drawing view can select a curve
+table. If that reference is absent and document counts match, the decoder
+pairs tables and drawing views in object-index order. This route charges
+`drawing.curve-owner-assumed`. A decoded view direction or X direction must
+equal the corresponding table vector before curves attach. Unequal counts
+or vectors leave the curves unattached and charge `drawing.curve-owner-unread`.
+The decoder charges an ownership assumption for the direct route. An unknown
+kind ends the readable sequence because its record length is unresolved.
+The remaining declared entries are counted as skipped. Auxiliary fields and selector semantics charge an assumption loss. Model edge identifiers have no IR drawing curve
+identity field and produce a separate loss.
