@@ -17,7 +17,7 @@ The file is a CFB version 3 file with the signature `D0 CF 11 E0 A1 B1 1A E1`. T
 | `PROP_DATA` | Document properties. |
 | `VERSION` | An XML element with the repository identity, followed by a path and identifiers. |
 | `AUTOGRAPH_DATA` | Length-prefixed text records that name the faces of the body and the topology signatures of the history (§4.7). |
-| `DESIGN_PARAMETER_DATA` | A short binary record. |
+| `DESIGN_PARAMETER_DATA` | The names, unit codes, and values of the parameters (§4.4.2). |
 | `HOLE_OPERATIONS_DATA` | A short binary record. |
 | `EXTERNAL_THREAD_OPERATIONS_DATA` | A short binary record. |
 | `CUSTOM_ITEM_PROP_DATA` | A short binary record. |
@@ -61,7 +61,7 @@ The two-section `skinsur` body starts with an integer, three booleans, and the s
 
 ## 3. Decode
 
-The decoder reports the primary dialect `alibre:cfb-acis-binary` and the kernel dialect `acis:save-format-binary-other`. The save format 33 is outside the verified Spatial ACIS bands, so the kernel layer is unverified and decode reports `alibre/source.kernel-dialect-unverified`. Every stream other than `SAB_DATA` and `STEP_DATA` is reported by `alibre/source.streams-undecoded`.
+The decoder reports the primary dialect `alibre:cfb-acis-binary` and the kernel dialect `acis:save-format-binary-other`. The save format 33 is outside the verified Spatial ACIS bands, so the kernel layer is unverified and decode reports `alibre/source.kernel-dialect-unverified`. `alibre/source.streams-undecoded` lists every stream other than `SAB_DATA`, `STEP_DATA`, `AUTOGRAPH_DATA` (§4.7), and a `DESIGN_PARAMETER_DATA` stream that states nothing beyond the decoded parameters (§4.4.2).
 
 A `SAB_DATA` stream without the ACIS binary magic or without a record-stream boundary classifies as `alibre:unknown`, and decode refuses it as an unsupported dialect.
 
@@ -178,6 +178,29 @@ A sheet-metal part (`.AD_SMP`) holds its sheet-metal settings as parameters of t
 | `AD_BendReliefType` | `INTEGERPARAMETER` | The bend relief type code. |
 
 A part with a parameter named `AD_Thickness` is a sheet-metal part, and a part without one is not.
+
+### 4.4.2 The `DESIGN_PARAMETER_DATA` stream
+
+The stream repeats the parameters of the `PARAMETERTABLE`. All integers and doubles are little-endian.
+
+| Field | Content |
+| --- | --- |
+| `u32` | The parameter count *n*. |
+| *n* entries | A zero byte, a `u8` name length, the name, and a `u32` unit code. |
+| `u32` | 1 in every specimen (ALB-21). |
+| `u32` | 0 in every specimen (ALB-21). |
+| *n* values | One for each entry, in entry order. The unit code gives the type. |
+
+| Unit code | Value |
+| --- | --- |
+| 0 | A length: a double in centimetres. |
+| 1 | An angle: a double in radians. |
+| 2 | An integer: a 32-bit integer. |
+| 3 | A unitless real: a double. |
+
+A name is the parameter name in upper case: `T04a` states `DEPTH5` for the parameter `Depth5`. The entry order is not the record order of `STEP_DATA`. The stream states no equation and no GUID. `box` states the length `D1` of 1 cm. `varfillet_revolve` states the angle `A1` of π/2. `smp_box` states the integer `AD_BENDRELIEFTYPE` of 1 and the unitless `AD_KFACTOR` of 0.33.
+
+The parameters, their expressions, and the feature dimensions that they drive come from `STEP_DATA` (§4.4). The decoder reads this stream only to compare it. When each entry names one decoded parameter, without regard to ASCII case, with the same unit and a value within a relative 1e-12, the stream adds nothing to the model. In all other cases, `alibre/source.streams-undecoded` lists it.
 
 ### 4.5 End conditions and holes
 
