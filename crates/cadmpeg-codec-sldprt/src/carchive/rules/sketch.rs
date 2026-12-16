@@ -7636,7 +7636,7 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
     let mut text = WalkedText {
         at,
         content: kind.clone(),
-        position: [x, y],
+        position: [x, y, z],
         format,
         on_path: false,
     };

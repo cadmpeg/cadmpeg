@@ -245,11 +245,29 @@ fn a_text_writes_a_baseline_normal_per_character() {
         [WalkedText {
             at: 0,
             content: "AB".to_owned(),
-            position: [1.0, 2.0],
+            position: [1.0, 2.0, 0.0],
             format: None,
             on_path: false,
         }]
     );
+}
+
+#[test]
+fn a_text_off_the_sketch_plane_keeps_its_third_coordinate() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut bytes = text_head_of(&TEXT_AB, 0);
+    let z = TEXT_AB.len() + 16;
+    bytes[z..z + 8].copy_from_slice(&3.0_f64.to_le_bytes());
+    bytes.extend(text_after_characters());
+    bytes.extend_from_slice(&TEXT_AB);
+    bytes.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+    let mut reader = reader_over(&ctx, &bytes);
+    super::super::rules::sketch::dimtext(&mut reader).expect("text off the plane");
+    assert_eq!(reader.p, bytes.len());
+    assert_eq!(reader.texts.len(), 1);
+    assert_eq!(reader.texts[0].position, [1.0, 2.0, 3.0]);
 }
 
 /// A text with its own character format: the font, the size slots, four
@@ -290,7 +308,7 @@ fn a_text_records_its_font_cap_height_and_position() {
         [WalkedText {
             at: 0,
             content: "AB".to_owned(),
-            position: [0.01, -0.02],
+            position: [0.01, -0.02, 0.0],
             format: Some(WalkedCharFormat {
                 at: 36,
                 font: "Font A".to_owned(),
@@ -415,7 +433,7 @@ fn text_head(characters: u32) -> Vec<u8> {
 /// [`text_head`] for the text `text`.
 fn text_head_of(text: &[u8], characters: u32) -> Vec<u8> {
     let mut bytes = text.to_vec();
-    put_f64s(&mut bytes, &[1.0, 2.0, 3.0]);
+    put_f64s(&mut bytes, &[1.0, 2.0, 0.0]);
     put_u32(&mut bytes, 3);
     bytes.extend_from_slice(&[0, 0]);
     put_u32(&mut bytes, 0);
