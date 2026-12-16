@@ -94,7 +94,10 @@ fn full_edge_flange_states_its_fields() {
         panic!("expected a stated edge");
     };
     assert_eq!(picks.as_slice().len(), 1);
-    assert!(sheet_metal(&result, 0).native_options.is_empty());
+    assert!(sheet_metal(&result, 0)
+        .native_options
+        .keys()
+        .all(|key| !key.as_str().ends_with("_overrides_rule")));
     assert!(codes(&result)
         .iter()
         .all(|code| !code.starts_with("sheet-metal.flange")));
@@ -317,8 +320,12 @@ fn radius_without_a_relation_overrides_the_rule() {
     }]);
     assert!((radius_millimetres(flange(&result, 0).bend.radius.as_ref()) - 2.0).abs() <= EPS_VALUE);
     let options = &sheet_metal(&result, 0).native_options;
-    assert_eq!(options.len(), 1);
-    let (key, value) = options.iter().next().unwrap();
+    let overrides: Vec<_> = options
+        .iter()
+        .filter(|(key, _)| key.as_str().ends_with("_overrides_rule"))
+        .collect();
+    assert_eq!(overrides.len(), 1);
+    let (key, value) = overrides[0];
     assert_eq!(key.as_str(), "solidedge:bend_radius_overrides_rule");
     assert_eq!(value, &NativeOption::Bool(Dimension::Literal(true)));
 }
@@ -447,4 +454,107 @@ fn values_bound_to_document_variables_follow_the_rule() {
         &rule(),
     );
     assert!((radius_millimetres(flange(&own, 0).bend.radius.as_ref()) - 2.0).abs() <= EPS_VALUE);
+}
+
+/// A document whose rule states a neutral factor of 0.33.
+fn decode_with_rule(spec: FlangeSpec) -> DecodeResult {
+    let records: Vec<(u32, f64)> = (2..=13)
+        .map(|index| {
+            (
+                index,
+                match index {
+                    8 => 0.33,
+                    13 => 0.0,
+                    _ => 0.001,
+                },
+            )
+        })
+        .collect();
+    decode_with(
+        &[spec],
+        &[("CustomPropertyVariableInfo", variable_table(12, &records))],
+    )
+}
+
+fn option<'a>(result: &'a DecodeResult, name: &str) -> Option<&'a NativeOption> {
+    sheet_metal(result, 0)
+        .native_options
+        .iter()
+        .find(|(key, _)| key.as_str() == format!("solidedge:{name}"))
+        .map(|(_, value)| value)
+}
+
+fn bend_value_losses(result: &DecodeResult) -> usize {
+    codes(result)
+        .iter()
+        .filter(|code| *code == "sheet-metal.bend-value-unstated")
+        .count()
+}
+
+#[test]
+fn bound_bend_method_follows_the_rule() {
+    let result = decode_with_rule(FlangeSpec::default());
+    assert!(sheet_metal(&result, 0).native_options.is_empty());
+    assert_eq!(bend_value_losses(&result), 0);
+}
+
+#[test]
+fn own_neutral_factor_is_stated_with_a_loss() {
+    // The method object is unrelated, or only its value object is.
+    for bend_method_bound in [false, true] {
+        let result = decode_with_rule(FlangeSpec {
+            neutral_factor: 0.41,
+            bend_method_bound,
+            bend_values_bound: false,
+            ..FlangeSpec::default()
+        });
+        assert_eq!(
+            option(&result, "bend_method"),
+            Some(&NativeOption::Integer(Dimension::Literal(0)))
+        );
+        let Some(NativeOption::Real(Dimension::Literal(factor))) =
+            option(&result, "neutral_factor")
+        else {
+            panic!("expected a literal neutral factor");
+        };
+        assert!((factor.get() - 0.41).abs() <= EPS_VALUE);
+        assert_eq!(bend_value_losses(&result), 1);
+    }
+}
+
+#[test]
+fn own_bend_deduction_and_allowance_are_stated_for_each_extent_layout() {
+    for extent in [134.0, 135.0, 138.0, 139.0, 140.0] {
+        for (bend_method, name, millimetres) in
+            [(1.0, "bend_deduction", 1.7), (2.0, "bend_allowance", 2.3)]
+        {
+            let result = decode_with_rule(FlangeSpec {
+                extent,
+                bend_method,
+                bend_deduction: 0.0017,
+                bend_allowance: 0.0023,
+                bend_method_bound: false,
+                bend_values_bound: false,
+                ..FlangeSpec::default()
+            });
+            let Some(NativeOption::Length(Dimension::Literal(value))) = option(&result, name)
+            else {
+                panic!("expected a literal {name}");
+            };
+            assert!((value.get() - millimetres).abs() <= EPS_VALUE);
+            assert!(option(&result, "neutral_factor").is_none());
+            assert_eq!(bend_value_losses(&result), 1);
+        }
+    }
+}
+
+#[test]
+fn unlisted_bend_method_adds_a_loss() {
+    let result = decode_with_rule(FlangeSpec {
+        bend_method: 7.0,
+        bend_method_bound: false,
+        ..FlangeSpec::default()
+    });
+    assert!(option(&result, "bend_method").is_none());
+    assert!(codes(&result).contains(&"sheet-metal.flange-field-unread".to_owned()));
 }

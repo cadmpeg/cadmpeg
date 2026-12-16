@@ -65,6 +65,16 @@ pub(crate) struct FlangeSpec {
     pub(crate) relief_type: f64,
     /// Whether a relation binds the radius to the document variable.
     pub(crate) radius_bound: bool,
+    /// The bend method: 0 neutral factor, 1 bend deduction, 2 bend allowance.
+    pub(crate) bend_method: f64,
+    pub(crate) neutral_factor: f64,
+    pub(crate) bend_deduction: f64,
+    pub(crate) bend_allowance: f64,
+    /// Whether a relation binds the bend method to the document variable.
+    pub(crate) bend_method_bound: bool,
+    /// Whether relations bind the neutral factor, the bend deduction and the
+    /// bend allowance to the document variables.
+    pub(crate) bend_values_bound: bool,
     /// The size of the edge proxy; 559 and above.
     pub(crate) proxy_len: usize,
     pub(crate) edge_start: [f64; 3],
@@ -87,6 +97,12 @@ impl Default for FlangeSpec {
             relief_length: 0.0,
             relief_type: 53.0,
             radius_bound: true,
+            bend_method: 0.0,
+            neutral_factor: 0.33,
+            bend_deduction: 0.0,
+            bend_allowance: 0.0,
+            bend_method_bound: true,
+            bend_values_bound: true,
             proxy_len: 559,
             edge_start: [0.04, 0.03, 0.001],
             edge_direction: [-1.0, 0.0, 0.0],
@@ -162,7 +178,7 @@ pub(crate) fn flange_document(specs: &[FlangeSpec], streams: &[(&str, Vec<u8>)])
         let base = SLOT_BASE + index * SLOTS_PER_FLANGE;
         let mut body = part_body("JMMultiFlangeFunction");
         let end = body.len();
-        body.resize(end + 900 + 4, 0);
+        body.resize(end + 932 + 4, 0);
         let shift = match spec.extent {
             135.0 => 24,
             138.0 | 139.0 | 140.0 => 44,
@@ -281,6 +297,24 @@ pub(crate) fn flange_document(specs: &[FlangeSpec], streams: &[(&str, Vec<u8>)])
             &mut objects,
         );
         let mut bound = vec![(width, 6), (length, 7)];
+        for (after, value, variable, related) in [
+            (324, spec.neutral_factor, 8, spec.bend_values_bound),
+            (832 + shift, spec.bend_method, 13, spec.bend_method_bound),
+            (860 + shift, spec.bend_deduction, 11, spec.bend_values_bound),
+            (888 + shift, spec.bend_allowance, 12, spec.bend_values_bound),
+        ] {
+            let own = put_slot(
+                &mut body,
+                end,
+                base,
+                after,
+                Slot::Double(value),
+                &mut objects,
+            );
+            if related {
+                bound.push((own, variable));
+            }
+        }
         if spec.radius_bound {
             bound.push((radius, 5));
         }
