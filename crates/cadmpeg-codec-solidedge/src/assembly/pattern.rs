@@ -36,7 +36,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::features::{container_id, feature_id};
 use crate::layout::{asm_pattern, asm_pattern_occurrence, assembly_reference};
 use crate::loss::SolidEdgeLossCode;
-use crate::patterns::{sketch_layout, SketchLayout};
+use crate::patterns::sketch_layout;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profile_frame, profile_members};
 
@@ -183,7 +183,7 @@ fn pattern_layout(
         .ok_or_else(|| "no layout profile holds the pattern parameters".to_owned())?;
     let frame = profile_frame(cluster, types, profile)
         .ok_or_else(|| "the layout profile frame does not read".to_owned())?;
-    let SketchLayout { layout, .. } = sketch_layout(
+    let layout = sketch_layout(
         cluster,
         types,
         &frame,

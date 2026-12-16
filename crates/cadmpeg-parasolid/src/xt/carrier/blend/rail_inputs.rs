@@ -6,7 +6,7 @@ use super::{
     blend_surface_definition_with_index, curve_fit_tolerance_with_index,
     support_pair_edge_with_index, RailCandidate, RAIL_ORDER_STATIONS,
 };
-use crate::xt::emitted::replay_solves::{InputKey, StateVersion};
+use crate::xt::emitted::replay_solves::{CompactInputKey, StateVersion};
 use cadmpeg_ir::geometry::{
     procedural_curves::ProceduralCurveDefinition, procedural_surfaces::ProceduralSurfaceDefinition,
     CurveGeometry,
@@ -16,33 +16,88 @@ use cadmpeg_ir::index::{FastBuildHasher, ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
 use std::collections::HashMap;
 
-pub(super) type Samples<'a> = HashMap<&'a SurfaceId, Vec<Point3>, FastBuildHasher>;
+pub(crate) type Samples<'a> = HashMap<&'a SurfaceId, Vec<Point3>, FastBuildHasher>;
+
+pub(crate) fn settled_blend_points_for_surfaces<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    index: &ModelIndex<'a>,
+    surfaces: &std::collections::HashSet<&'a SurfaceId, FastBuildHasher>,
+) -> Samples<'a> {
+    let mut face_surface: HashMap<&'a cadmpeg_ir::ids::FaceId, &'a SurfaceId, FastBuildHasher> =
+        HashMap::with_hasher(FastBuildHasher::default());
+    for face in &ir.geometry.faces {
+        if surfaces.contains(&face.surface) {
+            face_surface.insert(&face.id, &face.surface);
+        }
+    }
+    let mut loop_surface: HashMap<&'a cadmpeg_ir::ids::LoopId, &'a SurfaceId, FastBuildHasher> =
+        HashMap::with_hasher(FastBuildHasher::default());
+    for loop_ in &ir.geometry.loops {
+        if let Some(&surface) = face_surface.get(&loop_.face) {
+            loop_surface.insert(&loop_.id, surface);
+        }
+    }
+    let mut out: Samples<'a> = HashMap::with_hasher(FastBuildHasher::default());
+    for coedge in &ir.geometry.coedges {
+        let Some(&surface) = loop_surface.get(&coedge.owner_loop) else {
+            continue;
+        };
+        let Some(edge) = index.edges(coedge.edge.as_str(), StandardIndex) else {
+            continue;
+        };
+        let points = out.entry(surface).or_default();
+        for vertex in [edge.start(), edge.end()].into_iter().flatten() {
+            let Some(point) = index
+                .vertices(vertex.as_str(), StandardIndex)
+                .and_then(|vertex| index.points(vertex.point.as_str(), StandardIndex))
+                .map(|point| point.position().get())
+            else {
+                continue;
+            };
+            if !points.contains(&point) {
+                points.push(point);
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn support_compact_key<'model>(
+    index: &ModelIndex<'model>,
+    settled: &Samples<'model>,
+    surface: &SurfaceId,
+) -> Option<CompactInputKey> {
+    let mut inputs = Inputs {
+        index,
+        settled,
+        key: CompactInputKey::default(),
+    };
+    inputs.support(surface, 0)?;
+    Some(inputs.key)
+}
 
 struct Inputs<'a, 'model> {
     index: &'a ModelIndex<'model>,
-    state: &'a StateVersion,
     settled: &'a Samples<'model>,
-    key: InputKey,
+    key: CompactInputKey,
 }
 
 impl RailCandidate<'_> {
     pub(super) fn key<'model>(
         &self,
         index: &ModelIndex<'model>,
-        state: &StateVersion,
+        _state: &StateVersion,
         settled: &Samples<'model>,
-    ) -> Option<InputKey> {
+    ) -> Option<CompactInputKey> {
         let mut inputs = Inputs {
             index,
-            state,
             settled,
-            key: InputKey::default(),
+            key: CompactInputKey::default(),
         };
         let tolerance = &index.ir().tolerances;
         inputs
             .key
             .numbers(&[tolerance.linear.get(), tolerance.angular.get()])?;
-        state.stamp(&mut inputs.key, self.surface.as_str())?;
         inputs.blend(self.surface, self.points, 0)?;
         Some(inputs.key)
     }
@@ -99,7 +154,6 @@ impl Inputs<'_, '_> {
     }
 
     fn curve(&mut self, id: &CurveId) -> Option<()> {
-        self.state.stamp(&mut self.key, id.as_str())?;
         let curve = self.index.curves(id.as_str(), StandardIndex)?;
         self.key.add(
             [u64::from(matches!(
@@ -115,10 +169,9 @@ impl Inputs<'_, '_> {
 
     fn support(&mut self, id: &SurfaceId, depth: usize) -> Option<()> {
         // Deep or cyclic constructions use the evaluator directly.
-        if depth > 4 {
+        if depth > 8 {
             return None;
         }
-        self.state.stamp(&mut self.key, id.as_str())?;
         let carrier = self.index.surfaces(id.as_str(), StandardIndex)?;
         let Some(owner) = self
             .index
@@ -148,6 +201,13 @@ impl Inputs<'_, '_> {
                     self.blend(id, points, depth)
                 }
             }
+            ProceduralSurfaceDefinition::LinearSweep(sweep) if cache.is_none() => {
+                self.key.add([4].into_iter())?;
+                let d = sweep.direction().get();
+                self.key.numbers(&[d.x, d.y, d.z])?;
+                self.curve(sweep.directrix())
+            }
+            _ if cache.is_some() => self.key.add([3].into_iter()),
             _ => None,
         }
     }
