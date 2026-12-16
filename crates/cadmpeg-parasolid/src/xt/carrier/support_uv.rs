@@ -2447,7 +2447,7 @@ pub(super) fn attempt_in_order_conflict_aware_with_cap<'t, T: Sync, B: Sync, R: 
             break;
         }
         let Some(inputs) = ahead() else {
-            let _ = prefetched.pop_front();
+            prefetched.pop_front();
             if !commit_conflict_aware_step(
                 grids,
                 (&tasks[cursor], &tasks[cursor + 1..]),
@@ -2499,7 +2499,7 @@ pub(super) fn attempt_in_order_conflict_aware_with_cap<'t, T: Sync, B: Sync, R: 
         }
 
         if launch.len() <= 1 {
-            let _ = prefetched.pop_front();
+            prefetched.pop_front();
             if !commit_conflict_aware_step(
                 grids,
                 (&tasks[cursor], &tasks[cursor + 1..]),
@@ -2521,7 +2521,7 @@ pub(super) fn attempt_in_order_conflict_aware_with_cap<'t, T: Sync, B: Sync, R: 
             })
         });
         if forks.is_empty() {
-            let _ = prefetched.pop_front();
+            prefetched.pop_front();
             if !commit_conflict_aware_step(
                 grids,
                 (&tasks[cursor], &tasks[cursor + 1..]),
