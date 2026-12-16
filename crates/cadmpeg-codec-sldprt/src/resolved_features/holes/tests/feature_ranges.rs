@@ -148,13 +148,8 @@ fn own_principal_component_record_names_the_profile_plane() {
                 cadmpeg_ir::math::Point2::new(3.0, -2.0),
                 QUANTUM,
             );
-            let transform = crate::resolved_features::holes::feature_input_sketch_marker_transform(
-                &frames,
-                &index,
-                [context, start, payload.len()],
-                &sketch,
-                QUANTUM,
-                true,
+            let transform = crate::resolved_features::transforms::sketch_frame_marker_transform(
+                &sketch, QUANTUM,
             )
             .unwrap();
             // The marker pair `(a, b)` is the local sketch coordinate: Top
@@ -206,19 +201,13 @@ fn own_principal_component_record_names_the_profile_plane() {
 }
 
 #[test]
-fn serialized_offset_component_uses_model_plane_and_local_markers() {
-    use crate::design_read::sketches::{Sketch, SketchPlacement, SketchProfiles};
+fn serialized_offset_component_places_the_model_plane() {
     use crate::resolved_features::compact_reference_planes::CompactReferencePlaneIndex;
     use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
-    use crate::resolved_features::grid::quantize;
-    use crate::resolved_features::holes::{
-        feature_input_sketch_frame, feature_input_sketch_marker_transform,
-    };
-    use cadmpeg_ir::design::ids::SketchId;
-    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use crate::resolved_features::holes::feature_input_sketch_frame;
+    use cadmpeg_ir::math::{Point3, Vector3};
     use std::collections::HashMap;
 
-    const QUANTUM: f64 = 1.0e-8;
     for distance in [-6.0, 6.0] {
         let mut payload = [0u8; 138];
         payload[..4].copy_from_slice(&7u32.to_le_bytes());
@@ -259,28 +248,6 @@ fn serialized_offset_component_uses_model_plane_and_local_markers() {
         let frame = feature_input_sketch_frame(&payload, &frames, &index, 0, 0, payload.len())
             .expect("paired component plane");
         assert_eq!(frame, expected);
-        let sketch = Sketch {
-            id: SketchId::mint("sldprt:model:sketch#synthetic-offset").unwrap(),
-            name: None,
-            configuration: None,
-            placement: SketchPlacement::try_resolved(frame.0, frame.1, frame.2).unwrap(),
-            profiles: SketchProfiles::default(),
-            native_ref: None,
-        };
-        let transform = feature_input_sketch_marker_transform(
-            &frames,
-            &index,
-            [0, 0, payload.len()],
-            &sketch,
-            QUANTUM,
-            false,
-        )
-        .expect("local marker coordinates");
-        let point = quantize(Point2::new(3.0, -2.0), QUANTUM);
-        assert_eq!(transform.apply(point), point.cells());
-        let v_axis = frame.1.cross(frame.2);
-        let world = frame.0.translated(frame.2, 3.0).translated(v_axis, -2.0);
-        assert_eq!(world, Point3::new(3.0, distance, 2.0));
         let opposite = (Point3::new(0.0, -distance, 0.0), frame.1, frame.2);
         let opposite_frames = HashMap::from([(
             7,
@@ -290,16 +257,6 @@ fn serialized_offset_component_uses_model_plane_and_local_markers() {
             feature_input_sketch_frame(&payload, &opposite_frames, &index, 0, 0, payload.len()),
             Some(opposite)
         );
-        let rejected = feature_input_sketch_marker_transform(
-            &opposite_frames,
-            &index,
-            [0, 0, payload.len()],
-            &sketch,
-            QUANTUM,
-            false,
-        )
-        .unwrap();
-        assert_ne!(rejected.apply(point), point.cells());
     }
 }
 
@@ -531,15 +488,15 @@ fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
 
 /// A marker sketch whose own lane gives no frame takes the frame table's
 /// principal Top frame, and reads its marker pairs as Top sketch coordinates
-/// (`sldprt.md` §3.3) by the same decision: the projected entities and the
-/// readers that follow the feature's coordinate tag agree.
+/// (`sldprt.md` §2, §3.3): the projected entities and the later readers
+/// agree.
 #[test]
 fn table_top_frame_reads_marker_pairs_by_the_same_decision() {
     use crate::classification::PrincipalPlane;
     use crate::design_read::sketches::SketchGeometryDefinition;
     use crate::resolved_features::compact_reference_planes::principal_sketch_frame;
     use crate::resolved_features::grid::quantize;
-    use crate::resolved_features::transforms::feature_sketch_marker_transform;
+    use crate::resolved_features::transforms::sketch_frame_marker_transform;
     use cadmpeg_ir::math::Point2;
 
     let (history, lanes, position) = super::table_top_position_sketch();
@@ -558,7 +515,6 @@ fn table_top_frame_reads_marker_pairs_by_the_same_decision() {
         )),
         Some((origin, normal, u_axis))
     );
-    assert_eq!(features[0].component, Some(PrincipalPlane::Top));
     let [entity] = entities.as_slice() else {
         panic!("one point entity: {entities:?}");
     };
@@ -568,7 +524,7 @@ fn table_top_frame_reads_marker_pairs_by_the_same_decision() {
     ));
     let stored = quantize(Point2::new(2.0, 3.0), 1.0e-8);
     assert_eq!(
-        feature_sketch_marker_transform(sketch, EPS_MARKER_FRAME, &features)
+        sketch_frame_marker_transform(sketch, EPS_MARKER_FRAME)
             .and_then(|transform| transform.apply(stored)),
         stored.cells()
     );

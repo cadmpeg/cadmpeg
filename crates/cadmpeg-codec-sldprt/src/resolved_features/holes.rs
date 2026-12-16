@@ -8,11 +8,9 @@ use super::hole_profile::{
 };
 use super::reference_geometry::{explicit_reference_plane_frame, reference_plane_frame_key};
 use super::scalars::{feature_object_name, FeatureObjectNames};
-use super::transforms::{component_sketch_marker_transform, MarkerTransform};
 use crate::carchive::reader::{PlaneObject, SketchPlanePointer};
 use crate::classification::{classify, FeatureClass};
 use crate::design_read::nodes::Node;
-use crate::design_read::sketches::Sketch;
 use crate::records::FeatureInputLane;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -1393,27 +1391,6 @@ fn resolved_support_component_frame(
     coplanar_plane_frames(reference.as_tuple(), component).then_some(component)
 }
 
-/// The transform of a feature-input profile's marker pairs. `principal` is
-/// whether the binding that gave the sketch its frame is a principal-plane
-/// component record (`PlaneBinding::Principal`), so the frame and the
-/// coordinate reading come from one decision.
-pub(super) fn feature_input_sketch_marker_transform(
-    plane_frames: &HashMap<u32, SketchPlaneFrame>,
-    plane_index: &CompactReferencePlaneIndex,
-    interval: [usize; 3],
-    sketch: &Sketch,
-    quantum: f64,
-    principal: bool,
-) -> Option<MarkerTransform> {
-    let [context_start, start, end] = interval;
-    let source = plane_index.profile_source(context_start, start, end);
-    if resolved_support_component_frame(plane_frames, plane_index, source, interval).is_some() {
-        Some(MarkerTransform::identity())
-    } else {
-        component_sketch_marker_transform(sketch, quantum, principal)
-    }
-}
-
 /// The principal plane, and its frame, that the principal-plane component
 /// records of a profile name (`sldprt.md` §2): the profile's own plane record,
 /// which decides over the reference of the preceding object and the lane
@@ -1526,7 +1503,8 @@ impl SupportFrame {
 /// The support frame of the profile `[start, end)`. A frame that its own
 /// records do not settle (open item DI-73) gives way to the frame of the
 /// `moCompRefPlane_c` object that the profile's `sgSketch` plane pointer names
-/// (`pointers`, §2.3), where that object's own records settle one.
+/// (`pointers`, §2.3), where that object's own records settle one, then to a
+/// component frame record of the profile object.
 pub(super) fn feature_input_support_frame_with_cache(
     cached_lane: Option<&super::lane_cache::CachedLane<'_>>,
     payload: &[u8],
@@ -1560,7 +1538,24 @@ pub(super) fn feature_input_support_frame_with_cache(
             )
         })
         .filter(|pointed| pointed.settled())
+        .or_else(|| own_component_frame(plane_index, [context_start, start, end]))
         .or(support)
+}
+
+/// The frame of a component frame record of the profile object, which places
+/// the profile over a plane reference from the preceding object or the lane
+/// (`sldprt.md` §2).
+fn own_component_frame(
+    plane_index: &CompactReferencePlaneIndex,
+    [context_start, start, end]: [usize; 3],
+) -> Option<SupportFrame> {
+    let route = plane_index.profile_source_route(context_start, start, end);
+    if route.is_some_and(|(_, route)| route == SourceRoute::Profile) {
+        return None;
+    }
+    plane_index
+        .profile_component_frame(start, start, end)
+        .map(SupportFrame::stored)
 }
 
 /// The support frame that the plane records of `[start, end)` give: its
@@ -1692,13 +1687,6 @@ fn scoped_reference_support_frame(
         [context_start, start, end],
     ) {
         return Some(SupportFrame::stored(frame));
-    }
-    // A component frame record of the profile object places the profile over
-    // a plane reference from the preceding object or the lane (`sldprt.md` §2).
-    if source_route.is_none_or(|(_, route)| route != SourceRoute::Profile) {
-        if let Some(frame) = plane_index.profile_component_frame(start, start, end) {
-            return Some(SupportFrame::stored(frame));
-        }
     }
     if !plane_index.holds_plane_record(start, end) {
         if let Some(frame) = payload

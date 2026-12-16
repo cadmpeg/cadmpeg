@@ -2,12 +2,11 @@
 
 use super::grid::{quantize, GridCoordinate, GridPoint};
 
-use crate::design_read::nodes::Node;
 use crate::design_read::relations::SketchLocus;
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind};
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
@@ -122,99 +121,33 @@ impl MarkerTransform {
     }
 }
 
-/// The principal planes in whose component frames the marker pairs of a
-/// sketch are sketch coordinates.
-pub(crate) const PRINCIPAL_COMPONENTS: [(crate::classification::PrincipalPlane, &str); 2] = [
-    (
-        crate::classification::PrincipalPlane::Top,
-        "principal-top-component",
-    ),
-    (
-        crate::classification::PrincipalPlane::Right,
-        "principal-right-component",
-    ),
-];
-
-/// Whether `frame` is a principal component frame.
-fn principal_component_frame(frame: (Point3, Vector3, Vector3)) -> bool {
-    PRINCIPAL_COMPONENTS
-        .into_iter()
-        .any(|(plane, _)| super::compact_reference_planes::principal_sketch_frame(plane) == frame)
-}
-
-/// Records on `node` that its sketch's marker pairs are sketch coordinates in
-/// the frame of the principal plane `component`, which the profile's own
-/// principal-plane component record names (`PlaneBinding::Principal`).
-pub(super) fn record_component_marker_coordinates(
-    node: &mut Node,
-    component: Option<crate::classification::PrincipalPlane>,
-) {
-    if let Some(component) = component {
-        if PRINCIPAL_COMPONENTS
-            .into_iter()
-            .any(|(plane, _)| plane == component)
-        {
-            node.component = Some(component);
-        }
-    }
-}
-
-pub(super) fn component_sketch_marker_transform(
+/// The transform the sketch placement gives the feature-input marker pair:
+/// the local sketch coordinate on the frame of a support plane (`sldprt.md`
+/// §2), else the model-component reading.
+pub(super) fn sketch_frame_marker_transform(
     sketch: &crate::design_read::sketches::Sketch,
     quantum: f64,
-    local: bool,
 ) -> Option<MarkerTransform> {
     match sketch.resolved_placement() {
-        Some(frame) => frame_marker_transform(&sketch.id, frame, quantum, local),
+        Some(frame) => frame_marker_transform(&sketch.id, frame, quantum),
         None => Some(MarkerTransform::identity()),
     }
 }
 
 /// The transform that `frame` gives the feature-input marker pair of
-/// `sketch`. The pair of a sketch on its support plane's frame is the local
-/// sketch coordinate (`sldprt.md` §2), as is the pair of a sketch whose own
-/// principal-plane component record gave the frame where the pair is `local`.
+/// `sketch`: the identity for a sketch on its support plane's frame, whose
+/// pair is the local sketch coordinate (`sldprt.md` §2), else the
+/// model-component reading of the frame (open item DI-80).
 pub(super) fn frame_marker_transform(
     sketch: &cadmpeg_ir::design::ids::SketchId,
     frame: Frame,
     quantum: f64,
-    local: bool,
 ) -> Option<MarkerTransform> {
-    let (origin, normal, u_axis) = frame;
-    let (origin, normal, u_axis) = (origin.get(), normal.get(), u_axis.get());
-    if support_plane_sketch_kind(sketch)
-        || local && principal_component_frame((origin, normal, u_axis))
-    {
+    if support_plane_sketch_kind(sketch) {
         return Some(MarkerTransform::identity());
     }
     axis_aligned_sketch_frame_marker_transform(frame, quantum)
         .or_else(|| affine_sketch_frame_marker_transform(frame, quantum))
-}
-
-pub(super) fn feature_sketch_marker_transform(
-    sketch: &crate::design_read::sketches::Sketch,
-    quantum: f64,
-    nodes: &[Node],
-) -> Option<MarkerTransform> {
-    component_sketch_marker_transform(sketch, quantum, local_markers(&sketch.id, nodes))
-}
-
-/// Whether the marker pairs of `sketch` are sketch coordinates in the frame
-/// of the principal plane that its feature names.
-pub(super) fn local_markers(sketch: &cadmpeg_ir::design::ids::SketchId, nodes: &[Node]) -> bool {
-    nodes
-        .iter()
-        .any(|node| node.component.is_some() && node.sketch() == Some(sketch))
-}
-
-/// The transform the sketch placement gives the feature-input marker pair: the
-/// local sketch coordinate on the frame of a support plane (`sldprt.md` §2),
-/// else the model-component reading.
-pub(super) fn sketch_frame_marker_transform(
-    sketch: &crate::design_read::sketches::Sketch,
-    quantum: f64,
-) -> Option<MarkerTransform> {
-    component_sketch_marker_transform(sketch, quantum, false)
 }
 
 fn axis_aligned_sketch_frame_marker_transform(
@@ -390,10 +323,9 @@ pub(super) fn marker_transforms_with_frame_fallback(
     candidates: Vec<MarkerTransform>,
     sketch: &crate::design_read::sketches::Sketch,
     quantum: f64,
-    nodes: &[Node],
 ) -> Vec<MarkerTransform> {
     if candidates.is_empty() {
-        feature_sketch_marker_transform(sketch, quantum, nodes)
+        sketch_frame_marker_transform(sketch, quantum)
             .into_iter()
             .collect()
     } else {

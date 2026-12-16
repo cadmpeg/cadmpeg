@@ -202,7 +202,6 @@ fn table_top_position_sketch() -> (
         suppressed: false,
         native_ref: "native-position-sketch".into(),
         role: crate::design_read::nodes::Role::Sketch(None),
-        component: None,
         references: Vec::new(),
         repeats: None,
     };

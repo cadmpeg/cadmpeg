@@ -3667,7 +3667,6 @@ fn build_ir(
                 form_padding,
                 witnessed: crate::design_v11::Witnessed {
                     patterns: &walked_patterns,
-                    planes: &plane_bindings,
                     exact_profiles: &exact_profiles,
                 },
                 datums: &design_history.datums,

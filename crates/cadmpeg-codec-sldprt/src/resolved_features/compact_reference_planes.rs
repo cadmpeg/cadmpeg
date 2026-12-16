@@ -1,5 +1,6 @@
 //! Compact reference plane record index.
 
+use crate::layout::compact_component_plane_frame as component_frame;
 use crate::layout::compact_component_plane_second_rotation as second_rotation;
 use crate::layout::compact_component_plane_second_translation as second_translation;
 use crate::layout::compact_offset_front_plane_component as offset_front;
@@ -7,7 +8,6 @@ use crate::layout::compact_principal_plane_component as principal_component;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-const EPS_COMPACT_REFERENCE_PLANES_COMPACT_COMPONENT_REFERENCE_PLANE_RECORD_E9: f64 = 1e-9;
 const EPS_COMPACT_REFERENCE_PLANES_COMPACT_COMPONENT_PLANE_FRAME_E9: f64 = 1e-9;
 
 /// Millimetres per metre: the component records store metres.
@@ -19,10 +19,11 @@ const COMPACT_COMPONENT_PLANE_RECORD_LEN: usize = 138;
 
 type PlaneFrame = (Point3, Vector3, Vector3);
 
-/// A component frame record: the end of the record and the sketch frame it
-/// stores.
+/// A component frame record: the feature number at +0, zero where it names
+/// none, the end of the record and the sketch frame it stores.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ComponentFrame {
+    source: u32,
     end: usize,
     frame: PlaneFrame,
 }
@@ -32,7 +33,6 @@ pub(crate) struct CompactReferencePlaneIndex {
     /// The end of the lane's first `moCompRefPlane_c` class name.
     class_end: Option<usize>,
     declared: Vec<(usize, u32)>,
-    components: Vec<(usize, u32)>,
     component_frames: Vec<(usize, ComponentFrame)>,
     principal_components: Vec<(usize, crate::classification::PrincipalPlane)>,
 }
@@ -62,21 +62,11 @@ impl CompactReferencePlaneIndex {
                         declared.push((start, source));
                     }
                 }
-                if let Some(frame) = payload
-                    .get(start..start + offset_front::LEN)
-                    .and_then(compact_offset_front_plane_record)
-                {
-                    component_frames.push((
-                        start,
-                        ComponentFrame {
-                            end: start + offset_front::LEN,
-                            frame,
-                        },
-                    ));
+                if let Some(record) = component_frame_record(payload, start) {
+                    component_frames.push((start, record));
                 }
             }
         }
-        let mut components = Vec::new();
         let mut principal_components = Vec::new();
         // The trailer count word (2 to 4) and the sentinel of a 138-byte record.
         let sentinel: &[u8] = &[0, 0, 0, 0xff, 0xff, 0xff, 0xff];
@@ -93,30 +83,26 @@ impl CompactReferencePlaneIndex {
                     if let Some(plane) = compact_principal_reference_plane_record(bytes) {
                         principal_components.push((start, plane));
                     }
-                    if let Some(source) = compact_component_reference_plane_record(bytes) {
-                        components.push((start, source));
-                    }
-                    if let Some(frame) = compact_component_plane_frame_record(bytes) {
-                        component_frames.push((
-                            start,
-                            ComponentFrame {
-                                end: start + COMPACT_COMPONENT_PLANE_RECORD_LEN,
-                                frame,
-                            },
-                        ));
+                }
+            }
+            for kind_offset in [
+                component_frame::TRAILER_KIND,
+                second_translation::TRAILER_KIND,
+                second_rotation::TRAILER_KIND,
+            ] {
+                if let Some(start) = offset.checked_sub(kind_offset) {
+                    if let Some(record) = component_frame_record(payload, start) {
+                        component_frames.push((start, record));
                     }
                 }
             }
-            if let Some(record) = compact_second_frame_record(payload, offset) {
-                component_frames.push(record);
-            }
         }
         component_frames.sort_by_key(|(start, _)| *start);
+        component_frames.dedup_by_key(|(start, _)| *start);
         Self {
             payload_len: payload.len(),
             class_end,
             declared,
-            components,
             component_frames,
             principal_components,
         }
@@ -199,13 +185,11 @@ impl CompactReferencePlaneIndex {
     }
 
     /// Whether `[start, end)` holds a plane record of any form read here: a
-    /// declared record, a component reference or frame, or a principal-plane
+    /// declared record, a component frame record, or a principal-plane
     /// component record.
     pub(super) fn holds_plane_record(&self, start: usize, end: usize) -> bool {
         let width = COMPACT_COMPONENT_PLANE_RECORD_LEN;
         !self.declared_in(start, end).is_empty()
-            || !records_in_range(&self.components, start, end, width, |(offset, _)| *offset)
-                .is_empty()
             || self.component_frames_in(start, end).next().is_some()
             || !records_in_range(
                 &self.principal_components,
@@ -221,19 +205,15 @@ impl CompactReferencePlaneIndex {
         if start > end || end > self.payload_len {
             return None;
         }
-        let declared = self.declared_source(start, end);
-        let components = records_in_range(
-            &self.components,
-            start,
-            end,
-            COMPACT_COMPONENT_PLANE_RECORD_LEN,
-            |(offset, _)| *offset,
-        );
-        let mut unique = declared;
-        for (_, source) in components {
+        let mut unique = self.declared_source(start, end);
+        let sources = self
+            .component_frames_in(start, end)
+            .map(|record| record.source)
+            .filter(|source| *source != 0);
+        for source in sources {
             match unique {
-                Some(first) if first != *source => return None,
-                None => unique = Some(*source),
+                Some(first) if first != source => return None,
+                None => unique = Some(source),
                 Some(_) => {}
             }
         }
@@ -380,37 +360,6 @@ fn compact_principal_reference_plane_record(
     .then_some(plane)
 }
 
-fn compact_component_reference_plane_record(bytes: &[u8]) -> Option<u32> {
-    let source = View::u32_le_at(bytes, 0)?;
-    if source == 0
-        || bytes.get(8..14)?.iter().any(|byte| *byte != 0)
-        || bytes.get(14) != Some(&1)
-        || bytes.get(122..126) != Some(&4u32.to_le_bytes())
-        || bytes.get(126..130) != Some(&[0xff; 4])
-    {
-        return None;
-    }
-    let scalar = |offset| {
-        let value = View::f64_le_at(bytes, offset)?;
-        value.is_finite().then_some(value)
-    };
-    let basis = [
-        Vector3::new(scalar(15)?, scalar(23)?, scalar(31)?),
-        Vector3::new(scalar(39)?, scalar(47)?, scalar(55)?),
-        Vector3::new(scalar(63)?, scalar(71)?, scalar(79)?),
-    ];
-    (basis.iter().all(|vector| {
-        (vector.norm() - 1.0).abs()
-            <= EPS_COMPACT_REFERENCE_PLANES_COMPACT_COMPONENT_REFERENCE_PLANE_RECORD_E9
-    }) && basis[0].dot(basis[1]).abs()
-        <= EPS_COMPACT_REFERENCE_PLANES_COMPACT_COMPONENT_REFERENCE_PLANE_RECORD_E9
-        && basis[0].dot(basis[2]).abs()
-            <= EPS_COMPACT_REFERENCE_PLANES_COMPACT_COMPONENT_REFERENCE_PLANE_RECORD_E9
-        && basis[1].dot(basis[2]).abs()
-            <= EPS_COMPACT_REFERENCE_PLANES_COMPACT_COMPONENT_REFERENCE_PLANE_RECORD_E9)
-        .then_some(source)
-}
-
 fn compact_declared_reference_plane_record(bytes: &[u8]) -> Option<u32> {
     let identity = View::u32_le_at(bytes, 0)?;
     let legacy_source = View::u16_le_at(bytes, 10)?;
@@ -448,89 +397,105 @@ fn compact_reference_plane_source(payload: &[u8]) -> Option<u32> {
     CompactReferencePlaneIndex::new(payload).reference_source(0, payload.len())
 }
 
-/// The sketch frame of a single-frame component frame record
-/// (`compact_principal_plane_component` with selector `0`, `sldprt.md` §2).
-fn compact_component_plane_frame_record(bytes: &[u8]) -> Option<PlaneFrame> {
-    if bytes.get(principal_component::TRAILER_RESERVED..principal_component::TRAILER_KIND)
-        != Some(&[0; 3])
-        || View::u32_le_at(bytes, principal_component::TRAILER_KIND) != Some(4)
-        || View::u32_le_at(bytes, principal_component::TRAILER_SENTINEL) != Some(u32::MAX)
-    {
-        return None;
-    }
-    component_first_frame(bytes)
+/// The component frame record that starts at `start` (`sldprt.md` §2): the
+/// single-frame form (`compact_component_plane_frame`), a second-frame form
+/// (`compact_component_plane_second_translation`,
+/// `compact_component_plane_second_rotation`) or the matrix-free form
+/// (`compact_offset_front_plane_component`).
+fn component_frame_record(payload: &[u8], start: usize) -> Option<ComponentFrame> {
+    let bytes = payload.get(start..)?;
+    let source = View::u32_le_at(bytes, component_frame::SOURCE)?;
+    let (len, frame) = if bytes.get(component_frame::MATRIX_PRESENT)? == &1 {
+        matrix_frame_record(bytes)?
+    } else {
+        (offset_front::LEN, offset_front_frame(bytes)?)
+    };
+    Some(ComponentFrame {
+        source,
+        end: start + len,
+        frame,
+    })
 }
 
-/// The record of a component frame followed by a second frame whose trailer
-/// kind word lies at `kind_offset`, with its start (`sldprt.md` §2): the
-/// first frame is the sketch frame.
-fn compact_second_frame_record(
-    payload: &[u8],
-    kind_offset: usize,
-) -> Option<(usize, ComponentFrame)> {
-    let translation = || {
-        let start = kind_offset.checked_sub(second_translation::TRAILER_KIND)?;
-        let bytes = payload.get(start..start + second_translation::LEN)?;
-        let zero_translation = (0..3).all(|index| {
-            View::f64_le_at(bytes, second_translation::SECOND_TRANSLATION + index * 8) == Some(0.0)
-        });
-        (bytes.get(second_translation::SECOND_FLAG) == Some(&0)
-            && zero_translation
-            && View::f64_le_at(bytes, second_translation::SECOND_SCALE) == Some(1.0)
-            && bytes.get(second_translation::TRAILER_RESERVED) == Some(&0)
-            && View::u32_le_at(bytes, second_translation::TRAILER_KIND) == Some(4)
-            && View::u32_le_at(bytes, second_translation::TRAILER_SENTINEL) == Some(u32::MAX))
-        .then_some((start, bytes))
-    };
-    let rotation = || {
-        let start = kind_offset.checked_sub(second_rotation::TRAILER_KIND)?;
-        let bytes = payload.get(start..start + second_rotation::LEN)?;
-        let zero_translation = (0..3).all(|index| {
-            View::f64_le_at(bytes, second_rotation::SECOND_TRANSLATION + index * 8) == Some(0.0)
-        });
-        if bytes.get(second_rotation::SECOND_FLAG) != Some(&1)
-            || !zero_translation
-            || View::f64_le_at(bytes, second_rotation::SECOND_SCALE) != Some(1.0)
-            || bytes.get(second_rotation::TRAILER_RESERVED) != Some(&0)
-            || View::u32_le_at(bytes, second_rotation::TRAILER_KIND) != Some(4)
-            || View::u32_le_at(bytes, second_rotation::TRAILER_SENTINEL) != Some(u32::MAX)
-        {
-            return None;
-        }
-        axes_frame(read_matrix(bytes, second_rotation::SECOND_BASIS)?, [0.0; 3])?;
-        Some((start, bytes))
-    };
-    let (start, bytes) = translation().or_else(rotation)?;
-    if bytes.get(second_translation::SECOND_MARKER..second_translation::SECOND_FLAG)
-        != Some(&[0, 1, 0])
-    {
-        return None;
-    }
-    let frame = component_first_frame(bytes)?;
-    Some((
-        start,
-        ComponentFrame {
-            end: start + bytes.len(),
-            frame,
-        },
-    ))
-}
-
-/// The model-space sketch frame of the first frame of a component frame
-/// record: selector `0`, matrix-present byte `1`, a row-major orthonormal
+/// The length and sketch frame of a component frame record with a matrix:
+/// the reserved fields and the selector zero, a row-major orthonormal
 /// right-handed matrix `M` whose columns are the u-axis, v-axis and normal, a
-/// translation `t` and the scale `1`. The origin is `-M * t`.
-fn component_first_frame(bytes: &[u8]) -> Option<PlaneFrame> {
-    if bytes.get(principal_component::RESERVED..principal_component::MATRIX_PRESENT)
-        != Some(&[0; 6])
-        || bytes.get(principal_component::MATRIX_PRESENT) != Some(&1)
-        || View::f64_le_at(bytes, principal_component::SCALE) != Some(1.0)
+/// translation `t` and the scale `1`, then the trailer or a second frame. The
+/// origin is `-M * t`.
+fn matrix_frame_record(bytes: &[u8]) -> Option<(usize, PlaneFrame)> {
+    if bytes.get(component_frame::RESERVED..component_frame::MATRIX_PRESENT) != Some(&[0; 6])
+        || View::f64_le_at(bytes, component_frame::SCALE) != Some(1.0)
     {
         return None;
     }
-    let matrix = read_matrix(bytes, principal_component::BASIS)?;
-    let translation = read_vector(bytes, principal_component::TRANSLATION)?;
-    axes_frame(matrix, translation)
+    let frame = axes_frame(
+        read_matrix(bytes, component_frame::BASIS)?,
+        read_vector(bytes, component_frame::TRANSLATION)?,
+    )?;
+    let len = if bytes.get(second_translation::SECOND_MARKER..second_translation::SECOND_FLAG)
+        == Some(&[0, 1, 0])
+    {
+        second_frame_len(bytes)?
+    } else {
+        let trailer = bytes.get(..component_frame::LEN)?;
+        (trailer.get(component_frame::TRAILER_RESERVED..component_frame::TRAILER_KIND)
+            == Some(&[0; 3])
+            && View::u32_le_at(trailer, component_frame::TRAILER_KIND) == Some(4)
+            && View::u32_le_at(trailer, component_frame::TRAILER_SENTINEL) == Some(u32::MAX))
+        .then_some(component_frame::LEN)?
+    };
+    Some((len, frame))
+}
+
+/// The length of a component frame record whose first frame is followed by
+/// `00 01 00` and a second frame: flag `0` with no rotation, or flag `1` with
+/// a rotation that is the identity or a half turn about one axis of the first
+/// frame; then a zero translation, the scale `1` and the trailer.
+fn second_frame_len(bytes: &[u8]) -> Option<usize> {
+    let (len, translation, scale, reserved, kind, sentinel) =
+        match bytes.get(second_translation::SECOND_FLAG)? {
+            0 => (
+                second_translation::LEN,
+                second_translation::SECOND_TRANSLATION,
+                second_translation::SECOND_SCALE,
+                second_translation::TRAILER_RESERVED,
+                second_translation::TRAILER_KIND,
+                second_translation::TRAILER_SENTINEL,
+            ),
+            1 => {
+                let rotation = read_matrix(bytes, second_rotation::SECOND_BASIS)?;
+                if !identity_or_half_turn(rotation) {
+                    return None;
+                }
+                (
+                    second_rotation::LEN,
+                    second_rotation::SECOND_TRANSLATION,
+                    second_rotation::SECOND_SCALE,
+                    second_rotation::TRAILER_RESERVED,
+                    second_rotation::TRAILER_KIND,
+                    second_rotation::TRAILER_SENTINEL,
+                )
+            }
+            _ => return None,
+        };
+    let bytes = bytes.get(..len)?;
+    (read_vector(bytes, translation)? == [0.0; 3]
+        && View::f64_le_at(bytes, scale) == Some(1.0)
+        && bytes.get(reserved) == Some(&0)
+        && View::u32_le_at(bytes, kind) == Some(4)
+        && View::u32_le_at(bytes, sentinel) == Some(u32::MAX))
+    .then_some(len)
+}
+
+/// Whether the row-major rotation is the identity or a half turn about one
+/// axis: a diagonal of `1` and `-1` entries whose product is `1`.
+fn identity_or_half_turn(rotation: [f64; 9]) -> bool {
+    let diagonal = [rotation[0], rotation[4], rotation[8]];
+    [1, 2, 3, 5, 6, 7]
+        .into_iter()
+        .all(|index| rotation[index] == 0.0)
+        && diagonal.iter().all(|value| value.abs() == 1.0)
+        && diagonal.iter().product::<f64>() == 1.0
 }
 
 fn read_matrix(bytes: &[u8], offset: usize) -> Option<[f64; 9]> {
@@ -579,7 +544,7 @@ fn axes_frame(matrix: [f64; 9], translation: [f64; 3]) -> Option<PlaneFrame> {
 /// The sketch frame of a matrix-free component record
 /// (`compact_offset_front_plane_component`, `sldprt.md` §2): the Front axes
 /// with the origin `-t` for its translation `t`.
-fn compact_offset_front_plane_record(bytes: &[u8]) -> Option<PlaneFrame> {
+fn offset_front_frame(bytes: &[u8]) -> Option<PlaneFrame> {
     if View::u32_le_at(bytes, offset_front::SOURCE)? == 0
         || bytes.get(offset_front::RESERVED..offset_front::TRANSLATION) != Some(&[0; 7])
         || View::f64_le_at(bytes, offset_front::SCALE) != Some(1.0)
@@ -671,16 +636,6 @@ pub(crate) enum PlaneBinding {
     FrontFallback,
 }
 
-impl PlaneBinding {
-    /// The principal plane whose own component record gave the frame.
-    pub(crate) fn principal(self) -> Option<crate::classification::PrincipalPlane> {
-        match self {
-            Self::Principal(plane) => Some(plane),
-            _ => None,
-        }
-    }
-}
-
 /// The binding route of each profile sketch whose route is not
 /// [`PlaneBinding::Stored`], recorded where its frame was chosen.
 #[derive(Debug, Default)]
@@ -749,15 +704,6 @@ impl PlaneBindings {
 
     pub(crate) fn extend(&mut self, other: Self) {
         self.0.extend(other.0);
-    }
-
-    /// The principal plane that the component record of `sketch`'s own profile
-    /// names.
-    pub(crate) fn principal(
-        &self,
-        sketch: &cadmpeg_ir::design::ids::SketchId,
-    ) -> Option<crate::classification::PrincipalPlane> {
-        self.0.get(sketch)?.principal()
     }
 
     /// The loss naming the recorded sketches by the route that gave each its

@@ -1015,7 +1015,6 @@ fn a_sketch_that_a_configuration_binds_otherwise_is_named() {
         suppressed: false,
         native_ref: String::new(),
         role: role.clone(),
-        component: None,
         references: Vec::new(),
         repeats: None,
     };

@@ -63,7 +63,6 @@ fn only_sketch_owned_relation_records_without_constraints_are_counted() {
         suppressed: false,
         native_ref: "feature".into(),
         role: Role::Sketch(Some(SketchId::mint("synthetic:test:id#sketch").unwrap())),
-        component: None,
         references: Vec::new(),
         repeats: None,
     });
@@ -401,7 +400,6 @@ fn native_dimension_subtypes_are_reported() {
         suppressed: false,
         native_ref: "feature".into(),
         role: Role::Other,
-        component: None,
         references: Vec::new(),
         repeats: None,
     });

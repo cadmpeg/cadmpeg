@@ -1600,7 +1600,6 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
         suppressed: false,
         native_ref: feature_ref.into(),
         role: Role::Sketch(Some(sketch_id.clone())),
-        component: None,
         references: Vec::new(),
         repeats: None,
     };

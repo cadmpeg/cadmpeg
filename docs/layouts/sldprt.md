@@ -4214,6 +4214,33 @@ Unstated regions:
 
 - `134..142` (8 B): Opaque continuation.
 
+## `compact_component_plane_frame`
+
+Spec §2 · layout: byte offsets · size: 138 B
+
+A component frame record with one frame: the sketch frame.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/compact_reference_planes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `source` | `u32` | little | spec | The u32 at +0 is the feature number of the datum plane that the profile lies on, or zero |
+| 4 | 4 | `time_stamp` | `u32` | little | spec | the u32 at +4 is a time stamp |
+| 8 | 2 | `reserved` | `bytes[2]` | little | spec | has the fields of `compact_component_plane_frame` · value `[0, 0]` |
+| 10 | 4 | `selector` | `u32` | little | spec | has the fields of `compact_component_plane_frame` · value `0` |
+| 14 | 1 | `matrix_present` | `u8` | little | spec | has the fields of `compact_component_plane_frame` · value `1` |
+| 15 | 72 | `basis` | `f64[9]` | little | spec | Row-major; the columns are the sketch's u-axis, v-axis and normal. |
+| 87 | 24 | `translation` | `f64[3]` | little | spec | Metres; the sketch origin is -M*t. |
+| 111 | 8 | `scale` | `f64` | little | spec | has the fields of `compact_component_plane_frame` · value `1.0` |
+| 119 | 3 | `trailer_reserved` | `bytes[3]` | little | spec | Three zero bytes, the trailer-kind word `4`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1` · value `[0, 0, 0]` |
+| 122 | 4 | `trailer_kind` | `u32` | little | spec | Three zero bytes, the trailer-kind word `4`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1` · value `4` |
+| 126 | 4 | `trailer_sentinel` | `u32` | little | spec | Three zero bytes, the trailer-kind word `4`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1` · value `4294967295` |
+
+Unstated regions:
+
+- `130..138` (8 B): Opaque continuation.
+
 ## `compact_component_plane_second_translation`
 
 Spec §2 · layout: byte offsets · size: 164 B
@@ -4227,8 +4254,8 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `source` | `u32` | little | spec | The u32 at +0 is the feature number of the datum plane that the profile lies on, or zero |
 | 4 | 4 | `time_stamp` | `u32` | little | spec | the u32 at +4 is a time stamp |
-| 8 | 2 | `reserved` | `bytes[2]` | little | spec | has the fields of `compact_principal_plane_component` |
-| 10 | 4 | `selector` | `u32` | little | spec | has the fields of `compact_principal_plane_component` · value `0` |
+| 8 | 2 | `reserved` | `bytes[2]` | little | spec | has the fields of `compact_component_plane_frame` |
+| 10 | 4 | `selector` | `u32` | little | spec | has the fields of `compact_component_plane_frame` · value `0` |
 | 14 | 1 | `matrix_present` | `u8` | little | spec | its row-major matrix `M` has the sketch's u-axis, v-axis, and normal as columns · value `1` |
 | 15 | 72 | `basis` | `f64[9]` | little | spec | Row-major; the columns are the sketch's u-axis, v-axis and normal. |
 | 87 | 24 | `translation` | `f64[3]` | little | spec | Metres; the sketch origin is -M * t. |
@@ -4245,7 +4272,7 @@ Parsed by:
 
 Spec §2 · layout: byte offsets · size: 236 B
 
-A component frame record whose first frame is followed by a second frame with a rotation. The first frame is the sketch frame; what the second rotation turns is open item DI-73.
+A component frame record whose first frame is followed by a second frame with a rotation. The first frame is the sketch frame.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/compact_reference_planes.rs`
@@ -4254,8 +4281,8 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `source` | `u32` | little | spec | The u32 at +0 is the feature number of the datum plane that the profile lies on, or zero |
 | 4 | 4 | `time_stamp` | `u32` | little | spec | the u32 at +4 is a time stamp |
-| 8 | 2 | `reserved` | `bytes[2]` | little | spec | has the fields of `compact_principal_plane_component` |
-| 10 | 4 | `selector` | `u32` | little | spec | has the fields of `compact_principal_plane_component` · value `0` |
+| 8 | 2 | `reserved` | `bytes[2]` | little | spec | has the fields of `compact_component_plane_frame` |
+| 10 | 4 | `selector` | `u32` | little | spec | has the fields of `compact_component_plane_frame` · value `0` |
 | 14 | 1 | `matrix_present` | `u8` | little | spec | its row-major matrix `M` has the sketch's u-axis, v-axis, and normal as columns · value `1` |
 | 15 | 72 | `basis` | `f64[9]` | little | spec | Row-major; the columns are the sketch's u-axis, v-axis and normal. |
 | 87 | 24 | `translation` | `f64[3]` | little | spec | Metres; the sketch origin is -M * t. |

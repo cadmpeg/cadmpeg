@@ -81,6 +81,7 @@ fn compact_profile_uses_a_unique_lane_scoped_reference_plane() {
         (63, 0.0),
         (71, 0.0),
         (79, 1.0),
+        (111, 1.0),
     ] {
         component[offset..offset + 8].copy_from_slice(&f64::to_le_bytes(value));
     }
@@ -152,7 +153,9 @@ fn compact_component_right_matrix_places_an_offset_sketch_plane() {
 }
 
 /// A first frame followed by `00 01 00` and a second frame keeps the first
-/// frame as the sketch frame, whatever the second rotation.
+/// frame as the sketch frame and its feature number as the plane source. The
+/// second rotation is the identity or a half turn about one axis; a record
+/// with another second rotation places nothing.
 #[test]
 fn compact_component_second_frame_keeps_the_first_frame() {
     let first = component_record([
@@ -169,10 +172,18 @@ fn compact_component_second_frame_keeps_the_first_frame() {
         payload.extend([0xff; 4]);
         payload.extend([0; 8]);
     };
-    for second in [
-        vec![0.0, 0.0, 0.0],
-        vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
-        vec![-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0],
+    let quarter_turn = vec![0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+    for (second, placed) in [
+        (vec![0.0, 0.0, 0.0], true),
+        (
+            vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+            true,
+        ),
+        (
+            vec![-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0],
+            true,
+        ),
+        (quarter_turn, false),
     ] {
         let mut payload = first[..119].to_vec();
         payload.extend([0, 1, 0, u8::from(second.len() == 12)]);
@@ -181,7 +192,12 @@ fn compact_component_second_frame_keeps_the_first_frame() {
         }
         trailer(&mut payload);
         let index = CompactReferencePlaneIndex::new(&payload);
-        assert_eq!(index.profile_component_frame(0, 0, payload.len()), expected);
+        let end = payload.len();
+        assert_eq!(
+            index.profile_component_frame(0, 0, end),
+            expected.filter(|_| placed)
+        );
+        assert_eq!(index.profile_source(0, 0, end), placed.then_some(89));
     }
 }
 
@@ -201,6 +217,7 @@ fn compact_offset_front_record_places_a_front_parallel_sketch_plane() {
     ]);
     payload.extend([0; 4]);
     let index = CompactReferencePlaneIndex::new(&payload);
+    assert_eq!(index.profile_source(0, 0, payload.len()), Some(0x7d));
     assert_eq!(
         index.profile_component_frame(0, 0, payload.len()),
         Some((
@@ -220,13 +237,13 @@ fn indexed_profile_frames_resolve_each_record_interval() {
         payload_len: records * width,
         class_end: None,
         declared: Vec::new(),
-        components: (0..records).map(|i| (i * width, 7)).collect(),
         principal_components: Vec::new(),
         component_frames: (0..records)
             .map(|i| {
                 (
                     i * width,
                     ComponentFrame {
+                        source: 7,
                         end: i * width + width,
                         frame,
                     },
@@ -254,14 +271,14 @@ fn indexed_component_frames_keep_complete_boundaries_and_ambiguity() {
         payload_len: width * 3,
         class_end: None,
         declared: Vec::new(),
-        components: vec![(0, 7), (width, 7), (width * 2, 9)],
         principal_components: Vec::new(),
-        component_frames: [(0, first), (width, first), (width * 2, second)]
+        component_frames: [(0, 7, first), (width, 7, first), (width * 2, 9, second)]
             .into_iter()
-            .map(|(start, frame)| {
+            .map(|(start, source, frame)| {
                 (
                     start,
                     ComponentFrame {
+                        source,
                         end: start + width,
                         frame,
                     },

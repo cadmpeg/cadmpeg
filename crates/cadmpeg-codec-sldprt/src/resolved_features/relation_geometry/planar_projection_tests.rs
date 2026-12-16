@@ -27,7 +27,6 @@ fn planar_fixture() -> (Sketch, Node, FeatureInputLane) {
         suppressed: false,
         native_ref: "feature".into(),
         role: Role::Sketch(Some(sketch.id.clone())),
-        component: None,
         references: Vec::new(),
         repeats: None,
     };
