@@ -89,6 +89,8 @@ struct Turn {
     derived: Option<f64>,
     /// The source id of the profile.
     profile: Option<u32>,
+    /// The position of the axis line among the line records of the sketch.
+    line: Option<u16>,
 }
 
 /// The join about the axis through `origin` along `direction`.
@@ -99,6 +101,7 @@ fn about(origin: [f64; 3], direction: [f64; 3]) -> Turn {
         op: Some(BooleanOp::Join),
         derived: None,
         profile: Some(8),
+        line: None,
     }
 }
 
@@ -321,6 +324,7 @@ impl Part {
             input.profile = turn.profile;
             input.axis = turn.axis.map(axis_value);
             input.sense = turn.sense;
+            input.line = turn.line;
             objects.revolutions.inputs.insert(record.id.clone(), input);
             objects.operations.remove(&record.id);
             if let Some(op) = &turn.op {
@@ -568,6 +572,81 @@ fn a_profile_line_on_the_axis_is_picked_where_no_centreline_lies_on_it() {
         message.contains(&entity("axis")) && message.contains("one of 2 lines on the axis"),
         "{message}"
     );
+}
+
+/// `turn`, whose axis reference names the line at `position`.
+fn naming(turn: Turn, position: u16) -> Turn {
+    Turn {
+        line: Some(position),
+        ..turn
+    }
+}
+
+/// `part`, whose sketch lines have marker records in their order.
+fn stored_in_order(mut part: Part) -> Part {
+    for (index, entity) in part.read.sketch_entities.iter_mut().enumerate() {
+        let offset = 100 * (index + 1);
+        entity.native_ref = Some(format!("sldprt:feature-input:sketch-entity#spin:{offset}"));
+    }
+    part
+}
+
+#[test]
+fn the_named_line_on_the_axis_is_picked_without_an_assumption() {
+    let mut lines = rectangle(0.0);
+    lines.push(centreline("axis", (0.0, -5.0), (0.0, 25.0)));
+    let part = stored_in_order(part(FULL, &lines, vec![naming(about_y(), 3)]));
+    let revolve = read(&part, "Revolve1");
+    assert_eq!(axis_pick(&revolve), (Some(entity("left")), Some(true)));
+    for code in [
+        SldprtLossCode::DesignRevolveAxisLineInferred,
+        SldprtLossCode::DesignRevolveAxisLineIndexDisagrees,
+    ] {
+        assert!(part.note(code).is_none(), "{code:?}");
+    }
+}
+
+/// A named line whose record lies off the axis is charged; a position that
+/// names no line record falls back to the line on the axis as an inference,
+/// without the charge.
+#[test]
+fn a_named_line_off_the_axis_falls_back_to_the_line_on_it() {
+    let named_off = stored_in_order(part(FULL, &with_centreline(), vec![naming(about_y(), 0)]));
+    let unplaced = part(FULL, &with_centreline(), vec![naming(about_y(), 4)]);
+    for (part, off) in [(named_off, true), (unplaced, false)] {
+        let revolve = read(&part, "Revolve1");
+        assert_eq!(axis_pick(&revolve), (Some(entity("axis")), None));
+        assert_eq!(
+            part.note(SldprtLossCode::DesignRevolveAxisLineInferred)
+                .is_some(),
+            !off
+        );
+        let disagrees = part.note(SldprtLossCode::DesignRevolveAxisLineIndexDisagrees);
+        assert_eq!(disagrees.is_some(), off);
+        if let Some(note) = disagrees {
+            let message = note.message;
+            assert!(
+                message.starts_with("1 revolves") && message.contains(&entity("axis")),
+                "{message}"
+            );
+        }
+    }
+}
+
+/// A named line off the axis is not charged where no line of the sketch
+/// lies on the axis.
+#[test]
+fn a_named_line_with_no_line_on_the_axis_is_not_charged() {
+    let part = stored_in_order(part(
+        FULL,
+        &rectangle(10.0),
+        vec![naming(about([-5.0, 0.0, 0.0], [0.0, 1.0, 0.0]), 0)],
+    ));
+    let revolve = read(&part, "Revolve1");
+    assert_eq!(axis_pick(&revolve), (None, None));
+    assert!(part
+        .note(SldprtLossCode::DesignRevolveAxisLineIndexDisagrees)
+        .is_none());
 }
 
 #[test]

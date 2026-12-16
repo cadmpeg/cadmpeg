@@ -77,8 +77,21 @@ impl Boss {
 
 /// A solid of which `Boss` is a part: a cube of side 10 along the normal of
 /// its profile, a square of side 6, which lies `start` above the cube's base.
+/// `faces` says how the cube's faces stand.
 struct Solid {
     start: f64,
+    faces: Faces,
+}
+
+/// How the faces of the cube of a [`Solid`] stand.
+#[derive(Clone, Copy, Debug)]
+enum Faces {
+    /// Every face whole and facing out of the cube.
+    Whole,
+    /// The mesh of the top face leaves the profile's square open.
+    Open,
+    /// Every face facing into the cube, which bounds a cavity.
+    Cavity,
 }
 
 impl Solid {
@@ -90,6 +103,15 @@ impl Solid {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap();
+        match self.faces {
+            Faces::Whole => {}
+            Faces::Open => ir.model.tessellations.push(opening(&ir.geometry)),
+            Faces::Cavity => {
+                for face in &mut ir.geometry.faces {
+                    face.sense = cadmpeg_ir::topology::Sense::Reversed;
+                }
+            }
+        }
         let sketch = read.sketches[0].id.clone();
         let corners = [(2.0, 2.0), (8.0, 2.0), (8.0, 8.0), (2.0, 8.0)];
         let ends = corners.iter().zip(corners.iter().cycle().skip(1));
@@ -110,6 +132,52 @@ impl Solid {
             })
             .collect();
     }
+}
+
+/// A mesh of the top face of the cube `geometry` that leaves the square
+/// from `(2, 2)` to `(8, 8)` open.
+fn opening(geometry: &Topology) -> cadmpeg_ir::tessellation::Tessellation {
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
+    let top = geometry
+        .faces
+        .iter()
+        .find(|face| {
+            let surface = geometry.surfaces.iter().find(|s| s.id == face.surface);
+            matches!(
+                surface.and_then(|surface| surface.geometry.solved()),
+                Some(SolvedSurfaceGeometry::Plane(plane)) if plane.origin().get().z == 10.0
+                    && plane.frame().axis().as_raw().z.abs() == 1.0
+            )
+        })
+        .unwrap();
+    let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+    let inner = [(2.0, 2.0), (8.0, 2.0), (8.0, 8.0), (2.0, 8.0)];
+    let vertices = corners
+        .into_iter()
+        .chain(inner)
+        .map(|(x, y)| Point3::new(x, y, 10.0))
+        .collect();
+    let triangles = (0..4)
+        .flat_map(|side| {
+            let next = (side + 1) % 4;
+            [[side, next, next + 4], [side, next + 4, side + 4]]
+        })
+        .collect();
+    let mut mesh = Tessellation::new(
+        TessellationId::mint("synthetic:cut:mesh#opening").unwrap(),
+        TessellationMesh::List {
+            vertices,
+            triangles,
+        },
+        Vec::new(),
+    )
+    .unwrap();
+    mesh.of = Meshed::Body {
+        body: geometry.bodies[0].id.clone(),
+        faces: vec![top.id.clone()],
+    };
+    mesh
 }
 
 fn fixture(keywords: &[u8]) -> (CadIr, crate::native::SldprtNative, DesignRead) {
@@ -199,7 +267,7 @@ fn ended(dimensions: &[(&'static str, &str)], termination: Option<Termination>) 
                 outside: false,
                 start: None,
                 termination,
-                reversed: false,
+                reversed: Some(false),
                 travel: None,
                 start_offset: None,
             },
@@ -268,7 +336,7 @@ fn an_extrude_that_starts_off_its_profile_plane_states_no_origin() {
                     outside: false,
                     start: Some(start),
                     termination: None,
-                    reversed: false,
+                    reversed: Some(false),
                     travel: None,
                     start_offset: None,
                 },
@@ -291,7 +359,7 @@ fn an_offset_start_takes_the_side_of_its_dimension_span() {
                     outside: false,
                     start: Some(StartCondition::Offset),
                     termination: Some(Termination::Blind { depth_m: None }),
-                    reversed: false,
+                    reversed: Some(false),
                     travel: Some([0.0, 0.0, 1.0]),
                     start_offset: Some(StartOffset {
                         dimension: "D19".to_owned(),
@@ -322,7 +390,7 @@ fn an_offset_start_without_a_span_states_no_origin() {
                 outside: false,
                 start: Some(StartCondition::Offset),
                 termination: Some(Termination::Blind { depth_m: None }),
-                reversed: false,
+                reversed: Some(false),
                 travel: Some([0.0, 0.0, 1.0]),
                 start_offset: Some(StartOffset {
                     dimension: "D19".to_owned(),
@@ -582,7 +650,10 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
         ),
         (BooleanOp::Join, false, &one, &blind, Some(10.0), None),
     ] {
-        let solid = start.map(|start| Solid { start });
+        let solid = start.map(|start| Solid {
+            start,
+            faces: Faces::Whole,
+        });
         let joins = op == BooleanOp::Join;
         let boss = boss(dimensions, solid, |objects, record| {
             objects.operations.insert(record.to_owned(), op.clone());
@@ -592,7 +663,7 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
                     outside: false,
                     start: None,
                     termination: Some(termination.clone()),
-                    reversed: reversal,
+                    reversed: Some(reversal),
                     travel: None,
                     start_offset: None,
                 },
@@ -616,14 +687,18 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
 }
 
 /// The travel that the depth dimension stores sets the side of a cut over
-/// its reversal flag, where the travel lies on the profile normal.
+/// its reversal flag, where the travel lies on the profile normal; a travel
+/// off the normal leaves the side to the flag.
 #[test]
 fn the_stored_travel_sets_the_side_of_a_cut() {
     let normal = |reversed| Some(ExtrudeDirection::ProfileNormal { reversed });
     let cut = |reversed, travel| {
         boss(
             &[("D1", "5")],
-            Some(Solid { start: 0.0 }),
+            Some(Solid {
+                start: 0.0,
+                faces: Faces::Whole,
+            }),
             |objects, record| {
                 objects.operations.insert(record.to_owned(), BooleanOp::Cut);
                 objects.end_specs.insert(
@@ -632,7 +707,7 @@ fn the_stored_travel_sets_the_side_of_a_cut() {
                         outside: false,
                         start: None,
                         termination: Some(Termination::Blind { depth_m: None }),
-                        reversed,
+                        reversed: Some(reversed),
                         travel: Some(travel),
                         start_offset: None,
                     },
@@ -654,7 +729,195 @@ fn the_stored_travel_sets_the_side_of_a_cut() {
         assert!(!boss.unread("the direction of an extrude that its solid contradicts"));
     }
     let boss = cut(true, [1.0, 0.0, 0.0]);
-    assert!(boss.unread("the side of a reversed cut"));
+    assert_eq!(boss.extrude.direction, normal(None));
+    assert!(!boss.unread("the side of a reversed cut"));
+}
+
+/// The side of a one-direction cut: the stored face around its opening,
+/// then the end caps, then the stored travel, then the flag (`0` against the
+/// normal, `1` along it). The solid that overrules a witness is charged
+/// with that witness; a cut of the outside takes no face; a flag that no
+/// lane states leaves the side unread.
+#[test]
+fn a_cut_travels_by_its_face_its_caps_its_travel_and_its_flag() {
+    let against = Some(ExtrudeDirection::ProfileNormal {
+        reversed: Some(Dimension::Literal(true)),
+    });
+    let along = Some(ExtrudeDirection::ProfileNormal { reversed: None });
+    let through = Termination::ThroughAll;
+    let blind = Termination::Blind { depth_m: None };
+    let up = Some([0.0, 0.0, 1.0]);
+    let down = Some([0.0, 0.0, -1.0]);
+    for (faces, start, outside, reversed, travel, termination, expected, charged) in [
+        (
+            Faces::Open,
+            10.0,
+            false,
+            Some(false),
+            None,
+            &through,
+            &against,
+            None,
+        ),
+        (
+            Faces::Open,
+            10.0,
+            false,
+            Some(true),
+            None,
+            &through,
+            &against,
+            Some("reversal flag"),
+        ),
+        (
+            Faces::Open,
+            10.0,
+            false,
+            Some(false),
+            up,
+            &through,
+            &against,
+            Some("stored travel"),
+        ),
+        (
+            Faces::Open,
+            10.0,
+            false,
+            Some(true),
+            down,
+            &through,
+            &against,
+            None,
+        ),
+        (
+            Faces::Open,
+            10.0,
+            true,
+            Some(true),
+            None,
+            &through,
+            &along,
+            None,
+        ),
+        (
+            Faces::Whole,
+            0.0,
+            false,
+            Some(false),
+            None,
+            &through,
+            &against,
+            None,
+        ),
+        (
+            Faces::Whole,
+            0.0,
+            false,
+            Some(true),
+            None,
+            &through,
+            &along,
+            None,
+        ),
+        (
+            Faces::Cavity,
+            0.0,
+            false,
+            Some(false),
+            None,
+            &blind,
+            &along,
+            Some("reversal flag"),
+        ),
+        (
+            Faces::Cavity,
+            0.0,
+            false,
+            Some(true),
+            None,
+            &blind,
+            &along,
+            None,
+        ),
+        (Faces::Whole, 0.0, false, None, None, &through, &None, None),
+    ] {
+        let boss = boss(
+            &[("D1", "10")],
+            Some(Solid { start, faces }),
+            |objects, record| {
+                objects.operations.insert(record.to_owned(), BooleanOp::Cut);
+                objects.end_specs.insert(
+                    record.to_owned(),
+                    EndSpec {
+                        outside,
+                        start: None,
+                        termination: Some(termination.clone()),
+                        reversed,
+                        travel,
+                        start_offset: None,
+                    },
+                );
+            },
+        );
+        let case = format!("{faces:?} {outside} {reversed:?} {travel:?}");
+        assert_eq!(&boss.extrude.direction, expected, "{case}");
+        assert_eq!(
+            boss.unread("the side of a cut"),
+            expected.is_none(),
+            "{case}"
+        );
+        let charges: Vec<_> = boss
+            .notes
+            .iter()
+            .filter(|note| note.code == SldprtLossCode::FeatureExtrudeReversalContradicted.kind())
+            .collect();
+        assert_eq!(charges.len(), usize::from(charged.is_some()), "{case}");
+        assert!(
+            charges
+                .iter()
+                .all(|note| charged.is_some_and(|witness| note.message.contains(witness))),
+            "{case}"
+        );
+    }
+}
+
+/// On a sketch whose record marks its normal as pointing into the face it
+/// lies on, the reversal flag of a cut states the side the other way.
+#[test]
+fn the_flag_of_a_cut_on_an_inward_sketch_states_the_other_side() {
+    for (reversed, expected) in [(false, None), (true, Some(Dimension::Literal(true)))] {
+        let boss = boss_with_read(
+            &[("D1", "10")],
+            Some(Solid {
+                start: 0.0,
+                faces: Faces::Whole,
+            }),
+            |objects, record, stated| {
+                objects.operations.insert(record.to_owned(), BooleanOp::Cut);
+                objects.end_specs.insert(
+                    record.to_owned(),
+                    EndSpec {
+                        outside: false,
+                        start: None,
+                        termination: Some(Termination::ThroughAll),
+                        reversed: Some(reversed),
+                        travel: None,
+                        start_offset: None,
+                    },
+                );
+                assert!(!stated.sketches.is_empty());
+                for sketch in &mut stated.sketches {
+                    sketch.placement = sketch.placement.with_inward_normal(true);
+                }
+            },
+        );
+        assert_eq!(
+            boss.extrude.direction,
+            Some(ExtrudeDirection::ProfileNormal { reversed: expected }),
+            "{reversed}"
+        );
+        assert!(!boss.unread("the side of a cut"), "{reversed}");
+    }
 }
 
 /// A cut whose end spec states the outside removes the material outside its
@@ -666,20 +929,27 @@ fn the_end_spec_states_a_cut_of_the_outside() {
         (BooleanOp::Cut, false, None),
         (BooleanOp::Join, true, None),
     ] {
-        let read = boss(&[], Some(Solid { start: 0.0 }), |objects, record| {
-            objects.operations.insert(record.to_owned(), op.clone());
-            objects.end_specs.insert(
-                record.to_owned(),
-                EndSpec {
-                    outside,
-                    start: None,
-                    termination: Some(Termination::ThroughAll),
-                    reversed: false,
-                    travel: None,
-                    start_offset: None,
-                },
-            );
-        });
+        let read = boss(
+            &[],
+            Some(Solid {
+                start: 0.0,
+                faces: Faces::Whole,
+            }),
+            |objects, record| {
+                objects.operations.insert(record.to_owned(), op.clone());
+                objects.end_specs.insert(
+                    record.to_owned(),
+                    EndSpec {
+                        outside,
+                        start: None,
+                        termination: Some(Termination::ThroughAll),
+                        reversed: Some(false),
+                        travel: None,
+                        start_offset: None,
+                    },
+                );
+            },
+        );
         assert_eq!(read.extrude.outside, expected, "{op:?} {outside}");
     }
 }
@@ -698,7 +968,10 @@ fn the_stored_travel_sets_the_first_side_of_a_two_direction_extrude() {
     ] {
         let boss = boss(
             &[("D1", "5"), ("D2", "12")],
-            Some(Solid { start: 0.0 }),
+            Some(Solid {
+                start: 0.0,
+                faces: Faces::Whole,
+            }),
             |objects, record| {
                 objects
                     .operations
@@ -709,7 +982,7 @@ fn the_stored_travel_sets_the_first_side_of_a_two_direction_extrude() {
                         outside: false,
                         start: None,
                         termination: Some(two.clone()),
-                        reversed: true,
+                        reversed: Some(true),
                         travel: Some(travel),
                         start_offset: None,
                     },
@@ -761,7 +1034,10 @@ fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
     ] {
         let boss = boss(
             &[("D1", "10")],
-            start.map(|start| Solid { start }),
+            start.map(|start| Solid {
+                start,
+                faces: Faces::Whole,
+            }),
             |objects, record| {
                 objects
                     .operations
@@ -772,7 +1048,7 @@ fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
                         outside: false,
                         start: None,
                         termination: Some(one.clone()),
-                        reversed: reversal,
+                        reversed: Some(reversal),
                         travel: Some(travel),
                         start_offset: None,
                     },
@@ -807,7 +1083,10 @@ fn the_caps_still_confirm_the_first_side_over_a_stored_travel() {
     };
     let boss = boss(
         &[("D1", "4"), ("D2", "6")],
-        Some(Solid { start: 4.0 }),
+        Some(Solid {
+            start: 4.0,
+            faces: Faces::Whole,
+        }),
         |objects, record| {
             objects
                 .operations
@@ -818,7 +1097,7 @@ fn the_caps_still_confirm_the_first_side_over_a_stored_travel() {
                     outside: false,
                     start: None,
                     termination: Some(two.clone()),
-                    reversed: true,
+                    reversed: Some(true),
                     travel: Some([0.0, 0.0, 1.0]),
                     start_offset: None,
                 },
@@ -841,7 +1120,11 @@ fn the_solid_settles_no_direction_of_a_configuration() {
     let (mut ir, native, mut stated) = fixture(
         br#"<Keywords Name="Block"><Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="D1">10</Dimension></Extrusion></Keywords>"#,
     );
-    Solid { start: 0.0 }.place(&mut ir, &mut stated);
+    Solid {
+        start: 0.0,
+        faces: Faces::Whole,
+    }
+    .place(&mut ir, &mut stated);
     let history = native.feature_histories.iter();
     let mut records = history.flat_map(|history| &history.features);
     let record = records.find(|record| record.name == "Boss").unwrap();
@@ -857,7 +1140,7 @@ fn the_solid_settles_no_direction_of_a_configuration() {
                 outside: false,
                 start: None,
                 termination: Some(Termination::Blind { depth_m: None }),
-                reversed,
+                reversed: Some(reversed),
                 travel: None,
                 start_offset: None,
             },

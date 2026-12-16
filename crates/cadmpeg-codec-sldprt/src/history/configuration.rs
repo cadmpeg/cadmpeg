@@ -601,6 +601,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
                 crate::resolved_features::profiles::MarkerSketchEntities {
                     projected: &mut read.sketch_entities,
                     held: &mut held_handles,
+                    texts: &mut read.sketch_texts,
                 },
                 crate::resolved_features::profiles::MarkerSources {
                     histories,

@@ -9456,19 +9456,19 @@ anchor = "two `c7 cf ff ff` handle words at declaration offsets `+223` and `+227
 value = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]
 
 [[record.field]]
-name = "zero_before_address"
+name = "zero_before_version"
 offset = 231
 type = "bytes[4]"
 source = "spec"
-anchor = "followed by a zero u32 and a stream-address word"
+anchor = "followed by a zero u32 and a version-number word"
 value = [0x00, 0x00, 0x00, 0x00]
 
 [[record.field]]
-name = "stream_address"
+name = "version"
 offset = 235
 type = "u32"
 source = "spec"
-anchor = "followed by a zero u32 and a stream-address word"
+anchor = "followed by a zero u32 and a version-number word"
 
 [[record.field]]
 name = "axis_frame"
@@ -9858,6 +9858,52 @@ anchor = "one zero byte at tail offset `+56`"
 value = [0x0]
 
 [[record]]
+name = "revolution_line_reference_source_cell"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs"
+kind = "byte"
+section = "2"
+anchor = "one source cell contains the u32 source identifier"
+size = 16
+endianness = "little"
+note = "Offsets begin at the source cell; the handle words follow at +44 or +48 in the declared and addressed variants."
+
+[[record.field]]
+name = "source"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the u32 source identifier of one profile object"
+
+[[record.field]]
+name = "identity"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "a nonzero opaque u32 identity"
+
+[[record.field]]
+name = "token"
+offset = 8
+type = "u16"
+source = "spec"
+anchor = "a non-null high-bit u16 class token of the line handle"
+
+[[record.field]]
+name = "line"
+offset = 10
+type = "u16"
+source = "spec"
+anchor = "the u16 position of the axis line"
+
+[[record.field]]
+name = "marker"
+offset = 12
+type = "bytes[4]"
+source = "spec"
+anchor = "and `ff ff ff ff`"
+value = [0xff, 0xff, 0xff, 0xff]
+
+[[record]]
 name = "revolution_line_reference_versioned_prefix"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs"
 kind = "byte"
@@ -9904,6 +9950,62 @@ offset = 24
 type = "bytes[8]"
 source = "spec"
 anchor = "a zero f64 at +24"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record]]
+name = "revolution_end_spec"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "A `moRevEndSpec_c` body writes"
+size = 52
+endianness = "little"
+note = "Offsets begin after the class declaration or class token. An end at a face replaces the bytes from +16 with four zero bytes and the face reference."
+
+[[record.field]]
+name = "lead"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "A `moRevEndSpec_c` body writes a little-endian u32 `1`"
+value = 1
+
+[[record.field]]
+name = "zero_run"
+offset = 4
+type = "bytes[8]"
+source = "spec"
+anchor = "eight zero bytes"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record.field]]
+name = "condition"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "the little-endian u32 end condition at body +12"
+
+[[record.field]]
+name = "zero_gap"
+offset = 16
+type = "bytes[12]"
+source = "spec"
+anchor = "twelve zero bytes"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record.field]]
+name = "values"
+offset = 28
+type = "f64[2]"
+source = "spec"
+anchor = "two f64 (`0.01`)"
+
+[[record.field]]
+name = "zero_tail"
+offset = 44
+type = "bytes[8]"
+source = "spec"
+anchor = "eight zero bytes"
 value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
 
 [[record]]
@@ -14906,6 +15008,7 @@ offset = 15
 type = "f64[9]"
 source = "spec"
 anchor = "Its f64 matrix is row-major"
+note = "Row-major; the columns are the frame's u-axis, v-axis and normal."
 
 [[record.field]]
 name = "translation"
@@ -15049,6 +15152,458 @@ anchor = "From the reserved field on, the two forms are the same"
 offset = 134
 size = 8
 note = "Opaque continuation."
+
+[[record]]
+name = "compact_component_plane_frame"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/compact_reference_planes.rs"
+kind = "byte"
+section = "2"
+anchor = "has the fields of `compact_component_plane_frame`"
+size = 138
+endianness = "little"
+note = "A component frame record with one frame: the sketch frame."
+
+[[record.field]]
+name = "source"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "The u32 at +0 is the feature number of the datum plane that the profile lies on, or zero"
+
+[[record.field]]
+name = "time_stamp"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the u32 at +4 is a time stamp"
+
+[[record.field]]
+name = "reserved"
+offset = 8
+type = "bytes[2]"
+source = "spec"
+anchor = "has the fields of `compact_component_plane_frame`"
+value = [0, 0]
+
+[[record.field]]
+name = "selector"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "has the fields of `compact_component_plane_frame`"
+value = 0
+
+[[record.field]]
+name = "matrix_present"
+offset = 14
+type = "u8"
+source = "spec"
+anchor = "has the fields of `compact_component_plane_frame`"
+value = 1
+
+[[record.field]]
+name = "basis"
+offset = 15
+type = "f64[9]"
+source = "spec"
+anchor = "its row-major matrix `M` has the sketch's u-axis, v-axis, and normal as columns"
+note = "Row-major; the columns are the sketch's u-axis, v-axis and normal."
+
+[[record.field]]
+name = "translation"
+offset = 87
+type = "f64[3]"
+source = "spec"
+anchor = "for its translation `t` in metres the sketch origin is `-M * t`"
+note = "Metres; the sketch origin is -M*t."
+
+[[record.field]]
+name = "scale"
+offset = 111
+type = "f64"
+source = "spec"
+anchor = "has the fields of `compact_component_plane_frame`"
+value = 1.0
+
+[[record.field]]
+name = "trailer_reserved"
+offset = 119
+type = "bytes[3]"
+source = "spec"
+anchor = "Three zero bytes, the trailer-kind word `4`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1`"
+value = [0, 0, 0]
+
+[[record.field]]
+name = "trailer_kind"
+offset = 122
+type = "u32"
+source = "spec"
+anchor = "Three zero bytes, the trailer-kind word `4`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1`"
+value = 4
+
+[[record.field]]
+name = "trailer_sentinel"
+offset = 126
+type = "u32"
+source = "spec"
+anchor = "Three zero bytes, the trailer-kind word `4`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1`"
+value = 4294967295
+
+[[record.gap]]
+offset = 130
+size = 8
+note = "Opaque continuation."
+
+[[record]]
+name = "compact_component_plane_second_translation"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/compact_reference_planes.rs"
+kind = "byte"
+section = "2"
+anchor = "in `compact_component_plane_second_translation` the second frame is the flag byte `0`"
+size = 164
+endianness = "little"
+note = "A component frame record whose first frame is followed by a second frame with no rotation. The first frame is the sketch frame."
+
+[[record.field]]
+name = "source"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "The u32 at +0 is the feature number of the datum plane that the profile lies on, or zero"
+
+[[record.field]]
+name = "time_stamp"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the u32 at +4 is a time stamp"
+
+[[record.field]]
+name = "reserved"
+offset = 8
+type = "bytes[2]"
+source = "spec"
+anchor = "has the fields of `compact_component_plane_frame`"
+
+[[record.field]]
+name = "selector"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "has the fields of `compact_component_plane_frame`"
+value = 0
+
+[[record.field]]
+name = "matrix_present"
+offset = 14
+type = "u8"
+source = "spec"
+anchor = "its row-major matrix `M` has the sketch's u-axis, v-axis, and normal as columns"
+value = 1
+
+[[record.field]]
+name = "basis"
+offset = 15
+type = "f64[9]"
+source = "spec"
+anchor = "its row-major matrix `M` has the sketch's u-axis, v-axis, and normal as columns"
+note = "Row-major; the columns are the sketch's u-axis, v-axis and normal."
+
+[[record.field]]
+name = "translation"
+offset = 87
+type = "f64[3]"
+source = "spec"
+anchor = "the sketch origin is `-M * t`"
+note = "Metres; the sketch origin is -M * t."
+
+[[record.field]]
+name = "scale"
+offset = 111
+type = "f64"
+source = "spec"
+anchor = "follow the homogeneous scale `1`"
+
+[[record.field]]
+name = "second_marker"
+offset = 119
+type = "bytes[3]"
+source = "spec"
+anchor = "the frame is followed by `00 01 00` and a second frame before the trailer"
+
+[[record.field]]
+name = "second_flag"
+offset = 122
+type = "u8"
+source = "spec"
+anchor = "in `compact_component_plane_second_translation` the second frame is the flag byte `0`, a zero translation and f64 `1`"
+value = 0
+
+[[record.field]]
+name = "second_translation"
+offset = 123
+type = "f64[3]"
+source = "spec"
+anchor = "in `compact_component_plane_second_translation` the second frame is the flag byte `0`, a zero translation and f64 `1`"
+note = "Zero."
+
+[[record.field]]
+name = "second_scale"
+offset = 147
+type = "f64"
+source = "spec"
+anchor = "in `compact_component_plane_second_translation` the second frame is the flag byte `0`, a zero translation and f64 `1`"
+
+[[record.field]]
+name = "trailer_reserved"
+offset = 155
+type = "u8"
+source = "spec"
+anchor = "One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame"
+
+[[record.field]]
+name = "trailer_kind"
+offset = 156
+type = "u32"
+source = "spec"
+anchor = "One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame"
+
+[[record.field]]
+name = "trailer_sentinel"
+offset = 160
+type = "u32"
+source = "spec"
+anchor = "One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame"
+
+[[record]]
+name = "compact_component_plane_second_rotation"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/compact_reference_planes.rs"
+kind = "byte"
+section = "2"
+anchor = "in `compact_component_plane_second_rotation` it is the flag byte `1`"
+size = 236
+endianness = "little"
+note = "A component frame record whose first frame is followed by a second frame with a rotation. The first frame is the sketch frame."
+
+[[record.field]]
+name = "source"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "The u32 at +0 is the feature number of the datum plane that the profile lies on, or zero"
+
+[[record.field]]
+name = "time_stamp"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the u32 at +4 is a time stamp"
+
+[[record.field]]
+name = "reserved"
+offset = 8
+type = "bytes[2]"
+source = "spec"
+anchor = "has the fields of `compact_component_plane_frame`"
+
+[[record.field]]
+name = "selector"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "has the fields of `compact_component_plane_frame`"
+value = 0
+
+[[record.field]]
+name = "matrix_present"
+offset = 14
+type = "u8"
+source = "spec"
+anchor = "its row-major matrix `M` has the sketch's u-axis, v-axis, and normal as columns"
+value = 1
+
+[[record.field]]
+name = "basis"
+offset = 15
+type = "f64[9]"
+source = "spec"
+anchor = "its row-major matrix `M` has the sketch's u-axis, v-axis, and normal as columns"
+note = "Row-major; the columns are the sketch's u-axis, v-axis and normal."
+
+[[record.field]]
+name = "translation"
+offset = 87
+type = "f64[3]"
+source = "spec"
+anchor = "the sketch origin is `-M * t`"
+note = "Metres; the sketch origin is -M * t."
+
+[[record.field]]
+name = "scale"
+offset = 111
+type = "f64"
+source = "spec"
+anchor = "follow the homogeneous scale `1`"
+
+[[record.field]]
+name = "second_marker"
+offset = 119
+type = "bytes[3]"
+source = "spec"
+anchor = "the frame is followed by `00 01 00` and a second frame before the trailer"
+
+[[record.field]]
+name = "second_flag"
+offset = 122
+type = "u8"
+source = "spec"
+anchor = "in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a zero translation and f64 `1`"
+value = 1
+
+[[record.field]]
+name = "second_basis"
+offset = 123
+type = "f64[9]"
+source = "spec"
+anchor = "in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a zero translation and f64 `1`"
+note = "The identity or a half turn about one axis of the first frame."
+
+[[record.field]]
+name = "second_translation"
+offset = 195
+type = "f64[3]"
+source = "spec"
+anchor = "in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a zero translation and f64 `1`"
+note = "Zero."
+
+[[record.field]]
+name = "second_scale"
+offset = 219
+type = "f64"
+source = "spec"
+anchor = "in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a zero translation and f64 `1`"
+
+[[record.field]]
+name = "trailer_reserved"
+offset = 227
+type = "u8"
+source = "spec"
+anchor = "One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame"
+
+[[record.field]]
+name = "trailer_kind"
+offset = 228
+type = "u32"
+source = "spec"
+anchor = "One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame"
+
+[[record.field]]
+name = "trailer_sentinel"
+offset = 232
+type = "u32"
+source = "spec"
+anchor = "One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame"
+
+[[record]]
+name = "compact_offset_front_plane_component"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/compact_reference_planes.rs"
+kind = "byte"
+section = "2"
+anchor = "In the matrix-free form, `compact_offset_front_plane_component`"
+size = 63
+endianness = "little"
+note = "A component record with no matrix. The sketch frame has the Front axes and the origin -t."
+
+[[record.field]]
+name = "source"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "stores a nonzero feature number, a nonzero translation `t` and the scale `1` before the trailer of the declared record"
+note = "The feature number."
+
+[[record.field]]
+name = "time_stamp"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the u32 at +4 is a time stamp"
+
+[[record.field]]
+name = "reserved"
+offset = 8
+type = "bytes[2]"
+source = "spec"
+anchor = "In the matrix-free form, `compact_offset_front_plane_component`"
+
+[[record.field]]
+name = "selector"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "In the matrix-free form, `compact_offset_front_plane_component`"
+value = 0
+
+[[record.field]]
+name = "matrix_present"
+offset = 14
+type = "u8"
+source = "spec"
+anchor = "the matrix-present byte is `0`"
+value = 0
+
+[[record.field]]
+name = "translation"
+offset = 15
+type = "f64[3]"
+source = "spec"
+anchor = "stores a nonzero feature number, a nonzero translation `t` and the scale `1` before the trailer of the declared record"
+note = "Metres; nonzero. The sketch origin is -t."
+
+[[record.field]]
+name = "scale"
+offset = 39
+type = "f64"
+source = "spec"
+anchor = "stores a nonzero feature number, a nonzero translation `t` and the scale `1` before the trailer of the declared record"
+
+[[record.field]]
+name = "trailer_reserved"
+offset = 47
+type = "bytes[3]"
+source = "spec"
+anchor = "stores a nonzero feature number, a nonzero translation `t` and the scale `1` before the trailer of the declared record"
+
+[[record.field]]
+name = "trailer_kind"
+offset = 50
+type = "u32"
+source = "spec"
+anchor = "stores a nonzero feature number, a nonzero translation `t` and the scale `1` before the trailer of the declared record"
+note = "2, 3 or 4."
+
+[[record.field]]
+name = "trailer_sentinel"
+offset = 54
+type = "bytes[4]"
+source = "spec"
+anchor = "stores a nonzero feature number, a nonzero translation `t` and the scale `1` before the trailer of the declared record"
+note = "f9, fb or ff, then three ff bytes."
+
+[[record.field]]
+name = "trailer_zero"
+offset = 58
+type = "bytes[4]"
+source = "spec"
+anchor = "stores a nonzero feature number, a nonzero translation `t` and the scale `1` before the trailer of the declared record"
+
+[[record.field]]
+name = "object_kind"
+offset = 62
+type = "u8"
+source = "spec"
+anchor = "stores a nonzero feature number, a nonzero translation `t` and the scale `1` before the trailer of the declared record"
+note = "At least 0x65."
 
 [[record]]
 name = "sketch_array_first_entry_prefix"
@@ -17626,6 +18181,129 @@ offset = 26
 type = "bytes[4]"
 source = "spec"
 anchor = "and four zero bytes. A `moFromEndSpec_c` object follows this tail."
+
+[[record]]
+name = "extrusion_start_block"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/extrusion_start.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "In the 76-byte block, the bytes at +2 are `01 00 00 01 00 00`"
+size = 76
+endianness = "little"
+note = "The 72-byte block ends after four of the trailing zero bytes; the 74-byte block lacks the first two bytes."
+
+[[record.gap]]
+offset = 0
+size = 2
+note = "Zero in the plain block; an up-to-surface end writes a nonzero byte at +1. The 74-byte block lacks these bytes."
+
+[[record.field]]
+name = "anchor"
+offset = 2
+type = "bytes[6]"
+source = "spec"
+anchor = "the bytes at +2 are `01 00 00 01 00 00`"
+
+[[record.field]]
+name = "surface_offset"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "the f64 at +8 is the offset of an up-to-surface end"
+
+[[record.field]]
+name = "head_zeros"
+offset = 16
+type = "bytes[8]"
+source = "spec"
+anchor = "the bytes from +16 to +24 are zero"
+
+[[record.field]]
+name = "first_flag"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "the little-endian u32 words at +24 and +28 are `0` or `1`"
+
+[[record.field]]
+name = "second_flag"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "the little-endian u32 words at +24 and +28 are `0` or `1`"
+
+[[record.field]]
+name = "middle_zeros"
+offset = 32
+type = "bytes[8]"
+source = "spec"
+anchor = "the bytes from +32 to +40 are zero"
+
+[[record.field]]
+name = "pointer_slot"
+offset = 40
+type = "u16"
+source = "spec"
+anchor = "the u16 at +40 is the pointer slot"
+
+[[record.field]]
+name = "slot_zeros"
+offset = 42
+type = "bytes[22]"
+source = "spec"
+anchor = "the bytes from +42 to +64 are zero"
+
+[[record.field]]
+name = "word"
+offset = 64
+type = "u32"
+source = "spec"
+anchor = "the little-endian u32 at +64 is `0` or `1`, and eight zero bytes end the block"
+
+[[record.field]]
+name = "trailing_zeros"
+offset = 68
+type = "bytes[8]"
+source = "spec"
+anchor = "eight zero bytes end the block"
+
+[[record]]
+name = "extrusion_vertex_block_head"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/extrusion_start.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "An extrusion that ends at a vertex writes"
+size = 26
+endianness = "little"
+note = "The run of i32 -12345 words follows at +26."
+
+[[record.field]]
+name = "lead"
+offset = 0
+type = "bytes[5]"
+source = "spec"
+anchor = "An extrusion that ends at a vertex writes `00 00 01 00 00`"
+
+[[record.field]]
+name = "lead_zeros"
+offset = 5
+type = "bytes[5]"
+source = "spec"
+anchor = "`00 00 01 00 00`, five zero bytes"
+
+[[record.field]]
+name = "token"
+offset = 10
+type = "u16"
+source = "spec"
+anchor = "five zero bytes, a little-endian u16, fourteen zero bytes"
+
+[[record.field]]
+name = "zeros"
+offset = 12
+type = "bytes[14]"
+source = "spec"
+anchor = "a little-endian u16, fourteen zero bytes"
 
 [[record]]
 name = "named_two_sentinel_sketch_handle"

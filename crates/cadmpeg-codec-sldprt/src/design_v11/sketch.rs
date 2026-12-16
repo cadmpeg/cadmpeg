@@ -79,6 +79,7 @@ mod points;
 pub(super) mod records;
 mod relations;
 pub(super) mod spatial;
+mod text;
 
 use curves::{ends, frame, planar_curve};
 use points::Points;
@@ -137,6 +138,12 @@ pub(super) struct Sketches {
     pub(super) outside: Vec<Feature>,
     /// The entities with no planar curve, stated by their native kind.
     pub(super) native_entities: Vec<SketchEntityId>,
+    /// The texts, each of which drops the glyph outlines it stores.
+    pub(super) texts: Vec<SketchEntityId>,
+    /// The texts with no anchor, stated by their native kind.
+    pub(super) unplaced_texts: Vec<SketchEntityId>,
+    /// The texts that state no font or no cap height, with the cause.
+    pub(super) unstyled_texts: Vec<(SketchEntityId, &'static str)>,
     /// The dimensions that bind no parameter of the design.
     pub(super) unbound: Vec<SketchConstraintId>,
     /// The relations on a curve's start, end, or center that state the curve
@@ -161,6 +168,9 @@ pub(super) struct Sketches {
 pub(super) struct Stored {
     pub(super) configuration: Option<String>,
     pub(super) frame: Option<Frame>,
+    /// Whether the record of the frame marks a normal that points into the
+    /// face the sketch lies on.
+    pub(super) inward: bool,
     pub(super) loops: Vec<Vec<SketchEntityId>>,
 }
 
@@ -1069,6 +1079,7 @@ fn restate(
     let records::Planar {
         entities,
         constraints: relations,
+        texts,
         ..
     } = context.records.planar(&record.id).unwrap_or(&unread);
     let mut sketch_entities = Vec::with_capacity(entities.len());
@@ -1271,6 +1282,7 @@ fn restate(
         Stored {
             configuration: record.configuration.clone(),
             frame: record.resolved_placement(),
+            inward: record.placement.inward_normal(),
             loops: record
                 .profiles
                 .iter()
@@ -1282,6 +1294,9 @@ fn restate(
         },
     );
     out.entities.extend(sketch_entities);
+    for stored in texts {
+        text::restate(stored, out);
+    }
     out.outside_profile.extend(outside_profile);
     out.dimension_circles.extend(
         dimension_circles
@@ -1847,7 +1862,6 @@ mod tests {
             suppressed: false,
             native_ref: String::new(),
             role: Role::Block(Some(definition.clone())),
-            component: None,
             references: Vec::new(),
             repeats: None,
         };
@@ -2083,7 +2097,6 @@ mod tests {
             suppressed: false,
             native_ref: "synthetic:native:feature#one".into(),
             role,
-            component: None,
             references: Vec::new(),
             repeats: None,
         };
