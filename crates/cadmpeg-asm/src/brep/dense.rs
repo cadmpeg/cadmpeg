@@ -10,7 +10,7 @@ use cadmpeg_ir::topology::Sense;
 use super::geometry::is_asm_stream_delimiter;
 use super::FastMap;
 use crate::ids::IdFormat;
-use crate::sab::{Record, Token};
+use crate::sab::{Record, Token, TokenSlice};
 
 pub(super) const NONE_POS: u32 = u32::MAX;
 
@@ -122,15 +122,20 @@ impl RecordKind {
     }
 }
 
-pub(super) const FLAG_HAS_SUBTYPE_OPEN: u8 = 1 << 0;
-pub(super) const FLAG_HAS_BSPLINE_MARKER: u8 = 1 << 1;
-pub(super) const FLAG_HAS_PAYLOAD_IDENT: u8 = 1 << 2;
+pub(super) const FLAG_HAS_SUBTYPE_OPEN: u8 = TokenSlice::FLAG_HAS_SUBTYPE_OPEN;
+pub(super) const FLAG_HAS_BSPLINE_MARKER: u8 = TokenSlice::FLAG_HAS_BSPLINE_MARKER;
+pub(super) const FLAG_HAS_PAYLOAD_IDENT: u8 = TokenSlice::FLAG_HAS_PAYLOAD_IDENT;
 pub(super) const FLAG_ENDS_WITH_ATTRIB: u8 = 1 << 3;
 pub(super) const FLAG_IS_DELIMITER: u8 = 1 << 4;
 pub(super) const FLAG_EMPTY_HEAD: u8 = 1 << 5;
 
-/// O(1) adaptive record-index lookup table.
+const TOKEN_MASK: u8 = FLAG_HAS_SUBTYPE_OPEN | FLAG_HAS_BSPLINE_MARKER | FLAG_HAS_PAYLOAD_IDENT;
+const SMALL_SORTED_LEN: usize = 32;
+
+/// O(1) / O(log n) adaptive record-index lookup table.
 pub(super) enum RecordLookup {
+    /// Sorted small vector `(index, pos)` for short slices (`len <= 32`).
+    SmallSorted(Vec<(i64, u32)>),
     /// Direct slot array indexed by non-negative `record.index`.
     Dense(Vec<u32>),
     /// Fallback hash map for sparse high-index slices.
@@ -142,6 +147,10 @@ impl RecordLookup {
     pub(super) fn pos_of(&self, index: i64) -> Option<usize> {
         let idx = usize::try_from(index).ok()?;
         match self {
+            Self::SmallSorted(entries) => entries
+                .binary_search_by_key(&index, |&(k, _)| k)
+                .ok()
+                .map(|pos| u32_to_usize(entries[pos].1)),
             Self::Dense(table) => {
                 let p = *table.get(idx)?;
                 (p != NONE_POS).then(|| u32_to_usize(p))
@@ -210,20 +219,7 @@ impl RecordTableView {
 
             let head = record.head();
             let kind = RecordKind::from_head(head);
-            let mut flag = 0_u8;
-            for token in record.tokens.iter() {
-                match token {
-                    Token::SubtypeOpen => flag |= FLAG_HAS_SUBTYPE_OPEN,
-                    Token::Ident(name) => {
-                        flag |= FLAG_HAS_PAYLOAD_IDENT;
-                        if name == "nubs" || name == "nurbs" {
-                            flag |= FLAG_HAS_BSPLINE_MARKER;
-                        }
-                    }
-                    Token::SubIdent(_) => flag |= FLAG_HAS_PAYLOAD_IDENT,
-                    _ => {}
-                }
-            }
+            let mut flag = record.tokens.flags() & TOKEN_MASK;
             if record.name.ends_with("-attrib") {
                 flag |= FLAG_ENDS_WITH_ATTRIB;
                 attribs.push(pos);
@@ -258,51 +254,76 @@ impl RecordTableView {
 
         let dense_limit = len.checked_mul(4).map(|scaled| scaled.max(1024));
         let mut has_duplicates = false;
-        let lookup = match (max_nonneg_index, dense_limit) {
-            (None, _) => RecordLookup::Dense(Vec::new()),
-            (Some(max_idx), Some(limit)) if max_idx <= limit => {
-                let dense_len = max_idx.checked_add(1).ok_or_else(|| {
-                    CodecError::malformed("ASM record table length overflows usize")
-                })?;
-                let mut table = match ctx {
-                    Some(ctx) => ctx.alloc_filled(dense_len, NONE_POS, "index ASM record table")?,
-                    None => {
-                        let mut v = Vec::new();
-                        v.try_reserve_exact(dense_len).map_err(|_| {
-                            CodecError::malformed("ASM record table allocation failed")
-                        })?;
-                        v.resize(dense_len, NONE_POS);
-                        v
+        let lookup = if len <= SMALL_SORTED_LEN {
+            let mut entries: Vec<(i64, u32)> = Vec::with_capacity(len);
+            for (pos, &idx) in indices.iter().enumerate() {
+                let pos_u32 = u32::try_from(pos)
+                    .map_err(|_| CodecError::malformed("ASM record count exceeds the u32 range"))?;
+                entries.push((idx, pos_u32));
+            }
+            entries.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            let mut write = 0_usize;
+            for read in 0..entries.len() {
+                let entry = entries[read];
+                if write > 0 && entries[write - 1].0 == entry.0 {
+                    has_duplicates = true;
+                    entries[write - 1] = entry;
+                } else {
+                    entries[write] = entry;
+                    write += 1;
+                }
+            }
+            entries.truncate(write);
+            RecordLookup::SmallSorted(entries)
+        } else {
+            match (max_nonneg_index, dense_limit) {
+                (None, _) => RecordLookup::Dense(Vec::new()),
+                (Some(max_idx), Some(limit)) if max_idx <= limit => {
+                    let dense_len = max_idx.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("ASM record table length overflows usize")
+                    })?;
+                    let mut table = match ctx {
+                        Some(ctx) => {
+                            ctx.alloc_filled(dense_len, NONE_POS, "index ASM record table")?
+                        }
+                        None => {
+                            let mut v = Vec::new();
+                            v.try_reserve_exact(dense_len).map_err(|_| {
+                                CodecError::malformed("ASM record table allocation failed")
+                            })?;
+                            v.resize(dense_len, NONE_POS);
+                            v
+                        }
+                    };
+                    for (pos, &idx) in indices.iter().enumerate() {
+                        if let Ok(slot_idx) = usize::try_from(idx) {
+                            let pos_u32 = u32::try_from(pos).map_err(|_| {
+                                CodecError::malformed("ASM record count exceeds the u32 range")
+                            })?;
+                            let slot = &mut table[slot_idx];
+                            if *slot != NONE_POS {
+                                has_duplicates = true;
+                            }
+                            *slot = pos_u32;
+                        }
                     }
-                };
-                for (pos, &idx) in indices.iter().enumerate() {
-                    if let Ok(slot_idx) = usize::try_from(idx) {
+                    RecordLookup::Dense(table)
+                }
+                _ => {
+                    let mut map = FastMap::with_capacity_and_hasher(
+                        len,
+                        cadmpeg_ir::index::FastBuildHasher::default(),
+                    );
+                    for (pos, &idx) in indices.iter().enumerate() {
                         let pos_u32 = u32::try_from(pos).map_err(|_| {
                             CodecError::malformed("ASM record count exceeds the u32 range")
                         })?;
-                        let slot = &mut table[slot_idx];
-                        if *slot != NONE_POS {
+                        if map.insert(idx, pos_u32).is_some() {
                             has_duplicates = true;
                         }
-                        *slot = pos_u32;
                     }
+                    RecordLookup::Sparse(map)
                 }
-                RecordLookup::Dense(table)
-            }
-            _ => {
-                let mut map = FastMap::with_capacity_and_hasher(
-                    len,
-                    cadmpeg_ir::index::FastBuildHasher::default(),
-                );
-                for (pos, &idx) in indices.iter().enumerate() {
-                    let pos_u32 = u32::try_from(pos).map_err(|_| {
-                        CodecError::malformed("ASM record count exceeds the u32 range")
-                    })?;
-                    if map.insert(idx, pos_u32).is_some() {
-                        has_duplicates = true;
-                    }
-                }
-                RecordLookup::Sparse(map)
             }
         };
 
@@ -690,27 +711,70 @@ impl VisitedMarks {
 /// Per-`decode_graph` identity cache sharing a single `Arc<str>` per entity.
 pub(super) struct IdCache {
     namespace: IdentityNamespace,
+    prefix: String,
     by_pos: Vec<Option<Identity>>,
     overflow: FastMap<i64, Identity>,
 }
 
 impl IdCache {
     pub(super) fn new(format: IdFormat, view: &RecordTableView) -> Self {
+        let namespace = format.brep_namespace(&cadmpeg_ir::identity_component!("entity"));
+        let prefix = format!(
+            "{}:{}:{}#",
+            namespace.format(),
+            namespace.scope(),
+            namespace.kind()
+        );
         Self {
-            namespace: format.brep_namespace(&cadmpeg_ir::identity_component!("entity")),
+            namespace,
+            prefix,
             by_pos: vec![None; view.indices.len()],
             overflow: FastMap::default(),
         }
     }
 
     #[inline]
+    fn mint(&self, index: i64) -> Identity {
+        let mut buf = [0_u8; 128];
+        let prefix_bytes = self.prefix.as_bytes();
+        let mut digits = [0_u8; 20];
+        let mut d_pos = digits.len();
+        let neg = index < 0;
+        let mut abs = index.unsigned_abs();
+        loop {
+            d_pos -= 1;
+            let rem = u8::try_from(abs % 10).unwrap_or(0);
+            digits[d_pos] = b'0' + rem;
+            abs /= 10;
+            if abs == 0 {
+                break;
+            }
+        }
+        if neg {
+            d_pos -= 1;
+            digits[d_pos] = b'-';
+        }
+        let digit_bytes = &digits[d_pos..];
+        let total = prefix_bytes.len() + digit_bytes.len();
+        if total <= buf.len() {
+            buf[..prefix_bytes.len()].copy_from_slice(prefix_bytes);
+            buf[prefix_bytes.len()..total].copy_from_slice(digit_bytes);
+            if let Ok(text) = std::str::from_utf8(&buf[..total]) {
+                if let Ok(id) = Identity::from_shared(std::sync::Arc::from(text)) {
+                    return id;
+                }
+            }
+        }
+        Identity::compose(&self.namespace, index)
+    }
+
+    #[inline]
     pub(super) fn for_pos(&mut self, canon_pos: usize, index: i64) -> Identity {
-        let slot = &mut self.by_pos[canon_pos];
-        if let Some(existing) = slot {
+        if let Some(existing) = &self.by_pos[canon_pos] {
             return existing.clone();
         }
-        let minted = Identity::compose(&self.namespace, index);
-        *slot = Some(minted.clone());
+        let minted = self.mint(index);
+        self.by_pos[canon_pos] = Some(minted.clone());
         minted
     }
 
@@ -724,10 +788,12 @@ impl IdCache {
 
     #[inline]
     pub(super) fn for_raw_index(&mut self, index: i64) -> Identity {
-        self.overflow
-            .entry(index)
-            .or_insert_with(|| Identity::compose(&self.namespace, index))
-            .clone()
+        if let Some(existing) = self.overflow.get(&index) {
+            return existing.clone();
+        }
+        let minted = self.mint(index);
+        self.overflow.insert(index, minted.clone());
+        minted
     }
 }
 
@@ -754,8 +820,8 @@ mod tests {
 
     #[test]
     fn record_lookup_dense_sparse_and_duplicate_indices_match_fastmap() {
-        // Dense + duplicate index + payload-ident slow path vs O(1) fast path.
-        let dense_records = vec![
+        // SmallSorted + duplicate index + payload-ident slow path vs O(1) fast path.
+        let small_records = vec![
             mk_rec(2, "face", vec![Token::Ref(1), Token::Long(7)]),
             mk_rec(
                 1,
@@ -764,6 +830,30 @@ mod tests {
             ),
             mk_rec(2, "face", vec![Token::Ref(1), Token::Long(99)]),
         ];
+        let small_view = RecordTableView::new(None, &small_records).expect("small view builds");
+        assert!(matches!(small_view.lookup, RecordLookup::SmallSorted(_)));
+        assert!(small_view.has_duplicates);
+        assert!(!small_view.is_sorted_by_index);
+        assert_eq!(small_view.canon_pos(0), 2);
+        assert_eq!(small_view.canon_pos(1), 1);
+        assert_eq!(small_view.canon_pos(2), 2);
+        assert_eq!(small_view.pos_of(1), Some(1));
+        assert_eq!(small_view.pos_of(2), Some(2));
+        assert_eq!(small_view.pos_of(99), None);
+
+        // Dense (> 32 records) + duplicate index + payload-ident slow path vs O(1) fast path.
+        let mut dense_records = vec![
+            mk_rec(2, "face", vec![Token::Ref(1), Token::Long(7)]),
+            mk_rec(
+                1,
+                "edge",
+                vec![Token::Ident("marker".into()), Token::Ref(2), Token::Long(9)],
+            ),
+            mk_rec(2, "face", vec![Token::Ref(1), Token::Long(99)]),
+        ];
+        for idx in 3..40_usize {
+            dense_records.push(mk_rec(idx, "point", vec![Token::Position([0.0, 0.0, 0.0])]));
+        }
         let view = RecordTableView::new(None, &dense_records).expect("dense view builds");
         assert!(matches!(view.lookup, RecordLookup::Dense(_)));
         assert!(view.has_duplicates);
@@ -794,18 +884,45 @@ mod tests {
         assert_eq!(view.ref_at(1, &dense_records[1], 0), Some(2));
         assert_eq!(view.ref_at(1, &dense_records[1], 1), None);
 
-        // Sparse index space (> 4 * len and > 1024).
-        let sparse_records = vec![
-            mk_rec(0, "body", vec![Token::Ref(100_000)]),
-            mk_rec(100_000, "lump", vec![Token::Ref(0)]),
-        ];
+        // Sparse index space (> 32 records, index > 4 * len and > 1024).
+        let mut sparse_records: Vec<Record> = (0..35_usize)
+            .map(|i| mk_rec(i * 1000, "body", vec![Token::Ref(100_000)]))
+            .collect();
+        sparse_records.push(mk_rec(100_000, "lump", vec![Token::Ref(0)]));
         let sparse_view = RecordTableView::new(None, &sparse_records).expect("sparse view builds");
         assert!(matches!(sparse_view.lookup, RecordLookup::Sparse(_)));
         assert!(!sparse_view.has_duplicates);
         assert!(sparse_view.is_sorted_by_index);
         assert_eq!(sparse_view.pos_of(0), Some(0));
-        assert_eq!(sparse_view.pos_of(100_000), Some(1));
+        assert_eq!(sparse_view.pos_of(100_000), Some(35));
         assert_eq!(sparse_view.pos_of(999), None);
+    }
+
+    #[test]
+    fn small_sorted_lookup_and_zero_scan_flags_preserve_last_duplicate() {
+        let records = vec![
+            mk_rec(
+                40,
+                "edge",
+                vec![
+                    Token::SubtypeOpen,
+                    Token::Ident("nurbs".into()),
+                    Token::SubtypeClose,
+                ],
+            ),
+            mk_rec(10, "face", vec![Token::Ref(5)]),
+            mk_rec(40, "edge", vec![Token::Ref(7)]),
+        ];
+        let view = RecordTableView::new(None, &records).expect("small sorted view builds");
+        assert!(matches!(view.lookup, RecordLookup::SmallSorted(_)));
+        assert!(view.has_duplicates);
+        assert_eq!(view.pos_of(10), Some(1));
+        assert_eq!(view.pos_of(40), Some(2));
+        assert_eq!(view.pos_of(-1), None);
+        assert_ne!(view.flags[0] & FLAG_HAS_SUBTYPE_OPEN, 0);
+        assert_ne!(view.flags[0] & FLAG_HAS_BSPLINE_MARKER, 0);
+        assert_ne!(view.flags[0] & FLAG_HAS_PAYLOAD_IDENT, 0);
+        assert_eq!(view.flags[1] & TOKEN_MASK, 0);
     }
 
     #[test]
