@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The order of the rows of a graph decoded by unit.
 
-use super::{key, merge, prune, reclaim, Merged, Pass, Run, NEW, NONE};
+use super::{key, merge, prune, prune_and_merge, reclaim, Merged, Pass, Run, NEW, NONE};
 
 fn run(pass: Pass, index: usize, unit: usize, len: usize) -> Run {
     Run {
@@ -152,4 +152,88 @@ fn independent_bodies_keep_record_order_and_replay_their_charges() {
             .collect::<Vec<_>>()
     );
     assert_eq!(read(), first);
+}
+
+#[test]
+fn prune_fast_paths_and_contiguous_batches_preserve_rows_origins_and_runs() {
+    let runs = [
+        run(Pass::Edges, 1, 0, 2),
+        run(Pass::Edges, 2, 0, 1),
+        run(Pass::Edges, 3, 1, 2),
+        run(Pass::FaceRows, 1, 0, 1),
+        run(Pass::FaceRows, 3, 1, 1),
+    ];
+    let rows = vec!["a", "b", "c", "d", "e", "f", "g"];
+
+    let [all_clean, empty_stale] = prune(rows.clone(), &runs, &[true, true]).expect("all clean");
+    assert_eq!(all_clean.rows, rows);
+    assert_eq!(all_clean.origins, [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(all_clean.runs.len(), runs.len());
+    assert!(empty_stale.rows.is_empty());
+    assert!(empty_stale.origins.is_empty());
+    assert!(empty_stale.runs.is_empty());
+
+    let [empty_clean, all_stale] = prune(rows.clone(), &runs, &[false, false]).expect("all stale");
+    assert!(empty_clean.rows.is_empty());
+    assert_eq!(all_stale.rows, rows);
+    assert_eq!(all_stale.origins, [0, 1, 2, 3, 4, 5, 6]);
+
+    let [kept, stale] = prune(rows, &runs, &[true, false]).expect("mixed");
+    assert_eq!(kept.rows, ["a", "b", "c", "f"]);
+    assert_eq!(kept.origins, [0, 1, 2, 5]);
+    assert_eq!(kept.runs.len(), 3);
+    assert_eq!(stale.rows, ["d", "e", "g"]);
+    assert_eq!(stale.origins, [3, 4, 6]);
+    assert_eq!(stale.runs.len(), 2);
+
+    let merged = merge(
+        kept,
+        vec![(2, vec!["x", "y"], vec![run(Pass::Edges, 4, NONE, 2)])],
+    )
+    .expect("merged");
+    assert_eq!(merged.rows, ["a", "b", "c", "x", "y", "f"]);
+    assert_eq!(merged.origins, [0, 1, 2, NEW, NEW, 5]);
+    assert_eq!(merged.runs.len(), 4);
+}
+
+#[test]
+fn untouched_arena_move_and_fused_prune_and_merge_match_two_pass() {
+    let runs = [
+        run(Pass::Edges, 1, 0, 2),
+        run(Pass::Edges, 2, 0, 1),
+        run(Pass::Edges, 3, 1, 2),
+        run(Pass::FaceRows, 1, 0, 1),
+        run(Pass::FaceRows, 3, 1, 1),
+    ];
+    let rows = vec!["a", "b", "c", "d", "e", "f", "g"];
+    let first_ptr = rows.as_ptr();
+
+    // Untouched arena: zero-copy O(1) move keeps original Vec allocation intact.
+    let (untouched, empty_stale) =
+        prune_and_merge(rows.clone(), runs.to_vec(), &[true, true], Vec::new())
+            .expect("untouched fast path");
+    assert_eq!(untouched.rows, rows);
+    assert_eq!(untouched.origins, [0, 1, 2, 3, 4, 5, 6]);
+    assert!(empty_stale.rows.is_empty());
+
+    let owned_rows = vec![String::from("a"), String::from("b"), String::from("c")];
+    let owned_ptr = owned_rows.as_ptr();
+    let owned_runs = [run(Pass::Edges, 1, 0, 3)];
+    let (moved, _) =
+        prune_and_merge(owned_rows, owned_runs.to_vec(), &[true], Vec::new()).expect("O(1) move");
+    assert_eq!(moved.rows.as_ptr(), owned_ptr);
+    let _ = first_ptr;
+
+    // Mixed clean/stale + decoded insertion matches prune + merge exactly.
+    let (fused_out, fused_stale) = prune_and_merge(
+        rows,
+        runs.to_vec(),
+        &[true, false],
+        vec![(2, vec!["x", "y"], vec![run(Pass::Edges, 4, NONE, 2)])],
+    )
+    .expect("fused prune and merge");
+    assert_eq!(fused_out.rows, ["a", "b", "c", "x", "y", "f"]);
+    assert_eq!(fused_out.origins, [0, 1, 2, NEW, NEW, 5]);
+    assert_eq!(fused_stale.rows, ["d", "e", "g"]);
+    assert_eq!(fused_stale.origins, [3, 4, 6]);
 }
