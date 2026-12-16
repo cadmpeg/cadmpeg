@@ -822,8 +822,10 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 placement: match crate::design_read::sketches::SketchPlacement::try_resolved(
                     origin, normal, u_axis,
                 ) {
-                    Ok(placement) => placement
-                        .with_inward_normal(plane_index.inward_normal((origin, normal, u_axis))),
+                    Ok(placement) => placement.with_inward_normal(
+                        plane_index
+                            .inward_normal([context_start, start, end], (origin, normal, u_axis)),
+                    ),
                     Err(_) => continue,
                 },
                 profiles: crate::design_read::sketches::SketchProfiles::default(),
@@ -1686,6 +1688,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
     let native_features = crate::records::HistoryFeatures::new(histories);
     let mut marker_owners = HashSet::new();
     let mut dropped_readings = Vec::new();
+    let mut off_plane_texts = Vec::new();
     for owner in lanes
         .iter()
         .flat_map(|lane| &lane.sketch_entities)
@@ -1787,12 +1790,17 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                         };
                         (format.font.clone(), size)
                     });
+                    let [x, y, z] = text.position;
+                    let anchor = (!text.on_path).then_some([x, y]).and_then(project);
+                    if anchor.is_some() && z != 0.0 {
+                        off_plane_texts.push(id.as_str().to_owned());
+                    }
                     texts.push(crate::design_read::sketches::SketchText {
                         id,
                         sketch: sketch.clone(),
                         content: text.content.clone(),
                         format,
-                        anchor: (!text.on_path).then(|| project(text.position)).flatten(),
+                        anchor,
                     });
                 }
             };
@@ -1945,7 +1953,9 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             }
             .or_else(|| feature_frames.get(native_feature.id.as_str()).copied());
             let binding = support.map_or(PlaneBinding::Stored, |support| support.binding);
-            let inward = support.is_some_and(|support| plane_index.inward_normal(support.frame));
+            let inward = support.is_some_and(|support| {
+                plane_index.inward_normal([context_start, start, end], support.frame)
+            });
             let frame = support.map(|support| support.frame).or_else(|| {
                 block_definition.then_some((
                     Point3::new(0.0, 0.0, 0.0),
@@ -3421,6 +3431,16 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         .filter(|id| texts.iter().all(|placed| placed.id != *id))
         .map(|id| id.as_str().to_owned())
         .collect::<Vec<_>>();
+    if !off_plane_texts.is_empty() {
+        losses.push(
+            crate::loss::SldprtLossCode::DesignSketchTextOffPlane.note(format!(
+                "{} sketch texts store a position off the sketch plane; their anchor is the \
+             position's first two coordinates: {}",
+                off_plane_texts.len(),
+                off_plane_texts.join(", ")
+            )),
+        );
+    }
     if !dropped.is_empty() {
         losses.push(crate::loss::SldprtLossCode::SketchTextDropped.note(format!(
             "{} sketch texts are not transferred: no sketch this pass keeps holds them: {}",
@@ -5608,7 +5628,7 @@ mod detached_legacy_sketch_tests {
         let walked = |at, size, on_path| WalkedText {
             at,
             content: "Label A".to_owned(),
-            position: [0.01, -0.02],
+            position: [0.01, -0.02, 0.0],
             format: Some(WalkedCharFormat {
                 at: 0,
                 font: "Font A".to_owned(),
