@@ -896,3 +896,23 @@ fn a_hidden_nested_member_hides_its_nested_occurrence() {
     let plain = decode_assembly(TOP_FLEX);
     assert!(named(plain.ir(), "sub3<1>").overrides.is_empty());
 }
+
+#[test]
+fn component_members_are_retained_in_native_inclusions() {
+    let result = decode_assembly(ASM_TWO);
+    assert_valid(&result, "asm_two");
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyMemberGuidUnmapped),
+        0
+    );
+    let records = &result.ir().native.namespace("alibre").unwrap().arenas()
+        [&cadmpeg_core::nonblank_literal!("inclusions")];
+    assert_eq!(records.len(), 2);
+    for record in records {
+        let fields = record.fields().unwrap();
+        let members = fields["members"].as_array().unwrap();
+        assert_eq!(members.len(), 1);
+        assert!(members[0]["guid"].as_str().is_some());
+        assert!(members[0]["target"].is_null());
+    }
+}

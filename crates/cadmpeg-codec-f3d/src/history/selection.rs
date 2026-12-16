@@ -903,15 +903,43 @@ pub(crate) fn extrude_selection_identity_kinds(
             .or_default()
             .push(ordinal);
     }
-    for (history_indices, member_ordinals) in grouped_members {
-        let index = HistoricalIdentityIndex::build(
-            history_indices.iter().map(|&idx| &histories[idx]),
+    let workers = cadmpeg_core::parallelism();
+    let groups: Vec<_> = grouped_members.into_iter().collect();
+    if workers > 1 && groups.len() > 1 {
+        let batches = crate::scoped::ordered(groups.len(), |i| {
+            let (history_indices, member_ordinals) = &groups[i];
+            let index = HistoricalIdentityIndex::build(
+                history_indices.iter().map(|&idx| &histories[idx]),
+                member_ordinals
+                    .iter()
+                    .map(|&ordinal| members[ordinal].local_id),
+            );
             member_ordinals
                 .iter()
-                .map(|&ordinal| members[ordinal].local_id),
-        );
-        for ordinal in member_ordinals {
-            resolved[ordinal] = index.selection_identity_kind(members[ordinal].local_id);
+                .map(|&ordinal| {
+                    (
+                        ordinal,
+                        index.selection_identity_kind(members[ordinal].local_id),
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+        for batch in batches {
+            for (ordinal, kind) in batch {
+                resolved[ordinal] = kind;
+            }
+        }
+    } else {
+        for (history_indices, member_ordinals) in groups {
+            let index = HistoricalIdentityIndex::build(
+                history_indices.iter().map(|&idx| &histories[idx]),
+                member_ordinals
+                    .iter()
+                    .map(|&ordinal| members[ordinal].local_id),
+            );
+            for ordinal in member_ordinals {
+                resolved[ordinal] = index.selection_identity_kind(members[ordinal].local_id);
+            }
         }
     }
     resolved
@@ -2424,9 +2452,9 @@ pub(crate) fn bind_edge_identity_history(
         .collect::<Vec<_>>();
     let history_identities =
         HistoricalIdentityIndex::build(histories.get(), local_ids.iter().copied());
-    let mut identities_by_history: FastMap<usize, HistoricalIdentityIndex> = FastMap::default();
     let multi_history = histories.get().len() > 1;
-    let mut jobs = Vec::new();
+    let mut pre_entries = Vec::with_capacity(operands.len());
+    let mut distinct_histories = FastSet::default();
     for (position, operand) in operands.iter_mut().enumerate() {
         operand.historical = None;
         operand.treatment_radius_candidates.clear();
@@ -2455,26 +2483,72 @@ pub(crate) fn bind_edge_identity_history(
                     .iter()
                     .position(|item| std::ptr::eq(item, history))
             });
-        let scoped_identities = match bound_history {
-            Some(history_index) if multi_history => identities_by_history
-                .entry(history_index)
-                .or_insert_with(|| {
-                    HistoricalIdentityIndex::build(
-                        std::slice::from_ref(&histories.get()[history_index]),
-                        local_ids.iter().copied(),
+        if multi_history {
+            if let Some(history_index) = bound_history {
+                distinct_histories.insert(history_index);
+            }
+        }
+        pre_entries.push((
+            position,
+            operand.local_id,
+            scope,
+            previous_state_id,
+            current_state_id,
+            bound_history,
+        ));
+    }
+    let identities_by_history: FastMap<usize, HistoricalIdentityIndex> =
+        if multi_history && !distinct_histories.is_empty() {
+            let mut indices: Vec<usize> = distinct_histories.into_iter().collect();
+            indices.sort_unstable();
+            if cadmpeg_core::parallelism() > 1 && indices.len() > 1 {
+                crate::scoped::ordered(indices.len(), |i| {
+                    let history_index = indices[i];
+                    (
+                        history_index,
+                        HistoricalIdentityIndex::build(
+                            std::slice::from_ref(&histories.get()[history_index]),
+                            local_ids.iter().copied(),
+                        ),
                     )
-                }),
-            _ => &history_identities,
+                })
+                .into_iter()
+                .collect()
+            } else {
+                indices
+                    .into_iter()
+                    .map(|history_index| {
+                        (
+                            history_index,
+                            HistoricalIdentityIndex::build(
+                                std::slice::from_ref(&histories.get()[history_index]),
+                                local_ids.iter().copied(),
+                            ),
+                        )
+                    })
+                    .collect()
+            }
+        } else {
+            FastMap::default()
         };
+    let mut jobs = Vec::new();
+    for (position, local_id, scope, previous_state_id, current_state_id, bound_history) in
+        pre_entries
+    {
+        let scoped_identities = bound_history
+            .filter(|_| multi_history)
+            .and_then(|history_index| identities_by_history.get(&history_index))
+            .unwrap_or(&history_identities);
         if let Some((kind, entity_ref, states)) = scoped_identities
-            .selection_identity_kind(operand.local_id)
+            .selection_identity_kind(local_id)
             .filter(|_| !lineage_scopes.contains(&scope.id))
         {
-            operand.historical = Some(crate::records::topology::fillet::HistoricalBinding {
-                kind,
-                entity_ref,
-                state_ids: states,
-            });
+            operands[position].historical =
+                Some(crate::records::topology::fillet::HistoricalBinding {
+                    kind,
+                    entity_ref,
+                    state_ids: states,
+                });
         }
         let Some((history_index, history)) = bound_history
             .and_then(|history_index| Some((history_index, histories.get().get(history_index)?)))
