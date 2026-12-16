@@ -112,6 +112,7 @@ pub(crate) fn project(
                 domain: None,
                 witness: None,
                 resolved: body.map(|body| vec![EntityRef::Body(body.clone())]),
+                resolution: None,
             }])
             .map_or(Picks::Unread, Picks::Named)
         } else {
@@ -135,7 +136,6 @@ pub(crate) fn project(
                     }),
                 }],
                 resolved: None,
-                resolution: None,
             },
             mode: Some(TransformMode::Move),
             native_options: BTreeMap::new(),
