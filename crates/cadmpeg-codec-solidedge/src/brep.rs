@@ -1735,6 +1735,55 @@ fn ring_vertex(
     Ok(Some(EdgeEnds::new(vertex.clone(), vertex)))
 }
 
+/// The parameter of the point of an open polyline nearest to `target`, over all
+/// of its spans. Absent unless exactly one run of adjacent spans passes within
+/// `allowance` of the target.
+fn polyline_endpoint_parameter(
+    geometry: &CurveGeometry,
+    target: Point3,
+    allowance: f64,
+) -> Option<f64> {
+    let SolvedCurveGeometry::Nurbs(curve) = geometry.solved()? else {
+        return None;
+    };
+    let cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } = curve.pole_rows() else {
+        return None;
+    };
+    if curve.degree() != 1 || curve.periodic() || points.first() == points.last() {
+        return None;
+    }
+    let knots = curve.knots().as_slice();
+    let mut nearest: Option<(f64, f64)> = None;
+    let mut runs = 0_usize;
+    let mut previous_within = false;
+    for (i, pair) in points.windows(2).enumerate() {
+        let (start, end) = (knots[i + 1], knots[i + 2]);
+        if end <= start {
+            continue;
+        }
+        let origin = pair[0].get();
+        let chord = pair[1].get().vector_from(origin);
+        let squared = chord.dot(chord);
+        let fraction = if squared > 0.0 {
+            (target.vector_from(origin).dot(chord) / squared).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let distance = origin.translated(chord, fraction).distance(target);
+        let within = distance <= allowance;
+        if within && !previous_within {
+            runs += 1;
+        }
+        previous_within = within;
+        if distance.is_finite() && nearest.is_none_or(|(_, best)| distance < best) {
+            nearest = Some((start + (end - start) * fraction, distance));
+        }
+    }
+    (runs == 1)
+        .then_some(nearest?)
+        .map(|(parameter, _)| parameter)
+}
+
 /// Places each edge's endpoints on its carrier. The endpoint residual is
 /// admitted up to the largest of the document tolerance, the tolerance the
 /// edge states, the tolerance the vertex states, and the fit tolerance of a
@@ -1801,7 +1850,16 @@ fn trim_edges(
                 start.map_or(0.0, cadmpeg_ir::scalar::FiniteReal::get),
                 end_admitted,
             )?;
-            start.zip(end).map(|(start, end)| [start.get(), end.get()])
+            start
+                .zip(end)
+                .map(|(start, end)| [start.get(), end.get()])
+                .or_else(|| {
+                    let geometry = &index.curves(curve.as_str(), StandardIndex)?.geometry;
+                    let start =
+                        polyline_endpoint_parameter(geometry, positions[0], start_admitted)?;
+                    let end = polyline_endpoint_parameter(geometry, positions[1], end_admitted)?;
+                    Some([start, end])
+                })
         } else {
             None
         };
@@ -1893,6 +1951,122 @@ mod tests {
     use cadmpeg_parasolid::records::{node_type as kind, PrimaryRecords};
     use std::collections::BTreeMap;
     use std::ops::Range;
+
+    fn synthetic_polyline(points: &[[f64; 3]]) -> CurveGeometry {
+        use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+        let mut knots = vec![0.0];
+        let last = u32::try_from(points.len() - 1).expect("few points");
+        knots.extend((0..=last).map(f64::from));
+        knots.push(f64::from(last));
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            NurbsCurve::new(
+                1,
+                knots,
+                NurbsPoles3::Polynomial {
+                    points: points
+                        .iter()
+                        .map(|p| Point3::new(p[0], p[1], p[2]))
+                        .collect(),
+                },
+                false,
+            )
+            .expect("curve"),
+        ))
+    }
+
+    #[test]
+    fn polyline_endpoint_search_covers_the_whole_knot_range() {
+        let curve = synthetic_polyline(&[
+            [0.0, 0.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [10.0, 10.0, 0.0],
+            [10.0, 0.0, 0.0],
+        ]);
+        let parameter =
+            super::polyline_endpoint_parameter(&curve, Point3::new(10.0, 2.0, 0.0), 1e-6)
+                .expect("parameter");
+        assert!((parameter - 2.8).abs() < 1e-12);
+    }
+
+    #[test]
+    fn polyline_endpoint_past_the_domain_clamps_within_allowance() {
+        let curve = synthetic_polyline(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
+        assert_eq!(
+            super::polyline_endpoint_parameter(&curve, Point3::new(1.01, 0.0, 0.0), 0.02),
+            Some(1.0)
+        );
+    }
+
+    #[test]
+    fn polyline_endpoint_uses_the_stated_allowance() {
+        let curve = synthetic_polyline(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
+        assert_eq!(
+            super::polyline_endpoint_parameter(&curve, Point3::new(0.5, 0.01, 0.0), 0.02),
+            Some(0.5)
+        );
+        assert_eq!(
+            super::polyline_endpoint_parameter(&curve, Point3::new(0.5, 0.01, 0.0), 1e-6),
+            None
+        );
+    }
+
+    #[test]
+    fn polyline_endpoint_does_not_repair_a_wrong_carrier() {
+        let curve = synthetic_polyline(&[[0.0, 1.0, 0.0], [1.0, 1.0, 0.0]]);
+        assert_eq!(
+            super::polyline_endpoint_parameter(&curve, Point3::new(0.5, 0.0, 0.0), 0.02),
+            None
+        );
+    }
+
+    #[test]
+    fn polyline_endpoint_truly_off_curve_has_no_parameter() {
+        let curve = synthetic_polyline(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
+        assert_eq!(
+            super::polyline_endpoint_parameter(&curve, Point3::new(0.5, 0.03, 0.0), 0.02),
+            None
+        );
+    }
+
+    #[test]
+    fn off_polyline_endpoint_keeps_the_trim_loss() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[0; 4], &arena, &policy).expect("context");
+        let mut ir = CadIr::empty();
+        for (id, position) in [
+            (1, Point3::new(0.0, 0.0, 0.0)),
+            (2, Point3::new(0.5, 0.03, 0.0)),
+        ] {
+            ir.geometry.points.push(Point::new(
+                point_id(0, id),
+                FinitePoint3::new(position).expect("point"),
+                None,
+            ));
+            ir.geometry.vertices.push(Vertex {
+                id: vertex_id(0, id),
+                point: point_id(0, id),
+                tolerance: None,
+            });
+        }
+        ir.geometry.curves.push(Curve {
+            id: curve_id(0, 1),
+            geometry: synthetic_polyline(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
+            parameter_range: None,
+            source_object: None,
+        });
+        ir.geometry.edges.push(Edge {
+            id: edge_id(0, 1),
+            carrier: EdgeCarrier::Curve(curve_id(0, 1)),
+            ends: Some(EdgeEnds::new(vertex_id(0, 1), vertex_id(0, 2))),
+            tolerance: PositiveLength::new(0.02),
+        });
+        let mut losses = Vec::new();
+        trim_edges(&ctx, &mut ir, &BTreeMap::new(), 1e-6, &mut losses).expect("trim");
+        assert_eq!(losses.len(), 1);
+        assert!(ir.geometry.edges[0].param_range().is_none());
+        ctx.finish_session().expect("session");
+    }
 
     #[test]
     fn closed_edge_on_a_nonperiodic_carrier_trims_without_failing() {

@@ -1044,8 +1044,11 @@ The construction parameters transpose the serialized parameters, which
 reverses the model normal. The sense of a FACE on a spun surface, or on a
 chain of offsets over one, reverses once for it.
 Other surface node types retain an unknown carrier with `surface.unsupported`.
-Type 56 requires subtype `R`, finite equal nonzero radius magnitudes, readable
-thumb weights, readable supports and a readable spine. Subtype `E` is refused.
+Type 56 requires subtype `R` or `E`, finite equal nonzero radius magnitudes,
+readable thumb weights, readable supports and a readable spine. The carrier
+must evaluate at the middle stored point of its spine or at the middle of the
+spine domain. A spine stored as a coarse chart departs from the exact spine
+between its points.
 Type 59 is refused when its owning blend is refused. Type 60 is refused when
 its support or offset cannot be read or its construction cannot evaluate.
 

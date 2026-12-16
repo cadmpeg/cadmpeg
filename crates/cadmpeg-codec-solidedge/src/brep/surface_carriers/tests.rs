@@ -357,3 +357,28 @@ fn an_offset_chain_over_a_spun_surface_has_spun_lineage() {
         assert_eq!(super::spun_lineage(&nodes, nodes[&surface]), expected);
     }
 }
+
+#[test]
+fn a_chart_spine_is_evaluated_at_a_stored_point_first() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+    let points = [0.0, 1.0, 3.0, 4.0].map(|x| Point3::new(x, 0.0, 0.0));
+    let spine = cadmpeg_ir::geometry::Curve {
+        id: super::curve_id(0, 1),
+        geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+            cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(
+                NurbsCurve::new(
+                    1,
+                    vec![0.0, 0.0, 1.0, 3.0, 4.0, 4.0],
+                    NurbsPoles3::Polynomial {
+                        points: points.to_vec(),
+                    },
+                    false,
+                )
+                .unwrap(),
+            ),
+        ),
+        parameter_range: None,
+        source_object: None,
+    };
+    assert_eq!(super::spine_stations(&spine), Some([1.0, 2.0]));
+}

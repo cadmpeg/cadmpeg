@@ -199,6 +199,25 @@ pub(super) fn construction_surface(
     result
 }
 
+/// The spine parameters at which a construction is evaluated for admission:
+/// the middle stored point, then the middle of the domain. A spine stored as a
+/// coarse chart departs from the exact spine between its points.
+fn spine_stations(spine: &Curve) -> Option<[f64; 2]> {
+    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = spine.geometry.solved() else {
+        return spine.parameter_range.map(|range| {
+            let middle = 0.5 * range.lower() + 0.5 * range.upper();
+            [middle, middle]
+        });
+    };
+    let knots = nurbs.knots().as_slice();
+    let degree = usize::try_from(nurbs.degree()).ok()?;
+    let last = nurbs.pole_count();
+    Some([
+        knots[degree + (last - degree) / 2],
+        0.5 * knots[degree] + 0.5 * knots[last],
+    ])
+}
+
 fn construction_surface_inner(
     ctx: &DecodeContext<'_>,
     source: CarrierSource<'_, '_>,
@@ -392,25 +411,29 @@ fn construction_surface_inner(
             &owner,
             ProceduralSurface::new(construction.clone(), definition, None),
         )?;
-    let parameter = node
+    let stations = node
         .pointer("spine")
         .and_then(|spine| emitted.curve(ir, &curve_id(stream, spine)))
-        .and_then(|curve| match curve.geometry.solved() {
-            Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                let knots = nurbs.knots().as_slice();
-                let degree = usize::try_from(nurbs.degree()).ok()?;
-                Some(0.5 * knots[degree] + 0.5 * knots[nurbs.pole_count()])
+        .and_then(spine_stations)
+        .unwrap_or([0.0, 0.0]);
+    let mut evaluated = false;
+    if admitted.is_ok() {
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        for station in stations {
+            evaluated =
+                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::model_surface_point_by_id(
+                    cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+                    &index,
+                    &owner,
+                    station,
+                    0.5,
+                ))?
+                .is_some();
+            if evaluated {
+                break;
             }
-            _ => curve
-                .parameter_range
-                .map(|range| 0.5 * range.lower() + 0.5 * range.upper()),
-        })
-        .unwrap_or(0.0);
-    let evaluated = admitted.is_ok()
-        && cadmpeg_parasolid::xt::carrier::blend::decoded_surface_point(
-            ctx, ir, &owner, parameter, 0.5,
-        )?
-        .is_some_and(|p| p.is_finite());
+        }
+    }
     if !evaluated {
         ir.geometry.surfaces.pop();
         ir.geometry
