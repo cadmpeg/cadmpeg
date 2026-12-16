@@ -1033,6 +1033,14 @@ curve if no edge has added it. The profile parameter and the revolution angle
 are the construction parameters. Base coordinates convert from metres to
 millimetres. An unreadable profile or axis, or a construction that fails
 admission, keeps an unknown carrier with `surface.spun-unsupported`.
+The decoder assumes the profile curve parameter direction and positive
+right-hand rotation about the stated axis. The bytes do not settle those
+two parameter directions; this reading charges `surface.spun-direction-assumed`.
+Other surface node types retain an unknown carrier with `surface.unsupported`.
+Type 56 requires subtype `R`, finite equal nonzero radius magnitudes, readable
+thumb weights, readable supports and a readable spine. Subtype `E` is refused.
+Type 59 is refused when its owning blend is refused. Type 60 is refused when
+its support or offset cannot be read or its construction cannot evaluate.
 
 A swept surface (type 67) is the linear extrusion of its `section` curve
 along its unit `sweep` direction. The surface does not store the extent along

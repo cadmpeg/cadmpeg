@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: Apache-2.0
+use super::CarrierSource;
+use crate::brep::Emitted;
+use crate::geometry::Nodes;
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::CadIr;
+use cadmpeg_parasolid::records::PrimaryRecords;
+
+#[test]
+fn blend_and_offset_carriers_use_shared_evaluation() {
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+    let mut builder = XtNodes::new();
+    builder
+        .plane(20, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+        .plane(21, [0.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0])
+        .line(22, [0.0, 2.0, 2.0], [1.0, 0.0, 0.0])
+        .blend_surface(23, [20, 21], 22, 2.0)
+        .offset_surface(24, 20, 3.0)
+        .blend_bound(25, 23)
+        .blend_surface(26, [20, 21], 99, 2.0);
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"PS");
+    for text in [
+        b": TRANSMIT FILE (partition) node sequence".as_slice(),
+        b"SCH_999_999_13006",
+    ] {
+        bytes.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
+        bytes.extend_from_slice(text);
+    }
+    bytes.extend(builder.stream_body());
+    let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+    let nodes: Nodes<'_> = records.nodes().map(|n| (n.index(), n)).collect();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let mut ir = CadIr::empty();
+    let mut emitted = Emitted::default();
+    assert!(super::construction_surface(
+        &ctx,
+        CarrierSource {
+            nodes: &nodes,
+            stream: 0
+        },
+        &mut ir,
+        &mut emitted,
+        23,
+        0
+    )
+    .unwrap());
+    let point = cadmpeg_parasolid::xt::carrier::blend::decoded_surface_point(
+        &ctx,
+        &ir,
+        &super::surface_id(0, 23),
+        0.0,
+        0.5,
+    )
+    .unwrap()
+    .unwrap();
+    let expected = (2.0 - 2.0_f64.sqrt()) * super::MM_PER_METRE;
+    assert!(point.x.abs() < 1.0e-10);
+    assert!((point.y - expected).abs() < 1.0e-10);
+    assert!((point.z - expected).abs() < 1.0e-10);
+    assert!(super::construction_surface(
+        &ctx,
+        CarrierSource {
+            nodes: &nodes,
+            stream: 0
+        },
+        &mut ir,
+        &mut emitted,
+        24,
+        0
+    )
+    .unwrap());
+    let point = cadmpeg_parasolid::xt::carrier::blend::decoded_surface_point(
+        &ctx,
+        &ir,
+        &super::surface_id(0, 24),
+        0.0,
+        0.0,
+    )
+    .unwrap()
+    .unwrap();
+    assert!((point.z - 3.0 * super::MM_PER_METRE).abs() < 1.0e-10);
+    assert!(!super::construction_surface(
+        &ctx,
+        CarrierSource {
+            nodes: &nodes,
+            stream: 0
+        },
+        &mut ir,
+        &mut emitted,
+        99,
+        0
+    )
+    .unwrap());
+    assert!(super::construction_surface(
+        &ctx,
+        CarrierSource {
+            nodes: &nodes,
+            stream: 0
+        },
+        &mut ir,
+        &mut emitted,
+        25,
+        0
+    )
+    .unwrap());
+    assert!(!ir
+        .geometry
+        .surfaces
+        .iter()
+        .any(|s| s.id == super::surface_id(0, 25)));
+    assert_eq!(
+        super::resolved_surface(&nodes, 0, 25),
+        super::surface_id(0, 23)
+    );
+    let before = (
+        ir.geometry.surfaces.len(),
+        ir.geometry.curves.len(),
+        ir.geometry.procedural_surfaces.len(),
+    );
+    assert!(!super::construction_surface(
+        &ctx,
+        CarrierSource {
+            nodes: &nodes,
+            stream: 0
+        },
+        &mut ir,
+        &mut emitted,
+        26,
+        0
+    )
+    .unwrap());
+    assert_eq!(
+        before,
+        (
+            ir.geometry.surfaces.len(),
+            ir.geometry.curves.len(),
+            ir.geometry.procedural_surfaces.len()
+        )
+    );
+}
+
+#[test]
+fn spun_surface_revolves_line_and_arc_and_keeps_unreadable_profile_unknown() {
+    for (arc, profile) in [(false, 9), (true, 9), (false, 1), (false, 99)] {
+        let bytes = crate::test_support::spun_partition(arc, profile);
+        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+        let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+        let mut ir = CadIr::empty();
+        let mut emitted = Emitted::default();
+        let mut losses = Vec::new();
+        super::spun_surface(
+            CarrierSource {
+                nodes: &nodes,
+                stream: 0,
+            },
+            &mut ir,
+            &mut emitted,
+            5,
+            nodes[&5],
+            &mut losses,
+        )
+        .unwrap();
+        if profile != 9 {
+            assert!(matches!(
+                ir.geometry.surfaces[0].geometry.solved(),
+                Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Unknown { .. })
+            ));
+            assert_eq!(losses.len(), 1);
+            assert!(ir.geometry.curves.is_empty());
+            continue;
+        }
+        assert_eq!(losses.len(), 1);
+
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+        let index = cadmpeg_ir::index::ModelIndex::build(&ir);
+        for (u, radius, height) in if arc {
+            [(0.0, 6.0, 3.0), (std::f64::consts::FRAC_PI_2, 4.0, 5.0)]
+        } else {
+            [(0.0, 4.0, 3.0), (2.0, 4.0, 5.0)]
+        } {
+            for v in [0.0_f64, std::f64::consts::FRAC_PI_2, std::f64::consts::PI] {
+                let point = cadmpeg_ir::eval::model_surface_point(
+                    (&ctx).into(),
+                    &index,
+                    &ir.geometry.surfaces[0].geometry,
+                    u,
+                    v,
+                )
+                .unwrap()
+                .get();
+                let expected = Point3::new(1.0 + radius * v.cos(), 2.0 + radius * v.sin(), height);
+                assert!((point - expected).norm() < 1.0e-10);
+            }
+        }
+    }
+}
