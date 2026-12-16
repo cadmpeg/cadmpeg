@@ -6,7 +6,7 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{Sweep, SweepSection};
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp};
+use cadmpeg_ir::design::options::{BodyForm, Boolean};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
 use crate::features::feature_id;
@@ -101,13 +101,7 @@ fn a_square_section_along_a_straight_path_is_a_sweep() {
         PickTarget::Sketch(sketch_id(SWEEP_PATH_SET + 1))
     );
     assert_eq!(output.body, Some(BodyForm::Solid));
-    assert!(matches!(
-        output.boolean,
-        Some(Boolean::Apply {
-            op: BooleanOp::Join,
-            ..
-        })
-    ));
+    assert!(matches!(output.boolean, Some(Boolean::NewBody)));
     let design = &result.ir().design;
     let owner = feature_id(10);
     assert_eq!(
