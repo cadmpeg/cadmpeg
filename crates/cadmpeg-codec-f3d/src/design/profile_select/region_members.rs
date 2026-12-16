@@ -79,24 +79,71 @@ fn resolve_with_bridge(
         return Ok(None);
     };
     let mut rings = Vec::new();
+    let mut split_rings = Vec::new();
+    let mut has_split = false;
+    let mut all_exact = true;
     for region in regions {
         let mut members = Vec::new();
+        let mut concrete = Vec::new();
+        let mut split_carriers = Vec::new();
         for member in &region.members {
-            let Some(entity) =
+            if let Some(entity) =
                 sketch_profile_member_entity(stream, owner, member, sketch, curves, entities)
-            else {
+            {
+                concrete.push(entity.clone());
+                if all_exact {
+                    members.push((
+                        SketchEntityUse {
+                            entity: entity.clone(),
+                            reversed: member.incidence_flag,
+                        },
+                        member.incidence_values.map(u32::from),
+                    ));
+                }
+            } else if bridge.is_none() {
+                let Some(carrier) = super::sketch_profile_member_split_carrier(
+                    stream,
+                    owner,
+                    member,
+                    sketch,
+                    curves,
+                    entities,
+                    resolution.linear_tolerance,
+                ) else {
+                    return Ok(None);
+                };
+                has_split = true;
+                all_exact = false;
+                split_carriers.push(carrier);
+            } else {
                 return Ok(None);
-            };
-            members.push((
-                SketchEntityUse {
-                    entity: entity.clone(),
-                    reversed: member.incidence_flag,
-                },
-                member.incidence_values.map(u32::from),
-            ));
+            }
         }
-        rings.push(members);
+        if all_exact {
+            rings.push(members);
+        }
+        split_rings.push(crate::design::geometry::SplitMemberRing {
+            concrete,
+            split_carriers,
+        });
     }
+    if has_split {
+        let unnamed = unnamed_curves(curves, sketch, entities);
+        let Some(regions) = crate::design::geometry::arrangement_regions_matching_split_rings(
+            sketch,
+            entities,
+            &split_rings,
+            &unnamed,
+            resolution.linear_tolerance,
+            resolution.profile_work,
+            resolution.ctx,
+        )?
+        else {
+            return Ok(None);
+        };
+        return Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok());
+    }
+    let has_bridge = bridge.is_some();
     if let Some(bridge) = bridge {
         let [ring] = rings.as_mut_slice() else {
             return Ok(None);
@@ -113,7 +160,7 @@ fn resolve_with_bridge(
         resolution.ctx,
     )?
     else {
-        return Ok(crate::design::geometry::member_loop_union::resolve_rings(
+        if let Some(resolved) = crate::design::geometry::member_loop_union::resolve_rings(
             sketch,
             entities,
             &rings,
@@ -122,7 +169,22 @@ fn resolve_with_bridge(
             resolution.ctx,
             allow_assumptions,
         )?
-        .and_then(|regions| PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok()));
+        .and_then(|regions| PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
+        {
+            return Ok(Some(resolved));
+        }
+        if !has_bridge && !selection.atomic_regions.is_empty() {
+            return resolve_atomic_regions(
+                stream,
+                owner,
+                selection,
+                sketch,
+                curves,
+                resolution,
+                allow_assumptions,
+            );
+        }
+        return Ok(None);
     };
     let crossing_runs_assumed = selected.crossing_runs_assumed();
     if !allow_assumptions
@@ -144,6 +206,143 @@ fn resolve_with_bridge(
             resolution.profile_work.note_island_absence_assumed();
         }
         if selected.joined_rings != 0 {
+            resolution.profile_work.note_piece_partition_assumed();
+        }
+    }
+    Ok(profile)
+}
+
+fn resolve_atomic_regions(
+    stream: &str,
+    owner: u32,
+    selection: &crate::records::topology::sketch_profile::DesignSketchProfileRegionSelection,
+    sketch: &Sketch,
+    curves: &[SketchCurveIdentity],
+    resolution: ScopedExtrudeProfileResolution<'_>,
+    allow_assumptions: bool,
+) -> Result<Option<PlanarProfileRef>, CodecError> {
+    let entities = resolution.entities;
+    let Some(stored_regions) = selection.resolution_regions() else {
+        return Ok(None);
+    };
+    let mut ordinals = Vec::new();
+    for region in &stored_regions {
+        if !ordinals.contains(&region.region_ordinal) {
+            ordinals.push(region.region_ordinal);
+        }
+    }
+    let unnamed = unnamed_curves(curves, sketch, entities);
+    let mut all_regions = Vec::new();
+    let mut crossing_runs_assumed = false;
+    let mut coincident_assumed = false;
+    let mut island_absence_assumed = false;
+    let mut joined_rings = false;
+    for ordinal in ordinals {
+        let mut first_members = Vec::new();
+        for region in stored_regions
+            .iter()
+            .filter(|region| region.region_ordinal == ordinal)
+        {
+            for member in &region.members {
+                let Some(entity) =
+                    sketch_profile_member_entity(stream, owner, member, sketch, curves, entities)
+                else {
+                    return Ok(None);
+                };
+                first_members.push((entity.clone(), member.incidence_values.map(u32::from)));
+            }
+        }
+        let atomics: Vec<_> = selection
+            .atomic_regions
+            .iter()
+            .filter(|atomic| atomic.region_ordinal == ordinal)
+            .collect();
+        if atomics.is_empty() {
+            return Ok(None);
+        }
+        let mut ordinal_regions = Vec::new();
+        for atomic in atomics {
+            let mut rings = Vec::new();
+            for loop_ in &atomic.loops {
+                let mut members = Vec::new();
+                for member in &loop_.members {
+                    let Some(entity) = sketch_profile_member_entity(
+                        stream, owner, member, sketch, curves, entities,
+                    ) else {
+                        return Ok(None);
+                    };
+                    members.push((
+                        SketchEntityUse {
+                            entity: entity.clone(),
+                            reversed: member.incidence_flag,
+                        },
+                        member.incidence_values.map(u32::from),
+                    ));
+                }
+                rings.push(members);
+            }
+            let Some(mut selected) =
+                crate::design::geometry::arrangement_regions_matching_counted_rings(
+                    sketch,
+                    entities,
+                    &rings,
+                    &unnamed,
+                    resolution.linear_tolerance,
+                    resolution.profile_work,
+                    resolution.ctx,
+                )?
+            else {
+                return Ok(None);
+            };
+            let crossing_runs = selected.crossing_runs_assumed();
+            if !allow_assumptions
+                && ((selected.assumptions.coincident && !selected.identity_unique)
+                    || selected.assumptions.island_absence
+                    || crossing_runs)
+            {
+                return Ok(None);
+            }
+            let Some(resolved) = (selected.regions.len() == 1)
+                .then(|| selected.regions.pop())
+                .flatten()
+            else {
+                return Ok(None);
+            };
+            crossing_runs_assumed |= crossing_runs;
+            coincident_assumed |=
+                selected.assumptions.coincident && (allow_assumptions || !selected.identity_unique);
+            island_absence_assumed |= selected.assumptions.island_absence;
+            joined_rings |= selected.joined_rings != 0;
+            ordinal_regions.push(resolved);
+        }
+        if !super::group_union::further_regions_compose_first(
+            &ordinal_regions,
+            &first_members,
+            entities,
+            resolution.linear_tolerance,
+            resolution.profile_work,
+            resolution.ctx,
+        )? {
+            return Ok(None);
+        }
+        for region in ordinal_regions {
+            if !all_regions.contains(&region) {
+                all_regions.push(region);
+            }
+        }
+    }
+    let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), all_regions).ok();
+    if profile.is_some() {
+        if crossing_runs_assumed {
+            resolution.profile_work.note_crossing_runs_assumed();
+        }
+        if coincident_assumed {
+            resolution.profile_work.note_coincident_direction_assumed();
+        }
+        if island_absence_assumed {
+            resolution.profile_work.note_island_absence_assumed();
+        }
+        if joined_rings {
             resolution.profile_work.note_piece_partition_assumed();
         }
     }

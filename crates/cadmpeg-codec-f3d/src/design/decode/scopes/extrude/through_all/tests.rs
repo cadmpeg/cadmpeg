@@ -228,3 +228,46 @@ fn class_349_reference_aware_prefix_keeps_its_one_sided_distance() {
     assert_eq!(scope.extrude_prologue(), Some(prologue));
     assert!(!matches_scope(&scope));
 }
+
+#[test]
+fn class_349_through_all_decodes_and_validates_localized_scope_names() {
+    let (base, _) = frame();
+    let tail_offset = layout::FEATURE_ORDINAL;
+    for (kind_name, type_guid) in [
+        ("Extrusion", Some("DD405BC2-D673-44F0-8833-5CB2A1C186C7")),
+        ("Extrusão", Some("DD405BC2-D673-44F0-8833-5CB2A1C186C7")),
+        ("Extrudieren", Some("DD405BC2-D673-44F0-8833-5CB2A1C186C7")),
+    ] {
+        let mut kind = Vec::new();
+        crate::test_support::lp_utf16(&mut kind, kind_name);
+        let mut localized = Vec::new();
+        localized.extend_from_slice(&base[..layout::FEATURE_KIND]);
+        localized.extend_from_slice(&kind);
+        localized.extend_from_slice(&base[tail_offset..]);
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&localized);
+        let class = "349".to_owned().try_into().unwrap();
+        let scope =
+            crate::design::decode::scopes::parameter_scope::parse_parameter_scope_with_type_guid(
+                &localized, &records, 100, &class, 0, type_guid,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            scope.kind(),
+            crate::records::feature::scope::DesignFeatureKind::Extrude
+        );
+        assert_eq!(scope.source_kind.as_deref(), Some(kind_name));
+        assert_eq!(
+            scope.canonical_name_frame_length(),
+            Some(cadmpeg_core::decode::u64_from_index(layout::LEN))
+        );
+        let prologue = scope.extrude_prologue().expect(kind_name);
+        assert_eq!(
+            prologue.extent(),
+            Some(DesignExtrudeExtent::TwoSidedThroughAll),
+            "{kind_name}"
+        );
+        assert!(matches_scope(&scope), "{kind_name}");
+        assert!(valid_prologue(&scope, prologue), "{kind_name}");
+    }
+}
