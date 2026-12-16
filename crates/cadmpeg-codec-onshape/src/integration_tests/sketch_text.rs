@@ -142,3 +142,105 @@ fn fillet_edge_overflow_keeps_history_and_reports_parameter() {
                 && loss.message.contains("allowEdgeOverflow")
         ));
 }
+
+#[test]
+fn sketch_text_parameter_rows_project_content_and_font() {
+    let bytes = edit(&bundle(false), |path, document| {
+        if path != "partstudios/studio/features.json" {
+            return;
+        }
+        let entity = document["features"][0]["entities"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap();
+        entity.as_object_mut().unwrap().remove("text");
+        entity.as_object_mut().unwrap().remove("fontName");
+        entity["parameters"] = json!([
+            {"parameterId":"text", "value":"LABEL"},
+            {"parameterId":"fontName", "value":"Sans"}
+        ]);
+    });
+    let result = decode(&bytes);
+    assert!(result.ir().design.sketch_entities.iter().any(|entity| {
+        matches!(&entity.definition, EntityDefinition::Defined { form, .. }
+            if matches!(form.as_ref(), EntityForm::Text(text) if text.text.content.as_str() == "LABEL" && text.text.font.as_ref().unwrap().as_str() == "Sans"))
+    }));
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "sketch.geometry-not-supported"));
+}
+
+#[test]
+fn sketch_text_baseline_projects_horizontal_constraint_with_link_loss() {
+    let bytes = edit(&bundle(false), |path, document| {
+        if path != "partstudios/studio/features.json" {
+            return;
+        }
+        let feature = &mut document["features"][0];
+        let text = feature["entities"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap();
+        text["baselineDirectionX"] = json!(0.01);
+        text["baselineDirectionY"] = json!(0.0);
+        feature["constraints"] = json!([{
+            "btType":"BTMSketchConstraint-2", "entityId":"baseline-horizontal", "constraintType":"HORIZONTAL",
+            "parameters":[{"btType":"BTMParameterString-149", "parameterId":"localFirst", "value":"label.sketch_text.baseline"}]
+        }]);
+    });
+    let result = decode(&bytes);
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "sketch.constraint-not-supported"));
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "sketch.text-baseline-unlinked"));
+    assert!(result.ir().design.sketch_entities.iter().any(|entity| entity.construction == Some(true) && matches!(&entity.definition, EntityDefinition::Free(PlanarCurve::Line { start, end }) if (end.as_raw().u-start.as_raw().u-10.0).abs()<1e-12)));
+}
+
+#[test]
+fn zero_radius_circle_keeps_narrow_geometry_and_radial_constraint_losses() {
+    let bytes = edit(&fixture("plate-fillet"), |path, document| {
+        if path != "partstudios/studio/features.json" {
+            return;
+        }
+        let feature = &mut document["features"][0];
+        feature["entities"].as_array_mut().unwrap().push(json!({
+            "btType":"BTMSketchCurve-4", "entityId":"zero-circle", "centerId":"zero-circle.center",
+            "geometry":{"btType":"BTCurveGeometryCircle-115", "radius":0.0, "xCenter":0.0, "yCenter":0.0}
+        }));
+        feature["constraints"] = json!([{
+            "btType":"BTMSketchConstraint-2", "entityId":"zero-radius", "constraintType":"RADIUS",
+            "parameters":[
+                {"btType":"BTMParameterString-149", "parameterId":"localFirst", "value":"zero-circle"},
+                {"btType":"BTMParameterQuantity-147", "parameterId":"radius", "expression":"0 mm"}
+            ]
+        }]);
+    });
+    let result = decode(&bytes);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "sketch.geometry-not-supported"));
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "sketch.constraint-not-supported"));
+    assert!(result
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .any(|entity| matches!(&entity.definition,
+        EntityDefinition::Defined { form, .. } if matches!(form.as_ref(), EntityForm::Native(_)))));
+}
