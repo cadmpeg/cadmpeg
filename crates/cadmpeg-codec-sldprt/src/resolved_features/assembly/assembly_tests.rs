@@ -80,6 +80,7 @@ fn scalar_archive_classes_map_each_value_offset() {
         marks: Vec::new(),
         native_body_lists: Vec::new(),
         cabinet_tails: Vec::new(),
+        block_flags: Vec::new(),
         scale_tails: Vec::new(),
         macro_meshes: Vec::new(),
         layout_assumptions: Vec::new(),

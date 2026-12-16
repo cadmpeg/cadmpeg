@@ -2942,6 +2942,7 @@ fn build_ir(
         &mut pmi_losses,
     )?;
     let mut read = std::mem::take(&mut design_history.read);
+    read.flag_fields.clone_from(&exact_profiles.flag_fields);
     let refined_lengths = crate::pmi::apply_to_parameters(
         &mut read.parameters,
         &read.nodes,

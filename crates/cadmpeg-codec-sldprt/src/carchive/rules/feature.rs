@@ -1298,6 +1298,7 @@ use crate::layout::detail_folder_item_tail as folder_item_tail;
 use crate::layout::display_object_lead as display_lead;
 use crate::layout::extrusion_drafted_compact_tail as compact_drafted_tail;
 use crate::layout::extrusion_drafted_short_tail as drafted_tail;
+use crate::layout::feature_object_block_head as block_head;
 use crate::layout::flange_edge_data_lead as edge_lead;
 use crate::layout::flange_edge_zeros as edge_zeros;
 use crate::layout::flat_pattern_tail_block as flat_tail;
@@ -1759,6 +1760,7 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     if count != 0 && word != 0 && word & 0x8000 == 0 {
         ftrlink(reader, &format!("{class} children"))?;
     }
+    let inputs_end = reader.p;
     let mut found = None;
     for zeros_ in [12_usize, 14, 10, 16, 8, 2] {
         if reader.zeros(reader.p, zeros_)
@@ -1839,6 +1841,9 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     let Some(kind) = tailat(reader, reader.p)? else {
         return Err(bad(format!("{class}: block +55 string and tail")));
     };
+    let flag = (reader.p == inputs_end + INPUTS_END_TO_STRING)
+        .then(|| suppression_flag(reader, inputs_end))
+        .flatten();
     let identifier = class == "moSketchBlockMgr_c";
     let end = if before_named_string(reader) {
         BLOCK_END_BEFORE_NAMED_STRING
@@ -1896,7 +1901,21 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         ));
     }
     reader.p = kind + length;
+    reader.st.part.block_flag = flag;
     Ok(V::from(kids))
+}
+
+/// The bytes from the end of a feature block's inputs to its +55 string: the
+/// twelve bytes that hold the suppression flag and the fixed bytes.
+const INPUTS_END_TO_STRING: usize = block_head::LEN - block_head::INPUT_WORD;
+
+/// The offset of the suppression flag of the feature block whose inputs end
+/// at `inputs_end`: a u16 `0` (built) or `1` (suppressed) followed by u16 `0`.
+fn suppression_flag(reader: &Reader<'_>, inputs_end: usize) -> Option<usize> {
+    let at = inputs_end + (block_head::SUPPRESSED - block_head::INPUT_WORD);
+    let zero = inputs_end + (block_head::ZERO_14 - block_head::INPUT_WORD);
+    (reader.pu16(at).is_ok_and(|flag| flag <= 1) && reader.pu16(zero).is_ok_and(|word| word == 0))
+        .then_some(at)
 }
 
 /// The block tail length of a cosmetic thread whose tail, ending at `kind` with `end` bytes, is
@@ -1954,8 +1973,17 @@ pub(crate) fn feature(r: &mut Reader<'_>, c: &str) -> Res<V> {
     let mut n = named(r)?;
     let et = n.get("name").as_str().is_some_and(end_tag_name);
     r.st.part.message_at = None;
+    r.st.part.block_flag = None;
     let kids = block(r, c, et)?;
     n.set("kids", kids);
+    if let (Some(at), Some(oid)) = (
+        r.st.part.block_flag.take(),
+        n.get("oid")
+            .as_int()
+            .and_then(|oid| u32::try_from(oid).ok()),
+    ) {
+        r.block_flags.push((oid, at));
+    }
     if let Some(at) = r.st.part.message_at.take() {
         let resume = r.p;
         r.p = at;

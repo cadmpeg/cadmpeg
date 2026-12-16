@@ -414,6 +414,7 @@ fn type_scalars_from_archive(
     exact
         .inputs
         .insert(lane.id.clone(), std::mem::take(&mut walk.profile_inputs));
+    exact.insert_flag_fields(&lane.id, std::mem::take(&mut walk.block_flags));
     let marks = std::mem::take(&mut walk.marks);
     let patterns = std::mem::take(&mut walk.pattern_seeds);
     exact.insert_planes(&lane.id, std::mem::take(&mut walk.sketch_planes));
