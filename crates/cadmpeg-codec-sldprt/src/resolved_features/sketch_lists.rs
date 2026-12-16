@@ -54,7 +54,8 @@ const CURRENT_FIELDS: usize = arc::START;
 const LEGACY_FIELDS: usize = legacy_arc::START;
 /// Where a record's u16 selector stands.
 const SELECTOR: usize = head::SELECTOR;
-/// The selector bit of the curve records of open item EV-27.
+/// The selector bit of a helper record. What the indices of a curve record
+/// with this bit set select is open item EV-27.
 const SELECTOR_OPEN_BIT: u16 = 1;
 /// The selector bit of a construction curve.
 const SELECTOR_CONSTRUCTION_BIT: u16 = 8;
@@ -693,11 +694,10 @@ pub(super) fn construction_record(payload: &[u8], offset: usize) -> bool {
 }
 
 /// Why the record at `offset` is no entity of its sketch: a text's record;
-/// a listed point record whose selector has bit 0 set; or a listed point
-/// record of type 2 or 19, or of type 6 or 8 under [`Helper::PointType`]. A
-/// curve record is none: those with selector bit 0 set are open item EV-27.
-/// An external record (`sgExtEnt_c` at +35) is none. `classes` names the
-/// classes of the lane's archive by index.
+/// a listed point or curve record whose selector has bit 0 set; or a listed
+/// point record of type 2 or 19, or of type 6 or 8 under
+/// [`Helper::PointType`]. An external record (`sgExtEnt_c` at +35) is none.
+/// `classes` names the classes of the lane's archive by index.
 pub(super) fn helper_record(
     payload: &[u8],
     lists: &SketchRecordLists,
@@ -711,10 +711,10 @@ pub(super) fn helper_record(
         return Some(Helper::Stated);
     }
     lists.record(offset)?;
-    if curve_fields(payload, offset).is_some() {
-        return None;
-    }
     let open = View::u16_le_at(payload, offset.checked_add(SELECTOR)?)? & SELECTOR_OPEN_BIT != 0;
+    if curve_fields(payload, offset).is_some() {
+        return open.then_some(Helper::Stated);
+    }
     if open && point_fields(payload, offset).is_some() {
         return Some(Helper::Stated);
     }

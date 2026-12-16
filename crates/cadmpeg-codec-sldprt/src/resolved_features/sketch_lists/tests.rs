@@ -1120,7 +1120,7 @@ fn helper(payload: &[u8], offset: usize) -> Option<Helper> {
 }
 
 #[test]
-fn helper_records_are_open_points_and_helper_point_types() {
+fn helper_records_are_open_records_and_helper_point_types() {
     let mut sample = sample();
     assert_eq!(helper(&sample.payload, sample.points[1]), None);
     assert_eq!(helper(&sample.payload, sample.line), None);
@@ -1142,9 +1142,15 @@ fn helper_records_are_open_points_and_helper_point_types() {
         Some(Helper::Stated)
     );
     sample.payload[sample.line + 37] = 5;
+    assert_eq!(helper(&sample.payload, sample.line), Some(Helper::Stated));
+    sample.payload[sample.line + 37] = 13;
+    assert_eq!(helper(&sample.payload, sample.line), Some(Helper::Stated));
+    sample.payload[sample.line + 37] = 12;
     assert_eq!(helper(&sample.payload, sample.line), None);
+    sample.payload[sample.arc + 37] = 5;
+    assert_eq!(helper(&sample.payload, sample.arc), Some(Helper::Stated));
     sample.payload[sample.circle + 37] = 5;
-    assert_eq!(helper(&sample.payload, sample.circle), None);
+    assert_eq!(helper(&sample.payload, sample.circle), Some(Helper::Stated));
     assert_eq!(helper(&sample.payload, 0), None);
 }
 

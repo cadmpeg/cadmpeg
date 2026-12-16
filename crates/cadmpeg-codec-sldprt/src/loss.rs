@@ -860,13 +860,13 @@ pub(crate) enum SldprtLossCode {
     /// coincidence: the point states the coincidence, and the design holds
     /// no relation record for it.
     DesignSketchRelationSinglePoint,
-    /// Sketch points and text records that state a helper (a text's record,
-    /// a point record with selector bit 0 set, or a point record of type 2,
-    /// 6 or 8, or 19), and the points the decoder derived on such records,
-    /// that no relation, profile, feature or name names and on which no
-    /// curve that stays ends or centres: the design leaves them out. A
-    /// point of type 6 or 8 also stays where a hole, a pattern, a sweep or a
-    /// sheet metal feature picks its whole sketch.
+    /// Sketch points, curves and text records that state a helper (a text's
+    /// record, a point or curve record with selector bit 0 set, or a point
+    /// record of type 2, 6 or 8, or 19), and the points the decoder derived
+    /// on such records, that no relation, profile, feature or name names and
+    /// on which no curve that stays ends or centres: the design leaves them
+    /// out. A point of type 6 or 8 also stays where a hole, a pattern, a
+    /// sweep or a sheet metal feature picks its whole sketch.
     DesignSketchHelperLeftOut,
     /// Sketch curves that repeat a curve record of the same sketch: a state
     /// `0` record that repeats a state `1` curve record, where the design
