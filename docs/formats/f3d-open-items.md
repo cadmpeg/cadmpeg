@@ -1243,7 +1243,7 @@ option `2`, and side extents `[1, 0]`.
 
 **Question.** Which `AssetSettings` direction pair gives the document up axis when both pairs are recognised and differ, and what state does the other pair hold?
 
-**Known.** `f3d.md` §3.1 "**`AssetSettings`.**" gives the two direction pairs, after the view blocks and after the scene radius, and their two recognised forms, `(0, 0, -1)`/`(0, 1, 0)` and `(0, 1, 0)`/`(0, 0, 1)`. A record can store either form in either pair. The decoder reads the first recognised pair, or the second pair when only the second is recognised, and charges `settings.up-axis-copy-assumed`.
+**Known.** `f3d.md` §3.1 "**`AssetSettings`.**" gives the two direction pairs, after the view blocks and after the scene radius, and their two recognised forms, `(0, 0, -1)`/`(0, 1, 0)` and `(0, 1, 0)`/`(0, 0, 1)`. A record can store either form in either pair. The decoder reads the first recognised pair, or the second pair when only the second is recognised, and charges `settings.up-axis-copy-assumed`. The same rule applies to record 0 when the registered record is missing or unreadable.
 
 **Need.** One document saved with Y up, then saved again after a change to Z up, with both direction pairs compared to the document setting and to the `FRONT` camera; and the same comparison after a change to the `FRONT` camera only.
 

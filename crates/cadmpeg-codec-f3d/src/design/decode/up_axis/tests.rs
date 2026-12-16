@@ -222,6 +222,32 @@ fn an_unreadable_registered_record_keeps_an_unrecognized_record_zero() {
 }
 
 #[test]
+fn an_unreadable_registered_record_keeps_the_recognised_copy_of_record_zero() {
+    let unstated = ([0.0; 3], [0.0; 3]);
+    for (first, second, axis, copy) in [
+        (Z_UP_PAIR, Y_UP_PAIR, UpAxis::Z, 1),
+        (unstated, Y_UP_PAIR, UpAxis::Y, 2),
+    ] {
+        let mut bytes = stream(0, first, second);
+        let later = bytes.len();
+        bytes.extend_from_slice(&corrupted_record_four_stream(Y_UP_PAIR)[later..]);
+        for record in [4, 9] {
+            let read = read_registered_stream(&bytes, AssetSettingsRegistration::Record(record));
+            assert_eq!(read, Some(UpAxisRead::Assumed { axis, copy }));
+            let mut stated = None;
+            let mut losses = Vec::new();
+            apply(read.unwrap(), &mut stated, &mut losses);
+            assert_eq!(stated, Some(axis));
+            assert_eq!(losses.len(), 1);
+            assert_eq!(
+                losses[0].code,
+                crate::loss::F3dLossCode::SettingsUpAxisCopyAssumed.kind()
+            );
+        }
+    }
+}
+
+#[test]
 fn an_unreadable_registered_record_without_a_record_zero_form_names_itself() {
     let mut bytes = later_record_stream(4, Y_UP_PAIR, Y_UP_PAIR);
     let key = bytes.len() - stream(0, Y_UP_PAIR, Y_UP_PAIR).len() + settings::KEY + 4;

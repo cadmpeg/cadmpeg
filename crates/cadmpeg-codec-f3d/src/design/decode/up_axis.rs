@@ -241,7 +241,8 @@ fn holds_settings_key(bytes: &[u8], at: usize) -> bool {
 /// What one stream states for `registration`. A registered record other
 /// than 0 is read at its own index. Where that record is missing or
 /// unreadable, the record-0 rule of `read_stream` still supplies a stated
-/// axis as `RecordZeroAssumed` or a pair that is neither form; otherwise the
+/// axis as `RecordZeroAssumed`, a recognised copy as `Assumed`, or a pair that
+/// is neither form; otherwise the
 /// stream states `RegisteredRecordUnreadable`. Record 0 and an unregistered
 /// stream take the record-0 rule.
 fn read_registered_stream(
@@ -255,7 +256,9 @@ fn read_registered_stream(
                     Some(UpAxisRead::Stated(axis)) => {
                         UpAxisRead::RecordZeroAssumed { axis, record }
                     }
-                    Some(read @ UpAxisRead::Unrecognized { .. }) => read,
+                    Some(read @ (UpAxisRead::Assumed { .. } | UpAxisRead::Unrecognized { .. })) => {
+                        read
+                    }
                     _ => UpAxisRead::RegisteredRecordUnreadable { record },
                 },
                 Some(read) => read,
