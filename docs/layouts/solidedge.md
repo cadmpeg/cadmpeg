@@ -1376,6 +1376,192 @@ Unstated regions:
 
 - `0..21` (21 B): §6.5 states no field before the offset distance.
 
+## `extent_slots`
+
+Spec §6.1 · layout: byte offsets · size: 188 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 72 | 4 | `profile` | `u32` | little | spec | \| 72 \| the profile (§5.3) \| |
+| 100 | 4 | `kind` | `u32` | little | spec | \| 100 \| the extent kind \| |
+| 128 | 4 | `side` | `u32` | little | spec | \| 128 \| the side \| |
+| 184 | 4 | `depth` | `u32` | little | spec | \| 184 \| the depth of an extruded feature, or the axis of a revolved feature \| |
+
+Unstated regions:
+
+- `0..72` (72 B): Other feature fields.
+- `76..100` (24 B): Other feature fields.
+- `104..128` (24 B): Other feature fields.
+- `132..184` (52 B): Other feature fields.
+
+## `revolve_slots`
+
+Spec §6.1 · layout: byte offsets · size: 216 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 184 | 4 | `axis` | `u32` | little | spec | \| 184 \| the depth of an extruded feature, or the axis of a revolved feature \| |
+| 212 | 4 | `angle` | `u32` | little | spec | \| 212 \| the sweep angle of a revolved feature \| |
+
+Unstated regions:
+
+- `0..184` (184 B): Other feature fields.
+- `188..212` (24 B): Other feature fields.
+
+## `hole_slots`
+
+Spec §7.2 · layout: byte offsets · size: 268 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dressup.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `profile` | `u32` | little | spec | \| 68 \| the profile (§5) \| |
+| 96 | 4 | `properties` | `u32` | little | spec | \| 96 \| the `CLSID_JMHolePropData` object \| |
+| 124 | 4 | `counterbore_depth` | `u32` | little | spec | \| 124 \| the counterbore depth, a `CLSID_JDim`, or `0` \| |
+| 152 | 4 | `sink_angle` | `u32` | little | spec | \| 152 \| the countersink angle, a `CLSID_JDim`, or `0` \| |
+| 208 | 4 | `kind` | `u32` | little | spec | \| 208 \| the extent kind (§6.2) \| |
+| 236 | 4 | `side` | `u32` | little | spec | \| 236 \| the side (§6.2) \| |
+| 264 | 4 | `depth` | `u32` | little | spec | \| 264 \| the depth of a finite hole, a `CLSID_JDim`, or `0` \| |
+
+Unstated regions:
+
+- `0..68` (68 B): Other feature fields.
+- `72..96` (24 B): Other feature fields.
+- `100..124` (24 B): Other feature fields.
+- `128..152` (24 B): Other feature fields.
+- `156..208` (52 B): Other feature fields.
+- `212..236` (24 B): Other feature fields.
+- `240..264` (24 B): Other feature fields.
+
+## `chamfer_slots`
+
+Spec §7.4 · layout: byte offsets · size: 188 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dressup.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `kind` | `u32` | little | spec | \| 68 \| the chamfer type, a `Double Value Object` \| |
+| 96 | 4 | `reference` | `u32` | little | spec | \| 96 \| the `CLSID_JMTopologyProxy` of the reference face, or `0` \| |
+| 128 | 4 | `edges` | `u32` | little | spec | \| 128 \| the `CLSID_JMTopologyProxy` of the edges \| |
+| 156 | 4 | `first` | `u32` | little | spec | \| 156 \| the first setback, a `CLSID_JDim` \| |
+| 184 | 4 | `second` | `u32` | little | spec | \| 184 \| the second setback or the angle, a `CLSID_JDim`, or `0` \| |
+
+Unstated regions:
+
+- `0..68` (68 B): Other feature fields.
+- `72..96` (24 B): Other feature fields.
+- `100..128` (28 B): Other feature fields.
+- `132..156` (24 B): Other feature fields.
+- `160..184` (24 B): Other feature fields.
+
+## `thin_wall_slots`
+
+Spec §7.5 · layout: byte offsets · size: 128 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dressup.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `kind` | `u32` | little | spec | \| 68 \| the thin-wall type, a `Double Value Object` \| |
+| 96 | 4 | `thickness` | `u32` | little | spec | \| 96 \| the wall thickness, a `CLSID_JDim` \| |
+| 124 | 4 | `faces` | `u32` | little | spec | \| 124 \| the `CLSID_JMTopologyProxy` of the open faces \| |
+
+Unstated regions:
+
+- `0..68` (68 B): Other feature fields.
+- `72..96` (24 B): Other feature fields.
+- `100..124` (24 B): Other feature fields.
+
+## `loft_slots`
+
+Spec §5.3 · layout: byte offsets · size: 444 B
+
+Offsets are relative to the end of the function name, plus 20 bytes for each section.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/lofts.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 140 | 4 | `first_extent` | `u32` | little | spec | Two `Double Value Object` identifiers are 140 + 20·`n` and 224 + 20·`n` bytes |
+| 224 | 4 | `second_extent` | `u32` | little | spec | Two `Double Value Object` identifiers are 140 + 20·`n` and 224 + 20·`n` bytes |
+| 440 | 4 | `guide_count` | `u32` | little | spec | The guide count `g` is the `u32` 440 + 20·`n` bytes after |
+
+Unstated regions:
+
+- `0..140` (140 B): Other feature fields.
+- `144..224` (80 B): Other feature fields.
+- `228..440` (212 B): Other feature fields.
+
+## `link_stream_header`
+
+Spec §9.3 · layout: byte offsets · size: 12 B
+
+The first file moniker follows the header.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+
+Unstated regions:
+
+- `0..12` (12 B): Header bytes.
+
+## `visibility_header`
+
+Spec §9.12 · layout: byte offsets · size: 108 B
+
+The hidden-occurrence records follow the header.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 104 | 4 | `count` | `u32` | little | spec | The `u32` `m` is at offset 104 |
+
+Unstated regions:
+
+- `0..104` (104 B): Header bytes.
+
+## `visibility_record`
+
+Spec §9.12 · layout: byte offsets · size: 12 B
+
+One record per hidden occurrence.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `marker` | `u32` | little | spec | \| 0 \| `u32` `0x40000002` \| · value `1073741826` |
+| 4 | 4 | `zero` | `u32` | little | spec | \| 4 \| `u32` `0` \| · value `0` |
+| 8 | 4 | `occurrence` | `u32` | little | spec | \| 8 \| `u32` identifier of a hidden `CLSID_JAsmReference` object (§9.2) \| |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

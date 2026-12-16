@@ -42,7 +42,8 @@ use cadmpeg_ir::transform::Transform;
 use crate::extents::MM_PER_M;
 use crate::layout::{
     assembly_reference, assembly_reference_early_tail, file_moniker, file_moniker_extension,
-    occurrence_structure_entry, occurrence_structure_header, references_collection,
+    link_stream_header, occurrence_structure_entry, occurrence_structure_header,
+    references_collection, visibility_header, visibility_record,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TABLE_STREAM};
@@ -55,9 +56,6 @@ const COLLECTION_CLASS: &str = "References Collection Object";
 const REFERENCE_CLASSES: [&str; 2] = ["CLSID_JAsmReference", "JAsmReference"];
 /// The class of a referenced document's site.
 const SITE_CLASSES: [&str; 2] = ["CLSID_JSite", "JSite"];
-/// Offset of the first file moniker in a site's link stream, after its 12-byte
-/// header (§9.3).
-const FIRST_MONIKER_AT: usize = 12;
 /// The up-level counts of the absolute and the relative moniker (§9.3).
 const ABSOLUTE_UP_LEVEL: u16 = 0;
 const RELATIVE_UP_LEVEL: u16 = 1;
@@ -65,12 +63,6 @@ const RELATIVE_UP_LEVEL: u16 = 1;
 const PATH_END: u16 = 0xFFFF;
 /// The stream that lists the hidden occurrences (§9.12).
 const VISIBILITY_STREAM: &str = "IOT/Default";
-/// Offset of the record count of the visibility table, after its header (§9.12).
-const VISIBILITY_COUNT_AT: usize = 104;
-/// Length of one hidden-occurrence record (§9.12).
-const VISIBILITY_RECORD_LEN: usize = 12;
-/// Offset of the occurrence identifier within a record (§9.12).
-const VISIBILITY_ID_AT: usize = 8;
 
 /// The word that follows `PATH_END` and precedes the Unicode extension (§9.3).
 const MONIKER_VERSION: u16 = 0xDEAD;
@@ -355,9 +347,9 @@ fn unicode_path(bytes: &[u8], at: usize) -> Option<(NonBlankString, usize)> {
 /// the second's where the first does not read. The second moniker is the next
 /// occurrence of the moniker CLSID after the first one's end.
 fn link_path(bytes: &[u8]) -> Option<NonBlankString> {
-    let from = match moniker(bytes, FIRST_MONIKER_AT, ABSOLUTE_UP_LEVEL) {
+    let from = match moniker(bytes, link_stream_header::LEN, ABSOLUTE_UP_LEVEL) {
         Some((path, _)) => return Some(path),
-        None => FIRST_MONIKER_AT.checked_add(file_moniker::CLSID_VALUE.len())?,
+        None => link_stream_header::LEN.checked_add(file_moniker::CLSID_VALUE.len())?,
     };
     let found = bytes
         .get(from..)?
@@ -375,10 +367,10 @@ fn hidden_occurrences<'a>(
     let entry = snapshot.stream(VISIBILITY_STREAM)?;
     let view = snapshot.open(ctx, entry).ok()?;
     let bytes = view.window();
-    let count = usize::try_from(View::u32_le_at(bytes, VISIBILITY_COUNT_AT)?).ok()?;
-    let first = VISIBILITY_COUNT_AT.checked_add(4)?;
+    let count = usize::try_from(View::u32_le_at(bytes, visibility_header::COUNT)?).ok()?;
+    let first = visibility_header::LEN;
     let end = count
-        .checked_mul(VISIBILITY_RECORD_LEN)
+        .checked_mul(visibility_record::LEN)
         .and_then(|len| first.checked_add(len))?;
     if bytes.len() < end {
         return None;
@@ -386,9 +378,9 @@ fn hidden_occurrences<'a>(
     let mut hidden = BTreeSet::new();
     for index in 0..count {
         let at = index
-            .checked_mul(VISIBILITY_RECORD_LEN)?
+            .checked_mul(visibility_record::LEN)?
             .checked_add(first)?
-            .checked_add(VISIBILITY_ID_AT)?;
+            .checked_add(visibility_record::OCCURRENCE)?;
         hidden.insert(View::u32_le_at(bytes, at)?);
     }
     Some(hidden)

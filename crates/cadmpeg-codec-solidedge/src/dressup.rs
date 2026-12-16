@@ -43,7 +43,9 @@ use crate::extents::{
     SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG,
 };
 use crate::features::{feature_id, function_span, Kind, Listed};
-use crate::layout::{hole_2d, hole_prop_data, hole_thread};
+use crate::layout::{
+    chamfer_slots, hole_2d, hole_prop_data, hole_slots, hole_thread, thin_wall_slots,
+};
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{edge_line, edge_selection, vertex_point};
 use crate::psm::{Cluster, Object, TypeTable};
@@ -55,10 +57,10 @@ const PROP_DATA_CLASS: &str = "CLSID_JMHolePropData";
 const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
 
 /// Bytes from the end of a function name to each hole slot (§7.2).
-const HOLE_PROP_AFTER_NAME: usize = 96;
-const HOLE_COUNTERBORE_DEPTH_AFTER_NAME: usize = 124;
-const HOLE_SINK_ANGLE_AFTER_NAME: usize = 152;
-const HOLE_DEPTH_AFTER_NAME: usize = 264;
+const HOLE_PROP_AFTER_NAME: usize = hole_slots::PROPERTIES;
+const HOLE_COUNTERBORE_DEPTH_AFTER_NAME: usize = hole_slots::COUNTERBORE_DEPTH;
+const HOLE_SINK_ANGLE_AFTER_NAME: usize = hole_slots::SINK_ANGLE;
+const HOLE_DEPTH_AFTER_NAME: usize = hole_slots::DEPTH;
 
 /// Bytes from the end of a function name to the slots of a round (§7.3).
 const ROUND_PROXY_AFTER_NAME: usize = 72;
@@ -75,23 +77,23 @@ const ROUND_VERTICES_PER_SET: usize = 60;
 const SECTION_GAP: usize = 12;
 
 /// Bytes from the end of a function name to each chamfer slot (§7.4).
-const CHAMFER_TYPE_AFTER_NAME: usize = 68;
+const CHAMFER_TYPE_AFTER_NAME: usize = chamfer_slots::KIND;
 /// The face on which the first setback lies (§7.4).
-const CHAMFER_REFERENCE_AFTER_NAME: usize = 96;
-const CHAMFER_EDGES_AFTER_NAME: usize = 128;
-const CHAMFER_FIRST_AFTER_NAME: usize = 156;
-const CHAMFER_SECOND_AFTER_NAME: usize = 184;
+const CHAMFER_REFERENCE_AFTER_NAME: usize = chamfer_slots::REFERENCE;
+const CHAMFER_EDGES_AFTER_NAME: usize = chamfer_slots::EDGES;
+const CHAMFER_FIRST_AFTER_NAME: usize = chamfer_slots::FIRST;
+const CHAMFER_SECOND_AFTER_NAME: usize = chamfer_slots::SECOND;
 
 /// Bytes from the end of a function name to each thin-wall slot (§7.5).
-const THINWALL_TYPE_AFTER_NAME: usize = 68;
-const THINWALL_THICKNESS_AFTER_NAME: usize = 96;
-const THINWALL_FACES_AFTER_NAME: usize = 124;
+const THINWALL_TYPE_AFTER_NAME: usize = thin_wall_slots::KIND;
+const THINWALL_THICKNESS_AFTER_NAME: usize = thin_wall_slots::THICKNESS;
+const THINWALL_FACES_AFTER_NAME: usize = thin_wall_slots::FACES;
 /// The thin-wall type that hollows the body inward (§7.5).
 const THINWALL_INWARD: f64 = 4.0;
 
 /// Object offset of the first UTF-16 code unit of the thread designation,
 /// after its length word (§7.2).
-const DESIGNATION_AT: usize = 1073;
+const DESIGNATION_AT: usize = hole_thread::LEN;
 /// Bytes of one UTF-16 code unit.
 const UNIT_BYTES: usize = 2;
 /// The printable ASCII code units of a thread designation.

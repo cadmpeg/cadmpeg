@@ -3340,3 +3340,412 @@ offset = 21
 type = "f64"
 source = "spec"
 anchor = "The first limit object stores the `f64` at offset 21"
+
+[[record]]
+name = "extent_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/extents.rs"
+section = "6.1"
+anchor = "| 100 | the extent kind |"
+size = 188
+note = "Offsets are relative to the end of the function name."
+
+[[record.gap]]
+offset = 0
+size = 72
+note = "Other feature fields."
+
+[[record.field]]
+name = "profile"
+offset = 72
+type = "u32"
+source = "spec"
+anchor = "| 72 | the profile (§5.3) |"
+
+[[record.gap]]
+offset = 76
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "kind"
+offset = 100
+type = "u32"
+source = "spec"
+anchor = "| 100 | the extent kind |"
+
+[[record.gap]]
+offset = 104
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "side"
+offset = 128
+type = "u32"
+source = "spec"
+anchor = "| 128 | the side |"
+
+[[record.gap]]
+offset = 132
+size = 52
+note = "Other feature fields."
+
+[[record.field]]
+name = "depth"
+offset = 184
+type = "u32"
+source = "spec"
+anchor = "| 184 | the depth of an extruded feature, or the axis of a revolved feature |"
+
+[[record]]
+name = "revolve_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/extents.rs"
+section = "6.1"
+anchor = "| 212 | the sweep angle of a revolved feature |"
+size = 216
+note = "Offsets are relative to the end of the function name."
+
+[[record.gap]]
+offset = 0
+size = 184
+note = "Other feature fields."
+
+[[record.field]]
+name = "axis"
+offset = 184
+type = "u32"
+source = "spec"
+anchor = "| 184 | the depth of an extruded feature, or the axis of a revolved feature |"
+
+[[record.gap]]
+offset = 188
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "angle"
+offset = 212
+type = "u32"
+source = "spec"
+anchor = "| 212 | the sweep angle of a revolved feature |"
+
+[[record]]
+name = "hole_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dressup.rs"
+section = "7.2"
+anchor = "| 96 | the `CLSID_JMHolePropData` object |"
+size = 268
+note = "Offsets are relative to the end of the function name."
+
+[[record.gap]]
+offset = 0
+size = 68
+note = "Other feature fields."
+
+[[record.field]]
+name = "profile"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| 68 | the profile (§5) |"
+
+[[record.gap]]
+offset = 72
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "properties"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "| 96 | the `CLSID_JMHolePropData` object |"
+
+[[record.gap]]
+offset = 100
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "counterbore_depth"
+offset = 124
+type = "u32"
+source = "spec"
+anchor = "| 124 | the counterbore depth, a `CLSID_JDim`, or `0` |"
+
+[[record.gap]]
+offset = 128
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "sink_angle"
+offset = 152
+type = "u32"
+source = "spec"
+anchor = "| 152 | the countersink angle, a `CLSID_JDim`, or `0` |"
+
+[[record.gap]]
+offset = 156
+size = 52
+note = "Other feature fields."
+
+[[record.field]]
+name = "kind"
+offset = 208
+type = "u32"
+source = "spec"
+anchor = "| 208 | the extent kind (§6.2) |"
+
+[[record.gap]]
+offset = 212
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "side"
+offset = 236
+type = "u32"
+source = "spec"
+anchor = "| 236 | the side (§6.2) |"
+
+[[record.gap]]
+offset = 240
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "depth"
+offset = 264
+type = "u32"
+source = "spec"
+anchor = "| 264 | the depth of a finite hole, a `CLSID_JDim`, or `0` |"
+
+[[record]]
+name = "chamfer_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dressup.rs"
+section = "7.4"
+anchor = "| 68 | the chamfer type, a `Double Value Object` |"
+size = 188
+note = "Offsets are relative to the end of the function name."
+
+[[record.gap]]
+offset = 0
+size = 68
+note = "Other feature fields."
+
+[[record.field]]
+name = "kind"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| 68 | the chamfer type, a `Double Value Object` |"
+
+[[record.gap]]
+offset = 72
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "reference"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "| 96 | the `CLSID_JMTopologyProxy` of the reference face, or `0` |"
+
+[[record.gap]]
+offset = 100
+size = 28
+note = "Other feature fields."
+
+[[record.field]]
+name = "edges"
+offset = 128
+type = "u32"
+source = "spec"
+anchor = "| 128 | the `CLSID_JMTopologyProxy` of the edges |"
+
+[[record.gap]]
+offset = 132
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "first"
+offset = 156
+type = "u32"
+source = "spec"
+anchor = "| 156 | the first setback, a `CLSID_JDim` |"
+
+[[record.gap]]
+offset = 160
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "second"
+offset = 184
+type = "u32"
+source = "spec"
+anchor = "| 184 | the second setback or the angle, a `CLSID_JDim`, or `0` |"
+
+[[record]]
+name = "thin_wall_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dressup.rs"
+section = "7.5"
+anchor = "| 68 | the thin-wall type, a `Double Value Object` |"
+size = 128
+note = "Offsets are relative to the end of the function name."
+
+[[record.gap]]
+offset = 0
+size = 68
+note = "Other feature fields."
+
+[[record.field]]
+name = "kind"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| 68 | the thin-wall type, a `Double Value Object` |"
+
+[[record.gap]]
+offset = 72
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "thickness"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "| 96 | the wall thickness, a `CLSID_JDim` |"
+
+[[record.gap]]
+offset = 100
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "faces"
+offset = 124
+type = "u32"
+source = "spec"
+anchor = "| 124 | the `CLSID_JMTopologyProxy` of the open faces |"
+
+[[record]]
+name = "loft_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/lofts.rs"
+section = "5.3"
+anchor = "Two `Double Value Object` identifiers are 140 + 20·`n` and 224 + 20·`n` bytes"
+size = 444
+note = "Offsets are relative to the end of the function name, plus 20 bytes for each section."
+
+[[record.gap]]
+offset = 0
+size = 140
+note = "Other feature fields."
+
+[[record.field]]
+name = "first_extent"
+offset = 140
+type = "u32"
+source = "spec"
+anchor = "Two `Double Value Object` identifiers are 140 + 20·`n` and 224 + 20·`n` bytes"
+
+[[record.gap]]
+offset = 144
+size = 80
+note = "Other feature fields."
+
+[[record.field]]
+name = "second_extent"
+offset = 224
+type = "u32"
+source = "spec"
+anchor = "Two `Double Value Object` identifiers are 140 + 20·`n` and 224 + 20·`n` bytes"
+
+[[record.gap]]
+offset = 228
+size = 212
+note = "Other feature fields."
+
+[[record.field]]
+name = "guide_count"
+offset = 440
+type = "u32"
+source = "spec"
+anchor = "The guide count `g` is the `u32` 440 + 20·`n` bytes after"
+
+[[record]]
+name = "link_stream_header"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly.rs"
+section = "9.3"
+anchor = "then a file moniker at offset 12"
+size = 12
+note = "The first file moniker follows the header."
+
+[[record.gap]]
+offset = 0
+size = 12
+note = "Header bytes."
+
+[[record]]
+name = "visibility_header"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly.rs"
+section = "9.12"
+anchor = "first 104 bytes are a header that states no visibility"
+size = 108
+note = "The hidden-occurrence records follow the header."
+
+[[record.gap]]
+offset = 0
+size = 104
+note = "Header bytes."
+
+[[record.field]]
+name = "count"
+offset = 104
+type = "u32"
+source = "spec"
+anchor = "The `u32` `m` is at offset 104"
+
+[[record]]
+name = "visibility_record"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly.rs"
+section = "9.12"
+anchor = "`m` records of 12 bytes follow, from offset 108"
+size = 12
+note = "One record per hidden occurrence."
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "u32"
+value = 1073741826
+source = "spec"
+anchor = "| 0 | `u32` `0x40000002` |"
+
+[[record.field]]
+name = "zero"
+offset = 4
+type = "u32"
+value = 0
+source = "spec"
+anchor = "| 4 | `u32` `0` |"
+
+[[record.field]]
+name = "occurrence"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` identifier of a hidden `CLSID_JAsmReference` object (§9.2) |"

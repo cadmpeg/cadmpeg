@@ -18,6 +18,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::extents::{double_slot, is, output, profile_selection, slot, PART_CLASS};
 use crate::features::{feature_id, function_span, Kind, Listed};
+use crate::layout::loft_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{
@@ -28,8 +29,8 @@ use crate::sketches::{
 const MIN_SECTIONS: usize = 2;
 /// Bytes from the end of the function name to the two extent slots of a loft
 /// with no section; each section adds [`LOFT_SECTION_STRIDE`] (§5.3).
-const FIRST_EXTENT_AFTER_NAME_BASE: usize = 140;
-const SECOND_EXTENT_AFTER_NAME_BASE: usize = 224;
+const FIRST_EXTENT_AFTER_NAME_BASE: usize = loft_slots::FIRST_EXTENT;
+const SECOND_EXTENT_AFTER_NAME_BASE: usize = loft_slots::SECOND_EXTENT;
 /// The extent values of an open and of a closed loft (§5.3).
 const EXTENT_OPEN: f64 = 44.0;
 const EXTENT_CLOSED: f64 = 47.0;

@@ -31,7 +31,7 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::construction;
 use crate::features::{feature_id, function_span, Kind, Listed};
-use crate::layout::{double_value, ref_axis};
+use crate::layout::{double_value, extent_slots, hole_slots, ref_axis, revolve_slots};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 
@@ -45,14 +45,14 @@ pub(crate) const DIMENSION_CLASS: &str = "CLSID_JDim";
 const AXIS_CLASS: &str = "CLSID_JMRefAxis";
 
 /// Bytes from the end of a function name to each parameter slot (§6.1).
-pub(crate) const KIND_AFTER_NAME: usize = 100;
-pub(crate) const SIDE_AFTER_NAME: usize = 128;
+pub(crate) const KIND_AFTER_NAME: usize = extent_slots::KIND;
+pub(crate) const SIDE_AFTER_NAME: usize = extent_slots::SIDE;
 /// The extent kind and side of a hole (§7.2).
-pub(crate) const KIND_AFTER_NAME_HOLE: usize = 208;
-pub(crate) const SIDE_AFTER_NAME_HOLE: usize = 236;
-const DEPTH_AFTER_NAME: usize = 184;
-const AXIS_AFTER_NAME: usize = 184;
-const ANGLE_AFTER_NAME: usize = 212;
+pub(crate) const KIND_AFTER_NAME_HOLE: usize = hole_slots::KIND;
+pub(crate) const SIDE_AFTER_NAME_HOLE: usize = hole_slots::SIDE;
+const DEPTH_AFTER_NAME: usize = extent_slots::DEPTH;
+const AXIS_AFTER_NAME: usize = revolve_slots::AXIS;
+const ANGLE_AFTER_NAME: usize = revolve_slots::ANGLE;
 
 /// The extent-kind values (§6.2).
 pub(crate) const KIND_FINITE: f64 = 13.0;
