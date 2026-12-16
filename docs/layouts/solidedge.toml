@@ -2618,25 +2618,25 @@ source = "spec"
 anchor = "puts the name count at `D + 75`"
 
 [[record]]
-name = "fast_mirror_slots"
+name = "multi_profile_slots"
 kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/patterns.rs"
-section = "8.2"
-anchor = "A fast-mirror group stores its `JMFastMirrorFunction` part identifier at"
-size = 72
-note = "Offsets start after the function name, including its zero byte."
+parsed_by = "crates/cadmpeg-codec-solidedge/src/extents.rs"
+section = "6.1"
+anchor = "| 156 | the profile side |"
+size = 160
+note = "Offsets are relative to the end of the function name."
 
 [[record.gap]]
 offset = 0
-size = 68
-note = "Other function slots are not read."
+size = 156
+note = "Other feature fields."
 
 [[record.field]]
-name = "plane"
-offset = 68
+name = "profile_side"
+offset = 156
 type = "u32"
 source = "spec"
-anchor = "stores the `ReferencePlaneObject` identifier 68 bytes after the end of its"
+anchor = "| 156 | the profile side |"
 
 [[record]]
 name = "reference_plane_construction"
@@ -2693,3 +2693,24 @@ offset = 522
 type = "u32"
 source = "spec"
 anchor = "and 522 select construction parents."
+
+[[record]]
+name = "fast_mirror_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/patterns.rs"
+section = "8.2"
+anchor = "A fast-mirror group stores its `JMFastMirrorFunction` part identifier at"
+size = 72
+note = "Offsets start after the function name, including its zero byte."
+
+[[record.gap]]
+offset = 0
+size = 68
+note = "Other function slots are not read."
+
+[[record.field]]
+name = "plane"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "stores the `ReferencePlaneObject` identifier 68 bytes after the end of its"
