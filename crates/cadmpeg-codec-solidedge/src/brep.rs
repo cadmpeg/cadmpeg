@@ -1713,13 +1713,15 @@ fn trim_edges(
             })
             .collect();
         let range = if let Some(positions) = positions {
-            let stated = edge.tolerance.map_or(0.0, |tolerance| tolerance.get());
+            let stated = edge
+                .tolerance
+                .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get);
             let fit = fit_tolerances.get(curve).copied().unwrap_or(0.0);
             let [start_admitted, end_admitted] = [&ends.start, &ends.end].map(|id| {
                 index
                     .vertices(id.as_str(), StandardIndex)
                     .and_then(|vertex| vertex.tolerance)
-                    .map_or(0.0, |tolerance| tolerance.get())
+                    .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get)
                     .max(stated)
                     .max(fit)
                     .max(document_linear)
@@ -1919,7 +1921,9 @@ mod tests {
             let mut losses = Vec::new();
             trim_edges(&ctx, &mut ir, &BTreeMap::new(), 1.0e-6, &mut losses).expect("trim");
             assert_eq!(losses.is_empty(), placed);
-            let range = ir.geometry.edges[0].param_range().map(|range| range.get());
+            let range = ir.geometry.edges[0]
+                .param_range()
+                .map(cadmpeg_ir::units::FiniteVector::get);
             assert_eq!(range.is_some(), placed);
             if let Some([start, end]) = range {
                 assert!(start.abs() <= 1.0e-6 && (end - 2.0).abs() <= 1.0e-6);
