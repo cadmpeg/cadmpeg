@@ -921,3 +921,19 @@ fn unlisted_hole_extent_stays_unresolved() {
     ));
     assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
 }
+
+#[test]
+fn side_three_hole_assumes_direction_against_the_profile_normal() {
+    let result = hole_with(props(0, 0.004), 14.0, 3.0, &[[0.0, 0.0]], &[]);
+    let direction = hole(&result).direction.as_ref().unwrap().resolved.unwrap();
+    assert!(near(Vector3::from(direction).z, -1.0));
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .unwrap()
+        .is_ok());
+    assert!(codes(&result)
+        .iter()
+        .any(|code| code == "feature.hole-side-assumed"));
+    assert!(!codes(&result)
+        .iter()
+        .any(|code| code == "feature.dressup-unread"));
+}

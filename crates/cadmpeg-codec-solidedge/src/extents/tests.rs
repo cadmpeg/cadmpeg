@@ -543,6 +543,30 @@ fn key_point_protrusion_and_cutout_keep_the_vertex_pick() {
 }
 
 #[test]
+fn a_key_point_extent_to_both_sides_is_symmetric_about_the_profile() {
+    for function in [EXTRUDE, CUTOUT] {
+        let result = extrusion(function, 72.0, 3.0, Slot::KeyPoint([0.003, 0.004, 0.02]));
+        let Some(Span::Symmetric {
+            amount: None,
+            measure: None,
+            limit: Some(limit),
+        }) = &extrude_of(&result).span
+        else {
+            panic!("expected a symmetric span with a limit")
+        };
+        let Limit::ToPoint(point) = limit.as_ref() else {
+            panic!("expected point limit")
+        };
+        assert!((point.resolved.as_ref().unwrap().get().z - 20.0).abs() < EPS_VALUE);
+        assert_eq!(design_errors(&result), Vec::<String>::new());
+        let codes = codes(&result);
+        assert!(codes.contains(&"feature.key-point-sides-assumed".to_owned()));
+        assert!(codes.contains(&"feature.key-point-pick-assumed".to_owned()));
+        assert!(!codes.contains(&"feature.extent-unread".to_owned()));
+    }
+}
+
+#[test]
 fn key_point_wrong_extent_class_stays_unresolved() {
     let result = extrusion(EXTRUDE, 72.0, 2.0, Slot::Double(0.02));
     assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));

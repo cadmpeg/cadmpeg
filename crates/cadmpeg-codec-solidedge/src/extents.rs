@@ -370,12 +370,18 @@ fn extrude(
             }
         }
     } else if is(kind, KIND_KEY_POINT) {
+        let limit = Box::new(key_point_limit(cluster, types, object, end)?);
         if both {
-            return Err("a key point extent has two sides".to_owned());
-        }
-        Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(key_point_limit(cluster, types, object, end)?),
+            Span::Symmetric {
+                amount: None,
+                measure: None,
+                limit: Some(limit),
+            }
+        } else {
+            Span::Between {
+                start: Box::new(Limit::AtOrigin),
+                end: limit,
+            }
         }
     } else if through {
         let limit = || {
@@ -714,10 +720,25 @@ pub(crate) fn project(
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 let operation = extrude(cluster, types, &object, end, cut, &sketches)?;
-                if matches!(&operation, FeatureOperation::Extrude(extrude)
-                    if matches!(&extrude.span, Some(Span::Between { end, .. })
-                        if matches!(end.as_ref(), Limit::ToPoint(_))))
-                {
+                let (key_point, both) = match &operation {
+                    FeatureOperation::Extrude(extrude) => match &extrude.span {
+                        Some(Span::Between { end, .. }) => {
+                            (matches!(end.as_ref(), Limit::ToPoint(_)), false)
+                        }
+                        Some(Span::Symmetric {
+                            limit: Some(limit), ..
+                        }) => (matches!(limit.as_ref(), Limit::ToPoint(_)), true),
+                        _ => (false, false),
+                    },
+                    _ => (false, false),
+                };
+                if key_point && both {
+                    losses.push(SolidEdgeLossCode::FeatureKeyPointSidesAssumed.note(format!(
+                        "feature object {:#x}: the extent to both sides is assumed to reach the key point on one side and the same distance on the other",
+                        entry.object
+                    )));
+                }
+                if key_point {
                     losses.push(SolidEdgeLossCode::FeatureKeyPointPickAssumed.note(
                         format!("feature object {:#x}: the key point limit uses the topology proxy identifier as a native vertex pick; its portable persistent topology reference is not resolved", entry.object)
                     ));

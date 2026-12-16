@@ -499,6 +499,10 @@ store a second model point. The feature keeps its side value at name-end
 and a native vertex pick that names the proxy object. It charges
 `feature.key-point-pick-assumed` because the proxy identifier is used as
 the pick name and its portable persistent topology reference is unresolved.
+With side `3` the object names one point and the feature names no second
+limit. The decoder reads a symmetric extent whose limit is that point and
+charges `feature.key-point-sides-assumed`: side `3` extends every other
+extruded extent equally to both sides.
 The retained finite depth does not replace the point limit. A wrong extent
 or proxy class, a wrong geometry class, or a non-finite point leaves the
 feature unresolved with `feature.extent-unread`.
@@ -549,6 +553,10 @@ The decoder reads hole extent kind `14` as `Limit::Next`, with
 `feature.hole-extent-assumed`. This reading applies the extent enumeration
 in §6.2 to the hole slot at name-end + 208. It does not use the retained
 finite depth as a limit. Other unlisted extent kinds stay unresolved.
+
+The decoder reads hole side `3` as drilling against the profile normal,
+with `feature.hole-side-assumed`. This assumption is specific to holes;
+side `3` retains its two-sided meaning for extruded features (§6.2).
 
 Each `CLSID_JHole2d` member of the profile is one hole position. Its `f64`
 values at object offsets 8 and 16 are the position x and y in the profile
