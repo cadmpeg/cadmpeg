@@ -16,6 +16,18 @@ pub(crate) enum SolidEdgeLossCode {
     DrawingSheetNameUnread,
     DrawingSheetDimensionsUnread,
     DrawingContentUnread,
+    DrawingViewFormUnread,
+    DrawingViewPrefixAssumed,
+    DrawingViewDirectionUnread,
+    DrawingViewXDirectionUnread,
+    DrawingViewDerivationUnread,
+    DrawingViewProjectionUnread,
+    DrawingViewModelUnread,
+    DrawingViewOwnerUnread,
+    DrawingViewScaleUnread,
+    DrawingViewPositionUnread,
+    DrawingViewRotationUnread,
+
 
     BodiesPending,
     UnitsUnread,
@@ -116,6 +128,46 @@ impl SolidEdgeLossCode {
             }
             Self::DrawingSheetDimensionsUnread => (
                 "drawing.sheet-dimensions-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingViewPrefixAssumed => (
+                "drawing.view-prefix-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingViewFormUnread => {
+                ("drawing.view-form-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::DrawingViewDirectionUnread => (
+                "drawing.view-direction-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingViewXDirectionUnread => (
+                "drawing.view-x-direction-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingViewDerivationUnread => (
+                "drawing.view-derivation-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingViewProjectionUnread => (
+                "drawing.view-projection-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingViewModelUnread => {
+                ("drawing.view-model-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::DrawingViewOwnerUnread => {
+                ("drawing.view-owner-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::DrawingViewScaleUnread => {
+                ("drawing.view-scale-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::DrawingViewPositionUnread => (
+                "drawing.view-position-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingViewRotationUnread => (
+                "drawing.view-rotation-unread",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::DrawingContentUnread => {

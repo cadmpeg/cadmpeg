@@ -479,6 +479,8 @@ An input-anchored Thread face pick immediately after a stored Base Feature resol
 
 An archived body-history record can retain its entity-name chain at the start of its tokens. The matching chain is record framing. Both the transition geometry-change flag and the body-history tail comparison use the fields after that chain. A change to the attribute link alone preserves geometry; a change to a body topology reference changes geometry. An identifier that differs from the entity-name chain remains a payload field.
 
+A feature scope owns every state of its validated output transition interval, not only its final state. The body-history gap check includes these intermediate states when the complete interval resolves to output bodies. It keeps the final state as the feature output anchor. An unresolved interval supplies no intermediate anchors.
+
 The owner of a face in a history state is the body whose regions list a shell that lists the face. A face that no shell lists, or that shells of two bodies list, has no owner in that state.
 
 An exact intcurve cache and the point records of its incident edge vertices use the same model coordinate frame. The body transform applies to both. A tolerant vertex point represents the endpoints of all incident edge curves within its vertex tolerance. A disagreement supplies no additional translation, scale, parameter map, or replacement point. The two spring support slots and their pcurves remain ordered and independent of the solved 3D cache.

@@ -10,13 +10,15 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode as Loss;
 use crate::psm::{Cluster, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TABLE_STREAM};
 use cadmpeg_container::compound::CompoundSnapshot;
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingDefinition, DrawingId, DrawingSet, SetSheet, Sheet, SheetSize,
+    Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, SetSheet, Sheet, SheetSize,
+    View as DrawingView, ViewDerivation,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
+use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
 pub(crate) fn is_drawing<'a>(
@@ -103,6 +105,7 @@ fn transfer(cluster: &Cluster<'_>, types: &TypeTable, ir: &mut CadIr, losses: &m
     let mut set = DrawingSet::default();
     let mut seen = std::collections::BTreeSet::new();
     let mut found = false;
+    let mut owners = std::collections::BTreeMap::<u32, Vec<DrawingId>>::new();
     for object in cluster
         .objects()
         .filter(|o| types.class_name(o.form, o.flags) == Some("CLSID_JSheetGroup"))
@@ -137,6 +140,9 @@ fn transfer(cluster: &Cluster<'_>, types: &TypeTable, ir: &mut CadIr, losses: &m
             if !seen.insert(target.id) {
                 continue;
             }
+            for reference in sheet_references(target.bytes) {
+                owners.entry(reference).or_default().push(id(target.id));
+            }
             let (name, size) = sheet(target.bytes, losses);
             let mut drawing = Drawing::new(
                 id(target.id),
@@ -156,9 +162,178 @@ fn transfer(cluster: &Cluster<'_>, types: &TypeTable, ir: &mut CadIr, losses: &m
     if !found {
         losses.push(Loss::DrawingSheetReferenceUnresolved.note("working sheet group is absent"));
     }
+    views(cluster, types, &owners, ir, losses);
     ir.model
         .drawings
         .push(Drawing::new(id(0), DrawingDefinition::Set(set)));
+}
+
+use crate::layout::{
+    drawing_view_header as header, drawing_view_numeric as numeric,
+    drawing_view_orientation as orientation,
+};
+
+fn view_prefix(body: &[u8]) -> Option<[usize; 6]> {
+    let label_count = View::u32_le_at(body, header::LABEL_BYTES)?;
+    if label_count % 2 != 0 {
+        return None;
+    }
+    let label_bytes = bounded_len(u64::from(label_count), 1, body.get(header::LEN..)?.len())?;
+    let scale_count_at = header::LEN.checked_add(label_bytes)?;
+    let scale_count = View::u32_le_at(body, scale_count_at)?;
+    if scale_count % 2 != 0 {
+        return None;
+    }
+    let scale_start = scale_count_at.checked_add(4)?;
+    let scale_bytes = bounded_len(u64::from(scale_count), 1, body.get(scale_start..)?.len())?;
+    let base = scale_start.checked_add(scale_bytes)?.checked_add(4)?;
+    let prefix = body.get(base..base.checked_add(numeric::LEN)?)?;
+    if ![
+        numeric::DIAGONAL_X,
+        numeric::DIAGONAL_Y,
+        numeric::DIAGONAL_Z,
+    ]
+    .into_iter()
+    .all(|at| View::f64_le_at(prefix, at) == Some(1.0))
+    {
+        return None;
+    }
+    Some([
+        base.checked_add(numeric::DIAGONAL_X)?,
+        base.checked_add(numeric::DIAGONAL_Y)?,
+        base.checked_add(numeric::DIAGONAL_Z)?,
+        base.checked_add(numeric::X)?,
+        base.checked_add(numeric::Y)?,
+        base.checked_add(numeric::SCALE)?,
+    ])
+}
+
+fn view_rotation(body: &[u8], x_offset: usize) -> Option<Angle> {
+    let base = x_offset.checked_sub(numeric::X)?;
+    if base != orientation::NUMERIC_BASE {
+        return None;
+    }
+    View::f64_le_at(body, orientation::ROTATION).and_then(Angle::new)
+}
+
+fn view_derivation(body: &[u8]) -> Option<ViewDerivation> {
+    match (
+        body.get(header::KIND).copied()?,
+        View::u32_le_at(body, header::RELATED_KIND)?,
+    ) {
+        (5, 7) => Some(ViewDerivation::Detail {
+            of: None,
+            mark: None,
+            center: None,
+            radius: None,
+        }),
+        (4, 6) => Some(ViewDerivation::Section {
+            of: None,
+            mark: None,
+            origin: None,
+            normal: None,
+        }),
+        _ => None,
+    }
+}
+
+fn views(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    owners: &std::collections::BTreeMap<u32, Vec<DrawingId>>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    for object in cluster
+        .objects()
+        .filter(|o| types.class_name(o.form, o.flags) == Some("CLSID_JDrawingView3d"))
+    {
+        for code in [
+            Loss::DrawingViewDirectionUnread,
+            Loss::DrawingViewXDirectionUnread,
+            Loss::DrawingViewProjectionUnread,
+            Loss::DrawingViewModelUnread,
+        ] {
+            losses.push(code.note(format!("view {} field is unread", object.id)));
+        }
+        let body = &object.bytes[crate::layout::object_frame::LEN..];
+        let mut view = DrawingView::default();
+        let mut position = None;
+        let mut rotation = None;
+        view.derivation = view_derivation(body);
+        if view.derivation.is_none() {
+            losses.push(Loss::DrawingViewDerivationUnread.note("view derivation is unread"));
+        }
+        let offsets = view_prefix(body);
+        if let Some([_, _, _, x, y, scale]) = offsets {
+            losses.push(
+                Loss::DrawingViewPrefixAssumed
+                    .note("identity diagonal selects the view numeric prefix"),
+            );
+            rotation = view_rotation(body, x);
+            view.scale = View::f64_le_at(body, scale).and_then(PositiveReal::new);
+            position = View::f64_le_at(body, x)
+                .zip(View::f64_le_at(body, y))
+                .and_then(|(x, y)| FiniteVector::new([x * 1000.0, y * 1000.0]));
+            if view.scale.is_none() {
+                losses.push(Loss::DrawingViewScaleUnread.note("view scale is invalid"));
+            }
+            if position.is_none() {
+                losses.push(Loss::DrawingViewPositionUnread.note("view position is invalid"));
+            }
+        } else {
+            losses.push(Loss::DrawingViewFormUnread.note("view prefix selector is unread"));
+        }
+        if rotation.is_none() {
+            losses.push(Loss::DrawingViewRotationUnread.note("view rotation is unread or invalid"));
+        }
+        let drawing = id(object.id);
+        if let Some([owner]) = owners.get(&object.id).map(Vec::as_slice) {
+            if let Some(sheet) = ir.model.drawings.iter_mut().find_map(|record| {
+                if record.id == *owner {
+                    if let DrawingDefinition::Sheet(sheet) = &mut record.definition {
+                        return Some(sheet);
+                    }
+                }
+                None
+            }) {
+                sheet.items.push(Placed {
+                    drawing: drawing.clone(),
+                    position,
+                    rotation,
+                });
+            }
+        } else {
+            let reason = if owners.contains_key(&object.id) {
+                "more than one sheet reference list names the view"
+            } else {
+                "no sheet reference list names the view"
+            };
+            losses.push(Loss::DrawingViewOwnerUnread.note(format!("view {}: {reason}", object.id)));
+        }
+        ir.model.drawings.push(Drawing::new(
+            drawing,
+            DrawingDefinition::View(Box::new(view)),
+        ));
+    }
+}
+
+fn sheet_references(bytes: &[u8]) -> std::collections::BTreeSet<u32> {
+    let mut references = std::collections::BTreeSet::new();
+    let mut offset = refs::FIRST_REFERENCE;
+    while let Some(reference) = View::u32_le_at(bytes, offset) {
+        if reference == 0 {
+            break;
+        }
+        if reference != u32::MAX {
+            references.insert(reference);
+        }
+        let Some(next) = offset.checked_add(4) else {
+            break;
+        };
+        offset = next;
+    }
+    references
 }
 
 fn sheet(bytes: &[u8], losses: &mut Vec<LossNote>) -> (Option<String>, Option<SheetSize>) {
