@@ -313,6 +313,33 @@ fn eight_byte_padded_scalar_reads_the_value_and_its_own_identifier() {
 }
 
 #[test]
+fn an_eight_byte_padded_scalar_whose_trailer_opens_with_a_class_token_holds_its_f64() {
+    let mut payload = Vec::new();
+    payload.extend_from_slice(NAME_MARKER);
+    payload.push(2);
+    for unit in "D3".encode_utf16() {
+        payload.extend_from_slice(&unit.to_le_bytes());
+    }
+    payload.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
+    payload.extend_from_slice(&[0; 8]);
+    let value_offset = payload.len();
+    payload.extend_from_slice(&0.00762_f64.to_le_bytes());
+    let trailer = payload.len();
+    payload.resize(trailer + 24, 0);
+    payload[trailer..trailer + 3].copy_from_slice(&[0x00, 0x34, 0x81]);
+    let names = decoded_names(&payload);
+    let scalars = named_scalars(&payload, "lane", &names).unwrap();
+    let [scalar] = scalars.as_slice() else {
+        panic!("expected one scalar");
+    };
+    assert_eq!(scalar.value.unwrap().get(), 0.00762);
+    assert_eq!(
+        scalar.offset,
+        cadmpeg_core::decode::u64_from_index(value_offset)
+    );
+}
+
+#[test]
 fn a_padded_value_only_scalar_whose_trailer_opens_with_a_class_reference_holds_its_f64() {
     // A class token (`0x8134`) or a class declaration after a zero byte.
     let token = [0x00, 0x34, 0x81];
