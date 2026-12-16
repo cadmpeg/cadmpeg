@@ -419,7 +419,7 @@ Writer round-trip tests compare measured geometry via `cadmpeg_measure::test_sup
 
 The findings pass resolves face boundaries, regions, and witnesses, integrates areas and volume/closure fluxes on closed shells (using closed-form `h A / 3` and `n A` on planes), and uses the measurement pass allowance (`MAX_FACE_MEASURE_WORK` per face, `MAX_EDGE_MEASURE_WORK` per edge). Session resource refusals fail at stage `check`.
 
-Unsupported geometry alone does not count toward `measurement_incomplete`. For example, a ring on a NURBS surface periodic only in `v` has no supported region rule: the pass can check ring and pcurve order, but the loop normal and face flux remain indeterminate. A lower count does not imply that more orientations or volumes were determined.
+Unsupported geometry alone does not count toward `measurement_incomplete`. For example, a ring on a doubly periodic NURBS surface or a periodic NURBS surface with an implicit outer boundary has no supported region rule: the pass can check ring and pcurve order, but the loop normal and face flux remain indeterminate. A lower count does not imply that more orientations or volumes were determined.
 
 ### Declared geometry quantities
 

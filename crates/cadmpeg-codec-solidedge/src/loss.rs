@@ -103,6 +103,7 @@ pub(crate) enum SolidEdgeLossCode {
     BodyConstruction,
     FeatureDressupUnread,
     FeatureThreadUnread,
+    FeatureThreadDepthAssumed,
     FeatureSelectionUnread,
     BodyRoleAssumed,
     BodyDisplayUnread,
@@ -239,6 +240,10 @@ impl SolidEdgeLossCode {
             Self::FeatureExtentUnread => ("feature.extent-unread", LossTaxonomy::RecordNotTyped),
             Self::FeatureDressupUnread => ("feature.dressup-unread", LossTaxonomy::RecordNotTyped),
             Self::FeatureThreadUnread => ("feature.thread-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureThreadDepthAssumed => (
+                "feature.thread-depth-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::FeatureSelectionUnread => {
                 ("feature.selection-unread", LossTaxonomy::RecordNotTyped)
             }

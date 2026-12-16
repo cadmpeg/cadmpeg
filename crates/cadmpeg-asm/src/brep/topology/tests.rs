@@ -647,8 +647,10 @@ fn history_pcurve_use_has_no_invented_parameter_interval() {
 #[test]
 fn history_reaches_cacheless_helix_constructions_from_face_and_wire_edges() {
     let mut edge = ref_record(3, "edge", &[-1, -1, -1, 5, 0, 6, 0, -1, 4]);
-    std::sync::Arc::make_mut(&mut edge.tokens)[4] = Token::Double(0.0);
-    std::sync::Arc::make_mut(&mut edge.tokens)[6] = Token::Double(std::f64::consts::TAU);
+    edge.tokens.with_mut(|tokens| {
+        tokens[4] = Token::Double(0.0);
+        tokens[6] = Token::Double(std::f64::consts::TAU);
+    });
     let curve = Record {
         index: 4,
         name: "intcurve-curve".into(),
@@ -740,8 +742,10 @@ fn a_cacheless_helix_with_a_zero_axis_states_the_radial_plane_normal_and_counts_
         ),
     ] {
         let mut edge = ref_record(3, "edge", &[-1, -1, -1, 5, 0, 6, 0, -1, 4]);
-        std::sync::Arc::make_mut(&mut edge.tokens)[4] = Token::Double(0.0);
-        std::sync::Arc::make_mut(&mut edge.tokens)[6] = Token::Double(std::f64::consts::FRAC_PI_4);
+        edge.tokens.with_mut(|tokens| {
+            tokens[4] = Token::Double(0.0);
+            tokens[6] = Token::Double(std::f64::consts::FRAC_PI_4);
+        });
         let curve = Record {
             index: 4,
             name: "intcurve-curve".into(),
