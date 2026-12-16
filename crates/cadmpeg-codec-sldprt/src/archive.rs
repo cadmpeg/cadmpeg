@@ -1219,15 +1219,6 @@ pub(crate) fn first_map_index(payload: &[u8]) -> u32 {
         .unwrap_or_default()
 }
 
-/// The bytes of every class declaration of `payload`, in stream order: each
-/// from its `ff ff` to the end of its class name.
-pub(crate) fn declaration_spans(payload: &[u8]) -> Vec<std::ops::Range<usize>> {
-    declarations(payload)
-        .into_iter()
-        .map(|declaration| declaration.offset..declaration.body)
-        .collect()
-}
-
 /// Every class declaration, in stream order.
 fn declarations(payload: &[u8]) -> Vec<Declaration<'_>> {
     let mut found = Vec::new();

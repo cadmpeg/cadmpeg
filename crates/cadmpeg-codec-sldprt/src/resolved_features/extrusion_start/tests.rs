@@ -85,7 +85,7 @@ fn payload(kind: u32, declared: bool, with_word: bool) -> Vec<u8> {
 }
 
 fn condition_of(payload: &[u8]) -> Option<StartCondition> {
-    object_condition(payload, 0..payload.len(), &start_tokens(payload))
+    object_condition(payload, 0..payload.len(), &start_tokens(payload, &[]))
 }
 
 /// The history properties the enrichment gives the extrusion in `payload`.
@@ -145,8 +145,13 @@ fn enriched(payload: Vec<u8>) -> BTreeMap<cadmpeg_core::text::NonBlankString, St
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    enrich_history_extrusion_terminations(&ctx, &mut histories, std::slice::from_ref(&lane))
-        .unwrap();
+    enrich_history_extrusion_terminations(
+        &ctx,
+        &mut histories,
+        std::slice::from_ref(&lane),
+        &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+    )
+    .unwrap();
     histories[0].features[0].properties.clone()
 }
 
@@ -248,29 +253,24 @@ fn a_drafted_tail_precedes_a_start_whose_token_a_plain_block_gives() {
     ] {
         let (payload, drafted) = drafted_block(payload(0, false, true), &tail);
         assert_eq!(
-            start_tokens(&payload).identified,
+            start_tokens(&payload, &[]),
             vec![u16::from_le_bytes(START_TOKEN)]
         );
         assert_eq!(
-            object_starts(&payload, 0..payload.len(), &start_tokens(&payload)),
+            object_starts(&payload, 0..payload.len(), &start_tokens(&payload, &[])),
             vec![(BLOCK_AT + WORD_BLOCK_LEN + 2, 0), (drafted + 2, 5)]
         );
         let (alone, _) = drafted_block(vec![0; BLOCK_AT], &tail);
-        assert_eq!(start_tokens(&alone).identified, Vec::<u16>::new());
+        assert_eq!(start_tokens(&alone, &[]), Vec::<u16>::new());
         assert_eq!(condition_of(&alone), None);
     }
 }
 
-/// A lane that opens with the map count `count`, declares one other class,
-/// holds `words` and then declares the start class, followed by a drafted
-/// tail and a start object of the class token `token`.
-fn declared_lane(count: u32, words: &[u16], token: u16) -> (Vec<u8>, usize) {
-    let mut payload = count.to_le_bytes().to_vec();
-    payload.extend_from_slice(b"\xff\xff\x01\x00\x07\x00moAny_c");
-    for word in words {
-        payload.extend_from_slice(&[0x5a, 0x5a]);
-        payload.extend_from_slice(&word.to_le_bytes());
-    }
+/// A lane that declares the start class, then holds a drafted tail and an
+/// object of the class token `token`; and where the type word of that object
+/// starts.
+fn declared_lane(token: u16) -> (Vec<u8>, usize) {
+    let mut payload = 0x100u32.to_le_bytes().to_vec();
     payload.extend_from_slice(DECLARATION);
     payload.extend_from_slice(&[0; 40]);
     payload.extend_from_slice(&[0x5a; 40]);
@@ -280,44 +280,20 @@ fn declared_lane(count: u32, words: &[u16], token: u16) -> (Vec<u8>, usize) {
     let after = payload.len();
     payload.extend_from_slice(&token.to_le_bytes());
     payload.extend_from_slice(&[0; 40]);
-    (payload, after)
+    (payload, after + 2)
 }
 
 #[test]
-fn a_lane_that_declares_the_start_class_admits_its_tokens_by_map_index() {
-    // Count 0x100, one earlier declaration (two indices), two class tokens
-    // below the bound: the class holds an index from 0x102 to 0x104.
-    let words = [0x8010, 0x8101, 0x9000];
-    for (token, admitted) in [
-        (0x8102, true),
-        (0x8104, true),
-        (0x8101, false),
-        (0x8105, false),
-        (0xbff0, false),
-    ] {
-        let (payload, after) = declared_lane(0x100, &words, token);
-        let starts = object_starts(&payload, 0..payload.len(), &start_tokens(&payload));
+fn a_drafted_tail_precedes_a_start_of_the_tag_the_walk_gives_the_class() {
+    for (walked, admitted) in [(&[0x8102u16][..], true), (&[0x8103], false), (&[], false)] {
+        let (payload, body) = declared_lane(0x8102);
+        let starts = object_starts(&payload, 0..payload.len(), &start_tokens(&payload, walked));
         assert_eq!(
-            starts.iter().any(|&(body, _)| body == after + 2),
+            starts.iter().any(|&(at, _)| at == body),
             admitted,
-            "{token:#06x}"
+            "{walked:?}"
         );
     }
-}
-
-#[test]
-fn a_token_before_the_start_class_declaration_names_no_start() {
-    let (declared, _) = declared_lane(0x100, &[], 0x8102);
-    let mut payload = declared[..4].to_vec();
-    payload.extend_from_slice(&[0; 22]);
-    payload.extend_from_slice(&1u32.to_le_bytes());
-    payload.extend_from_slice(&[0; 4]);
-    let before = payload.len();
-    payload.extend_from_slice(&0x8102u16.to_le_bytes());
-    payload.extend_from_slice(&[0; 40]);
-    payload.extend_from_slice(&declared[4..]);
-    let starts = object_starts(&payload, 0..payload.len(), &start_tokens(&payload));
-    assert!(starts.iter().all(|&(body, _)| body != before + 2));
 }
 
 #[test]
@@ -337,7 +313,7 @@ fn a_declared_start_object_is_a_start_after_any_block() {
 fn a_start_found_by_its_block_and_by_its_declaration_counts_once() {
     let payload = payload(0, true, true);
     assert_eq!(
-        object_starts(&payload, 0..payload.len(), &start_tokens(&payload)).len(),
+        object_starts(&payload, 0..payload.len(), &start_tokens(&payload, &[])).len(),
         1
     );
 }
@@ -352,7 +328,7 @@ fn a_drafted_tail_after_another_block_precedes_a_start_of_a_known_token() {
         let after = payload.len();
         payload.extend_from_slice(&token);
         payload.extend_from_slice(&[0; 40]);
-        let found = object_starts(&payload, 0..payload.len(), &start_tokens(&payload));
+        let found = object_starts(&payload, 0..payload.len(), &start_tokens(&payload, &[]));
         assert_eq!(found.len(), starts);
         assert_eq!(
             found.iter().any(|&(body, _)| body == after + 2),

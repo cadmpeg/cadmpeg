@@ -35,13 +35,8 @@ const HANDLE_RUN_WORDS: std::ops::RangeInclusive<usize> = 2..=3;
 /// The direct class declaration of a `moFromEndSpec_c` object.
 const DECLARATION: &[u8] = b"\xff\xff\x01\x00\x0f\x00moFromEndSpec_c";
 
-/// Bit 15 of a class token.
-const CLASS_TAG_BIT: u16 = 0x8000;
-/// The length of the map count a lane payload opens with.
-const MAP_COUNT_LEN: usize = 4;
-/// The map indices a class declaration takes: the class's, and the object's
-/// it opens.
-const DECLARATION_INDICES: u32 = 2;
+/// The class of a start object.
+const CLASS: &str = "moFromEndSpec_c";
 
 /// History property naming a start that is not the profile plane.
 pub(crate) const START_CONDITION: &str = "StartCondition";
@@ -213,100 +208,56 @@ fn identified_starts(payload: &[u8], span: std::ops::Range<usize>) -> Vec<(usize
     starts
 }
 
-/// The class tokens that identify a start object after a drafted tail.
-#[derive(Debug)]
-pub(crate) struct StartTokens {
-    /// The tokens of the start objects that follow an extrusion block with a
-    /// zero pointer slot anywhere in the lane payload.
-    identified: Vec<u16>,
-    /// Where the lane declares the start class itself, and the map indices
-    /// that the class can hold.
-    declared: Option<(usize, std::ops::RangeInclusive<u32>)>,
-}
+/// The class tags that the walk of each lane gives the start class, by lane
+/// id. The walk numbers the classes of the lane exactly up to where it stops,
+/// so a lane whose walk stops before it declares the start class has none.
+#[derive(Debug, Default)]
+pub(crate) struct WalkedStartTags(std::collections::HashMap<String, Vec<u16>>);
 
-impl StartTokens {
-    /// Whether the class token `token` at `object` names the start class.
-    fn admits(&self, object: usize, token: u16) -> bool {
-        self.identified.contains(&token)
-            || self
-                .declared
-                .as_ref()
-                .is_some_and(|(declaration, indices)| {
-                    object > *declaration
-                        && is_class_token(token)
-                        && indices.contains(&u32::from(token & !CLASS_TAG_BIT))
-                })
+impl WalkedStartTags {
+    /// The tags that the lane walks of `exact` give the start class.
+    pub(crate) fn of(exact: &super::profiles::ExactProfiles) -> Self {
+        Self(exact.class_tags(CLASS))
+    }
+
+    /// The tags that the walk of the lane `lane` gives the start class.
+    pub(crate) fn lane(&self, lane: &str) -> &[u16] {
+        self.0.get(lane).map_or(&[], Vec::as_slice)
     }
 }
 
-/// The class tokens of the lane: those of the start objects that follow an
-/// extrusion block with a zero pointer slot, and the map indices of the start
-/// class where the lane declares it.
-pub(crate) fn start_tokens(payload: &[u8]) -> StartTokens {
-    let mut identified = identified_starts(payload, 0..payload.len())
+/// The class tokens of the start objects of a lane: those of the start
+/// objects that follow an extrusion block with a zero pointer slot anywhere in
+/// the lane payload, and `walked`, the tags that the walk of the lane gives
+/// the start class.
+pub(crate) fn start_tokens(payload: &[u8], walked: &[u16]) -> Vec<u16> {
+    let mut tokens = identified_starts(payload, 0..payload.len())
         .into_iter()
         .filter_map(|(body, _)| View::u16_le_at(payload, body.checked_sub(2)?))
+        .chain(walked.iter().copied())
         .filter(|&token| is_class_token(token))
         .collect::<Vec<_>>();
-    identified.sort_unstable();
-    identified.dedup();
-    let declared = memchr::memmem::find(payload, DECLARATION)
-        .and_then(|declaration| Some((declaration, declared_indices(payload, declaration)?)));
-    StartTokens {
-        identified,
-        declared,
-    }
-}
-
-/// The map indices that the class the lane declares at `declaration` can
-/// hold. The lane continues the map of its configuration from the count it
-/// opens with, and the class takes the index that the map holds at its
-/// declaration. Each earlier declaration takes two indices, and each earlier
-/// class token can open an object, which takes one: the index is at least the
-/// count plus two for each earlier declaration, and at most that sum plus one
-/// for each earlier word with bit 15 set whose index is below the bound
-/// reached at it. `None` for a lane that opens with no count.
-fn declared_indices(payload: &[u8], declaration: usize) -> Option<std::ops::RangeInclusive<u32>> {
-    let count = crate::archive::resolved_count(payload)?;
-    let mut spans = crate::archive::declaration_spans(payload)
-        .into_iter()
-        .peekable();
-    let (mut low, mut high) = (count, count);
-    let mut at = MAP_COUNT_LEN;
-    while at < declaration {
-        while spans.next_if(|span| span.start < at).is_some() {}
-        if let Some(span) = spans.next_if(|span| span.start == at) {
-            low = low.checked_add(DECLARATION_INDICES)?;
-            high = high.checked_add(DECLARATION_INDICES)?;
-            at = span.end;
-            continue;
-        }
-        if View::u16_le_at(payload, at)
-            .is_some_and(|word| is_class_token(word) && u32::from(word & !CLASS_TAG_BIT) < high)
-        {
-            high = high.checked_add(1)?;
-        }
-        at += 1;
-    }
-    Some(low..=high)
+    tokens.sort_unstable();
+    tokens.dedup();
+    tokens
 }
 
 /// The start objects written inside `span` of the lane payload: where each
 /// type word starts, and the type. A start object follows an extrusion block,
 /// or names its class by the direct declaration. A drafted tail also precedes
-/// a start object when `tokens`, the lane's [`start_tokens`], admit the class
-/// token after it.
+/// a start object when the class token after it is one of `tokens`, the
+/// lane's [`start_tokens`].
 pub(crate) fn object_starts(
     payload: &[u8],
     span: std::ops::Range<usize>,
-    tokens: &StartTokens,
+    tokens: &[u16],
 ) -> Vec<(usize, u32)> {
     let end = span.end.min(payload.len());
     let mut starts = identified_starts(payload, span.clone());
     starts.extend(
         (span.start..end)
             .filter(|&object| {
-                View::u16_le_at(payload, object).is_some_and(|token| tokens.admits(object, token))
+                View::u16_le_at(payload, object).is_some_and(|token| tokens.contains(&token))
                     && drafted_tail_ends_at(payload, object)
             })
             .filter_map(|object| start_at(payload, object))
@@ -393,7 +344,7 @@ pub(crate) fn block74_at(payload: &[u8], offset: usize) -> bool {
 pub(crate) fn object_condition(
     payload: &[u8],
     span: std::ops::Range<usize>,
-    tokens: &StartTokens,
+    tokens: &[u16],
 ) -> Option<StartCondition> {
     let conditions = object_starts(payload, span, tokens)
         .into_iter()

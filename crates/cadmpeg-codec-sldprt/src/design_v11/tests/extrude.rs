@@ -597,9 +597,10 @@ fn a_draft_whose_text_is_no_angle_is_unread_unless_it_holds_the_depth() {
     assert!(boss.unread("the draft of an extrude"));
 }
 
-/// The solid takes a reversal back where it contradicts it, adds one where
-/// it confirms it, and otherwise the reversal of a join, with one direction
-/// or two, is stated.
+/// The solid takes a reversal back where it contradicts it, the end caps of
+/// a two-direction join add one where they show it, and otherwise the
+/// reversal of a join, with one direction or two, is stated. A solid that
+/// overrules the record is charged.
 #[test]
 fn an_extrude_travels_as_its_record_and_its_solid_state() {
     let reversed = Some(Dimension::Literal(true));
@@ -639,6 +640,14 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
             normal(reversed),
         ),
         (BooleanOp::Join, true, &two, &both, Some(6.0), normal(None)),
+        (
+            BooleanOp::Join,
+            false,
+            &two,
+            &both,
+            Some(4.0),
+            normal(Some(Dimension::Literal(true))),
+        ),
         (BooleanOp::Join, true, &one, &blind, Some(0.0), normal(None)),
         (
             BooleanOp::Join,
@@ -689,14 +698,18 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
         );
         assert_eq!(
             boss.noted(SldprtLossCode::FeatureExtrudeReversalContradicted),
-            flagged && start.is_some() && expected == normal(None)
+            joins
+                && start.is_some()
+                && expected.is_some()
+                && (expected == normal(None)) == reversal
         );
     }
 }
 
-/// A two-direction cut without a stored travel takes the side of its first
-/// depth from its reversal flag, as a one-direction cut does: flag `0`
-/// travels against the profile normal and flag `1` along it.
+/// A two-direction cut without a stored travel or a solid takes the side of
+/// its first depth from its reversal flag, as a one-direction cut does: flag
+/// `0` travels against the profile normal, as an assumed reversal, and flag
+/// `1` along it, with the side of the reversed cut unread.
 #[test]
 fn the_flag_sets_the_first_side_of_a_two_direction_cut() {
     let two = Termination::BlindTwoDirections {
@@ -723,7 +736,11 @@ fn the_flag_sets_the_first_side_of_a_two_direction_cut() {
             Some(ExtrudeDirection::ProfileNormal { reversed: expected }),
             "{reversal}"
         );
-        assert!(!boss.unread("the side of a reversed cut"));
+        assert_eq!(boss.unread("the side of a reversed cut"), reversal);
+        assert_eq!(
+            boss.noted(SldprtLossCode::FeatureExtrudeReversalAssumed),
+            !reversal
+        );
         let (start, end) = ends(&boss);
         assert!(boss.holds(end, "D1") && boss.holds(start, "D2"));
     }

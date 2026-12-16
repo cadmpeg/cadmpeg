@@ -40,9 +40,10 @@ const EPS_CONFIGURATION_ALIGN_CONFIGURATION_PARAMETER_KINDS_E9: f64 = 1.0e-9;
 /// directions lives in the callers, around the shared calls below, not inside
 /// this prefix.
 #[derive(Clone, Copy)]
-pub(crate) enum HistoryEnrichment {
-    /// Decode path: includes `enrich_history_hole_constructions`.
-    Read,
+pub(crate) enum HistoryEnrichment<'a> {
+    /// Decode path: includes `enrich_history_hole_constructions`, and reads
+    /// the start objects by the start class tags of the lane walks.
+    Read(&'a crate::resolved_features::extrusion_start::WalkedStartTags),
     /// Write path and configuration reprojection: omits hole constructions.
     Write,
 }
@@ -82,11 +83,16 @@ pub(crate) fn enrich_history_semantic(
     lanes: &[crate::records::FeatureInputLane],
     supplemental_lanes: &[crate::records::FeatureInputLane],
     pmi_dimensions: &[crate::records::PmiDimension],
-    mode: HistoryEnrichment,
+    mode: HistoryEnrichment<'_>,
     length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
 ) -> Result<(Datums, Vec<cadmpeg_ir::report::loss::LossNote>), cadmpeg_core::CodecError> {
+    let unwalked = crate::resolved_features::extrusion_start::WalkedStartTags::default();
+    let walked = match mode {
+        HistoryEnrichment::Read(walked) => walked,
+        HistoryEnrichment::Write => &unwalked,
+    };
     crate::resolved_features::terminations::enrich_history_extrusion_terminations(
-        ctx, histories, lanes,
+        ctx, histories, lanes, walked,
     )?;
     let ambiguous_body_features =
         crate::resolved_features::terminations::enrich_history_combine_selections(
@@ -102,7 +108,7 @@ pub(crate) fn enrich_history_semantic(
     crate::resolved_features::direct_edits::enrich_history_move_face_translations(histories, lanes);
     crate::resolved_features::direct_edits::enrich_history_move_body_translations(histories, lanes);
     enrich_history_parameters_semantic(histories, lanes);
-    if matches!(mode, HistoryEnrichment::Read) {
+    if matches!(mode, HistoryEnrichment::Read(_)) {
         crate::resolved_features::holes::enrich_history_hole_constructions(histories, lanes);
         crate::resolved_features::holes::enrich_history_cosmetic_thread_diameters(histories, lanes);
     } else {
