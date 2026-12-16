@@ -140,22 +140,54 @@ impl BodySlotIndex {
         })
     }
 
-    pub(super) fn unique_history_state_pair(
+    pub(super) fn unique_history_state_pair_index(
         &self,
         state_id: i64,
         previous_state_id: i64,
-    ) -> Option<(&IndexedHistoryBodySlots, usize, usize)> {
+    ) -> Option<(usize, usize, usize)> {
         for require_direct in [true, false] {
-            let mut matches = self.histories.iter().filter_map(|history| {
-                history
-                    .state_pair(state_id, previous_state_id, require_direct)
-                    .map(|(state_idx, prev_idx)| (history, state_idx, prev_idx))
-            });
+            let mut matches = self
+                .histories
+                .iter()
+                .enumerate()
+                .filter_map(|(h_idx, history)| {
+                    history
+                        .state_pair(state_id, previous_state_id, require_direct)
+                        .map(|(state_idx, prev_idx)| (h_idx, state_idx, prev_idx))
+                });
             if let Some(first) = matches.next() {
                 return matches.next().is_none().then_some(first);
             }
         }
         None
+    }
+
+    pub(super) fn unique_history_state_pair(
+        &self,
+        state_id: i64,
+        previous_state_id: i64,
+    ) -> Option<(&IndexedHistoryBodySlots, usize, usize)> {
+        let (h_idx, state_idx, prev_idx) =
+            self.unique_history_state_pair_index(state_id, previous_state_id)?;
+        Some((&self.histories[h_idx], state_idx, prev_idx))
+    }
+
+    pub(super) fn unique_history_with_states(
+        &self,
+        state_id: i64,
+        previous_state_id: i64,
+    ) -> Option<usize> {
+        let mut matches = self
+            .histories
+            .iter()
+            .enumerate()
+            .filter(|(_, history)| {
+                history.unique_state(state_id).is_some()
+                    && history.unique_state(previous_state_id).is_some()
+            })
+            .map(|(h_idx, _)| h_idx);
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first)
     }
 
     pub(super) fn find_by_id(&self, id: &str) -> Option<&IndexedHistoryBodySlots> {
@@ -302,11 +334,15 @@ impl BodySlotIndex {
     }
 }
 
-fn scope_needs_full_histories(scope: &DesignParameterScope) -> bool {
+fn scope_needs_combine_history(scope: &DesignParameterScope) -> bool {
     scope.combine_operation().is_some_and(|combine| {
         combine.keep_tools
             && combine.operation == crate::records::feature::combine::BooleanKind::Join
-    }) || matches!(
+    })
+}
+
+fn scope_needs_move_face_history(scope: &DesignParameterScope) -> bool {
+    matches!(
         scope.payload(),
         crate::records::feature::scope::DesignScopePayload::MoveFace(Some(stored))
             if stored.preserves_orientation()
@@ -381,7 +417,7 @@ macro_rules! declare_records {
                     histories,
                     body_slots: BodySlotIndex::default(),
                 };
-                records.compact_histories(&[]);
+                records.compact_histories(&[], None);
                 Ok(records)
             }
         }
@@ -483,10 +519,87 @@ impl<'a, T: Clone> ByDocument<'a, T> {
 }
 
 impl Records {
-    /// Index tail-relevant history metadata and drop full `Vec<AsmHistory>`
-    /// when `design_v11` scopes need neither MoveFace/OffsetFaces nor
-    /// kept-tools Join Combine checks.
-    pub(crate) fn compact_histories(&mut self, tail_nodes: &[TailBodyNodes]) {
+    pub(super) fn effective_scope_previous_history_state_id(
+        &self,
+        scope: &DesignParameterScope,
+    ) -> Option<i64> {
+        if self.body_slots.is_populated() {
+            self.body_slots
+                .effective_scope_previous_history_state_id(scope)
+        } else {
+            crate::history_records::states::effective_scope_previous_history_state_id(
+                scope,
+                &self.histories,
+            )
+        }
+    }
+
+    fn histories_needed_for_scopes(&self, scope_histories: &HashMap<String, String>) -> Vec<bool> {
+        let mut keep = vec![false; self.histories.len()];
+        let by_id = self.histories.iter().enumerate().fold(
+            FastMap::<&str, Option<usize>>::default(),
+            |mut map, (idx, history)| {
+                map.entry(history.id.as_str())
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(Some(idx));
+                map
+            },
+        );
+        for scope in &self.design_parameter_scopes {
+            let is_combine = scope_needs_combine_history(scope);
+            let is_move_face = scope_needs_move_face_history(scope);
+            if !is_combine && !is_move_face {
+                continue;
+            }
+            let Some(state_id) = scope.history_state_id() else {
+                continue;
+            };
+            let Some(previous_state_id) = self
+                .body_slots
+                .effective_scope_previous_history_state_id(scope)
+            else {
+                continue;
+            };
+            if let Some(bound) = scope_histories.get(&scope.id) {
+                let Some(Some(h_idx)) = by_id.get(bound.as_str()).copied() else {
+                    continue;
+                };
+                let indexed = &self.body_slots.histories[h_idx];
+                if indexed.unique_state(state_id).is_some()
+                    && indexed.unique_state(previous_state_id).is_some()
+                {
+                    keep[h_idx] = true;
+                }
+                continue;
+            }
+            if is_combine {
+                if let Some((h_idx, _, _)) = self
+                    .body_slots
+                    .unique_history_state_pair_index(state_id, previous_state_id)
+                {
+                    keep[h_idx] = true;
+                }
+            }
+            if is_move_face {
+                if let Some(h_idx) = self
+                    .body_slots
+                    .unique_history_with_states(state_id, previous_state_id)
+                {
+                    keep[h_idx] = true;
+                }
+            }
+        }
+        keep
+    }
+
+    /// Index tail-relevant history metadata and retain only the `AsmHistory`
+    /// streams referenced by `MoveFace`, `OffsetFaces`, or kept-tools Join
+    /// `Combine` scopes when `scope_histories` is given.
+    pub(crate) fn compact_histories(
+        &mut self,
+        tail_nodes: &[TailBodyNodes],
+        scope_histories: Option<&HashMap<String, String>>,
+    ) {
         if !self.body_slots.is_populated() {
             self.body_slots = BodySlotIndex::build(
                 &self.histories,
@@ -495,14 +608,35 @@ impl Records {
                 Some(tail_nodes),
             );
         }
-        if !self.histories.is_empty()
-            && !self
-                .design_parameter_scopes
-                .iter()
-                .any(scope_needs_full_histories)
+        if self.histories.is_empty() {
+            return;
+        }
+        if self
+            .histories
+            .iter()
+            .all(|history| history.states().is_empty())
         {
             self.histories = Vec::new();
+            return;
         }
+        let Some(scope_histories) = scope_histories else {
+            if !self.design_parameter_scopes.iter().any(|scope| {
+                scope_needs_combine_history(scope) || scope_needs_move_face_history(scope)
+            }) {
+                self.histories = Vec::new();
+            }
+            return;
+        };
+        let keep = self.histories_needed_for_scopes(scope_histories);
+        if !keep.iter().any(|&needed| needed) {
+            self.histories = Vec::new();
+            return;
+        }
+        if keep.iter().all(|&needed| needed) {
+            return;
+        }
+        let mut iter = keep.into_iter();
+        self.histories.retain(|_| iter.next().unwrap_or(false));
     }
 
     /// The sketches of the records, whose planar sketches hold no profile.
@@ -575,5 +709,197 @@ impl Records {
         }
         out.sort();
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::records::feature::combine::{
+        BooleanKind, DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
+        DesignCombineOperation, DesignCombineTools,
+    };
+    use crate::records::feature::direct_face::DesignMoveOperation;
+    use crate::records::feature::scope::{
+        DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+    };
+
+    fn make_history(id: &str, state_id: i64, prev_id: i64) -> AsmHistory {
+        crate::test_support::history::history(
+            id.into(),
+            0,
+            None,
+            false,
+            vec![
+                (
+                    crate::history_records::AsmDeltaState {
+                        id: format!("{id}:state#{prev_id}"),
+                        parent: id.into(),
+                        byte_offset: 0,
+                        state_id: prev_id,
+                        version_flag: 1,
+                        state_flag: 0,
+                        previous_ref: None,
+                        next_ref: None,
+                        node_index: 0,
+                        partner_ref: None,
+                        owner_ref: 0,
+                        bulletin_boards: Vec::new(),
+                        records: Vec::new(),
+                        transition: None,
+                    },
+                    None,
+                    Vec::new(),
+                ),
+                (
+                    crate::history_records::AsmDeltaState {
+                        id: format!("{id}:state#{state_id}"),
+                        parent: id.into(),
+                        byte_offset: 100,
+                        state_id,
+                        version_flag: 1,
+                        state_flag: 0,
+                        previous_ref: Some(0),
+                        next_ref: Some(0),
+                        node_index: 1,
+                        partner_ref: None,
+                        owner_ref: 0,
+                        bulletin_boards: Vec::new(),
+                        records: Vec::new(),
+                        transition: None,
+                    },
+                    None,
+                    Vec::new(),
+                ),
+            ],
+        )
+    }
+
+    #[test]
+    fn selective_compact_histories_retains_only_referenced_histories() {
+        let h_move = make_history("f3d:BREP.move.smbh:asm-history#1", 11, 10);
+        let h_combine = make_history("f3d:BREP.combine.smbh:asm-history#2", 21, 20);
+        let h_unused = make_history("f3d:BREP.unused.smbh:asm-history#3", 31, 30);
+        let h_ambiguous_a = make_history("f3d:BREP.ambig_a.smbh:asm-history#4", 41, 40);
+        let h_ambiguous_b = make_history("f3d:BREP.ambig_b.smbh:asm-history#5", 41, 40);
+
+        let mut move_scope = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#1",
+            DesignFeatureKind::MoveFace,
+            1,
+        );
+        move_scope
+            .try_edit(|draft| {
+                draft.history_state_id = Some(11);
+                draft.previous_history_state_id = Some(10);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        let DesignScopePayloadMut::MoveFace(slot) = move_scope.payload_mut() else {
+            panic!("move_face scope");
+        };
+        *slot = Some(DesignMoveOperation::default());
+
+        let mut combine_scope = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#2",
+            DesignFeatureKind::Combine,
+            2,
+        );
+        combine_scope
+            .try_edit(|draft| {
+                draft.history_state_id = Some(21);
+                draft.previous_history_state_id = Some(20);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        let DesignScopePayloadMut::Combine(slot) = combine_scope.payload_mut() else {
+            panic!("combine scope");
+        };
+        slot.operation = Some(DesignCombineOperation {
+            form: DesignCombineForm::Standard,
+            operation: BooleanKind::Join,
+            operation_offset: 0,
+            keep_tools: true,
+            keep_tools_offset: 0,
+            target_record_index: 100,
+            target_body_node: None,
+            tools: DesignCombineTools {
+                first: DesignCombineBodySelection {
+                    record_index: 101,
+                    external_identity: None,
+                    legacy_external_identity: None,
+                    body_node: None,
+                },
+                additional: Vec::new(),
+            },
+            destination: DesignCombineDestination::default(),
+            created_body_nodes: Vec::new(),
+            consumed_body_nodes: Vec::new(),
+        });
+
+        let mut extrude_scope = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#3",
+            DesignFeatureKind::Extrude,
+            3,
+        );
+        extrude_scope
+            .try_edit(|draft| {
+                draft.history_state_id = Some(31);
+                draft.previous_history_state_id = Some(30);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+
+        let mut ambiguous_move = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#4",
+            DesignFeatureKind::MoveFace,
+            4,
+        );
+        ambiguous_move
+            .try_edit(|draft| {
+                draft.history_state_id = Some(41);
+                draft.previous_history_state_id = Some(40);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        let DesignScopePayloadMut::MoveFace(slot) = ambiguous_move.payload_mut() else {
+            panic!("ambiguous move_face scope");
+        };
+        *slot = Some(DesignMoveOperation::default());
+
+        let mut records = Records {
+            design_parameter_scopes: vec![
+                move_scope.clone(),
+                combine_scope,
+                extrude_scope,
+                ambiguous_move.clone(),
+            ],
+            histories: vec![
+                h_move.clone(),
+                h_combine.clone(),
+                h_unused,
+                h_ambiguous_a,
+                h_ambiguous_b,
+            ],
+            ..Default::default()
+        };
+        let scope_histories = HashMap::from([(
+            move_scope.id.clone(),
+            "f3d:BREP.move.smbh:asm-history#1".to_owned(),
+        )]);
+        records.compact_histories(&[], Some(&scope_histories));
+
+        assert_eq!(records.body_slots.histories.len(), 5);
+        assert_eq!(records.histories.len(), 2);
+        assert_eq!(records.histories[0].id, h_move.id);
+        assert_eq!(records.histories[1].id, h_combine.id);
+        assert!(records
+            .body_slots
+            .unique_history_with_states(41, 40)
+            .is_none());
+        assert_eq!(
+            records.effective_scope_previous_history_state_id(&ambiguous_move),
+            Some(40)
+        );
     }
 }
