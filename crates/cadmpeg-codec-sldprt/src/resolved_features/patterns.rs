@@ -134,7 +134,15 @@ pub(crate) fn pattern_operands<'a>(
                         object.copied_seeds(identities, &records),
                     );
                 }
-                let compact = plane_index.reference_source(start, end);
+                let compact =
+                    plane_index
+                        .reference_source(start, end)
+                        .and_then(|source| match source {
+                            super::compact_reference_planes::PlaneSource::Feature(feature) => {
+                                Some(feature)
+                            }
+                            super::compact_reference_planes::PlaneSource::Padded { .. } => None,
+                        });
                 let embedded = embedded.map(|(source, _)| source);
                 let source = match (compact, embedded) {
                     (Some(compact), Some(embedded)) if compact != embedded => None,

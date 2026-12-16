@@ -90,7 +90,8 @@ fn own_principal_component_record_names_the_profile_plane() {
         // for the sketch and for the hole positions that the profile gives.
         for context in [0, start] {
             assert_eq!(
-                principal_profile_frame(&frames, &index, context, start, payload.len()),
+                principal_profile_frame(&frames, &index, context, start, payload.len())
+                    .map(|placement| (placement.frame, placement.plane)),
                 principal
             );
             assert_eq!(
@@ -174,7 +175,8 @@ fn own_principal_component_record_names_the_profile_plane() {
         reused.extend(&payload[start..]);
         let reused_index = CompactReferencePlaneIndex::new(&reused);
         assert_eq!(
-            principal_profile_frame(&frames, &reused_index, context, profile_start, reused.len()),
+            principal_profile_frame(&frames, &reused_index, context, profile_start, reused.len())
+                .map(|placement| (placement.frame, placement.plane)),
             principal
         );
         let mut invalid = payload.clone();
@@ -194,7 +196,8 @@ fn own_principal_component_record_names_the_profile_plane() {
             Some(principal_sketch_frame(plane))
         );
         assert_eq!(
-            principal_profile_frame(&frames, &index, 0, start, payload.len()),
+            principal_profile_frame(&frames, &index, 0, start, payload.len())
+                .map(|placement| (placement.frame, placement.plane)),
             principal
         );
     }
@@ -300,7 +303,8 @@ fn enclosing_custom_component_retains_its_profile_frame() {
         ),
     )]);
     assert_eq!(
-        principal_profile_frame(&frames, &index, 0, start, payload.len()),
+        principal_profile_frame(&frames, &index, 0, start, payload.len())
+            .map(|placement| (placement.frame, placement.plane)),
         None
     );
     assert_eq!(
@@ -452,7 +456,8 @@ fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
             SketchPlaneFrame::from_frame(front, SketchPlaneUAxisSource::Native),
         )]);
         assert_eq!(
-            principal_profile_frame(&frames, &index, 0, start, payload.len()),
+            principal_profile_frame(&frames, &index, 0, start, payload.len())
+                .map(|placement| (placement.frame, placement.plane)),
             Some((
                 principal_sketch_frame(PrincipalPlane::Top),
                 PrincipalPlane::Top
@@ -500,37 +505,19 @@ fn turned_principal_record_places_the_profile_on_its_axes() {
     };
     use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
     use crate::resolved_features::holes::{feature_input_support_frame_with_cache, LaneWalk};
+    use crate::test_support::plane_records::{
+        principal_record_bytes, Second, QUARTER_TURN, TOP_TURNED,
+    };
     use cadmpeg_ir::math::{Point3, Vector3};
     use std::collections::HashMap;
 
     let mut payload = super::profile_reference_plane_payload(false);
     let start = payload.len();
-    let mut record = vec![0u8; 119];
-    record[..4].copy_from_slice(&3u32.to_le_bytes());
-    record[10..14].copy_from_slice(&2u32.to_le_bytes());
-    record[14] = 1;
-    // u = (0,0,-1), v = (-1,0,0), n = (0,1,0); a zero translation and the
-    // scale 1.
-    for (index, value) in [
-        0.0f64, -1.0, 0.0, 0.0, 0.0, 1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let offset = 15 + index * 8;
-        record[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    record.extend([0, 1, 0, 1]);
-    // A quarter turn about the normal, a zero translation and the scale 1.
-    for value in [
-        0.0f64, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
-    ] {
-        record.extend(value.to_le_bytes());
-    }
-    record.push(0);
-    record.extend(4u32.to_le_bytes());
-    record.extend([0xff; 4]);
-    payload.extend(&record);
+    payload.extend(principal_record_bytes(
+        2,
+        TOP_TURNED,
+        Second::Rotation(QUARTER_TURN),
+    ));
     payload.extend([0u8; 16]);
     let index = CompactReferencePlaneIndex::new(&payload);
     let frames = HashMap::from([(

@@ -2,9 +2,12 @@
 
 use super::{
     compact_reference_plane_source, principal_sketch_frame, CompactReferencePlaneIndex,
-    ComponentFrame,
+    ComponentFrame, PlaneSource,
 };
 use crate::classification::PrincipalPlane;
+use crate::test_support::plane_records::{
+    principal_record_bytes, Second, QUARTER_TURN, TOP_TURNED,
+};
 use cadmpeg_ir::math::{Point3, Vector3};
 #[test]
 fn compact_reference_plane_source_requires_the_complete_trailer() {
@@ -21,10 +24,16 @@ fn compact_reference_plane_source_requires_the_complete_trailer() {
         0x65,
     ]);
     payload.extend([0; 4]);
-    assert_eq!(compact_reference_plane_source(&payload), Some(2));
+    assert_eq!(
+        compact_reference_plane_source(&payload),
+        Some(PlaneSource::Feature(2))
+    );
     payload[start + 50] = 3;
     payload[start + 54] = 0xff;
-    assert_eq!(compact_reference_plane_source(&payload), Some(2));
+    assert_eq!(
+        compact_reference_plane_source(&payload),
+        Some(PlaneSource::Feature(2))
+    );
     payload[start + 50] = 1;
     assert_eq!(compact_reference_plane_source(&payload), None);
     payload[start + 50] = 3;
@@ -32,16 +41,19 @@ fn compact_reference_plane_source_requires_the_complete_trailer() {
     assert_eq!(compact_reference_plane_source(&payload), None);
 }
 
-/// The padded declared Front record stores a time stamp at +0 and a zero u32
-/// at +4; the plane's feature number is the u32 before the record, and the
-/// u16 at +10 is the Front selector `3` (`sldprt.md` §2).
+/// A zero u32 at +4 selects the padded declared record: a time stamp at +0,
+/// the principal-plane selector at +10, and the plane's feature number, as a
+/// cross-check, in the u32 before the record where it follows the class name
+/// (`sldprt.md` §2). A record whose u32 at +0 is no time stamp is not padded.
 #[test]
-fn padded_declared_record_takes_the_feature_number_before_it() {
-    let record = |feature_number: u32, selector: u16| {
+fn padded_declared_record_names_its_plane_by_the_selector() {
+    let record = |prefix: usize, before: Option<u32>, first: u32, selector: u16| {
         let mut payload = b"moCompRefPlane_c".to_vec();
-        payload.extend([0; 8]);
-        payload.extend(feature_number.to_le_bytes());
-        payload.extend(0x4f96_6817u32.to_le_bytes());
+        payload.resize(payload.len() + prefix, 0);
+        if let Some(before) = before {
+            payload.extend(before.to_le_bytes());
+        }
+        payload.extend(first.to_le_bytes());
         payload.extend([0; 6]);
         payload.extend(selector.to_le_bytes());
         payload.extend([0; 27]);
@@ -53,18 +65,72 @@ fn padded_declared_record_takes_the_feature_number_before_it() {
         payload.extend([0; 4]);
         payload
     };
-    for (feature_number, selector, expected) in [
-        (2, 3, Some(2)),
-        (3, 3, Some(3)),
-        (0, 3, None),
-        (2, 2, None),
-        (2, 0, None),
+    let stamp = 0x4f96_6817;
+    let padded = |plane, before| Some(PlaneSource::Padded { plane, before });
+    for (prefix, before, first, selector, expected) in [
+        (8, Some(2), stamp, 3, padded(PrincipalPlane::Front, Some(2))),
+        (8, Some(3), stamp, 3, padded(PrincipalPlane::Front, Some(3))),
+        (8, Some(0), stamp, 3, padded(PrincipalPlane::Front, None)),
+        (
+            8,
+            Some(0x0002_0000),
+            stamp,
+            3,
+            padded(PrincipalPlane::Front, None),
+        ),
+        (8, Some(2), stamp, 2, padded(PrincipalPlane::Top, Some(2))),
+        (8, Some(2), stamp, 1, padded(PrincipalPlane::Right, Some(2))),
+        (8, Some(2), stamp, 0, None),
+        (8, Some(2), stamp, 4, None),
+        (8, Some(2), 89, 3, None),
+        (8, Some(2), u32::MAX, 3, None),
+        (0, Some(2), stamp, 3, padded(PrincipalPlane::Front, Some(2))),
+        // The word before lies in the class name: no cross-check.
+        (0, None, stamp, 3, padded(PrincipalPlane::Front, None)),
     ] {
         assert_eq!(
-            compact_reference_plane_source(&record(feature_number, selector)),
+            compact_reference_plane_source(&record(prefix, before, first, selector)),
             expected,
-            "feature number {feature_number}, selector {selector}"
+            "before {before:?}, first {first:#x}, selector {selector}"
         );
+    }
+}
+
+/// A padded record names the plane of the lane's plane table that is the
+/// principal plane of its selector, whatever its feature number; a word
+/// before it that is the feature number of another plane of the table
+/// contradicts it.
+#[test]
+fn padded_source_resolves_through_the_principal_plane_table() {
+    use crate::resolved_features::curves::SketchPlaneFrame;
+    use std::collections::HashMap;
+    for first in [2u32, 3] {
+        let frames = HashMap::from([
+            (first, SketchPlaneFrame::principal(PrincipalPlane::Front)),
+            (first + 1, SketchPlaneFrame::principal(PrincipalPlane::Top)),
+            (
+                first + 2,
+                SketchPlaneFrame::principal(PrincipalPlane::Right),
+            ),
+        ]);
+        let source = |plane, before| PlaneSource::Padded { plane, before };
+        assert_eq!(
+            source(PrincipalPlane::Front, None).feature(&frames),
+            Some(first)
+        );
+        assert_eq!(
+            source(PrincipalPlane::Front, Some(first)).feature(&frames),
+            Some(first)
+        );
+        assert_eq!(
+            source(PrincipalPlane::Top, Some(900)).feature(&frames),
+            Some(first + 1)
+        );
+        assert_eq!(
+            source(PrincipalPlane::Front, Some(first + 1)).feature(&frames),
+            None
+        );
+        assert_eq!(PlaneSource::Feature(77).feature(&frames), Some(77));
     }
 }
 
@@ -109,11 +175,11 @@ fn compact_profile_uses_a_unique_lane_scoped_reference_plane() {
 
     assert_eq!(
         plane_index.profile_source(profile_start, profile_start, payload.len()),
-        Some(2)
+        Some(PlaneSource::Feature(2))
     );
     assert_eq!(
         plane_index.profile_source(component_start, component_start, payload.len()),
-        Some(549)
+        Some(PlaneSource::Feature(549))
     );
 }
 
@@ -229,7 +295,10 @@ fn compact_component_second_frame_keeps_the_first_frame() {
                 placed.then_some(expected),
                 "kind {kind}"
             );
-            assert_eq!(index.profile_source(0, 0, end), placed.then_some(89));
+            assert_eq!(
+                index.profile_source(0, 0, end),
+                placed.then_some(PlaneSource::Feature(89))
+            );
             assert_eq!(index.inward_normal([0, 0, end], expected), inward && read);
             assert_eq!(index.holds_unread_frame_record(0, end), !placed);
         }
@@ -287,7 +356,10 @@ fn compact_offset_front_record_places_a_front_parallel_sketch_plane() {
     ]);
     payload.extend([0; 4]);
     let index = CompactReferencePlaneIndex::new(&payload);
-    assert_eq!(index.profile_source(0, 0, payload.len()), Some(0x7d));
+    assert_eq!(
+        index.profile_source(0, 0, payload.len()),
+        Some(PlaneSource::Feature(0x7d))
+    );
     assert_eq!(
         index.profile_component_frame(0, 0, payload.len()),
         Some((
@@ -318,6 +390,7 @@ fn indexed_profile_frames_resolve_each_record_interval() {
                         end: i * width + width,
                         frame,
                         inward: false,
+                        kind_three: false,
                     },
                 )
             })
@@ -326,7 +399,10 @@ fn indexed_profile_frames_resolve_each_record_interval() {
     for i in 0..records {
         let start = i * width;
         let end = start + width;
-        assert_eq!(index.profile_source(start, start, end), Some(7));
+        assert_eq!(
+            index.profile_source(start, start, end),
+            Some(PlaneSource::Feature(7))
+        );
         assert_eq!(
             index.profile_component_frame(start, start, end),
             Some(frame)
@@ -355,6 +431,7 @@ fn indexed_component_frames_keep_complete_boundaries_and_ambiguity() {
                         end: start + width,
                         frame,
                         inward: false,
+                        kind_three: false,
                     },
                 )
             })
@@ -422,19 +499,19 @@ fn top_component_frame_requires_a_complete_local_unmixed_record() {
     assert_eq!(
         index
             .principal_profile_plane(0, record.len())
-            .map(|(plane, _)| plane),
+            .map(|placement| placement.plane),
         Some(PrincipalPlane::Top)
     );
     assert_eq!(
         index
             .principal_profile_plane(1, record.len())
-            .map(|(plane, _)| plane),
+            .map(|placement| placement.plane),
         None
     );
     assert_eq!(
         index
             .principal_profile_plane(0, record.len() - 1)
-            .map(|(plane, _)| plane),
+            .map(|placement| placement.plane),
         None
     );
     // The trailer count word is 2, 3 or 4.
@@ -450,7 +527,7 @@ fn top_component_frame_requires_a_complete_local_unmixed_record() {
         assert_eq!(
             CompactReferencePlaneIndex::new(&counted)
                 .principal_profile_plane(0, counted.len())
-                .map(|(plane, _)| plane),
+                .map(|placement| placement.plane),
             expected,
             "trailer count {count}"
         );
@@ -469,7 +546,7 @@ fn top_component_frame_requires_a_complete_local_unmixed_record() {
     assert_eq!(
         CompactReferencePlaneIndex::new(&right)
             .principal_profile_plane(0, right.len())
-            .map(|(plane, _)| plane),
+            .map(|placement| placement.plane),
         Some(PrincipalPlane::Right)
     );
     // The selector names the plane; the source is the plane's feature number,
@@ -481,13 +558,13 @@ fn top_component_frame_requires_a_complete_local_unmixed_record() {
     assert_eq!(
         CompactReferencePlaneIndex::new(&shifted_top)
             .principal_profile_plane(0, top.len())
-            .map(|(plane, _)| plane),
+            .map(|placement| placement.plane),
         Some(PrincipalPlane::Top)
     );
     assert_eq!(
         CompactReferencePlaneIndex::new(&shifted_right)
             .principal_profile_plane(0, right.len())
-            .map(|(plane, _)| plane),
+            .map(|placement| placement.plane),
         Some(PrincipalPlane::Right)
     );
     let mut both_right = right.to_vec();
@@ -495,7 +572,7 @@ fn top_component_frame_requires_a_complete_local_unmixed_record() {
     assert_eq!(
         CompactReferencePlaneIndex::new(&both_right)
             .principal_profile_plane(0, both_right.len())
-            .map(|(plane, _)| plane),
+            .map(|placement| placement.plane),
         Some(PrincipalPlane::Right)
     );
     let mut mixed = top.to_vec();
@@ -503,7 +580,7 @@ fn top_component_frame_requires_a_complete_local_unmixed_record() {
     assert_eq!(
         CompactReferencePlaneIndex::new(&mixed)
             .principal_profile_plane(0, mixed.len())
-            .map(|(plane, _)| plane),
+            .map(|placement| placement.plane),
         None
     );
     let mut custom = top;
@@ -520,7 +597,7 @@ fn top_component_frame_requires_a_complete_local_unmixed_record() {
     assert_eq!(
         CompactReferencePlaneIndex::new(&mixed)
             .principal_profile_plane(0, mixed.len())
-            .map(|(plane, _)| plane),
+            .map(|placement| placement.plane),
         None
     );
     // A Right selector with the Top matrix is no principal record.
@@ -528,7 +605,7 @@ fn top_component_frame_requires_a_complete_local_unmixed_record() {
     assert_eq!(
         CompactReferencePlaneIndex::new(&record)
             .principal_profile_plane(0, record.len())
-            .map(|(plane, _)| plane),
+            .map(|placement| placement.plane),
         None
     );
 }
@@ -565,14 +642,14 @@ fn padded_principal_component_record_names_its_plane_by_the_selector() {
         assert_eq!(
             index
                 .principal_profile_plane(start, record.len())
-                .map(|(plane, _)| plane),
+                .map(|placement| placement.plane),
             Some(PrincipalPlane::Right)
         );
     }
     assert_eq!(
         index
             .principal_profile_plane(layout::TIME_STAMP + 1, record.len())
-            .map(|(plane, _)| plane),
+            .map(|placement| placement.plane),
         None
     );
 }
@@ -609,7 +686,7 @@ fn own_declared_record_after_the_lane_class_name_is_the_profile_source() {
     let index = CompactReferencePlaneIndex::new(&payload);
     assert_eq!(
         index.profile_source_route(0, second, payload.len()),
-        Some((2, SourceRoute::Profile))
+        Some((PlaneSource::Feature(2), SourceRoute::Profile))
     );
     assert!(index.holds_plane_record(second, payload.len()));
     assert!(!index.holds_plane_record(second + 16 + 67, payload.len()));
@@ -620,117 +697,136 @@ fn own_declared_record_after_the_lane_class_name_is_the_profile_source() {
     assert!(!index.holds_plane_record(0, unnamed.len()));
 }
 
-/// A principal-plane component record with the selector `selector`, the
-/// row-major matrix `matrix`, a zero translation and the scale `1`, then the
-/// trailer kind `4` and sentinel, or `00 01 00`, the flag byte `1`, the
-/// second rotation `second`, a zero translation, the scale `1`, one zero byte
-/// and the trailer.
-fn principal_record_bytes(selector: u32, matrix: [f64; 9], second: Option<[f64; 9]>) -> Vec<u8> {
-    use crate::layout::compact_principal_plane_component as layout;
-    let mut record = vec![0u8; layout::TRAILER_RESERVED];
-    record[layout::SOURCE..layout::SOURCE + 4].copy_from_slice(&3u32.to_le_bytes());
-    record[layout::SELECTOR..layout::SELECTOR + 4].copy_from_slice(&selector.to_le_bytes());
-    record[layout::MATRIX_PRESENT] = 1;
-    for (index, value) in matrix.into_iter().chain([0.0, 0.0, 0.0, 1.0]).enumerate() {
-        let offset = layout::BASIS + index * 8;
-        record[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    match second {
-        Some(rotation) => {
-            record.extend([0, 1, 0, 1]);
-            for value in rotation.into_iter().chain([0.0, 0.0, 0.0, 1.0]) {
-                record.extend(value.to_le_bytes());
-            }
-            record.push(0);
-        }
-        None => record.extend([0; 3]),
-    }
-    record.extend(4u32.to_le_bytes());
-    record.extend([0xff; 4]);
-    record.extend([0; 8]);
-    record
-}
-
 /// A principal-plane component record whose matrix turns the principal axes
 /// about the plane's normal gives the turned axes as the sketch axes on the
-/// plane the selector names, in the single-frame form and in the form whose
-/// second frame is a rotation about the normal (`sldprt.md` §2). A matrix
-/// with another normal, or a second rotation that tilts the normal, gives
-/// none.
+/// plane the selector names, without a second frame and with a second frame
+/// that is the identity, a half turn or a turn about the normal; a half turn
+/// about the u-axis or the v-axis marks the normal inward (`sldprt.md` §2). A
+/// matrix with another normal, or a second rotation that tilts the normal by
+/// another angle, gives none.
 #[test]
 fn turned_principal_record_gives_its_axes_on_the_named_plane() {
-    // Top turned a quarter turn: u = (0,0,-1), v = (-1,0,0), n = (0,1,0).
-    let top_turned = [0.0, -1.0, 0.0, 0.0, 0.0, 1.0, -1.0, 0.0, 0.0];
     // Right turned a quarter turn: u = (0,-1,0), v = (0,0,-1), n = (1,0,0).
     let right_turned = [-0.0, -0.0, 1.0, -1.0, 0.0, 0.0, 0.0, -1.0, 0.0];
-    let quarter_turn = [0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
     let half_turn_about_u = [1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0];
+    let half_turn_about_n = [-1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 1.0];
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    let tilt = [1.0, 0.0, 0.0, 0.0, s, -s, 0.0, s, s];
     let origin = Point3::new(0.0, 0.0, 0.0);
-    let top = Some((
+    let top = (
         PrincipalPlane::Top,
         (
             origin,
             Vector3::new(0.0, 1.0, 0.0),
             Vector3::new(0.0, 0.0, -1.0),
         ),
-    ));
-    let right = Some((
+    );
+    let right = (
         PrincipalPlane::Right,
         (
             origin,
             Vector3::new(1.0, 0.0, 0.0),
             Vector3::new(0.0, -1.0, 0.0),
         ),
-    ));
+    );
     for (selector, matrix, second, expected) in [
-        (2, top_turned, None, top),
-        (2, top_turned, Some(quarter_turn), top),
-        (1, right_turned, Some(quarter_turn), right),
-        (2, top_turned, Some(half_turn_about_u), None),
-        (1, top_turned, None, None),
-        (2, right_turned, Some(quarter_turn), None),
+        (2, TOP_TURNED, Second::None, Some((top, false))),
+        (2, TOP_TURNED, Second::Translation, Some((top, false))),
+        (
+            2,
+            TOP_TURNED,
+            Second::Rotation(QUARTER_TURN),
+            Some((top, false)),
+        ),
+        (
+            2,
+            TOP_TURNED,
+            Second::Rotation(half_turn_about_n),
+            Some((top, false)),
+        ),
+        (
+            2,
+            TOP_TURNED,
+            Second::Rotation(half_turn_about_u),
+            Some((top, true)),
+        ),
+        (
+            1,
+            right_turned,
+            Second::Rotation(QUARTER_TURN),
+            Some((right, false)),
+        ),
+        (2, TOP_TURNED, Second::Rotation(tilt), None),
+        (1, TOP_TURNED, Second::None, None),
+        (2, right_turned, Second::Rotation(QUARTER_TURN), None),
     ] {
         let record = principal_record_bytes(selector, matrix, second);
         let index = CompactReferencePlaneIndex::new(&record);
+        let placement = index.principal_profile_plane(0, record.len());
         assert_eq!(
-            index.principal_profile_plane(0, record.len()),
+            placement.map(|placement| ((placement.plane, placement.frame), placement.inward)),
             expected,
             "selector {selector}, second {second:?}"
         );
+        if let Some(((_, frame), inward)) = expected {
+            assert_eq!(index.inward_normal([0, 0, record.len()], frame), inward);
+        }
     }
-    // The principal matrix gives the principal frame bit for bit, also where
-    // it stores negative zeros.
+    // The principal matrix gives the principal frame.
     let right_principal = [-0.0, 0.0, 1.0, -0.0, 1.0, 0.0, -1.0, 0.0, 0.0];
-    let record = principal_record_bytes(1, right_principal, None);
-    let (plane, (origin, normal, u_axis)) = CompactReferencePlaneIndex::new(&record)
-        .principal_profile_plane(0, record.len())
-        .expect("principal Right record");
-    let principal = principal_sketch_frame(PrincipalPlane::Right);
-    assert_eq!(plane, PrincipalPlane::Right);
-    assert_eq!((origin, normal, u_axis), principal);
+    let record = principal_record_bytes(1, right_principal, Second::None);
     assert_eq!(
-        [u_axis.x, u_axis.y, u_axis.z].map(f64::to_bits),
-        [principal.2.x, principal.2.y, principal.2.z].map(f64::to_bits)
+        CompactReferencePlaneIndex::new(&record)
+            .principal_profile_plane(0, record.len())
+            .map(|placement| (placement.plane, placement.frame)),
+        Some((
+            PrincipalPlane::Right,
+            principal_sketch_frame(PrincipalPlane::Right)
+        ))
     );
-    // A record that ends past the interval gives none.
-    let record = principal_record_bytes(2, top_turned, Some(quarter_turn));
+    // A record that ends past the interval gives none, and no plane record.
+    let record = principal_record_bytes(2, TOP_TURNED, Second::Rotation(QUARTER_TURN));
     let index = CompactReferencePlaneIndex::new(&record);
     assert_eq!(index.principal_profile_plane(0, record.len() - 9), None);
-    // Records of one plane with different axes give none.
+    assert!(!index.holds_plane_record(0, record.len() - 9));
+    assert_eq!(
+        index.preserved_principal_fallback(0, record.len() - 9),
+        None
+    );
+}
+
+/// Records of one plane that turn its axes in different ways give the
+/// plane's principal frame, marked as assumed; records of two planes give
+/// none.
+#[test]
+fn principal_records_with_different_axes_give_the_principal_frame() {
     let principal_top = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0];
+    let right_principal = [-0.0, 0.0, 1.0, -0.0, 1.0, 0.0, -1.0, 0.0, 0.0];
     let mixed = [
-        principal_record_bytes(2, principal_top, None),
-        principal_record_bytes(2, top_turned, None),
+        principal_record_bytes(2, principal_top, Second::None),
+        principal_record_bytes(2, TOP_TURNED, Second::None),
+    ]
+    .concat();
+    let placement = CompactReferencePlaneIndex::new(&mixed)
+        .principal_profile_plane(0, mixed.len())
+        .expect("one plane");
+    assert_eq!(placement.plane, PrincipalPlane::Top);
+    assert_eq!(placement.frame, principal_sketch_frame(PrincipalPlane::Top));
+    assert!(placement.axes_assumed);
+    let two_planes = [
+        principal_record_bytes(2, principal_top, Second::None),
+        principal_record_bytes(1, right_principal, Second::None),
     ]
     .concat();
     assert_eq!(
-        CompactReferencePlaneIndex::new(&mixed).principal_profile_plane(0, mixed.len()),
+        CompactReferencePlaneIndex::new(&two_planes).principal_profile_plane(0, two_planes.len()),
         None
     );
 }
 
 /// A single-frame component frame record places its profile with the
-/// trailer-kind word `4` or `3`; other kind words give no record.
+/// trailer-kind word `4` or `3`; other kind words give no record. A record
+/// with the word `3` places only the profile whose object holds it.
 #[test]
 fn component_frame_record_reads_trailer_kinds_four_and_three() {
     let record = component_record([
@@ -753,8 +849,28 @@ fn component_frame_record_reads_trailer_kinds_four_and_three() {
         );
         assert_eq!(
             index.profile_source(0, 0, end),
-            placed.then_some(89),
+            placed.then_some(PlaneSource::Feature(89)),
             "trailer kind {kind}"
         );
+        assert_eq!(index.placed_by_kind_three(0, end), kind == 3);
+        // A record of the preceding object places a profile that follows it
+        // only with the trailer-kind word `4`.
+        let mut lane = payload.clone();
+        let profile = lane.len();
+        lane.extend([0xaa; 32]);
+        let index = CompactReferencePlaneIndex::new(&lane);
+        let end = lane.len();
+        assert_eq!(
+            index.profile_component_frame(0, profile, end),
+            (kind == 4).then_some(expected),
+            "trailer kind {kind}"
+        );
+        assert_eq!(
+            index.profile_source(0, profile, end),
+            (kind == 4).then_some(PlaneSource::Feature(89)),
+            "trailer kind {kind}"
+        );
+        assert_eq!(index.has_component_frame([0, profile, end]), kind == 4);
+        assert!(!index.placed_by_kind_three(profile, end));
     }
 }

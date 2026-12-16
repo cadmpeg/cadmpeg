@@ -377,7 +377,7 @@ impl Read<'_> {
                 owner,
             });
         }
-        if let Some(fid) =
+        if let Some(crate::resolved_features::compact_reference_planes::PlaneSource::Feature(fid)) =
             crate::resolved_features::compact_reference_planes::CompactReferencePlaneIndex::new(
                 &lane.native_payload,
             )
