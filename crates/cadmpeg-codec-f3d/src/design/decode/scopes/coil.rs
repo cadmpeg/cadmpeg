@@ -714,14 +714,21 @@ fn exact_ten_reference_compact_coil(
 /// unprefixed form: zero for the unprefixed prologue, four for the prefixed one.
 fn long_coil_shift(bytes: &[u8], start: usize) -> Option<usize> {
     let at = |offset: usize| start.checked_add(offset);
-    if bytes.get(at(coil_long::ZERO_RUN_11)?..at(coil_long::OPERATION)?)? == [0; 11] {
+    let boolean = |offset: usize| {
+        at(offset)
+            .and_then(|at| bytes.get(at))
+            .is_some_and(|byte| *byte <= 1)
+    };
+    if bytes.get(at(coil_long::ZERO_RUN_10)?..at(coil_long::LEFT_HAND)?)? == [0; 10]
+        && boolean(coil_long::LEFT_HAND)
+    {
         return Some(0);
     }
     (bytes.get(at(coil_prefixed_long::ZERO_RUN_9)?..at(coil_prefixed_long::ONE_PREFIX)?)? == [0; 9]
         && View::u32_le_at(bytes, at(coil_prefixed_long::ONE_PREFIX)?)? == 1
-        && bytes.get(at(coil_prefixed_long::ZERO_RUN_2)?..at(coil_prefixed_long::OPERATION)?)?
-            == [0; 2])
-        .then_some(coil_prefixed_long::OPERATION - coil_long::OPERATION)
+        && bytes.get(at(coil_prefixed_long::ZERO_FLAG)?) == Some(&0)
+        && boolean(coil_prefixed_long::LEFT_HAND))
+    .then_some(coil_prefixed_long::OPERATION - coil_long::OPERATION)
 }
 
 /// The frame length and prologue shift of a scope that has the ten-reference
@@ -733,7 +740,9 @@ fn long_coil_frame(
     kind: &scope::DesignFeatureKind,
     reference_members: &[u32],
 ) -> Option<(usize, usize)> {
-    if *kind != scope::DesignFeatureKind::CoilPrimitive || reference_members.len() != 10 {
+    if *kind != scope::DesignFeatureKind::CoilPrimitive
+        || !matches!(reference_members.len(), 8 | 10)
+    {
         return None;
     }
     let frame_length = paired_at.checked_sub(start)?;
@@ -744,15 +753,22 @@ fn long_coil_frame(
         marked_record_reference(bytes, at(coil_long::NINTH_REFERENCE)?)?,
     ];
     // The body-target group and its member precede or follow the other eight
-    // ordered references.
-    let ordered = [[4, 8], [2, 6]].into_iter().any(|ordinals| {
+    // ordered references, or the table holds no target group.
+    let orders: &[[usize; 2]] = if reference_members.len() == 10 {
+        &[[4, 8], [2, 6]]
+    } else {
+        &[[2, 6]]
+    };
+    let ordered = orders.iter().any(|ordinals| {
         ordinals
             .iter()
             .zip(repeated)
             .all(|(ordinal, record)| reference_members.get(*ordinal) == Some(&record))
     });
-    if !matches!((shift, frame_length), (0, 450 | 572 | 573 | 578) | (4, 582))
-        || View::u32_le_at(bytes, at(coil_long::STRUCTURAL_CONSTANT)?)? != 1
+    if !matches!(
+        (shift, frame_length, reference_members.len()),
+        (0, 450 | 572 | 573 | 578, 10) | (4, 582, 10) | (4, 560, 8)
+    ) || View::u32_le_at(bytes, at(coil_long::STRUCTURAL_CONSTANT)?)? != 1
         || !ordered
     {
         return None;
@@ -766,12 +782,15 @@ fn exact_long_coil_discriminators(
     frame_length: usize,
     shift: usize,
 ) -> Option<CoilDiscriminators> {
-    let matrix_form = matches!(frame_length, 572 | 573 | 578 | 582)
+    let matrix_form = matches!(frame_length, 560 | 572 | 573 | 578 | 582)
         && exact_long_coil_matrix(bytes, start.checked_add(shift)?);
     let operation_at = start
         .checked_add(coil_long::OPERATION)?
         .checked_add(shift)?;
     let operation_value = View::u32_le_at(bytes, operation_at)?;
+    let left_hand_at = start
+        .checked_add(coil_long::LEFT_HAND)?
+        .checked_add(shift)?;
     let operation = match (frame_length, operation_value) {
         (450, 1) => DesignExtrudeOperation::Join,
         (450, 2) => DesignExtrudeOperation::Cut,
@@ -781,6 +800,7 @@ fn exact_long_coil_discriminators(
         (572 | 573, 3) if matrix_form => DesignExtrudeOperation::Intersect,
         (578 | 582, 1) if matrix_form => DesignExtrudeOperation::Join,
         (578 | 582, 2) if matrix_form => DesignExtrudeOperation::NewBody,
+        (560, 4) if matrix_form => DesignExtrudeOperation::NewBody,
         _ => return None,
     };
     let (section, section_offset, section_placement, section_placement_offset) = if matrix_form {
@@ -834,8 +854,8 @@ fn exact_long_coil_discriminators(
         section_offset,
         section_placement,
         section_placement_offset,
-        clockwise: true,
-        clockwise_offset: None,
+        clockwise: *bytes.get(left_hand_at)? == 0,
+        clockwise_offset: Some(u64::try_from(left_hand_at).ok()?),
     })
 }
 
@@ -858,14 +878,14 @@ pub(super) fn exact_long_coil_transform(
     kind: &scope::DesignFeatureKind,
     reference_members: &[u32],
 ) -> Option<coil::DesignCoilTransform> {
-    if *kind != scope::DesignFeatureKind::CoilPrimitive || reference_members.len() != 10 {
-        return None;
-    }
-    let shift = match paired_at.checked_sub(start)? {
-        572 | 573 | 578 => 0,
-        582 => long_coil_shift(bytes, start).filter(|shift| *shift != 0)?,
+    let shift = match (paired_at.checked_sub(start)?, reference_members.len()) {
+        (572 | 573 | 578, 10) => 0,
+        (582, 10) | (560, 8) => long_coil_shift(bytes, start).filter(|shift| *shift != 0)?,
         _ => return None,
     };
+    if *kind != scope::DesignFeatureKind::CoilPrimitive {
+        return None;
+    }
     let shifted = start.checked_add(shift)?;
     let transform = exact_long_coil_transform_values(bytes, shifted)?;
     Some(coil::DesignCoilTransform {

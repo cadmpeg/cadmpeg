@@ -134,7 +134,7 @@ fn resolved_placement(
     })))
 }
 
-/// The frame of a ten-reference long Coil whose stored matrix lies in the
+/// The frame of a long Coil whose stored matrix lies in the
 /// frame of a registered placement construction: the construction at
 /// ordinal 3, or at ordinal 1 where the target group follows the other
 /// references.
@@ -144,7 +144,7 @@ fn supported_long_frame(
 ) -> Option<SketchPlacementMatrix> {
     let local = scope.coil_transform()?;
     if scope.kind() != DesignFeatureKind::CoilPrimitive
-        || scope.reference_members().len() != 10
+        || !matches!(scope.reference_members().len(), 8 | 10)
         || scope.coil_placement().is_some()
     {
         return None;

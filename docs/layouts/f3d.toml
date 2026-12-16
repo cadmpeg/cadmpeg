@@ -15343,11 +15343,18 @@ source = "spec"
 anchor = "Its eleven-byte indexed header"
 
 [[record.field]]
-name = "zero_run_11"
+name = "zero_run_10"
 offset = 11
-type = "bytes[11]"
+type = "bytes[10]"
 source = "spec"
-anchor = "All forms store eleven zero bytes at offsets 11 through 21"
+anchor = "All forms store ten zero bytes at offsets 11 through 20"
+
+[[record.field]]
+name = "left_hand"
+offset = 21
+type = "u8"
+source = "spec"
+anchor = "the left-hand Boolean at offset 21"
 
 [[record.field]]
 name = "operation"
@@ -15381,7 +15388,7 @@ anchor = "Marked references at offsets 30 and 41 repeat the fifth and ninth orde
 name = "coil_prefixed_long_scope_prologue"
 kind = "byte"
 section = "3.1"
-anchor = "The 582-byte ten-reference `CoilPrimitive` form"
+anchor = "The 582-byte ten-reference and 560-byte eight-reference `CoilPrimitive` forms"
 size = 56
 note = "Offsets are relative to the primary indexed scope header. Every later field of the 578-byte form is four bytes later."
 
@@ -15407,11 +15414,18 @@ source = "spec"
 anchor = "u32 `1` at offset 20"
 
 [[record.field]]
-name = "zero_run_2"
+name = "zero_flag"
 offset = 24
-type = "bytes[2]"
+type = "u8"
 source = "spec"
-anchor = "two zero bytes at offsets 24 and 25"
+anchor = "a zero byte at offset 24"
+
+[[record.field]]
+name = "left_hand"
+offset = 25
+type = "u8"
+source = "spec"
+anchor = "the left-hand Boolean at offset 25"
 
 [[record.field]]
 name = "operation"

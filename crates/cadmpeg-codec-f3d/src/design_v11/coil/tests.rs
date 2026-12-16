@@ -424,15 +424,3 @@ fn a_coil_with_an_unread_section_keeps_its_operation() {
         })
     ));
 }
-
-#[test]
-fn a_coil_whose_form_stores_no_turning_sense_names_the_sense_it_assumes() {
-    let mut coil = stored();
-    coil.clockwise = Some(MaybeRecordedValue::Unlocated(true));
-    let stated = document(coil, None).stated();
-    assert!(stated.noted(F3dLossCode::CoilLongTurningSenseAssumed));
-    assert_eq!(
-        swept(&stated).helix.hand,
-        Some(Dimension::Literal(Hand::Right))
-    );
-}

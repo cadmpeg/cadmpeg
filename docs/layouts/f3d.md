@@ -4799,7 +4799,8 @@ Offsets are relative to the primary indexed scope header. The two marked referen
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Its eleven-byte indexed header |
-| 11 | 11 | `zero_run_11` | `bytes[11]` | little | spec | All forms store eleven zero bytes at offsets 11 through 21 |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | All forms store ten zero bytes at offsets 11 through 20 |
+| 21 | 1 | `left_hand` | `u8` | little | spec | the left-hand Boolean at offset 21 |
 | 22 | 4 | `operation` | `u32` | little | spec | a u32 at offset 22 |
 | 26 | 4 | `structural_constant` | `u32` | little | spec | u32 `1` at offset 26 |
 | 30 | 11 | `fifth_reference` | `bytes[11]` | little | spec | Marked references at offsets 30 and 41 repeat the fifth and ninth ordered scope references. |
@@ -4816,7 +4817,8 @@ Offsets are relative to the primary indexed scope header. Every later field of t
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Its eleven-byte indexed header |
 | 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 |
 | 20 | 4 | `one_prefix` | `u32` | little | spec | u32 `1` at offset 20 |
-| 24 | 2 | `zero_run_2` | `bytes[2]` | little | spec | two zero bytes at offsets 24 and 25 |
+| 24 | 1 | `zero_flag` | `u8` | little | spec | a zero byte at offset 24 |
+| 25 | 1 | `left_hand` | `u8` | little | spec | the left-hand Boolean at offset 25 |
 | 26 | 4 | `operation` | `u32` | little | spec | the operation u32 at offset 26 |
 | 30 | 4 | `structural_constant` | `u32` | little | spec | u32 `1` at offset 30 |
 | 34 | 11 | `first_repeated_reference` | `bytes[11]` | little | spec | marked references at offsets 34 and 45 |

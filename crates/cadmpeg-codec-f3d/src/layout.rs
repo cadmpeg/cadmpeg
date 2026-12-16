@@ -4542,8 +4542,10 @@ pub(crate) mod coil_compact_scope_discriminators {
 /// Offsets are relative to the primary indexed scope header. The two marked references repeat ordered-reference ordinals four and eight; their target records are dynamic indexed records.
 /// ```
 pub(crate) mod coil_long_scope_fixed_prologue {
-    /// Offset of `zero_run_11` (`bytes[11]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_11: usize = 11;
+    /// Offset of `zero_run_10` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_10: usize = 11;
+    /// Offset of `left_hand` (`u8`). Spec §3.1.
+    pub(crate) const LEFT_HAND: usize = 21;
     /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OPERATION: usize = 22;
     /// Offset of `structural_constant` (`u32`, little-endian). Spec §3.1.
@@ -4566,8 +4568,10 @@ pub(crate) mod coil_prefixed_long_scope_prologue {
     pub(crate) const ZERO_RUN_9: usize = 11;
     /// Offset of `one_prefix` (`u32`, little-endian). Spec §3.1.
     pub(crate) const ONE_PREFIX: usize = 20;
-    /// Offset of `zero_run_2` (`bytes[2]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_2: usize = 24;
+    /// Offset of `zero_flag` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_FLAG: usize = 24;
+    /// Offset of `left_hand` (`u8`). Spec §3.1.
+    pub(crate) const LEFT_HAND: usize = 25;
     /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OPERATION: usize = 26;
 }
