@@ -10,6 +10,7 @@ mod resolved;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -28,7 +29,7 @@ use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::{NameEntry, TopoName};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, FaceId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::deltas::replay::{
     Delta, MainLine, Replay, ReplayError, TransmitError, Written,
@@ -41,6 +42,7 @@ use super::{
     admit_state, resolved_stateless, stateless, take_state, topology_ids, topology_len, Reach,
     Scope,
 };
+use crate::brep::attrib::NativeIdentity;
 use crate::container::{contains_ascii_case_insensitive, ContainerScan, Section};
 use crate::design_v11::names::{Names, Persistent};
 use crate::loss::SldprtLossCode;
@@ -560,6 +562,15 @@ impl Held<'_> {
         })
     }
 
+    /// The stored lists of the faces of the state. A stored evaluation keeps
+    /// the native names of its faces and no lists.
+    fn identities<'n>(&self, names: &Names<'n>) -> &'n [NativeIdentity<FaceId>] {
+        match self {
+            Self::Current { .. } => names.identities(),
+            Self::Evaluation { .. } | Self::Empty => &[],
+        }
+    }
+
     fn has_bodies(&self) -> bool {
         match self {
             Self::Current { bodies, .. } => !bodies.is_empty(),
@@ -744,6 +755,7 @@ impl Reader<'_, '_> {
         let mut changed = end.held.has_bodies() == initial_empty;
         let mut depth = u64::from(matches!(end.base, StateBase::Evaluation(_)));
         let mut chain = None;
+        let mut identities = Cow::Borrowed(&[][..]);
         let mut generated = None;
         for (index, delta) in line.deltas().iter().enumerate() {
             if joined.states.is_empty() {
@@ -825,6 +837,7 @@ impl Reader<'_, '_> {
                     }
                 };
                 let content = chain.push(id.clone(), state.held);
+                identities = Cow::Owned(state.faces);
                 annotate_losses(&id, mark, state.losses, output.losses)?;
                 changed = false;
                 generated = None;
@@ -834,6 +847,7 @@ impl Reader<'_, '_> {
                 let chain = match &mut chain {
                     Some(chain) => chain,
                     None => {
+                        identities = Cow::Borrowed(end.held.identities(self.names));
                         chain.insert(ChainBack::new(end.base.clone(), end.held.state(self.ctx)?))
                     }
                 };
@@ -853,7 +867,8 @@ impl Reader<'_, '_> {
             };
 
             if let Some(chain) = &chain {
-                let (resolved, unavailable) = self.resolve_state(end, &feature, chain.state())?;
+                let (resolved, unavailable) =
+                    self.resolve_state(end, &feature, chain.state(), &identities)?;
                 output.between.resolved.extend(resolved);
                 output.between.blend_unavailable.extend(unavailable);
             }
@@ -886,19 +901,29 @@ impl Reader<'_, '_> {
 
 impl Reader<'_, '_> {
     #[cfg(test)]
-    fn resolved(&self, end: &End<'_>, feature: &FeatureId, state: &HeldState) -> Vec<Resolved> {
-        self.resolve_state(end, feature, state).unwrap().0
+    fn resolved(
+        &self,
+        end: &End<'_>,
+        feature: &FeatureId,
+        state: &HeldState,
+        identities: &[NativeIdentity<FaceId>],
+    ) -> Vec<Resolved> {
+        self.resolve_state(end, feature, state, identities)
+            .unwrap()
+            .0
     }
 
     /// The features after `feature` up to and including the first that is not
     /// stateless (§5.4), each where it reads `state`, the active
     /// configuration's, and a pick of it resolves there. A stateless feature
-    /// in between, a suppressed one among them, reads the same state.
+    /// in between, a suppressed one among them, reads the same state, whose
+    /// faces carry the stored lists `identities`.
     fn resolve_state(
         &self,
         end: &End<'_>,
         feature: &FeatureId,
         state: &HeldState,
+        identities: &[NativeIdentity<FaceId>],
     ) -> Result<(Vec<Resolved>, Vec<BlendUnavailable>), CodecError> {
         if end.status != EvaluationStatus::Current || matches!(end.base, StateBase::Evaluation(_)) {
             return Ok((Vec::new(), Vec::new()));
@@ -910,8 +935,9 @@ impl Reader<'_, '_> {
         let mut unavailable = Vec::new();
         let at = Evaluated::State(Position::After(Member::Feature(feature.clone())));
         for next in self.features.iter().skip(index).skip(1) {
-            let resolution = resolved::resolve_operation(&next.definition.operation, state)
-                .map_err(CodecError::ResourceLimit)?;
+            let resolution =
+                resolved::resolve_operation(&next.definition.operation, state, identities)
+                    .map_err(CodecError::ResourceLimit)?;
             if let Some((operation, derived)) = resolution.resolved {
                 found.push(Resolved {
                     feature: next.id.clone(),
@@ -983,6 +1009,8 @@ fn evaluation_id(configuration: Option<&ConfigurationId>, feature: &FeatureId) -
 
 struct Read {
     held: HeldState,
+    /// The stored lists of the faces of `held`.
+    faces: Vec<NativeIdentity<FaceId>>,
     annotations: Annotations,
     losses: Vec<LossNote>,
 }
@@ -1027,6 +1055,7 @@ fn read_state_written(
     );
     Ok(Ok(Ok(Read {
         held: HeldState { records, names },
+        faces: decoded.faces,
         annotations: decoded.annotations,
         losses: decoded.losses,
     })))

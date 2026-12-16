@@ -113,6 +113,8 @@ enum Producer {
 /// The persistent ids of a part's entities and the timeline features their
 /// producers join.
 pub(super) struct Names<'a> {
+    /// The stored lists of the faces, one entry for each list of a face.
+    identities: &'a [NativeIdentity<FaceId>],
     faces: FaceLists<'a>,
     bodies: IdValues<'a>,
     producers: HashMap<u32, Producer>,
@@ -143,11 +145,18 @@ impl<'a> Names<'a> {
         }
         let (faces, bodies) = persistent.maps();
         Self {
+            identities: persistent.faces,
             faces,
             bodies,
             producers,
             generators: HashMap::new(),
         }
+    }
+
+    /// The stored lists of the faces of the part, one entry for each list of a
+    /// face.
+    pub(super) fn identities(&self) -> &'a [NativeIdentity<FaceId>] {
+        self.identities
     }
 
     /// State `generators` as the generators of the side faces they name.
@@ -404,6 +413,7 @@ mod tests {
 
     fn names<'a>(feature: &FeatureId, faces: Vec<(&'a str, &'a [u32])>) -> Names<'a> {
         Names {
+            identities: &[],
             faces: faces
                 .into_iter()
                 .map(|(face, values)| (face, vec![values]))
@@ -469,6 +479,7 @@ mod tests {
         let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
         let face = |lists: Vec<&'static [u32]>| {
             let names = Names {
+                identities: &[],
                 faces: HashMap::from([(ir.geometry.faces[0].id.as_str(), lists)]),
                 bodies: HashMap::new(),
                 producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
@@ -486,6 +497,7 @@ mod tests {
             panic!("expected a merged name: {:?}", merged.name)
         };
         let names = Names {
+            identities: &[],
             faces: HashMap::new(),
             bodies: HashMap::new(),
             producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
@@ -506,6 +518,7 @@ mod tests {
         let a = [74, 45, 0, 0, 5];
         let b = [74, 45, 0, 0, 6];
         let names = Names {
+            identities: &[],
             faces: HashMap::from([
                 (ir.geometry.faces[0].id.as_str(), vec![a.as_slice()]),
                 (ir.geometry.faces[1].id.as_str(), vec![b.as_slice()]),

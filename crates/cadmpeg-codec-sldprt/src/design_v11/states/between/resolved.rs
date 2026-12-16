@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The records of a stored state that the picks of the next feature resolve
-//! to (§5.8), joined by the `FACE_ID_2001` lists the picks store.
+//! to (§5.8), joined by the `FACE_ID_2001` lists the picks store. Each list
+//! that the partition stores on a face of the state names that face; a face of
+//! merged faces is named by each of its lists.
 
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -29,11 +31,12 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Vertex};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
+use crate::brep::attrib::NativeIdentity;
 use crate::resolved_features::hops::face_lists;
 
 /// The faces and edges of a state, by the lists of its faces.
 struct Records<'a> {
-    faces: HashMap<&'a [i64], Vec<&'a FaceId>>,
+    faces: HashMap<Vec<i64>, Vec<&'a FaceId>>,
     /// The edges of each face.
     edges: HashMap<&'a FaceId, Vec<&'a EdgeId>>,
     /// The face of each coedge of an edge.
@@ -48,16 +51,24 @@ struct Records<'a> {
 }
 
 impl<'a> Records<'a> {
-    fn new(state: &'a HeldState) -> Self {
+    /// `identities` are the `FACE_ID_2001` lists that the partition of
+    /// `state` stores, one entry for each list of a face.
+    fn new(state: &'a HeldState, identities: &'a [NativeIdentity<FaceId>]) -> Self {
+        let held = state
+            .records
+            .faces
+            .iter()
+            .map(|face| &face.id)
+            .collect::<HashSet<_>>();
         let mut faces = HashMap::<_, Vec<_>>::new();
-        for (entity, entry) in &state.names {
-            let (EntityRef::Face(face), Some(native)) = (entity, &entry.native) else {
+        for identity in identities {
+            if !held.contains(&identity.target) {
                 continue;
-            };
-            if let NativeNameValue::Integers(list) = &native.value {
-                for identity in face_lists(list).unwrap_or_else(|| vec![list.as_slice()]) {
-                    faces.entry(identity).or_default().push(face);
-                }
+            }
+            let list = identity.values.iter().copied().map(i64::from).collect();
+            let named: &mut Vec<_> = faces.entry(list).or_default();
+            if !named.contains(&&identity.target) {
+                named.push(&identity.target);
             }
         }
         let loops = state
@@ -318,13 +329,16 @@ pub(super) struct Resolution {
 
 /// `operation` with the records of `state`, the state it reads, that its picks
 /// resolve to, and the paths of the `resolved` fields that are derived.
+/// `identities` are the `FACE_ID_2001` lists of the faces of `state`.
 pub(super) fn resolve_operation(
     operation: &FeatureOperation,
     state: &HeldState,
+    identities: &[NativeIdentity<FaceId>],
 ) -> Result<Resolution, ResourceLimit> {
     let mut operation = operation.clone();
     let mut resolve = Resolve {
         state,
+        identities,
         records: OnceCell::new(),
         stated: false,
         derived: Vec::new(),
@@ -337,19 +351,9 @@ pub(super) fn resolve_operation(
     })
 }
 
-/// `operation` with the records of `state`, the state it reads, that its picks
-/// resolve to, and the paths of the `resolved` fields that are derived. `None`
-/// where no pick resolves.
-#[cfg(test)]
-pub(super) fn resolved(
-    operation: &FeatureOperation,
-    state: &HeldState,
-) -> Option<(FeatureOperation, Vec<FieldName>)> {
-    resolve_operation(operation, state).unwrap().resolved
-}
-
 struct Resolve<'a> {
     state: &'a HeldState,
+    identities: &'a [NativeIdentity<FaceId>],
     records: OnceCell<Records<'a>>,
     stated: bool,
     derived: Vec<FieldName>,
@@ -369,7 +373,9 @@ impl Resolve<'_> {
         let Some(lists) = face_lists(values) else {
             return Ok(None);
         };
-        let records = self.records.get_or_init(|| Records::new(self.state));
+        let records = self
+            .records
+            .get_or_init(|| Records::new(self.state, self.identities));
         let Some(entity) = records.entity(&lists) else {
             return Ok(None);
         };
@@ -392,7 +398,9 @@ impl Resolve<'_> {
         let [first, second, ends @ ..] = lists.as_slice() else {
             return "the pick carries no face-list identity";
         };
-        let records = self.records.get_or_init(|| Records::new(self.state));
+        let records = self
+            .records
+            .get_or_init(|| Records::new(self.state, self.identities));
         let (first_faces, second_faces) = (records.faces(first), records.faces(second));
         if first_faces.is_empty() || second_faces.is_empty() {
             return "a bounding face is not in the stored input state";
@@ -408,7 +416,9 @@ impl Resolve<'_> {
     }
 
     fn diagnose_edge_witness(&self, edge_id: &EdgeId) -> &'static str {
-        let records = self.records.get_or_init(|| Records::new(self.state));
+        let records = self
+            .records
+            .get_or_init(|| Records::new(self.state, self.identities));
         let Some(edge) = records.edge_by_id.get(edge_id) else {
             return "the resolved edge is not in the stored input state";
         };

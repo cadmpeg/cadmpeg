@@ -266,6 +266,7 @@ fn try_replayed_on(
                     records: Topology::default(),
                     names: named(&mark.to_string()),
                 },
+                faces: Vec::new(),
                 annotations: Annotations::default(),
                 losses: vec![cadmpeg_ir::unknown::part::GivenUpRecord::new(
                     Identity::new("sldprt:brep:edge#4").unwrap(),
