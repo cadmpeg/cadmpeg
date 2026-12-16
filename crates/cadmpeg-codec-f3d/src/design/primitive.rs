@@ -183,10 +183,19 @@ fn box_frame(
             (translation + x * offset_x + y * offset_y) * MM_PER_CM,
         ]
     }))?;
+    // The placement precedes the first of the five owner members, whose
+    // order need not follow the box fields.
     let members: Vec<u32> = scope.reference_members().values().copied().collect();
+    let owners = [
+        stored.length_record_index,
+        stored.width_record_index,
+        stored.height_record_index,
+        stored.offset_x_record_index,
+        stored.offset_y_record_index,
+    ];
     let record = members
         .iter()
-        .position(|member| *member == stored.length_record_index)
+        .position(|member| owners.contains(member))
         .and_then(|ordinal| ordinal.checked_sub(1))
         .and_then(|ordinal| members.get(ordinal))
         .copied();

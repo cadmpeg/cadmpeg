@@ -256,7 +256,9 @@ fn a_box_reads_its_placement_before_its_owners_whatever_the_target_group_positio
     }))
     .unwrap();
     stored.transform = Some(matrix());
-    let box_members = [10, 11, 61, 62, 63, 64, 65, 66];
+    // The owner members need not follow the box fields: the length owner
+    // is the third of them here.
+    let box_members = [10, 11, 62, 64, 61, 63, 65, 66];
     let mut leading = vec![70, 71];
     leading.extend(box_members);
     let mut trailing = box_members.to_vec();
