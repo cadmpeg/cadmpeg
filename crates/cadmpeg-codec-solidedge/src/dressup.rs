@@ -39,8 +39,8 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::construction;
 use crate::extents::{
     dimension_value, double_slot, is, measure_slot, named, profile_selection, real_at, slot,
-    DIMENSION_CLASS, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL, MM_PER_M, PART_CLASS,
-    SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG,
+    DIMENSION_CLASS, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL, KIND_THROUGH_NEXT,
+    MM_PER_M, PART_CLASS, SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG,
 };
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::layout::{hole_2d, hole_prop_data, hole_thread};
@@ -551,8 +551,10 @@ fn hole(
             Length::new(depth * MM_PER_M)
                 .ok_or_else(|| "the hole depth is not finite".to_owned())?,
         ))
+    } else if is(kind, KIND_THROUGH_NEXT) {
+        Limit::Next
     } else {
-        return Err(format!("the extent kind {kind} is not 13 or 16"));
+        return Err(format!("the extent kind {kind} is not 13, 14 or 16"));
     };
     Ok(Read {
         operation: FeatureOperation::Hole(Box::new(Hole {
@@ -835,6 +837,17 @@ pub(crate) fn project(
         };
         match read {
             Ok(read) => {
+                let next_face = match &read.operation {
+                    FeatureOperation::Hole(hole) => matches!(hole.extent, Some(Limit::Next)),
+                    _ => false,
+                };
+                if next_face {
+                    losses.push(SolidEdgeLossCode::FeatureHoleExtentAssumed.note(format!(
+                        "feature object {:#x}: hole extent kind 14 is assumed to end at the next \
+                         face",
+                        entry.object
+                    )));
+                }
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
                     feature.definition.operation = read.operation;
                     selections += usize::from(read.selection_unread);

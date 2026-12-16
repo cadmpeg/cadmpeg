@@ -42,6 +42,17 @@
 
 **Need.** Save mirror and pattern documents with one parameter changed. Save features with functions outside §5.3 with only the profile changed. Save documents of each other feature kind that differ in one parameter. Compare the feature operands. Save a profile on a moved or rotated plane and compare the profile frame with the referenced plane record.
 
+A protrusion or cutout of extent kind `72` names a `CLSID_JMKeyPointExtent` object
+at name-end + 184, so it ends at a key point. The limiting point is not read.
+Hole extent kind `14` uses the §6.2 next-face reading with
+`feature.hole-extent-assumed`. Other unlisted kinds require their limiting
+operands. To locate them, save a base part with one finite hole and copies
+that change only its extent to next face, between two faces, and to a key
+point. Repeat for one protrusion and one cutout. For each limiting selection,
+save one further copy that changes only the selected face or point. Supply
+STEP exports and verify the selections after reopen. Keep all other feature
+parameters fixed.
+
 ### DR-1097. Body role values and the position of body records
 
 **Question.** Which role number does a design sheet body or a design wire body carry, what does bit `0x0040` of the flag word of a body entry state, what does the entry ordinal of §12.2 count, and what is the layout of a body record whose byte 3 is not `0x84`?
