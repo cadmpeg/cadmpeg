@@ -11,7 +11,6 @@ use crate::nurbs::toks::Cur;
 use crate::sab::{Record, Token};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use std::sync::Arc;
 
 /// Millimetre distance within which a converted endpoint reaches its vertex.
 const EPS_VERTEX_MM: f64 = 1.0e-9;
@@ -21,7 +20,7 @@ fn record(head: &str, tokens: Vec<Token>) -> Record {
     Record {
         index: 1,
         name: format!("{head}-surface"),
-        tokens: Arc::from(tokens),
+        tokens: tokens.into(),
         offset: 0,
         len: 0,
     }

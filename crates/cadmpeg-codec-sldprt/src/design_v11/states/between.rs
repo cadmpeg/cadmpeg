@@ -649,7 +649,14 @@ impl Reader<'_, '_> {
                 prefix,
             )
         };
-        self.replay_written(end, &line, &primary, &mut joined, read, output)?;
+        self.replay_written(
+            end,
+            &line,
+            (&primary, partition.payload.len()),
+            &mut joined,
+            read,
+            output,
+        )?;
         Ok(joined.unread)
     }
 
@@ -666,18 +673,34 @@ impl Reader<'_, '_> {
         self.replay_written(
             end,
             line,
-            primary,
+            (primary, 0),
             joined,
             |ctx, written, mark, prefix| Ok(read(ctx, written.records()?, mark, prefix)),
             output,
         )
     }
 
+    fn state_concurrency(&self, primary_bytes: usize) -> (usize, usize, usize) {
+        if self.workers <= 1 {
+            return (self.workers, 1, 1);
+        }
+        if primary_bytes > HEAVY_PRIMARY_PARTITION_BYTES {
+            let workers = self.workers.min(HEAVY_STATE_WORKERS);
+            let capacity = (workers * STATES_PER_WORKER).min(HEAVY_PENDING_STATES);
+            (workers, capacity, HEAVY_DONE_STATES_CAP)
+        } else {
+            let capacity = (self.workers * STATES_PER_WORKER)
+                .min(MEDIUM_PENDING_STATES)
+                .min(MAX_PENDING_STATES);
+            (self.workers, capacity, MEDIUM_DONE_STATES_CAP)
+        }
+    }
+
     fn replay_written(
         &self,
         end: &End<'_>,
         line: &MainLine<'_>,
-        primary: &PrimaryRecords<'_>,
+        (primary, primary_bytes): (&PrimaryRecords<'_>, usize),
         joined: &mut Joined,
         read: impl Fn(&DecodeContext<'_>, Written, u32, &Prefix) -> Result<ReadResult, TransmitError>
             + Sync,
@@ -691,7 +714,8 @@ impl Reader<'_, '_> {
             }
         };
         let initial_empty = scout.state().is_empty();
-        if self.workers <= 1 {
+        let (workers, capacity, done_cap) = self.state_concurrency(primary_bytes);
+        if workers <= 1 {
             return self.replay_from(
                 (end, line, primary),
                 (Some(scout), None, initial_empty),
@@ -703,7 +727,7 @@ impl Reader<'_, '_> {
         let queue = Queue::default();
         let prefix = joined.prefix.clone();
         std::thread::scope(|scope| {
-            for _ in 0..self.workers {
+            for _ in 0..workers {
                 scope.spawn(|| queue.work(Some(self.solves), &read, &prefix));
             }
             let _closing = Closing(&queue);
@@ -715,7 +739,8 @@ impl Reader<'_, '_> {
                 step_error: None,
                 pending: joined.states.keys().copied().collect(),
                 changed: end.held.has_bodies() == initial_empty,
-                capacity: (self.workers * STATES_PER_WORKER).min(MAX_PENDING_STATES),
+                capacity,
+                done_cap,
                 issued: BTreeSet::new(),
             };
             self.replay_from(
@@ -998,9 +1023,6 @@ fn read_state_written(
     mark: u32,
     prefix: &Prefix,
 ) -> Result<ReadResult, TransmitError> {
-    if written.records().is_err() {
-        return Err(TransmitError::Reframe);
-    }
     let decoded = match crate::decode::replayed_states::decode_written_state(
         ctx,
         site.section,
@@ -1008,8 +1030,13 @@ fn read_state_written(
         written,
         solves,
     ) {
-        Ok(Ok(decoded)) => decoded,
-        Ok(Err(reason)) => return Ok(Ok(Err(reason))),
+        Ok(crate::decode::replayed_states::WrittenState::State(Ok(decoded))) => *decoded,
+        Ok(crate::decode::replayed_states::WrittenState::State(Err(reason))) => {
+            return Ok(Ok(Err(reason)))
+        }
+        Ok(crate::decode::replayed_states::WrittenState::Reframe) => {
+            return Err(TransmitError::Reframe)
+        }
         Err(error) => return Ok(Err(error)),
     };
     let records = match take_state(ctx, decoded.geometry, &decoded.bodies) {
@@ -1063,8 +1090,10 @@ struct Ahead<'q, 'a, 'r> {
     /// The marks the loop has yet to reach.
     pending: BTreeSet<u32>,
     changed: bool,
-    /// The states written and not yet taken that the workers may hold.
+    /// The states queued or actively decoding that the workers may hold.
     capacity: usize,
+    /// The maximum states written and not yet taken (queued, decoding, or done).
+    done_cap: usize,
     /// The delta indices of the states written and not yet taken.
     issued: BTreeSet<usize>,
 }
@@ -1074,10 +1103,22 @@ const STATES_PER_WORKER: usize = 2;
 /// Threads that read states at once. Each holds the decode of a whole
 /// state, so more threads add memory faster than they save time.
 // resource-cap: MAX_STATE_WORKERS = N
-const MAX_STATE_WORKERS: usize = 8;
+const MAX_STATE_WORKERS: usize = 12;
 /// Count completed and queued states against the same memory bound.
 // resource-cap: MAX_PENDING_STATES = N
-const MAX_PENDING_STATES: usize = 8;
+const MAX_PENDING_STATES: usize = 16;
+/// Primary partitions larger than this threshold hold large decoded state graphs,
+/// so clamp worker/pending concurrency to bound peak RSS.
+const HEAVY_PRIMARY_PARTITION_BYTES: usize = 2 * 1024 * 1024;
+const HEAVY_STATE_WORKERS: usize = 10;
+const HEAVY_PENDING_STATES: usize = 10;
+const MEDIUM_PENDING_STATES: usize = 14;
+/// Maximum completed state outcomes buffered in `shared.done` for heavy parts.
+const HEAVY_DONE_STATES_CAP: usize = 20;
+/// Maximum completed state outcomes buffered in `shared.done` for medium parts.
+const MEDIUM_DONE_STATES_CAP: usize = 24;
+/// Cap approximate heap bytes of completed outcomes buffered in `shared.done` at 96 MiB.
+const DONE_RESULTS_BYTES_CAP: usize = 96 * 1024 * 1024;
 /// Cap queued written transmit buffers at 64 MiB across pending jobs.
 const PENDING_WRITTEN_BYTES_CAP: usize = 64 * 1024 * 1024;
 
@@ -1120,6 +1161,7 @@ impl Ahead<'_, '_, '_> {
             self.queue
                 .pending_bytes
                 .fetch_add(written_bytes, Ordering::Relaxed);
+            self.queue.in_flight.fetch_add(1, Ordering::Relaxed);
             jobs.push(Job {
                 index,
                 mark,
@@ -1134,7 +1176,7 @@ impl Ahead<'_, '_, '_> {
     fn flush_jobs(&self, jobs: Vec<Job>) {
         if !jobs.is_empty() {
             lock(&self.queue.shared).jobs.extend(jobs);
-            self.queue.signal.notify_all();
+            self.queue.work_signal.notify_all();
         }
     }
 
@@ -1168,10 +1210,12 @@ impl Ahead<'_, '_, '_> {
         {
             let mut shared = lock(&self.queue.shared);
             let mut dropped_bytes = 0usize;
+            let mut dropped_jobs = 0usize;
             shared.jobs.retain(|job| {
                 let keep = job.index >= index;
                 if !keep {
                     dropped_bytes += job.written_bytes;
+                    dropped_jobs += 1;
                 }
                 keep
             });
@@ -1180,29 +1224,49 @@ impl Ahead<'_, '_, '_> {
                     .pending_bytes
                     .fetch_sub(dropped_bytes, Ordering::Relaxed);
             }
-            shared.done = shared.done.split_off(&index);
+            if dropped_jobs > 0 {
+                self.queue
+                    .in_flight
+                    .fetch_sub(dropped_jobs, Ordering::Relaxed);
+            }
+            let kept = shared.done.split_off(&index);
+            let dropped_done_bytes: usize = shared.done.values().map(|(_, bytes)| *bytes).sum();
+            if dropped_done_bytes > 0 {
+                self.queue
+                    .done_bytes
+                    .fetch_sub(dropped_done_bytes, Ordering::Relaxed);
+            }
+            shared.done = kept;
         }
         self.issue(ctx);
         if !self.issued.remove(&index) {
             return None;
         }
-        let outcome = self.queue.wait(index);
+        let outcome = loop {
+            let can_refill = self.scout.is_some() && self.issued.len() < self.done_cap;
+            match self.queue.wait_or_refill(index, can_refill, self.capacity) {
+                WaitStep::Done(outcome) => break *outcome,
+                WaitStep::Refill => self.issue(ctx),
+            }
+        };
         self.issue(ctx);
         let (result, trace) = outcome?;
         ctx.accept_trace(&trace).then_some(result)
     }
 
-    /// Write the states the loop is predicted to read until the workers hold
-    /// `capacity` of them or queued written buffers reach `PENDING_WRITTEN_BYTES_CAP`.
+    /// Write the states the loop is predicted to read while active/queued decodes stay below
+    /// `capacity`, buffered states stay below `done_cap`, and buffered bytes stay within caps.
     fn issue(&mut self, ctx: &DecodeContext<'_>) {
         if self.scout.is_none() {
             return;
         }
         let mut jobs = Vec::new();
-        while self.issued.len() < self.capacity
+        while self.queue.in_flight.load(Ordering::Relaxed) < self.capacity
+            && self.issued.len() < self.done_cap
             && self.scout.is_some()
             && (self.issued.is_empty()
-                || self.queue.pending_bytes.load(Ordering::Relaxed) < PENDING_WRITTEN_BYTES_CAP)
+                || (self.queue.pending_bytes.load(Ordering::Relaxed) < PENDING_WRITTEN_BYTES_CAP
+                    && self.queue.done_bytes.load(Ordering::Relaxed) < DONE_RESULTS_BYTES_CAP))
         {
             if self.step_one(ctx, &mut jobs).is_some() {
                 break;
@@ -1230,18 +1294,36 @@ struct Job {
 /// state does not frame back, which the loop reports itself.
 type Outcome = Option<(ReadResult, DecodeTrace)>;
 
+enum WaitStep {
+    Done(Box<Outcome>),
+    Refill,
+}
+
+fn outcome_approx_bytes(outcome: &Outcome) -> usize {
+    let Some((Ok(Ok(read)), _)) = outcome else {
+        return 0;
+    };
+    topology_len(&read.held.records) * 256
+        + read.held.names.len() * 128
+        + read.annotations.provenance.len() * 128
+        + read.losses.len() * 128
+}
+
 /// The states written for the workers and the reads they finished.
 #[derive(Default)]
 struct Queue {
     shared: Mutex<Shared>,
     pending_bytes: AtomicUsize,
-    signal: Condvar,
+    in_flight: AtomicUsize,
+    done_bytes: AtomicUsize,
+    work_signal: Condvar,
+    wait_signal: Condvar,
 }
 
 #[derive(Default)]
 struct Shared {
     jobs: VecDeque<Job>,
-    done: BTreeMap<usize, Outcome>,
+    done: BTreeMap<usize, (Outcome, usize)>,
     /// The loop has ended; the workers stop.
     closed: bool,
     /// A worker stopped on a panic; the loop reads its states itself.
@@ -1268,7 +1350,7 @@ impl Queue {
                         break None;
                     }
                     shared = self
-                        .signal
+                        .work_signal
                         .wait(shared)
                         .unwrap_or_else(PoisonError::into_inner);
                 }
@@ -1283,37 +1365,54 @@ impl Queue {
                 written_bytes,
                 checkpoint,
             } = job;
-            let outcome = if written.records().is_ok() {
+            // Count pending bytes only while the job sits unpopped in the queue,
+            // so in-flight state decodes do not stall the scout behind the queue cap.
+            self.pending_bytes
+                .fetch_sub(written_bytes, Ordering::Relaxed);
+            let outcome = {
                 let _worker = solves.map(|solves| solves.reserve_state_workers(1));
                 let arena = DecodeArena::new();
                 let local = checkpoint.resume(&arena);
                 read(&local, written, mark, prefix)
                     .ok()
                     .map(|result| (result, local.take_trace()))
-            } else {
-                drop(written);
-                None
             };
-            self.pending_bytes
-                .fetch_sub(written_bytes, Ordering::Relaxed);
-            lock(&self.shared).done.insert(index, outcome);
-            self.signal.notify_all();
+            let approx_bytes = outcome_approx_bytes(&outcome);
+            {
+                let mut shared = lock(&self.shared);
+                if approx_bytes > 0 {
+                    self.done_bytes.fetch_add(approx_bytes, Ordering::Relaxed);
+                }
+                self.in_flight.fetch_sub(1, Ordering::Relaxed);
+                shared.done.insert(index, (outcome, approx_bytes));
+            }
+            self.wait_signal.notify_all();
         }
     }
 
-    /// The outcome of the read of the state after delta `index`, once a
-    /// worker finishes it; `None` when a worker panicked.
-    fn wait(&self, index: usize) -> Outcome {
+    /// Wait for the outcome of the read of the state after delta `index`, or
+    /// wake early to refill workers when `in_flight` drops below `capacity`.
+    fn wait_or_refill(&self, index: usize, can_refill: bool, capacity: usize) -> WaitStep {
         let mut shared = lock(&self.shared);
         loop {
-            if let Some(outcome) = shared.done.remove(&index) {
-                return outcome;
+            if let Some((outcome, bytes)) = shared.done.remove(&index) {
+                if bytes > 0 {
+                    self.done_bytes.fetch_sub(bytes, Ordering::Relaxed);
+                }
+                return WaitStep::Done(Box::new(outcome));
             }
             if shared.failed {
-                return None;
+                return WaitStep::Done(Box::new(None));
+            }
+            if can_refill
+                && self.in_flight.load(Ordering::Relaxed) < capacity
+                && self.pending_bytes.load(Ordering::Relaxed) < PENDING_WRITTEN_BYTES_CAP
+                && self.done_bytes.load(Ordering::Relaxed) < DONE_RESULTS_BYTES_CAP
+            {
+                return WaitStep::Refill;
             }
             shared = self
-                .signal
+                .wait_signal
                 .wait(shared)
                 .unwrap_or_else(PoisonError::into_inner);
         }
@@ -1326,7 +1425,7 @@ struct Closing<'q>(&'q Queue);
 impl Drop for Closing<'_> {
     fn drop(&mut self) {
         lock(&self.0.shared).closed = true;
-        self.0.signal.notify_all();
+        self.0.work_signal.notify_all();
     }
 }
 
@@ -1337,7 +1436,7 @@ impl Drop for Failing<'_> {
     fn drop(&mut self) {
         if std::thread::panicking() {
             lock(&self.0.shared).failed = true;
-            self.0.signal.notify_all();
+            self.0.wait_signal.notify_all();
         }
     }
 }

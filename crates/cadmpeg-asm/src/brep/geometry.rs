@@ -1431,14 +1431,13 @@ pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &FastSet<EdgeId>
 mod analytic_surface_tests {
     use super::{collect_carrier, decode_surface};
     use crate::sab::{Record, Token};
-    use std::sync::Arc;
 
     fn surface_record(head: &str, tokens: Vec<Token>) -> Record {
         Record {
             index: 1,
             name: format!("{head}-surface"),
 
-            tokens: Arc::from(tokens),
+            tokens: tokens.into(),
             offset: 0,
             len: 0,
         }

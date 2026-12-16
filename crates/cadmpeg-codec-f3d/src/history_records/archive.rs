@@ -5,7 +5,7 @@ use cadmpeg_asm::sab::Record;
 
 /// Maximum delta-state count for which `AsmHistory` keeps materialized state
 /// topologies cached across sequential oldest-first history passes.
-pub(crate) const KEEP_MATERIALIZED_MAX_STATES: usize = 256;
+pub(crate) const KEEP_MATERIALIZED_MAX_STATES: usize = 16;
 
 pub(crate) struct HistoricalRecordArchive(pub(crate) Vec<Option<Record>>);
 

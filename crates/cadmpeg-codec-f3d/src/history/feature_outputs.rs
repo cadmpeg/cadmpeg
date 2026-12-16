@@ -273,6 +273,7 @@ pub(crate) fn bind_source_outputs(
                 .and_modify(|outputs| *outputs = None)
                 .or_insert_with(|| Some(outputs));
         }
+        history.clear_topologies();
         state_outputs
     })
     .into_iter()

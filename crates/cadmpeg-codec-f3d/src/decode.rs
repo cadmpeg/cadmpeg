@@ -2274,11 +2274,11 @@ impl<'a> F3dDecodeSession<'a> {
                 let face_losses =
                     resolve_face_appearance_bindings(&mut self.ir, &materials.face_assignments)?;
                 apply_appearance_base_colors(&mut self.ir);
-                let name_losses = apply_body_presentation_names(
+                let name_losses = apply_body_presentation_names_map(
                     &mut self.ir,
-                    scan,
+                    &materials.body_presentation_names,
                     &prereqs.design_body_bindings,
-                )?;
+                );
                 self.ir
                     .model
                     .appearance_bindings
@@ -2797,6 +2797,9 @@ pub(crate) fn start_standalone<'h>(
 ) -> Result<StandalonePrepared<'h>, CodecError> {
     let mut decoded = standalone(std::mem::take(&mut buffers.solved), ctx, scan)?;
     let body_tails = projection_tails(ctx, scan, &mut decoded);
+    decoded
+        .records
+        .compact_histories(body_tails.as_deref().unwrap_or(&[]));
     let histories = if ctx.wants(cadmpeg_core::decode::Product::StoredStates) {
         crate::design_v11::states::HistoryBreps::from_scan(scan, &buffers.breps, &decoded.records)
     } else {
@@ -2830,6 +2833,9 @@ pub(crate) fn decode_scanned_single(
 ) -> Result<Decoded, CodecError> {
     let mut decoded = standalone(std::collections::BTreeMap::new(), ctx, scan)?;
     let body_tails = projection_tails(ctx, scan, &mut decoded);
+    decoded
+        .records
+        .compact_histories(body_tails.as_deref().unwrap_or(&[]));
     let mut decoded = project_document(
         ctx,
         decoded,
@@ -3005,6 +3011,11 @@ pub(crate) fn decode_archive_member<'a>(
         },
         std::collections::BTreeMap::new(),
     )?;
+    let tail_nodes = std::mem::take(&mut decoded.tail_nodes);
+    decoded
+        .records
+        .compact_histories(tail_nodes.as_deref().unwrap_or(&[]));
+    decoded.tail_nodes = tail_nodes;
     decoded.retain_image(scan.source_image)?;
     decoded.operation_poses = crate::xref_compose::operation_pose::collect(
         ctx,
@@ -3149,6 +3160,7 @@ fn decode_scanned_document<'a>(
         };
         let (streams, pending) =
             selected.decode(ctx, scan, &model_breps, cadmpeg_core::parallelism());
+        let mut total_capacities = (model_breps.len() > 1).then(|| total_brep_capacities(&streams));
         for (&candidate, stream) in model_breps.iter().zip(streams) {
             let stream = stream?;
             brep_given_up.extend(stream.given_up);
@@ -3158,6 +3170,11 @@ fn decode_scanned_document<'a>(
                 brep_outcome = stream.outcome;
             }
             if let Some(part) = stream.part {
+                if decoded_brep_count == 1 {
+                    if let Some(totals) = total_capacities.take() {
+                        reserve_remaining_brep_capacities(&mut brep, &totals);
+                    }
+                }
                 primary_model_brep.get_or_insert(candidate);
                 body_visibilities.extend(stream.visibilities);
                 brep.append(part);
@@ -4937,6 +4954,212 @@ fn decode_beside<'a>(
     })
 }
 
+struct BrepCapacities {
+    bodies: usize,
+    regions: usize,
+    shells: usize,
+    faces: usize,
+    loops: usize,
+    coedges: usize,
+    edges: usize,
+    vertices: usize,
+    points: usize,
+    surfaces: usize,
+    curves: usize,
+    pcurves: usize,
+    procedural_surfaces: usize,
+    procedural_curves: usize,
+    edge_continuities: usize,
+    edge_ownerships: usize,
+    vertex_ownerships: usize,
+    face_sidedness: usize,
+    face_native_keys: usize,
+    tolerant_coedge_parameters: usize,
+    tolerant_edge_tails: usize,
+    tolerant_vertex_tails: usize,
+    mesh_surface_sentinels: usize,
+    transform_hints: usize,
+    body_native_keys: usize,
+    wire_topologies: usize,
+    attributes: usize,
+    unknowns: usize,
+    annotation_records: usize,
+    unbounded_faces: usize,
+    undecoded_procedural_curve_edges: usize,
+    approximated_procedural_curve_edges: usize,
+    sketch_curve_links: usize,
+    persistent_design_links: usize,
+    persistent_subentity_tags: usize,
+    creation_timestamps: usize,
+}
+
+fn total_brep_capacities(streams: &[Result<ModelStream, CodecError>]) -> BrepCapacities {
+    let mut caps = BrepCapacities {
+        bodies: 0,
+        regions: 0,
+        shells: 0,
+        faces: 0,
+        loops: 0,
+        coedges: 0,
+        edges: 0,
+        vertices: 0,
+        points: 0,
+        surfaces: 0,
+        curves: 0,
+        pcurves: 0,
+        procedural_surfaces: 0,
+        procedural_curves: 0,
+        edge_continuities: 0,
+        edge_ownerships: 0,
+        vertex_ownerships: 0,
+        face_sidedness: 0,
+        face_native_keys: 0,
+        tolerant_coedge_parameters: 0,
+        tolerant_edge_tails: 0,
+        tolerant_vertex_tails: 0,
+        mesh_surface_sentinels: 0,
+        transform_hints: 0,
+        body_native_keys: 0,
+        wire_topologies: 0,
+        attributes: 0,
+        unknowns: 0,
+        annotation_records: 0,
+        unbounded_faces: 0,
+        undecoded_procedural_curve_edges: 0,
+        approximated_procedural_curve_edges: 0,
+        sketch_curve_links: 0,
+        persistent_design_links: 0,
+        persistent_subentity_tags: 0,
+        creation_timestamps: 0,
+    };
+    macro_rules! add_asm {
+        ($part:ident; $($field:ident),+ $(,)?) => {
+            $(caps.$field += $part.asm.$field.len();)+
+        };
+    }
+    macro_rules! add_brep {
+        ($part:ident; $($field:ident),+ $(,)?) => {
+            $(caps.$field += $part.$field.len();)+
+        };
+    }
+    for stream in streams {
+        let Ok(stream) = stream else {
+            break;
+        };
+        let Some(part) = &stream.part else {
+            continue;
+        };
+        add_asm!(
+            part;
+            bodies,
+            regions,
+            shells,
+            faces,
+            loops,
+            coedges,
+            edges,
+            vertices,
+            points,
+            surfaces,
+            curves,
+            pcurves,
+            procedural_surfaces,
+            procedural_curves,
+            edge_continuities,
+            edge_ownerships,
+            vertex_ownerships,
+            face_sidedness,
+            face_native_keys,
+            tolerant_coedge_parameters,
+            tolerant_edge_tails,
+            tolerant_vertex_tails,
+            mesh_surface_sentinels,
+            transform_hints,
+            body_native_keys,
+            wire_topologies,
+            attributes,
+            unknowns,
+            annotation_records,
+            unbounded_faces,
+            undecoded_procedural_curve_edges,
+            approximated_procedural_curve_edges,
+        );
+        add_brep!(
+            part;
+            sketch_curve_links,
+            persistent_design_links,
+            persistent_subentity_tags,
+            creation_timestamps,
+        );
+    }
+    caps
+}
+
+fn reserve_remaining_brep_capacities(brep: &mut Brep, totals: &BrepCapacities) {
+    macro_rules! reserve_asm {
+        ($($field:ident),+ $(,)?) => {
+            $(
+                if let Some(extra) = totals.$field.checked_sub(brep.asm.$field.len()) {
+                    if extra > 0 {
+                        brep.asm.$field.reserve(extra);
+                    }
+                }
+            )+
+        };
+    }
+    macro_rules! reserve_brep {
+        ($($field:ident),+ $(,)?) => {
+            $(
+                if let Some(extra) = totals.$field.checked_sub(brep.$field.len()) {
+                    if extra > 0 {
+                        brep.$field.reserve(extra);
+                    }
+                }
+            )+
+        };
+    }
+    reserve_asm!(
+        bodies,
+        regions,
+        shells,
+        faces,
+        loops,
+        coedges,
+        edges,
+        vertices,
+        points,
+        surfaces,
+        curves,
+        pcurves,
+        procedural_surfaces,
+        procedural_curves,
+        edge_continuities,
+        edge_ownerships,
+        vertex_ownerships,
+        face_sidedness,
+        face_native_keys,
+        tolerant_coedge_parameters,
+        tolerant_edge_tails,
+        tolerant_vertex_tails,
+        mesh_surface_sentinels,
+        transform_hints,
+        body_native_keys,
+        wire_topologies,
+        attributes,
+        unknowns,
+        annotation_records,
+        unbounded_faces,
+        undecoded_procedural_curve_edges,
+        approximated_procedural_curve_edges,
+    );
+    reserve_brep!(
+        sketch_curve_links,
+        persistent_design_links,
+        persistent_subentity_tags,
+        creation_timestamps,
+    );
+}
+
 struct ModelStream {
     outcome: ModelBrepOutcome,
     given_up: Vec<GivenUpPart>,
@@ -6050,20 +6273,14 @@ fn apply_appearance_base_colors(ir: &mut CadIr) {
     }
 }
 
-pub(crate) fn is_default_body_name(name: &str) -> bool {
-    name == "Body"
-        || name
-            .strip_prefix("Body")
-            .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
-}
-
+#[cfg(test)]
 pub(crate) fn apply_body_presentation_names(
     ir: &mut CadIr,
     scan: &ContainerScan,
     body_bindings: &[crate::records::bodies::DesignBodyBinding],
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
-    let mut losses = Vec::new();
-    let mut stream_entity_names = std::collections::BTreeMap::<(&str, u64), Option<String>>::new();
+    let mut stream_entity_names =
+        std::collections::BTreeMap::<(String, u64), Option<String>>::new();
     for entry in scan
         .entries
         .iter()
@@ -6081,29 +6298,25 @@ pub(crate) fn apply_body_presentation_names(
             bytes,
             &metadata,
         )?;
-        for presentation in presentations {
-            let Some(name) = presentation.name.as_deref() else {
-                continue;
-            };
-            if name.trim().is_empty()
-                || name.chars().any(char::is_control)
-                || is_default_body_name(name)
-            {
-                continue;
-            }
-            match stream_entity_names.entry((entry.name.as_str(), presentation.entity_suffix)) {
-                std::collections::btree_map::Entry::Vacant(v) => {
-                    v.insert(Some(name.to_string()));
-                }
-                std::collections::btree_map::Entry::Occupied(mut o) => {
-                    if o.get().as_deref() != Some(name) {
-                        o.insert(None);
-                    }
-                }
-            }
-        }
+        crate::design::decode::presentation::collect_body_presentation_names(
+            &entry.name,
+            &presentations,
+            &mut stream_entity_names,
+        );
     }
+    Ok(apply_body_presentation_names_map(
+        ir,
+        &stream_entity_names,
+        body_bindings,
+    ))
+}
 
+pub(crate) fn apply_body_presentation_names_map(
+    ir: &mut CadIr,
+    stream_entity_names: &std::collections::BTreeMap<(String, u64), Option<String>>,
+    body_bindings: &[crate::records::bodies::DesignBodyBinding],
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let mut losses = Vec::new();
     let mut bindings_by_owner = std::collections::HashMap::<
         (&str, u64),
         Vec<&crate::records::bodies::DesignBodyBinding>,
@@ -6117,19 +6330,19 @@ pub(crate) fn apply_body_presentation_names(
 
     let mut body_names =
         std::collections::BTreeMap::<cadmpeg_ir::ids::BodyId, Option<String>>::new();
-    for ((stream, entity_suffix), candidate) in &stream_entity_names {
+    for ((stream, entity_suffix), candidate) in stream_entity_names {
         let Some(name) = candidate else {
             losses.push(F3dLossCode::BodyDisplayNameAmbiguous.note(format!(
                 "Body presentations in {stream} assign conflicting display names to entity suffix {entity_suffix}."
             )));
-            if let Some(bindings) = bindings_by_owner.get(&(*stream, *entity_suffix)) {
+            if let Some(bindings) = bindings_by_owner.get(&(stream.as_str(), *entity_suffix)) {
                 for body_id in bindings.iter().filter_map(|b| b.body.as_ref()) {
                     body_names.insert(body_id.clone(), None);
                 }
             }
             continue;
         };
-        let Some(bindings) = bindings_by_owner.get(&(*stream, *entity_suffix)) else {
+        let Some(bindings) = bindings_by_owner.get(&(stream.as_str(), *entity_suffix)) else {
             continue;
         };
         if bindings.len() > 1 {
@@ -6171,7 +6384,7 @@ pub(crate) fn apply_body_presentation_names(
             }
         }
     }
-    Ok(losses)
+    losses
 }
 
 pub(crate) mod design_intent;
