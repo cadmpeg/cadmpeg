@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::f64::consts::{FRAC_1_SQRT_2, PI, TAU};
+use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 
 use super::*;
 use crate::design::options::NativeOptions;
@@ -561,18 +561,53 @@ fn ellipse(key: &str, center: (f64, f64), radii: (f64, f64), angle: f64) -> Sket
     )
 }
 
+fn elliptical_arc(
+    key: &str,
+    center: (f64, f64),
+    radii: (f64, f64),
+    angle: f64,
+    from: f64,
+    to: f64,
+) -> SketchEntity<Planar> {
+    entity(
+        key,
+        PlanarCurve::Ellipse {
+            center: point(center),
+            major: UnitVector2::new([angle.cos(), angle.sin()]).expect("axis"),
+            radii: [radius(radii.0), radius(radii.1)],
+            range: Some([
+                Angle::new(from).expect("angle"),
+                Angle::new(to).expect("angle"),
+            ]),
+        },
+    )
+}
+
+fn unread_segment(key: &str, start: (f64, f64), end: (f64, f64)) -> SketchEntity<Planar> {
+    entity(
+        key,
+        PlanarCurve::Nurbs(
+            PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![point(start).get(), point(end).get()],
+                None,
+                false,
+            )
+            .expect("polyline"),
+        ),
+    )
+}
+
 #[test]
 fn an_ellipse_box_follows_its_major_axis() {
     // Semi-axes 4 and 2 with the major axis along v reach 2 along u and 4
     // along v.
     let value = ellipse("e", (1.0, 2.0), (4.0, 2.0), PI / 2.0);
-    let Kind::Unread(Unread {
-        bounds: Some(found),
-        open: false,
-    }) = Curve::of(ArrangedEntity::from(&value).curve.as_deref())
-    else {
-        panic!("ellipse box");
+    let Kind::Curve(curve) = Curve::of(ArrangedEntity::from(&value).curve.as_deref()) else {
+        panic!("ellipse curve");
     };
+    let found = curve.bounds();
     for (actual, wanted) in [
         (found.low.u, -1.0),
         (found.low.v, -2.0),
@@ -603,16 +638,11 @@ fn an_unread_curve_cuts_only_the_curves_its_box_can_reach() {
         )
         .is_ok()
     };
-    // An ellipse far from the square is ignored; one inside it, and one that
-    // only reaches the square's edge within the tolerance, cut it.
-    assert!(region(ellipse("far", (100.0, 100.0), (5.0, 3.0), 0.3)));
-    assert!(!region(ellipse("inside", (5.0, 5.0), (2.0, 1.0), 0.3)));
-    assert!(!region(ellipse(
-        "near",
-        (-3.0, 5.0),
-        (3.0 - 1.0e-6, 1.0),
-        0.0
-    )));
+    // An unread curve far from the square is ignored; one inside it, and one
+    // that only reaches the square's edge within the tolerance, cut it.
+    assert!(region(unread_segment("far", (95.0, 97.0), (105.0, 103.0))));
+    assert!(!region(unread_segment("inside", (3.0, 4.0), (7.0, 6.0))));
+    assert!(!region(unread_segment("near", (-6.0, 4.0), (-1.0e-6, 6.0))));
 }
 
 #[test]
@@ -975,4 +1005,189 @@ fn circle_ring_joins_seam_uses_before_cut_mapping() {
         arrangement.ring(&incomplete, true).unwrap_err(),
         "a trimmed boundary use does not start and end at cut points"
     );
+}
+
+#[test]
+fn whole_ellipses_keep_outer_and_hole_uses_across_seams() {
+    let entities = [
+        ellipse("outer", (10.0, 10.0), (9.0, 6.0), FRAC_PI_2),
+        ellipse("inner", (10.0, 10.0), (3.0, 2.0), FRAC_PI_2),
+    ];
+    let arrangement = arrange(&entities);
+    let region = arrangement
+        .region(
+            &[stored("outer", [0.0, TAU], false)],
+            &[vec![stored("inner", [0.0, TAU], true)]],
+        )
+        .expect("concentric ellipse region");
+    assert_eq!(shape(&region.outer), expected(&[("outer", None)]));
+    assert_eq!(shape(&region.holes[0]), expected(&[("inner", None)]));
+    // Seam-split uses of a whole ellipse collapse to one whole use.
+    let split = arrangement
+        .ring(
+            &[
+                stored("outer", [0.4, 0.4 + PI], false),
+                stored("outer", [0.4 + PI, 0.4 + TAU], false),
+            ],
+            false,
+        )
+        .expect("seam-split whole ellipse");
+    assert_eq!(shape(&split), expected(&[("outer", None)]));
+}
+
+#[test]
+fn elliptical_arc_and_closing_chord_keep_interval_and_orient_ccw() {
+    for (from, to, shift) in [(0.0, 4.0, 0.0), (5.0, 1.0, 0.0), (5.0, 1.0, -TAU)] {
+        let a = 6.0;
+        let b = 2.0;
+        let angle = 0.4;
+        let center = (3.0, -2.0);
+        let arc_entity = elliptical_arc("arc", center, (a, b), angle, from, to);
+        let Kind::Curve(curve) = Curve::of(ArrangedEntity::from(&arc_entity).curve.as_deref())
+        else {
+            panic!("elliptical arc");
+        };
+        let [start, end] = curve.ends().expect("open ends");
+        let entities = [
+            arc_entity,
+            line("chord", (end.u, end.v), (start.u, start.v)),
+        ];
+        let arrangement = arrange(&entities);
+        let [d0, d1] = curve.domain();
+        let region = arrangement
+            .region(
+                &[
+                    stored("arc", [d0 + shift, d1 + shift], true),
+                    stored("chord", [0.0, 1.0], true),
+                ],
+                NO_HOLES,
+            )
+            .expect("elliptical arc with chord");
+        // Stored clockwise; flipped to counterclockwise outer ring.
+        assert_eq!(
+            shape(&region.outer),
+            expected(&[("chord", None), ("arc", None)])
+        );
+        assert_eq!(
+            region.outer.iter().map(|u| u.reversed).collect::<Vec<_>>(),
+            vec![Some(false), Some(false)]
+        );
+    }
+}
+
+#[test]
+fn lines_cut_an_ellipse_across_the_parameter_seam_and_split_extending_chords() {
+    let entities = [
+        ellipse("oval", (0.0, 0.0), (10.0, 5.0), 0.0),
+        line("upper", (-15.0, 3.0), (15.0, 3.0)),
+        line("lower", (-8.0, -3.0), (8.0, -3.0)),
+    ];
+    let arrangement = arrange(&entities);
+    let t1 = 0.8_f64.acos();
+    let t2 = PI - t1;
+    let t3 = PI + t1;
+    let t4 = TAU - t1;
+    assert_cuts(arrangement.cuts(0).expect("oval cuts"), &[t1, t2, t3, t4]);
+    // Extending upper chord is split at -8 and +8 along [-15, 15].
+    assert_cuts(
+        arrangement.cuts(1).expect("upper cuts"),
+        &[7.0 / 30.0, 23.0 / 30.0],
+    );
+    assert!(arrangement.cuts(2).expect("lower cuts").is_empty());
+
+    let middle = arrangement
+        .region(
+            &[
+                stored("oval", [t2, t3], false),
+                stored("lower", [0.0, 1.0], false),
+                stored("oval", [t4, t1 + TAU], false),
+                stored("upper", [7.0 / 30.0, 23.0 / 30.0], true),
+            ],
+            NO_HOLES,
+        )
+        .expect("middle band");
+    assert_eq!(
+        shape(&middle.outer),
+        expected(&[
+            ("oval", Some((1, 4))),
+            ("lower", None),
+            ("oval", Some((3, 4))),
+            ("upper", Some((1, 3))),
+        ])
+    );
+    assert_traversal(
+        &traversal(&middle.outer),
+        &[
+            (Some(false), Some([(-8.0, 3.0), (-8.0, -3.0)])),
+            (Some(false), None),
+            (Some(false), Some([(8.0, -3.0), (8.0, 3.0)])),
+            (Some(true), Some([(-8.0, 3.0), (8.0, 3.0)])),
+        ],
+    );
+}
+
+#[test]
+fn a_tangent_line_cuts_a_rotated_ellipse_and_an_outside_line_does_not() {
+    // Rotated ellipse centered at (2, 1) with radii (8, 4) rotated by pi/4.
+    let angle = PI / 4.0;
+    let oval = ellipse("oval", (2.0, 1.0), (8.0, 4.0), angle);
+    let Kind::Curve(curve) = Curve::of(ArrangedEntity::from(&oval).curve.as_deref()) else {
+        panic!("ellipse");
+    };
+    let touch = curve.point_at(0.0);
+    // Tangent direction at t = 0 is perp(major) = (-sin angle, cos angle).
+    let tx = -angle.sin();
+    let ty = angle.cos();
+    let entities = [
+        oval,
+        line(
+            "tangent",
+            (touch.u - 5.0 * tx, touch.v - 5.0 * ty),
+            (touch.u + 5.0 * tx, touch.v + 5.0 * ty),
+        ),
+        line("outside", (20.0, -10.0), (20.0, 10.0)),
+    ];
+    let arrangement = arrange(&entities);
+    assert_cuts(arrangement.cuts(0).expect("oval cuts"), &[0.0]);
+    assert_cuts(arrangement.cuts(1).expect("tangent cuts"), &[0.5]);
+    assert!(arrangement.cuts(2).expect("outside cuts").is_empty());
+}
+
+#[test]
+fn an_elliptical_arc_and_a_line_cut_each_other_and_refuse_unsupported_pairs() {
+    let entities = [
+        elliptical_arc("arc", (0.0, 0.0), (10.0, 5.0), 0.0, 0.0, PI),
+        line("bisector", (0.0, -2.0), (0.0, 8.0)),
+    ];
+    let arrangement = arrange(&entities);
+    assert_cuts(arrangement.cuts(0).expect("arc cuts"), &[FRAC_PI_2]);
+    assert_cuts(arrangement.cuts(1).expect("line cuts"), &[0.7]);
+
+    // Intersecting ellipse + circle, and ellipse + ellipse, are refused cleanly.
+    let ellipse_circle = [
+        ellipse("e", (0.0, 0.0), (10.0, 5.0), 0.0),
+        circle("c", (6.0, 0.0), 6.0),
+    ];
+    let arr_ec = arrange(&ellipse_circle);
+    assert_eq!(arr_ec.cuts(0).unwrap_err(), UNSUPPORTED_CURVE_PAIR);
+    assert_eq!(arr_ec.cuts(1).unwrap_err(), UNSUPPORTED_CURVE_PAIR);
+    assert!(arr_ec
+        .region(&[stored("e", [0.0, TAU], false)], NO_HOLES)
+        .is_err());
+
+    let two_ellipses = [
+        ellipse("e1", (-2.0, 0.0), (6.0, 4.0), 0.0),
+        ellipse("e2", (2.0, 0.0), (6.0, 4.0), 0.0),
+    ];
+    let arr_ee = arrange(&two_ellipses);
+    assert_eq!(arr_ee.cuts(0).unwrap_err(), UNSUPPORTED_CURVE_PAIR);
+    assert_eq!(arr_ee.cuts(1).unwrap_err(), UNSUPPORTED_CURVE_PAIR);
+
+    // An ellipse plus a NURBS whose box overlaps it is refused as unread.
+    let ellipse_nurbs = [
+        ellipse("e", (0.0, 0.0), (10.0, 5.0), 0.0),
+        unread_segment("nurbs", (0.0, 0.0), (2.0, 2.0)),
+    ];
+    let arr_en = arrange(&ellipse_nurbs);
+    assert_eq!(arr_en.cuts(0).unwrap_err(), UNREAD_CURVE);
 }

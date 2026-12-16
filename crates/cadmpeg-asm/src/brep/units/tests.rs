@@ -153,3 +153,45 @@ fn independent_bodies_keep_record_order_and_replay_their_charges() {
     );
     assert_eq!(read(), first);
 }
+
+#[test]
+fn prune_fast_paths_and_contiguous_batches_preserve_rows_origins_and_runs() {
+    let runs = [
+        run(Pass::Edges, 1, 0, 2),
+        run(Pass::Edges, 2, 0, 1),
+        run(Pass::Edges, 3, 1, 2),
+        run(Pass::FaceRows, 1, 0, 1),
+        run(Pass::FaceRows, 3, 1, 1),
+    ];
+    let rows = vec!["a", "b", "c", "d", "e", "f", "g"];
+
+    let [all_clean, empty_stale] = prune(rows.clone(), &runs, &[true, true]).expect("all clean");
+    assert_eq!(all_clean.rows, rows);
+    assert_eq!(all_clean.origins, [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(all_clean.runs.len(), runs.len());
+    assert!(empty_stale.rows.is_empty());
+    assert!(empty_stale.origins.is_empty());
+    assert!(empty_stale.runs.is_empty());
+
+    let [empty_clean, all_stale] = prune(rows.clone(), &runs, &[false, false]).expect("all stale");
+    assert!(empty_clean.rows.is_empty());
+    assert_eq!(all_stale.rows, rows);
+    assert_eq!(all_stale.origins, [0, 1, 2, 3, 4, 5, 6]);
+
+    let [kept, stale] = prune(rows, &runs, &[true, false]).expect("mixed");
+    assert_eq!(kept.rows, ["a", "b", "c", "f"]);
+    assert_eq!(kept.origins, [0, 1, 2, 5]);
+    assert_eq!(kept.runs.len(), 3);
+    assert_eq!(stale.rows, ["d", "e", "g"]);
+    assert_eq!(stale.origins, [3, 4, 6]);
+    assert_eq!(stale.runs.len(), 2);
+
+    let merged = merge(
+        kept,
+        vec![(2, vec!["x", "y"], vec![run(Pass::Edges, 4, NONE, 2)])],
+    )
+    .expect("merged");
+    assert_eq!(merged.rows, ["a", "b", "c", "x", "y", "f"]);
+    assert_eq!(merged.origins, [0, 1, 2, NEW, NEW, 5]);
+    assert_eq!(merged.runs.len(), 4);
+}

@@ -583,3 +583,175 @@ fn a_single_blend_with_shared_solves_uses_the_order_of_its_rails() {
         }
     });
 }
+
+#[test]
+fn replayed_state_with_interleaved_rail_hits_and_misses_matches_serial_order() {
+    use crate::xt::emitted::replay_solves::{ReplaySolves, StateBaseline};
+    use std::sync::Arc;
+
+    let tagged_blend = |tag: &str, direction: Vector3| -> CadIr {
+        let mut ir = blend_between_planes(direction);
+        let rename = |s: &str| format!("test:model:entity#synthetic:{tag}-{s}");
+        for surface in &mut ir.geometry.surfaces {
+            let tail = surface.id.as_str().split("synthetic:").nth(1).unwrap();
+            surface.id = SurfaceId::mint(rename(tail)).unwrap();
+            if let SurfaceGeometry::Procedural { construction, .. } = &mut surface.geometry {
+                let ctail = construction.as_str().split("synthetic:").nth(1).unwrap();
+                *construction = ProceduralSurfaceId::mint(rename(ctail)).unwrap();
+            }
+        }
+        for proc_surf in &mut ir.geometry.procedural_surfaces {
+            let tail = proc_surf.id.as_str().split("synthetic:").nth(1).unwrap();
+            proc_surf.id = ProceduralSurfaceId::mint(rename(tail)).unwrap();
+            proc_surf.edit_definition(|def| {
+                if let ProceduralSurfaceDefinition::Blend(payload) = def {
+                    let mut supports = payload.supports().clone();
+                    for support in supports.iter_mut().flatten() {
+                        let stail = support.surface.as_str().split("synthetic:").nth(1).unwrap();
+                        support.surface = SurfaceId::mint(rename(stail)).unwrap();
+                    }
+                    payload.set_supports(supports);
+                    if let Some(spine) = payload.spine().as_ref() {
+                        let sp_tail = spine.as_str().split("synthetic:").nth(1).unwrap();
+                        payload.set_spine(Some(CurveId::mint(rename(sp_tail)).unwrap()));
+                    }
+                }
+            });
+        }
+        for curve in &mut ir.geometry.curves {
+            let tail = curve.id.as_str().split("synthetic:").nth(1).unwrap();
+            curve.id = CurveId::mint(rename(tail)).unwrap();
+        }
+        for pt in &mut ir.geometry.points {
+            let tail = pt.id.as_str().split("synthetic:").nth(1).unwrap();
+            pt.id = PointId::mint(rename(tail)).unwrap();
+        }
+        for v in &mut ir.geometry.vertices {
+            let tail = v.id.as_str().split("synthetic:").nth(1).unwrap();
+            v.id = VertexId::mint(rename(tail)).unwrap();
+            let ptail = v.point.as_str().split("synthetic:").nth(1).unwrap();
+            v.point = PointId::mint(rename(ptail)).unwrap();
+        }
+        for e in &mut ir.geometry.edges {
+            let tail = e.id.as_str().split("synthetic:").nth(1).unwrap();
+            e.id = EdgeId::mint(rename(tail)).unwrap();
+            if let Some(ends) = e.ends.as_mut() {
+                let st = ends.start.as_str().split("synthetic:").nth(1).unwrap();
+                let en = ends.end.as_str().split("synthetic:").nth(1).unwrap();
+                ends.start = VertexId::mint(rename(st)).unwrap();
+                ends.end = VertexId::mint(rename(en)).unwrap();
+            }
+        }
+        for c in &mut ir.geometry.coedges {
+            let tail = c.id.as_str().split("synthetic:").nth(1).unwrap();
+            c.id = CoedgeId::mint(rename(tail)).unwrap();
+            let ltail = c.owner_loop.as_str().split("synthetic:").nth(1).unwrap();
+            c.owner_loop = LoopId::mint(rename(ltail)).unwrap();
+            let etail = c.edge.as_str().split("synthetic:").nth(1).unwrap();
+            c.edge = EdgeId::mint(rename(etail)).unwrap();
+            let rtail = c.radial_next.as_str().split("synthetic:").nth(1).unwrap();
+            c.radial_next = CoedgeId::mint(rename(rtail)).unwrap();
+        }
+        for lp in &mut ir.geometry.loops {
+            let tail = lp.id.as_str().split("synthetic:").nth(1).unwrap();
+            lp.id = LoopId::mint(rename(tail)).unwrap();
+            let ftail = lp.face.as_str().split("synthetic:").nth(1).unwrap();
+            lp.face = FaceId::mint(rename(ftail)).unwrap();
+            if let LoopBoundary::Ring(ring) = &mut lp.boundary {
+                let coedges = ring
+                    .coedges()
+                    .iter()
+                    .map(|cid| {
+                        let ctail = cid.as_str().split("synthetic:").nth(1).unwrap();
+                        CoedgeId::mint(rename(ctail)).unwrap()
+                    })
+                    .collect();
+                lp.boundary = LoopBoundary::Ring(LoopRing::new(coedges, Vec::new()).unwrap());
+            }
+        }
+        for face in &mut ir.geometry.faces {
+            let tail = face.id.as_str().split("synthetic:").nth(1).unwrap();
+            face.id = FaceId::mint(rename(tail)).unwrap();
+            let stail = face.shell.as_str().split("synthetic:").nth(1).unwrap();
+            face.shell = ShellId::mint(rename(stail)).unwrap();
+            let sutail = face.surface.as_str().split("synthetic:").nth(1).unwrap();
+            face.surface = SurfaceId::mint(rename(sutail)).unwrap();
+            let loops = face
+                .loops
+                .stated()
+                .map(|lid| {
+                    let ltail = lid.as_str().split("synthetic:").nth(1).unwrap();
+                    LoopId::mint(rename(ltail)).unwrap()
+                })
+                .collect();
+            face.loops = FaceLoops::unspecified(loops);
+        }
+        ir
+    };
+
+    let merge = |parts: Vec<CadIr>| -> CadIr {
+        let mut out = CadIr::empty();
+        for p in parts {
+            out.geometry.surfaces.extend(p.geometry.surfaces);
+            out.geometry
+                .procedural_surfaces
+                .extend(p.geometry.procedural_surfaces);
+            out.geometry.curves.extend(p.geometry.curves);
+            out.geometry.points.extend(p.geometry.points);
+            out.geometry.vertices.extend(p.geometry.vertices);
+            out.geometry.edges.extend(p.geometry.edges);
+            out.geometry.coedges.extend(p.geometry.coedges);
+            out.geometry.loops.extend(p.geometry.loops);
+            out.geometry.faces.extend(p.geometry.faces);
+        }
+        out
+    };
+
+    let b0 = tagged_blend("b0", Vector3::new(0.0, 0.0, 1.0));
+    let b1 = tagged_blend("b1", Vector3::new(0.0, 0.0, -1.0));
+    let b2 = tagged_blend("b2", Vector3::new(0.0, 0.0, 1.0));
+
+    let baseline = Arc::new(StateBaseline::for_test(&[(10, 0), (20, 1)]));
+    let solves = ReplaySolves::default();
+
+    crate::test_support::with_decode_context(|ctx| {
+        let mut warm = b1.clone();
+        let warm_solves = solves.at_mark(&baseline, 10);
+        assert_eq!(
+            super::super::state_blend_supports_in_rail_order_with_solves(
+                ctx,
+                &mut warm,
+                &super::super::CompletedRailOrders::default(),
+                Some(&warm_solves),
+            )
+            .unwrap(),
+            0
+        );
+
+        let mut parallel_ir = merge(vec![b0.clone(), b1.clone(), b2.clone()]);
+        let replay_solves = solves.at_mark(&baseline, 20);
+        let reordered = super::super::state_blend_supports_in_rail_order_with_solves(
+            ctx,
+            &mut parallel_ir,
+            &super::super::CompletedRailOrders::default(),
+            Some(&replay_solves),
+        )
+        .unwrap();
+
+        let mut serial_ir = merge(vec![b0, b1, b2]);
+        let serial_reordered = super::super::state_blend_supports_in_rail_order_with_solves(
+            ctx,
+            &mut serial_ir,
+            &super::super::CompletedRailOrders::default(),
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(reordered, 2);
+        assert_eq!(reordered, serial_reordered);
+        assert_eq!(
+            parallel_ir.geometry.procedural_surfaces,
+            serial_ir.geometry.procedural_surfaces
+        );
+    });
+}

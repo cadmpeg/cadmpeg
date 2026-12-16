@@ -428,24 +428,56 @@ fn zero_first_side_takes_its_direction_from_the_second_side_sign() {
 
 #[test]
 fn a_symmetric_distance_keeps_the_stored_number_and_records_its_measure() {
-    let document = document(to(DesignExtrudeExtent::SymmetricDistance));
-    let stated = length(document, "AlongDistance", 8.0).stated();
-    assert!(!stated.marked && !stated.lost(""));
+    use crate::records::feature::extrude::{DesignExtrudeDistanceTail, DesignExtrudeMeasurement};
+
+    let unstated_code = F3dLossCode::FeatureExtrudeSymmetricMeasureUnstated.kind();
+    let unstated_doc = document(to(DesignExtrudeExtent::SymmetricDistance));
+    let unstated_stated = length(unstated_doc, "AlongDistance", 8.0).stated();
+    assert!(!unstated_stated.marked);
+    assert!(unstated_stated
+        .losses
+        .iter()
+        .any(|loss| loss.code == unstated_code));
     assert_eq!(
-        extrude(&stated).span,
+        extrude(&unstated_stated).span,
+        Some(Span::Symmetric {
+            amount: Some(parameter(0)),
+            measure: None,
+            limit: None,
+        })
+    );
+
+    let mut explicit_record = stored(to(DesignExtrudeExtent::SymmetricDistance));
+    let Some(DesignExtrudePrologue::ReferenceAware { distance_tail, .. }) =
+        explicit_record.extrude_prologue.as_mut()
+    else {
+        panic!("reference-aware prologue");
+    };
+    *distance_tail = Some(DesignExtrudeDistanceTail {
+        target_option: 1,
+        target_option_offset: 0,
+        measurement: DesignExtrudeMeasurement::WholeTravel,
+        measurement_offset: 0,
+    });
+    let explicit_doc = with(extrusion(explicit_record));
+    let explicit_stated = length(explicit_doc, "AlongDistance", 8.0).stated();
+    assert!(!explicit_stated.marked && !explicit_stated.lost(""));
+    assert_eq!(
+        extrude(&explicit_stated).span,
         Some(Span::Symmetric {
             amount: Some(parameter(0)),
             measure: Some(SymmetricMeasure::Total),
             limit: None,
         })
     );
+
     let unread = super::tests::document(to(DesignExtrudeExtent::SymmetricDistance)).stated();
     assert!(unread.marked && unread.lost("the distance of the extent"));
     assert_eq!(
         extrude(&unread).span,
         Some(Span::Symmetric {
             amount: None,
-            measure: Some(SymmetricMeasure::Total),
+            measure: None,
             limit: None,
         })
     );
@@ -1250,22 +1282,20 @@ fn document_with_distance() -> Document {
 }
 
 #[test]
-fn a_symmetric_distance_without_a_measurement_word_charges_its_reading() {
+fn a_symmetric_distance_without_a_measurement_word_stays_unstated() {
     let reading = |stated: &Stated| {
-        let code = F3dLossCode::FeatureExtrudeSymmetricDistanceAssumed.kind();
+        let code = F3dLossCode::FeatureExtrudeSymmetricMeasureUnstated.kind();
         let mut notes = stated.losses.iter().filter(|loss| loss.code == code);
         notes.next().map(|loss| loss.message.clone())
     };
     let form = to(DesignExtrudeExtent::SymmetricDistance);
     let whole = length(document(form), "AlongDistance", 8.0).stated();
-    assert!(reading(&whole)
-        .unwrap()
-        .contains("the whole travel (DR-78)"));
+    assert!(reading(&whole).unwrap().contains("measure unstated"));
     assert_eq!(
         extrude(&whole).span,
         Some(Span::Symmetric {
             amount: Some(parameter(0)),
-            measure: Some(SymmetricMeasure::Total),
+            measure: None,
             limit: None,
         })
     );
@@ -1280,12 +1310,12 @@ fn a_symmetric_distance_without_a_measurement_word_charges_its_reading() {
         .unwrap(),
     );
     let each = with(extrusion(fixed)).stated();
-    assert!(reading(&each).unwrap().contains("each side (DR-78)"));
+    assert!(reading(&each).unwrap().contains("measure unstated"));
     assert_eq!(
         extrude(&each).span,
         Some(Span::Symmetric {
             amount: Some(Dimension::Literal(Length::new(8.0).unwrap())),
-            measure: Some(SymmetricMeasure::PerSide),
+            measure: None,
             limit: None,
         })
     );
@@ -1298,12 +1328,12 @@ fn a_symmetric_distance_without_a_measurement_word_charges_its_reading() {
         *side_extent_discriminators = [1, 1];
     }
     let lanes = length(with(extrusion(lanes)), "AlongDistance", 8.0).stated();
-    assert_eq!(reading(&lanes), None);
+    assert!(reading(&lanes).unwrap().contains("measure unstated"));
     assert_eq!(
         extrude(&lanes).span,
         Some(Span::Symmetric {
             amount: Some(parameter(0)),
-            measure: Some(SymmetricMeasure::PerSide),
+            measure: None,
             limit: None,
         })
     );
@@ -1313,7 +1343,7 @@ fn a_symmetric_distance_without_a_measurement_word_charges_its_reading() {
 fn a_symmetric_measurement_word_sets_the_measure() {
     use crate::records::feature::extrude::{DesignExtrudeDistanceTail, DesignExtrudeMeasurement};
 
-    let span = |measurement| {
+    let span = |measurement, expect_unstated| {
         let mut record = stored(to(DesignExtrudeExtent::SymmetricDistance));
         let Some(DesignExtrudePrologue::ReferenceAware { distance_tail, .. }) =
             record.extrude_prologue.as_mut()
@@ -1327,13 +1357,17 @@ fn a_symmetric_measurement_word_sets_the_measure() {
             measurement_offset: 0,
         });
         let stated = length(with(extrusion(record)), "AlongDistance", 8.0).stated();
-        assert!(stated.complete());
-        assert!(reading_of(&stated).is_none());
+        if expect_unstated {
+            assert!(reading_of(&stated).is_some());
+        } else {
+            assert!(stated.complete());
+            assert!(reading_of(&stated).is_none());
+        }
         extrude(&stated).span.clone()
     };
     let amount = Some(parameter(0));
     assert_eq!(
-        span(DesignExtrudeMeasurement::EachSide),
+        span(DesignExtrudeMeasurement::EachSide, false),
         Some(Span::Symmetric {
             amount: amount.clone(),
             measure: Some(SymmetricMeasure::PerSide),
@@ -1341,7 +1375,7 @@ fn a_symmetric_measurement_word_sets_the_measure() {
         })
     );
     assert_eq!(
-        span(DesignExtrudeMeasurement::WholeTravel),
+        span(DesignExtrudeMeasurement::WholeTravel, false),
         Some(Span::Symmetric {
             amount: amount.clone(),
             measure: Some(SymmetricMeasure::Total),
@@ -1349,17 +1383,17 @@ fn a_symmetric_measurement_word_sets_the_measure() {
         })
     );
     assert_eq!(
-        span(DesignExtrudeMeasurement::Sided),
+        span(DesignExtrudeMeasurement::Sided, true),
         Some(Span::Symmetric {
             amount,
-            measure: Some(SymmetricMeasure::Total),
+            measure: None,
             limit: None,
         })
     );
 }
 
 fn reading_of(stated: &Stated) -> Option<String> {
-    let code = F3dLossCode::FeatureExtrudeSymmetricDistanceAssumed.kind();
+    let code = F3dLossCode::FeatureExtrudeSymmetricMeasureUnstated.kind();
     stated
         .losses
         .iter()
@@ -1808,3 +1842,5 @@ fn tapered_through_all_keeps_both_angles_and_reports_the_control_assumption() {
         Some(&NativeOption::Integer(Dimension::Literal(1)))
     );
 }
+
+mod symmetric_measure;
