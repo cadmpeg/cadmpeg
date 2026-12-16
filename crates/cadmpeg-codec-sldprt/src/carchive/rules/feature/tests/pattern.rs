@@ -90,6 +90,22 @@ fn stopped_circular_patterns_remove_only_their_seed_list() {
 }
 
 #[test]
+fn a_stopped_linear_pattern_keeps_no_reverse_flags() {
+    // A reverse-flag word that no u16 `0` follows, and one that u16 `0` and
+    // no reference follow.
+    let tails: [&[u8]; 2] = [&[1, 0, 0, 0, 7, 7], &[1, 0, 0, 0, 0, 0, 0x55, 0x55]];
+    for tail in tails {
+        let mut bytes = pattern_head("moLPattern_c");
+        bytes.extend(tail);
+        read_pattern(&bytes, "moLPattern_c", |reader| {
+            assert!(super::super::pattern::featpattern(reader).is_err());
+            assert_eq!(reader.pattern_seeds.len(), 1);
+            assert_eq!(reader.pattern_seeds[0].reverse, None);
+        });
+    }
+}
+
+#[test]
 fn circular_patterns_keep_the_axis_tail_and_flag() {
     let mut bytes = pattern_head("moCirPattern_c");
     bytes.extend(0_u16.to_le_bytes());
