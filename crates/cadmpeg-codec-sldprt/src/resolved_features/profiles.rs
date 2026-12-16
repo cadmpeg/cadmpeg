@@ -639,7 +639,6 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
         projected: sketch_entities,
         texts,
     } = entities;
-    let mut off_plane_texts = Vec::new();
     let lanes = input_lanes.lanes;
     let cache = input_lanes.context.cache;
     let shared_plane_frames = input_lanes.context.plane_frames;
@@ -859,31 +858,21 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                     f64_from_i64(point.1)? * QUANTUM,
                 ))
             };
-            let mut place_texts = |sketch: &SketchId| {
+            let mut place_texts = || {
                 place_walked_texts(
                     walked_texts,
                     lane,
                     span.clone(),
-                    sketch,
+                    &sketch_id,
                     &project_point,
                     texts,
-                    &mut off_plane_texts,
                 );
             };
             if dimensioned_rectangle.is_some() {
                 let entity_start = sketch_entities.len();
                 let points = markers
                     .iter()
-                    .filter_map(|marker| {
-                        let [u, v] = marker.coordinates_m?.get();
-                        let native =
-                            quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM);
-                        let point = transform.apply(native)?;
-                        Some(Point2::new(
-                            f64_from_i64(point.0)? * QUANTUM,
-                            f64_from_i64(point.1)? * QUANTUM,
-                        ))
-                    })
+                    .filter_map(|marker| project_point(marker.coordinates_m?.get()))
                     .collect::<Vec<_>>();
                 let Some(corners) = ordered_rectangle_corners(&points) else {
                     continue;
@@ -943,7 +932,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 }
                 let profiles = vec![profile];
                 sketch.profiles = profiles.try_into().map_err(CodecError::malformed)?;
-                place_texts(&sketch_id);
+                place_texts();
                 sketches.push(sketch);
                 plane_bindings.record(&sketch_id, binding);
                 nodes[feature_index].role = Role::Sketch(Some(sketch_id));
@@ -952,15 +941,8 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
             if let (Some(curves), Some(vertices)) =
                 (region_addresses.as_deref(), chain_addresses.as_deref())
             {
-                let project = |marker: &SketchInputEntity| {
-                    let [u, v] = marker.coordinates_m?.get();
-                    let native = quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM);
-                    let point = transform.apply(native)?;
-                    Some(Point2::new(
-                        f64_from_i64(point.0)? * QUANTUM,
-                        f64_from_i64(point.1)? * QUANTUM,
-                    ))
-                };
+                let project =
+                    |marker: &SketchInputEntity| project_point(marker.coordinates_m?.get());
                 let mut lines = Vec::new();
                 for (index, (curve, vertex)) in curves.iter().zip(vertices).enumerate() {
                     let Some((curve, vertex, start, end)) = (|| {
@@ -1103,7 +1085,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                     }
                     sketch.profiles = vec![profile].try_into().map_err(CodecError::malformed)?;
                 }
-                place_texts(&sketch_id);
+                place_texts();
                 sketches.push(sketch);
                 plane_bindings.record(&sketch_id, binding);
                 nodes[feature_index].role = Role::Sketch(Some(sketch_id));
@@ -1116,16 +1098,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 .iter()
                 .filter_map(|address| {
                     let marker = markers.get(usize::from(*address).checked_sub(1)?)?;
-                    let [u, v] = marker.coordinates_m?.get();
-                    let native = quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM);
-                    let point = transform.apply(native)?;
-                    Some((
-                        *marker,
-                        Point2::new(
-                            f64_from_i64(point.0)? * QUANTUM,
-                            f64_from_i64(point.1)? * QUANTUM,
-                        ),
-                    ))
+                    Some((*marker, project_point(marker.coordinates_m?.get())?))
                 })
                 .collect::<Vec<_>>();
             if points.len() != addresses.len()
@@ -1179,13 +1152,12 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 }
                 sketch.profiles = vec![profile].try_into().map_err(CodecError::malformed)?;
             }
-            place_texts(&sketch_id);
+            place_texts();
             sketches.push(sketch);
             plane_bindings.record(&sketch_id, binding);
             nodes[feature_index].role = Role::Sketch(Some(sketch_id));
         }
     }
-    note_off_plane_texts(&off_plane_texts, losses);
     Ok(plane_bindings)
 }
 
@@ -1692,8 +1664,7 @@ fn walked_text_id(lane: &FeatureInputLane, at: usize) -> Option<SketchEntityId> 
 
 /// Places in the sketch `sketch` each text of `lane` the archive walk read
 /// (`walked`) whose tag lies in `span` and that no pass placed, its anchor
-/// at its position by `project`. Each text with an anchor whose position is
-/// off the sketch plane is listed in `off_plane`.
+/// at its position by `project`.
 fn place_walked_texts(
     walked: &[crate::carchive::reader::WalkedText],
     lane: &FeatureInputLane,
@@ -1701,7 +1672,6 @@ fn place_walked_texts(
     sketch: &SketchId,
     project: &dyn Fn([f64; 2]) -> Option<Point2>,
     texts: &mut Vec<crate::design_read::sketches::SketchText>,
-    off_plane: &mut Vec<String>,
 ) {
     const NATIVE_TO_IR: f64 = 1000.0;
     for text in walked.iter().filter(|text| span.contains(&text.at)) {
@@ -1724,11 +1694,8 @@ fn place_walked_texts(
             };
             (format.font.clone(), size)
         });
-        let [x, y, z] = text.position;
+        let [x, y, _] = text.position;
         let anchor = (!text.on_path).then_some([x, y]).and_then(project);
-        if anchor.is_some() && z != 0.0 {
-            off_plane.push(id.as_str().to_owned());
-        }
         texts.push(crate::design_read::sketches::SketchText {
             id,
             sketch: sketch.clone(),
@@ -1736,24 +1703,6 @@ fn place_walked_texts(
             format,
             anchor,
         });
-    }
-}
-
-/// The loss of the texts placed with an anchor whose stored position is off
-/// the sketch plane.
-fn note_off_plane_texts(
-    off_plane: &[String],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
-    if !off_plane.is_empty() {
-        losses.push(
-            crate::loss::SldprtLossCode::DesignSketchTextOffPlane.note(format!(
-                "{} sketch texts store a position off the sketch plane; their anchor is the \
-                 position's first two coordinates: {}",
-                off_plane.len(),
-                off_plane.join(", ")
-            )),
-        );
     }
 }
 
@@ -1797,7 +1746,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
     let native_features = crate::records::HistoryFeatures::new(histories);
     let mut marker_owners = HashSet::new();
     let mut dropped_readings = Vec::new();
-    let mut off_plane_texts = Vec::new();
     for owner in lanes
         .iter()
         .flat_map(|lane| &lane.sketch_entities)
@@ -2105,7 +2053,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                 project_marker_point(transform.as_ref()?, position)
                             },
                             texts,
-                            &mut off_plane_texts,
                         );
                         sketches.push(sketch);
                         plane_bindings.record(&sketch_id, binding);
@@ -3468,9 +3415,21 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             } else if let Some(bound_sketch) = &bound_sketch {
                 sketch_entities.retain(|entity| entity.sketch != *bound_sketch);
                 sketches.retain(|sketch| sketch.id != *bound_sketch);
-                // The texts the compact pass placed in the replaced sketch
-                // are placed again in this one, in its frame.
-                texts.retain(|text| text.sketch != *bound_sketch);
+                // The texts placed in the replaced sketch, from any lane,
+                // move to this one, anchored in its frame.
+                for text in texts.iter_mut().filter(|text| text.sketch == *bound_sketch) {
+                    let walked = lanes.iter().find_map(|other| {
+                        self::walked_texts(cached_context, other)
+                            .iter()
+                            .find(|walked| {
+                                walked_text_id(other, walked.at).as_ref() == Some(&text.id)
+                            })
+                    });
+                    text.sketch = sketch_id.clone();
+                    text.anchor = walked.filter(|walked| !walked.on_path).and_then(|walked| {
+                        project_coordinates([walked.position[0], walked.position[1]])
+                    });
+                }
             }
             sketch_entities.extend(projected);
             place_walked_texts(
@@ -3480,7 +3439,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 &sketch_id,
                 &project_coordinates,
                 texts,
-                &mut off_plane_texts,
             );
             held_geometry.outside_profile.extend(outside_profile);
             held_geometry.handles.extend(held);
@@ -3511,17 +3469,35 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             nodes[feature_index].role = bound_role(sketch_id);
         }
     }
-    let dropped = lanes
+    let walked = lanes
         .iter()
         .flat_map(|lane| {
             walked_texts(cached_context, lane)
                 .iter()
-                .filter_map(|text| walked_text_id(lane, text.at))
+                .filter_map(move |text| Some((walked_text_id(lane, text.at)?, text)))
         })
-        .filter(|id| texts.iter().all(|placed| placed.id != *id))
-        .map(|id| id.as_str().to_owned())
         .collect::<Vec<_>>();
-    note_off_plane_texts(&off_plane_texts, losses);
+    let mut dropped = Vec::new();
+    let mut off_plane = Vec::new();
+    for (id, text) in &walked {
+        match texts.iter().find(|placed| placed.id == *id) {
+            None => dropped.push(id.as_str().to_owned()),
+            Some(placed) if placed.anchor.is_some() && text.position[2] != 0.0 => {
+                off_plane.push(id.as_str().to_owned());
+            }
+            Some(_) => {}
+        }
+    }
+    if !off_plane.is_empty() {
+        losses.push(
+            crate::loss::SldprtLossCode::DesignSketchTextOffPlane.note(format!(
+                "{} sketch texts store a position off the sketch plane; their anchor is the \
+                 position's first two coordinates: {}",
+                off_plane.len(),
+                off_plane.join(", ")
+            )),
+        );
+    }
     if !dropped.is_empty() {
         losses.push(crate::loss::SldprtLossCode::SketchTextDropped.note(format!(
             "{} sketch texts are not transferred: no sketch the compact or marker pass keeps \

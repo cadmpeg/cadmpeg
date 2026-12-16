@@ -7678,7 +7678,15 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
     let path = reader.ptr(None);
     reader.st.sk.set_byref(false);
     let path = path?;
-    reader.p = text_path_body(reader, reader.p)?;
+    let (body, form) = text_path_body(reader, reader.p)?;
+    if form == PathBlock::Searched {
+        reader.layout_assumptions.push(
+            "text path: assume the first compressed body header before the next class tag, \
+             within 512 bytes of the path's references, ends the path's geometry block"
+                .into(),
+        );
+    }
+    reader.p = body;
     blob(reader)?;
     reader.cstring()?;
     reader.expect_bytes(&[1, 0, 0, 0, 1, 0, 0, 0], "text 1 1")?;
@@ -7691,13 +7699,24 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
+/// How [`text_path_body`] found a text path's compressed body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PathBlock {
+    /// After a line reference's geometry block.
+    Line,
+    /// At the first body header with no class tag before it.
+    Searched,
+}
+
 /// Where a text path's compressed body starts, for references that end at
-/// `after_path`. A line reference's geometry block comes first: six f64 and
-/// nine zero bytes, after a u32 `0` when the reference writes one. Another
-/// block (after an arc, or references holding further records) ends at the
-/// first body header before the next class tag, within
-/// [`TEXT_PATH_BODY_REACH`] bytes.
-fn text_path_body(reader: &Reader<'_>, after_path: usize) -> Res<usize> {
+/// `after_path`, and how it was found. A line reference's geometry block
+/// comes first: six f64 and nine zero bytes, after a u32 `0` when the
+/// reference writes one. Another block (after an arc, or references holding
+/// further records) ends at the first body header within
+/// [`TEXT_PATH_BODY_REACH`] bytes with no class tag between the references
+/// and the header; the header's own bytes can read as a class tag, so the
+/// tag search stops before each candidate.
+fn text_path_body(reader: &Reader<'_>, after_path: usize) -> Res<(usize, PathBlock)> {
     let line_form = [0, 4]
         .into_iter()
         .filter(|&gap| reader.zeros(after_path, gap))
@@ -7707,13 +7726,18 @@ fn text_path_body(reader: &Reader<'_>, after_path: usize) -> Res<usize> {
                 && body_header_at(reader, at).unwrap_or(false)
         });
     if let Some(at) = line_form {
-        return Ok(at);
+        return Ok((at, PathBlock::Line));
     }
-    let cap = super::feature::next_object_within(reader, after_path, TEXT_PATH_BODY_REACH)?
-        .unwrap_or(after_path + TEXT_PATH_BODY_REACH);
-    (after_path..cap)
-        .find(|&at| body_header_at(reader, at).unwrap_or(false))
-        .ok_or_else(|| bad("text path: no body"))
+    for at in after_path..after_path + TEXT_PATH_BODY_REACH {
+        if !body_header_at(reader, at).unwrap_or(false) {
+            continue;
+        }
+        if super::feature::next_object_within(reader, after_path, at - after_path)?.is_some() {
+            break;
+        }
+        return Ok((at, PathBlock::Searched));
+    }
+    Err(bad("text path: no body"))
 }
 
 /// The zero bytes that end a line reference's geometry block.

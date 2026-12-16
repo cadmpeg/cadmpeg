@@ -431,6 +431,8 @@ fn a_compact_sketch_places_its_walked_texts_once() {
     let [text] = texts.as_slice() else {
         panic!("one placed text: {texts:#?}")
     };
+    // The marker sketch reads no profile, so the compact sketch stays.
+    assert_eq!(text.sketch.as_str(), "sldprt:model:sketch#compact:1:30");
     assert!(
         sketches.iter().any(|sketch| sketch.id == text.sketch),
         "{texts:#?}"
