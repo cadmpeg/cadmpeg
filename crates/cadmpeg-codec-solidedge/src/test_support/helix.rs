@@ -12,6 +12,7 @@ const SLOT_OBJECT: u32 = 600;
 /// The slots of a helical protrusion; lengths are in metres.
 #[derive(Clone)]
 pub(crate) struct HelixSpec {
+    pub(crate) unread_slot: Option<usize>,
     pub(crate) axis_point: [f64; 3],
     pub(crate) axis_direction: [f64; 3],
     /// The start-end value: 29 or 30.
@@ -36,6 +37,7 @@ pub(crate) struct HelixSpec {
 impl Default for HelixSpec {
     fn default() -> Self {
         Self {
+            unread_slot: None,
             axis_point: [0.0, 0.0, 0.0],
             axis_direction: [0.0, 1.0, 0.0],
             from: 29.0,
@@ -132,6 +134,10 @@ pub(crate) fn helix_document(
             body[at..at + 4].copy_from_slice(&id.to_le_bytes());
             extra.push(object);
         }
+    }
+    if let Some(after) = spec.unread_slot {
+        body.resize(body.len().max(end + after + 4), 0);
+        body[end + after..end + after + 4].copy_from_slice(&u32::MAX.to_le_bytes());
     }
     feature_with_groups(body, extra, &EXTENT_CLASSES)
 }

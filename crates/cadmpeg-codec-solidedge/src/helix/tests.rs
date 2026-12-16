@@ -665,3 +665,34 @@ fn singular_or_larger_pitch_ratios_are_invalid() {
         ));
     }
 }
+
+#[test]
+fn a_named_option_that_does_not_read_marks_the_helix_as_incomplete() {
+    const TAPER_SIDE: usize = 380;
+    for slot in [
+        352, TAPER_SIDE, 408, 436, 464, 492, 520, 636, 656, 676, 696, 716,
+    ] {
+        let result = helix(&HelixSpec {
+            unread_slot: Some(slot),
+            ..HelixSpec::default()
+        });
+        assert_eq!(
+            result.ir().design.features[0].unstated,
+            Some(cadmpeg_ir::topology::Unstated::Members),
+            "slot {slot}"
+        );
+        let code = if slot == TAPER_SIDE {
+            "feature.helix-taper-side-unread"
+        } else {
+            "feature.extent-unread"
+        };
+        assert!(codes(&result).iter().any(|found| found == code));
+        assert!(design_errors(&result).is_empty());
+    }
+}
+
+#[test]
+fn a_helix_whose_slots_read_is_not_marked_as_incomplete() {
+    let result = helix(&HelixSpec::default());
+    assert_eq!(result.ir().design.features[0].unstated, None);
+}

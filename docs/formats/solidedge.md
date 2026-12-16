@@ -569,6 +569,9 @@ without a taper. Identifier `0` at 380 names no object and states no taper
 side. A save with a `TaperSide` argument also names new objects in the
 slots from 408 to 520.
 
+An option, taper-side or thin-wall slot that names an object which does not
+read marks the feature as incomplete. Identifier `0` states no option.
+
 The extent kind is `13` for a finite helix and `15` for a helix limited
 by two planes. A reverse-side parallel plane gives a body; a normal-side
 parallel plane gives no body. The pitch stays fixed and the turn count follows

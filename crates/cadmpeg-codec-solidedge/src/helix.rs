@@ -479,6 +479,24 @@ pub(crate) fn project(
             continue;
         };
         let id = feature_id(entry.object);
+        let mut members_unread = false;
+        for (after, name) in OPTION_SLOTS.into_iter().chain(THIN_WALL_SLOTS) {
+            if !slot(&object, end, after).is_ok_and(|id| id != 0) {
+                continue;
+            }
+            let read = if THIN_WALL_SLOTS.iter().any(|(offset, _)| *offset == after) {
+                measure_slot(cluster, types, &object, end, after, name)
+            } else {
+                double_slot(cluster, types, &object, end, after, name)
+            };
+            if let Err(reason) = read {
+                members_unread = true;
+                losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                    "the {name} of feature object {:#x} does not read: {reason}",
+                    entry.object
+                )));
+            }
+        }
         let read = match profile_of(ir, &id) {
             Some(profile) => helix(cluster, types, &object, end, &profile),
             None => Err("the profile is not a stated sketch".to_owned()),
@@ -493,6 +511,7 @@ pub(crate) fn project(
                         ));
                     }
                     TaperSide::Unread(reason) => {
+                        members_unread = true;
                         losses.push(SolidEdgeLossCode::FeatureHelixTaperSideUnread.note(format!(
                             "the taper side of feature object {:#x} ({function}) does not read: \
                              {reason}; the helix has no taper_side option",
@@ -510,6 +529,9 @@ pub(crate) fn project(
                 }
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
                     feature.definition.operation = operation;
+                    if members_unread {
+                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                    }
                 }
             }
             Err(reason) => losses.push(
