@@ -329,15 +329,12 @@ fn from_kernel(
         body
     };
     let mut annotations = AnnotationBuilder::new();
+    let mut streams = BTreeMap::new();
     for record in annotation_records {
-        let stream =
-            StreamHandle::new(cadmpeg_ir::stream_name!("alibre:").with_suffix(&record.stream));
-        annotations.note(
-            &record.id,
-            &stream,
-            record.offset,
-            Some(record.tag.as_str()),
-        );
+        let stream = streams.entry(record.stream).or_insert_with_key(|name| {
+            StreamHandle::new(cadmpeg_ir::stream_name!("alibre:").with_suffix(name))
+        });
+        annotations.note(&record.id, stream, record.offset, Some(record.tag.as_str()));
         for field in record.derived_fields {
             annotations
                 .derived(&record.id, field)
