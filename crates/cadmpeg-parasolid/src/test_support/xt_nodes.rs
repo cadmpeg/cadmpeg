@@ -22,6 +22,8 @@ const MAXIMUM_NODE_TYPE: u16 = 250;
 pub struct XtNodes {
     nodes: Vec<u8>,
     declared: BTreeSet<u8>,
+    /// Offsets of the first-use definition bytes in `nodes`.
+    definitions: Vec<usize>,
     last: usize,
 }
 
@@ -83,6 +85,7 @@ impl XtNodes {
         if self.declared.insert(tag) {
             self.last = start + 1;
             self.nodes.extend_from_slice(&record.bytes[..2]);
+            self.definitions.push(self.nodes.len());
             self.nodes.push(0xff);
             self.nodes.extend_from_slice(&record.bytes[2..]);
         } else {
@@ -603,6 +606,7 @@ impl XtNodes {
         bytes.extend_from_slice(&xmt.to_be_bytes());
         bytes.extend_from_slice(values);
         if self.declared.insert(tag) {
+            self.definitions.push(self.nodes.len() + 2);
             bytes.insert(2, 0xff);
         }
         self.nodes.extend_from_slice(&bytes);
@@ -832,6 +836,21 @@ impl XtNodes {
     pub fn raw(&mut self, bytes: &[u8]) -> &mut Self {
         self.nodes.extend_from_slice(bytes);
         self
+    }
+
+    /// The nodes and their terminator in the form of a stream that embeds no
+    /// schema, without the first-use definition bytes.
+    #[must_use]
+    pub fn plain_nodes(&self) -> Vec<u8> {
+        let mut out: Vec<u8> = self
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| !self.definitions.contains(at))
+            .map(|(_, byte)| *byte)
+            .collect();
+        out.extend_from_slice(&[0, 1, 0, 1]);
+        out
     }
 
     /// The embedded-schema header tail, the nodes, and the terminator: the

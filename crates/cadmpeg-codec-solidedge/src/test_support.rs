@@ -2067,8 +2067,8 @@ pub(crate) fn construction_tolerant_partition(support: u8, misses: bool) -> Vec<
     nodes
         .planar_nurbs_curve(101, 102, 1, &points, &[0.0, 1.0], &[2, 2])
         .sp_curve(100, 110, 101);
-    let tail = nodes.stream_body();
-    bytes.truncate(bytes.len() - 4);
-    bytes.extend_from_slice(&tail[6..]);
+    let terminator = 4;
+    bytes.truncate(bytes.len() - terminator);
+    bytes.extend(nodes.plain_nodes());
     bytes
 }
