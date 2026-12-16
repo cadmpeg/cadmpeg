@@ -10,7 +10,7 @@
 //! and names no host format.
 
 use crate::xt::project::RingPartners;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -24,7 +24,7 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CurveId, FaceId, Identity, PcurveId, PointId, ProceduralCurveId, ProceduralSurfaceId,
+    BodyId, CurveId, Identity, PcurveId, PointId, ProceduralCurveId, ProceduralSurfaceId,
     SurfaceId, UnknownId, VertexId,
 };
 use cadmpeg_ir::math::Point3;
@@ -54,8 +54,8 @@ use crate::xt::carrier::offset::{
     SupportParameterMaps,
 };
 use crate::xt::carrier::pcurves::{
-    attach_deferred_fin_pcurves_with_budget,
-    complete_intersection_pcurves_from_opposite_charts_with_budget,
+    attach_deferred_fin_pcurves_with_budget_and_workers_and_solves,
+    complete_intersection_pcurves_from_opposite_charts_with_budget_and_workers,
     completion_transfer_budget_limit, raise_cache_tolerances_for_completed_lanes,
     transfer_budget_exhausted, EndpointWitnesses, IntersectionEntityStarts,
     IntersectionIncidenceIndex, MAX_EXACT_BOUNDARY_TRANSFER_SAMPLES,
@@ -63,11 +63,12 @@ use crate::xt::carrier::pcurves::{
 use crate::xt::carrier::polyline;
 use crate::xt::carrier::support_uv::{
     assign_ext11_support_uv_with_index,
-    attach_completed_intersection_pcurves_for_model_with_budget,
-    attach_completed_intersection_pcurves_for_stream_with_budget,
-    complete_ext11_support_uv_with_budget, complete_parameterization_equivalent_support_uv,
+    attach_completed_intersection_pcurves_for_model_with_budget_and_workers,
+    attach_completed_intersection_pcurves_for_stream_with_budget_and_workers,
+    complete_ext11_support_uv_with_budget_and_workers,
+    complete_parameterization_equivalent_support_uv,
     complete_support_uv_with_budget_and_endpoint_witnesses,
-    invalidate_inconsistent_support_uv_with_validated_lanes_and_status, linear_knots,
+    invalidate_inconsistent_support_uv_with_validated_lanes_and_status_with_workers, linear_knots,
     support_uv_budget_exhausted, support_uv_completion_budget_limit,
     validate_serialized_support_uv_with_index, validated_support_uv_endpoint_witnesses,
     CompletionLedger, IntersectionCompletionSource, LaneAttemptLog, PendingExt11SupportUv,
@@ -278,6 +279,12 @@ pub trait XtHostHooks {
         true
     }
 
+    /// Whether lane completion (`complete_stream_lanes`) can be skipped once
+    /// topology projection has populated the body kinds in `bodies`.
+    fn skip_lane_completion_for_bodies(&self, _bodies: &[cadmpeg_ir::topology::Body]) -> bool {
+        false
+    }
+
     /// Whether a FACE that names no LOOP and does not cover a whole closed
     /// surface is given up, and whether the faces of a SHELL that reaches no
     /// stored BODY record join one derived body, region, and shell
@@ -317,6 +324,11 @@ pub trait XtHostHooks {
         &self,
         _requested: usize,
     ) -> Option<crate::xt::emitted::replay_solves::FitWorkers<'_>> {
+        None
+    }
+
+    /// Borrow the cross-state solve memo when decoding multiple states.
+    fn replay_solves(&self) -> Option<&crate::xt::emitted::replay_solves::ReplaySolves> {
         None
     }
 }
@@ -375,7 +387,8 @@ fn apply_stored_body_kinds(
     streams: &[XtStream<'_>],
     host: &XtHost<'_>,
 ) -> Result<(), CodecError> {
-    let mut stored = BTreeMap::new();
+    let mut stored: HashMap<BodyId, BodyKind, cadmpeg_ir::index::FastBuildHasher> =
+        HashMap::default();
     for (si, stream) in streams.iter().enumerate() {
         if stream.kind == XtKind::Preview {
             continue;
@@ -425,11 +438,11 @@ fn classify_shell_roles(
     {
         return Ok(());
     }
-    let body_kinds: BTreeMap<&BodyId, BodyKind> = ir
+    let body_kinds: HashMap<&str, BodyKind, cadmpeg_ir::index::FastBuildHasher> = ir
         .geometry
         .bodies
         .iter()
-        .map(|body| (&body.id, body.kind))
+        .map(|body| (body.id.as_str(), body.kind))
         .collect();
     let mut evidence = Vec::new();
     for (si, stream) in streams.iter().enumerate() {
@@ -447,7 +460,7 @@ fn classify_shell_roles(
                 host.profiles.identity.kind(XtIdentityKind::Body),
                 node.xmt(),
             )?;
-            let Some(kind) = body_kinds.get(&id) else {
+            let Some(kind) = body_kinds.get(id.as_str()) else {
                 continue;
             };
             let stored = graph
@@ -1061,15 +1074,21 @@ fn decode_stream(
         &mut intersection_index,
         (&refused_carriers, part_stream, procedural_start),
     )?;
-    complete_stream_lanes(
-        ctx,
-        state,
-        pass,
-        &carriers,
-        budgets,
-        topology_projection,
-        (intersection_starts, &stated_lanes),
-    )?;
+    if !pass
+        .host
+        .hooks
+        .skip_lane_completion_for_bodies(&state.ir.geometry.bodies)
+    {
+        complete_stream_lanes(
+            ctx,
+            state,
+            pass,
+            &carriers,
+            budgets,
+            topology_projection,
+            (intersection_starts, &stated_lanes),
+        )?;
+    }
     retain_stream_record(state, pass, first_surface, first_curve)?;
     // A lane the stream's later passes completed copies to a
     // parameterization-equivalent side.
@@ -2642,6 +2661,14 @@ fn project_stream_topology(
     } else {
         BTreeSet::new()
     };
+    let max_workers = cadmpeg_core::parallelism();
+    let emit_permit = max_workers
+        .checked_sub(1)
+        .filter(|&extra| extra > 0)
+        .and_then(|extra| pass.host.hooks.fit_workers(extra));
+    let emit_workers = emit_permit
+        .as_ref()
+        .map_or(max_workers, |permit| 1 + permit.count());
     let topology_projection = emit_topology(
         ctx,
         ir,
@@ -2671,6 +2698,7 @@ fn project_stream_topology(
             adaptive_geometry: adaptive_geometry_budget,
             completion_geometry: completion_geometry_budget,
             fin_pcurve_check: fin_pcurve_check_budget,
+            workers: emit_workers,
         },
         TopologyLosses {
             issues: projection_issues,
@@ -2678,6 +2706,7 @@ fn project_stream_topology(
             part_stream,
         },
     )?;
+    drop(emit_permit);
     // Topology completion adds incidence and pcurve carriers, but does
     // not change surface or model-curve geometry. Keep its successful
     // blend-geometry certificates for support validation and attachment.
@@ -2735,15 +2764,29 @@ fn complete_stream_lanes(
         completion_ledger,
         ..
     } = budgets;
-    let support_uv_validation = invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
-        ctx,
-        ir,
-        pending_ext11_support_uv,
-        validated_support_uv_lanes,
-        support_uv_validation_budget,
-        completion_geometry_budget,
-        Some(SupportUvLaneWork::default()),
-    )?;
+    let max_workers = cadmpeg_core::parallelism();
+    let acquire_lane_workers = || {
+        let permit = max_workers
+            .checked_sub(1)
+            .filter(|&extra| extra > 0)
+            .and_then(|extra| pass.host.hooks.fit_workers(extra));
+        let workers = permit
+            .as_ref()
+            .map_or(max_workers, |permit| 1 + permit.count());
+        (permit, workers)
+    };
+    let (permit, lane_workers) = acquire_lane_workers();
+    let support_uv_validation =
+        invalidate_inconsistent_support_uv_with_validated_lanes_and_status_with_workers(
+            ctx,
+            ir,
+            pending_ext11_support_uv,
+            validated_support_uv_lanes,
+            support_uv_validation_budget,
+            completion_geometry_budget,
+            (Some(SupportUvLaneWork::default()), lane_workers),
+        )?;
+    drop(permit);
     *support_uv_lane_geometry_exhausted |= support_uv_validation.lane_geometry_exhausted;
     let newly_validated_endpoint_witnesses = support_uv_validation.endpoint_witnesses;
     serialized_support_uv_geometry_budget.clear_blend_frame_cache();
@@ -2751,11 +2794,14 @@ fn complete_stream_lanes(
         ir,
         intersection_starts.procedural_curves,
     );
-    complete_ext11_support_uv_with_budget(
+    let (permit, lane_workers) = acquire_lane_workers();
+    complete_ext11_support_uv_with_budget_and_workers(
         ir,
         pending_ext11_support_uv,
         serialized_support_uv_geometry_budget,
+        lane_workers,
     )?;
+    drop(permit);
     let mut stated_lanes = stated_lanes.clone();
     stated_lanes.extend(
         crate::xt::carrier::blend::CompletedRailOrders::stated_lanes(
@@ -2769,29 +2815,36 @@ fn complete_stream_lanes(
     complete_parameterization_equivalent_support_uv(ir)?;
     let mut completed_endpoint_witnesses = BTreeMap::new();
     let derive_lanes = projection_host.derive_intersection_lanes;
-    *support_uv_lane_geometry_exhausted |= derive_lanes
-        && complete_support_uv_with_budget_and_endpoint_witnesses(
-            ir,
-            pending_ext11_support_uv,
-            (support_budget, support_uv_geometry_budget),
-            (coupled_support_budget, coupled_support_uv_geometry_budget),
-            SupportUvCompletionScope {
-                raises: completion_ledger,
-                endpoint_witnesses: &mut completed_endpoint_witnesses,
-                lane_work: crate::xt::carrier::support_uv::SupportUvLaneWork::default(),
-                workers: cadmpeg_core::parallelism(),
-            },
-        )?;
+    if derive_lanes {
+        let (permit, lane_workers) = acquire_lane_workers();
+        *support_uv_lane_geometry_exhausted |=
+            complete_support_uv_with_budget_and_endpoint_witnesses(
+                ir,
+                pending_ext11_support_uv,
+                (support_budget, support_uv_geometry_budget),
+                (coupled_support_budget, coupled_support_uv_geometry_budget),
+                SupportUvCompletionScope {
+                    raises: completion_ledger,
+                    endpoint_witnesses: &mut completed_endpoint_witnesses,
+                    lane_work: crate::xt::carrier::support_uv::SupportUvLaneWork::default(),
+                    workers: lane_workers,
+                },
+            )?;
+        drop(permit);
+    }
     // A lane whose chart route failed takes its opposite completed lane
     // as the transfer source; a chart-completed lane is not transferred.
     completion_geometry_budget.clear_blend_frame_cache();
     if derive_lanes {
-        complete_intersection_pcurves_from_opposite_charts_with_budget(
+        let (permit, lane_workers) = acquire_lane_workers();
+        complete_intersection_pcurves_from_opposite_charts_with_budget_and_workers(
             ir,
             (intersection_starts.procedural_curves, completion_ledger),
             transfer_budget,
             completion_geometry_budget,
+            lane_workers,
         )?;
+        drop(permit);
     }
     let mut validated_endpoint_witnesses = topology_projection.endpoint_witnesses;
     extend_endpoint_witnesses(
@@ -2822,11 +2875,18 @@ fn complete_stream_lanes(
     );
     copy_endpoint_witnesses(model_endpoint_witnesses, &validated_endpoint_witnesses);
     fin_pcurve_check_budget.clear_blend_frame_cache();
-    let deferred_fins = attach_deferred_fin_pcurves_with_budget(
+    let (permit, mut lane_workers) = acquire_lane_workers();
+    if topology_projection.deferred_fin_pcurves.len() >= 64 && lane_workers < 4 {
+        lane_workers = cadmpeg_core::parallelism().min(4);
+    }
+    let deferred_fins = attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
         ir,
         &topology_projection.deferred_fin_pcurves,
         fin_pcurve_check_budget,
+        lane_workers,
+        pass.host.hooks.replay_solves(),
     )?;
+    drop(permit);
     if deferred_fins.assumed > 0 {
         native_facts.push(XtLoss::FinPcurveIncidenceAssumed {
             stream: si,
@@ -2882,7 +2942,8 @@ fn complete_stream_lanes(
             count: assumed_section_orders.len(),
         });
     }
-    attach_completed_intersection_pcurves_for_stream_with_budget(
+    let (permit, lane_workers) = acquire_lane_workers();
+    attach_completed_intersection_pcurves_for_stream_with_budget_and_workers(
         ir,
         crate::xt::carrier::support_uv::IntersectionStream {
             graph,
@@ -2896,7 +2957,9 @@ fn complete_stream_lanes(
         },
         annotations,
         attachment_geometry_budget,
+        lane_workers,
     )?;
+    drop(permit);
     let completion_budgets = [
         adaptive_geometry_budget,
         completion_geometry_budget,
@@ -3032,13 +3095,23 @@ fn complete_model_lanes(
             procedural_start: 0,
             profiles: host.profiles,
         };
-        attach_completed_intersection_pcurves_for_model_with_budget(
+        let max_workers = cadmpeg_core::parallelism();
+        let permit = max_workers
+            .checked_sub(1)
+            .filter(|&extra| extra > 0)
+            .and_then(|extra| host.hooks.fit_workers(extra));
+        let workers = permit
+            .as_ref()
+            .map_or(max_workers, |permit| 1 + permit.count());
+        attach_completed_intersection_pcurves_for_model_with_budget_and_workers(
             ir,
             std::slice::from_ref(&source),
             annotations,
             (model_endpoint_witnesses, completion_ledger),
             attachment_geometry_budget,
+            workers,
         )?;
+        drop(permit);
     }
     let unverified = raise_cache_tolerances_for_completed_lanes(
         ir,
@@ -3138,7 +3211,7 @@ fn finish_decode(
     host.hooks.extract_native(ctx, parsed)?;
     host.hooks.apply_body_selection(&mut ir)?;
     native_facts.extend(state_held_body_tolerances(&mut ir, &stored_resolutions));
-    classify_body_kinds(&mut ir)?;
+    classify_body_kinds(&mut ir);
     for (id, source) in derived_bodies {
         if let DerivedBodyKind::Agreed(kind) = source {
             if let Some(body) = ir.geometry.bodies.iter_mut().find(|body| body.id == id) {
@@ -3175,15 +3248,15 @@ fn finish_decode(
         };
         finalize_point_topology(&mut ir, &mut annotations, &projection_host)?;
     }
-    let mut referenced_pcurves: BTreeSet<PcurveId> = BTreeSet::new();
-    for coedge in &ir.geometry.coedges {
-        for pcurve in &coedge.pcurves {
-            referenced_pcurves.insert(pcurve.pcurve.clone());
-        }
-    }
+    let referenced_pcurves: HashSet<&str, cadmpeg_ir::index::FastBuildHasher> = ir
+        .geometry
+        .coedges
+        .iter()
+        .flat_map(|coedge| coedge.pcurves.iter().map(|pcurve| pcurve.pcurve.as_str()))
+        .collect();
     ir.geometry
         .pcurves
-        .retain(|pcurve| referenced_pcurves.contains(&pcurve.id));
+        .retain(|pcurve| referenced_pcurves.contains(pcurve.id.as_str()));
     {
         let fallback_projection = ParasolidProjectionPolicy::new(host.profiles);
         let projection: &dyn EmittedProjectionHost = match host.hooks.projection() {
@@ -3193,11 +3266,16 @@ fn finish_decode(
         retain_live_unknown_links(&ir, &mut unknowns, &mut annotations, projection)?;
     }
     let annotations = annotations.build();
-    let stated_faces: BTreeSet<&FaceId> = ir.geometry.faces.iter().map(|face| &face.id).collect();
+    let stated_faces: HashSet<&str, cadmpeg_ir::index::FastBuildHasher> = ir
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.id.as_str())
+        .collect();
     projection_issues.retain(|issue| {
         issue
             .partial_face()
-            .is_none_or(|face| stated_faces.contains(face))
+            .is_none_or(|face| stated_faces.contains(face.as_str()))
     });
     let completion = CompletionBudgetStatus {
         pcurves: PcurveCompletionStatus {

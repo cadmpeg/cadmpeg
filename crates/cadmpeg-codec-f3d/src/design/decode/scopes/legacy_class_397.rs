@@ -45,10 +45,31 @@ impl Class397SymmetricFrame {
     }
 }
 
+#[cfg(test)]
 pub(super) fn exact_symmetric_extrude_prologue(
     bytes: &[u8],
     start: usize,
     paired_at: usize,
+    class_tag: &str,
+    paired_class_tag: &str,
+    reference_count_at: usize,
+    reference_members: &[u32],
+) -> Option<DesignExtrudePrologue> {
+    exact_symmetric_extrude_prologue_with_canonical_length(
+        bytes,
+        start,
+        paired_at.checked_sub(start)?,
+        class_tag,
+        paired_class_tag,
+        reference_count_at,
+        reference_members,
+    )
+}
+
+pub(super) fn exact_symmetric_extrude_prologue_with_canonical_length(
+    bytes: &[u8],
+    start: usize,
+    canonical_frame_length: usize,
     class_tag: &str,
     paired_class_tag: &str,
     reference_count_at: usize,
@@ -59,7 +80,7 @@ pub(super) fn exact_symmetric_extrude_prologue(
     let frame = Class397SymmetricFrame::new(
         class_tag,
         paired_class_tag,
-        u64::try_from(paired_at.checked_sub(start)?).ok()?,
+        u64::try_from(canonical_frame_length).ok()?,
         u64::try_from(reference_count_at.checked_sub(start)?).ok()?,
         reference_members.len(),
     )?;
