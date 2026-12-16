@@ -52,7 +52,7 @@ Records `assembly_wide_operand_path_identity_locator`, `assembly_wide_operand_pa
 Records `ordinary_rigid_group_tail_76`, `ordinary_rigid_group_tail_88`: Offsets are relative to the end of the LP-UTF16 kind.
 Records `legacy_attributed_external_placement_identity_tail`, `legacy_attributed_external_placement_matrix_tail`: Offsets are relative to the byte after the identity flag.
 Records `thread_extended_standard_trailer`, `thread_extended_compact_trailer`, `thread_standard_typed_owners_trailer`: Offsets are relative to the construction marker plus 38.
-Records `marked_reference_box_prefix`, `prefixed_marked_reference_box_prefix`, `extended_prefixed_marked_reference_box_prefix`: Scope-relative prefix through the ordered reference count.
+Records `marked_reference_box_prefix`, `widened_marked_reference_box_prefix`, `prefixed_marked_reference_box_prefix`, `extended_prefixed_marked_reference_box_prefix`: Scope-relative prefix through the ordered reference count.
 
 ## Composite types
 
@@ -14043,6 +14043,29 @@ Parsed by:
 Unstated regions:
 
 - `233..256` (23 B): Bytes between the matrix and null GUID.
+
+## `widened_marked_reference_box_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 343 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/solid_primitive.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | Bytes 11 through 20 are zero, byte 21 is `0x01` |
+| 21 | 1 | `form_marker` | `u8` | little | spec | Bytes 11 through 20 are zero, byte 21 is `0x01` |
+| 22 | 4 | `operation` | `u32` | little | spec | the result-operation u32 is at offset 22 with the four values of the named form |
+| 26 | 1 | `nested_marker` | `u8` | little | spec | and byte 26 is `0x01` |
+| 27 | 77 | `references` | `bytes[77]` | little | spec | Seven eleven-byte marked references start at offset 27 |
+| 104 | 1 | `zero_before_matrix` | `u8` | little | spec | Byte 104 is zero |
+| 105 | 128 | `matrix` | `f64[16]` | little | spec | The row-major rigid right-handed 4x4 f64 matrix at offset 105 |
+| 233 | 27 | `matrix_tail` | `bytes[27]` | little | spec | Twenty-seven bytes follow the matrix |
+| 260 | 4 | `guid_code_unit_count` | `u32` | little | spec | A 36-code-unit LP-UTF16 null GUID begins at offset 260 |
+| 264 | 72 | `guid` | `bytes[72]` | little | spec | A 36-code-unit LP-UTF16 null GUID begins at offset 260 |
+| 336 | 3 | `zero_run_3` | `bytes[3]` | little | spec | three zero bytes at offset 336 |
+| 339 | 4 | `reference_count` | `u32` | little | spec | the reference count at offset 339 |
 
 ## `prefixed_marked_reference_box_prefix`
 

@@ -67,13 +67,19 @@ pub(crate) fn read(
     Some(match scope.payload() {
         DesignScopePayload::BoxPrimitive(Some(stored)) => {
             let (frame, placement) = box_frame(scope, stored, placements, losses)?;
+            let signed = [stored.length.get(), stored.width.get(), stored.height.get()];
+            // A negative size runs against its axis: the corner moves to the
+            // other end of that edge.
+            let [x, y, z] = signed.map(|value| value.min(0.0) * MM_PER_CM);
+            let corner =
+                Transform::affine([[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]])?;
             Primitive {
                 shape: Shape::Box([
-                    size(stored.length.get(), stored.length_record_index),
-                    size(stored.width.get(), stored.width_record_index),
-                    size(stored.height.get(), stored.height_record_index),
+                    size(signed[0].abs(), stored.length_record_index),
+                    size(signed[1].abs(), stored.width_record_index),
+                    size(signed[2].abs(), stored.height_record_index),
                 ]),
-                frame: Some(frame),
+                frame: Some(frame.compose(corner).ok()?),
                 placement,
                 operation: stored.operation,
             }
@@ -177,11 +183,12 @@ fn box_frame(
             (translation + x * offset_x + y * offset_y) * MM_PER_CM,
         ]
     }))?;
-    let record = scope
-        .reference_members()
-        .len()
-        .checked_sub(7)
-        .and_then(|ordinal| scope.reference_members().values().nth(ordinal))
+    let members: Vec<u32> = scope.reference_members().values().copied().collect();
+    let record = members
+        .iter()
+        .position(|member| *member == stored.length_record_index)
+        .and_then(|ordinal| ordinal.checked_sub(1))
+        .and_then(|ordinal| members.get(ordinal))
         .copied();
     let support = record.and_then(|record| support_frame(scope, record, placements));
     let composed =

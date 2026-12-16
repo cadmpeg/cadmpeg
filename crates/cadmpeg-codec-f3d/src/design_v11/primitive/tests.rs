@@ -243,3 +243,67 @@ fn a_sphere_and_a_torus_state_their_diameters() {
     );
     assert_eq!(origin(&torus), Some(Point3::new(10.0, 20.0, 30.0)));
 }
+
+#[test]
+fn a_box_reads_its_placement_before_its_owners_whatever_the_target_group_position() {
+    let mut stored: DesignBoxPrimitive = json::from_value(cadmpeg_core::json!({
+        "length":2.0,"length_record_index":61,"length_offset":0,
+        "width":3.0,"width_record_index":62,"width_offset":0,
+        "height":4.0,"height_record_index":63,"height_offset":0,
+        "offset_x":0.0,"offset_x_record_index":64,"offset_x_offset":0,
+        "offset_y":0.0,"offset_y_record_index":65,"offset_y_offset":0,
+        "operation":"join","operation_offset":0
+    }))
+    .unwrap();
+    stored.transform = Some(matrix());
+    let box_members = [10, 11, 61, 62, 63, 64, 65, 66];
+    let mut leading = vec![70, 71];
+    leading.extend(box_members);
+    let mut trailing = box_members.to_vec();
+    trailing.extend([70, 71]);
+    for members in [leading, trailing] {
+        let mut box_scope = scope(DesignFeatureKind::BoxPrimitive);
+        if let DesignScopePayloadMut::BoxPrimitive(slot) = box_scope.payload_mut() {
+            *slot = Some(stored.clone());
+        }
+        box_scope
+            .try_edit(|draft| {
+                draft.reference_members =
+                    crate::records::identity::ReferenceRun::unlocated(members.clone());
+                draft.layout_fixture_references();
+                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
+                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        let stated = Document::new([box_scope]).stated();
+        let placement = primitive(&stated).placement.as_ref().unwrap();
+        assert_eq!(names(reference(&placement.inputs[0])), [11], "{members:?}");
+    }
+}
+
+#[test]
+fn a_box_of_negative_height_runs_against_the_z_axis_of_its_frame() {
+    let stored: DesignBoxPrimitive = json::from_value(cadmpeg_core::json!({
+        "length":2.0,"length_record_index":61,"length_offset":0,
+        "width":3.0,"width_record_index":62,"width_offset":0,
+        "height":-4.0,"height_record_index":63,"height_offset":0,
+        "offset_x":0.0,"offset_x_record_index":64,"offset_x_offset":0,
+        "offset_y":0.0,"offset_y_record_index":65,"offset_y_offset":0,
+        "operation":"new_body","operation_offset":0
+    }))
+    .unwrap();
+    let stated = stated(DesignFeatureKind::BoxPrimitive, |payload| {
+        if let DesignScopePayloadMut::BoxPrimitive(slot) = payload {
+            *slot = Some(stored);
+        }
+    });
+    assert!(stated.complete());
+    assert_eq!(
+        primitive(&stated).shape,
+        PrimitiveShape::Box {
+            size: [length(20.0), length(30.0), length(40.0)],
+        }
+    );
+    assert_eq!(origin(&stated), Some(Point3::new(0.0, 0.0, -40.0)));
+}

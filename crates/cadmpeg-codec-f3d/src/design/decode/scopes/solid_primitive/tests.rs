@@ -98,7 +98,7 @@ fn named_solid_primitives_bind_ordered_parameter_owners() {
     ];
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
     assert!(matches!(
-        exact_solid_primitive(&bytes, &records, &box_scope, &box_owners),
+        exact_solid_primitive(&bytes, &records, &box_scope, &box_owners, &[]),
         Some(DesignSolidPrimitive::Box(
             crate::records::feature::primitives::DesignBoxPrimitive {
                 length,
@@ -135,7 +135,7 @@ fn named_solid_primitives_bind_ordered_parameter_owners() {
         .unwrap();
     let cylinder_owners = vec![owner(13, 30, 0, 0.7), owner(13, 31, 1, 3.0)];
     assert!(matches!(
-        exact_solid_primitive(&bytes, &records, &cylinder_scope, &cylinder_owners,),
+        exact_solid_primitive(&bytes, &records, &cylinder_scope, &cylinder_owners, &[]),
         Some(DesignSolidPrimitive::Cylinder(
             crate::records::feature::primitives::DesignCylinderPrimitive {
                 height,
@@ -285,6 +285,7 @@ fn shifted_cylinder_primitives_bind_exact_generation_frames() {
             &crate::design::test_support::indexed_record_offsets_for_test(&compact),
             &compact_scope,
             &compact_owners,
+            &[],
         ),
         Some(DesignSolidPrimitive::Cylinder(
             crate::records::feature::primitives::DesignCylinderPrimitive {
@@ -334,6 +335,7 @@ fn shifted_cylinder_primitives_bind_exact_generation_frames() {
                 &crate::design::test_support::indexed_record_offsets_for_test(&expanded),
                 &expanded_scope,
                 &expanded_owners,
+                &[],
             ),
             Some(DesignSolidPrimitive::Cylinder(
                 crate::records::feature::primitives::DesignCylinderPrimitive {
@@ -354,6 +356,7 @@ fn shifted_cylinder_primitives_bind_exact_generation_frames() {
             &crate::design::test_support::indexed_record_offsets_for_test(&translated),
             &expanded_scope,
             &expanded_owners,
+            &[],
         )
         .is_none());
     }
@@ -506,6 +509,7 @@ mod typed_reference_box {
             &crate::design::test_support::indexed_record_offsets_for_test(bytes),
             scope,
             owners,
+            &[],
         )
     }
 
@@ -624,13 +628,18 @@ mod typed_reference_box {
 fn marked_reference_boxes_project_both_selection_cardinalities() {
     use crate::records::feature::scope::DesignFeatureKind;
     use crate::records::parameters::DesignParameterOwnerWire;
-    for (prefix_shift, tail_shift, count) in [
-        (0usize, 0usize, 8usize),
-        (0, 0, 10),
-        (4, 4, 8),
-        (4, 4, 10),
-        (4, 8, 8),
-        (4, 8, 10),
+    // The last element is the table position after the eight box members.
+    for (prefix_shift, tail_shift, count, end) in [
+        (0usize, 0usize, 8usize, 8usize),
+        (0, 0, 10, 10),
+        (0, 4, 8, 8),
+        (0, 4, 10, 10),
+        (0, 4, 10, 8),
+        (4, 4, 8, 8),
+        (4, 4, 10, 10),
+        (4, 8, 8, 8),
+        (4, 8, 10, 10),
+        (4, 8, 10, 8),
     ] {
         let mut bytes = vec![0; 600];
         if prefix_shift != 0 {
@@ -645,7 +654,7 @@ fn marked_reference_boxes_project_both_selection_cardinalities() {
         for (ordinal, distance) in [1, 6, 5, 4, 7, 3, 2].into_iter().enumerate() {
             let at = 27 + prefix_shift + ordinal * 11;
             bytes[at] = 1;
-            bytes[at + 1..at + 5].copy_from_slice(&references[count - distance].to_le_bytes());
+            bytes[at + 1..at + 5].copy_from_slice(&references[end - distance].to_le_bytes());
         }
         bytes[335 + tail_shift..339 + tail_shift]
             .copy_from_slice(&u32::try_from(count).unwrap().to_le_bytes());
@@ -689,7 +698,7 @@ fn marked_reference_boxes_project_both_selection_cardinalities() {
             .into_iter()
             .enumerate()
             .map(|(ordinal, value)| {
-                let record_index = references[count - 6 + ordinal];
+                let record_index = references[end - 6 + ordinal];
                 DesignParameterOwner::try_from(DesignParameterOwnerWire {
                     id: format!("f3d:Design/BulkStream.dat:owner#{record_index}"),
                     byte_offset: u64::from(record_index),
@@ -713,7 +722,7 @@ fn marked_reference_boxes_project_both_selection_cardinalities() {
             .collect();
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
         let Some(DesignSolidPrimitive::Box(value)) =
-            exact_solid_primitive(&bytes, &records, &scope, &owners)
+            exact_solid_primitive(&bytes, &records, &scope, &owners, &[])
         else {
             panic!("marked box");
         };
@@ -748,7 +757,7 @@ fn marked_reference_boxes_project_both_selection_cardinalities() {
             let saved = bytes[at];
             bytes[at] ^= 2;
             assert!(
-                exact_solid_primitive(&bytes, &records, &scope, &owners).is_none(),
+                exact_solid_primitive(&bytes, &records, &scope, &owners, &[]).is_none(),
                 "offset {at}"
             );
             bytes[at] = saved;
@@ -757,33 +766,98 @@ fn marked_reference_boxes_project_both_selection_cardinalities() {
             for at in [20, 24] {
                 let saved = bytes[at];
                 bytes[at] ^= 2;
-                assert!(exact_solid_primitive(&bytes, &records, &scope, &owners).is_none());
+                assert!(exact_solid_primitive(&bytes, &records, &scope, &owners, &[]).is_none());
                 bytes[at] = saved;
             }
         }
         for end in 0..339 + tail_shift + count * 11 {
-            assert!(exact_solid_primitive(&bytes[..end], &records, &scope, &owners).is_none());
+            assert!(exact_solid_primitive(&bytes[..end], &records, &scope, &owners, &[]).is_none());
         }
-        assert!(exact_solid_primitive(&bytes, &records, &scope, &owners[..4]).is_none());
+        assert!(exact_solid_primitive(&bytes, &records, &scope, &owners[..4], &[]).is_none());
         let mut duplicate = owners.clone();
         duplicate.push(owners[0].clone());
-        assert!(exact_solid_primitive(&bytes, &records, &scope, &duplicate).is_none());
-        for edit in 0..5 {
+        assert!(exact_solid_primitive(&bytes, &records, &scope, &duplicate, &[]).is_none());
+        for edit in 0..4 {
             let mut invalid_owners = owners.clone();
             let mut wire: DesignParameterOwnerWire = invalid_owners[0].clone().into();
             match edit {
                 0 => wire.id = format!("f3d:Other/BulkStream.dat:owner#{}", wire.record_index),
                 1 => wire.scope_record_index += 1,
                 2 => wire.local_ordinal = 5,
-                3 => wire.evaluated_value = 0.0,
-                _ => wire.evaluated_value = -1.0,
+                _ => wire.evaluated_value = 0.0,
             }
             invalid_owners[0] = DesignParameterOwner::try_from(wire).unwrap();
-            assert!(exact_solid_primitive(&bytes, &records, &scope, &invalid_owners).is_none());
+            assert!(
+                exact_solid_primitive(&bytes, &records, &scope, &invalid_owners, &[]).is_none()
+            );
         }
+        // A negative length runs against the x axis of the frame.
+        let mut against = owners.clone();
+        let mut wire: DesignParameterOwnerWire = against[0].clone().into();
+        wire.evaluated_value = -1.0;
+        against[0] = DesignParameterOwner::try_from(wire).unwrap();
+        assert!(matches!(
+            exact_solid_primitive(&bytes, &records, &scope, &against, &[]),
+            Some(DesignSolidPrimitive::Box(value)) if value.length.get() == -1.0
+        ));
+        // Owners whose local ordinals do not follow the box fields take their
+        // fields from the source kinds of their parameters.
+        let scrambled: Vec<_> = owners
+            .iter()
+            .enumerate()
+            .map(|(ordinal, owner)| {
+                let mut wire: DesignParameterOwnerWire = owner.clone().into();
+                wire.local_ordinal = u32::try_from((ordinal + 2) % 5).unwrap();
+                DesignParameterOwner::try_from(wire).unwrap()
+            })
+            .collect();
+        let kinds: Vec<_> = scrambled
+            .iter()
+            .zip(super::BOX_PARAMETER_KINDS)
+            .map(|(owner, kind)| {
+                crate::records::parameters::DesignParameter::try_from(
+                    crate::records::parameters::DesignParameterDraft {
+                        id: format!(
+                            "f3d:Design/BulkStream.dat:parameter#{}",
+                            owner.record_index() + 1
+                        ),
+                        byte_offset: 0,
+                        class_tag: "000".to_owned().try_into().unwrap(),
+                        record_index: owner.record_index() + 1,
+                        source_ordinal: 0,
+                        source: crate::records::parameters::DesignParameterSource::new(
+                            kind.into(),
+                            Some(owner.record_index()),
+                            None,
+                        )
+                        .unwrap(),
+                        expression: "1".to_owned(),
+                        expression_offset: 0,
+                        source_kind_offset: 0,
+                        unit: None,
+                        name: kind.into(),
+                        name_offset: 0,
+                        evaluated_value: 0.0,
+                        evaluated_value_offset: 0,
+                    },
+                )
+                .unwrap()
+            })
+            .collect();
+        assert!(exact_solid_primitive(&bytes, &records, &scope, &scrambled, &[]).is_none());
+        let Some(DesignSolidPrimitive::Box(value)) =
+            exact_solid_primitive(&bytes, &records, &scope, &scrambled, &kinds)
+        else {
+            panic!("box by parameter kind");
+        };
+        assert_eq!(
+            [value.length.get(), value.width.get(), value.height.get()],
+            [2.0, 3.0, 4.0]
+        );
+        assert_eq!([value.offset_x.get(), value.offset_y.get()], [0.5, -0.25]);
         for operation in 0u32..=5 {
             bytes[22 + prefix_shift..26 + prefix_shift].copy_from_slice(&operation.to_le_bytes());
-            let value = exact_solid_primitive(&bytes, &records, &scope, &owners);
+            let value = exact_solid_primitive(&bytes, &records, &scope, &owners, &[]);
             match operation {
                 1 => assert!(
                     matches!(value, Some(DesignSolidPrimitive::Box(value)) if value.operation == DesignExtrudeOperation::Join)
@@ -805,7 +879,7 @@ fn marked_reference_boxes_project_both_selection_cardinalities() {
             let at = 105 + prefix_shift + ordinal * 8;
             let saved: [u8; 8] = bytes[at..at + 8].try_into().unwrap();
             bytes[at..at + 8].copy_from_slice(&invalid.to_le_bytes());
-            assert!(exact_solid_primitive(&bytes, &records, &scope, &owners).is_none());
+            assert!(exact_solid_primitive(&bytes, &records, &scope, &owners, &[]).is_none());
             bytes[at..at + 8].copy_from_slice(&saved);
         }
     }

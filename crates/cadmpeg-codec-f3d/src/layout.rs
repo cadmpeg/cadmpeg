@@ -12207,6 +12207,18 @@ pub(crate) mod marked_reference_box_prefix {
     pub(crate) const REFERENCE_COUNT: usize = 335;
 }
 
+/// Byte offsets for the `widened_marked_reference_box_prefix` record.
+///
+/// Spec §3.1. Record length 343 B.
+pub(crate) mod widened_marked_reference_box_prefix {
+    /// Offset of `guid_code_unit_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const GUID_CODE_UNIT_COUNT: usize = 260;
+    /// Offset of `zero_run_3` (`bytes[3]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_3: usize = 336;
+    /// Offset of `reference_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const REFERENCE_COUNT: usize = 339;
+}
+
 /// Byte offsets for the `prefixed_marked_reference_box_prefix` record.
 ///
 /// Spec §3.1. Record length 343 B.
