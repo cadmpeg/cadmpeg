@@ -445,16 +445,15 @@ fn line_record<'a>(
 }
 
 /// Whether `entity` is a line, where its curve is known. A block instance or
-/// a text has no line record of its own.
+/// a text, placed or not, has no line record of its own.
 fn is_line(entity: &SketchEntity<Planar>) -> Option<bool> {
     let curve = match &entity.definition {
         EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { form, .. }
-            if matches!(**form, EntityForm::BlockInstance(_) | EntityForm::Text(_)) =>
-        {
-            return Some(false);
-        }
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
+        EntityDefinition::Defined { form, solved } => match form.as_ref() {
+            EntityForm::BlockInstance(_) | EntityForm::Text(_) => return Some(false),
+            EntityForm::Native(kind) if kind.as_str() == "sldprt:text" => return Some(false),
+            _ => solved.as_ref(),
+        },
     };
     Some(matches!(curve?, PlanarCurve::Line { .. }))
 }

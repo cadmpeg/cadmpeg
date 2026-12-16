@@ -274,6 +274,17 @@ impl CompactReferencePlaneIndex {
         profile_start: usize,
         profile_end: usize,
     ) -> Option<PlaneFrame> {
+        self.placing_records([context_start, profile_start, profile_end])
+            .map(|(_, frame)| frame)
+    }
+
+    /// The start of the interval whose component frame records place a
+    /// profile, and the frame they agree on: the profile interval, else its
+    /// enclosing context.
+    fn placing_records(
+        &self,
+        [context_start, profile_start, profile_end]: [usize; 3],
+    ) -> Option<(usize, PlaneFrame)> {
         if profile_start > profile_end || profile_end > self.payload_len {
             return None;
         }
@@ -282,43 +293,25 @@ impl CompactReferencePlaneIndex {
             let first = records.next()?;
             records
                 .all(|record| record.frame == first.frame)
-                .then_some(first.frame)
+                .then_some((start, first.frame))
         };
-        let frame = unique(profile_start);
-        if frame.is_some() || context_start > profile_end {
-            return frame;
-        }
-        unique(context_start)
+        unique(profile_start).or_else(|| {
+            (context_start <= profile_end)
+                .then(|| unique(context_start))
+                .flatten()
+        })
     }
 
-    /// Whether the component frame records of a profile that store `frame`
-    /// turn it by a half turn about its u-axis or its v-axis: the normal of
-    /// such a sketch points into the face it lies on (`sldprt.md` §2). The
-    /// records of the profile interval decide before those of its enclosing
-    /// context, as for [`Self::profile_component_frame`]; records of the
-    /// frame that disagree give `false`.
-    pub(super) fn inward_normal(
-        &self,
-        [context_start, profile_start, profile_end]: [usize; 3],
-        frame: PlaneFrame,
-    ) -> bool {
-        let inward_in = |start| {
-            let mut records = self
-                .component_frames_in(start, profile_end)
-                .filter(|record| record.frame == frame);
-            let first = records.next()?;
-            Some(first.inward && records.all(|record| record.inward == first.inward))
-        };
-        if profile_start > profile_end {
+    /// Whether the component frame records that place a profile, where they
+    /// store `frame`, turn it by a half turn about its u-axis or its v-axis:
+    /// the normal of such a sketch points into the face it lies on
+    /// (`sldprt.md` §2). Records that disagree give `false`.
+    pub(super) fn inward_normal(&self, interval: [usize; 3], frame: PlaneFrame) -> bool {
+        let Some((start, placed)) = self.placing_records(interval) else {
             return false;
-        }
-        inward_in(profile_start)
-            .or_else(|| {
-                (context_start <= profile_end)
-                    .then(|| inward_in(context_start))
-                    .flatten()
-            })
-            .unwrap_or(false)
+        };
+        let mut records = self.component_frames_in(start, interval[2]);
+        placed == frame && records.all(|record| record.inward)
     }
 }
 

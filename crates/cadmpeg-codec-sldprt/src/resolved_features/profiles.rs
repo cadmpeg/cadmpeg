@@ -1688,6 +1688,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
     let native_features = crate::records::HistoryFeatures::new(histories);
     let mut marker_owners = HashSet::new();
     let mut dropped_readings = Vec::new();
+    let mut off_plane_texts = Vec::new();
     for owner in lanes
         .iter()
         .flat_map(|lane| &lane.sketch_entities)
@@ -1789,12 +1790,17 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                         };
                         (format.font.clone(), size)
                     });
+                    let [x, y, z] = text.position;
+                    let anchor = (!text.on_path).then_some([x, y]).and_then(project);
+                    if anchor.is_some() && z != 0.0 {
+                        off_plane_texts.push(id.as_str().to_owned());
+                    }
                     texts.push(crate::design_read::sketches::SketchText {
                         id,
                         sketch: sketch.clone(),
                         content: text.content.clone(),
                         format,
-                        anchor: text.position.filter(|_| !text.on_path).and_then(project),
+                        anchor,
                     });
                 }
             };
@@ -3425,6 +3431,16 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         .filter(|id| texts.iter().all(|placed| placed.id != *id))
         .map(|id| id.as_str().to_owned())
         .collect::<Vec<_>>();
+    if !off_plane_texts.is_empty() {
+        losses.push(
+            crate::loss::SldprtLossCode::DesignSketchTextOffPlane.note(format!(
+                "{} sketch texts store a position off the sketch plane; their anchor is the \
+             position's first two coordinates: {}",
+                off_plane_texts.len(),
+                off_plane_texts.join(", ")
+            )),
+        );
+    }
     if !dropped.is_empty() {
         losses.push(crate::loss::SldprtLossCode::SketchTextDropped.note(format!(
             "{} sketch texts are not transferred: no sketch this pass keeps holds them: {}",
@@ -5612,7 +5628,7 @@ mod detached_legacy_sketch_tests {
         let walked = |at, size, on_path| WalkedText {
             at,
             content: "Label A".to_owned(),
-            position: Some([0.01, -0.02]),
+            position: [0.01, -0.02, 0.0],
             format: Some(WalkedCharFormat {
                 at: 0,
                 font: "Font A".to_owned(),

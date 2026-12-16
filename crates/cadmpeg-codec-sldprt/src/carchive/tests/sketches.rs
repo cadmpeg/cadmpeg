@@ -245,7 +245,7 @@ fn a_text_writes_a_baseline_normal_per_character() {
         [WalkedText {
             at: 0,
             content: "AB".to_owned(),
-            position: Some([1.0, 2.0]),
+            position: [1.0, 2.0, 0.0],
             format: None,
             on_path: false,
         }]
@@ -253,7 +253,7 @@ fn a_text_writes_a_baseline_normal_per_character() {
 }
 
 #[test]
-fn a_text_off_the_sketch_plane_has_no_position() {
+fn a_text_off_the_sketch_plane_keeps_its_third_coordinate() {
     let arena = DecodeArena::new();
     let (ctx, _root) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
@@ -267,7 +267,7 @@ fn a_text_off_the_sketch_plane_has_no_position() {
     super::super::rules::sketch::dimtext(&mut reader).expect("text off the plane");
     assert_eq!(reader.p, bytes.len());
     assert_eq!(reader.texts.len(), 1);
-    assert_eq!(reader.texts[0].position, None);
+    assert_eq!(reader.texts[0].position, [1.0, 2.0, 3.0]);
 }
 
 /// A text with its own character format: the font, the size slots, four
@@ -308,7 +308,7 @@ fn a_text_records_its_font_cap_height_and_position() {
         [WalkedText {
             at: 0,
             content: "AB".to_owned(),
-            position: Some([0.01, -0.02]),
+            position: [0.01, -0.02, 0.0],
             format: Some(WalkedCharFormat {
                 at: 36,
                 font: "Font A".to_owned(),
