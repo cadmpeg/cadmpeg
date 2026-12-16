@@ -3012,7 +3012,10 @@ fn build_ir(
                 ctx,
                 &mut read.nodes,
                 &mut read.sketches,
-                &mut read.sketch_entities,
+                crate::resolved_features::profiles::CompactSketchEntities {
+                    projected: &mut read.sketch_entities,
+                    texts: &mut read.sketch_texts,
+                },
                 &histories,
                 crate::resolved_features::lane_cache::CachedLanes {
                     lanes: &lanes,
