@@ -32,6 +32,33 @@ impl Sketch {
     }
 }
 
+/// A text of a planar sketch (§2.3).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SketchText {
+    pub(crate) id: SketchEntityId,
+    pub(crate) sketch: SketchId,
+    pub(crate) content: String,
+    /// Its character format's font and size. `None` for a text with no
+    /// format of its own, which takes the document's.
+    pub(crate) format: Option<(String, SketchTextSize)>,
+    /// Its position in the sketch's coordinates. `None` for a text on a
+    /// path, whose path curve the decoder does not resolve, and for a
+    /// position that does not project.
+    pub(crate) anchor: Option<Point2>,
+}
+
+/// The size a sketch text's character format states.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum SketchTextSize {
+    /// The cap height.
+    CapHeight(PositiveLength),
+    /// The font size in points.
+    Points(std::num::NonZeroU32),
+    /// A cap height slot that is neither positive nor `-1`, or a point
+    /// size of `0`.
+    Unread,
+}
+
 /// Where the coordinates of a sketch lie in model space.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum SketchPlacement {
@@ -48,6 +75,9 @@ pub(crate) struct SketchPlaneFrame {
     origin: FinitePoint3,
     normal: FiniteVector3,
     u_axis: FiniteVector3,
+    /// Whether the record of the frame marks a normal that points into the
+    /// face the sketch lies on (`sldprt.md` §2).
+    inward: bool,
 }
 
 impl SketchPlacement {
@@ -74,8 +104,27 @@ impl SketchPlacement {
                 origin,
                 normal,
                 u_axis,
+                inward: false,
             },
         })
+    }
+
+    /// The same frame, whose record marks a normal that points into the face
+    /// the sketch lies on where `inward` holds.
+    #[must_use]
+    pub(crate) fn with_inward_normal(self, inward: bool) -> Self {
+        match self {
+            Self::Unresolved {} => self,
+            Self::Resolved { frame } => Self::Resolved {
+                frame: SketchPlaneFrame { inward, ..frame },
+            },
+        }
+    }
+
+    /// Whether the record of the frame marks a normal that points into the
+    /// face the sketch lies on.
+    pub(crate) fn inward_normal(self) -> bool {
+        matches!(self, Self::Resolved { frame } if frame.inward)
     }
 
     /// The same axes at `origin`.

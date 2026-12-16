@@ -23,7 +23,6 @@ fn parameter_scalar_binding_fixture() -> (
         suppressed: false,
         native_ref: "native-feature".into(),
         role: crate::design_read::nodes::Role::Other,
-        component: None,
         references: Vec::new(),
         repeats: None,
     };

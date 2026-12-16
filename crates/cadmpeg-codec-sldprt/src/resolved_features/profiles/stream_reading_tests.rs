@@ -210,7 +210,6 @@ fn feature(id: FeatureId, native: &str, name: &str, role: Role) -> Node {
         suppressed: false,
         native_ref: native.into(),
         role,
-        component: None,
         references: Vec::new(),
         repeats: None,
     }
@@ -343,6 +342,7 @@ fn decode_lanes(
         MarkerSketchEntities {
             projected: &mut entities,
             held: &mut held,
+            texts: &mut Vec::new(),
         },
         MarkerSources {
             histories: &histories,
@@ -363,6 +363,7 @@ fn decode_lanes(
         MarkerSketchEntities {
             projected: &mut entities,
             held: &mut finalized,
+            texts: &mut Vec::new(),
         },
         MarkerSources {
             histories: &histories,

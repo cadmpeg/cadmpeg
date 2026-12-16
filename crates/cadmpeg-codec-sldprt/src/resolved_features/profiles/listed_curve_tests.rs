@@ -205,7 +205,6 @@ fn projection(
         suppressed: false,
         native_ref: "feature-native".into(),
         role: Role::Sketch(sketch),
-        component: None,
         references: Vec::new(),
         repeats: None,
     }];
@@ -247,6 +246,7 @@ fn projection(
         MarkerSketchEntities {
             projected: &mut entities,
             held: &mut held,
+            texts: &mut Vec::new(),
         },
         MarkerSources {
             histories: &histories,

@@ -20,7 +20,6 @@ fn project_with_policy() {
         suppressed: false,
         native_ref: "feature".into(),
         role: Role::SpatialSketch(Some(sketch.id.clone())),
-        component: None,
         references: Vec::new(),
         repeats: None,
     };

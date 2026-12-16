@@ -14,6 +14,7 @@ use super::turn_sense::{turn_sense, TurnSense};
 use super::{is_class_token, CLASS_MARKER, SKETCH_MARKER};
 use crate::layout::revolution_line_reference_nested_end as nested_end;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
+use crate::layout::revolution_line_reference_source_cell as source_cell;
 use crate::layout::revolution_line_reference_versioned_prefix as versioned;
 use crate::layout::temporary_axis_compact_boundary as axis_compact_end;
 use crate::layout::temporary_axis_declared_boundary_prefix as axis_declared_end;
@@ -604,12 +605,24 @@ pub(super) fn compact_line_reference_directions(
     unique_directions
 }
 
+/// What a revolution's `moLineRef_w` record states.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct LineReference {
+    /// The source id of the profile.
+    pub(super) source: u32,
+    /// The position of the axis line among the line records of the profile
+    /// sketch, counted from `0`.
+    pub(super) line: Option<u16>,
+    pub(super) origin: cadmpeg_ir::units::FinitePoint3,
+    pub(super) direction: UnitVector3,
+}
+
 fn revolution_line_reference_inputs(
     payload: &[u8],
     object_start: usize,
     object_end: usize,
     profile_sources: &HashSet<u32>,
-) -> Option<(u32, cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
+) -> Option<LineReference> {
     const HANDLE: [u8; 4] = [0xc7, 0xcf, 0xff, 0xff];
 
     let search_end = super::DeclaredEnd::of(object_end, payload.len())?;
@@ -621,14 +634,23 @@ fn revolution_line_reference_inputs(
         (value.is_finite() && value.abs() <= 1.0e6).then_some(value)
     };
     let source_cell = |offset: usize| {
-        let source = View::u32_le_at(payload, offset)?;
-        let identity = View::u32_le_at(payload, offset + 4)?;
-        let token = View::u16_le_at(payload, offset + 8)?;
+        let source = View::u32_le_at(payload, offset + source_cell::SOURCE)?;
+        let identity = View::u32_le_at(payload, offset + source_cell::IDENTITY)?;
+        let token = View::u16_le_at(payload, offset + source_cell::TOKEN)?;
+        let line = View::u16_le_at(payload, offset + source_cell::LINE)?;
+        let marker = offset + source_cell::MARKER;
         (profile_sources.contains(&source)
             && identity != 0
             && is_class_token(token)
-            && payload.get(offset + 12..offset + 16) == Some(&[0xff; 4]))
-        .then_some(source)
+            && payload.get(marker..marker + source_cell::MARKER_VALUE.len())
+                == Some(&source_cell::MARKER_VALUE))
+        .then_some((source, Some(line)))
+    };
+    let reference = |(source, line): (u32, Option<u16>), (origin, direction)| LineReference {
+        source,
+        line,
+        origin,
+        direction,
     };
     let axis_record = |frame: usize, scalar_count: usize| {
         let record_end = frame.checked_add(scalar_count.checked_mul(8)?)?;
@@ -685,7 +707,11 @@ fn revolution_line_reference_inputs(
                 let frame_gap = 16;
                 let frame = handles_end + frame_gap;
                 if let Some((scalar_count, (origin, direction))) = longest_terminated(frame, &[7]) {
-                    candidates.push((handle_start, scalar_count, (source, origin, direction)));
+                    candidates.push((
+                        handle_start,
+                        scalar_count,
+                        reference(source, (origin, direction)),
+                    ));
                 }
             }
         }
@@ -707,19 +733,19 @@ fn revolution_line_reference_inputs(
                     && payload.get(handles_end + 4..handles_end + 12) == Some(&[0; 8])
                 {
                     if let Some((scalar_count, axis)) = longest_terminated(compact_frame, &[10]) {
-                        candidates.push((handle_start, scalar_count, (source, axis.0, axis.1)));
+                        candidates.push((handle_start, scalar_count, reference(source, axis)));
                     }
                 }
-                let addressed_frame = handles_end + 24;
-                let addressed_end = addressed_frame + 8 * 8;
+                let versioned_frame = handles_end + 24;
+                let versioned_end = versioned_frame + 8 * 8;
                 if payload.get(handles_end..handles_end + 4) == Some(&[0; 4])
-                    && View::u32_le_at(payload, handles_end + 4).is_some_and(|address| address != 0)
+                    && View::u32_le_at(payload, handles_end + 4).is_some_and(|version| version != 0)
                     && payload.get(handles_end + 8..handles_end + 20) == Some(&[0; 12])
                     && payload.get(handles_end + 20..handles_end + 24) == Some(&[0xff; 4])
-                    && next_boundary_after_zeros(addressed_end, 24).is_some()
+                    && next_boundary_after_zeros(versioned_end, 24).is_some()
                 {
-                    if let Some(axis) = axis_record(addressed_frame, 8) {
-                        candidates.push((handle_start, 8, (source, axis.0, axis.1)));
+                    if let Some(axis) = axis_record(versioned_frame, 8) {
+                        candidates.push((handle_start, 8, reference(source, axis)));
                     }
                 }
             }
@@ -738,7 +764,7 @@ fn revolution_line_reference_inputs(
             if let Some(source) = source_cell(source_offset) {
                 if payload.get(frame..frame + 8) == Some(&[0; 8]) {
                     if let Some((scalar_count, axis)) = longest_terminated(frame, &[10]) {
-                        candidates.push((handle_start, scalar_count, (source, axis.0, axis.1)));
+                        candidates.push((handle_start, scalar_count, reference(source, axis)));
                     }
                 }
             }
@@ -751,7 +777,7 @@ fn revolution_line_reference_inputs(
             && View::u32_le_at(payload, handle_start - 16).is_some_and(|address| address != 0)
             && payload.get(handle_start - 12..handle_start) == Some(&[0; 12])
             && payload.get(handle_start + 8..handle_start + 12) == Some(&[0; 4])
-            && View::u32_le_at(payload, handle_start + 12).is_some_and(|address| address != 0)
+            && View::u32_le_at(payload, handle_start + 12).is_some_and(|version| version != 0)
             && payload.get(handle_start + 16..handle_start + 24) == Some(&[0; 8])
             && lookahead
                 .get(handle_start + 80..handle_start + 80 + nested_end::LEN)
@@ -765,7 +791,7 @@ fn revolution_line_reference_inputs(
                 source_cell(source_offset),
                 axis_record(handle_start + 24, 7),
             ) {
-                candidates.push((handle_start, 7, (source, axis.0, axis.1)));
+                candidates.push((handle_start, 7, reference(source, axis)));
                 continue;
             }
         }
@@ -783,13 +809,13 @@ fn revolution_line_reference_inputs(
                     == Some(HANDLE.as_slice())
                     && payload.get(handle_start + 8..handle_start + 12) == Some(&[0; 4])
                     && View::u32_le_at(payload, handle_start + 12)
-                        .is_some_and(|address| address != 0);
+                        .is_some_and(|version| version != 0);
                 let three_handles = payload.get(handle_start + 4..handle_start + 8)
                     == Some(HANDLE.as_slice())
                     && payload.get(handle_start + 8..handle_start + 12) == Some(HANDLE.as_slice())
                     && payload.get(handle_start + 12..handle_start + 16) == Some(&[0; 4])
                     && View::u32_le_at(payload, handle_start + 16)
-                        .is_some_and(|address| address != 0)
+                        .is_some_and(|version| version != 0)
                     && payload.get(handle_start + 20..handle_start + 24) == Some(&[0; 4]);
                 let layout: Option<(usize, &[usize])> = if two_handles {
                     Some((handle_start + 16, &[8, 9]))
@@ -800,7 +826,7 @@ fn revolution_line_reference_inputs(
                 };
                 if let Some((frame, scalar_counts)) = layout {
                     if let Some((scalar_count, axis)) = longest_terminated(frame, scalar_counts) {
-                        candidates.push((handle_start, scalar_count, (source, axis.0, axis.1)));
+                        candidates.push((handle_start, scalar_count, reference(source, axis)));
                         continue;
                     }
                 }
@@ -820,8 +846,8 @@ fn revolution_line_reference_inputs(
             {
                 continue;
             }
-            let address = View::u32_le_at(payload, handles_end + 4)?;
-            if address == 0 {
+            let version = View::u32_le_at(payload, handles_end + 4)?;
+            if version == 0 {
                 continue;
             }
             let mut unique_source = None;
@@ -830,12 +856,18 @@ fn revolution_line_reference_inputs(
                 continue;
             };
             for offset in object_start..source_end {
-                if let Some(source) = source_cell(offset) {
-                    if unique_source.is_some_and(|known| known != source) {
-                        conflicting_source = true;
-                        break;
+                if let Some((source, line)) = source_cell(offset) {
+                    match unique_source {
+                        Some((known, _)) if known != source => {
+                            conflicting_source = true;
+                            break;
+                        }
+                        Some((_, known_line)) if known_line != line => {
+                            unique_source = Some((source, None));
+                        }
+                        Some(_) => {}
+                        None => unique_source = Some((source, line)),
                     }
-                    unique_source = Some(source);
                 }
             }
             let Some(source) = unique_source.filter(|_| !conflicting_source) else {
@@ -869,7 +901,7 @@ fn revolution_line_reference_inputs(
                     let Some((origin, direction)) = axis_record(frame, scalar_count) else {
                         continue;
                     };
-                    let candidate = (source, origin, direction);
+                    let candidate = reference(source, (origin, direction));
                     let ranked = (handle_start, scalar_count, candidate);
                     if !candidates.contains(&ranked) {
                         candidates.push(ranked);
@@ -892,36 +924,21 @@ fn revolution_line_reference_inputs(
             selected.push(candidate);
         }
     }
-    let mut candidates = selected;
-    candidates.sort_by(|left, right| {
-        (
-            left.0,
-            [
-                left.1.x.to_bits(),
-                left.1.y.to_bits(),
-                left.1.z.to_bits(),
-                left.2.as_raw().x.to_bits(),
-                left.2.as_raw().y.to_bits(),
-                left.2.as_raw().z.to_bits(),
-            ],
-        )
-            .cmp(&(
-                right.0,
-                [
-                    right.1.x.to_bits(),
-                    right.1.y.to_bits(),
-                    right.1.z.to_bits(),
-                    right.2.as_raw().x.to_bits(),
-                    right.2.as_raw().y.to_bits(),
-                    right.2.as_raw().z.to_bits(),
-                ],
-            ))
-    });
-    candidates.dedup();
-    let [candidate] = candidates.as_slice() else {
+    let first = *selected.first()?;
+    let axis =
+        |candidate: &LineReference| (candidate.source, candidate.origin, candidate.direction);
+    if selected
+        .iter()
+        .any(|candidate| axis(candidate) != axis(&first))
+    {
         return None;
-    };
-    Some(*candidate)
+    }
+    let line = selected
+        .iter()
+        .all(|candidate| candidate.line == first.line)
+        .then_some(first.line)
+        .flatten();
+    Some(LineReference { line, ..first })
 }
 
 pub(super) fn temporary_axis_reference(
@@ -951,11 +968,11 @@ pub(super) fn temporary_axis_reference(
                     ..declaration + temporary_axis::HANDLES + temporary_axis::HANDLES_VALUE.len(),
             ) != Some(&temporary_axis::HANDLES_VALUE)
             || payload.get(
-                declaration + temporary_axis::ZERO_BEFORE_ADDRESS
+                declaration + temporary_axis::ZERO_BEFORE_VERSION
                     ..declaration
-                        + temporary_axis::ZERO_BEFORE_ADDRESS
-                        + temporary_axis::ZERO_BEFORE_ADDRESS_VALUE.len(),
-            ) != Some(&temporary_axis::ZERO_BEFORE_ADDRESS_VALUE)
+                        + temporary_axis::ZERO_BEFORE_VERSION
+                        + temporary_axis::ZERO_BEFORE_VERSION_VALUE.len(),
+            ) != Some(&temporary_axis::ZERO_BEFORE_VERSION_VALUE)
         {
             return None;
         }
@@ -1015,6 +1032,9 @@ pub(crate) struct RevolutionInput {
     pub(crate) axis: Option<AxisValue>,
     /// The turn sense of a revolution whose axis is read.
     pub(crate) sense: Option<TurnSense>,
+    /// The position of the axis line among the line records of the profile
+    /// sketch, counted from `0`, where the axis reference names it.
+    pub(crate) line: Option<u16>,
     tails: Tails,
 }
 
@@ -1037,6 +1057,7 @@ impl RevolutionInput {
         if self.axis.is_none() {
             self.axis.clone_from(&base.axis);
             self.sense = base.sense;
+            self.line = base.line;
         }
     }
 
@@ -1126,6 +1147,7 @@ pub(crate) fn revolution_inputs<'a>(
     let mut inputs =
         HashMap::<String, Vec<Option<(cadmpeg_ir::units::FinitePoint3, UnitVector3)>>>::new();
     let mut senses = HashMap::<String, Vec<Option<TurnSense>>>::new();
+    let mut lines = HashMap::<String, Vec<Option<u16>>>::new();
     let mut tail_read = HashSet::<String>::new();
     let mut tail_conflict = HashSet::<String>::new();
     for (lane, names) in lanes.iter().zip(&lane_names) {
@@ -1175,7 +1197,7 @@ pub(crate) fn revolution_inputs<'a>(
                     Vec::new()
                 };
                 let placed_axis = match (line_reference, tail_axes.as_slice()) {
-                    (Some((_, origin, direction)), _) => Some((origin, direction)),
+                    (Some(reference), _) => Some((reference.origin, reference.direction)),
                     (None, []) => temporary_axis_reference(&lane.native_payload, start, end),
                     (None, [axis]) => {
                         tail_read.insert(feature.id.clone());
@@ -1189,7 +1211,11 @@ pub(crate) fn revolution_inputs<'a>(
                 profiles
                     .entry(feature.id.clone())
                     .or_default()
-                    .push(immediate_profile.or_else(|| line_reference.map(|input| input.0)));
+                    .push(immediate_profile.or_else(|| line_reference.map(|input| input.source)));
+                lines
+                    .entry(feature.id.clone())
+                    .or_default()
+                    .push(line_reference.and_then(|input| input.line));
                 inputs
                     .entry(feature.id.clone())
                     .or_default()
@@ -1216,6 +1242,7 @@ pub(crate) fn revolution_inputs<'a>(
                     .filter(|profile| known.is_some_and(|known| known.contains(profile))),
                 axis: axis.map(|(origin, direction)| AxisValue { origin, direction }),
                 sense: axis.and_then(|_| agreed(senses.get(&id)?)),
+                line: axis.and_then(|_| agreed(lines.get(&id)?)),
                 tails: if axis.is_some() && tail_read.contains(&id) {
                     Tails::Taken
                 } else if tail_read.contains(&id) || tail_conflict.contains(&id) {
@@ -1330,9 +1357,6 @@ pub(crate) struct PlacedProfile<'a> {
     pub(crate) record: &'a str,
     pub(crate) sketch: &'a SketchId,
     pub(crate) frame: Frame,
-    /// Whether its marker pairs are sketch coordinates in the frame of the
-    /// principal plane that its own component record names.
-    pub(crate) local: bool,
 }
 
 /// The axis that the records of `profile` in `lanes` give, or that `surfaces`
@@ -1438,7 +1462,7 @@ fn profile_roster_construction_axis(
         }
         _ => return None,
     };
-    let transform = frame_marker_transform(profile.sketch, profile.frame, QUANTUM, profile.local)?;
+    let transform = frame_marker_transform(profile.sketch, profile.frame, QUANTUM)?;
     let Some([native_start, native_end]) = native_endpoints else {
         return profile_generated_surface_axis(lane, profile, &markers, &transform, surfaces);
     };

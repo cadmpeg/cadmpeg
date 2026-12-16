@@ -189,6 +189,9 @@ pub(crate) enum SldprtLossCode {
     /// profile-stream sketch bound to the feature and is not read, because
     /// one of its entities has no planar geometry.
     SketchMarkerReadingDropped,
+    /// A sketch text the archive walk read is in no sketch the decoder
+    /// keeps.
+    SketchTextDropped,
     /// A relation point marker whose record form reads a coordinate pair
     /// that holds a nonzero subnormal value gives no relation point.
     SketchPointCoordinatesSubnormal,
@@ -853,6 +856,19 @@ pub(crate) enum SldprtLossCode {
     DesignSketchEntityNative,
     /// A block instance has no complete sketch entity projection.
     DesignSketchBlockInstanceNative,
+    /// Sketch texts drop the glyph outlines they store; a writer
+    /// regenerates them from the font.
+    DesignSketchTextOutlineDropped,
+    /// Sketch texts state no layout and no anchor: they run along a path
+    /// whose curve the decoder does not resolve, or their position does not
+    /// project.
+    DesignSketchTextUnplaced,
+    /// Sketch texts store a position off the sketch plane: their anchor is
+    /// its first two coordinates.
+    DesignSketchTextOffPlane,
+    /// Sketch texts state no font or no cap height: their character format
+    /// is the document's, one written earlier, or a point size.
+    DesignSketchTextStyleUnread,
     /// Sketch dimensions that bind no parameter of the design: they state
     /// the value their parameter record stores, or no value.
     DesignSketchDimensionUnbound,
@@ -860,6 +876,10 @@ pub(crate) enum SldprtLossCode {
     /// lies on the stored axis; the decoder does not read which entity the
     /// record's axis reference names.
     DesignRevolveAxisLineInferred,
+    /// Typed revolves whose axis picks the line of their profile sketch that
+    /// lies on the stored axis, where the line that the axis reference names
+    /// by its position among the sketch's line records does not lie on it.
+    DesignRevolveAxisLineIndexDisagrees,
     /// Typed revolves whose axis no record stores: the decoder derived it
     /// from the sketch's records or the solid's surfaces, and the axis states
     /// the line of the profile sketch that lies on it.
@@ -967,6 +987,7 @@ impl SldprtLossCode {
             Self::SketchSecondReading => "sketch.second-reading",
             Self::SketchMarkerReadingUnbound => "sketch.marker-reading-unbound",
             Self::SketchMarkerReadingDropped => "sketch.marker-reading-dropped",
+            Self::SketchTextDropped => "sketch.text-dropped",
             Self::SketchPointCoordinatesSubnormal => "sketch.point-coordinates-subnormal",
             Self::SketchRelationPointPlaceUnsettled => "sketch.relation-point-place-unsettled",
             Self::SketchPlaneBindingAssumed => "sketch.plane-binding-assumed",
@@ -1241,6 +1262,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
+            Self::DesignRevolveAxisLineIndexDisagrees => "design.revolve-axis-line-index-disagrees",
             Self::DesignRevolveAxisDerived => "design.revolve-axis-derived",
             Self::DesignRevolveProfileDiffers => "design.revolve-profile-differs",
             Self::DesignRevolveProfileUnchecked => "design.revolve-profile-unchecked",
@@ -1257,6 +1279,10 @@ impl SldprtLossCode {
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
             Self::DesignSketchBlockInstanceNative => "design.sketch-block-instance-native",
+            Self::DesignSketchTextOutlineDropped => "design.sketch-text-outline-dropped",
+            Self::DesignSketchTextUnplaced => "design.sketch-text-unplaced",
+            Self::DesignSketchTextOffPlane => "design.sketch-text-off-plane",
+            Self::DesignSketchTextStyleUnread => "design.sketch-text-style-unread",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
         }
     }
@@ -1363,6 +1389,7 @@ impl SldprtLossCode {
             | Self::SketchMarkerRecordUnread
             | Self::SketchMarkerReadingUnbound
             | Self::SketchMarkerReadingDropped
+            | Self::SketchTextDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
             | Self::SketchPointRecordIndexBasisAssumed
@@ -1562,9 +1589,14 @@ impl SldprtLossCode {
             | Self::DesignSketchCurveRepeated
             | Self::DesignSketchRelationNative
             | Self::DesignSketchBlockInstanceNative
+            | Self::DesignSketchTextOutlineDropped
+            | Self::DesignSketchTextUnplaced
+            | Self::DesignSketchTextOffPlane
+            | Self::DesignSketchTextStyleUnread
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisDerived
+            | Self::DesignRevolveAxisLineIndexDisagrees
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
@@ -1742,9 +1774,14 @@ impl SldprtLossCode {
             | Self::DesignSketchCurveRepeated
             | Self::DesignSketchRelationNative
             | Self::DesignSketchBlockInstanceNative
+            | Self::DesignSketchTextOutlineDropped
+            | Self::DesignSketchTextUnplaced
+            | Self::DesignSketchTextOffPlane
+            | Self::DesignSketchTextStyleUnread
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisLineInferred
+            | Self::DesignRevolveAxisLineIndexDisagrees
             | Self::DesignRevolveAxisDerived
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveProfileUnchecked
@@ -1860,6 +1897,7 @@ impl SldprtLossCode {
             | Self::SketchSecondReading
             | Self::SketchMarkerReadingUnbound
             | Self::SketchMarkerReadingDropped
+            | Self::SketchTextDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
             | Self::SketchPointRecordIndexBasisAssumed
@@ -2154,6 +2192,7 @@ mod tests {
                 "sketch.second-reading",
                 "sketch.marker-reading-unbound",
                 "sketch.marker-reading-dropped",
+                "sketch.text-dropped",
                 "sketch.point-coordinates-subnormal",
                 "sketch.relation-point-place-unsettled",
                 "sketch.plane-binding-assumed",
@@ -2404,8 +2443,13 @@ mod tests {
                 "design.sketch-relation-native",
                 "design.sketch-entity-native",
                 "design.sketch-block-instance-native",
+                "design.sketch-text-outline-dropped",
+                "design.sketch-text-unplaced",
+                "design.sketch-text-off-plane",
+                "design.sketch-text-style-unread",
                 "design.sketch-dimension-unbound",
                 "design.revolve-axis-line-inferred",
+                "design.revolve-axis-line-index-disagrees",
                 "design.revolve-axis-derived",
                 "design.revolve-profile-differs",
                 "design.revolve-profile-unchecked",

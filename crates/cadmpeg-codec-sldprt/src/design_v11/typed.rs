@@ -528,6 +528,51 @@ fn sketch_notes(sketches: &Sketches) -> Vec<LossNote> {
             )),
         );
     }
+    let ids = |texts: &[cadmpeg_ir::design::ids::SketchEntityId]| {
+        listed(texts.iter().map(|text| text.as_str().to_owned()))
+    };
+    if !sketches.texts.is_empty() {
+        notes.push(SldprtLossCode::DesignSketchTextOutlineDropped.note(format!(
+            "{} sketch texts drop the glyph outlines they store, which a writer regenerates \
+             from the font: {}",
+            sketches.texts.len(),
+            ids(&sketches.texts),
+        )));
+    }
+    if !sketches.unplaced_texts.is_empty() {
+        notes.push(SldprtLossCode::DesignSketchTextUnplaced.note(format!(
+            "{} sketch texts have no anchor and state their native kind, with their content, \
+             font and size as `sldprt:text_*` options: they run along a path whose curve the \
+             decoder does not resolve, or their position does not project: {}",
+            sketches.unplaced_texts.len(),
+            ids(&sketches.unplaced_texts),
+        )));
+    }
+    if !sketches.unstyled_texts.is_empty() {
+        let mut causes = Vec::<(&str, Vec<String>)>::new();
+        for (text, cause) in &sketches.unstyled_texts {
+            match causes.iter_mut().find(|(known, _)| known == cause) {
+                Some((_, texts)) => texts.push(text.as_str().to_owned()),
+                None => causes.push((*cause, vec![text.as_str().to_owned()])),
+            }
+        }
+        let causes = causes
+            .into_iter()
+            .map(|(cause, texts)| {
+                format!("{cause} ({}: {})", texts.len(), listed(texts.into_iter()))
+            })
+            .collect::<Vec<_>>();
+        let texts = sketches
+            .unstyled_texts
+            .iter()
+            .map(|(text, _)| text)
+            .collect::<std::collections::HashSet<_>>()
+            .len();
+        notes.push(SldprtLossCode::DesignSketchTextStyleUnread.note(format!(
+            "{texts} sketch texts state no font or no cap height: {}",
+            causes.join("; "),
+        )));
+    }
     notes
 }
 

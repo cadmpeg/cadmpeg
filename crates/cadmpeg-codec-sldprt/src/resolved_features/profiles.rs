@@ -35,7 +35,7 @@ use super::endpoints::{
     terminal_relation_class_offset, unique_arc_center_marker, wide_coordinate_roster_full_circle,
 };
 use super::grid::quantize;
-use super::holes::{feature_input_sketch_marker_transform, SupportFrame};
+use super::holes::SupportFrame;
 use super::markers::{
     compact_legacy_142_profile_curve_endpoints, inline_arc_coordinates,
     legacy_140_profile_point_variant_coordinates, marker_is_geometry_locus,
@@ -55,8 +55,7 @@ use super::stream_readings::{
     SolidEdges, UnboundMarkerReading, UnboundReason,
 };
 use super::transforms::{
-    component_sketch_marker_transform, record_component_marker_coordinates,
-    sketch_frame_marker_transform, COMPACT_SKETCH_KIND, LEGACY_CONFIG_SKETCH_KIND,
+    sketch_frame_marker_transform, MarkerTransform, COMPACT_SKETCH_KIND, LEGACY_CONFIG_SKETCH_KIND,
     MARKER_SKETCH_KIND,
 };
 use super::typed_relations::{
@@ -68,7 +67,7 @@ use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::relations::SketchConstraint;
 use crate::design_read::sketches::{
     EllipseRadii, Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
-    SketchGeometryKind, SketchPlacement,
+    SketchGeometryKind, SketchPlacement, SketchTextSize,
 };
 use crate::records::{
     FeatureInputLane, FeatureInputRelationFamily, SketchInputEntity, SketchInputKind,
@@ -125,6 +124,8 @@ impl NodePositions {
 pub(crate) struct ExactProfiles {
     bodies: HashMap<String, Vec<crate::carchive::SketchProfile>>,
     planes: HashMap<String, Vec<crate::carchive::reader::SketchPlanePointer>>,
+    /// The sketch texts the walk of each lane read, in stream order.
+    pub(crate) texts: HashMap<String, Vec<crate::carchive::reader::WalkedText>>,
     face_refs: HashMap<String, Vec<crate::carchive::reader::WalkedFaceReference>>,
     plane_face_refs: HashMap<String, HashMap<usize, Vec<usize>>>,
     known_tags: HashMap<String, HashMap<u16, String>>,
@@ -793,7 +794,6 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
             else {
                 continue;
             };
-            let component = binding.principal();
             let lane_key = lane
                 .id
                 .rsplit_once('#')
@@ -822,22 +822,16 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 placement: match crate::design_read::sketches::SketchPlacement::try_resolved(
                     origin, normal, u_axis,
                 ) {
-                    Ok(placement) => placement,
+                    Ok(placement) => placement.with_inward_normal(
+                        plane_index
+                            .inward_normal([context_start, start, end], (origin, normal, u_axis)),
+                    ),
                     Err(_) => continue,
                 },
                 profiles: crate::design_read::sketches::SketchProfiles::default(),
                 native_ref: Some(lane.id.clone()),
             };
-            let Some(transform) = feature_input_sketch_marker_transform(
-                plane_frames,
-                plane_index,
-                [context_start, start, end],
-                &sketch,
-                QUANTUM,
-                component.is_some(),
-            ) else {
-                continue;
-            };
+            let transform = MarkerTransform::identity();
             if dimensioned_rectangle.is_some() {
                 let entity_start = sketch_entities.len();
                 let points = markers
@@ -912,7 +906,6 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 let profiles = vec![profile];
                 sketch.profiles = profiles.try_into().map_err(CodecError::malformed)?;
                 sketches.push(sketch);
-                record_component_marker_coordinates(&mut nodes[feature_index], component);
                 plane_bindings.record(&sketch_id, binding);
                 nodes[feature_index].role = Role::Sketch(Some(sketch_id));
                 continue;
@@ -1072,7 +1065,6 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                     sketch.profiles = vec![profile].try_into().map_err(CodecError::malformed)?;
                 }
                 sketches.push(sketch);
-                record_component_marker_coordinates(&mut nodes[feature_index], component);
                 plane_bindings.record(&sketch_id, binding);
                 nodes[feature_index].role = Role::Sketch(Some(sketch_id));
                 continue;
@@ -1148,7 +1140,6 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 sketch.profiles = vec![profile].try_into().map_err(CodecError::malformed)?;
             }
             sketches.push(sketch);
-            record_component_marker_coordinates(&mut nodes[feature_index], component);
             plane_bindings.record(&sketch_id, binding);
             nodes[feature_index].role = Role::Sketch(Some(sketch_id));
         }
@@ -1600,6 +1591,8 @@ fn marker_is_construction(
 pub(crate) struct MarkerSketchEntities<'a> {
     pub(crate) projected: &'a mut Vec<SketchEntity>,
     pub(crate) held: &'a mut HeldMarkerGeometry,
+    /// The texts of the marker sketches the pass keeps.
+    pub(crate) texts: &'a mut Vec<crate::design_read::sketches::SketchText>,
 }
 
 /// The records and the solid that [`project_marker_backed_sketches`] reads.
@@ -1632,6 +1625,29 @@ pub(crate) fn project_marker_backed_sketches(
     )
 }
 
+/// The sketch texts the archive walk of `lane` read.
+fn walked_texts<'a>(
+    context: super::lane_cache::CachedLaneContext<'_, 'a>,
+    lane: &FeatureInputLane,
+) -> &'a [crate::carchive::reader::WalkedText] {
+    context
+        .exact
+        .and_then(|exact| exact.texts.get(&lane.id))
+        .map_or(&[], Vec::as_slice)
+}
+
+/// The identifier of the text whose tag starts at `at` in `lane`.
+fn walked_text_id(lane: &FeatureInputLane, at: usize) -> Option<SketchEntityId> {
+    let lane_key = lane
+        .id
+        .rsplit_once('#')
+        .map_or(lane.id.as_str(), |(_, key)| key);
+    SketchEntityId::mint(format!(
+        "sldprt:model:sketch-entity#markers:{lane_key}:text:{at}"
+    ))
+    .ok()
+}
+
 pub(crate) fn project_marker_backed_sketches_with_cache(
     cached_context: super::lane_cache::CachedLaneContext<'_, '_>,
     ctx: &DecodeContext<'_>,
@@ -1643,12 +1659,24 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
 ) -> Result<PlaneBindings, CodecError> {
     const NATIVE_TO_IR: f64 = 1000.0;
     const QUANTUM: f64 = 1.0e-8;
+    let project_marker_point = |transform: &super::transforms::MarkerTransform,
+                                [u, v]: [f64; 2]| {
+        let point = transform.apply(quantize(
+            Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR),
+            QUANTUM,
+        ))?;
+        Some(Point2::new(
+            f64_from_i64(point.0)? * QUANTUM,
+            f64_from_i64(point.1)? * QUANTUM,
+        ))
+    };
     let cache = cached_context.cache;
     let shared_plane_frames = cached_context.plane_frames;
     let mut plane_bindings = PlaneBindings::default();
     let MarkerSketchEntities {
         projected: sketch_entities,
         held: held_geometry,
+        texts,
     } = entities;
     let MarkerSources {
         histories,
@@ -1660,6 +1688,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
     let native_features = crate::records::HistoryFeatures::new(histories);
     let mut marker_owners = HashSet::new();
     let mut dropped_readings = Vec::new();
+    let mut off_plane_texts = Vec::new();
     for owner in lanes
         .iter()
         .flat_map(|lane| &lane.sketch_entities)
@@ -1736,6 +1765,45 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         for marker in &lane.sketch_entities {
             markers_by_id.insert(marker.id(), marker);
         }
+        let walked_texts = walked_texts(cached_context, lane);
+        let mut place_texts =
+            |span: std::ops::Range<usize>,
+             sketch: &SketchId,
+             project: &dyn Fn([f64; 2]) -> Option<Point2>| {
+                for text in walked_texts.iter().filter(|text| span.contains(&text.at)) {
+                    let Some(id) = walked_text_id(lane, text.at) else {
+                        continue;
+                    };
+                    if texts.iter().any(|placed| placed.id == id) {
+                        continue;
+                    }
+                    let format = text.format.as_ref().map(|format| {
+                        let size = match format.size {
+                            crate::carchive::reader::TextSize::CapHeight(metres) => {
+                                cadmpeg_ir::scalar::PositiveLength::new(metres * NATIVE_TO_IR)
+                                    .map_or(SketchTextSize::Unread, SketchTextSize::CapHeight)
+                            }
+                            crate::carchive::reader::TextSize::Points(points) => {
+                                std::num::NonZeroU32::new(points)
+                                    .map_or(SketchTextSize::Unread, SketchTextSize::Points)
+                            }
+                        };
+                        (format.font.clone(), size)
+                    });
+                    let [x, y, z] = text.position;
+                    let anchor = (!text.on_path).then_some([x, y]).and_then(project);
+                    if anchor.is_some() && z != 0.0 {
+                        off_plane_texts.push(id.as_str().to_owned());
+                    }
+                    texts.push(crate::design_read::sketches::SketchText {
+                        id,
+                        sketch: sketch.clone(),
+                        content: text.content.clone(),
+                        format,
+                        anchor,
+                    });
+                }
+            };
         if let Some(cached) = cached {
             for (marker_id, conflict) in cached.unchecked_conflicts() {
                 held_geometry
@@ -1885,7 +1953,9 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             }
             .or_else(|| feature_frames.get(native_feature.id.as_str()).copied());
             let binding = support.map_or(PlaneBinding::Stored, |support| support.binding);
-            let component = binding.principal();
+            let inward = support.is_some_and(|support| {
+                plane_index.inward_normal([context_start, start, end], support.frame)
+            });
             let frame = support.map(|support| support.frame).or_else(|| {
                 block_definition.then_some((
                     Point3::new(0.0, 0.0, 0.0),
@@ -1945,7 +2015,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                     match crate::design_read::sketches::SketchPlacement::try_resolved(
                                         origin, normal, u_axis,
                                     ) {
-                                        Ok(placement) => placement,
+                                        Ok(placement) => placement.with_inward_normal(inward),
                                         Err(_) => continue,
                                     }
                                 }
@@ -1954,8 +2024,11 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             profiles: crate::design_read::sketches::SketchProfiles::default(),
                             native_ref: Some(lane.id.clone()),
                         };
+                        let transform = sketch_frame_marker_transform(&sketch, QUANTUM);
+                        place_texts(start..end, &sketch_id, &|position: [f64; 2]| {
+                            project_marker_point(transform.as_ref()?, position)
+                        });
                         sketches.push(sketch);
-                        record_component_marker_coordinates(&mut nodes[feature_index], component);
                         plane_bindings.record(&sketch_id, binding);
                     }
                     nodes[feature_index].role = Role::Sketch(Some(sketch_id));
@@ -2012,7 +2085,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                         match crate::design_read::sketches::SketchPlacement::try_resolved(
                             origin, normal, u_axis,
                         ) {
-                            Ok(placement) => placement,
+                            Ok(placement) => placement.with_inward_normal(inward),
                             Err(_) => continue,
                         }
                     }
@@ -2021,16 +2094,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 profiles: crate::design_read::sketches::SketchProfiles::default(),
                 native_ref: Some(lane.id.clone()),
             };
-            let Some(transform) = feature_input_sketch_marker_transform(
-                plane_frames,
-                plane_index,
-                [context_start, start, end],
-                &sketch,
-                QUANTUM,
-                component.is_some(),
-            ) else {
-                continue;
-            };
+            let transform = MarkerTransform::identity();
             let encoded_rectangle =
                 indexed_rectangle_from_line_cycle(&lane.native_payload, &object_markers);
             let inferred_points = std::cell::OnceCell::new();
@@ -2043,16 +2107,8 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             let mut outside_profile = HashSet::new();
             let mut unread_admitted = Vec::new();
             let projection_notes = losses.len();
-            let project_coordinates = |[u, v]: [f64; 2]| {
-                let point = transform.apply(quantize(
-                    Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR),
-                    QUANTUM,
-                ))?;
-                Some(Point2::new(
-                    f64_from_i64(point.0)? * QUANTUM,
-                    f64_from_i64(point.1)? * QUANTUM,
-                ))
-            };
+            let project_coordinates =
+                |position: [f64; 2]| project_marker_point(&transform, position);
             for marker in markers.iter().copied() {
                 let native_kind = cadmpeg_core::nonblank_literal!(
                     "sldprt:marker-geometry:{}",
@@ -3202,7 +3258,13 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 continue;
             };
             sketch.profiles = profiles;
-            if projected.is_empty()
+            // A sketch that holds only text is kept for its texts.
+            let holds_text = stream_reading.is_none()
+                && bound_sketch.is_none()
+                && walked_texts
+                    .iter()
+                    .any(|text| (start..end).contains(&text.at));
+            if (projected.is_empty() && !holds_text)
                 || (bound_sketch.is_some()
                     && stream_reading.is_none()
                     && sketch.profiles.is_empty())
@@ -3332,6 +3394,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 sketches.retain(|sketch| sketch.id != *bound_sketch);
             }
             sketch_entities.extend(projected);
+            place_texts(start..end, &sketch_id, &project_coordinates);
             held_geometry.outside_profile.extend(outside_profile);
             held_geometry.handles.extend(held);
             held_geometry.listed.extend(
@@ -3358,9 +3421,35 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 held_geometry.unbound_readings.push(unbound);
                 continue;
             }
-            record_component_marker_coordinates(&mut nodes[feature_index], component);
             nodes[feature_index].role = bound_role(sketch_id);
         }
+    }
+    let dropped = lanes
+        .iter()
+        .flat_map(|lane| {
+            walked_texts(cached_context, lane)
+                .iter()
+                .filter_map(|text| walked_text_id(lane, text.at))
+        })
+        .filter(|id| texts.iter().all(|placed| placed.id != *id))
+        .map(|id| id.as_str().to_owned())
+        .collect::<Vec<_>>();
+    if !off_plane_texts.is_empty() {
+        losses.push(
+            crate::loss::SldprtLossCode::DesignSketchTextOffPlane.note(format!(
+                "{} sketch texts store a position off the sketch plane; their anchor is the \
+             position's first two coordinates: {}",
+                off_plane_texts.len(),
+                off_plane_texts.join(", ")
+            )),
+        );
+    }
+    if !dropped.is_empty() {
+        losses.push(crate::loss::SldprtLossCode::SketchTextDropped.note(format!(
+            "{} sketch texts are not transferred: no sketch this pass keeps holds them: {}",
+            dropped.len(),
+            dropped.join(", ")
+        )));
     }
     Ok(plane_bindings)
 }
@@ -4231,14 +4320,7 @@ fn project_detached_legacy_config_sketches_with_cache(
                     profiles: crate::design_read::sketches::SketchProfiles::default(),
                     native_ref: Some(lane.id.clone()),
                 };
-                // The principal record that named the frame also names the
-                // reading of the marker pairs (`sldprt.md` §3.3).
-                let component = binding.principal();
-                let Some(transform) =
-                    component_sketch_marker_transform(&sketch, QUANTUM, component.is_some())
-                else {
-                    break 'feature_edit;
-                };
+                let transform = MarkerTransform::identity();
                 let project = |coordinates: [f64; 2]| {
                     let native = quantize(
                         Point2::new(coordinates[0] * NATIVE_TO_IR, coordinates[1] * NATIVE_TO_IR),
@@ -4277,7 +4359,6 @@ fn project_detached_legacy_config_sketches_with_cache(
                 sketch_entities.append(&mut entities);
                 sketches.push(sketch);
                 plane_bindings.record(&sketch_id, binding);
-                record_component_marker_coordinates(node, component);
                 node.role = Role::Sketch(Some(sketch_id));
             }
         }
@@ -4723,7 +4804,6 @@ mod detached_legacy_sketch_tests {
             suppressed: false,
             native_ref: native.into(),
             role: Role::Sketch(None),
-            component: None,
             references: Vec::new(),
             repeats: None,
         }
@@ -4809,7 +4889,6 @@ mod detached_legacy_sketch_tests {
             suppressed: false,
             native_ref: "feature".into(),
             role: Role::Sketch(None),
-            component: None,
             references: Vec::new(),
             repeats: None,
         };
@@ -4883,7 +4962,6 @@ mod detached_legacy_sketch_tests {
             suppressed: false,
             native_ref: native.id.clone(),
             role: Role::Sketch(None),
-            component: None,
             references: Vec::new(),
             repeats: None,
         });
@@ -4993,7 +5071,6 @@ mod detached_legacy_sketch_tests {
             suppressed: false,
             native_ref: "feature".into(),
             role: crate::design_read::nodes::Role::Sketch(None),
-            component: None,
             references: Vec::new(),
             repeats: None,
         };
@@ -5484,6 +5561,7 @@ mod detached_legacy_sketch_tests {
             MarkerSketchEntities {
                 projected: &mut sketch_entities,
                 held: &mut HeldMarkerGeometry::default(),
+                texts: &mut Vec::new(),
             },
             crate::resolved_features::profiles::MarkerSources {
                 histories: &[history],
@@ -5506,6 +5584,136 @@ mod detached_legacy_sketch_tests {
             &features[0].role,
             Role::Sketch(Some(sketch)) if sketch == &expected_sketch
         ));
+    }
+
+    #[test]
+    fn a_walked_text_is_placed_in_the_marker_sketch_whose_object_holds_it() {
+        use super::{project_marker_backed_sketches_with_cache, ExactProfiles};
+        use crate::carchive::reader::{TextSize, WalkedCharFormat, WalkedText};
+        use crate::design_read::sketches::SketchTextSize;
+
+        let mut native_feature = feature();
+        native_feature.kind = "Sketch".into();
+        native_feature.input_class = Some("moProfileFeature_c".into());
+        native_feature.name = "label".into();
+        let history = FeatureHistory {
+            id: "history".into(),
+            part_name: None,
+            properties: BTreeMap::new(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features: vec![native_feature],
+        };
+        let lane_id = "sldprt:feature-input:resolved-features#1";
+        let lane = FeatureInputLane {
+            id: lane_id.into(),
+            configuration: None,
+            native_payload: vec![0; 64].into(),
+            classes: Vec::new(),
+            names: vec![crate::records::FeatureInputName {
+                id: "name".into(),
+                parent: lane_id.into(),
+                ordinal: 0,
+                offset: 8,
+                object_id: ObjectId::from_value(30),
+                value: "label".into(),
+            }],
+            scalars: Vec::new(),
+            relation_bindings: Vec::new(),
+            relation_instances: Vec::new(),
+            body_selections: Vec::new(),
+            edge_selections: Vec::new(),
+            surface_selections: Vec::new(),
+            generated_surface_identities: Vec::new(),
+            references: Vec::new(),
+            sketch_entities: Vec::new(),
+        };
+        let walked = |at, size, on_path| WalkedText {
+            at,
+            content: "Label A".to_owned(),
+            position: [0.01, -0.02, 0.0],
+            format: Some(WalkedCharFormat {
+                at: 0,
+                font: "Font A".to_owned(),
+                size,
+            }),
+            on_path,
+        };
+        let mut exact = ExactProfiles::default();
+        exact.texts.insert(
+            lane_id.to_owned(),
+            vec![
+                // Before the sketch's object: no sketch holds it.
+                walked(4, TextSize::CapHeight(0.004), false),
+                walked(20, TextSize::CapHeight(0.004), false),
+                walked(30, TextSize::Points(0), true),
+                walked(40, TextSize::CapHeight(-2.0), false),
+            ],
+        );
+        let neutral_feature = sketch_node("synthetic:test:id#neutral", "label", "feature");
+        let mut features = vec![neutral_feature];
+        let mut sketches = Vec::new();
+        let mut texts = Vec::new();
+        let mut losses = Vec::new();
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .expect("profile fixture fits service policy");
+        project_marker_backed_sketches_with_cache(
+            super::super::lane_cache::CachedLaneContext {
+                exact: Some(&exact),
+                ..Default::default()
+            },
+            &ctx,
+            &mut features,
+            &mut sketches,
+            MarkerSketchEntities {
+                projected: &mut Vec::new(),
+                held: &mut HeldMarkerGeometry::default(),
+                texts: &mut texts,
+            },
+            crate::resolved_features::profiles::MarkerSources {
+                histories: &[history],
+                lanes: &[lane],
+                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+            },
+            &mut losses,
+        )
+        .expect("marker profile projection fits service policy");
+
+        let sketch = SketchId::mint("sldprt:model:sketch#markers:1:30").unwrap();
+        assert_eq!(sketches.len(), 1);
+        assert_eq!(sketches[0].id, sketch);
+        let id = |at: usize| format!("sldprt:model:sketch-entity#markers:1:text:{at}");
+        let [placed, on_path, unread] = texts.as_slice() else {
+            panic!("three placed texts: {texts:#?}")
+        };
+        assert_eq!(placed.id.as_str(), id(20));
+        assert_eq!(placed.sketch, sketch);
+        assert_eq!(placed.content, "Label A");
+        assert_eq!(placed.anchor, Some(Point2::new(10.0, -20.0)));
+        let Some((font, SketchTextSize::CapHeight(height))) = &placed.format else {
+            panic!("a font and cap height: {:?}", placed.format)
+        };
+        assert_eq!(font, "Font A");
+        assert!((height.get() - 4.0).abs() < 1e-9);
+        assert_eq!(on_path.id.as_str(), id(30));
+        assert_eq!(on_path.anchor, None);
+        assert!(matches!(on_path.format, Some((_, SketchTextSize::Unread))));
+        assert_eq!(unread.id.as_str(), id(40));
+        assert!(matches!(unread.format, Some((_, SketchTextSize::Unread))));
+        let dropped = losses
+            .iter()
+            .filter(|loss| loss.code == crate::loss::SldprtLossCode::SketchTextDropped.kind())
+            .collect::<Vec<_>>();
+        let [dropped] = dropped.as_slice() else {
+            panic!("one dropped-text loss: {losses:#?}")
+        };
+        assert!(dropped.message.contains(&id(4)), "{}", dropped.message);
+        assert!(!dropped.message.contains(&id(20)), "{}", dropped.message);
     }
 
     #[test]
@@ -5568,6 +5776,7 @@ mod detached_legacy_sketch_tests {
             MarkerSketchEntities {
                 projected: &mut sketch_entities,
                 held: &mut HeldMarkerGeometry::default(),
+                texts: &mut Vec::new(),
             },
             crate::resolved_features::profiles::MarkerSources {
                 histories: &[history],
@@ -5645,6 +5854,7 @@ mod detached_legacy_sketch_tests {
                 MarkerSketchEntities {
                     projected: &mut sketch_entities,
                     held: &mut HeldMarkerGeometry::default(),
+                    texts: &mut Vec::new(),
                 },
                 crate::resolved_features::profiles::MarkerSources {
                     histories: std::slice::from_ref(&history),
@@ -5809,15 +6019,13 @@ mod detached_legacy_sketch_tests {
         );
     }
 
-    /// A legacy configuration sketch whose frame the feature's principal Top
-    /// record gives reads its marker pairs as Top sketch coordinates
-    /// (`sldprt.md` §3.3), and its feature carries the coordinate tag that
-    /// later readers follow; a stored frame equal to the Top frame keeps the
-    /// model-component reading (open item DI-80).
+    /// A legacy configuration sketch on the Top frame reads its marker pairs as
+    /// Top sketch coordinates (`sldprt.md` §2, §3.3), whether the feature's
+    /// principal Top record or a stored frame gives the frame.
     #[test]
-    fn legacy_configuration_sketch_reads_markers_by_its_principal_top_binding() {
+    fn legacy_configuration_sketch_reads_markers_as_top_sketch_coordinates() {
         use super::super::compact_reference_planes::principal_sketch_frame;
-        use super::super::transforms::feature_sketch_marker_transform;
+        use super::super::transforms::sketch_frame_marker_transform;
         use super::SupportFrame;
         use super::{project_detached_legacy_config_sketches, PlaneBinding, PlaneBindings};
         use crate::classification::PrincipalPlane;
@@ -5831,9 +6039,9 @@ mod detached_legacy_sketch_tests {
             features: vec![feature()],
         }];
         let lanes = [collinear_lane()];
-        for (binding, v) in [
-            (PlaneBinding::Principal(PrincipalPlane::Top), 1000.0),
-            (PlaneBinding::Stored, -1000.0),
+        for binding in [
+            PlaneBinding::Principal(PrincipalPlane::Top),
+            PlaneBinding::Stored,
         ] {
             let mut features = [sketch_node(
                 "synthetic:test:id#legacy-profile",
@@ -5868,13 +6076,16 @@ mod detached_legacy_sketch_tests {
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            assert!(points.contains(&Point2::new(8000.0, v)), "{points:?}");
-            assert!(!points.contains(&Point2::new(8000.0, -v)), "{points:?}");
+            assert!(points.contains(&Point2::new(8000.0, 1000.0)), "{points:?}");
+            assert!(
+                !points.contains(&Point2::new(8000.0, -1000.0)),
+                "{points:?}"
+            );
             let stored = crate::resolved_features::grid::quantize(Point2::new(8.0, 1.0), 1.0);
             assert_eq!(
-                feature_sketch_marker_transform(sketch, 1.0, &features)
+                sketch_frame_marker_transform(sketch, 1.0)
                     .and_then(|transform| transform.apply(stored)),
-                Some((8, if v > 0.0 { 1 } else { -1 }))
+                Some((8, 1))
             );
         }
     }
@@ -5903,6 +6114,7 @@ mod detached_legacy_sketch_tests {
             MarkerSketchEntities {
                 projected: &mut Vec::new(),
                 held: &mut HeldMarkerGeometry::default(),
+                texts: &mut Vec::new(),
             },
             crate::resolved_features::profiles::MarkerSources {
                 histories: &[history],

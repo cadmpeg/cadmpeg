@@ -709,12 +709,7 @@ fn axis_aligned_sketch_frame_projects_native_plane_coordinates() {
         ..transform
     };
     assert_eq!(
-        marker_transforms_with_frame_fallback(
-            vec![other, transform],
-            &sketch,
-            EPS_MARKER_FRAME,
-            &[]
-        ),
+        marker_transforms_with_frame_fallback(vec![other, transform], &sketch, EPS_MARKER_FRAME),
         vec![other, transform]
     );
     let translated = MarkerTransform {
@@ -722,20 +717,15 @@ fn axis_aligned_sketch_frame_projects_native_plane_coordinates() {
         ..transform
     };
     assert_eq!(
-        marker_transforms_with_frame_fallback(
-            vec![other, translated],
-            &sketch,
-            EPS_MARKER_FRAME,
-            &[]
-        ),
+        marker_transforms_with_frame_fallback(vec![other, translated], &sketch, EPS_MARKER_FRAME),
         vec![other, translated]
     );
     assert_eq!(
-        marker_transforms_with_frame_fallback(vec![other], &sketch, EPS_MARKER_FRAME, &[]),
+        marker_transforms_with_frame_fallback(vec![other], &sketch, EPS_MARKER_FRAME),
         vec![other]
     );
     assert_eq!(
-        marker_transforms_with_frame_fallback(vec![], &sketch, EPS_MARKER_FRAME, &[]),
+        marker_transforms_with_frame_fallback(vec![], &sketch, EPS_MARKER_FRAME),
         vec![transform]
     );
 }
@@ -1301,7 +1291,6 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
         suppressed: false,
         native_ref: "feature-native".into(),
         role: Role::Sketch(None),
-        component: None,
         references: Vec::new(),
         repeats: None,
     }];

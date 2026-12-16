@@ -126,7 +126,7 @@ fn mirror_compact_plane_source_selects_one_datum() {
     let mut bytes = vec![0; 138];
     bytes[0..4].copy_from_slice(&10u32.to_le_bytes());
     bytes[14] = 1;
-    for offset in [15, 47, 79] {
+    for offset in [15, 47, 79, 111] {
         bytes[offset..offset + 8].copy_from_slice(&1.0f64.to_le_bytes());
     }
     bytes[122..126].copy_from_slice(&4u32.to_le_bytes());

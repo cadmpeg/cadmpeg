@@ -67,7 +67,6 @@ use crate::history::configuration::configuration_lane_assignments;
 use crate::loss::{NamedCount, SldprtLossCode};
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::assembly::ConfigurationMaps;
-use crate::resolved_features::compact_reference_planes::PlaneBindings;
 use crate::resolved_features::datums::Datums;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::rollback::{Reading, StoredMarks, Unread};
@@ -84,8 +83,6 @@ pub(crate) use units::{length_places, length_unit};
 pub(crate) struct Witnessed<'a> {
     /// The seed lists of the patterns of each lane.
     pub(crate) patterns: &'a WalkedPatterns,
-    /// The route that gave each planar sketch its plane.
-    pub(crate) planes: &'a PlaneBindings,
     /// Walked sketch plane pointers and `moFaceRef_c` face references per lane.
     pub(crate) exact_profiles: &'a crate::resolved_features::profiles::ExactProfiles,
 }

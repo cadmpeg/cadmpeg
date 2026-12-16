@@ -49,6 +49,8 @@ pub(crate) struct Walk {
     pub(crate) sketch_profiles: Vec<SketchProfile>,
     /// The plane pointers of the `sgSketch` tails read, in stream order.
     pub(crate) sketch_planes: Vec<reader::SketchPlanePointer>,
+    /// The sketch texts read to their end, in stream order.
+    pub(crate) texts: Vec<reader::WalkedText>,
     /// Walked `moFaceRef_c` face references, in stream order.
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
     /// Indices into `face_refs` by enclosing `moCompRefPlane_c` tag position.
@@ -270,6 +272,7 @@ fn read<'b>(
         stop_at: r.p,
         sketch_profiles: sketch_profiles(&r.profile_bodies, &r.ends),
         sketch_planes: r.sketch_planes,
+        texts: r.texts,
         face_refs: r.face_refs,
         plane_face_refs: r.plane_face_refs,
         known_tags,

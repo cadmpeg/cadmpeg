@@ -86,6 +86,9 @@ pub(crate) struct Evidence<'a> {
     geometry: &'a Topology,
     tessellations: &'a [Tessellation],
     work: WorkBudget,
+    /// The work of the face tests of cuts, apart from `work`, so that the
+    /// cuts of a part cannot spend the verdicts of the extrusions after them.
+    entry_work: WorkBudget,
     witness: OnceCell<Option<Witness>>,
 }
 
@@ -95,6 +98,7 @@ impl<'a> Evidence<'a> {
             geometry,
             tessellations,
             work: WorkBudget::new(MAX_WITNESS_WORK),
+            entry_work: WorkBudget::new(MAX_WITNESS_WORK),
             witness: OnceCell::new(),
         }
     }
@@ -103,6 +107,11 @@ impl<'a> Evidence<'a> {
         if !swept.decidable() {
             return None;
         }
+        self.read()
+    }
+
+    /// The witness of the B-rep, read on first use.
+    fn read(&self) -> Option<&Witness> {
         self.witness
             .get_or_init(|| evidence(self.geometry, self.tessellations, &self.work, true))
             .as_ref()
@@ -117,6 +126,15 @@ impl<'a> Evidence<'a> {
     pub(crate) fn confirms(&self, swept: &Swept) -> bool {
         self.witness(swept)
             .is_some_and(|witness| confirms(swept, &witness.caps, &self.work))
+    }
+
+    /// Whether the cut `swept` enters the material against its profile
+    /// normal, as the stored face around its opening shows.
+    pub(crate) fn entry(&self, swept: &Swept) -> Option<bool> {
+        if swept.adds {
+            return None;
+        }
+        entry(swept, &self.read()?.caps, &self.entry_work)
     }
 }
 
@@ -311,6 +329,37 @@ fn confirms(swept: &Swept, caps: &[Cap], work: &WorkBudget) -> bool {
     let reversed = end(-first) && end(second);
     let unreversed = end(first) && end(-second);
     reversed && !unreversed && work.charge()
+}
+
+/// Whether the cut `swept` enters the material against its profile normal.
+/// A planar cap parallel to the profile that holds every point of the
+/// profile but not their mean surrounds the cut's opening, and the cut
+/// enters the material against the cap's outward normal. The answer is the
+/// travel in model space, so a profile normal of either sense gives the same
+/// travel. Caps that disagree, or a cap that also holds the mean, which
+/// covers the profile instead of surrounding it, leave the side unknown.
+fn entry(swept: &Swept, caps: &[Cap], work: &WorkBudget) -> Option<bool> {
+    let points = swept.points.as_ref().filter(|points| !points.is_empty())?;
+    let count = f64::from(u32::try_from(points.len()).ok()?);
+    let sum = points.iter().fold(Vector3::new(0.0, 0.0, 0.0), |sum, p| {
+        Vector3::new(sum.x + p.x, sum.y + p.y, sum.z + p.z)
+    });
+    let mean = Point3::new(sum.x / count, sum.y / count, sum.z / count);
+    let mut side = None;
+    for cap in caps {
+        let outward = cap.normal.dot(swept.normal) * cap.sense;
+        if outward.abs() <= 1.0 - EPS_CAP_ALIGNMENT
+            || !points.iter().all(|point| cap.supports(*point, work))
+        {
+            continue;
+        }
+        let against = outward > 0.0;
+        if cap.supports(mean, work) || side.is_some_and(|side| side != against) {
+            return None;
+        }
+        side = Some(against);
+    }
+    side.filter(|_| work.charge())
 }
 
 /// Whether a cap facing `outward` (`1` along `normal`, `-1` against it)

@@ -136,7 +136,6 @@ fn indexed_relation_lookups_match_the_linear_scans() {
                     String::new()
                 },
                 role: Role::Sketch(None),
-                component: None,
                 references: Vec::new(),
                 repeats: None,
             })
