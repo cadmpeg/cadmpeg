@@ -24,7 +24,9 @@ use super::{Builder, FastMap, WrittenAnalyticSurface, WrittenSurface};
 use crate::geometry;
 use crate::loss::StepLossCode;
 use crate::options::StepSchema;
-use crate::writer::{push_ref, CoordinateKey, Emitter, NonFiniteMark, Ref, StepEmit};
+use crate::writer::{
+    push_ref, ChunkPiece, CoordinateKey, DeferredChunk, Emitter, NonFiniteMark, Ref, StepEmit,
+};
 
 const WAVE_REGIONS: usize = 64;
 const WAVE_FACES: usize = 16_384;
@@ -242,6 +244,7 @@ impl<'a> Builder<'a> {
     ) {
         self.emitter.write_for(Some(region.body.as_str()));
 
+        let chunk_idx = self.emitter.next_deferred_chunk_index();
         let mut local_to_global = Vec::with_capacity(chunk.emitter.ops.len());
         let mut op_to_global_line = Vec::with_capacity(chunk.emitter.ops.len());
         let mut line_count_before_op = Vec::with_capacity(chunk.emitter.ops.len());
@@ -262,9 +265,9 @@ impl<'a> Builder<'a> {
                     start,
                     end,
                 } => {
-                    let body = &chunk.emitter.text[*start..*end];
-                    let (global_ref, line_opt) =
-                        self.emitter.emit_coord_from_chunk(*key, *finite, body);
+                    let (global_ref, line_opt) = self
+                        .emitter
+                        .emit_coord_deferred(*key, *finite, chunk_idx, *start, *end);
                     local_to_global.push(global_ref);
                     op_to_global_line.push(line_opt);
                 }
@@ -276,8 +279,10 @@ impl<'a> Builder<'a> {
                     scratch_params.clear();
                     for piece in &chunk.emitter.pieces[*piece_start..*piece_end] {
                         match *piece {
-                            Piece::Lit(s, e) => scratch_params.push_str(&chunk.emitter.text[s..e]),
-                            Piece::LocalRef(idx) => {
+                            ChunkPiece::Lit(s, e) => {
+                                scratch_params.push_str(&chunk.emitter.text[s..e]);
+                            }
+                            ChunkPiece::LocalRef(idx) => {
                                 push_ref(scratch_params, local_to_global[idx]);
                             }
                         }
@@ -293,20 +298,13 @@ impl<'a> Builder<'a> {
                     piece_start,
                     piece_end,
                 } => {
-                    let pieces = &chunk.emitter.pieces[*piece_start..*piece_end];
-                    let text = &chunk.emitter.text;
-                    let global_ref =
-                        self.emitter
-                            .emit_with_from_chunk(tally, *has_non_finite, |out| {
-                                for piece in pieces {
-                                    match *piece {
-                                        Piece::Lit(s, e) => out.push_str(&text[s..e]),
-                                        Piece::LocalRef(idx) => {
-                                            push_ref(out, local_to_global[idx]);
-                                        }
-                                    }
-                                }
-                            });
+                    let global_ref = self.emitter.emit_entity_deferred(
+                        tally,
+                        *has_non_finite,
+                        chunk_idx,
+                        *piece_start,
+                        *piece_end,
+                    );
                     local_to_global.push(global_ref);
                     op_to_global_line.push(Some(line_before));
                 }
@@ -436,6 +434,11 @@ impl<'a> Builder<'a> {
         for (r, c) in chunk.voids.into_iter().flatten() {
             voids.push((map_ref(r), c));
         }
+        self.emitter.push_deferred_chunk(DeferredChunk {
+            text: chunk.emitter.text,
+            pieces: chunk.emitter.pieces,
+            local_to_global,
+        });
 
         let partial = meta.complete.is_none();
         let closed = meta.is_closed();
@@ -997,12 +1000,6 @@ enum ChunkLoss {
     },
 }
 
-#[derive(Clone, Copy)]
-enum Piece {
-    Lit(usize, usize),
-    LocalRef(usize),
-}
-
 enum ChunkOp {
     PcurveContext,
     Coord {
@@ -1027,7 +1024,7 @@ enum ChunkOp {
 struct ChunkEmitter {
     schema: StepSchema,
     text: String,
-    pieces: Vec<Piece>,
+    pieces: Vec<ChunkPiece>,
     ops: Vec<ChunkOp>,
     scratch: String,
     key_scratch: String,
@@ -1080,9 +1077,9 @@ impl ChunkEmitter {
                                 let t_start = self.text.len();
                                 self.text.push_str(&input[lit_start..i]);
                                 let t_end = self.text.len();
-                                self.pieces.push(Piece::Lit(t_start, t_end));
+                                self.pieces.push(ChunkPiece::Lit(t_start, t_end));
                             }
-                            self.pieces.push(Piece::LocalRef(val - 1));
+                            self.pieces.push(ChunkPiece::LocalRef(val - 1));
                             i += 1 + digits;
                             lit_start = i;
                             continue;
@@ -1096,7 +1093,7 @@ impl ChunkEmitter {
             let t_start = self.text.len();
             self.text.push_str(&input[lit_start..]);
             let t_end = self.text.len();
-            self.pieces.push(Piece::Lit(t_start, t_end));
+            self.pieces.push(ChunkPiece::Lit(t_start, t_end));
         }
         (piece_start, self.pieces.len())
     }

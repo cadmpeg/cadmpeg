@@ -1,26 +1,29 @@
 # One-click release for cadmpeg.
 #
-# Dispatch this workflow (Actions tab -> Cut release -> Run workflow) with the
-# target version, e.g. 0.1.5. It performs the entire release in a single run:
+# Dispatch this workflow (Actions tab -> Cut release -> Run workflow). With no
+# version it resumes the newest release that did not finish, or else releases
+# the next patch version. It runs scripts/cut_release.py, which:
 #
-#   1. Lands a version bump on origin/main. It first waits until CI has
-#      passed on a tip that did not move during the wait; concurrent merges to
-#      main restart that wait, which can take hours on a busy day. It then
-#      mints the App token, validates the version (strict upgrade, tag
-#      absent), regenerates the Cargo.toml and Cargo.lock bump on the current
-#      tip, commits, and pushes. A rejected push bumps the new tip at once,
-#      without a second CI wait: the bump commit's own CI in step 2 tests it,
-#      and the App token, which expires after one hour, is never held across
-#      a CI wait.
-#   2. Waits for the CI run on the bump commit. The bump changes Cargo.toml, so
-#      that run is the full Linux gate (macOS and Windows tests currently run on
-#      nightly and manual CI dispatches rather than the release critical path).
-#   3. Tags the bump commit, which triggers the Release workflow (release.yml)
-#      that builds artifacts and creates the GitHub Release. The tag push mints
-#      its own App token, since the CI wait in step 2 can outlast the first.
+#   1. Picks the newest commit on main whose CI already passed (or the commit
+#      given). It does not wait for CI or for main to stop moving: commits
+#      still in CI go in the next release.
+#   2. Tags that commit, or a version-bump commit made on top of it. The bump
+#      changes only version strings and is checked with `cargo metadata
+#      --locked`, not with another CI run. The tag push starts the Release
+#      workflow (release.yml), which builds and publishes. The tag commit need
+#      not be on main.
+#   3. Lands the same bump on main's tip, retrying if main moves. This never
+#      holds up the release.
 #
-# If the CI run on the bump commit fails, nothing is tagged. Fix main, then
-# dispatch this workflow again with the next version.
+# The run takes minutes. Dispatching it again with the same version resumes:
+# an existing tag is kept, a failed Release run gets its failed jobs re-run,
+# and a bump missing from main is landed. Retry release re-runs build legs
+# that fail, so most runner losses need nothing at all. A version number is
+# spent only on a release whose code is wrong.
+#
+# Pull requests that change the release machinery run this workflow as a dry
+# run: it plans the next release and builds the bump commit, and pushes
+# nothing. A manual dispatch can ask for a dry run too.
 #
 # WHY A GITHUB APP TOKEN, NOT GITHUB_TOKEN:
 # The tag push MUST be authenticated with a GitHub App installation token. A tag
@@ -28,7 +31,8 @@
 # system, so release.yml (on: push: tags) would never fire. This is a hard
 # GitHub rule to prevent workflows from recursively triggering workflows; it is
 # separate from the "Allow GitHub Actions to create and approve pull requests"
-# org/repo setting and cannot be toggled off.
+# org/repo setting and cannot be toggled off. The App also bypasses main's
+# required checks to push the version bump.
 #
 # ONE-TIME PREREQUISITES:
 #   - Create a GitHub App (cadmpeg org -> Settings -> Developer settings ->
@@ -46,255 +50,73 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Target release version, e.g. 0.1.5 (a leading v is stripped)"
-        required: true
+        description: "Version, e.g. 0.7.9 (empty: resume an unfinished release, else the next patch)"
+        required: false
         type: string
+      commit:
+        description: "Commit on main to release (empty: the newest one whose CI passed)"
+        required: false
+        type: string
+      dry_run:
+        description: "Dry run: plan and build the bump commit, push nothing"
+        required: false
+        type: boolean
+        default: false
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/cut-release.yml
+      - scripts/cut_release.py
+      - scripts/set-workspace-version.py
 
+# Releases run one at a time; a pull request's dry run is replaced by its next push.
 concurrency:
-  group: cut-release
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('cut-release-dry-run-{0}', github.ref) || 'cut-release' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# The default GITHUB_TOKEN needs no contents write access: every push below
-# uses the GitHub App token instead. `actions: write` re-runs a superseded or
-# runner-starved CI run; `checks: read` inspects check-run annotations to
-# confirm a failure was hosted-runner starvation before retrying.
+# Pushes use the App token. GITHUB_TOKEN reads CI runs and re-runs a failed
+# Release run (`actions: write`).
 permissions:
   contents: read
   actions: write
-  checks: read
 
 jobs:
   release:
     runs-on: ubuntu-latest
-    # The CI wait on the bump commit is the full gate, whose macOS job alone
-    # can take 120 minutes, and a cancelled run is re-run once.
-    timeout-minutes: 360
+    timeout-minutes: 30
+    env:
+      DRY_RUN: ${{ github.event_name == 'pull_request' || inputs.dry_run }}
     steps:
-      # The checkout keeps GITHUB_TOKEN, which lasts the whole job, for every
-      # fetch. Only the pushes use App tokens, each minted just before it.
-      - name: Checkout main
+      # Enough history to find a green commit; the script deepens a shallow
+      # clone itself when it fetches main.
+      - name: Checkout
         uses: actions/checkout@v7.0.1
         with:
-          ref: main
+          fetch-depth: 100
 
       - name: Install stable toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Wait for CI on main
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-
-          wait_for_ci() {
-            local sha="$1"
-            while :; do
-              passed="$(gh api "repos/${{ github.repository }}/actions/runs?head_sha=${sha}&status=success" \
-                --jq '[.workflow_runs[] | select(.path == ".github/workflows/ci.yml")] | length')"
-              if [[ "${passed}" -gt 0 ]]; then
-                return 0
-              fi
-              pending="$(gh api "repos/${{ github.repository }}/actions/runs?head_sha=${sha}" \
-                --jq '[.workflow_runs[] | select(.path == ".github/workflows/ci.yml" and .status != "completed")] | length')"
-              failed="$(gh api "repos/${{ github.repository }}/actions/runs?head_sha=${sha}" \
-                --jq '[.workflow_runs[] | select(.path == ".github/workflows/ci.yml" and .status == "completed" and .conclusion != "success")] | length')"
-              if [[ "${pending}" -eq 0 && "${failed}" -gt 0 ]]; then
-                # A push to main replaces the queued main run, and the next
-                # main run tests every commit since the last passing run.
-                git fetch origin main
-                if [[ "$(git rev-parse origin/main)" != "${sha}" ]]; then
-                  echo "CI did not pass on ${sha}, and origin/main moved past it"
-                  return 0
-                fi
-                echo "::error::CI has not passed on main HEAD ${sha}." >&2
-                return 1
-              fi
-              echo "Waiting for CI on ${sha}"
-              sleep 60
-            done
-          }
-
-          while :; do
-            git fetch origin main
-            git reset --hard origin/main
-
-            wait_for_ci "$(git rev-parse HEAD)"
-
-            git fetch origin main
-            if [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]]; then
-              break
-            fi
-            echo "origin/main moved during the CI wait; restarting"
-          done
-
       - name: Mint GitHub App token
         id: app-token
+        if: env.DRY_RUN != 'true'
         uses: actions/create-github-app-token@v3
         with:
           app-id: ${{ secrets.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 
-      - name: Land version bump on main
-        id: commit
+      - name: Cut the release
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TOKEN: ${{ steps.app-token.outputs.token }}
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
-          GH_TOKEN: ${{ github.token }}
-          TOKEN: ${{ steps.app-token.outputs.token }}
           VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
         run: |
           set -euo pipefail
-
-          version="${VERSION#v}"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-
-          bot_id="$(gh api "/users/${APP_SLUG}[bot]" --jq '.id')"
-          git config user.name "${APP_SLUG}[bot]"
-          git config user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
-
-          while :; do
-            git fetch origin main
-            git reset --hard origin/main
-
-            current="$(
-              cargo metadata --no-deps --format-version 1 |
-                jq --raw-output '.packages[] | select(.name == "cadmpeg") | .version'
-            )"
-            lowest="$(printf '%s\n%s\n' "${current}" "${version}" | sort --version-sort | head -n1)"
-            if [[ "${version}" == "${current}" || "${lowest}" != "${current}" ]]; then
-              echo "requested version ${version} is not greater than current ${current}" >&2
-              exit 1
-            fi
-            if git ls-remote --exit-code --tags origin "refs/tags/v${version}" >/dev/null 2>&1; then
-              echo "tag v${version} already exists on origin" >&2
-              exit 1
-            fi
-
-            python3 scripts/set-workspace-version.py "${version}"
-            cargo update --workspace
-            manifest_version="$(
-              cargo metadata --no-deps --format-version 1 |
-                jq --raw-output '.packages[] | select(.name == "cadmpeg") | .version'
-            )"
-            if [[ "${manifest_version}" != "${version}" ]]; then
-              echo "manifest version ${manifest_version} does not match requested ${version}" >&2
-              exit 1
-            fi
-
-            git add Cargo.toml Cargo.lock
-            git commit -s -m "Bump workspace version to ${version}"
-            # The empty extraheader drops the checkout's GITHUB_TOKEN so the
-            # push authenticates as the App, which may push to main.
-            if push_out="$(git -c http.https://github.com/.extraheader= push \
-              "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" \
-              HEAD:main 2>&1)"; then
-              printf '%s\n' "${push_out}"
-              echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-              break
-            fi
-            printf '%s\n' "${push_out}"
-            if grep -Eq '\[rejected\]|non-fast-forward' <<<"${push_out}"; then
-              echo "origin/main moved during the bump; restarting"
-              continue
-            fi
-            exit 1
-          done
-
-      - name: Wait for CI on the bump commit
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ steps.commit.outputs.sha }}
-        run: |
-          set -euo pipefail
-
-          is_runner_starved() {
-            local run_id="$1"
-            local attempt="$2"
-            local jobs non_green non_green_count disqualified job_id annotations
-            local -a starved_ids
-
-            jobs="$(
-              gh api --paginate \
-                "repos/${REPO}/actions/runs/${run_id}/attempts/${attempt}/jobs?per_page=100" \
-                --jq '.jobs[]' | jq -s '.'
-            )"
-            non_green="$(
-              jq '[.[] | select(.conclusion != "success" and .conclusion != "skipped")]' <<<"${jobs}"
-            )"
-            non_green_count="$(jq 'length' <<<"${non_green}")"
-            if [[ "${non_green_count}" -eq 0 ]]; then
-              return 1
-            fi
-
-            disqualified="$(
-              jq --raw-output '
-                .[]
-                | select(.conclusion != "cancelled" or ((.steps // []) | length) != 0)
-                | .name
-              ' <<<"${non_green}"
-            )"
-            if [[ -n "${disqualified}" ]]; then
-              return 1
-            fi
-
-            mapfile -t starved_ids < <(jq --raw-output '.[].id' <<<"${non_green}")
-            for job_id in "${starved_ids[@]}"; do
-              annotations="$(gh api "repos/${REPO}/check-runs/${job_id}/annotations")"
-              if ! jq -e 'any(.[]; (.message // "") | contains("was not acquired by Runner"))' <<<"${annotations}" >/dev/null; then
-                return 1
-              fi
-            done
-            return 0
-          }
-
-          while :; do
-            run="$(gh api "repos/${REPO}/actions/runs?head_sha=${SHA}&event=push" \
-              --jq '[.workflow_runs[] | select(.path == ".github/workflows/ci.yml")][0] // {} | "\(.id) \(.status) \(.conclusion) \(.run_attempt)"')"
-            read -r id status conclusion attempt <<<"${run}"
-            case "${status}/${conclusion}" in
-              completed/success) break ;;
-              completed/failure|completed/cancelled)
-                if [[ "${attempt}" -lt 4 ]] && is_runner_starved "${id}" "${attempt}"; then
-                  echo "CI run ${id} attempt ${attempt} starved waiting for a hosted runner; retrying failed jobs in 120s."
-                  sleep 120
-                  gh run rerun "${id}" --failed --repo "${REPO}"
-                elif [[ "${conclusion}" == "cancelled" ]]; then
-                  # A newer push to main replaced the run while it was queued.
-                  gh api -X POST "repos/${REPO}/actions/runs/${id}/rerun"
-                else
-                  echo "::error::CI failed on ${SHA}; nothing was tagged. Fix main, then release the next version." >&2
-                  exit 1
-                fi
-                ;;
-              completed/*)
-                echo "::error::CI failed on ${SHA}; nothing was tagged. Fix main, then release the next version." >&2
-                exit 1
-                ;;
-            esac
-            sleep 60
-          done
-
-      - name: Mint GitHub App token for the tag push
-        id: tag-token
-        uses: actions/create-github-app-token@v3
-        with:
-          app-id: ${{ secrets.RELEASE_APP_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-
-      - name: Tag the bump commit
-        shell: bash
-        env:
-          SHA: ${{ steps.commit.outputs.sha }}
-          TOKEN: ${{ steps.tag-token.outputs.token }}
-        run: |
-          set -euo pipefail
-          version="${{ steps.commit.outputs.version }}"
-          git tag "v${version}" "${SHA}"
-          # The empty extraheader drops the checkout's expired token so the
-          # push authenticates with the fresh one in the URL.
-          git -c http.https://github.com/.extraheader= push \
-            "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" \
-            "refs/tags/v${version}"
+          args=(--repo "${{ github.repository }}")
+          if [[ -n "${VERSION:-}" ]]; then args+=(--version "${VERSION}"); fi
+          if [[ -n "${COMMIT:-}" ]]; then args+=(--commit "${COMMIT}"); fi
+          if [[ "${DRY_RUN}" == "true" ]]; then args+=(--dry-run); fi
+          python3 scripts/cut_release.py "${args[@]}"

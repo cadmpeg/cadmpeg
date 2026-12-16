@@ -249,9 +249,7 @@ pub(crate) fn bind_extrude_profile_selections(
             let mut limit: Option<usize> = None;
             while done < extrusions.len() {
                 let start = done;
-                let workers = cadmpeg_core::parallelism()
-                    .min(6)
-                    .min(extrusions.len() - done);
+                let workers = cadmpeg_core::parallelism().min(extrusions.len() - done);
                 if workers < 2 {
                     break;
                 }
@@ -260,7 +258,7 @@ pub(crate) fn bind_extrude_profile_selections(
                 // serial bind, so no extrusion forks while one is set.
                 if let Some(forks) = profile_work.forks(workers) {
                     end = ahead
-                        .min(4)
+                        .min(8)
                         .checked_mul(workers)
                         .map(|window| limit.map_or(window, |limit| window.min(limit)))
                         .and_then(|window| done.checked_add(window))
