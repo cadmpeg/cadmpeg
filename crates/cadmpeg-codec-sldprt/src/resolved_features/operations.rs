@@ -428,7 +428,8 @@ pub(crate) fn extrusion_operation_of(
 }
 
 /// An operation established by a lane, excluding the history type token, and
-/// whether a form code that also occurs on the other operation states it.
+/// whether a form code that also occurs on the other operation states it. The
+/// history type token outranks such a form code.
 pub(crate) fn extrusion_lane_operation_of(
     record: &Feature,
     records: &[Feature],
@@ -441,6 +442,7 @@ pub(crate) fn extrusion_lane_operation_of(
         form_padding,
         joins_by_default(record, records),
     )
+    .filter(|&(_, assumed)| !assumed || extrude_feature_op(record).is_none())
 }
 
 /// Establish projected split-line mode and source sketch from each
