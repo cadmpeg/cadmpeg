@@ -2728,10 +2728,152 @@ type = "u32"
 source = "spec"
 anchor = "puts the name count at `D + 75`"
 
-[[type]]
-name = "family_replacement_entry"
-bytes = 12
-endianness = "little"
-note = "Three u32 words after the replacement count."
+[[record]]
+name = "family_member_header"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/family.rs"
 section = "9.13"
-anchor = "each three `u32` words"
+anchor = "starts with the bytes `51 51 51 00`"
+size = 8
+
+[[record.field]]
+name = "tag"
+offset = 0
+type = "bytes[4]"
+source = "spec"
+anchor = "starts with the bytes `51 51 51 00`"
+
+[[record.field]]
+name = "member"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the `u32` member identifier"
+
+[[record]]
+name = "family_excluded_entry"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/family.rs"
+section = "9.13"
+anchor = "each a `u32` object identifier"
+size = 4
+
+[[record.field]]
+name = "occurrence"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "each a `u32` object identifier"
+
+[[record]]
+name = "family_replacement_entry"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/family.rs"
+section = "9.13"
+anchor = "| `r` replacement entries, each three `u32` words | 12 `r` |"
+size = 12
+
+[[record.field]]
+name = "occurrence"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "A replacement entry starts with an occurrence identifier"
+
+[[record.field]]
+name = "first_word"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "| `r` replacement entries, each three `u32` words | 12 `r` |"
+
+[[record.field]]
+name = "second_word"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| `r` replacement entries, each three `u32` words | 12 `r` |"
+
+[[record]]
+name = "family_replacement_tail"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/family.rs"
+section = "9.13"
+anchor = "| two `u32` zero words | 8 |"
+size = 8
+
+[[record.field]]
+name = "first_zero"
+offset = 0
+type = "u32"
+value = 0
+source = "spec"
+anchor = "| two `u32` zero words | 8 |"
+
+[[record.field]]
+name = "second_zero"
+offset = 4
+type = "u32"
+value = 0
+source = "spec"
+anchor = "| two `u32` zero words | 8 |"
+
+[[record]]
+name = "family_block"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/family.rs"
+section = "9.13"
+anchor = "two blocks, each a `u32` `1`, a 16-byte class identifier and a `u32` `0`"
+size = 24
+
+[[record.field]]
+name = "opening"
+offset = 0
+type = "u32"
+value = 1
+source = "spec"
+anchor = "two blocks, each a `u32` `1`, a 16-byte class identifier and a `u32` `0`"
+
+[[record.field]]
+name = "class_guid"
+offset = 4
+type = "bytes[16]"
+source = "spec"
+anchor = "two blocks, each a `u32` `1`, a 16-byte class identifier and a `u32` `0`"
+
+[[record.field]]
+name = "closing"
+offset = 20
+type = "u32"
+value = 0
+source = "spec"
+anchor = "two blocks, each a `u32` `1`, a 16-byte class identifier and a `u32` `0`"
+
+[[record]]
+name = "family_occurrence_entry"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/family.rs"
+section = "9.13"
+anchor = "An entry of the second list is the `u32` identifier"
+size = 111
+
+[[record.field]]
+name = "occurrence"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "An entry of the second list is the `u32` identifier"
+
+[[record.field]]
+name = "placement"
+offset = 4
+type = "f64[13]"
+source = "spec"
+anchor = "the 13 `f64` words of the placement"
+
+[[record.field]]
+name = "trailing"
+offset = 108
+type = "bytes[3]"
+source = "spec"
+anchor = "and 3 bytes"

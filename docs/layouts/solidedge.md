@@ -7,12 +7,6 @@
 Source of truth: [`docs/formats/solidedge.md`](../../docs/formats/solidedge.md).
 Table source: `docs/layouts/solidedge.toml`.
 
-## Composite types
-
-| Type | Bytes | Endianness | Meaning |
-| ---- | ----: | ---------- | ------- |
-| `family_replacement_entry` | 12 | little | Three u32 words after the replacement count. |
-
 ## `property_set_header`
 
 Spec §2.1 · layout: byte offsets · size: 16 B
@@ -1172,6 +1166,80 @@ Spec §14.2 · layout: byte offsets · size: 79 B
 Unstated regions:
 
 - `0..75` (75 B): Dimension pair, name-prefix selector, 18-byte extension, and unresolved properties. Relative to D.
+
+## `family_member_header`
+
+Spec §9.13 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/family.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `tag` | `bytes[4]` | little | spec | starts with the bytes `51 51 51 00` |
+| 4 | 4 | `member` | `u32` | little | spec | the `u32` member identifier |
+
+## `family_excluded_entry`
+
+Spec §9.13 · layout: byte offsets · size: 4 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/family.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `occurrence` | `u32` | little | spec | each a `u32` object identifier |
+
+## `family_replacement_entry`
+
+Spec §9.13 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/family.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `occurrence` | `u32` | little | spec | A replacement entry starts with an occurrence identifier |
+| 4 | 4 | `first_word` | `u32` | little | spec | \| `r` replacement entries, each three `u32` words \| 12 `r` \| |
+| 8 | 4 | `second_word` | `u32` | little | spec | \| `r` replacement entries, each three `u32` words \| 12 `r` \| |
+
+## `family_replacement_tail`
+
+Spec §9.13 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/family.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `first_zero` | `u32` | little | spec | \| two `u32` zero words \| 8 \| · value `0` |
+| 4 | 4 | `second_zero` | `u32` | little | spec | \| two `u32` zero words \| 8 \| · value `0` |
+
+## `family_block`
+
+Spec §9.13 · layout: byte offsets · size: 24 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/family.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `opening` | `u32` | little | spec | two blocks, each a `u32` `1`, a 16-byte class identifier and a `u32` `0` · value `1` |
+| 4 | 16 | `class_guid` | `bytes[16]` | little | spec | two blocks, each a `u32` `1`, a 16-byte class identifier and a `u32` `0` |
+| 20 | 4 | `closing` | `u32` | little | spec | two blocks, each a `u32` `1`, a 16-byte class identifier and a `u32` `0` · value `0` |
+
+## `family_occurrence_entry`
+
+Spec §9.13 · layout: byte offsets · size: 111 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/family.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `occurrence` | `u32` | little | spec | An entry of the second list is the `u32` identifier |
+| 4 | 104 | `placement` | `f64[13]` | little | spec | the 13 `f64` words of the placement |
+| 108 | 3 | `trailing` | `bytes[3]` | little | spec | and 3 bytes |
 
 ## Not tabulated
 

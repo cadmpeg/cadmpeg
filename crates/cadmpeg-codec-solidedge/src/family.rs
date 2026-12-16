@@ -7,6 +7,11 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::View;
 
+use crate::layout::{
+    family_block, family_excluded_entry, family_member_header, family_occurrence_entry,
+    family_replacement_entry, family_replacement_tail,
+};
+
 /// The stream of the master storage that holds the member table.
 pub(crate) const MEMBERS_PATH: &str = "Master\u{1}/Family of Assemblies Members";
 
@@ -14,21 +19,9 @@ pub(crate) const MEMBERS_PATH: &str = "Master\u{1}/Family of Assemblies Members"
 const RECORD_TAG: [u8; 4] = *b"QQQ\0";
 /// Identifiers of members are `0xa000` plus a nonzero ordinal.
 const MEMBER_ID_BASE: u32 = 0xa000;
-/// Bytes of one entry of the list that precedes the occurrence list, and the
-/// bytes after the replacement entries.
-const PREFIX_ENTRY_LEN: usize = 4;
-const PREFIX_TAIL_LEN: usize = 8;
-const REPLACEMENT_ENTRY_LEN: usize = 12;
-/// Bytes of one block before the occurrence count: a `u32` `1`, a 16-byte
-/// class identifier and a `u32` `0`.
-const BLOCK_LEN: usize = 24;
 /// Bit of the last word of the first record that is set while the first
 /// member is the active member.
 const FIRST_ACTIVE_BIT: u32 = 2;
-/// Bytes of one occurrence entry: the `u32` object identifier, the 13 `f64`
-/// words of the placement (§9.2) and three bytes.
-const ENTRY_LEN: usize = 4 + 13 * 8 + 3;
-
 fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
     View::u32_le_at(bytes, at)
 }
@@ -56,10 +49,13 @@ pub(crate) fn active_name(bytes: &[u8]) -> Option<String> {
 /// The record tags of the member table: byte offsets of a record tag followed
 /// by a member identifier.
 fn record_starts(table: &[u8]) -> Vec<usize> {
-    (0..table.len().checked_sub(8).map_or(0, |last| last + 1))
+    (0..table
+        .len()
+        .checked_sub(family_member_header::LEN)
+        .map_or(0, |last| last + 1))
         .filter(|&at| {
             table[at..at + 4] == RECORD_TAG
-                && u32_at(table, at + 4)
+                && u32_at(table, at + family_member_header::MEMBER)
                     .is_some_and(|id| id > MEMBER_ID_BASE && id & 0xffff_f000 == MEMBER_ID_BASE)
         })
         .collect()
@@ -99,36 +95,43 @@ fn words_at(record: &[u8], at: usize, count: usize) -> Option<BTreeSet<u32>> {
 
 /// The record at `start` of `table`, which ends at `end`. After the name the
 /// record holds the exclusion count and identifiers, a replacement count and
-/// triples, `PREFIX_TAIL_LEN` bytes, two blocks of `BLOCK_LEN` bytes, a `u32`
-/// count `n`, `n` entries of `ENTRY_LEN` bytes that start with the `u32`
-/// object identifier, and further bytes that end with a `u32` word.
+/// triples, two zero words, two blocks, a `u32` count `n`, `n` occurrence
+/// entries that start with the `u32` object identifier, and further bytes that
+/// end with a `u32` word.
 fn record_at(table: &[u8], start: usize, end: usize) -> Option<Record> {
-    let (name, name_len) = name_at(table, start + 8)?;
+    let (name, name_len) = name_at(table, start + family_member_header::LEN)?;
     let record = table.get(start..end)?;
-    let after_name = 8 + name_len;
+    let after_name = family_member_header::LEN + name_len;
     let prefix = usize::try_from(u32_at(record, after_name)?).ok()?;
     let first_at = after_name.checked_add(4)?;
     let excluded = words_at(record, first_at, prefix)?;
-    let replacement_at = first_at.checked_add(prefix.checked_mul(PREFIX_ENTRY_LEN)?)?;
+    let replacement_at = first_at.checked_add(prefix.checked_mul(family_excluded_entry::LEN)?)?;
     let replacements = usize::try_from(u32_at(record, replacement_at)?).ok()?;
     let blocks = replacement_at
         .checked_add(4)?
-        .checked_add(replacements.checked_mul(REPLACEMENT_ENTRY_LEN)?)?
-        .checked_add(PREFIX_TAIL_LEN)?;
+        .checked_add(replacements.checked_mul(family_replacement_entry::LEN)?)?
+        .checked_add(family_replacement_tail::LEN)?;
     for block in 0..2 {
-        let at = blocks.checked_add(block * BLOCK_LEN)?;
-        (u32_at(record, at)? == 1 && u32_at(record, at.checked_add(BLOCK_LEN - 4)?)? == 0)
+        let at = blocks.checked_add(block * family_block::LEN)?;
+        (u32_at(record, at)? == family_block::OPENING_VALUE
+            && u32_at(record, at.checked_add(family_block::CLOSING)?)?
+                == family_block::CLOSING_VALUE)
             .then_some(())?;
     }
-    let count_at = blocks.checked_add(2 * BLOCK_LEN)?;
+    let count_at = blocks.checked_add(2 * family_block::LEN)?;
     let count = usize::try_from(u32_at(record, count_at)?).ok()?;
     let first = count_at.checked_add(4)?;
-    let room = record.len().checked_sub(first)? / ENTRY_LEN;
+    let room = record.len().checked_sub(first)? / family_occurrence_entry::LEN;
     (count <= room).then_some(())?;
     let listed = (0..count)
-        .map(|entry| u32_at(record, first.checked_add(entry * ENTRY_LEN)?))
+        .map(|entry| {
+            u32_at(
+                record,
+                first.checked_add(entry * family_occurrence_entry::LEN)?,
+            )
+        })
         .collect::<Option<BTreeSet<u32>>>()?;
-    let after_list = first.checked_add(count * ENTRY_LEN)?;
+    let after_list = first.checked_add(count * family_occurrence_entry::LEN)?;
     let word = u32_at(record, record.len().checked_sub(4)?)?;
     (record.len() >= after_list.checked_add(4)?).then_some(())?;
     Some(Record {

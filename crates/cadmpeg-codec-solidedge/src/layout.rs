@@ -898,3 +898,59 @@ pub(crate) mod sheet_long_name_prefix {
     /// Offset of `name_count` (`u32`, little-endian). Spec §14.2.
     pub(crate) const NAME_COUNT: usize = 75;
 }
+
+/// Byte offsets for the `family_member_header` record.
+///
+/// Spec §9.13. Record length 8 B.
+pub(crate) mod family_member_header {
+    /// Record length in bytes. Spec §9.13.
+    pub(crate) const LEN: usize = 8;
+    /// Offset of `member` (`u32`, little-endian). Spec §9.13.
+    pub(crate) const MEMBER: usize = 4;
+}
+
+/// Byte offsets for the `family_excluded_entry` record.
+///
+/// Spec §9.13. Record length 4 B.
+pub(crate) mod family_excluded_entry {
+    /// Record length in bytes. Spec §9.13.
+    pub(crate) const LEN: usize = 4;
+}
+
+/// Byte offsets for the `family_replacement_entry` record.
+///
+/// Spec §9.13. Record length 12 B.
+pub(crate) mod family_replacement_entry {
+    /// Record length in bytes. Spec §9.13.
+    pub(crate) const LEN: usize = 12;
+}
+
+/// Byte offsets for the `family_replacement_tail` record.
+///
+/// Spec §9.13. Record length 8 B.
+pub(crate) mod family_replacement_tail {
+    /// Record length in bytes. Spec §9.13.
+    pub(crate) const LEN: usize = 8;
+}
+
+/// Byte offsets for the `family_block` record.
+///
+/// Spec §9.13. Record length 24 B.
+pub(crate) mod family_block {
+    /// Record length in bytes. Spec §9.13.
+    pub(crate) const LEN: usize = 24;
+    /// Stated value of `opening` (`u32`). Spec §9.13.
+    pub(crate) const OPENING_VALUE: u32 = 0x0000_0001;
+    /// Offset of `closing` (`u32`, little-endian). Spec §9.13.
+    pub(crate) const CLOSING: usize = 20;
+    /// Stated value of `closing` (`u32`). Spec §9.13.
+    pub(crate) const CLOSING_VALUE: u32 = 0x0000_0000;
+}
+
+/// Byte offsets for the `family_occurrence_entry` record.
+///
+/// Spec §9.13. Record length 111 B.
+pub(crate) mod family_occurrence_entry {
+    /// Record length in bytes. Spec §9.13.
+    pub(crate) const LEN: usize = 111;
+}
