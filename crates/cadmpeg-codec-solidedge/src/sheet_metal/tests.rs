@@ -115,12 +115,16 @@ fn errors(result: &DecodeResult) -> Vec<String> {
 #[test]
 fn rule_names_a_stated_scope_when_the_navigator_does_not_parse() {
     let mut bytes = base_tab_document(0.002, 2.0, Some(variable_table(12, &records(0.0))));
-    let guid = crate::test_support::NAVIGATOR_GUID;
+    let name = b"JMFeatureNavigatorPartModified\0";
+    // 68 constant bytes and six words stand between the name and the count.
     let at = bytes
-        .windows(guid.len())
-        .position(|window| window == guid)
+        .windows(name.len())
+        .position(|window| window == name)
         .unwrap()
-        + guid.len();
+        + name.len()
+        + 68
+        + 24;
+    assert_eq!(bytes[at..at + 4], 4_u32.to_le_bytes());
     bytes[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
     let result = decode(bytes);
     assert!(codes(&result)
