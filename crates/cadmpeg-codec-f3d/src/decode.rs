@@ -2797,6 +2797,9 @@ pub(crate) fn start_standalone<'h>(
 ) -> Result<StandalonePrepared<'h>, CodecError> {
     let mut decoded = standalone(std::mem::take(&mut buffers.solved), ctx, scan)?;
     let body_tails = projection_tails(ctx, scan, &mut decoded);
+    decoded
+        .records
+        .compact_histories(body_tails.as_deref().unwrap_or(&[]));
     let histories = if ctx.wants(cadmpeg_core::decode::Product::StoredStates) {
         crate::design_v11::states::HistoryBreps::from_scan(scan, &buffers.breps, &decoded.records)
     } else {
@@ -2830,6 +2833,9 @@ pub(crate) fn decode_scanned_single(
 ) -> Result<Decoded, CodecError> {
     let mut decoded = standalone(std::collections::BTreeMap::new(), ctx, scan)?;
     let body_tails = projection_tails(ctx, scan, &mut decoded);
+    decoded
+        .records
+        .compact_histories(body_tails.as_deref().unwrap_or(&[]));
     let mut decoded = project_document(
         ctx,
         decoded,
@@ -3005,6 +3011,11 @@ pub(crate) fn decode_archive_member<'a>(
         },
         std::collections::BTreeMap::new(),
     )?;
+    let tail_nodes = std::mem::take(&mut decoded.tail_nodes);
+    decoded
+        .records
+        .compact_histories(tail_nodes.as_deref().unwrap_or(&[]));
+    decoded.tail_nodes = tail_nodes;
     decoded.retain_image(scan.source_image)?;
     decoded.operation_poses = crate::xref_compose::operation_pose::collect(
         ctx,

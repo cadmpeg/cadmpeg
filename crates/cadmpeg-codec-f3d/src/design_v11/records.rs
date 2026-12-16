@@ -8,11 +8,14 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeNamespace;
 
+use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::design::decode::placement_construction::work_planes::foot_origin_placements;
 use crate::design::features::Feature;
 use crate::design::sketches::{Sketches, Sources};
+use crate::history::face_resolution::historical_brep_source;
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::AsmHistory;
-use crate::ids::document_prefix;
+use crate::ids::{document_prefix, native_stream};
 use crate::native::F3dNative;
 use crate::records::bodies::{BodyVisibility, DesignBodyBinding};
 use crate::records::canvas::DesignCanvasImage;
@@ -52,6 +55,267 @@ use crate::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
 use crate::records::topology::fillet::DesignFilletRadiusGroup;
 use crate::records::xref::XrefReference;
 
+/// Compact history metadata and referenced predecessor body slots for
+/// `state_picks::tail_slots` lookups once full `Vec<AsmHistory>` is dropped.
+#[derive(Default)]
+pub(crate) struct BodySlotIndex {
+    populated: bool,
+    pub(super) histories: Vec<IndexedHistoryBodySlots>,
+}
+
+pub(super) struct IndexedHistoryBodySlots {
+    pub(super) id: String,
+    by_state_id: FastMap<i64, Option<usize>>,
+    pub(super) states: Vec<IndexedStateBodySlots>,
+}
+
+pub(super) struct IndexedStateBodySlots {
+    pub(super) state_id: i64,
+    pub(super) previous_state_id: Option<i64>,
+    pub(super) inserted: Vec<i64>,
+    pub(super) bodies: Option<Vec<i64>>,
+}
+
+impl IndexedHistoryBodySlots {
+    pub(super) fn unique_state(&self, state_id: i64) -> Option<usize> {
+        self.by_state_id.get(&state_id).copied().flatten()
+    }
+
+    fn reaches(&self, start_idx: usize, previous_state_id: i64) -> bool {
+        let mut current = start_idx;
+        for _ in 0..=self.states.len() {
+            if self.states[current].state_id == previous_state_id {
+                return true;
+            }
+            let Some(prev_id) = self.states[current].previous_state_id else {
+                return false;
+            };
+            let Some(prev_idx) = self.unique_state(prev_id) else {
+                return false;
+            };
+            current = prev_idx;
+        }
+        false
+    }
+
+    pub(super) fn state_pair(
+        &self,
+        state_id: i64,
+        previous_state_id: i64,
+        require_direct: bool,
+    ) -> Option<(usize, usize)> {
+        let state_idx = self.unique_state(state_id)?;
+        if require_direct && self.states[state_idx].previous_state_id != Some(previous_state_id) {
+            return None;
+        }
+        let prev_idx = self.unique_state(previous_state_id)?;
+        if !require_direct && !self.reaches(state_idx, previous_state_id) {
+            return None;
+        }
+        Some((state_idx, prev_idx))
+    }
+}
+
+impl BodySlotIndex {
+    pub(super) fn is_populated(&self) -> bool {
+        self.populated
+    }
+
+    pub(super) fn effective_scope_previous_history_state_id(
+        &self,
+        scope: &DesignParameterScope,
+    ) -> Option<i64> {
+        scope.previous_history_state_id().or_else(|| {
+            let state_id = scope.history_state_id()?;
+            let mut matches = self.histories.iter().filter_map(|history| {
+                let idx = history.unique_state(state_id)?;
+                Some(&history.states[idx])
+            });
+            let state = matches.next()?;
+            matches
+                .next()
+                .is_none()
+                .then_some(state.previous_state_id)
+                .flatten()
+        })
+    }
+
+    pub(super) fn unique_history_state_pair(
+        &self,
+        state_id: i64,
+        previous_state_id: i64,
+    ) -> Option<(&IndexedHistoryBodySlots, usize, usize)> {
+        for require_direct in [true, false] {
+            let mut matches = self.histories.iter().filter_map(|history| {
+                history
+                    .state_pair(state_id, previous_state_id, require_direct)
+                    .map(|(state_idx, prev_idx)| (history, state_idx, prev_idx))
+            });
+            if let Some(first) = matches.next() {
+                return matches.next().is_none().then_some(first);
+            }
+        }
+        None
+    }
+
+    pub(super) fn find_by_id(&self, id: &str) -> Option<&IndexedHistoryBodySlots> {
+        self.histories.iter().find(|history| history.id == id)
+    }
+
+    pub(super) fn unique_by_source(&self, blob: &str) -> Option<&IndexedHistoryBodySlots> {
+        let mut matches = self.histories.iter().filter(|history| {
+            historical_brep_source(&history.id)
+                .is_some_and(|source| blob.strip_prefix("BREP.") == Some(source))
+        });
+        matches.next().filter(|_| matches.next().is_none())
+    }
+
+    pub(super) fn build(
+        histories: &[AsmHistory],
+        scopes: &[DesignParameterScope],
+        groups: &[DesignConstructionOperandGroup],
+        tail_nodes: Option<&[TailBodyNodes]>,
+    ) -> Self {
+        let mut indexed = Vec::with_capacity(histories.len());
+        for history in histories {
+            let states = history.states();
+            let mut nodes: FastMap<i64, Option<i64>> = FastMap::with_capacity_and_hasher(
+                states.len(),
+                std::hash::BuildHasherDefault::default(),
+            );
+            let mut by_state_id: FastMap<i64, Option<usize>> = FastMap::with_capacity_and_hasher(
+                states.len(),
+                std::hash::BuildHasherDefault::default(),
+            );
+            for (idx, state) in states.iter().enumerate() {
+                nodes
+                    .entry(state.node_index)
+                    .and_modify(|v| *v = None)
+                    .or_insert(Some(state.state_id));
+                by_state_id
+                    .entry(state.state_id)
+                    .and_modify(|v| *v = None)
+                    .or_insert(Some(idx));
+            }
+            let mut indexed_states = Vec::with_capacity(states.len());
+            for state in states {
+                let linked = state
+                    .next_ref
+                    .and_then(|node_index| nodes.get(&node_index).copied().flatten());
+                let derived = state
+                    .transition
+                    .as_ref()
+                    .and_then(|transition| transition.previous_state_id);
+                let previous_state_id = match (derived, linked) {
+                    (Some(derived), Some(linked)) if derived != linked => None,
+                    (Some(derived), _) => Some(derived),
+                    (None, Some(linked)) => Some(linked),
+                    (None, None) => None,
+                };
+                let inserted = state
+                    .transition
+                    .as_ref()
+                    .map(|transition| transition.topology.bodies.inserted.clone())
+                    .unwrap_or_default();
+                indexed_states.push(IndexedStateBodySlots {
+                    state_id: state.state_id,
+                    previous_state_id,
+                    inserted,
+                    bodies: None,
+                });
+            }
+            indexed.push(IndexedHistoryBodySlots {
+                id: history.id.clone(),
+                by_state_id,
+                states: indexed_states,
+            });
+        }
+        let mut out = Self {
+            populated: true,
+            histories: indexed,
+        };
+        if histories.is_empty() {
+            return out;
+        }
+        let tail_scopes = match tail_nodes {
+            Some([]) => None,
+            Some(tails) => {
+                let tail_keys: FastSet<(&str, u64)> = tails
+                    .iter()
+                    .filter_map(|tail| {
+                        native_stream(&tail.tail_id).map(|s| (s, tail.tail_record_index))
+                    })
+                    .collect();
+                let mut matched: FastSet<(&str, u32)> = FastSet::default();
+                for group in groups {
+                    let Some(stream) = native_stream(&group.id) else {
+                        continue;
+                    };
+                    if group
+                        .members()
+                        .iter()
+                        .any(|member| tail_keys.contains(&(stream, u64::from(member.value))))
+                    {
+                        matched.insert((stream, group.scope_record_index));
+                    }
+                }
+                Some(matched)
+            }
+            None => None,
+        };
+        for scope in scopes {
+            let Some(state_id) = scope.history_state_id() else {
+                continue;
+            };
+            let has_combine_nodes = scope.combine_operation().is_some_and(|combine| {
+                combine.target_body_node.is_some()
+                    || combine.tools.iter().any(|tool| tool.body_node.is_some())
+            });
+            let may_query_tails = match (tail_nodes, &tail_scopes) {
+                (None, _) => true,
+                (Some(_), _) if has_combine_nodes => true,
+                (Some(_), Some(matched)) => native_stream(&scope.id)
+                    .is_some_and(|stream| matched.contains(&(stream, scope.record_index))),
+                (Some([]), None) => false,
+                (Some(_), None) => false,
+            };
+            if !may_query_tails {
+                continue;
+            }
+            let Some(previous) = out.effective_scope_previous_history_state_id(scope) else {
+                continue;
+            };
+            for (h_idx, indexed_history) in out.histories.iter_mut().enumerate() {
+                let Some((_, prev_idx)) = indexed_history.state_pair(state_id, previous, false)
+                else {
+                    continue;
+                };
+                if indexed_history.states[prev_idx].bodies.is_none() {
+                    let history = &histories[h_idx];
+                    indexed_history.states[prev_idx].bodies = history
+                        .topology(&history.states()[prev_idx])
+                        .map(|topology| topology.bodies.clone());
+                }
+            }
+        }
+        out
+    }
+}
+
+fn scope_needs_full_histories(scope: &DesignParameterScope) -> bool {
+    scope.combine_operation().is_some_and(|combine| {
+        combine.keep_tools
+            && combine.operation == crate::records::feature::combine::BooleanKind::Join
+    }) || matches!(
+        scope.payload(),
+        crate::records::feature::scope::DesignScopePayload::MoveFace(Some(stored))
+            if stored.preserves_orientation()
+    ) || matches!(
+        scope.payload(),
+        crate::records::feature::scope::DesignScopePayload::OffsetFaces(Some(_))
+    )
+}
+
 /// The native arena that holds the ASM histories.
 pub(super) const HISTORIES: &str = "asm_histories";
 
@@ -67,6 +331,7 @@ macro_rules! declare_records {
             pub(super) design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs,
             pub(super) design_configurations: Vec<DesignConfiguration>,
             pub(super) histories: Vec<AsmHistory>,
+            pub(super) body_slots: BodySlotIndex,
             /// Whether the document stores an ASM history.
             pub(super) stored_histories: bool,
             /// The native ids of the ASM history states that hold a body.
@@ -93,7 +358,7 @@ macro_rules! declare_records {
                     .flat_map(AsmHistory::body_states)
                     .map(str::to_owned)
                     .collect();
-                Ok(Self {
+                let mut records = Self {
                     $($field: namespace.arena_as_for_decode(ctx, stringify!($field))?,)*
                     design_parameter_scopes: namespace.arena_as_for_decode(ctx, "design_parameter_scopes")?,
                     design_dimension_locus_pairs: namespace
@@ -114,7 +379,10 @@ macro_rules! declare_records {
                         .any(|(name, records)| name.as_str() == HISTORIES && !records.is_empty()),
                     body_states,
                     histories,
-                })
+                    body_slots: BodySlotIndex::default(),
+                };
+                records.compact_histories(&[]);
+                Ok(records)
             }
         }
 
@@ -139,6 +407,7 @@ macro_rules! declare_records {
                         .map(str::to_owned)
                         .collect(),
                     histories: native.asm_histories,
+                    body_slots: BodySlotIndex::default(),
                 }
             }
         }
@@ -214,6 +483,28 @@ impl<'a, T: Clone> ByDocument<'a, T> {
 }
 
 impl Records {
+    /// Index tail-relevant history metadata and drop full `Vec<AsmHistory>`
+    /// when `design_v11` scopes need neither MoveFace/OffsetFaces nor
+    /// kept-tools Join Combine checks.
+    pub(crate) fn compact_histories(&mut self, tail_nodes: &[TailBodyNodes]) {
+        if !self.body_slots.is_populated() {
+            self.body_slots = BodySlotIndex::build(
+                &self.histories,
+                &self.design_parameter_scopes,
+                &self.design_construction_operand_groups,
+                Some(tail_nodes),
+            );
+        }
+        if !self.histories.is_empty()
+            && !self
+                .design_parameter_scopes
+                .iter()
+                .any(scope_needs_full_histories)
+        {
+            self.histories = Vec::new();
+        }
+    }
+
     /// The sketches of the records, whose planar sketches hold no profile.
     /// The sketches of each document are read alone, at the linear tolerance
     /// of the document: the one `members` states by its prefix, or else
