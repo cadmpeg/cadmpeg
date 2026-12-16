@@ -746,21 +746,29 @@ fn a_chamfer_of_a_length_and_an_angle_tells_them_apart_by_their_text() {
     }
 }
 
-/// The lane of a chamfer `record` whose mark record holds four edges, whose
-/// edge list holds no vectors and whose end block holds the fourth edge
-/// again. A compound-file stream opens with a u16 and a class declaration.
-fn record_edge_lane(record: &str, compound: bool) -> Vec<FeatureInputLane> {
+/// The lane of a chamfer `record` whose mark records hold four edges
+/// `copies` times, whose edge list holds no vectors and whose end block holds
+/// the first edge again. A compound-file stream opens with a u16 and a class
+/// declaration; a block-container stream opens with a u32 count.
+fn record_edge_lane(record: &str, compound: bool, copies: usize) -> Vec<FeatureInputLane> {
     let mut opening = EdgeLane::new();
     if compound {
         opening.compound_opening("suObList");
     }
-    let mut edges = (1..=4)
+    let sides = (1..=4)
         .map(|side| (rim(5, side, [side + 10, side + 20]), None))
+        .collect::<Vec<(_, Option<&str>)>>();
+    let mut edges = (0..copies)
+        .flat_map(|_| sides.iter().cloned())
         .collect::<Vec<_>>();
-    edges.push(edges[3].clone());
+    edges.push(sides[0].clone());
     let mut lane = lane_from(opening, "0", record, &edges);
-    lane.edge_selections[4].local_edge_ids = lane.edge_selections[3].local_edge_ids.clone();
-    for vector in &mut lane.edge_selections[..4] {
+    let (records, repeated) = lane.edge_selections.split_at_mut(sides.len());
+    for (index, vector) in (sides.len()..).zip(repeated) {
+        vector.local_edge_ids = records[index % sides.len()].local_edge_ids.clone();
+    }
+    let end = edges.len() - 1;
+    for vector in &mut lane.edge_selections[..end] {
         vector.mark_reference = true;
     }
     vec![lane]
@@ -781,29 +789,26 @@ fn chamfer_picks(feature: &Feature) -> &[Picked] {
 }
 
 #[test]
-fn a_compound_file_chamfer_whose_end_edge_repeats_a_record_edge_takes_the_record_edges() {
-    let lanes = |record: &str| record_edge_lane(record, true);
-    dressed(CHAMFER, &[("D1", "2mm")], lanes, |feature, _, typed| {
-        assert_eq!(chamfer_picks(feature).len(), 4);
-        let note = noted(
-            &typed.operations,
-            SldprtLossCode::FeatureChamferRecordEdgesAssumed,
-        )
-        .expect("the record edges are charged");
-        assert!(note.message.contains(feature.id.as_str()));
-    });
+fn a_chamfer_whose_end_edge_repeats_a_record_edge_takes_the_record_edges() {
+    for compound in [true, false] {
+        let lanes = |record: &str| record_edge_lane(record, compound, 1);
+        dressed(CHAMFER, &[("D1", "2mm")], lanes, |feature, _, typed| {
+            assert_eq!(chamfer_picks(feature).len(), 4);
+            let note = noted(
+                &typed.operations,
+                SldprtLossCode::FeatureChamferRecordEdgesAssumed,
+            )
+            .expect("the record edges are charged");
+            assert!(note.message.contains(feature.id.as_str()));
+        });
+    }
 }
 
 #[test]
-fn a_block_container_chamfer_keeps_its_edge_outside_the_mark_record() {
-    let lanes = |record: &str| record_edge_lane(record, false);
-    dressed(CHAMFER, &[("D1", "2mm")], lanes, |feature, _, typed| {
-        assert_eq!(chamfer_picks(feature).len(), 1);
-        let note = noted(
-            &typed.operations,
-            SldprtLossCode::FeatureChamferRecordEdgesAssumed,
-        );
-        assert!(note.is_none());
+fn a_chamfer_whose_mark_records_repeat_their_edges_takes_each_edge_once() {
+    let lanes = |record: &str| record_edge_lane(record, false, 2);
+    dressed(CHAMFER, &[("D1", "2mm")], lanes, |feature, _, _| {
+        assert_eq!(chamfer_picks(feature).len(), 4);
     });
 }
 
