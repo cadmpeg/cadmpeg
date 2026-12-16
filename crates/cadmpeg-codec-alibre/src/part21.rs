@@ -669,7 +669,10 @@ mod tests {
         with_ctx(|ctx| {
             let exact = format!("DATA;#1=A('{}');ENDSEC;", "''".repeat(MAX_STRING_OCTETS));
             assert!(parse(ctx, exact.as_bytes()).is_ok());
-            let over = format!("DATA;#1=A('{}');ENDSEC;", "''".repeat(MAX_STRING_OCTETS + 1));
+            let over = format!(
+                "DATA;#1=A('{}');ENDSEC;",
+                "''".repeat(MAX_STRING_OCTETS + 1)
+            );
             assert!(parse(ctx, over.as_bytes()).is_err());
         });
     }
@@ -677,9 +680,15 @@ mod tests {
     #[test]
     fn bounds_empty_complex_partial_records() {
         with_ctx(|ctx| {
-            let exact = format!("DATA;#1=({});ENDSEC;", "A()".repeat(MAX_INSTANCE_PARAMETERS));
+            let exact = format!(
+                "DATA;#1=({});ENDSEC;",
+                "A()".repeat(MAX_INSTANCE_PARAMETERS)
+            );
             assert!(parse(ctx, exact.as_bytes()).is_ok());
-            let over = format!("DATA;#1=({});ENDSEC;", "A()".repeat(MAX_INSTANCE_PARAMETERS + 1));
+            let over = format!(
+                "DATA;#1=({});ENDSEC;",
+                "A()".repeat(MAX_INSTANCE_PARAMETERS + 1)
+            );
             assert!(parse(ctx, over.as_bytes()).is_err());
         });
     }
