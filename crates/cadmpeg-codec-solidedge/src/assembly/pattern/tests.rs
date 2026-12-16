@@ -268,7 +268,13 @@ fn pattern_whose_layout_object_is_not_a_pattern_states_nothing() {
     }));
     assert_eq!(count(&result, "assembly.pattern-unread"), 1);
     assert!(result.ir().design.features.is_empty());
-    assert!(result.ir().design.scopes.is_empty());
+    assert!(result.ir().design.containers.is_empty());
+    assert!(result
+        .ir()
+        .design
+        .scopes
+        .iter()
+        .all(|scope| scope.roots.is_empty()));
     assert_eq!(result.ir().model.occurrences.len(), 3);
 }
 
