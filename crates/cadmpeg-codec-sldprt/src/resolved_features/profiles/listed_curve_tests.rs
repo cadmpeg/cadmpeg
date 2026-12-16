@@ -571,3 +571,119 @@ fn a_record_read_curve_takes_construction_from_its_selector_alone() {
         (true, false)
     );
 }
+
+/// The losses of `losses` with code `sketch.curve-record-unread`.
+fn unread_record_notes(losses: &[LossNote]) -> Vec<&str> {
+    losses
+        .iter()
+        .filter(|loss| loss.code == SldprtLossCode::SketchCurveRecordUnread.kind())
+        .map(|loss| loss.message.as_str())
+        .collect()
+}
+
+/// `docs/formats/sldprt.md` §2: a curve record with selector bit 0 set that
+/// no marker layout admits (here one with `ff ff ff ff 00 00 ff ff` at +5)
+/// gives no curve, and the projection names it in a loss.
+#[test]
+fn an_unmarked_open_curve_record_is_charged() {
+    let (mut payload, curve) = sketch_with_line(0, 4, [0, 1], 0, 7);
+    let open = line(&mut payload, 0, 5, [1, 0], 0, 8);
+    payload[open + 5..open + 13].copy_from_slice(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0xff, 0xff]);
+    payload.extend_from_slice(&[0; 36]);
+    let (_, _, _, _, losses) = projection(payload, curve, None);
+    let notes = unread_record_notes(&losses);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].contains(&format!(
+            "at {open} (curve-index-selector-bit-0-unresolved)"
+        )),
+        "{}",
+        notes[0]
+    );
+}
+
+/// A 42-byte record head (`docs/formats/sldprt.md`, "Sketch objects"): kind
+/// at +13, state at +25, selector at +31.
+fn short_head(out: &mut Vec<u8>, kind: u32, state: u16, selector: u16) {
+    out.extend_from_slice(&[0xff, 0xff, 0x07, 0x00, 0x01]);
+    out.extend_from_slice(&[0xff; 8]);
+    out.extend_from_slice(&kind.to_le_bytes());
+    out.extend_from_slice(&[0, 0]);
+    out.extend_from_slice(&[0x04, 0x00, 0x02, 0x00]);
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&state.to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&selector.to_le_bytes());
+    out.extend_from_slice(&[0; 9]);
+}
+
+fn short_point(out: &mut Vec<u8>, kind: u32, u: f64, v: f64) {
+    short_head(out, kind, 0, 4);
+    out.extend_from_slice(&0x1eu16.to_le_bytes());
+    out.extend_from_slice(&u.to_le_bytes());
+    out.extend_from_slice(&v.to_le_bytes());
+    out.extend_from_slice(&[0; 10]);
+    out.extend_from_slice(&0xffff_fffeu32.to_le_bytes());
+    out.extend_from_slice(&[0; 46]);
+}
+
+/// A 68-byte line after a 42-byte head: no curve type follows its f64 `-1`,
+/// and the u16 `tail` opens its closing ten bytes.
+fn short_line(out: &mut Vec<u8>, selector: u16, indices: [u16; 2], tail: u16) -> usize {
+    let at = out.len();
+    short_head(out, 2, 1, selector);
+    out.extend_from_slice(&indices[0].to_le_bytes());
+    out.extend_from_slice(&indices[1].to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&F64_MINUS_ONE);
+    out.extend_from_slice(&tail.to_le_bytes());
+    out.extend_from_slice(&[0; 8]);
+    at
+}
+
+/// `docs/formats/sldprt.md` §2.3: after a 42-byte head the point records
+/// (kinds `3` and `2` at +13) and the line with selector bit 0 clear are
+/// read by position; the line with bit 0 set gives no curve and is charged.
+#[test]
+fn a_short_head_sketch_reads_its_records_by_position() {
+    let mut payload = vec![0; 7];
+    payload.extend_from_slice(&2u32.to_le_bytes());
+    payload.extend_from_slice(&[0; 6]);
+    payload.extend_from_slice(&1u32.to_le_bytes());
+    short_point(&mut payload, 3, 0.0, 0.0);
+    short_point(&mut payload, 2, 0.01, 0.0);
+    payload.extend_from_slice(&2u32.to_le_bytes());
+    let curve = short_line(&mut payload, 4, [0, 1], 2);
+    let open = short_line(&mut payload, 5, [1, 0], 0);
+    payload.extend_from_slice(&[0; 36]);
+    let (kind, marker_id, entities, _, losses) = projection(payload, curve, None);
+    assert_eq!(kind, SketchInputKind::LineOrCircle);
+    let line = entities
+        .iter()
+        .find(|entity| entity.native_ref.as_deref() == Some(marker_id.as_str()))
+        .expect("the line record is projected");
+    let SketchGeometryDefinition::Line { start, end } = line.geometry.definition() else {
+        panic!("the line record reads as {:?}", line.geometry.definition());
+    };
+    let (start, end) = (start.get(), end.get());
+    assert!(((end.u - start.u).hypot(end.v - start.v) - 10.0).abs() < 1.0e-9);
+    assert_eq!(
+        entities
+            .iter()
+            .filter(|entity| matches!(
+                entity.geometry.definition(),
+                SketchGeometryDefinition::Point { .. }
+            ))
+            .count(),
+        2
+    );
+    let notes = unread_record_notes(&losses);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].contains(&format!(
+            "at {open} (curve-index-selector-bit-0-unresolved)"
+        )),
+        "{}",
+        notes[0]
+    );
+}

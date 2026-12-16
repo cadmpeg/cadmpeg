@@ -3657,6 +3657,78 @@ Parsed by:
 | 48 | 8 | `unit` | `f64` | little | spec | \| +48 \| little-endian f64 `1` \| |
 | 56 | 8 | `zero_pad` | `bytes[8]` | little | spec | \| +56 \| eight zero bytes \| |
 
+## `sketch_record_head_compact`
+
+Spec §Sketch objects · layout: byte offsets · size: 48 B
+
+Head of a record of schema `07 00` without the f32 `-1` at +13 and +31, with f64 `1` at +40 or an object written at +27. Point and curve fields follow at +48.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/sketch_lists.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `tag` | `bytes[2]` | little | spec | `ff ff`, the u16 schema version `07 00`, a slot byte · value `[255, 255]` |
+| 2 | 2 | `schema` | `u16` | little | spec | the u16 schema version `07 00` · value `7` |
+| 4 | 1 | `slot` | `u8` | little | spec | a slot byte, little-endian i32 `-1` |
+| 5 | 4 | `attribute_word` | `i32` | little | spec | little-endian i32 `-1` and two little-endian u16 · value `-1` |
+| 9 | 4 | `attribute_pair` | `u16[2]` | little | spec | little-endian i32 `-1` and two little-endian u16 |
+| 13 | 4 | `kind` | `u32` | little | spec | \| +13 \| little-endian u32 kind \| little-endian u32 kind \| |
+| 17 | 2 | `zero_word` | `u16` | little | spec | \| +17 \| little-endian u16 `0` \| little-endian u16 `0` \| · value `0` |
+| 19 | 4 | `locus` | `bytes[4]` | little | spec | \| +19 \| the locus (two little-endian u16) \| |
+| 23 | 2 | `role` | `u16` | little | spec | \| +23 \| little-endian u16 role \| |
+| 25 | 2 | `state` | `u16` | little | spec | \| +25 \| little-endian u16 state \| |
+| 27 | 2 | `object_pointer` | `u16` | little | spec | The null pointer fills the two bytes before the selector; a nonzero word here opens an `sgExtEnt_c` object. |
+| 29 | 2 | `selector` | `u16` | little | spec | little-endian u16 selector of the 48-byte head |
+| 31 | 9 | `opaque` | `bytes[9]` | little | spec | nine bytes of the 48-byte head |
+| 40 | 8 | `unit` | `f64` | little | spec | \| +40 \| little-endian f64 `1` \| · value `1.0` |
+
+## `sketch_record_head_short`
+
+Spec §Sketch objects · layout: byte offsets · size: 42 B
+
+Head of a record of schema `07 00` without the f32 `-1` at +13 and +31 and without f64 `1`. Point and curve fields follow at +42.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/sketch_lists.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `tag` | `bytes[2]` | little | spec | `ff ff`, the u16 schema version `07 00`, a slot byte · value `[255, 255]` |
+| 2 | 2 | `schema` | `u16` | little | spec | the u16 schema version `07 00` · value `7` |
+| 4 | 1 | `slot` | `u8` | little | spec | a slot byte, little-endian i32 `-1` |
+| 5 | 4 | `attribute_word` | `i32` | little | spec | little-endian i32 `-1` and two little-endian u16 · value `-1` |
+| 9 | 4 | `attribute_pair` | `u16[2]` | little | spec | little-endian i32 `-1` and two little-endian u16 |
+| 13 | 4 | `kind` | `u32` | little | spec | \| +13 \| little-endian u32 kind \| little-endian u32 kind \| |
+| 17 | 2 | `zero_word` | `u16` | little | spec | \| +17 \| little-endian u16 `0` \| little-endian u16 `0` \| · value `0` |
+| 19 | 4 | `locus` | `bytes[4]` | little | spec | \| +19 \| the locus (two little-endian u16) \| |
+| 23 | 2 | `role` | `u16` | little | spec | \| +23 \| little-endian u16 role \| |
+| 25 | 2 | `state` | `u16` | little | spec | \| +25 \| little-endian u16 state \| |
+| 27 | 2 | `zero` | `u16` | little | spec | \| +27 \| an object pointer, at the start of a two-byte field \| little-endian u16 `0` \| · value `0` |
+| 29 | 2 | `object_pointer` | `u16` | little | spec | The null pointer fills the two bytes before the selector; a nonzero word here opens an `sgExtEnt_c` object. |
+| 31 | 2 | `selector` | `u16` | little | spec | little-endian u16 selector of the 42-byte head |
+| 33 | 9 | `opaque` | `bytes[9]` | little | spec | nine bytes of the 42-byte head |
+
+## `sketch_line_record_short`
+
+Spec §Sketch objects · layout: byte offsets · size: 68 B
+
+A line after a 42-byte head: no curve type stands between its f64 `-1` and its closing u16, u32 and u32 record identifier.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/sketch_lists.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 42 | `head` | `bytes[42]` | little | spec | opens with a 48-byte head or a 42-byte head |
+| 42 | 2 | `start` | `u16` | little | spec | A point record or a curve record continues at +48 or +42 with the fields that follow the 64-byte head |
+| 44 | 2 | `end` | `u16` | little | spec | A point record or a curve record continues at +48 or +42 with the fields that follow the 64-byte head |
+| 46 | 4 | `word` | `u32` | little | spec | A point record or a curve record continues at +48 or +42 with the fields that follow the 64-byte head |
+| 50 | 8 | `minus_one` | `f64` | little | spec | is a line that writes no curve type · value `-1.0` |
+| 58 | 2 | `tail` | `u16` | little | spec | the u16, the u32 and the u32 record identifier that end a curve record follow its f64 `-1` |
+| 60 | 4 | `trailer` | `u32` | little | spec | the u16, the u32 and the u32 record identifier that end a curve record follow its f64 `-1` |
+| 64 | 4 | `record_id` | `u32` | little | spec | the u16, the u32 and the u32 record identifier that end a curve record follow its f64 `-1` |
+
 ## `sketch_line_record`
 
 Spec §Sketch objects · layout: byte offsets · size: 92 B

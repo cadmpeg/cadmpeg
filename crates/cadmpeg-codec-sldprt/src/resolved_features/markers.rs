@@ -18,7 +18,9 @@ use super::relation_loci::same_dimension_length;
 use super::relation_records::unique_relation_declaration_candidates;
 use super::scalars::{operand_kind, FeatureObjectNames, FeatureObjectStarts};
 use super::selections::{marker_local_links, operand_accepts_marker};
-use super::sketch_lists::{CurveForm, FramedCurve, SketchRecordLists};
+use super::sketch_lists::{
+    compact_marker, compact_record, point_coordinates, CurveForm, FramedCurve, SketchRecordLists,
+};
 use super::{
     is_class_token, LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER,
     SPATIAL_VERTEX_PREFIX,
@@ -733,7 +735,8 @@ pub(super) fn spatial_vertex_offsets(payload: &[u8]) -> Vec<usize> {
     offsets
 }
 
-/// Admit every sketch marker in a retained feature-input payload.
+/// Admit every sketch marker in a retained feature-input payload. A point
+/// record that only [`compact_marker`] admits is a point.
 ///
 /// A marker is a record boundary: once [`sketch_marker_at`] recognizes it,
 /// failure to read its native code, ordinal, or checked identity is a
@@ -804,8 +807,13 @@ pub(crate) fn admit_sketch_input_entities(
                 .or(compact_geometry_locus_point)
                 .or(shifted_geometry_locus)
                 .or_else(|| inline_arc.map(|[center, _, _]| center))
-                .or_else(|| marker_coordinates(payload, offset));
-            let kind = if slot_curve_and_center_indices(payload, offset).is_some() {
+                .or_else(|| marker_coordinates(payload, offset))
+                .or_else(|| compact_point_coordinates(payload, offset));
+            let kind = if !layout_marker_at(payload, offset)
+                && compact_point_coordinates(payload, offset).is_some()
+            {
+                SketchInputKind::Point
+            } else if slot_curve_and_center_indices(payload, offset).is_some() {
                 SketchInputKind::from_handle_code(code)
             } else if inline_arc.is_some() {
                 SketchInputKind::Arc
@@ -957,12 +965,23 @@ pub(crate) fn report_listed_curve_relation_drops(
     losses: &mut Vec<LossNote>,
 ) {
     let features = HistoryFeatures::new(histories);
-    for marker in lanes.iter().flat_map(|lane| &lane.sketch_entities) {
+    for (lane, marker) in lanes.iter().flat_map(|lane| {
+        lane.sketch_entities
+            .iter()
+            .map(move |marker| (lane, marker))
+    }) {
         let Some(listed) = marker
             .listed_curve
             .filter(|listed| listed.stored.owns_constraint())
         else {
             continue;
+        };
+        let code_at = if usize::try_from(marker.offset())
+            .is_ok_and(|offset| compact_record(&lane.native_payload, offset))
+        {
+            13
+        } else {
+            17
         };
         let owner = marker
             .feature_ref
@@ -973,7 +992,7 @@ pub(crate) fn report_listed_curve_relation_drops(
             });
         losses.push(
             SldprtLossCode::SketchListedCurveRelationDropped.note(format!(
-                "Sketch marker {}{owner} drops relation code {} at +17 for a listed {} (DI-77)",
+                "Sketch marker {}{owner} drops relation code {} at +{code_at} for a listed {} (DI-77)",
                 marker.id(),
                 listed.code,
                 listed.form
@@ -994,7 +1013,14 @@ fn current_geometry_locus_profile_line(payload: &[u8], offset: usize, code: u32)
         && marker_profile_curve_role(payload, offset) == Some(1)
 }
 
+/// Whether a sketch marker starts at `offset`: a marker layout of this module
+/// ([`layout_marker_at`]) or a record with a 48-byte or 42-byte head
+/// ([`compact_marker`]).
 pub(crate) fn sketch_marker_at(payload: &[u8], offset: usize) -> bool {
+    layout_marker_at(payload, offset) || compact_marker(payload, offset)
+}
+
+fn layout_marker_at(payload: &[u8], offset: usize) -> bool {
     if !sketch_marker_prefix_at(payload, offset) {
         return false;
     }
@@ -1079,16 +1105,24 @@ pub(super) fn packed_legacy_marker_body(payload: &[u8], offset: usize) -> bool {
         && payload.get(offset + 40..offset + 48) == Some(&1.0f64.to_le_bytes())
 }
 
+/// The native value of the marker at `offset`: the u32 at +13 after a
+/// 48-byte or 42-byte record head, at +17 otherwise.
 pub(super) fn marker_native_code(payload: &[u8], offset: usize) -> Option<u32> {
-    let relative = if compact_legacy_marker_body(payload, offset)
-        || packed_legacy_marker_body(payload, offset)
-        || compact_legacy_code_two_profile_point_coordinates(payload, offset).is_some()
-    {
+    let relative = if compact_record(payload, offset) {
         13
     } else {
         17
     };
     View::u32_le_at(payload, offset + relative)
+}
+
+/// The planar coordinates of a point record with a 48-byte or 42-byte head
+/// that is a marker ([`compact_marker`]).
+fn compact_point_coordinates(payload: &[u8], offset: usize) -> Option<FiniteVector<2>> {
+    if !compact_marker(payload, offset) {
+        return None;
+    }
+    FiniteVector::new(point_coordinates(payload, offset)?)
 }
 
 pub(super) fn sketch_marker_prefix_at(payload: &[u8], offset: usize) -> bool {

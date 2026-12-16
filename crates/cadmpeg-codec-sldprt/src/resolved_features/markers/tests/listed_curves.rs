@@ -108,3 +108,81 @@ fn an_unlisted_arc_record_keeps_the_relation_code_of_its_layout() {
         );
     }
 }
+
+/// A 42-byte record head (`docs/formats/sldprt.md`, "Sketch objects"): the
+/// kind at +13, the state at +25 and the selector at +31.
+fn short_head(out: &mut Vec<u8>, kind: u32, state: u16) {
+    out.extend_from_slice(&[0xff, 0xff, 0x07, 0x00, 0x01]);
+    out.extend_from_slice(&[0xff; 8]);
+    out.extend_from_slice(&kind.to_le_bytes());
+    out.extend_from_slice(&[0, 0]);
+    out.extend_from_slice(&[0x04, 0x00, 0x02, 0x00]);
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&state.to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&4u16.to_le_bytes());
+    out.extend_from_slice(&[0; 9]);
+}
+
+/// Points of kinds `3` and `2` at +13 and a line of kind `2` between them,
+/// all after 42-byte heads; the line writes no curve type.
+fn short_payload() -> (Vec<u8>, [usize; 3]) {
+    let mut out = vec![0; 7];
+    out.extend_from_slice(&2u32.to_le_bytes());
+    out.extend_from_slice(&[0; 6]);
+    out.extend_from_slice(&1u32.to_le_bytes());
+    let point = |out: &mut Vec<u8>, kind: u32, u: f64| {
+        let at = out.len();
+        short_head(out, kind, 0);
+        out.extend_from_slice(&0x1eu16.to_le_bytes());
+        out.extend_from_slice(&u.to_le_bytes());
+        out.extend_from_slice(&0.0f64.to_le_bytes());
+        out.extend_from_slice(&[0; 10]);
+        out.extend_from_slice(&I32_MINUS_TWO);
+        out.extend_from_slice(&[0; 46]);
+        at
+    };
+    let first = point(&mut out, 3, 0.0);
+    let second = point(&mut out, 2, 0.01);
+    out.extend_from_slice(&1u32.to_le_bytes());
+    let line = out.len();
+    short_head(&mut out, 2, 1);
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&F64_MINUS_ONE);
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&[0; 8]);
+    out.extend_from_slice(&[0; 36]);
+    (out, [first, second, line])
+}
+
+/// Every point record and every curve record with selector bit 0 clear after
+/// a 42-byte head is a marker, whatever its kind at +13; the point records are
+/// points and the line record a curve.
+#[test]
+fn records_after_a_short_head_are_markers() {
+    let (payload, [first, second, line]) = short_payload();
+    let markers = sketch_input_entities(&payload, "sldprt:feature-input:resolved-features#1");
+    let marker = |offset: usize| {
+        markers
+            .iter()
+            .find(|marker| usize::try_from(marker.offset()).ok() == Some(offset))
+            .expect("record is no marker")
+    };
+    for (point, u) in [(first, 0.0), (second, 0.01)] {
+        assert_eq!(marker(point).kind(), SketchInputKind::Point);
+        assert_eq!(
+            marker(point)
+                .coordinates_m
+                .map(cadmpeg_ir::units::FiniteVector::get),
+            Some([u, 0.0])
+        );
+    }
+    assert_eq!(marker(line).kind(), SketchInputKind::LineOrCircle);
+    assert_eq!(
+        super::super::marker_native_code(&payload, line),
+        Some(2),
+        "the native value stands at +13"
+    );
+}

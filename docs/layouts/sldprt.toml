@@ -13286,6 +13286,301 @@ source = "spec"
 anchor = "| +56 | eight zero bytes |"
 
 [[record]]
+name = "sketch_record_head_compact"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/sketch_lists.rs"
+kind = "byte"
+section = "Sketch objects"
+anchor = "opens with a 48-byte head or a 42-byte head"
+size = 48
+endianness = "little"
+note = "Head of a record of schema `07 00` without the f32 `-1` at +13 and +31, with f64 `1` at +40 or an object written at +27. Point and curve fields follow at +48."
+
+[[record.field]]
+name = "tag"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "`ff ff`, the u16 schema version `07 00`, a slot byte"
+value = [0xff, 0xff]
+
+[[record.field]]
+name = "schema"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "the u16 schema version `07 00`"
+value = 0x0007
+
+[[record.field]]
+name = "slot"
+offset = 4
+type = "u8"
+source = "spec"
+anchor = "a slot byte, little-endian i32 `-1`"
+
+[[record.field]]
+name = "attribute_word"
+offset = 5
+type = "i32"
+source = "spec"
+anchor = "little-endian i32 `-1` and two little-endian u16"
+value = -1
+
+[[record.field]]
+name = "attribute_pair"
+offset = 9
+type = "u16[2]"
+source = "spec"
+anchor = "little-endian i32 `-1` and two little-endian u16"
+
+[[record.field]]
+name = "kind"
+offset = 13
+type = "u32"
+source = "spec"
+anchor = "| +13 | little-endian u32 kind | little-endian u32 kind |"
+
+[[record.field]]
+name = "zero_word"
+offset = 17
+type = "u16"
+source = "spec"
+anchor = "| +17 | little-endian u16 `0` | little-endian u16 `0` |"
+value = 0
+
+[[record.field]]
+name = "locus"
+offset = 19
+type = "bytes[4]"
+source = "spec"
+anchor = "| +19 | the locus (two little-endian u16) |"
+
+[[record.field]]
+name = "role"
+offset = 23
+type = "u16"
+source = "spec"
+anchor = "| +23 | little-endian u16 role |"
+
+[[record.field]]
+name = "state"
+offset = 25
+type = "u16"
+source = "spec"
+anchor = "| +25 | little-endian u16 state |"
+
+[[record.field]]
+name = "object_pointer"
+offset = 27
+type = "u16"
+source = "spec"
+anchor = "| +27 | an object pointer, at the start of a two-byte field |"
+note = "The null pointer fills the two bytes before the selector; a nonzero word here opens an `sgExtEnt_c` object."
+
+[[record.field]]
+name = "selector"
+offset = 29
+type = "u16"
+source = "spec"
+anchor = "little-endian u16 selector of the 48-byte head"
+
+[[record.field]]
+name = "opaque"
+offset = 31
+type = "bytes[9]"
+source = "spec"
+anchor = "nine bytes of the 48-byte head"
+
+[[record.field]]
+name = "unit"
+offset = 40
+type = "f64"
+source = "spec"
+anchor = "| +40 | little-endian f64 `1` |"
+value = 1.0
+
+[[record]]
+name = "sketch_record_head_short"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/sketch_lists.rs"
+kind = "byte"
+section = "Sketch objects"
+anchor = "opens with a 48-byte head or a 42-byte head"
+size = 42
+endianness = "little"
+note = "Head of a record of schema `07 00` without the f32 `-1` at +13 and +31 and without f64 `1`. Point and curve fields follow at +42."
+
+[[record.field]]
+name = "tag"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "`ff ff`, the u16 schema version `07 00`, a slot byte"
+value = [0xff, 0xff]
+
+[[record.field]]
+name = "schema"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "the u16 schema version `07 00`"
+value = 0x0007
+
+[[record.field]]
+name = "slot"
+offset = 4
+type = "u8"
+source = "spec"
+anchor = "a slot byte, little-endian i32 `-1`"
+
+[[record.field]]
+name = "attribute_word"
+offset = 5
+type = "i32"
+source = "spec"
+anchor = "little-endian i32 `-1` and two little-endian u16"
+value = -1
+
+[[record.field]]
+name = "attribute_pair"
+offset = 9
+type = "u16[2]"
+source = "spec"
+anchor = "little-endian i32 `-1` and two little-endian u16"
+
+[[record.field]]
+name = "kind"
+offset = 13
+type = "u32"
+source = "spec"
+anchor = "| +13 | little-endian u32 kind | little-endian u32 kind |"
+
+[[record.field]]
+name = "zero_word"
+offset = 17
+type = "u16"
+source = "spec"
+anchor = "| +17 | little-endian u16 `0` | little-endian u16 `0` |"
+value = 0
+
+[[record.field]]
+name = "locus"
+offset = 19
+type = "bytes[4]"
+source = "spec"
+anchor = "| +19 | the locus (two little-endian u16) |"
+
+[[record.field]]
+name = "role"
+offset = 23
+type = "u16"
+source = "spec"
+anchor = "| +23 | little-endian u16 role |"
+
+[[record.field]]
+name = "state"
+offset = 25
+type = "u16"
+source = "spec"
+anchor = "| +25 | little-endian u16 state |"
+
+[[record.field]]
+name = "zero"
+offset = 27
+type = "u16"
+source = "spec"
+anchor = "| +27 | an object pointer, at the start of a two-byte field | little-endian u16 `0` |"
+value = 0
+
+[[record.field]]
+name = "object_pointer"
+offset = 29
+type = "u16"
+source = "spec"
+anchor = "| +29 | little-endian u16 selector of the 48-byte head | an object pointer, at the start of a two-byte field |"
+note = "The null pointer fills the two bytes before the selector; a nonzero word here opens an `sgExtEnt_c` object."
+
+[[record.field]]
+name = "selector"
+offset = 31
+type = "u16"
+source = "spec"
+anchor = "little-endian u16 selector of the 42-byte head"
+
+[[record.field]]
+name = "opaque"
+offset = 33
+type = "bytes[9]"
+source = "spec"
+anchor = "nine bytes of the 42-byte head"
+
+[[record]]
+name = "sketch_line_record_short"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/sketch_lists.rs"
+kind = "byte"
+section = "Sketch objects"
+anchor = "the line is 68 bytes"
+size = 68
+endianness = "little"
+note = "A line after a 42-byte head: no curve type stands between its f64 `-1` and its closing u16, u32 and u32 record identifier."
+
+[[record.field]]
+name = "head"
+offset = 0
+type = "bytes[42]"
+source = "spec"
+anchor = "opens with a 48-byte head or a 42-byte head"
+
+[[record.field]]
+name = "start"
+offset = 42
+type = "u16"
+source = "spec"
+anchor = "A point record or a curve record continues at +48 or +42 with the fields that follow the 64-byte head"
+
+[[record.field]]
+name = "end"
+offset = 44
+type = "u16"
+source = "spec"
+anchor = "A point record or a curve record continues at +48 or +42 with the fields that follow the 64-byte head"
+
+[[record.field]]
+name = "word"
+offset = 46
+type = "u32"
+source = "spec"
+anchor = "A point record or a curve record continues at +48 or +42 with the fields that follow the 64-byte head"
+
+[[record.field]]
+name = "minus_one"
+offset = 50
+type = "f64"
+source = "spec"
+anchor = "is a line that writes no curve type"
+value = -1.0
+
+[[record.field]]
+name = "tail"
+offset = 58
+type = "u16"
+source = "spec"
+anchor = "the u16, the u32 and the u32 record identifier that end a curve record follow its f64 `-1`"
+
+[[record.field]]
+name = "trailer"
+offset = 60
+type = "u32"
+source = "spec"
+anchor = "the u16, the u32 and the u32 record identifier that end a curve record follow its f64 `-1`"
+
+[[record.field]]
+name = "record_id"
+offset = 64
+type = "u32"
+source = "spec"
+anchor = "the u16, the u32 and the u32 record identifier that end a curve record follow its f64 `-1`"
+
+[[record]]
 name = "sketch_line_record"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/sketch_lists.rs"
 kind = "byte"

@@ -46,8 +46,8 @@ use super::relation_geometry::{declared_entity_handle_circular_marker, owned_rel
 use super::relation_loci::same_dimension_length;
 use super::scalars::FeatureObjectNames;
 use super::sketch_lists::{
-    construction_record, helper_record, listed_entity, off_chord_arc, unchecked_record_conflict,
-    ChordConflict, FramedCurve, ListedEntity, SketchRecordLists,
+    construction_record, external_record, helper_record, listed_entity, off_chord_arc,
+    unchecked_record_conflict, ChordConflict, FramedCurve, ListedEntity, SketchRecordLists,
 };
 use super::sketch_projection::is_profile_stream_sketch;
 use super::stream_readings::{
@@ -3042,18 +3042,24 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     }
                 }
             }
+            let mut unread_records = Vec::new();
             for offset in record_lists.curves_in(start..end) {
                 if marker_offsets.contains(u64_from_index(offset)) {
                     continue;
                 }
-                let Some(Ok(listed)) = listed_entity(
+                let listed = match listed_entity(
                     &lane.native_payload,
                     record_lists,
                     offset,
                     &owns,
                     &project_coordinates,
-                ) else {
-                    continue;
+                ) {
+                    Some(Ok(listed)) => listed,
+                    Some(Err(ChordConflict::SplineUnread(_))) => continue,
+                    _ => {
+                        unread_records.push(offset);
+                        continue;
+                    }
                 };
                 let Ok(entity_id) = SketchEntityId::mint(format!(
                     "sldprt:model:sketch-entity#markers:{lane_key}:{}:record:{offset}",
@@ -3112,6 +3118,44 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     ),
                 );
                 projected.push(entity);
+            }
+            let classes = cached_context
+                .exact
+                .and_then(|exact| exact.known_tags(&lane.id));
+            let unread_records = unread_records
+                .into_iter()
+                .filter(|&offset| {
+                    !external_record(&lane.native_payload, offset)
+                        && helper_record(&lane.native_payload, record_lists, offset, classes)
+                            .is_none()
+                })
+                .map(|offset| {
+                    let reason = if listed_entity(
+                        &lane.native_payload,
+                        record_lists,
+                        offset,
+                        &|_| true,
+                        &project_coordinates,
+                    )
+                    .is_some_and(|read| read.is_ok())
+                    {
+                        "point-record-of-another-feature-object"
+                    } else {
+                        super::sketch_lists::unresolved_handle_reason(
+                            &lane.native_payload,
+                            record_lists,
+                            offset,
+                        )
+                    };
+                    format!("{offset} ({reason})")
+                })
+                .collect::<Vec<_>>();
+            if !unread_records.is_empty() {
+                losses.push(crate::loss::SldprtLossCode::SketchCurveRecordUnread.note(format!(
+                    "Sketch {sketch_id} (feature {}): curve records that no marker stands on give no sketch curve, at {}",
+                    native_feature.name,
+                    unread_records.join(", "),
+                )));
             }
             let listed_curves = listed_entities.values().any(|(geometry, _, _)| {
                 !matches!(
