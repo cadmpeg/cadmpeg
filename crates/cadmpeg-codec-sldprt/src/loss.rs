@@ -787,11 +787,12 @@ pub(crate) enum SldprtLossCode {
     DesignOperandNative,
     /// Hole starts read from the sole surface selection of the placement sketch.
     DesignHoleStartAssumed,
-    /// Pattern seeds named by the copy identities of their faces, which omit
-    /// a seed whose faces no copy identity names.
+    /// Pattern seeds named by the copy identities of their faces. The roster
+    /// can lack seeds and can name features that are not seeds.
     DesignPatternSeedsFromCopies,
-    /// Linear-pattern directions whose sense no reverse flag states.
-    DesignPatternDirectionSenseUnread,
+    /// Linear-pattern directions whose instances run along the stored line,
+    /// and against it where the reverse flag is `1`.
+    DesignPatternDirectionSenseAssumed,
     /// Typed extrudes whose sketch holds no profile curve, so their `Sketch`
     /// pick takes no region.
     DesignExtrudeSketchEmpty,
@@ -1201,7 +1202,7 @@ impl SldprtLossCode {
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
-            Self::DesignPatternDirectionSenseUnread => "design.pattern-direction-sense-unread",
+            Self::DesignPatternDirectionSenseAssumed => "design.pattern-direction-sense-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
@@ -1506,7 +1507,7 @@ impl SldprtLossCode {
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
             | Self::DesignPatternSeedsFromCopies
-            | Self::DesignPatternDirectionSenseUnread
+            | Self::DesignPatternDirectionSenseAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
             | Self::DesignDatumUnresolved
@@ -1683,7 +1684,7 @@ impl SldprtLossCode {
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
             | Self::DesignPatternSeedsFromCopies
-            | Self::DesignPatternDirectionSenseUnread
+            | Self::DesignPatternDirectionSenseAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignSketchDimensionCircle
@@ -2335,7 +2336,7 @@ mod tests {
                 "design.operand-native",
                 "design.hole-start-assumed",
                 "design.pattern-seeds-from-copies",
-                "design.pattern-direction-sense-unread",
+                "design.pattern-direction-sense-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
                 "design.sketch-dimension-circle",

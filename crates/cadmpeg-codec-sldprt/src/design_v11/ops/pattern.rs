@@ -168,11 +168,14 @@ impl Reader<'_> {
                 picks::text(source, None)
             });
             picks::named(seeds)
-        } else if !operands.copied_seeds.is_empty() {
-            self.out.copied_seeds.push(self.feature.id.clone());
-            picks::named(operands.copied_seeds.iter().map(|seed| result(seed)))
-        } else {
+        } else if operands.copied_seeds.is_empty() {
             None
+        } else {
+            let copied = picks::named(operands.copied_seeds.iter().map(|seed| result(seed)));
+            if copied.is_some() {
+                self.out.copied_seeds.push(self.feature.id.clone());
+            }
+            copied
         };
         match seeds {
             Some(picks) => self.selection(picks),
@@ -187,28 +190,35 @@ impl Reader<'_> {
         count: &str,
         pitch: &str,
     ) -> LinearRun {
+        let walked = self
+            .context
+            .read
+            .seeds(self.record)
+            .and_then(|(_, list)| list.reverse);
         let direction = match &operands.directions[..] {
             directions @ ([_] | [_, _]) => directions.get(index).copied(),
             _ => None,
         };
-        let resolved = direction.map(|direction| match direction.reversed {
-            Some(true) => direction.line.reversed(),
-            _ => direction.line,
+        let reversed =
+            direction.and_then(|direction| walked.map(|flags| flags[index]).or(direction.reversed));
+        let resolved = direction.map(|direction| {
+            if reversed == Some(true) {
+                direction.line.reversed()
+            } else {
+                direction.line
+            }
         });
         let mut construction =
             self.placed("the direction references of a linear pattern", resolved);
         let mut spaced = run(self.pitch(count, pitch));
-        match direction.map(|direction| direction.reversed) {
-            Some(Some(reversed)) => {
-                if reversed {
-                    construction.after = vec![PostStep::Flip(Dimension::Literal(true))];
-                }
-                spaced.sides = Some(RunSides::One);
+        if let Some(reversed) = reversed {
+            if reversed {
+                construction.after = vec![PostStep::Flip(Dimension::Literal(true))];
             }
-            Some(None) if self.out.unread_senses.last() != Some(&self.feature.id) => {
-                self.out.unread_senses.push(self.feature.id.clone());
-            }
-            _ => {}
+            spaced.sides = Some(RunSides::One);
+        }
+        if resolved.is_some() && self.out.assumed_senses.last() != Some(&self.feature.id) {
+            self.out.assumed_senses.push(self.feature.id.clone());
         }
         LinearRun {
             direction: construction,

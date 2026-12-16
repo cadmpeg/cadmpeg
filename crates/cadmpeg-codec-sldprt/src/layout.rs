@@ -2345,22 +2345,6 @@ pub(crate) mod revolution_line_reference_versioned_prefix {
     pub(crate) const ZERO_SCALAR_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 }
 
-/// Byte offsets for the `linear_pattern_line_block_prefix` record.
-///
-/// Spec §2. Record length 8 B.
-///
-/// ```text
-/// Offsets begin at the end of the handle words; zero bytes and the moLineRef_w tail follow at +8.
-/// ```
-pub(crate) mod linear_pattern_line_block_prefix {
-    /// Record length in bytes. Spec §2.
-    pub(crate) const LEN: usize = 8;
-    /// Offset of `zero_word` (`bytes[4]`). Spec §2.
-    pub(crate) const ZERO_WORD: usize = 0;
-    /// Stated value of `zero_word` (`bytes[4]`). Spec §2.
-    pub(crate) const ZERO_WORD_VALUE: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
-}
-
 /// Byte offsets for the `linear_pattern_reverse_flags` record.
 ///
 /// Spec §2. Record length 6 B.

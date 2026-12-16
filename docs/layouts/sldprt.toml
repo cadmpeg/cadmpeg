@@ -9893,33 +9893,8 @@ anchor = "a zero f64 at +24"
 value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
 
 [[record]]
-name = "linear_pattern_line_block_prefix"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs"
-kind = "byte"
-section = "2"
-anchor = "The interval stores the line of each direction in a line block"
-size = 8
-endianness = "little"
-note = "Offsets begin at the end of the handle words; zero bytes and the moLineRef_w tail follow at +8."
-
-[[record.field]]
-name = "zero_word"
-offset = 0
-type = "bytes[4]"
-source = "spec"
-anchor = "A zero u32 and a u32 version number follow the handle words"
-value = [0x0, 0x0, 0x0, 0x0]
-
-[[record.field]]
-name = "version"
-offset = 4
-type = "u32"
-source = "spec"
-anchor = "A zero u32 and a u32 version number follow the handle words"
-
-[[record]]
 name = "linear_pattern_reverse_flags"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs"
+parsed_by = ["crates/cadmpeg-codec-sldprt/src/resolved_features/patterns.rs", "crates/cadmpeg-codec-sldprt/src/carchive/reader.rs"]
 kind = "byte"
 section = "2"
 anchor = "holds the reverse flags"

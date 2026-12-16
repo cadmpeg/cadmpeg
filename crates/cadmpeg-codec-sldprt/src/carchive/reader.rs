@@ -547,6 +547,8 @@ pub(crate) struct PatternSeedList {
     pub(crate) axis_reference: Option<usize>,
     /// The native values of a body pattern.
     pub(crate) body_carrier: Option<PatternBodyCarrier>,
+    /// A linear pattern's reverse flags, first and second direction.
+    pub(crate) reverse: Option<[bool; 2]>,
 }
 
 /// The values of a circular body pattern that have no portable
@@ -895,6 +897,7 @@ impl<'b> Reader<'b> {
             body_carrier: None,
             other_sources: false,
             mirror_plane: None,
+            reverse: None,
         });
     }
 
@@ -982,6 +985,34 @@ impl<'b> Reader<'b> {
         };
         list.parameters = self.parameters.get(from..).unwrap_or_default().to_vec();
         list.other_sources = other_sources;
+    }
+
+    /// Give the seed list of the linear pattern being read the reverse flags
+    /// of its flag word (sldprt.md §2.3).
+    pub(crate) fn note_pattern_reverse(&mut self, word: u32) {
+        use crate::layout::linear_pattern_reverse_flags as flags;
+        let bytes = word.to_le_bytes();
+        let flag = |at: usize| match bytes[at] {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        };
+        let (Some(first), Some(second), Some(&(_, at))) =
+            (flag(flags::FIRST), flag(flags::SECOND), self.open.last())
+        else {
+            return;
+        };
+        if bytes[flags::ZERO..flags::ZERO + flags::ZERO_VALUE.len()] != flags::ZERO_VALUE {
+            return;
+        }
+        if let Some(list) = self
+            .pattern_seeds
+            .iter_mut()
+            .rev()
+            .find(|list| list.at == at)
+        {
+            list.reverse = Some([first, second]);
+        }
     }
 
     /// Record the `moCompRefPlane_c` object that the mirror pattern being read

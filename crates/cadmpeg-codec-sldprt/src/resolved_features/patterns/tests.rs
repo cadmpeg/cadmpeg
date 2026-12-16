@@ -2,15 +2,23 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::UnitVector3;
 
-use super::{mirror_plane_tail_end, pattern_operands, PatternDirection};
+use super::{mirror_plane_tail_end, pattern_operands, PatternDirection, PatternOperands};
 use crate::records::{
-    Feature, FeatureHistory, FeatureInputComponentPathEntry, FeatureInputGeneratedSurfaceIdentity,
-    FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
+    Feature, FeatureHistory, FeatureInputClass, FeatureInputComponentPathEntry,
+    FeatureInputGeneratedSurfaceIdentity, FeatureInputLane, FeatureInputName, FeatureSource,
+    ObjectId,
 };
+use crate::resolved_features::reference_geometry::explicit_reference_plane_frame;
 
 const PATTERN: u32 = 10;
+/// Where the pattern's object starts and where the next object starts.
+const START: usize = 250;
+const END: usize = 800;
+const FILLER: u8 = 0x11;
+const HANDLE: [u8; 4] = [0xc7, 0xcf, 0xff, 0xff];
 
 fn feature(source: u32, class: &str) -> Feature {
     Feature {
@@ -29,6 +37,109 @@ fn feature(source: u32, class: &str) -> Feature {
         properties: BTreeMap::new(),
         text: None,
         content: Vec::new(),
+    }
+}
+
+/// A lane of one part: features of sources 5, 6, 7 and 8, the pattern of
+/// source 10 at `START`, and a feature of source 30 at `END`, which a feature
+/// of source 40 follows in the history.
+struct Part {
+    class: &'static str,
+    payload: Vec<u8>,
+    classes: Vec<FeatureInputClass>,
+    identities: Vec<FeatureInputGeneratedSurfaceIdentity>,
+}
+
+impl Part {
+    fn new(class: &'static str) -> Self {
+        Self {
+            class,
+            payload: vec![FILLER; 1000],
+            classes: Vec::new(),
+            identities: Vec::new(),
+        }
+    }
+
+    /// Write `bytes` at `offset` of the payload.
+    fn at(mut self, offset: usize, bytes: &[u8]) -> Self {
+        self.payload[offset..offset + bytes.len()].copy_from_slice(bytes);
+        self
+    }
+
+    /// Declare `moLineRef_w` at `offset`.
+    fn declared(mut self, offset: usize) -> Self {
+        self.classes.push(FeatureInputClass {
+            id: format!("class-{offset}"),
+            parent: "lane".into(),
+            ordinal: 0,
+            offset: u64::try_from(offset).unwrap(),
+            name: "moLineRef_w".into(),
+        });
+        self
+    }
+
+    fn operands(self, check: impl FnOnce(&PatternOperands<'_>, &[u8])) {
+        let features = vec![
+            feature(5, "moExtrusion_c"),
+            feature(6, "moExtrusion_c"),
+            feature(7, "moExtrusion_c"),
+            feature(8, "moLPattern_c"),
+            feature(PATTERN, self.class),
+            feature(30, "moExtrusion_c"),
+            feature(40, "moExtrusion_c"),
+        ];
+        let names = [
+            (50, 5),
+            (100, 6),
+            (150, 7),
+            (200, 8),
+            (START, PATTERN),
+            (END, 30),
+            (900, 40),
+        ]
+        .into_iter()
+        .map(|(offset, source): (usize, u32)| FeatureInputName {
+            id: format!("name-{offset}"),
+            parent: "lane".into(),
+            ordinal: 0,
+            offset: u64::try_from(offset).unwrap(),
+            value: format!("Feature{source}"),
+            object_id: ObjectId::try_from(source).ok(),
+        })
+        .collect();
+        let history = FeatureHistory {
+            id: "history".into(),
+            part_name: None,
+            properties: BTreeMap::new(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features,
+        };
+        let lane = FeatureInputLane {
+            id: "lane".into(),
+            configuration: None,
+            native_payload: self.payload.clone().into(),
+            classes: self.classes,
+            names,
+            scalars: Vec::new(),
+            relation_bindings: Vec::new(),
+            relation_instances: Vec::new(),
+            body_selections: Vec::new(),
+            edge_selections: Vec::new(),
+            surface_selections: Vec::new(),
+            generated_surface_identities: self.identities,
+            references: Vec::new(),
+            sketch_entities: Vec::new(),
+        };
+        let operands =
+            pattern_operands(std::slice::from_ref(&history), std::slice::from_ref(&lane)).unwrap();
+        check(&operands["feature-10"], &self.payload);
+    }
+
+    fn directions(self) -> Vec<PatternDirection> {
+        let mut directions = Vec::new();
+        self.operands(|operands, _| directions.clone_from(&operands.directions));
+        directions
     }
 }
 
@@ -56,70 +167,6 @@ fn identity(offset: u64, sources: &[u32], local: u32) -> FeatureInputGeneratedSu
     }
 }
 
-/// A part whose features of sources 5, 6, 7 and 8 precede the pattern of
-/// class `class` at offset 250, and whose lane holds `payload` and
-/// `identities`.
-fn operands_of(
-    class: &str,
-    payload: Vec<u8>,
-    identities: Vec<FeatureInputGeneratedSurfaceIdentity>,
-    check: impl FnOnce(&super::PatternOperands<'_>),
-) {
-    let features = vec![
-        feature(5, "moExtrusion_c"),
-        feature(6, "moExtrusion_c"),
-        feature(7, "moExtrusion_c"),
-        feature(8, "moLPattern_c"),
-        feature(PATTERN, class),
-        feature(30, "moExtrusion_c"),
-    ];
-    let names = [
-        (50, 5),
-        (100, 6),
-        (150, 7),
-        (200, 8),
-        (250, PATTERN),
-        (700, 30),
-    ]
-    .into_iter()
-    .map(|(offset, source): (u64, u32)| FeatureInputName {
-        id: format!("name-{offset}"),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset,
-        value: format!("Feature{source}"),
-        object_id: ObjectId::try_from(source).ok(),
-    })
-    .collect();
-    let history = FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features,
-    };
-    let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: Vec::new(),
-        names,
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: identities,
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
-    };
-    let operands =
-        pattern_operands(std::slice::from_ref(&history), std::slice::from_ref(&lane)).unwrap();
-    check(&operands["feature-10"]);
-}
-
 fn seed_sources(seeds: &[&Feature]) -> Vec<u32> {
     seeds
         .iter()
@@ -145,65 +192,278 @@ fn copy_identities_name_the_seeds_of_linear_and_mirror_patterns() {
     // The last component of the copy of source 7 names another face.
     copies[4].local_identity = 4;
     for class in ["moLPattern_c", "moMirrorPattern_c"] {
-        operands_of(class, vec![0; 1000], copies.clone(), |operands| {
+        let mut part = Part::new(class);
+        part.identities.clone_from(&copies);
+        part.operands(|operands, _| {
             assert_eq!(seed_sources(&operands.copied_seeds), [8, 5]);
             assert!(operands.seeds.is_empty());
         });
     }
-    operands_of("moMirrorSolid_c", vec![0; 1000], copies, |operands| {
-        assert!(operands.copied_seeds.is_empty());
-    });
+    let mut part = Part::new("moMirrorSolid_c");
+    part.identities = copies;
+    part.operands(|operands, _| assert!(operands.copied_seeds.is_empty()));
 }
 
-const HANDLE: [u8; 4] = [0xc7, 0xcf, 0xff, 0xff];
+#[test]
+fn a_feature_after_the_pattern_is_no_copied_seed() {
+    let mut part = Part::new("moLPattern_c");
+    part.identities = vec![
+        identity(800, &[PATTERN, 40], 1),
+        identity(850, &[PATTERN, 5], 1),
+    ];
+    part.operands(|operands, _| assert_eq!(seed_sources(&operands.copied_seeds), [5]));
+}
 
-fn line_block(direction: [f64; 3]) -> Vec<u8> {
-    let mut bytes = HANDLE.repeat(2);
+/// The reverse-flag word, u16 `0`, and the head of the first direction's
+/// reference: its instance token, a declared entity class, a token, u32 `2`,
+/// three bytes and two equal u32 values.
+fn head(first: u8, second: u8) -> Vec<u8> {
+    let mut bytes = vec![first, second, 0, 0, 0, 0, 0x10, 0x80];
+    let entity = b"moCompSketchEntHandle_c";
+    bytes.extend([0xff, 0xff, 0x01, 0x00]);
+    bytes.extend(u16::try_from(entity.len()).unwrap().to_le_bytes());
+    bytes.extend(entity);
+    bytes.extend([0x05, 0x80]);
+    bytes.extend(2_u32.to_le_bytes());
+    bytes.extend([0x40, 0, 0]);
+    bytes.extend(7_u32.to_le_bytes());
+    bytes.extend(7_u32.to_le_bytes());
+    bytes
+}
+
+/// The reverse-flag word, u16 `0` and the declaration of `moLineRef_w`.
+fn declared_head(first: u8, second: u8) -> Vec<u8> {
+    let mut bytes = vec![first, second, 0, 0, 0, 0];
+    bytes.extend(b"\xff\xff\x01\x00\x0b\x00moLineRef_w");
+    bytes
+}
+
+/// A line block with `handles` handle words and `lead` zero bytes before a
+/// tail whose line runs along `direction`, and the token after it.
+fn block(handles: usize, lead: usize, direction: [f64; 3]) -> Vec<u8> {
+    let mut bytes = HANDLE.repeat(handles);
     bytes.extend(0_u32.to_le_bytes());
     bytes.extend(11000_u32.to_le_bytes());
-    bytes.extend([0; 8]);
-    for value in [0.02, 0.0, 0.0, 0.0].into_iter().chain(direction) {
+    bytes.extend(vec![0; lead]);
+    for value in [0.02, 0.0, 0.01, 0.0].into_iter().chain(direction) {
         bytes.extend(f64::to_le_bytes(value));
     }
     bytes.push(0);
     bytes
+}
+
+fn direction(line: UnitVector3, reversed: Option<bool>) -> PatternDirection {
+    PatternDirection { line, reversed }
+}
+
+fn y_down() -> UnitVector3 {
+    UnitVector3::new(Vector3::new(0.0, -1.0, 0.0)).unwrap()
+}
+
+#[test]
+fn the_line_blocks_give_the_directions_in_order_with_their_flags() {
+    let directions = Part::new("moLPattern_c")
+        .at(260, &head(1, 0))
+        .at(340, &block(2, 8, [1.0, 0.0, 0.0]))
+        .at(440, &block(3, 20, [0.0, -1.0, 0.0]))
+        .directions();
+    assert_eq!(
+        directions,
+        [
+            direction(UnitVector3::X_AXIS, Some(true)),
+            direction(y_down(), Some(false))
+        ]
+    );
 }
 
 #[test]
 fn opposite_directions_on_one_line_stay_two_directions() {
-    let mut payload = vec![0x11; 1000];
-    let mut head = vec![0, 1, 0, 0, 0, 0, 0x10, 0x80, 0x11, 0x80, 0x05, 0x80];
-    head.extend(2_u32.to_le_bytes());
-    head.extend([0, 0, 0, 9, 0, 0, 0, 9, 0, 0, 0]);
-    payload[260..260 + head.len()].copy_from_slice(&head);
-    let block = line_block([1.0, 0.0, 0.0]);
-    payload[320..320 + block.len()].copy_from_slice(&block);
-    payload[420..420 + block.len()].copy_from_slice(&block);
-    operands_of("moLPattern_c", payload, Vec::new(), |operands| {
-        let direction = |reversed| PatternDirection {
-            line: UnitVector3::X_AXIS,
-            reversed: Some(reversed),
-        };
-        assert_eq!(operands.directions, [direction(false), direction(true)]);
-    });
+    let directions = Part::new("moLPattern_c")
+        .at(260, &head(0, 1))
+        .at(340, &block(2, 16, [1.0, 0.0, 0.0]))
+        .at(440, &block(2, 16, [1.0, 0.0, 0.0]))
+        .directions();
+    assert_eq!(
+        directions,
+        [
+            direction(UnitVector3::X_AXIS, Some(false)),
+            direction(UnitVector3::X_AXIS, Some(true))
+        ]
+    );
+}
+
+#[test]
+fn a_reference_head_can_hold_long_instance_tokens() {
+    let mut bytes = vec![1, 0, 0, 0, 0, 0];
+    bytes.extend([0xff, 0x7f]);
+    bytes.extend(0x8000_9000_u32.to_le_bytes());
+    bytes.extend([0x11, 0x80]);
+    bytes.extend([0xff, 0x7f]);
+    bytes.extend(0x8000_9001_u32.to_le_bytes());
+    bytes.extend(2_u32.to_le_bytes());
+    bytes.extend([0x40, 0, 0]);
+    bytes.extend(7_u32.to_le_bytes());
+    bytes.extend(7_u32.to_le_bytes());
+    let directions = Part::new("moLPattern_c")
+        .at(260, &bytes)
+        .at(340, &block(2, 8, [1.0, 0.0, 0.0]))
+        .directions();
+    assert_eq!(directions, [direction(UnitVector3::X_AXIS, Some(true))]);
+}
+
+#[test]
+fn a_declared_reference_anchors_the_flag_word() {
+    let directions = Part::new("moLPattern_c")
+        .at(260, &declared_head(1, 1))
+        .declared(266)
+        .at(340, &block(2, 8, [1.0, 0.0, 0.0]))
+        .directions();
+    assert_eq!(directions, [direction(UnitVector3::X_AXIS, Some(true))]);
+    // Where no flag word precedes the declaration, no sense is read, though
+    // the interval holds a reference head.
+    let directions = Part::new("moLPattern_c")
+        .at(260, &declared_head(1, 1))
+        .declared(270)
+        .at(300, &head(1, 0))
+        .at(360, &block(2, 8, [1.0, 0.0, 0.0]))
+        .directions();
+    assert_eq!(directions, [direction(UnitVector3::X_AXIS, None)]);
+}
+
+#[test]
+fn the_flag_word_is_the_one_reference_head_before_the_first_line_block() {
+    let unread = [direction(UnitVector3::X_AXIS, None)];
+    let directions = Part::new("moLPattern_c")
+        .at(260, &head(1, 0))
+        .at(320, &head(0, 0))
+        .at(390, &block(2, 8, [1.0, 0.0, 0.0]))
+        .directions();
+    assert_eq!(directions, unread);
+    let directions = Part::new("moLPattern_c")
+        .at(260, &head(1, 0))
+        .at(680, &block(2, 8, [1.0, 0.0, 0.0]))
+        .directions();
+    assert_eq!(directions, unread);
+    let mut unequal = head(1, 0);
+    let last = unequal.len() - 1;
+    unequal[last] = 8;
+    for bytes in [unequal, head(2, 0), head(0xff, 0)] {
+        let directions = Part::new("moLPattern_c")
+            .at(260, &bytes)
+            .at(340, &block(2, 8, [1.0, 0.0, 0.0]))
+            .directions();
+        assert_eq!(directions, unread);
+    }
+}
+
+/// A line block of version `0` whose zero byte four zero bytes and an
+/// instance token follow, which the compact line-reference reader also reads.
+fn compact_block(direction: [f64; 3]) -> Vec<u8> {
+    let mut bytes = block(2, 8, direction);
+    bytes[12..16].fill(0);
+    bytes.extend([0, 0, 0, 0x05, 0x80]);
+    bytes
+}
+
+#[test]
+fn more_than_two_line_blocks_leave_the_directions_to_the_other_readers() {
+    let directions = Part::new("moLPattern_c")
+        .at(340, &compact_block([1.0, 0.0, 0.0]))
+        .at(440, &compact_block([1.0, 0.0, 0.0]))
+        .at(540, &compact_block([0.0, 1.0, 0.0]))
+        .directions();
+    assert_eq!(
+        directions,
+        [
+            direction(UnitVector3::X_AXIS, None),
+            direction(UnitVector3::Y_AXIS, None)
+        ]
+    );
+}
+
+#[test]
+fn lanes_that_disagree_on_a_flag_leave_its_sense_unread() {
+    let x = |reversed| direction(UnitVector3::X_AXIS, reversed);
+    let mut known = vec![x(Some(false))];
+    super::merge_directions(&mut known, vec![x(Some(true))]);
+    assert_eq!(known, [x(None)]);
+    let mut known = vec![x(Some(false))];
+    super::merge_directions(&mut known, vec![x(None)]);
+    assert_eq!(known, [x(None)]);
+    let mut known = vec![x(Some(false)), x(Some(true))];
+    let lane = known.clone();
+    super::merge_directions(&mut known, lane);
+    assert_eq!(known, [x(Some(false)), x(Some(true))]);
 }
 
 /// A mirror-plane block after its sentinel: the word and version, a box, an
-/// origin and a unit normal, a flag byte with its three values, scale `1.0`
-/// and 21 zero bytes.
+/// origin and a unit normal along z, flag `1` with a rotation whose columns
+/// are x, y and z and a zero translation, scale `1.0` and 21 zero bytes.
 fn plane_tail() -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend(0_u32.to_le_bytes());
     bytes.extend(11000_u32.to_le_bytes());
-    for value in [0.0, 0.0, 0.1, 0.1, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0] {
+    for value in [0.0, 0.0, 0.1, 0.1, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0] {
         bytes.extend(f64::to_le_bytes(value));
     }
-    bytes.push(0);
-    for value in [0.0, 0.0, 0.0, 1.0] {
+    bytes.push(1);
+    for value in [
+        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
+    ] {
         bytes.extend(f64::to_le_bytes(value));
     }
     bytes.extend([0; 21]);
     bytes
+}
+
+/// An embedded mirror-plane block of the feature of source 5: the
+/// `moUnitComponent_c` zero block, the feature identifier, its header, the
+/// sentinel and the block.
+fn plane_block() -> Vec<u8> {
+    let mut bytes = vec![2, 0];
+    bytes.extend([0; 37]);
+    bytes.extend(5_u32.to_le_bytes());
+    bytes.extend([0; 4]);
+    bytes.extend([0, 0]);
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend([0; 20]);
+    bytes.extend(HANDLE.repeat(2));
+    bytes.extend(plane_tail());
+    bytes
+}
+
+/// An origin 10 mm along z, a normal along x, flag `1` and a rotation whose
+/// columns are y, z and x: a plane frame outside any mirror-plane block.
+fn other_frame() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for value in [0.0, 0.0, 0.01, 1.0, 0.0, 0.0] {
+        bytes.extend(f64::to_le_bytes(value));
+    }
+    bytes.push(1);
+    for value in [0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        bytes.extend(f64::to_le_bytes(value));
+    }
+    bytes
+}
+
+#[test]
+fn the_mirror_plane_frame_ends_with_the_plane_block() {
+    let block = plane_block();
+    let mut part = Part::new("moMirrorPattern_c").at(300, &block);
+    part.payload[300 + block.len()..END].fill(0);
+    let part = part.at(320 + block.len(), &other_frame());
+    part.operands(|operands, payload| {
+        assert!(explicit_reference_plane_frame(&payload[START..END]).is_err());
+        assert_eq!(
+            operands.planes,
+            [(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0)
+            )]
+        );
+    });
 }
 
 #[test]

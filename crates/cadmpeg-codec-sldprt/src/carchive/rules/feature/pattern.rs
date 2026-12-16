@@ -331,6 +331,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
                 body_carrier: None,
                 other_sources: false,
                 mirror_plane: None,
+                reverse: None,
             });
         }
     }
@@ -430,7 +431,8 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     }
     display_objects(reader)?;
     if class == "moLPattern_c" {
-        reader.u32()?;
+        let flags = reader.u32()?;
+        reader.note_pattern_reverse(flags);
         reader.expect_bytes(&[0, 0], "lpattern u16 0")?;
         let d1 = reader.ptr(None)?;
         item1(reader, &d1)?;

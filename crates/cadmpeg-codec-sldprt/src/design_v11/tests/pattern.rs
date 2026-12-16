@@ -58,6 +58,8 @@ struct Stored<'a> {
     axis_reference: Option<usize>,
     /// One face the pattern's object stores.
     face: bool,
+    /// The reverse flags that the walk reads.
+    reverse: Option<[bool; 2]>,
 }
 
 /// The pattern of a part whose sketch `Sketch1` precedes it, with the
@@ -143,17 +145,14 @@ fn pattern(
         body_carrier: stored.body_carrier,
         axis_reference: stored.axis_reference,
         mirror_plane: None,
+        reverse: stored.reverse,
         other_sources: false,
     };
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.patterns = &walked;
     let record = &native.feature_histories[0].features[1];
-    let unread_sense = stored
-        .operands
-        .directions
-        .iter()
-        .any(|direction| direction.reversed.is_none());
+    let assumed_sense = matches!(stored.operands.directions.len(), 1 | 2);
     let mut operands = stored.operands;
     if stored.plane_source {
         operands
@@ -202,8 +201,8 @@ fn pattern(
             && stored.property_seeds.is_none()
     );
     assert_eq!(
-        noted(SldprtLossCode::DesignPatternDirectionSenseUnread),
-        unread_sense
+        noted(SldprtLossCode::DesignPatternDirectionSenseAssumed),
+        assumed_sense
     );
     let native = matches!(&pattern.seeds, PatternSeeds::Features { features, .. }
         if matches!(&features.picks, Picks::Named(picks)
@@ -770,6 +769,7 @@ fn a_mirror_plane_names_its_walked_datum_plane() {
         parameters: Vec::new(),
         axis: None,
         mirror_plane: Some(8),
+        reverse: None,
         body_sources: None,
         axis_reference: None,
         body_carrier: None,
@@ -849,6 +849,45 @@ fn a_reverse_flag_turns_the_run_against_its_line() {
         assert_eq!(
             first.direction.after,
             [PostStep::Flip(Dimension::Literal(true))]
+        );
+        assert_eq!(
+            second.direction.resolved.map(Vector3::from),
+            Some(Vector3::new(1.0, 0.0, 0.0))
+        );
+        assert!(second.direction.after.is_empty());
+        for run in [first, second] {
+            assert_eq!(run.run.sides, Some(RunSides::One));
+        }
+    });
+}
+
+#[test]
+fn the_walked_reverse_flags_take_precedence_over_the_lane_flags() {
+    let stored = Stored {
+        operands: PatternOperands {
+            directions: vec![
+                PatternDirection {
+                    line: x(),
+                    reversed: Some(false),
+                },
+                PatternDirection {
+                    line: x(),
+                    reversed: None,
+                },
+            ],
+            ..PatternOperands::default()
+        },
+        reverse: Some([true, false]),
+        ..Stored::default()
+    };
+    let dimensions = [("D1", "3"), ("D2", "4"), ("D3", "10"), ("D4", "20")];
+    pattern("moLPattern_c", &dimensions, stored, |pattern, _, _| {
+        let [Some(first), Some(second)] = runs(pattern) else {
+            panic!("the layout has two runs");
+        };
+        assert_eq!(
+            first.direction.resolved.map(Vector3::from),
+            Some(Vector3::new(-1.0, 0.0, 0.0))
         );
         assert_eq!(
             second.direction.resolved.map(Vector3::from),

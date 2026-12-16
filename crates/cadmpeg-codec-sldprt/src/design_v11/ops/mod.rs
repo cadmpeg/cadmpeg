@@ -50,9 +50,9 @@ pub(super) struct Out {
     /// The linear and mirror patterns whose seeds the copy identities of
     /// their seed faces name.
     copied_seeds: Vec<FeatureId>,
-    /// The linear patterns with a direction whose reverse flag no lane
-    /// stores.
-    unread_senses: Vec<FeatureId>,
+    /// The linear patterns with a resolved direction, whose sense the decoder
+    /// assumes.
+    assumed_senses: Vec<FeatureId>,
     /// The fields whose value no record of their feature stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
 }
@@ -70,16 +70,17 @@ impl Out {
         }
         for feature in &self.copied_seeds {
             notes.push(SldprtLossCode::DesignPatternSeedsFromCopies.note(format!(
-                "{feature}: the copy identities of the seed faces name the seeds; a seed whose \
-                 faces no copy identity names is absent"
+                "{feature}: the copy identities name the seeds; the roster can lack seeds and \
+                 can name features that are not seeds (DI-41)"
             )));
         }
-        for feature in &self.unread_senses {
+        for feature in &self.assumed_senses {
             notes.push(
-                SldprtLossCode::DesignPatternDirectionSenseUnread.note(format!(
-                "{feature}: no reverse flag states the sense of a direction; the instances run \
-                 along the stored direction"
-            )),
+                SldprtLossCode::DesignPatternDirectionSenseAssumed.note(format!(
+                    "{feature}: the instances run along the stored line of a direction, and \
+                 against it where its reverse flag is 1; no stored part settles the sense \
+                 that the flag gives (DI-116)"
+                )),
             );
         }
         if !self.sweep_options.is_empty() {

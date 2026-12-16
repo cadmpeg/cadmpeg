@@ -8,9 +8,9 @@ use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::axes::{
-    compact_line_reference_directions, declared_line_reference_directions,
-    linear_pattern_display_directions, linear_pattern_lines, temporary_axis_reference,
-    typed_linear_pattern_dimensions, without_rounding, TypedRun,
+    compact_line_reference_directions, declared_line_reference_directions, line_blocks,
+    linear_pattern_display_directions, temporary_axis_reference, typed_linear_pattern_dimensions,
+    without_rounding, TypedRun,
 };
 use super::bindings::history_metadata_ids;
 use super::compact_reference_planes::CompactReferencePlaneIndex;
@@ -18,8 +18,10 @@ use super::datums::PlaneFrame;
 use super::reference_geometry::explicit_reference_plane_frame;
 use super::scalars::FeatureObjectNames;
 use super::selections::generated_surface_identities;
+use super::{is_class_token, CLASS_MARKER};
 use crate::classification::{classify, native_object_class, FeatureClass, NativeClassKind};
 use crate::history::literals::parse_positive_dimension_length_mm;
+use crate::layout::linear_pattern_reverse_flags as reverse_flags;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputGeneratedSurfaceIdentity, FeatureInputLane,
 };
@@ -30,6 +32,10 @@ const EPS_PATTERN_PARALLEL: f64 = 1e-12;
 /// How far the norm of a mirror-plane `moCompRefPlane_c` unit normal may lie from one.
 const EPS_MIRROR_PLANE_NORMAL: f64 = 1e-9;
 
+/// The u16 before the u32 class index of an instance token in a class map
+/// whose indices reach `0x7fff` (sldprt.md §2.2).
+const LONG_TOKEN: u16 = 0x7fff;
+
 /// End-of-header sentinel in an embedded `moCompRefPlane_c` mirror-plane block.
 const MIRROR_PLANE_SENTINEL: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
 
@@ -38,8 +44,8 @@ const MIRROR_PLANE_SENTINEL: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff
 pub(crate) struct PatternDirection {
     /// The direction of the line that the lane stores.
     pub(crate) line: UnitVector3,
-    /// Whether the instances run against `line`; `None` where the lane
-    /// stores no reverse flag.
+    /// The reverse flag of the direction; `None` where the lane stores no
+    /// reverse flag.
     pub(crate) reversed: Option<bool>,
 }
 
@@ -56,8 +62,8 @@ pub(crate) struct PatternOperands<'a> {
     pub(crate) planes: Vec<PlaneFrame>,
     pub(crate) plane_sources: Vec<&'a Feature>,
     pub(crate) seeds: Vec<&'a Feature>,
-    /// The seeds that the copy identities of a linear or mirror pattern
-    /// name, in stream order.
+    /// The features that the copy identities of a linear or mirror pattern
+    /// name, in stream order (DI-41).
     pub(crate) copied_seeds: Vec<&'a Feature>,
     /// The sketches of its path.
     pub(crate) paths: Vec<&'a Feature>,
@@ -151,7 +157,7 @@ pub(crate) fn pattern_operands<'a>(
                 if pattern.run.is_none() {
                     pattern.run = typed_linear_pattern_dimensions(record, lane, start, end);
                 }
-                extend(&mut pattern.directions, object.directions());
+                merge_directions(&mut pattern.directions, object.directions());
                 extend(
                     &mut pattern.copied_seeds,
                     object.copied_seeds(identities, &records),
@@ -169,6 +175,32 @@ pub(crate) fn pattern_operands<'a>(
         }
     }
     Ok(patterns)
+}
+
+/// Add the directions that one lane gives to those of the other lanes. Lanes
+/// whose directions lie on the same lines in the same order give one set of
+/// directions, whose sense is unread where the lanes disagree on it.
+fn merge_directions(known: &mut Vec<PatternDirection>, lane: Vec<PatternDirection>) {
+    let same_lines = known.len() == lane.len()
+        && known
+            .iter()
+            .zip(&lane)
+            .all(|(known, lane)| known.line == lane.line);
+    if same_lines {
+        for (known, lane) in known.iter_mut().zip(lane) {
+            if known.reversed != lane.reversed {
+                known.reversed = None;
+            }
+        }
+    } else if known.is_empty() {
+        *known = lane;
+    } else {
+        for direction in lane {
+            if !known.iter().any(|known| known.line == direction.line) {
+                known.push(direction);
+            }
+        }
+    }
 }
 
 /// Add each of `values` that `known` does not hold.
@@ -361,13 +393,19 @@ impl<'a> Object<'a> {
 
     /// The seeds that the copy identities anywhere in the lane name: the
     /// second component of each identity whose first component is the
-    /// pattern, without a candidate that another candidate copies.
+    /// pattern, when that feature precedes the pattern. A candidate that
+    /// another candidate copies is taken as that candidate's seed and not as a
+    /// seed of the pattern (DI-41).
     fn copied_seeds(
         &self,
         identities: &[FeatureInputGeneratedSurfaceIdentity],
         records: &[&'a Feature],
     ) -> Vec<&'a Feature> {
         let Some(pattern) = self.record.source_value() else {
+            return Vec::new();
+        };
+        let order = |record: &Feature| records.iter().position(|known| known.id == record.id);
+        let Some(pattern_order) = order(self.record) else {
             return Vec::new();
         };
         let source = |component: &crate::records::FeatureInputComponentPathEntry| {
@@ -388,42 +426,81 @@ impl<'a> Object<'a> {
                 components.get(1).and_then(source)
             })
         };
-        let mut candidates = Vec::new();
-        extend(
-            &mut candidates,
-            copied(pattern).filter(|candidate| *candidate != pattern),
-        );
+        let preceding = |candidate: u32| {
+            let mut named = records
+                .iter()
+                .filter(|record| record.source_value() == Some(candidate));
+            let record = named.next().filter(|_| named.next().is_none())?;
+            (record.parent == self.record.parent
+                && order(record).is_some_and(|at| at < pattern_order))
+            .then_some(*record)
+        };
+        let mut candidates = Vec::<(u32, &'a Feature)>::new();
+        for candidate in copied(pattern) {
+            if candidates.iter().all(|(known, _)| *known != candidate) {
+                candidates.extend(preceding(candidate).map(|record| (candidate, record)));
+            }
+        }
         candidates
             .iter()
-            .filter(|&&candidate| {
-                !candidates
-                    .iter()
-                    .any(|&other| other != candidate && copied(other).any(|copy| copy == candidate))
+            .filter(|(candidate, _)| {
+                !candidates.iter().any(|(other, _)| {
+                    other != candidate && copied(*other).any(|copy| copy == *candidate)
+                })
             })
-            .filter_map(|&candidate| {
-                let mut named = records
-                    .iter()
-                    .filter(|record| record.source_value() == Some(candidate));
-                named.next().filter(|_| named.next().is_none()).copied()
-            })
-            .filter(|seed| seed.id != self.record.id)
+            .map(|(_, record)| *record)
             .collect()
     }
 
-    /// The one or two directions of the linear pattern. The line blocks of
-    /// the interval give the directions with their reverse flags; without
-    /// them, the line references or display dimensions give the directions
-    /// without a sense.
+    /// The reverse flags of the flag word before the first direction's
+    /// reference (sldprt.md §2.3). Where the interval declares `moLineRef_w`,
+    /// the first declaration is that reference. Otherwise the reference is
+    /// found by its head: the flag word must be the only one within 400 bytes
+    /// before the first line block at `block` that u16 `0`, the reference's
+    /// instance token, an entity class declaration or instance token, an
+    /// instance token, u32 `2`, three bytes and two equal u32 values follow.
+    /// An instance token can take its long form.
+    fn reverse_flags(&self, block: usize) -> Option<[bool; 2]> {
+        const WINDOW: usize = 400;
+        let payload = &self.lane.native_payload;
+        let interval = u64_from_index(self.start)..u64_from_index(self.end);
+        let declaration = self
+            .lane
+            .classes
+            .iter()
+            .filter(|class| class.name == "moLineRef_w" && interval.contains(&class.offset))
+            .map(|class| class.offset)
+            .min();
+        if let Some(declaration) = declaration {
+            let word = usize::try_from(declaration)
+                .ok()?
+                .checked_sub(reverse_flags::LEN)?;
+            return flag_word(payload, word);
+        }
+        let mut heads = (self.start..block)
+            .rev()
+            .take(WINDOW - 1)
+            .filter_map(|word| reference_head(payload, word, block));
+        let flags = heads.next()?;
+        heads.next().is_none().then_some(flags)
+    }
+
+    /// The one or two directions of the linear pattern. One or two line
+    /// blocks in the interval give the lines of the directions in order, with
+    /// the reverse flags before the first direction's reference; otherwise
+    /// the line references or display dimensions give the directions without
+    /// a sense.
     fn directions(&self) -> Vec<PatternDirection> {
         let payload = &self.lane.native_payload;
-        if let Some(lines) = linear_pattern_lines(payload, self.start, self.end) {
-            return lines
-                .directions
-                .into_iter()
+        let blocks = line_blocks(payload, self.start, self.end);
+        if let Some(first) = blocks.first().filter(|_| blocks.len() <= 2) {
+            let flags = self.reverse_flags(first.start);
+            return blocks
+                .iter()
                 .zip([0, 1])
-                .map(|(line, index)| PatternDirection {
-                    line: without_rounding(line),
-                    reversed: lines.reversed.map(|flags| flags[index]),
+                .map(|(block, index)| PatternDirection {
+                    line: without_rounding(block.direction),
+                    reversed: flags.map(|flags| flags[index]),
                 })
                 .collect();
         }
@@ -482,6 +559,55 @@ impl<'a> Object<'a> {
             })
             .collect()
     }
+}
+
+/// The reverse flags of the flag word at `word` that u16 `0` follows.
+fn flag_word(payload: &[u8], word: usize) -> Option<[bool; 2]> {
+    let flag = |offset: usize| match payload.get(word.checked_add(offset)?)? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    };
+    let fixed = payload.get(word + reverse_flags::ZERO..word + reverse_flags::LEN)?;
+    let (zero, separator) = fixed.split_at(reverse_flags::ZERO_VALUE.len());
+    if zero != reverse_flags::ZERO_VALUE || separator != reverse_flags::SEPARATOR_VALUE {
+        return None;
+    }
+    Some([flag(reverse_flags::FIRST)?, flag(reverse_flags::SECOND)?])
+}
+
+/// The reverse flags of a flag word at `word` that the head of an
+/// `moLineRef_w` instance follows and that ends before `block`.
+fn reference_head(payload: &[u8], word: usize, block: usize) -> Option<[bool; 2]> {
+    let flags = flag_word(payload, word)?;
+    let token = |offset: usize| match View::u16_le_at(payload, offset)? {
+        LONG_TOKEN => View::u32_le_at(payload, offset + 2)
+            .is_some_and(|index| index & 0x8000_0000 != 0)
+            .then_some(offset + 6),
+        token => is_class_token(token).then_some(offset + 2),
+    };
+    let class = |offset: usize| {
+        if payload.get(offset..offset + CLASS_MARKER.len()) != Some(CLASS_MARKER) {
+            return None;
+        }
+        let length = usize::from(View::u16_le_at(payload, offset + CLASS_MARKER.len())?);
+        let name = offset + CLASS_MARKER.len() + 2;
+        let declared = payload.get(name..name + length)?;
+        (declared.starts_with(b"mo")
+            && declared
+                .iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_'))
+        .then_some(name + length)
+    };
+    let entity = token(word + reverse_flags::LEN)?;
+    let instance = class(entity).or_else(|| token(entity))?;
+    let count = token(instance)?;
+    if View::u32_le_at(payload, count) != Some(2) {
+        return None;
+    }
+    let pair = count + 4 + 3;
+    let value = View::u32_le_at(payload, pair)?;
+    (View::u32_le_at(payload, pair + 4) == Some(value) && pair + 8 <= block).then_some(flags)
 }
 
 #[cfg(test)]

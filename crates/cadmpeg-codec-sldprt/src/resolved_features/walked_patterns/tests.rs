@@ -44,6 +44,7 @@ fn pattern(name: &str, angle: f64) -> PatternSeeds {
         axis_reference: None,
         body_carrier: None,
         mirror_plane: None,
+        reverse: None,
         other_sources: false,
     }
 }

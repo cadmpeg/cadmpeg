@@ -2531,20 +2531,6 @@ Parsed by:
 | 20 | 4 | `marker` | `bytes[4]` | little | spec | four `ff` bytes at +20 · value `[255, 255, 255, 255]` |
 | 24 | 8 | `zero_scalar` | `bytes[8]` | little | spec | a zero f64 at +24 · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
 
-## `linear_pattern_line_block_prefix`
-
-Spec §2 · layout: byte offsets · size: 8 B
-
-Offsets begin at the end of the handle words; zero bytes and the moLineRef_w tail follow at +8.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `zero_word` | `bytes[4]` | little | spec | A zero u32 and a u32 version number follow the handle words · value `[0, 0, 0, 0]` |
-| 4 | 4 | `version` | `u32` | little | spec | A zero u32 and a u32 version number follow the handle words |
-
 ## `linear_pattern_reverse_flags`
 
 Spec §2 · layout: byte offsets · size: 6 B
@@ -2552,7 +2538,8 @@ Spec §2 · layout: byte offsets · size: 6 B
 Offsets begin at the reverse-flag u32; the first direction's reference follows at +6.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs`
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/patterns.rs`
+- `crates/cadmpeg-codec-sldprt/src/carchive/reader.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
