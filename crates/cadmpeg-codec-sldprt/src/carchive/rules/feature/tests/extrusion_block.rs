@@ -183,3 +183,59 @@ fn a_compact_drafted_tail_requires_its_version_and_start_specification() {
     bytes.truncate(32);
     assert_eq!(tail_len(&bytes, 10000), Ok(None));
 }
+
+fn slot_tail_len(bytes: &[u8], version: u32) -> Res<Option<usize>> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
+    super::super::second_slot_tail_len(&reader)
+}
+
+/// Twenty zero bytes, the u32 `flag`, `trailing` zero bytes and a declaration of `next`.
+fn second_slot_tail(trailing: usize, flag: u32, next: &str) -> Vec<u8> {
+    let mut bytes = vec![0; 20];
+    bytes.extend(flag.to_le_bytes());
+    bytes.extend(vec![0; trailing]);
+    bytes.extend(declaration(next));
+    bytes
+}
+
+#[test]
+fn a_tail_after_a_second_display_object_is_the_compact_tail_or_its_9000_form() {
+    let from_end = "moFromEndSpec_c";
+    assert_eq!(
+        slot_tail_len(&second_slot_tail(4, 1, from_end), 9000),
+        Ok(Some(28))
+    );
+    for version in [10000, 15000, 19000] {
+        assert_eq!(
+            slot_tail_len(&second_slot_tail(8, 1, from_end), version),
+            Ok(Some(32))
+        );
+    }
+}
+
+#[test]
+fn a_second_slot_tail_needs_its_length_flag_and_start_specification() {
+    let from_end = "moFromEndSpec_c";
+    assert_eq!(
+        slot_tail_len(&second_slot_tail(8, 1, from_end), 9000),
+        Ok(None)
+    );
+    assert_eq!(
+        slot_tail_len(&second_slot_tail(4, 1, from_end), 15000),
+        Ok(None)
+    );
+    assert_eq!(
+        slot_tail_len(&second_slot_tail(4, 0, from_end), 9000),
+        Ok(None)
+    );
+    assert_eq!(
+        slot_tail_len(&second_slot_tail(4, 1, "moEndSpec_c"), 9000),
+        Ok(None)
+    );
+    let mut one_slot = vec![0; 2];
+    one_slot.extend(second_slot_tail(8, 1, from_end));
+    assert_eq!(slot_tail_len(&one_slot, 15000), Ok(None));
+}

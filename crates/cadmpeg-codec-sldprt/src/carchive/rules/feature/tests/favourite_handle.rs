@@ -504,3 +504,41 @@ fn a_favourite_handle_in_a_sketch_before_9000_writes_8_bytes_after_its_flagged_s
     assert_eq!(favourite_handle_end_in(&bytes, 8000, true), Ok(end));
     assert_ne!(favourite_handle_end_in(&bytes, 8000, false), Ok(end));
 }
+
+/// A swVersion 9000 favourite handle with a zero flag word, `zeros` further zero bytes and the u32
+/// `word`, then a drafted extrusion block: its lead, zero bytes and, when `slot`, a display object in
+/// its pointer slot. Returns the bytes and the offset of the block.
+fn handle_before_drafted_block(zeros: usize, word: u32, slot: bool) -> (Vec<u8>, usize) {
+    let mut bytes = favourite_handle_head(40);
+    bytes.extend([0; 4]);
+    bytes.extend(vec![0; zeros]);
+    bytes.extend(word.to_le_bytes());
+    let block = bytes.len();
+    bytes.extend([0, 0, 1, 0, 0, 1, 0, 0]);
+    bytes.extend([0; 32]);
+    if slot {
+        bytes.extend(flange_display());
+    }
+    bytes.extend([0xaa; 96]);
+    (bytes, block)
+}
+
+#[test]
+fn a_9000_favourite_handle_ends_forty_bytes_after_its_flag_word_before_a_drafted_block() {
+    for word in [0, 0x7fed_9101] {
+        let (bytes, block) = handle_before_drafted_block(36, word, true);
+        assert_eq!(
+            favourite_handle_end_in(&bytes, 9000, false),
+            Ok(block),
+            "{word:#x}"
+        );
+    }
+}
+
+#[test]
+fn the_forty_byte_tail_needs_swversion_9000_and_an_object_in_the_slot() {
+    let (bytes, block) = handle_before_drafted_block(36, 0, true);
+    assert_eq!(favourite_handle_end_in(&bytes, 10000, false), Ok(block + 6));
+    let (bytes, block) = handle_before_drafted_block(36, 0, false);
+    assert_eq!(favourite_handle_end_in(&bytes, 9000, false), Ok(block + 6));
+}

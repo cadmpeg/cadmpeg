@@ -4,9 +4,11 @@
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::dimension::{display_object_at, DISPLAY};
 use super::feature::{
-    before_named_string, f64s, fill_rings_at, is76, isclass, list, objat, ver_or, FFFEFF,
-    FIRST_BLOCK_CONTAINER_VERSION,
+    before_named_string, f64s, fill_rings_at, is76, isclass, list, objat, ver_or,
+    EXTRUSION_OVERLAP_VERSION, FFFEFF, FIRST_BLOCK_CONTAINER_VERSION,
 };
+use crate::layout::extrusion_start_block as extrusion_block;
+use crate::layout::favourite_drafted_block_lead as drafted_lead;
 /// `favblock`: the length of a dimension's view block at `p`.
 pub(crate) fn favblock(reader: &Reader<'_>, pos: usize) -> Option<usize> {
     let second = reader.b;
@@ -99,6 +101,15 @@ fn sketch_favourite(r: &Reader<'_>) -> bool {
     before_named_string(r) && r.open.iter().any(|(class, _)| &**class == "sgSketch")
 }
 
+/// Whether a zero flag word, 36 zero bytes, a u32 and a drafted extrusion block (its lead and an
+/// object in its pointer slot) follow at the reader.
+fn drafted_block_follows(r: &Reader<'_>) -> bool {
+    let block = r.p + drafted_lead::BLOCK_LEAD;
+    r.zeros(r.p, drafted_lead::WORD)
+        && r.eq(block, &drafted_lead::BLOCK_LEAD_VALUE)
+        && objat(r, block + extrusion_block::POINTER_SLOT)
+}
+
 /// `moFavoriteHandle_c`.
 pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     if let Some(handle) = short_favhandle(r)? {
@@ -184,6 +195,11 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
             r.skip(l);
             return Ok(list(s));
         }
+    }
+    if version == EXTRUSION_OVERLAP_VERSION && drafted_block_follows(r) {
+        // A zero flag word, 36 zero bytes and a u32 before a drafted extrusion block.
+        r.skip(drafted_lead::BLOCK_LEAD);
+        return Ok(list(s));
     }
     if fill_rings_at(r, r.p) {
         // A fill pattern's ring block follows the last dimension's handle at

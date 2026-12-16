@@ -182,3 +182,59 @@ fn a_record_end_needs_u32_one_its_zero_bytes_and_an_object_after_them() {
         assert!(record_end_from(&bytes).is_err(), "{bytes:?}");
     }
 }
+
+/// Reads `bytes` as the bytes after an instance table; returns where the reader stands.
+fn instance_tail_from(bytes: &[u8]) -> Res<usize> {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
+    read_instance_tail(&mut reader)?;
+    Ok(reader.p)
+}
+
+/// `zeros` zero bytes, the little-endian u32 `flag` and an empty `CString`.
+fn instance_tail_bytes(zeros: usize, flag: u32) -> Vec<u8> {
+    let mut bytes = vec![0; zeros];
+    bytes.extend(flag.to_le_bytes());
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    bytes
+}
+
+#[test]
+fn an_instance_tail_is_48_zero_bytes_and_a_flag() {
+    for flag in [0, 1] {
+        assert_eq!(instance_tail_from(&instance_tail_bytes(48, flag)), Ok(52));
+    }
+}
+
+#[test]
+fn an_instance_tail_refuses_another_flag_or_a_short_zero_run() {
+    assert!(matches!(
+        instance_tail_from(&instance_tail_bytes(48, 2)),
+        Err(crate::carchive::reader::Stop::Bad(_))
+    ));
+    assert!(matches!(
+        instance_tail_from(&instance_tail_bytes(44, 1)),
+        Err(crate::carchive::reader::Stop::Bad(_))
+    ));
+}
+
+/// Whether `face_form_at` holds at the start of the u32 `word` and a declaration of `class`.
+fn face_form(word: u32, class: &str) -> Res<bool> {
+    let mut bytes = word.to_le_bytes().to_vec();
+    bytes.extend(crate::test_support::carchive::declaration(class));
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    face_form_at(&reader)
+}
+
+#[test]
+fn a_face_form_opens_with_a_flag_and_a_face_reference() {
+    for word in [0, 1] {
+        assert_eq!(face_form(word, "moSingleFaceRef_w"), Ok(true));
+    }
+    assert_eq!(face_form(2, "moSingleFaceRef_w"), Ok(false));
+    assert_eq!(face_form(1, "moSingleEdgeRef_w"), Ok(false));
+}

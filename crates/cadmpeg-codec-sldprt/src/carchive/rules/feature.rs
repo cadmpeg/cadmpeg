@@ -203,10 +203,14 @@ fn drafted_tail_len(reader: &Reader<'_>) -> Res<Option<usize>> {
 }
 
 fn drafted_block(reader: &mut Reader<'_>) -> Res<()> {
-    reader.skip(40);
+    reader.skip(extrusion_block_layout::POINTER_SLOT);
     reader.ptr(None)?;
     if isclass(reader, reader.p, DISPLAY)? {
         reader.ptr(Some(DISPLAY))?;
+        if let Some(tail) = second_slot_tail_len(reader)? {
+            reader.skip(tail);
+            return Ok(());
+        }
     }
     let Some(tail) = drafted_tail_len(reader)? else {
         return Err(bad("drafted extrusion block tail"));
@@ -215,7 +219,31 @@ fn drafted_block(reader: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
-const EXTRUSION_OVERLAP_VERSION: u32 = 9000;
+pub(crate) const EXTRUSION_OVERLAP_VERSION: u32 = 9000;
+
+/// The length of a drafted block's bytes after a second display object, which stands in the two
+/// bytes after the pointer slot, when a `moFromEndSpec_c` object follows them: the compact tail, or
+/// in files of `swVersion` 9000 its form with four trailing zero bytes.
+fn second_slot_tail_len(reader: &Reader<'_>) -> Res<Option<usize>> {
+    let (flag, trailing, len) = if ver_or(reader, 99999) == EXTRUSION_OVERLAP_VERSION {
+        (
+            second_slot_tail::FLAG,
+            second_slot_tail::TRAILING_ZEROS,
+            second_slot_tail::LEN,
+        )
+    } else {
+        (
+            compact_drafted_tail::FLAG,
+            compact_drafted_tail::TRAILING_ZEROS,
+            compact_drafted_tail::LEN,
+        )
+    };
+    Ok((reader.zeros(reader.p, flag)
+        && reader.pu32(reader.p + flag).ok() == Some(compact_drafted_tail::FLAG_VALUE)
+        && reader.zeros(reader.p + trailing, len - trailing)
+        && isclass(reader, reader.p + len, &["moFromEndSpec_c"])?)
+    .then_some(len))
+}
 
 fn face_block_start(reader: &Reader<'_>) -> Res<Option<usize>> {
     if reader.eq(reader.p, &[0, 0, 1, 1, 0]) && objat(reader, reader.p + 5) {
@@ -240,14 +268,18 @@ fn drafted_block_start(reader: &Reader<'_>) -> Res<Option<usize>> {
         if lead == SHORT_BLOCK_LEAD
             && (ver_or(reader, 99999) != EXTRUSION_OVERLAP_VERSION
                 || !reader.eq(start, &[0, 0, 1, 0])
-                || !objat(reader, start + 40)
-                || !isclass(reader, start + 40, &["moDisplayAngularDim_c"])?)
+                || !objat(reader, start + extrusion_block_layout::POINTER_SLOT)
+                || !isclass(
+                    reader,
+                    start + extrusion_block_layout::POINTER_SLOT,
+                    &["moDisplayAngularDim_c"],
+                )?)
         {
             continue;
         }
         if reader.zeros(start, DRAFTED_BLOCK_LEAD)
             && reader.eq(start + 4, &[0, 1, 0, 0])
-            && objat(reader, start + 40)
+            && objat(reader, start + extrusion_block_layout::POINTER_SLOT)
             && found.replace(start).is_some()
         {
             return Err(bad("ambiguous drafted extrusion block start"));
@@ -1297,7 +1329,9 @@ use crate::layout::detail_cabinet_link_tail as cabinet_link;
 use crate::layout::detail_folder_item_tail as folder_item_tail;
 use crate::layout::display_object_lead as display_lead;
 use crate::layout::extrusion_drafted_compact_tail as compact_drafted_tail;
+use crate::layout::extrusion_drafted_second_slot_tail as second_slot_tail;
 use crate::layout::extrusion_drafted_short_tail as drafted_tail;
+use crate::layout::extrusion_start_block as extrusion_block_layout;
 use crate::layout::feature_object_block_head as block_head;
 use crate::layout::flange_edge_data_lead as edge_lead;
 use crate::layout::flange_edge_zeros as edge_zeros;
@@ -3499,24 +3533,30 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
     }
     let oid = r.pu32(q)?;
     // Before 10000 the trailer holds two fewer zero bytes before its measure word and two more
-    // after the role, so the count and role stand two bytes earlier.
-    let (count_at, role_at) = if before_named_string(r) {
+    // after the role, so the count and role stand two bytes earlier; the placement flag keeps
+    // its place.
+    let (count_at, role_at, placement_at) = if before_named_string(r) {
         (
             trailer_before_10000::OPERAND_COUNT,
             trailer_before_10000::WORD,
+            trailer_before_10000::PLACEMENT,
         )
     } else {
-        (trailer::OPERAND_COUNT + x, trailer::WORD + x)
+        (
+            trailer::OPERAND_COUNT + x,
+            trailer::WORD + x,
+            trailer::PLACEMENT + x,
+        )
     };
     if tlen < count_at + U16_LEN {
         return Err(Stop::End(r.p));
     }
     let cnt = r.pu16(q + count_at)?;
-    if tlen < role_at + U32_LEN {
+    if tlen < placement_at + U16_LEN {
         return Err(Stop::End(r.p));
     }
     let role = r.pu32(q + role_at)?;
-    let placement = if r.pu16(q + role_at + U32_LEN)? == 1 && cnt != 0 {
+    let placement = if r.pu16(q + placement_at)? == 1 && cnt != 0 {
         V::List(f64s(r, PARAMETER_PLACEMENT_VALUES)?)
     } else {
         V::None
@@ -4711,7 +4751,7 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         uptoface(reader)?;
     } else if reader.eq(reader.p, &[0])
         && reader.eq(reader.p + 4, &[0, 1, 0, 0])
-        && objat(reader, reader.p + 40)
+        && objat(reader, reader.p + extrusion_block_layout::POINTER_SLOT)
     {
         drafted_block(reader)?;
     } else if block_after_zero_word(reader) {
@@ -8121,7 +8161,11 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
         reader.p = at;
     }
     reader.ptr(Some(PMARK))?;
-    hole_data::read_header(reader)?;
+    if hole_data::face_form_at(reader)? {
+        hole_data::read_face_form(reader)?;
+    } else {
+        hole_data::read_header(reader)?;
+    }
     reader.cstring()?;
     reader.cstring()?;
     reader.u32()?;
@@ -8152,7 +8196,7 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
         let x_value = reader.f64()?;
         inst.push(list(vec![V::from(cursor), V::from(x_value)]));
     }
-    reader.expect_zeros(52, "hole 52 zero")?;
+    hole_data::read_instance_tail(reader)?;
     reader.cstring()?;
     hole_data::read_catalog_words(reader)?;
     let catalog_data = hole_data::read_catalog_tail(reader)?;

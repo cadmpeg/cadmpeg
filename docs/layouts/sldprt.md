@@ -4830,11 +4830,11 @@ Parsed by:
 | 20 | 4 | `measure` | `u32` | little | spec | the relation code of the dimension's measure as a little-endian u32 at trailer +20 |
 | 24 | 2 | `operand_count` | `u16` | little | spec | the operand count as a little-endian u16 at trailer +24 |
 | 26 | 4 | `word` | `u32` | little | spec | a little-endian u32 at trailer +26 |
+| 30 | 2 | `placement` | `u16` | little | spec | In both forms the little-endian u16 at trailer +30 is the placement flag |
 
 Unstated regions:
 
 - `4..20` (16 B): Sixteen bytes.
-- `30..32` (2 B): Two bytes.
 
 ## `sketch_dimension_parameter_trailer_before_10000`
 
@@ -4850,12 +4850,13 @@ Parsed by:
 | 0 | 4 | `object_id` | `u32` | little | spec | the parameter's object identifier as a little-endian u32 at trailer +0 |
 | 22 | 2 | `operand_count` | `u16` | little | spec | the operand count stands at trailer +22 |
 | 24 | 4 | `word` | `u32` | little | spec | the u32 at trailer +24 |
+| 28 | 2 | `flag` | `u16` | little | spec | Before 10000 the u16 at trailer +28 is a separate word |
+| 30 | 2 | `placement` | `u16` | little | spec | In both forms the little-endian u16 at trailer +30 is the placement flag |
 
 Unstated regions:
 
 - `4..18` (14 B): Fourteen bytes.
 - `18..22` (4 B): The relation code of the measure, two bytes before its place in later files.
-- `28..32` (4 B): Four bytes.
 
 ## `sketch_external_handle_block_54`
 
@@ -6222,6 +6223,70 @@ Parsed by:
 | 24 | 4 | `second_sentinel` | `i32` | little | spec | the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes · value `-12345` |
 | 28 | 4 | `reserved` | `u32` | little | spec | the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes · value `0` |
 | 32 | 4 | `version` | `u32` | little | spec | its version word can be a multiple of 100 from 4400 |
+
+## `up_to_surface_short_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 75 B
+
+The bytes a swVersion 9000 up-to-surface end writes after its face references, before its moFromEndSpec_c object.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/endspec.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `first_identifier` | `u32` | little | spec | the target's two little-endian u32 identifiers |
+| 4 | 4 | `second_identifier` | `u32` | little | spec | the target's two little-endian u32 identifiers |
+| 8 | 3 | `lead` | `bytes[3]` | little | spec | the 67-byte remainder of the extrusion's block: `01 00 00` · value `[1, 0, 0]` |
+| 11 | 8 | `surface_offset` | `f64` | little | spec | `01 00 00`, the f64 offset, 48 zero bytes |
+| 19 | 48 | `zeros` | `bytes[48]` | little | spec | the f64 offset, 48 zero bytes |
+| 67 | 4 | `flag` | `u32` | little | spec | 48 zero bytes, u32 `0` or `1` and four zero bytes |
+| 71 | 4 | `trailing_zeros` | `bytes[4]` | little | spec | u32 `0` or `1` and four zero bytes |
+
+## `favourite_drafted_block_lead`
+
+Spec §Dimension display objects · layout: byte offsets · size: 52 B
+
+The tail of a swVersion 9000 favourite handle before a drafted extrusion block, with the block's first eight bytes.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/favhandle.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `flag` | `u32` | little | spec | a zero flag word, 36 zero bytes and a little-endian u32 of any value · value `0` |
+| 4 | 36 | `zeros` | `bytes[36]` | little | spec | a zero flag word, 36 zero bytes and a little-endian u32 of any value |
+| 40 | 4 | `word` | `u32` | little | spec | a zero flag word, 36 zero bytes and a little-endian u32 of any value |
+| 44 | 8 | `block_lead` | `bytes[8]` | little | spec | whose lead `00 00 01 00 00 01 00 00` follows them · value `[0, 0, 1, 0, 0, 1, 0, 0]` |
+
+## `hole_instance_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 52 B
+
+The bytes after a Hole Wizard data record's instance table, before its CString.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/hole_data.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 48 | `zeros` | `bytes[48]` | little | spec | *n* entries of a u32 index and an f64, 48 zero bytes |
+| 48 | 4 | `flag` | `u32` | little | spec | 48 zero bytes, a little-endian u32 (`0` or `1`; open item EV-150) |
+
+## `extrusion_drafted_second_slot_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 28 B
+
+The bytes of a swVersion 9000 drafted block after a second display object, before its moFromEndSpec_c object.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 20 | `leading_zeros` | `bytes[20]` | little | spec | 20 zero bytes, a little-endian u32 flag `1`, and four zero bytes |
+| 20 | 4 | `flag` | `u32` | little | spec | 20 zero bytes, a little-endian u32 flag `1`, and four zero bytes · value `1` |
+| 24 | 4 | `trailing_zeros` | `bytes[4]` | little | spec | 20 zero bytes, a little-endian u32 flag `1`, and four zero bytes |
 
 ## Not tabulated
 

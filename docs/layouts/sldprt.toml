@@ -17073,10 +17073,12 @@ type = "u32"
 source = "spec"
 anchor = "a little-endian u32 at trailer +26"
 
-[[record.gap]]
+[[record.field]]
+name = "placement"
 offset = 30
-size = 2
-note = "Two bytes."
+type = "u16"
+source = "spec"
+anchor = "In both forms the little-endian u16 at trailer +30 is the placement flag"
 
 [[record]]
 name = "sketch_dimension_parameter_trailer_before_10000"
@@ -17119,10 +17121,19 @@ type = "u32"
 source = "spec"
 anchor = "the u32 at trailer +24"
 
-[[record.gap]]
+[[record.field]]
+name = "flag"
 offset = 28
-size = 4
-note = "Four bytes."
+type = "u16"
+source = "spec"
+anchor = "Before 10000 the u16 at trailer +28 is a separate word"
+
+[[record.field]]
+name = "placement"
+offset = 30
+type = "u16"
+source = "spec"
+anchor = "In both forms the little-endian u16 at trailer +30 is the placement flag"
 
 [[record]]
 name = "sketch_external_handle_block_54"
@@ -20654,3 +20665,159 @@ offset = 32
 type = "u32"
 source = "spec"
 anchor = "its version word can be a multiple of 100 from 4400"
+
+[[record]]
+name = "up_to_surface_short_tail"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "In files of `swVersion` 9000 the face references are followed by the target's two little-endian u32 identifiers"
+size = 75
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/endspec.rs"
+note = "The bytes a swVersion 9000 up-to-surface end writes after its face references, before its moFromEndSpec_c object."
+
+[[record.field]]
+name = "first_identifier"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the target's two little-endian u32 identifiers"
+
+[[record.field]]
+name = "second_identifier"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the target's two little-endian u32 identifiers"
+
+[[record.field]]
+name = "lead"
+offset = 8
+type = "bytes[3]"
+source = "spec"
+anchor = "the 67-byte remainder of the extrusion's block: `01 00 00`"
+value = [1, 0, 0]
+
+[[record.field]]
+name = "surface_offset"
+offset = 11
+type = "f64"
+source = "spec"
+anchor = "`01 00 00`, the f64 offset, 48 zero bytes"
+
+[[record.field]]
+name = "zeros"
+offset = 19
+type = "bytes[48]"
+source = "spec"
+anchor = "the f64 offset, 48 zero bytes"
+
+[[record.field]]
+name = "flag"
+offset = 67
+type = "u32"
+source = "spec"
+anchor = "48 zero bytes, u32 `0` or `1` and four zero bytes"
+
+[[record.field]]
+name = "trailing_zeros"
+offset = 71
+type = "bytes[4]"
+source = "spec"
+anchor = "u32 `0` or `1` and four zero bytes"
+
+[[record]]
+name = "favourite_drafted_block_lead"
+kind = "byte"
+section = "Dimension display objects"
+anchor = "a zero flag word, 36 zero bytes and a little-endian u32 of any value before a drafted extrusion block"
+size = 52
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/favhandle.rs"
+note = "The tail of a swVersion 9000 favourite handle before a drafted extrusion block, with the block's first eight bytes."
+
+[[record.field]]
+name = "flag"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "a zero flag word, 36 zero bytes and a little-endian u32 of any value"
+value = 0
+
+[[record.field]]
+name = "zeros"
+offset = 4
+type = "bytes[36]"
+source = "spec"
+anchor = "a zero flag word, 36 zero bytes and a little-endian u32 of any value"
+
+[[record.field]]
+name = "word"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "a zero flag word, 36 zero bytes and a little-endian u32 of any value"
+
+[[record.field]]
+name = "block_lead"
+offset = 44
+type = "bytes[8]"
+source = "spec"
+anchor = "whose lead `00 00 01 00 00 01 00 00` follows them"
+value = [0, 0, 1, 0, 0, 1, 0, 0]
+
+[[record]]
+name = "hole_instance_tail"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "48 zero bytes, a little-endian u32 (`0` or `1`; open item EV-150)"
+size = 52
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/hole_data.rs"
+note = "The bytes after a Hole Wizard data record's instance table, before its CString."
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[48]"
+source = "spec"
+anchor = "*n* entries of a u32 index and an f64, 48 zero bytes"
+
+[[record.field]]
+name = "flag"
+offset = 48
+type = "u32"
+source = "spec"
+anchor = "48 zero bytes, a little-endian u32 (`0` or `1`; open item EV-150)"
+
+[[record]]
+name = "extrusion_drafted_second_slot_tail"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "the second-slot drafted tail of 28 bytes"
+size = 28
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+note = "The bytes of a swVersion 9000 drafted block after a second display object, before its moFromEndSpec_c object."
+
+[[record.field]]
+name = "leading_zeros"
+offset = 0
+type = "bytes[20]"
+source = "spec"
+anchor = "20 zero bytes, a little-endian u32 flag `1`, and four zero bytes"
+
+[[record.field]]
+name = "flag"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "20 zero bytes, a little-endian u32 flag `1`, and four zero bytes"
+value = 1
+
+[[record.field]]
+name = "trailing_zeros"
+offset = 24
+type = "bytes[4]"
+source = "spec"
+anchor = "20 zero bytes, a little-endian u32 flag `1`, and four zero bytes"
