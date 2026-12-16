@@ -187,6 +187,7 @@ fn decoded_scale_feature_states_per_axis_factors_and_reports_the_selection() {
     assert!(charged(&result, SolidEdgeLossCode::ScaleBodyUnread));
     assert!(charged(&result, SolidEdgeLossCode::ScaleOriginUnread));
     assert!(!charged(&result, SolidEdgeLossCode::ScaleFactorInvalid));
+    assert!(result.ir().design.features[0].unstated.is_none());
 }
 
 #[test]
@@ -198,6 +199,10 @@ fn unresolved_scale_factor_keeps_the_feature_untyped_and_reports_it() {
         [Some(0.0), Some(3.0), Some(4.0)],
     ] {
         let result = decode(factors);
+        assert_eq!(
+            result.ir().design.features[0].unstated,
+            Some(cadmpeg_ir::topology::Unstated::Members)
+        );
         let FeatureOperation::TransformBodies(transform) =
             &result.ir().design.features[0].definition.operation
         else {

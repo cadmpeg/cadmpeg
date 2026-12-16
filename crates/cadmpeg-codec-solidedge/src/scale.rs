@@ -73,6 +73,7 @@ pub(crate) fn project(
             }
             value
         });
+        let partial = factors.iter().any(Option::is_none);
         let center = slot(&object, end, scale_body::ORIGIN)
             .ok()
             .and_then(|id| cluster.object(id))
@@ -148,6 +149,9 @@ pub(crate) fn project(
             .find(|feature| feature.id == feature_id(entry.object))
         {
             feature.definition.operation = operation;
+            if partial {
+                feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+            }
         }
     }
 }
