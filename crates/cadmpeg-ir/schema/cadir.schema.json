@@ -13221,7 +13221,7 @@
           }
         },
         "evaluations": {
-          "description": "The evaluations: the states of the scopes other than their current states.",
+          "description": "The evaluations: the states of the scopes other than their current states, and aliases of current states.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Evaluation"

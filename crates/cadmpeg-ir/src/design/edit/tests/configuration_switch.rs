@@ -383,6 +383,58 @@ fn switching_the_active_configuration_exchanges_each_extent() {
 }
 
 #[test]
+fn switching_replaces_an_alias_of_the_outgoing_current_state() {
+    let mut document = configured();
+    let alias = id("evaluation", 8);
+    document.design.evaluations.push(evaluation(
+        8,
+        Evaluated::State(after(3)),
+        Some(configuration(1)),
+        Some(StateContent {
+            base: StateBase::Current(after(3)),
+            delta: StateDelta::default(),
+        }),
+    ));
+    let dependent = document
+        .design
+        .evaluations
+        .iter_mut()
+        .find(|evaluation| evaluation.id == id("evaluation", 6))
+        .unwrap();
+    dependent.content.as_mut().unwrap().base = StateBase::Evaluation(alias.clone());
+    let chained = document.resolved(&id("evaluation", 6)).unwrap();
+    for active in [2, 1, 2] {
+        document
+            .edit(&crate::report::strictness::Strictness::default())
+            .unwrap()
+            .set_active_configuration(&definition(), &configuration(active))
+            .unwrap();
+        assert!(document
+            .design
+            .evaluations
+            .iter()
+            .all(|evaluation| evaluation.id != alias));
+        let written: Vec<_> = document
+            .design
+            .evaluations
+            .iter()
+            .filter(|evaluation| {
+                evaluation.configuration == Some(configuration(1))
+                    && evaluation.of == Evaluated::State(after(3))
+            })
+            .collect();
+        assert_eq!(written.len(), usize::from(active == 2));
+        for evaluation in written {
+            assert_eq!(
+                document.resolved(&evaluation.id).unwrap().records.bodies,
+                vec![body(1)]
+            );
+        }
+        assert_eq!(document.resolved(&id("evaluation", 6)).unwrap(), chained);
+    }
+}
+
+#[test]
 fn switching_exchanges_every_current_state_of_the_scope() {
     let mut document = configured();
     document

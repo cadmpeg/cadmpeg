@@ -4770,7 +4770,7 @@ The table below lists each given-up part kind and its rule:
 
 A sketch group lists as unproduced only the bodies of definitions within its scope span. Body ownership outside that span remains in the model and reports `design.scope-body-unspanned` for each definition with bodies, while the group retains its sketches.
 
-A Base Feature scope binds first to the history of its body entity suffixes: each suffix selects one body-binding row in the same native occurrence, and all selected rows must identify the same candidate BREP history. This binding takes precedence over a body-binding row after the scope.
+A Base Feature scope binds first to the history of its body entity suffixes: each suffix selects one body-binding row in the same native occurrence, and all selected rows must identify the same candidate BREP history. This binding takes precedence over a body-binding row after the scope. The current state at a stored Base Feature is the state after that feature. Its explicit after-state evaluation uses the current state at the same position as its base and has an empty delta. This rule applies to both primary-BREP body identities and blob-qualified body identities.
 
 ## 5. Manufacture XML
 

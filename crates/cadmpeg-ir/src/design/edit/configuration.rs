@@ -425,7 +425,9 @@ impl CadIr {
 
     /// Writes one current state's outgoing extent into an evaluation of the
     /// outgoing configuration at the state's position, and rebases the
-    /// evaluations and process states based on that state onto it.
+    /// evaluations and process states based on that state onto it. An alias of
+    /// the current state gives its place and its dependents to the written
+    /// evaluation.
     fn write_outgoing(
         &mut self,
         scope: &ProductDefinitionId,
@@ -474,22 +476,30 @@ impl CadIr {
             }),
             native_ref: current.native_ref.clone(),
         };
-        let from_current = StateBase::Current(current.at.clone());
+        let mut replaced = vec![StateBase::Current(current.at.clone())];
+        self.design.evaluations.retain(|evaluation| {
+            let alias = &evaluation.scope == scope
+                && evaluation.configuration.as_ref() == Some(outgoing)
+                && evaluation.of == written.of;
+            if alias {
+                replaced.push(StateBase::Evaluation(evaluation.id.clone()));
+            }
+            !alias
+        });
+        let to_written = StateBase::Evaluation(id);
         for evaluation in &mut self.design.evaluations {
             if &evaluation.scope != scope {
                 continue;
             }
             if let Some(content) = &mut evaluation.content {
-                if content.base == from_current {
-                    content.base = StateBase::Evaluation(id.clone());
+                if replaced.contains(&content.base) {
+                    content.base = to_written.clone();
                 }
             }
         }
-        rebase_process(
-            &mut self.process,
-            &from_current,
-            &StateBase::Evaluation(id.clone()),
-        );
+        for base in &replaced {
+            rebase_process(&mut self.process, base, &to_written);
+        }
         self.design.evaluations.push(written);
         Ok(())
     }
