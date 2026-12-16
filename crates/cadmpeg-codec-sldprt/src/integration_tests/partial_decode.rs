@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One unreadable part of a document costs that part (spec §3.3).
 
-use crate::test_support::container::{compound_with_stream, make_block, sldprt_with_body};
+use crate::test_support::container::{
+    cfb_sector_mut, compound_with_stream, make_block, sldprt_with_body,
+};
 use crate::test_support::parasolid::{parasolid_with_body, triangle_body};
 use crate::SldprtCodec;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -11,7 +13,6 @@ use cadmpeg_test_support::bytes::put_u32;
 use cadmpeg_test_support::EditableDecodeResult;
 use std::io::Cursor;
 
-const SECTOR: usize = 512;
 const PARTITION: &str = "Config-0-Partition";
 
 fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
@@ -36,11 +37,6 @@ fn names_a_stub(decoded: &EditableDecodeResult, loss: &LossNote) -> bool {
     decoded.ir().native.0["sldprt"].arenas()["unknowns"]
         .iter()
         .any(|stub| loss.message.contains(&format!(" record={}: ", stub.id())))
-}
-
-fn sector_mut(file: &mut [u8], sector: usize) -> &mut [u8] {
-    let start = (sector + 1) * SECTOR;
-    &mut file[start..start + SECTOR]
 }
 
 /// The shared CFB fixture with a second regular stream, `Config-0-Partition`,
@@ -71,7 +67,7 @@ fn a_cfb_stream_whose_chain_cannot_be_followed_costs_that_stream() {
     assert!(unreadable(&baseline).is_empty());
 
     let mut file = compound_with_partition();
-    put_u32(sector_mut(&mut file, 9), 4, 1);
+    put_u32(cfb_sector_mut(&mut file, 9), 4, 1);
     let decoded = decode(file);
     assert_eq!(decoded.ir().geometry, baseline.ir().geometry);
     let [loss] = unreadable(&decoded)[..] else {
@@ -109,7 +105,7 @@ fn a_cfb_stream_whose_chain_cannot_be_followed_costs_that_stream() {
 #[test]
 fn an_unread_partition_stream_is_not_reported_as_absent() {
     let mut file = compound_with_partition();
-    put_u32(sector_mut(&mut file, 9), 10 * 4, 10);
+    put_u32(cfb_sector_mut(&mut file, 9), 10 * 4, 10);
     let decoded = decode(file);
     assert!(decoded.ir().geometry.faces.is_empty());
     let [loss] = unreadable(&decoded)[..] else {
@@ -130,7 +126,7 @@ fn an_unread_partition_stream_is_not_reported_as_absent() {
 #[test]
 fn an_unterminated_cfb_stream_chain_is_read_and_reported() {
     let mut file = compound_with_partition();
-    put_u32(sector_mut(&mut file, 9), 17 * 4, 0xdead_beef);
+    put_u32(cfb_sector_mut(&mut file, 9), 17 * 4, 0xdead_beef);
     let decoded = decode(file.clone());
     assert_eq!(
         decoded.ir().geometry,

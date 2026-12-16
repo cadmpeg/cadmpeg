@@ -109,13 +109,9 @@ const DCL_WINDOW: usize = 4096;
 /// codes literals with the fixed literal code), a dictionary-size byte (`4`,
 /// `5` or `6`: a 1, 2 or 4 KiB window), and an LSB-first bit stream of
 /// literals and copies that ends at the copy length 519. `source` may extend
-/// past the member. Returns the expanded bytes and the byte count the member
-/// occupies. `spec` is charged through [`DecodeContext::begin_expand`].
-pub fn explode_dcl_member_owned(
-    ctx: &DecodeContext<'_>,
-    source: View<'_>,
-    spec: ExpandSpec,
-) -> Result<(Vec<u8>, usize), CodecError> {
+/// past the member. The output is charged as [`ExpandSpec::Unknown`] through
+/// [`DecodeContext::begin_expand`].
+pub fn explode_dcl_owned(ctx: &DecodeContext<'_>, source: View<'_>) -> Result<Vec<u8>, CodecError> {
     let mut bits = DclBits::new(source.window());
     let literal_mode = bits.take(8)?;
     if literal_mode > 1 {
@@ -129,24 +125,21 @@ pub fn explode_dcl_member_owned(
             "DCL implode header names dictionary code {dictionary}"
         )));
     }
-    let dictionary = u8::try_from(dictionary)
-        .map_err(|_| CodecError::Malformed("DCL dictionary code overflow".into()))?;
     let literals = (literal_mode == 1).then(|| DclCode::new(&DCL_LITERAL_RUNS));
     let lengths = DclCode::new(&DCL_LENGTH_RUNS);
     let distances = DclCode::new(&DCL_DISTANCE_RUNS);
-    let mut output = DclOutput::new(ctx.begin_expand(spec)?);
+    let mut output = DclOutput::new(ctx.begin_expand(ExpandSpec::Unknown)?);
     loop {
         if bits.take(1)? == 0 {
             let literal = match &literals {
                 Some(code) => code.decode(&mut bits)?,
-                None => u8::try_from(bits.take(8)?)
-                    .map_err(|_| CodecError::Malformed("DCL literal overflow".into()))?,
+                None => bits.take(8)?,
             };
             output.push(literal)?;
             continue;
         }
         let symbol = usize::from(lengths.decode(&mut bits)?);
-        let length = DCL_LENGTH_BASE[symbol] + bits.take(DCL_LENGTH_EXTRA[symbol])?;
+        let length = DCL_LENGTH_BASE[symbol] + u16::from(bits.take(DCL_LENGTH_EXTRA[symbol])?);
         if length == DCL_END_LENGTH {
             break;
         }
@@ -156,47 +149,32 @@ pub fn explode_dcl_member_owned(
             + 1;
         output.copy(distance, usize::from(length))?;
     }
-    Ok((output.finish()?, bits.consumed()))
+    output.finish()
 }
 
 /// An LSB-first bit reader over one DCL member.
 struct DclBits<'a> {
     input: &'a [u8],
-    consumed: usize,
-    buffer: u32,
-    count: u8,
+    position: usize,
 }
 
 impl<'a> DclBits<'a> {
     fn new(input: &'a [u8]) -> Self {
-        Self {
-            input,
-            consumed: 0,
-            buffer: 0,
-            count: 0,
-        }
+        Self { input, position: 0 }
     }
 
     /// The next `need` bits, `need` at most 8, first bit lowest.
-    fn take(&mut self, need: u8) -> Result<u16, CodecError> {
-        while self.count < need {
-            let byte = *self
+    fn take(&mut self, need: u8) -> Result<u8, CodecError> {
+        let mut value = 0;
+        for shift in 0..need {
+            let byte = self
                 .input
-                .get(self.consumed)
+                .get(self.position / 8)
                 .ok_or_else(|| CodecError::Malformed("truncated DCL implode member".into()))?;
-            self.consumed += 1;
-            self.buffer |= u32::from(byte) << self.count;
-            self.count += 8;
+            value |= ((byte >> (self.position % 8)) & 1) << shift;
+            self.position += 1;
         }
-        let value = self.buffer & ((1 << need) - 1);
-        self.buffer >>= need;
-        self.count -= need;
-        u16::try_from(value).map_err(|_| CodecError::Malformed("DCL bit field overflow".into()))
-    }
-
-    /// The bytes read: the unread bits of the last byte are its padding.
-    fn consumed(&self) -> usize {
-        self.consumed
+        Ok(value)
     }
 }
 
@@ -242,7 +220,7 @@ impl DclCode {
         let mut first = 0_u16;
         let mut index = 0_u16;
         for &count in &self.counts[1..] {
-            code |= bits.take(1)? ^ 1;
+            code |= u16::from(bits.take(1)? ^ 1);
             if code < first + count {
                 return Ok(self.symbols[usize::from(index + code - first)]);
             }

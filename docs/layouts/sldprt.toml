@@ -763,46 +763,6 @@ source = "spec"
 anchor = "the complete zlib-member byte count as u32 LE"
 
 [[record]]
-name = "imploded_member_header"
-parsed_by = ["crates/cadmpeg-container/src/compression.rs", "crates/cadmpeg-codec-sldprt/src/container.rs"]
-kind = "byte"
-section = "1"
-anchor = "stores its Parasolid transmit"
-size = 2
-note = "Fixed prefix only; the LSB-first bit stream of literals and copies follows and ends at the copy length 519."
-
-[[record.field]]
-name = "literal_mode"
-offset = 0
-type = "u8"
-source = "spec"
-anchor = "the literal mode at +0"
-
-[[record.field]]
-name = "dictionary_code"
-offset = 1
-type = "u8"
-source = "spec"
-anchor = "the dictionary code at +1"
-
-[[record]]
-name = "counted_imploded_body_stream"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/container.rs"
-kind = "byte"
-section = "1"
-anchor = "or a u32 LE byte count"
-size = 4
-endianness = "little"
-note = "Fixed prefix only; the implode member follows at +4. The uncounted form holds the member at +0 (CM-20)."
-
-[[record.field]]
-name = "exploded_size"
-offset = 0
-type = "u32"
-source = "spec"
-anchor = "a u32 LE byte count at +0"
-
-[[record]]
 name = "parasolid_chain_section_header"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/parasolid.rs"
 kind = "byte"

@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::compression::explode_dcl_member_owned;
-use cadmpeg_core::decode::{
-    DecodeArena, DecodeContext, DecodePolicy, ExpandSpec, ResourceDimension,
-};
+use crate::compression::explode_dcl_owned;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
 
 /// The DCL reference member: uncoded literals, a 1 KiB dictionary, two
 /// literals and one overlapping copy.
 const AIAIAIAIAIAIA: &[u8] = &[0x00, 0x04, 0x82, 0x24, 0x25, 0x8f, 0x80, 0x7f];
 
-fn explode(bytes: &[u8], spec: ExpandSpec) -> Result<(Vec<u8>, usize), CodecError> {
+fn explode(bytes: &[u8]) -> Result<Vec<u8>, CodecError> {
     let arena = DecodeArena::new();
     let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service())?;
-    explode_dcl_member_owned(&ctx, root, spec)
+    explode_dcl_owned(&ctx, root)
 }
 
 /// An LSB-first bit writer: the first bit written is the lowest bit of the
@@ -69,19 +67,16 @@ impl Bits {
 
 #[test]
 fn the_reference_member_explodes() {
-    let (output, consumed) =
-        explode(AIAIAIAIAIAIA, ExpandSpec::Exact(13)).expect("the reference member explodes");
+    let output = explode(AIAIAIAIAIAIA).expect("the reference member explodes");
     assert_eq!(output, b"AIAIAIAIAIAIA");
-    assert_eq!(consumed, AIAIAIAIAIAIA.len());
 }
 
 #[test]
 fn bytes_after_the_end_marker_are_not_read() {
     let mut bytes = AIAIAIAIAIAIA.to_vec();
     bytes.extend_from_slice(b"suffix");
-    let (output, consumed) = explode(&bytes, ExpandSpec::Unknown).expect("the member explodes");
+    let output = explode(&bytes).expect("the member explodes");
     assert_eq!(output, b"AIAIAIAIAIAIA");
-    assert_eq!(consumed, AIAIAIAIAIAIA.len());
 }
 
 /// Three uncoded literals, then a copy of length 3 (length symbol 0, code
@@ -97,21 +92,56 @@ fn uncoded_literals_and_a_copy_explode() {
     bits.code("11");
     bits.code("11");
     bits.value(2, 4);
-    let (output, _) = explode(&bits.end(), ExpandSpec::Unknown).expect("the member explodes");
+    let output = explode(&bits.end()).expect("the member explodes");
     assert_eq!(output, b"abcabc");
 }
 
-/// Coded literals: the space has the canonical code `0000` and `e` the code
-/// `00100`.
+/// A copy of length 2 (length symbol 1, code `010`) takes two low distance
+/// bits whatever the dictionary: distance symbol 0 and the low bits 1 make
+/// the distance 2.
+#[test]
+fn a_copy_of_length_two_takes_two_low_distance_bits() {
+    let mut bits = Bits::member(0, 6);
+    for byte in *b"ab" {
+        bits.literal(byte);
+    }
+    bits.value(1, 1);
+    bits.code("101");
+    bits.code("11");
+    bits.value(1, 2);
+    let output = explode(&bits.end()).expect("the member explodes");
+    assert_eq!(output, b"abab");
+}
+
+/// Distance symbol 1 (code `0100`) with the four low bits 3 of the 1 KiB
+/// dictionary makes the distance 16 + 3 + 1 = 20.
+#[test]
+fn a_distance_symbol_above_zero_explodes() {
+    let mut bits = Bits::member(0, 4);
+    let literals: Vec<u8> = (b'a'..=b't').collect();
+    for &byte in &literals {
+        bits.literal(byte);
+    }
+    bits.value(1, 1);
+    bits.code("11");
+    bits.code("1011");
+    bits.value(3, 4);
+    let output = explode(&bits.end()).expect("the member explodes");
+    assert_eq!(&output[..20], literals.as_slice());
+    assert_eq!(&output[20..], b"abc");
+}
+
+/// Coded literals: the space has the canonical code `0000`, `e` the code
+/// `00100` and `A` the code `011100`.
 #[test]
 fn coded_literals_explode() {
     let mut bits = Bits::member(1, 6);
-    bits.value(0, 1);
-    bits.code("1111");
-    bits.value(0, 1);
-    bits.code("11011");
-    let (output, _) = explode(&bits.end(), ExpandSpec::Unknown).expect("the member explodes");
-    assert_eq!(output, b" e");
+    for stored in ["1111", "11011", "100011"] {
+        bits.value(0, 1);
+        bits.code(stored);
+    }
+    let output = explode(&bits.end()).expect("the member explodes");
+    assert_eq!(output, b" eA");
 }
 
 #[test]
@@ -124,7 +154,7 @@ fn a_header_outside_the_format_is_refused() {
         let mut bytes = header.to_vec();
         bytes.extend_from_slice(&AIAIAIAIAIAIA[2..]);
         assert!(matches!(
-            explode(&bytes, ExpandSpec::Unknown),
+            explode(&bytes),
             Err(CodecError::Malformed(message)) if message.contains(expected)
         ));
     }
@@ -139,7 +169,7 @@ fn a_copy_before_the_start_of_the_output_is_refused() {
     bits.code("11");
     bits.value(1, 4);
     assert!(matches!(
-        explode(&bits.end(), ExpandSpec::Unknown),
+        explode(&bits.end()),
         Err(CodecError::Malformed(message))
             if message.contains("distance 2 reaches before the start of the 1-byte output")
     ));
@@ -149,7 +179,7 @@ fn a_copy_before_the_start_of_the_output_is_refused() {
 fn a_member_without_its_end_marker_is_refused() {
     for end in [1, 5, AIAIAIAIAIAIA.len() - 1] {
         assert!(matches!(
-            explode(&AIAIAIAIAIAIA[..end], ExpandSpec::Unknown),
+            explode(&AIAIAIAIAIAIA[..end]),
             Err(CodecError::Malformed(message)) if message == "truncated DCL implode member"
         ));
     }
@@ -157,13 +187,12 @@ fn a_member_without_its_end_marker_is_refused() {
 
 #[test]
 fn the_output_is_held_to_the_expansion_limits() {
-    assert!(explode(AIAIAIAIAIAIA, ExpandSpec::Exact(12)).is_err());
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();
     policy.limits.max_decompressed_bytes_per_expand = 12;
     let (ctx, root) = DecodeContext::from_root_bytes(AIAIAIAIAIAIA, &arena, &policy).expect("root");
-    let error = explode_dcl_member_owned(&ctx, root, ExpandSpec::Unknown)
-        .expect_err("the per-expansion limit refuses the output");
+    let error =
+        explode_dcl_owned(&ctx, root).expect_err("the per-expansion limit refuses the output");
     assert!(matches!(error, CodecError::ResourceLimit(limit)
         if limit.dimension == ResourceDimension::DecompressedBytes && limit.limit == 12));
 }

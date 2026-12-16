@@ -258,34 +258,6 @@ Parsed by:
 | 16 | 4 | `uncompressed_size` | `u32` | little | spec | followed by the uncompressed byte count as u32 LE |
 | 20 | 4 | `zlib_member_size` | `u32` | little | spec | the complete zlib-member byte count as u32 LE |
 
-## `imploded_member_header`
-
-Spec §1 · layout: byte offsets · size: 2 B
-
-Fixed prefix only; the LSB-first bit stream of literals and copies follows and ends at the copy length 519.
-
-Parsed by:
-- `crates/cadmpeg-container/src/compression.rs`
-- `crates/cadmpeg-codec-sldprt/src/container.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `literal_mode` | `u8` | — | spec | the literal mode at +0 |
-| 1 | 1 | `dictionary_code` | `u8` | — | spec | the dictionary code at +1 |
-
-## `counted_imploded_body_stream`
-
-Spec §1 · layout: byte offsets · size: 4 B
-
-Fixed prefix only; the implode member follows at +4. The uncounted form holds the member at +0 (CM-20).
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/container.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `exploded_size` | `u32` | little | spec | a u32 LE byte count at +0 |
-
 ## `parasolid_chain_section_header`
 
 Spec §1 · layout: byte offsets · size: 20 B

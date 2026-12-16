@@ -720,6 +720,7 @@ fn a_given_up_container_part_names_the_partition_of_its_configuration() {
         ),
         (container::COMPOUND_STREAM_PART, "Config-4-Properties"),
         ("parasolid-site", "Contents/Config-5-Partition"),
+        (container::COMPOUND_STREAM_PART, "Contents/Config-6-Body"),
     ]
     .map(|(kind, name)| {
         ctx.give_up_part(
@@ -736,9 +737,26 @@ fn a_given_up_container_part_names_the_partition_of_its_configuration() {
         )
         .unwrap()
     });
+    let mut scan = container::ContainerScan {
+        source_image: &[],
+        version: None,
+        blocks: Vec::new(),
+        directory: Vec::new(),
+        cache_cells: Vec::new(),
+        compound_streams: Vec::new(),
+        solidworks: container::SolidWorksEnvelopeScan::default(),
+        given_up: Vec::new(),
+        noncanonical: Vec::new(),
+        configuration_bodies: false,
+    };
     assert_eq!(
-        super::super::partitions_given_up(&parts),
+        super::super::partitions_given_up(&scan, &parts),
         std::collections::BTreeSet::from([2])
+    );
+    scan.configuration_bodies = true;
+    assert_eq!(
+        super::super::partitions_given_up(&scan, &parts),
+        std::collections::BTreeSet::from([2, 6])
     );
 }
 

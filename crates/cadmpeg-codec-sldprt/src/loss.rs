@@ -500,6 +500,9 @@ pub(crate) enum SldprtLossCode {
     /// The compound document admits a noncanonical CFB encoding that every
     /// stream it names is read past.
     ContainerNoncanonical,
+    /// The u32 count before the implode member of a configuration body
+    /// stream differs from the length the member explodes to (spec §1).
+    ContainerBodyCountMismatch,
     /// Preserved source image required for a byte-exact write was unavailable.
     SourcePreservedImageUnavailable,
     /// The source dialect identity is not verified.
@@ -1063,6 +1066,7 @@ impl SldprtLossCode {
             Self::ContainerNoParasolidStream => "container.no-parasolid-stream",
             Self::ContainerParasolidProbeCapped => "container.parasolid-probe-capped",
             Self::ContainerNoncanonical => "container.noncanonical",
+            Self::ContainerBodyCountMismatch => "container.body-count-mismatch",
             Self::SourcePreservedImageUnavailable => "source.preserved-image-unavailable",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
@@ -1439,6 +1443,7 @@ impl SldprtLossCode {
             | Self::TopologyPcurveCarrierOffSurface
             | Self::MaterialMetadataNotTransferred
             | Self::ContainerNoncanonical
+            | Self::ContainerBodyCountMismatch
             | Self::ContainerParasolidProbeCapped
             | Self::SourceDialectUnverified
             | Self::KernelDialectUnverified
@@ -1761,6 +1766,7 @@ impl SldprtLossCode {
             | Self::PmiSwiftFaceDocumentLayoutAssumed
             | Self::PmiSwiftFaceDocumentTailAssumed
             | Self::ContainerNoncanonical
+            | Self::ContainerBodyCountMismatch
             | Self::HistoryRollbackMarkClassInferred => LossTaxonomy::DecodeDiagnostic,
             Self::HistoryApplicationNotTransferred
             | Self::HistoryApplicationNestingCut
@@ -2221,6 +2227,7 @@ mod tests {
                 "container.no-parasolid-stream",
                 "container.parasolid-probe-capped",
                 "container.noncanonical",
+                "container.body-count-mismatch",
                 "source.preserved-image-unavailable",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",

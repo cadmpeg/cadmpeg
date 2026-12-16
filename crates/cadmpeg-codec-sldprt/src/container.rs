@@ -15,7 +15,7 @@ use cadmpeg_container::compound::{
     CompoundDeviation, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot,
 };
 use cadmpeg_container::compression::{
-    explode_dcl_member_owned, inflate_deflate_owned, inflate_zlib_member_owned,
+    explode_dcl_owned, inflate_deflate_owned, inflate_zlib_member_owned,
 };
 use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::{
@@ -32,8 +32,6 @@ pub(crate) mod native_layout;
 
 use crate::layout::block_frame_header as block_hdr;
 use crate::layout::cache_cell_header as cache_hdr;
-use crate::layout::counted_imploded_body_stream as counted_body;
-use crate::layout::imploded_member_header as implode_hdr;
 use crate::layout::outer_header as outer_hdr;
 use crate::layout::tail_directory_entry as dir_ent;
 use crate::layout::zlb_wrapper_header as zlb_hdr;
@@ -225,6 +223,9 @@ pub(crate) struct CompoundStream {
     pub(crate) ps_streams: Vec<crate::parasolid::ExtractedStream>,
     /// The legacy zlib probe stopped at its work limit in this stream.
     pub(crate) ps_probe_capped: bool,
+    /// The u32 count before the implode member of a configuration body
+    /// stream, where the member explodes to another length (spec §1).
+    pub(crate) count_mismatch: Option<u32>,
 }
 
 /// Complete result of an outer-container scan.
@@ -248,6 +249,9 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) given_up: Vec<GivenUpPart>,
     /// Noncanonical CFB encodings the scan read past, each naming its stream.
     pub(crate) noncanonical: Vec<String>,
+    /// The part has no partition stream, so each `Config-<N>-Body` stream
+    /// is the site of configuration `N` (spec §3.3).
+    pub(crate) configuration_bodies: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -302,7 +306,8 @@ impl<'a> Section<'a> {
         }
     }
 
-    /// The member's bytes as the file stores them, before `__ZLB` inflation.
+    /// The member's bytes as the file stores them, before `__ZLB` inflation
+    /// or the explode of a configuration body stream.
     pub(crate) fn stored_payload(self) -> &'a [u8] {
         match self {
             Self::Block(block) => &block.payload,
@@ -367,6 +372,12 @@ impl ContainerScan<'_> {
             .iter()
             .map(Section::Block)
             .chain(self.compound_streams.iter().map(Section::Compound))
+    }
+
+    /// Whether `name` names a configuration body stream that is the site of
+    /// its configuration (spec §3.3).
+    pub(crate) fn is_configuration_body(&self, name: &str) -> bool {
+        self.configuration_bodies && is_configuration_body_section(name)
     }
 }
 
@@ -464,6 +475,7 @@ fn completed_scan<'a>(
         streams: compound_streams,
         given_up: compound_given_up,
         noncanonical,
+        configuration_bodies,
     } = compound;
     let mut scan = ContainerScan {
         source_image,
@@ -475,6 +487,7 @@ fn completed_scan<'a>(
         solidworks: SolidWorksEnvelopeScan::default(),
         given_up: given_up.into_iter().chain(compound_given_up).collect(),
         noncanonical,
+        configuration_bodies,
     };
     let solidworks = scan_solidworks_envelopes(
         scan.sections()
@@ -856,6 +869,7 @@ fn compound_stream(
         decoded_payload: decoded_bytes,
         ps_streams: extracted.streams,
         ps_probe_capped: extracted.probe_capped,
+        count_mismatch: None,
     })
 }
 
@@ -902,13 +916,14 @@ pub(crate) fn scan_with_workers<'a>(
     )
 }
 
-/// The streams of a CFB envelope, the streams given up, and the
-/// noncanonical encodings read past.
+/// The streams of a CFB envelope, the streams given up, the noncanonical
+/// encodings read past, and whether the envelope has no partition stream.
 #[derive(Default)]
 struct CompoundStreams {
     streams: Vec<CompoundStream>,
     given_up: Vec<GivenUpPart>,
     noncanonical: Vec<String>,
+    configuration_bodies: bool,
 }
 
 /// CFB directory/FAT/open is [`CompoundSnapshot`]; ZLB unwrap and Parasolid
@@ -944,9 +959,10 @@ fn compound_streams_with_workers(
             CompoundEntry::Storage(_) => None,
         })
         .collect();
-    let configuration_bodies = !stream_entries
+    compound.configuration_bodies = !stream_entries
         .iter()
         .any(|entry| is_partition_section(entry.path()));
+    let configuration_bodies = compound.configuration_bodies;
     let workers = max_workers.min(stream_entries.len());
     let start_serial = if workers > 1 && stream_entries.len() >= 4 {
         let forked = ctx.fork_prefix(workers, &stream_entries, |fork_ctx, &entry| {
@@ -963,7 +979,7 @@ fn compound_streams_with_workers(
                     ))
                 })
                 .ok()?;
-            let Ok((payload, decoded_bytes)) = opened else {
+            let Ok((payload, (decoded_bytes, count_mismatch))) = opened else {
                 return None;
             };
             let path = entry.path();
@@ -990,6 +1006,7 @@ fn compound_streams_with_workers(
                 decoded_payload: decoded_bytes,
                 ps_streams: extracted.streams,
                 ps_probe_capped: extracted.probe_capped,
+                count_mismatch,
             })
         });
         let count = forked.len();
@@ -1012,7 +1029,7 @@ fn compound_streams_with_workers(
         })?;
         let path = entry.path();
         let directory_id = entry.id().directory_id();
-        let (payload, decoded) = match opened {
+        let (payload, (decoded, count_mismatch)) = match opened {
             Ok(opened) => opened,
             Err(error) => {
                 let located = match snapshot.open_located(ctx, entry) {
@@ -1039,7 +1056,7 @@ fn compound_streams_with_workers(
                 continue;
             }
         };
-        let stream = compound_stream(
+        let mut stream = compound_stream(
             ctx,
             path,
             directory_id,
@@ -1048,57 +1065,66 @@ fn compound_streams_with_workers(
             decoded,
             &mut compound.given_up,
         )?;
+        stream.count_mismatch = count_mismatch;
         compound.streams.push(stream);
     }
     Ok(compound)
 }
 
+/// The offset of the implode member after the u32 LE count in a counted
+/// configuration body stream (spec §1, CM-20).
+const COUNTED_MEMBER_OFFSET: usize = 4;
+
 /// The semantic bytes of a compound stream that stores them compressed: a
-/// `__ZLB` wrapper, or the implode member of a `Config-<N>-Body` stream in a
-/// part with no partition stream (spec §1, §3.3).
+/// `__ZLB` wrapper, or the implode member of a configuration body stream
+/// (spec §1, §3.3). The second value is the count of a counted body stream
+/// whose member explodes to another length.
 fn decode_stream_payload(
     ctx: &DecodeContext<'_>,
     path: &str,
     source: View<'_>,
     configuration_bodies: bool,
-) -> Result<Option<Vec<u8>>, CodecError> {
+) -> Result<(Option<Vec<u8>>, Option<u32>), CodecError> {
     if configuration_bodies && is_configuration_body_section(path) {
-        return decode_imploded_payload(ctx, source).map(Some);
+        let (exploded, count_mismatch) = decode_imploded_payload(ctx, source)?;
+        return Ok((Some(exploded), count_mismatch));
     }
-    decode_wrapped_payload(ctx, source)
+    Ok((decode_wrapped_payload(ctx, source)?, None))
 }
 
-/// The exploded transmit of a `Config-<N>-Body` stream (spec §1): the member
-/// after the u32 LE count where it explodes to exactly that count, else the
-/// member at +0.
+/// The exploded transmit of a configuration body stream (spec §1): the
+/// member after the u32 LE count where it explodes to exactly that count,
+/// else the member at +0, else the member after the count with that count.
 fn decode_imploded_payload(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
-) -> Result<Vec<u8>, CodecError> {
-    let payload = source.window();
-    let counted = View::u32_le_at(payload, counted_body::EXPLODED_SIZE)
-        .filter(|_| starts_implode_member(payload, counted_body::LEN))
-        .zip(source.child(source.start() + counted_body::LEN, source.end()));
+) -> Result<(Vec<u8>, Option<u32>), CodecError> {
+    let mut mismatched = None;
+    let mut counted_error = None;
+    let counted = View::u32_le_at(source.window(), 0)
+        .zip(source.child(source.start() + COUNTED_MEMBER_OFFSET, source.end()));
     if let Some((count, member)) = counted {
-        match explode_dcl_member_owned(ctx, member, ExpandSpec::Unknown) {
-            Ok((exploded, _)) if u64_from_index(exploded.len()) == u64::from(count) => {
-                return Ok(exploded)
+        match explode_dcl_owned(ctx, member) {
+            Ok(exploded) if u64_from_index(exploded.len()) == u64::from(count) => {
+                return Ok((exploded, None));
             }
+            Ok(exploded) => mismatched = Some((exploded, count)),
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Ok(_) | Err(_) => {}
+            Err(error) => counted_error = Some(error),
         }
     }
-    Ok(explode_dcl_member_owned(ctx, source, ExpandSpec::Unknown)?.0)
-}
-
-/// Whether `payload` holds an implode member header at `at`.
-fn starts_implode_member(payload: &[u8], at: usize) -> bool {
-    payload
-        .get(at..at + implode_hdr::LEN)
-        .is_some_and(|header| {
-            header[implode_hdr::LITERAL_MODE] <= 1
-                && (4..=6).contains(&header[implode_hdr::DICTIONARY_CODE])
-        })
+    match explode_dcl_owned(ctx, source) {
+        Ok(exploded) => Ok((exploded, None)),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(error) => match (mismatched, counted_error) {
+            (Some((exploded, count)), _) => Ok((exploded, Some(count))),
+            (None, Some(counted)) => Err(CodecError::malformed(format_args!(
+                "neither the member at +{COUNTED_MEMBER_OFFSET} ({counted}) nor the member at +0 \
+                 ({error}) explodes"
+            ))),
+            (None, None) => Err(error),
+        },
+    }
 }
 
 fn decode_wrapped_payload(
@@ -1524,7 +1550,7 @@ pub(crate) fn has_parasolid_body_stream(scan: &ContainerScan) -> bool {
         section
             .ps_streams()
             .iter()
-            .any(|stream| is_site_body_stream(section, &stream.header))
+            .any(|stream| is_site_body_stream(scan, section, &stream.header))
     })
 }
 
@@ -1599,11 +1625,14 @@ fn is_configuration_stream(name: &str, suffix: &str) -> bool {
 /// Whether `header` is a body stream of `section`: a partition or deltas
 /// stream, or the transmit of a configuration body stream (spec §3.3).
 pub(crate) fn is_site_body_stream(
+    scan: &ContainerScan<'_>,
     section: Section<'_>,
     header: &crate::parasolid::StreamHeader,
 ) -> bool {
     crate::parasolid::is_body_stream(header)
-        || (section.name().is_some_and(is_configuration_body_section)
+        || (section
+            .name()
+            .is_some_and(|name| scan.is_configuration_body(name))
             && !crate::parasolid::is_mesh_file_stream(header))
 }
 
@@ -1630,7 +1659,7 @@ pub(crate) fn select_active_parasolid_site<'a>(
             && !contains_ascii_case_insensitive(name, "ghost")
             && !contains_ascii_case_insensitive(name, "deltas")
             && !contains_ascii_case_insensitive(name, "resolvedfeatures"))
-            || is_configuration_body_section(name);
+            || scan.is_configuration_body(name);
         let section_is_admissible = !contains_ascii_case_insensitive(name, "ghost")
             && !contains_ascii_case_insensitive(name, "deltas")
             && !contains_ascii_case_insensitive(name, "resolvedfeatures")
@@ -1639,11 +1668,11 @@ pub(crate) fn select_active_parasolid_site<'a>(
         let sole_body_stream = section
             .ps_streams()
             .iter()
-            .filter(|stream| is_site_body_stream(section, &stream.header))
+            .filter(|stream| is_site_body_stream(scan, section, &stream.header))
             .count()
             == 1;
         for stream in section.ps_streams() {
-            if !is_site_body_stream(section, &stream.header) {
+            if !is_site_body_stream(scan, section, &stream.header) {
                 continue;
             }
             let description = &stream.header.description;
@@ -1702,7 +1731,7 @@ pub(crate) fn unread_active_partition_sections<'s>(scan: &'s ContainerScan<'_>) 
         .filter_map(GivenUpPart::name)
         .filter(|name| {
             is_partition_section(name)
-                || is_configuration_body_section(name)
+                || scan.is_configuration_body(name)
                 || (!manifest_read && is_features_manifest_name(Some(name)))
         })
         .collect()

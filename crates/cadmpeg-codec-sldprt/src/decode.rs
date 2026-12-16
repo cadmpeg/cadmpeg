@@ -1308,7 +1308,7 @@ fn active_body_streams<'a>(scan: &'a ContainerScan<'_>) -> Vec<ActiveParasolidSi
             continue;
         }
         for stream in section.ps_streams() {
-            if !container::is_site_body_stream(section, &stream.header) {
+            if !container::is_site_body_stream(scan, section, &stream.header) {
                 continue;
             }
             streams.push(ActiveParasolidSite {
@@ -1584,7 +1584,7 @@ fn try_decode_brep(
             }
         }
     }
-    let given_up_partitions = partitions_given_up(given_up);
+    let given_up_partitions = partitions_given_up(scan, given_up);
     if decoded_sites.is_empty() {
         let mut decoded = Brep::default();
         merge_virtual_component_bodies(ctx, scan, placed_virtual, &mut decoded, given_up)?;
@@ -1765,20 +1765,20 @@ const PARASOLID_SITE_PART: &str = "parasolid-site";
 
 /// The configuration index of `section` where it holds a configuration's
 /// Parasolid partition or configuration body stream.
-fn partition_configuration(section: &str) -> Option<usize> {
-    (container::is_partition_section(section) || container::is_configuration_body_section(section))
+fn partition_configuration(scan: &ContainerScan<'_>, section: &str) -> Option<usize> {
+    (container::is_partition_section(section) || scan.is_configuration_body(section))
         .then(|| container::configuration_index(section))
         .flatten()
 }
 
-/// The configurations whose partition section is a given-up part: a stream,
-/// a block, the Parasolid streams of an owner, or a Parasolid site.
 /// Whether `parts` gives up a Parasolid site.
 fn parasolid_site_given_up(parts: &[GivenUpPart]) -> bool {
     parts.iter().any(|part| part.kind() == PARASOLID_SITE_PART)
 }
 
-fn partitions_given_up(parts: &[GivenUpPart]) -> BTreeSet<usize> {
+/// The configurations whose partition section is a given-up part: a stream,
+/// a block, the Parasolid streams of an owner, or a Parasolid site.
+fn partitions_given_up(scan: &ContainerScan<'_>, parts: &[GivenUpPart]) -> BTreeSet<usize> {
     parts
         .iter()
         .filter_map(|part| match part.kind() {
@@ -1789,7 +1789,7 @@ fn partitions_given_up(parts: &[GivenUpPart]) -> BTreeSet<usize> {
             PARASOLID_SITE_PART => part.stream().map(cadmpeg_ir::StreamName::as_str),
             _ => None,
         })
-        .filter_map(partition_configuration)
+        .filter_map(|section| partition_configuration(scan, section))
         .collect()
 }
 
@@ -2762,7 +2762,7 @@ fn build_ir(
         given_up_partitions,
         solves,
     } = decoded.unwrap_or_else(|| DecodedBrep {
-        given_up_partitions: partitions_given_up(given_up),
+        given_up_partitions: partitions_given_up(scan, given_up),
         ..DecodedBrep::default()
     });
     let mut retention = retention::Retention::default();
@@ -5589,6 +5589,16 @@ fn append_parasolid_container_losses(
 ) {
     for deviation in &scan.noncanonical {
         losses.push(SldprtLossCode::ContainerNoncanonical.note(deviation.clone()));
+    }
+    for stream in &scan.compound_streams {
+        if let Some(count) = stream.count_mismatch {
+            losses.push(SldprtLossCode::ContainerBodyCountMismatch.note(format!(
+                "{}: the u32 count before the implode member is {count}; the member explodes \
+                 to {} bytes.",
+                stream.path.as_str(),
+                stream.decoded_payload.as_ref().map_or(0, Vec::len),
+            )));
+        }
     }
     losses.extend(active_partition_unread(scan, None));
     let mut capped = crate::loss::NamedCount::default();

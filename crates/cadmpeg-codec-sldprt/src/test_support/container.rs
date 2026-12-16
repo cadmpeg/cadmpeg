@@ -325,25 +325,29 @@ pub(crate) fn native_padding_fixture(root_only: &[u8], fill: u8) -> Vec<u8> {
     output
 }
 
+/// The sector size of the shared CFB fixture.
+pub(crate) const CFB_SECTOR: usize = 512;
+
+/// Regular sector `sector` of a CFB file with 512-byte sectors.
+pub(crate) fn cfb_sector_mut(file: &mut [u8], sector: usize) -> &mut [u8] {
+    let start = (sector + 1) * CFB_SECTOR;
+    &mut file[start..start + CFB_SECTOR]
+}
+
 /// The shared CFB fixture with a second regular stream `name` in sectors 10
 /// to 17: `stream`, padded with zero bytes to the 4096 bytes it declares.
 pub(crate) fn compound_with_stream(name: &str, stream: &[u8]) -> Vec<u8> {
     use cadmpeg_test_support::bytes::{put_u16, put_u32};
-    const SECTOR: usize = 512;
-    fn sector_mut(file: &mut [u8], sector: usize) -> &mut [u8] {
-        let start = (sector + 1) * SECTOR;
-        &mut file[start..start + SECTOR]
-    }
     let mut file = cadmpeg_test_support::compound::compound_fixture();
-    assert!(stream.len() <= 8 * SECTOR);
+    assert!(stream.len() <= 8 * CFB_SECTOR);
     file.extend_from_slice(stream);
-    file.extend_from_slice(&[0; 8 * SECTOR][stream.len()..]);
-    let fat = sector_mut(&mut file, 9);
+    file.extend_from_slice(&[0; 8 * CFB_SECTOR][stream.len()..]);
+    let fat = cfb_sector_mut(&mut file, 9);
     for sector in 10..17 {
         put_u32(fat, sector * 4, u32::try_from(sector + 1).unwrap());
     }
     put_u32(fat, 17 * 4, 0xffff_fffe);
-    let directory = sector_mut(&mut file, 0);
+    let directory = cfb_sector_mut(&mut file, 0);
     put_u32(directory, 128 + 72, 2);
     let entry = &mut directory[2 * 128..3 * 128];
     let units = name.encode_utf16().collect::<Vec<_>>();
