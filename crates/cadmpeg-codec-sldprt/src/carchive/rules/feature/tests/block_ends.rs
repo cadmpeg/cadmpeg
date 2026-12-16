@@ -1,5 +1,5 @@
 use crate::carchive::reader::Reader;
-use crate::carchive::rules::feature::{fillet_end_len, geo_frame, short_block_behind};
+use crate::carchive::rules::feature::{block, fillet_end_len, geo_frame, short_block_behind};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -194,4 +194,62 @@ fn a_geometry_trailer_ends_its_lists_at_the_next_object_or_at_four_zero_bytes() 
 fn a_geometry_trailer_with_neither_four_zero_bytes_nor_an_object_is_refused() {
     let bytes = hop_list_trailer(&[0, 0, 9, 9]);
     assert_eq!(hop_list_end(&bytes), None);
+}
+
+/// A feature-object block with no inputs and its tail up to tail +`end`, then u16 `0` and an
+/// object of class index 1. Returns the bytes and the object's offset.
+fn block_then_lead_and_object(end: usize) -> (Vec<u8>, usize) {
+    let mut bytes = vec![0; 8 + 12 + 35];
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    let mut tail = vec![0; end];
+    tail[..5].copy_from_slice(&[0x00, 0xff, 0xff, 0x00, 0x00]);
+    tail[54..56].copy_from_slice(&[0x02, 0x00]);
+    bytes.extend(tail);
+    bytes.extend([0, 0]);
+    let object = bytes.len();
+    bytes.extend([0x01, 0x80, 0xff, 0xfe, 0xff, 0x01, b'A', 0x00]);
+    bytes.extend([0; 16]);
+    (bytes, object)
+}
+
+/// The reader position after `block` reads the block of `class` at the start of `bytes` in a
+/// file of `version`, with `object_class` at class index 1.
+fn block_end(bytes: &[u8], class: &str, version: u32, object_class: &str) -> usize {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let known = HashMap::from([(1, Arc::from(object_class))]);
+    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, Some(version));
+    block(&mut reader, class, false).expect("the block reads");
+    reader.p
+}
+
+#[test]
+fn a_cosmetic_thread_block_ends_before_u16_zero_and_its_first_edge() {
+    for (version, end) in [(10000, 64), (9000, 60)] {
+        let (bytes, object) = block_then_lead_and_object(end);
+        assert_eq!(
+            block_end(&bytes, "moCosmeticThread_c", version, "moCompEdge_c"),
+            object,
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn another_class_keeps_the_u16_zero_after_its_block_tail() {
+    let (bytes, object) = block_then_lead_and_object(64);
+    assert_eq!(
+        block_end(&bytes, "moSolidToSheetMetal_c", 10000, "moCompEdge_c"),
+        object - 2
+    );
+}
+
+#[test]
+fn a_cosmetic_thread_keeps_the_u16_zero_before_an_object_other_than_an_edge() {
+    let (bytes, object) = block_then_lead_and_object(64);
+    assert_eq!(
+        block_end(&bytes, "moCosmeticThread_c", 10000, "moNodeName_c"),
+        object - 2
+    );
 }

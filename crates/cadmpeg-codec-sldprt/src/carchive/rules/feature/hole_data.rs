@@ -17,6 +17,17 @@ pub(super) fn read_header(reader: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
+/// Reads the words before the catalogue tail: a little-endian u32 flag, `0` or `1`, and two
+/// little-endian u32 words (EV-150).
+pub(super) fn read_catalog_words(reader: &mut Reader<'_>) -> Res<()> {
+    if reader.u32()? > 1 {
+        return Err(bad(format!("hole flag at +{}", reader.p)));
+    }
+    reader.u32()?;
+    reader.u32()?;
+    Ok(())
+}
+
 pub(super) fn read_catalog_tail(reader: &mut Reader<'_>) -> Res<[u8; CATALOG_CELL_LEN]> {
     let start = reader.p;
     if reader.pu32(start + tail::FIRST_ONE)? != tail::FIRST_ONE_VALUE
@@ -33,7 +44,13 @@ pub(super) fn read_catalog_tail(reader: &mut Reader<'_>) -> Res<[u8; CATALOG_CEL
     Ok(native)
 }
 
-pub(super) fn finish(reader: &mut Reader<'_>) -> Res<()> {
+/// The bytes that end a record after its f64: little-endian u32 `1` and eight zero bytes.
+const RECORD_END: [u8; 12] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+/// Reads the end of a record after its f64: [`RECORD_END`], then zero bytes up to the next
+/// declared or class-tagged object or the end of the stream.
+pub(super) fn read_record_end(reader: &mut Reader<'_>) -> Res<()> {
+    reader.expect_bytes(&RECORD_END, "hole record end")?;
     while reader.p < reader.len() && !super::objat(reader, reader.p) {
         if reader.byte(reader.p)? != 0 {
             return Err(bad("hole suffix"));

@@ -22,6 +22,13 @@ const BLOCK_END: usize = 64;
 /// Preferred block tail length below version 10000.
 const BLOCK_END_BEFORE_NAMED_STRING: usize = 60;
 
+/// The classes of a cosmetic thread, whose block tail can be followed by [`THREAD_FRAME_LEAD`]
+/// zero bytes and the first object of the thread's frame.
+const COSMETIC_THREADS: &[&str] = &["moCosmeticThread_c", "moDerivedCosmeticThread_c"];
+
+/// The u16 `0` between a cosmetic thread's block tail and the first object of its frame.
+const THREAD_FRAME_LEAD: usize = 2;
+
 /// Whether the file declares a `swVersion` below [`NAMED_STRING_VERSION`]. A
 /// stream of no declared version reads as the later layout.
 pub(crate) fn before_named_string(r: &Reader<'_>) -> bool {
@@ -1833,20 +1840,27 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         return Err(bad(format!("{class}: block +55 string and tail")));
     };
     let identifier = class == "moSketchBlockMgr_c";
-    let preferred = if before_named_string(reader) {
+    let end = if before_named_string(reader) {
         BLOCK_END_BEFORE_NAMED_STRING
     } else {
-        reader.p = kind + BLOCK_END;
+        BLOCK_END
+    };
+    let preferred = if before_named_string(reader) {
+        end
+    } else {
+        reader.p = kind + end;
         let link = endtag && backlink(reader, reader.p);
         if new(reader)
             && (identifier || (!objat(reader, reader.p) && !ownnext(reader, class) && !link))
         {
-            BLOCK_END + 4
+            end + 4
         } else {
-            BLOCK_END
+            end
         }
     };
-    let mut selected = identifier.then_some(preferred);
+    let framed = thread_frame_lead(reader, class, kind, end)?;
+    let preferred = framed.unwrap_or(preferred);
+    let mut selected = (identifier || framed.is_some()).then_some(preferred);
     for length in [preferred, 60, 64, 68] {
         if selected.is_some() {
             break;
@@ -1883,6 +1897,20 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     }
     reader.p = kind + length;
     Ok(V::from(kids))
+}
+
+/// The block tail length of a cosmetic thread whose tail, ending at `kind` with `end` bytes, is
+/// followed by u16 `0` and the thread's first `moCompEdge_c` edge: the tail and the u16.
+fn thread_frame_lead(
+    reader: &Reader<'_>,
+    class: &str,
+    kind: usize,
+    end: usize,
+) -> Res<Option<usize>> {
+    Ok((COSMETIC_THREADS.contains(&class)
+        && reader.zeros(kind + end, THREAD_FRAME_LEAD)
+        && isclass(reader, kind + end + THREAD_FRAME_LEAD, &["moCompEdge_c"])?)
+    .then_some(end + THREAD_FRAME_LEAD))
 }
 
 /// Whether the block ends the stream with eight zero bytes, references to
@@ -7976,16 +8004,6 @@ pub(crate) fn matrixhelper(r: &mut Reader<'_>) -> Res<V> {
     Ok(list(vec![V::from(a), V::List(arrays), V::List(objs)]))
 }
 
-/// `n` little-endian u32 flags of a hole, each `0` or `1`.
-fn hole_flags(r: &mut Reader<'_>, n: usize) -> Res<()> {
-    for _ in 0..n {
-        if r.u32()? > 1 {
-            return Err(bad(format!("hole flag at +{}", r.p)));
-        }
-    }
-    Ok(())
-}
-
 /// How far flag bytes can run before a hole's mark record.
 const HOLE_BODY_FLAGS_REACH: usize = 64;
 
@@ -8079,23 +8097,13 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     }
     reader.expect_zeros(52, "hole 52 zero")?;
     reader.cstring()?;
-    hole_flags(reader, 3)?;
+    hole_data::read_catalog_words(reader)?;
     let catalog_data = hole_data::read_catalog_tail(reader)?;
     reader.cstring()?;
     reader.cstring()?;
     reader.expect_zeros(4, "hole u32 0")?;
     reader.f64()?;
-    if (reader.eq(reader.p, &[1, 0, 0, 0]) || reader.zeros(reader.p, 4))
-        && reader.zeros(reader.p + 4, 12)
-    {
-        // 14000: the u32 before the zeros.
-        reader.skip(4);
-        reader.expect_zeros(12, "hole end 12 zero 14000")?;
-    } else {
-        reader.expect_zeros(12, "hole end 12 zero")?;
-        reader.u32()?;
-    }
-    hole_data::finish(reader)?;
+    hole_data::read_record_end(reader)?;
     Ok(V::map([
         ("n", count_),
         ("standard", V::from(std)),
