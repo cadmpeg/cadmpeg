@@ -661,7 +661,7 @@ fn a_chamfer_of_one_length_states_its_distance() {
 }
 
 #[test]
-fn a_chamfer_of_two_lengths_states_them_in_the_order_of_their_names() {
+fn a_chamfer_of_two_lengths_states_them_in_the_order_of_their_numbers() {
     let orders = [
         [("D1", "2mm"), ("D3", "3mm")],
         [("D3", "3mm"), ("D1", "2mm")],
@@ -674,6 +674,34 @@ fn a_chamfer_of_two_lengths_states_them_in_the_order_of_their_names() {
             };
             assert_eq!(chamfer_size(feature), Some(&distances));
             assert!(unread(feature, typed).contains("reference face and the flip"));
+            let order = noted(
+                &typed.operations,
+                SldprtLossCode::FeatureChamferDistanceOrderAssumed,
+            );
+            assert!(order.is_none());
+        });
+    }
+}
+
+#[test]
+fn a_chamfer_of_two_lengths_without_numbered_names_keeps_their_record_order() {
+    for lengths in [
+        [("Second", "3mm"), ("First", "2mm")],
+        [("D3", "3mm"), ("Width", "2mm")],
+    ] {
+        let names = lengths.map(|(name, _)| name);
+        dressed(CHAMFER, &lengths, one_edge, |feature, id, typed| {
+            let distances = ChamferSize::Distances {
+                first: Some(Dimension::Parameter(id(names[0]))),
+                second: Some(Dimension::Parameter(id(names[1]))),
+            };
+            assert_eq!(chamfer_size(feature), Some(&distances));
+            let order = noted(
+                &typed.operations,
+                SldprtLossCode::FeatureChamferDistanceOrderAssumed,
+            )
+            .expect("the record order is charged");
+            assert!(order.message.contains(feature.id.as_str()));
         });
     }
 }

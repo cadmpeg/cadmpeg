@@ -37,6 +37,8 @@ pub(super) struct Out {
     sweep_options: Vec<FeatureId>,
     /// The addressed Drafts whose operand roles come from the wrapper order.
     draft_roles: Vec<FeatureId>,
+    /// The chamfers whose two distances come from the record order.
+    chamfer_orders: Vec<FeatureId>,
     /// Records whose lane disagrees with a history attribute.
     pub(super) configuration_conflicts: std::collections::HashSet<String>,
     /// The kind of each parameter that an operand binds.
@@ -87,6 +89,17 @@ impl Out {
                 self.draft_roles.len(),
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )),
+            );
+        }
+        if !self.chamfer_orders.is_empty() {
+            let features = self.chamfer_orders.iter();
+            notes.push(
+                SldprtLossCode::FeatureChamferDistanceOrderAssumed.note(format!(
+                    "{} chamfers of two distances whose dimension names give no order take the \
+                 record order as the first and the second distance: {}",
+                    self.chamfer_orders.len(),
+                    listed(features.map(|feature| feature.as_str().to_owned()))
+                )),
             );
         }
         if !self.native.is_empty() {

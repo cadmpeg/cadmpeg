@@ -277,10 +277,10 @@ pub(super) fn chamfer(mut reader: Reader<'_>) -> FeatureOperation {
 
 /// The size of a chamfer by the kinds of its dimensions: one length is the
 /// distance on both faces, a length and an angle a distance and an angle, two
-/// lengths the first and the second distance in the order of their names.
+/// lengths the first and the second distance, `D<n>` with the lower `n`
+/// first, else in record order.
 fn chamfer_size(reader: &mut Reader<'_>) -> Option<ChamferSize> {
-    let mut dimensions = reader.dimensions();
-    dimensions.sort_unstable();
+    let dimensions = reader.dimensions();
     let held = |kind| {
         let names = dimensions.iter().copied();
         names
@@ -300,10 +300,19 @@ fn chamfer_size(reader: &mut Reader<'_>) -> Option<ChamferSize> {
                 .then_some(ChamferSize::DistanceAngle { distance, angle })
         }
         ([_, _], [], [first, second]) => {
+            let (order, stored) = match [first, second].map(|name| numbered(name)) {
+                [Some(one), Some(other)] if one > other => ([second, first], false),
+                [Some(one), Some(other)] if one < other => ([first, second], false),
+                _ => ([first, second], true),
+            };
             let [first, second] =
-                [first, second].map(|name| reader.named_size(name, &LENGTH, PositiveLength::new));
-            (first.is_some() && second.is_some())
-                .then_some(ChamferSize::Distances { first, second })
+                order.map(|name| reader.named_size(name, &LENGTH, PositiveLength::new));
+            let size = (first.is_some() && second.is_some())
+                .then_some(ChamferSize::Distances { first, second });
+            if stored && size.is_some() {
+                reader.out.chamfer_orders.push(reader.feature.id.clone());
+            }
+            size
         }
         _ => None,
     };
@@ -313,4 +322,12 @@ fn chamfer_size(reader: &mut Reader<'_>) -> Option<ChamferSize> {
         Some(_) => "the reference face and the flip of a chamfer",
     });
     size
+}
+
+/// The number `n` of a dimension named `D<n>`.
+fn numbered(name: &str) -> Option<u32> {
+    name.strip_prefix('D')
+        .filter(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))?
+        .parse()
+        .ok()
 }

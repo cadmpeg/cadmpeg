@@ -321,6 +321,9 @@ pub(crate) enum SldprtLossCode {
     /// A loft with three or more sections takes their stored order as the
     /// section order.
     FeatureLoftSectionOrderAssumed,
+    /// A chamfer of two distances whose dimension names give no order takes
+    /// their record order as the first and the second distance.
+    FeatureChamferDistanceOrderAssumed,
     /// A loft keeps no guide curves: the loft record has no object identifier,
     /// its section or guide-curve records are unreadable, or its
     /// configurations disagree on them.
@@ -980,6 +983,7 @@ impl SldprtLossCode {
             Self::FeatureDraftAddressedRolesAssumed => "feature.draft-addressed-roles-assumed",
             Self::FeatureLoftSectionsUnresolved => "feature.loft-sections-unresolved",
             Self::FeatureLoftSectionOrderAssumed => "feature.loft-section-order-assumed",
+            Self::FeatureChamferDistanceOrderAssumed => "feature.chamfer-distance-order-assumed",
             Self::FeatureLoftGuidesUnresolved => "feature.loft-guides-unresolved",
             Self::FeatureExtrudeReversalContradicted => "feature.extrude-reversal-contradicted",
             Self::FeatureExtrudeReversalAssumed => "feature.extrude-reversal-assumed",
@@ -1369,6 +1373,7 @@ impl SldprtLossCode {
             | Self::FeatureDraftAddressedRolesAssumed
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
+            | Self::FeatureChamferDistanceOrderAssumed
             | Self::FeatureLoftGuidesUnresolved
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
@@ -1849,6 +1854,7 @@ impl SldprtLossCode {
             | Self::FeatureDraftAddressedRolesAssumed
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
+            | Self::FeatureChamferDistanceOrderAssumed
             | Self::FeatureLoftGuidesUnresolved
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
@@ -2141,6 +2147,7 @@ mod tests {
                 "feature.draft-addressed-roles-assumed",
                 "feature.loft-sections-unresolved",
                 "feature.loft-section-order-assumed",
+                "feature.chamfer-distance-order-assumed",
                 "feature.loft-guides-unresolved",
                 "feature.extrude-reversal-contradicted",
                 "feature.extrude-reversal-assumed",
