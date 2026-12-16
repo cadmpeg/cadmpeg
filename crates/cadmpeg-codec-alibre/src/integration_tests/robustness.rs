@@ -9,27 +9,30 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use crate::container::{AlibreContainer, SAB_STREAM, STEP_STREAM};
 use crate::AlibreCodec;
 
+/// Accepts a decode result or a typed refusal. A panic is the failure.
+fn returned<T>(_: T) {}
+
 fn exercise(bytes: &[u8]) {
     let policy = DecodePolicy::service();
     let arena = DecodeArena::new();
     if let Ok((ctx, root)) = DecodeContext::from_root_bytes(bytes, &arena, &policy) {
-        let _ = AlibreCodec.detect(&ctx, root);
-        let _ = ctx.finish_session();
+        returned(AlibreCodec.detect(&ctx, root));
+        returned(ctx.finish_session());
     }
-    let _ = AlibreCodec.inspect(
+    returned(AlibreCodec.inspect(
         &mut Cursor::new(bytes),
         &InspectOptions {
             limits: policy.limits,
         },
-    );
-    let _ = AlibreCodec.decode(
+    ));
+    returned(AlibreCodec.decode(
         &mut Cursor::new(bytes),
         &DecodeOptions {
             demand: DecodeDepth::Design.into(),
             policy,
             ..DecodeOptions::default()
         },
-    );
+    ));
 }
 
 #[test]
@@ -79,9 +82,9 @@ fn probe_stream(name: &str, bytes: &[u8]) {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
     if name == SAB_STREAM {
-        let _ = crate::fuzz::sab_stream(&ctx, bytes);
+        returned(crate::fuzz::sab_stream(&ctx, bytes));
     } else {
-        let _ = crate::part21::parse(&ctx, bytes);
+        returned(crate::part21::parse(&ctx, bytes));
     }
-    let _ = ctx.finish_session();
+    returned(ctx.finish_session());
 }
