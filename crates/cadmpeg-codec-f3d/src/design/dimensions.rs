@@ -863,16 +863,10 @@ fn project_all_dimension_constraints(
             ))
         })();
         if let Some(result) = projected {
-            if let (Some(scope), Definition::Offset { pairs, .. }) =
+            if let (Some(scope), Definition::Offset { .. }) =
                 (native_stream(&group.id), &result.definition)
             {
-                // The IR offset states one side for all of its pairs.
-                if pairs
-                    .windows(2)
-                    .all(|pair| pair[0].source_reversed == pair[1].source_reversed)
-                {
-                    offset_group_companions.insert((scope, group.companion_record_index));
-                }
+                offset_group_companions.insert((scope, group.companion_record_index));
             }
             group_constraints.push(result);
         }
