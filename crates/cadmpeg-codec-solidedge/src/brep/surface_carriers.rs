@@ -394,7 +394,8 @@ fn construction_surface_inner(
         .and_then(|curve| match curve.geometry.solved() {
             Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
                 let knots = nurbs.knots().as_slice();
-                Some(0.5 * knots[nurbs.degree() as usize] + 0.5 * knots[nurbs.pole_count()])
+                let degree = usize::try_from(nurbs.degree()).ok()?;
+                Some(0.5 * knots[degree] + 0.5 * knots[nurbs.pole_count()])
             }
             _ => curve
                 .parameter_range
