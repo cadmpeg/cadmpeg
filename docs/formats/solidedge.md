@@ -804,6 +804,13 @@ operand has its own plane pick. A change of the selected face changes that
 operand's point and normal. A change of occurrence placement preserves
 these local fields.
 
+An axis pick is a `CLSID_JMembassy` object with byte `3` or `23` at offset
+22. It holds three `f64` components of the unit axis direction at offset 47.
+With byte `23`, it also holds three `f64` coordinates of a point on the axis
+at offset 23, in metres. The point and direction use the local coordinates
+of the referenced document. The sign of the stored direction does not state
+whether the two placed axes of a relation are aligned or opposed.
+
 An object of class `CLSID_JAsmPlanarConstraint` or `JAsmPlanarConstraint` is 52 bytes long and continues:
 
 | Offset | Field |

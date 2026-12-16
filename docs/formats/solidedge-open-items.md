@@ -132,9 +132,9 @@
 
 **Question.** Which field states axial normal sense, and which dimension field states driving or driven status?
 
-**Known.** The axial flags include `0x80003000`. Bit `0x8` locks rotation. Placement relation state `0x80000200` states suppression. Planar flag bit `0x4` states a free offset. Angular operand direction bytes are `2` and `3` for original and reversed directions.
+**Known.** The axial flags include `0x80003000`. Bit `0x8` locks rotation. Placement relation state `0x80000200` states suppression. Planar flag bit `0x4` states a free offset. Angular operand direction bytes are `2` and `3` for original and reversed directions. The placed directions of the two axis picks of a solved axial relation (§9.7) are aligned or opposed. In the 52-byte axial form, the `u32` at offset 36 holds `0x3000`, `0x80003000` or `0x80003008`. With bit `0x80000000` clear, the two axes can be parallel and not coincident. No flag bit of the relation gives the solved sense. No bit at one position in the axis picks with byte `23` at offset 22 gives it.
 
-**Need.** Save a dimension with each constraint state, reopen it, and read its constraint state. Save axial relations with opposed and aligned axes and read the solved axes. Compare the dimension and operand records.
+**Need.** Save a dimension with each constraint state, reopen it, and read its constraint state. Save one axial relation with aligned axes and again with opposed axes, with no other change, in the 52-byte and 64-byte forms. Compare the relation objects, the pick objects and the other objects that change.
 
 ### DR-1065. Further relation layouts and controls
 
