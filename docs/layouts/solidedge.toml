@@ -2954,10 +2954,12 @@ anchor = "The slots from offset 492 on are 24 bytes later"
 size = 24
 note = "Bytes that a centred partial width inserts before the slot at offset 492."
 
-[[record.gap]]
+[[record.field]]
+name = "inserted"
 offset = 0
-size = 24
-note = "Inserted fields."
+type = "bytes[24]"
+source = "spec"
+anchor = "The slots from offset 492 on are 24 bytes later"
 
 [[record]]
 name = "flange_offset_extension"
@@ -2968,10 +2970,12 @@ anchor = "and 44 bytes later where the extent kind is"
 size = 44
 note = "Bytes that an offset and a width insert before the slots from offset 492 on."
 
-[[record.gap]]
+[[record.field]]
+name = "inserted"
 offset = 0
-size = 44
-note = "Inserted fields."
+type = "bytes[44]"
+source = "spec"
+anchor = "and 44 bytes later where the extent kind is"
 
 [[record]]
 name = "helix_options"
