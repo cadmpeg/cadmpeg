@@ -96,6 +96,32 @@ pub(crate) mod feature_input_class_reference_trailer {
     pub(crate) const CLASS_REFERENCE: usize = 1;
 }
 
+/// Byte offsets for the `feature_input_padded_sketch_trailer` record.
+///
+/// Spec §2. Record length 45 B.
+///
+/// ```text
+/// Offsets from the end of the f64 behind the zero-padded 22-byte header, in a lane that writes that header. The decoder reads the operand cells and no role.
+/// ```
+pub(crate) mod feature_input_padded_sketch_trailer {
+    /// Offset of `zero_prefix` (`bytes[3]`). Spec §2.
+    pub(crate) const ZERO_PREFIX: usize = 0;
+    /// Offset of `object_id` (`u32`, little-endian). Spec §2.
+    pub(crate) const OBJECT_ID: usize = 3;
+    /// Offset of `zero_object_tail` (`bytes[8]`). Spec §2.
+    pub(crate) const ZERO_OBJECT_TAIL: usize = 7;
+    /// Offset of `layout_marker` (`bytes[6]`). Spec §2.
+    pub(crate) const LAYOUT_MARKER: usize = 15;
+    /// Offset of `flag` (`u8`). Spec §2.
+    pub(crate) const FLAG: usize = 21;
+    /// Offset of `zero_tail` (`bytes[7]`). Spec §2.
+    pub(crate) const ZERO_TAIL: usize = 22;
+    /// Offset of `first_operand` (`bytes[8]`). Spec §2.
+    pub(crate) const FIRST_OPERAND: usize = 29;
+    /// Offset of `second_operand` (`bytes[8]`). Spec §2.
+    pub(crate) const SECOND_OPERAND: usize = 37;
+}
+
 /// Byte offsets for the `feature_input_operand_cell12` record.
 ///
 /// Spec §2. Record length 12 B.

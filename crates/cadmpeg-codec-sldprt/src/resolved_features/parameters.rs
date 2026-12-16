@@ -120,8 +120,9 @@ pub(crate) fn enrich_parameters<'a>(
     let mut candidates = BTreeMap::<(usize, usize, String), Vec<(f64, ScalarUnit)>>::new();
     let mut unread = HashSet::<(usize, usize, String)>::new();
     for lane in lanes {
+        let padded = super::scalars::padded_header(&lane.native_payload, &lane.names);
         let short_classes =
-            super::scalars::short_header_witnesses(&lane.native_payload, &lane.names);
+            super::scalars::short_header_witnesses(&lane.native_payload, &lane.names, padded);
         let self_contained = crate::archive::resolved_count(&lane.native_payload).is_none();
         let has_unread = lane.scalars.iter().any(|scalar| scalar.value.is_none());
         let stated = if has_unread {
@@ -239,7 +240,7 @@ pub(crate) fn enrich_parameters<'a>(
                         continue;
                     };
                     let value_only = names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
-                        value_only_scalar_offset(&lane.native_payload, name)
+                        value_only_scalar_offset(&lane.native_payload, name, padded)
                             == usize::try_from(scalar.offset).ok()
                     });
                     let unit = if count.is_some() {
@@ -442,14 +443,21 @@ pub(super) fn thin_revolve_scalar_unit(
     }
 }
 
-pub(super) fn value_only_scalar_offset(payload: &[u8], name: &FeatureInputName) -> Option<usize> {
+/// The value offset of the value-only scalar named by `name`, in a lane that
+/// writes the zero-padded 22-byte header where `padded` is set (see
+/// [`super::scalars::padded_header`]).
+pub(super) fn value_only_scalar_offset(
+    payload: &[u8],
+    name: &FeatureInputName,
+    padded: bool,
+) -> Option<usize> {
     let name_offset = usize::try_from(name.offset).ok()?;
     let header_offset = name_offset
         .checked_add(NAME_MARKER.len() + 1)?
         .checked_add(name.value.encode_utf16().count().checked_mul(2)?)?;
     let header_end = header_offset.checked_add(VALUE_ONLY_SCALAR_HEADER.len())?;
     (payload.get(header_offset..header_end) == Some(VALUE_ONLY_SCALAR_HEADER))
-        .then(|| value_only_value_offset(payload, header_end))
+        .then(|| value_only_value_offset(payload, header_end, padded))
 }
 
 fn native_scalar_matches_discrete_parameter(
