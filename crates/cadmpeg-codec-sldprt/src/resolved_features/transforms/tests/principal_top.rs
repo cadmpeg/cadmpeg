@@ -1,10 +1,7 @@
 use crate::classification::PrincipalPlane;
 use crate::design_read::sketches::{Sketch, SketchPlacement};
 use crate::resolved_features::compact_reference_planes::principal_sketch_frame;
-use crate::resolved_features::transforms::{
-    component_sketch_marker_transform, feature_sketch_marker_transform,
-    record_component_marker_coordinates,
-};
+use crate::resolved_features::transforms::sketch_frame_marker_transform;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -20,13 +17,23 @@ fn sketch() -> Sketch {
     }
 }
 
+/// A marker sketch on its support plane's frame.
+fn marker_sketch(plane: PrincipalPlane) -> Sketch {
+    let (origin, normal, u_axis) = principal_sketch_frame(plane);
+    Sketch {
+        id: SketchId::mint("sldprt:model:sketch#markers:1:30").unwrap(),
+        placement: SketchPlacement::try_resolved(origin, normal, u_axis).unwrap(),
+        ..sketch()
+    }
+}
+
 #[test]
 fn top_component_rectangle_and_blind_travel_use_intrinsic_coordinates() {
-    let sketch = sketch();
+    let sketch = marker_sketch(PrincipalPlane::Top);
     let (origin, normal, u_axis) = principal_sketch_frame(PrincipalPlane::Top);
     let v_axis = normal.cross(u_axis);
     assert_eq!(normal, Vector3::new(0.0, 1.0, 0.0));
-    let transform = component_sketch_marker_transform(&sketch, 1.0, true).unwrap();
+    let transform = sketch_frame_marker_transform(&sketch, 1.0).unwrap();
     for (stored, expected) in [
         ((2, 3), Point3::new(2.0, 0.0, -3.0)),
         ((7, 3), Point3::new(7.0, 0.0, -3.0)),
@@ -46,42 +53,6 @@ fn top_component_rectangle_and_blind_travel_use_intrinsic_coordinates() {
             .translated(v_axis, -cadmpeg_core::convert::f64_from_i64(v).unwrap());
         assert_ne!(mirrored, expected);
     }
-}
-
-#[test]
-fn custom_top_frame_keeps_ascending_model_axis_projection() {
-    let sketch = sketch();
-    assert_eq!(
-        component_sketch_marker_transform(&sketch, 1.0, false)
-            .unwrap()
-            .apply((2, 3)),
-        Some((2, -3))
-    );
-    assert_eq!(
-        component_sketch_marker_transform(&sketch, 1.0, true)
-            .unwrap()
-            .apply((2, 3)),
-        Some((2, 3))
-    );
-}
-
-#[test]
-fn top_coordinate_provenance_follows_the_sketch_binding() {
-    let sketch = sketch();
-    let mut node = super::sketch_node(Some(sketch.id.clone()), "");
-    record_component_marker_coordinates(&mut node, Some(PrincipalPlane::Top));
-    assert_eq!(
-        feature_sketch_marker_transform(&sketch, 1.0, &[node])
-            .unwrap()
-            .apply((2, 3)),
-        Some((2, 3))
-    );
-    assert_eq!(
-        feature_sketch_marker_transform(&sketch, 1.0, &[])
-            .unwrap()
-            .apply((2, 3)),
-        Some((2, -3))
-    );
 }
 
 /// The assumed-binding loss names the sketches whose frame the Top plane
@@ -234,28 +205,11 @@ fn assumed_plane_binding_names_each_route_and_its_plane() {
 
 #[test]
 fn right_component_markers_are_sketch_coordinates_on_the_right_plane() {
+    let sketch = marker_sketch(PrincipalPlane::Right);
     let (origin, normal, u_axis) = principal_sketch_frame(PrincipalPlane::Right);
-    let sketch = Sketch {
-        placement: SketchPlacement::try_resolved(origin, normal, u_axis).unwrap(),
-        ..sketch()
-    };
     let v_axis = normal.cross(u_axis);
-    let transform = component_sketch_marker_transform(&sketch, 1.0, true).unwrap();
+    let transform = sketch_frame_marker_transform(&sketch, 1.0).unwrap();
     assert_eq!(transform.apply((2, 3)), Some((2, 3)));
     let point = origin.translated(u_axis, 2.0).translated(v_axis, 3.0);
     assert_eq!(point, Point3::new(0.0, 3.0, -2.0));
-    assert_eq!(
-        component_sketch_marker_transform(&sketch, 1.0, false)
-            .unwrap()
-            .apply((2, 3)),
-        Some((-3, 2))
-    );
-    let mut node = super::sketch_node(Some(sketch.id.clone()), "");
-    record_component_marker_coordinates(&mut node, Some(PrincipalPlane::Right));
-    assert_eq!(
-        feature_sketch_marker_transform(&sketch, 1.0, &[node])
-            .unwrap()
-            .apply((2, 3)),
-        Some((2, 3))
-    );
 }

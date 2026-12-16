@@ -117,7 +117,6 @@ fn feature_scope_keeps_distinct_four_word_owners_and_requires_unique_history_obj
             suppressed: false,
             native_ref: "history:corner".into(),
             role: crate::design_read::nodes::Role::Other,
-            component: None,
             references: Vec::new(),
             repeats: None,
         }],

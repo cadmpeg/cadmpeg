@@ -1407,10 +1407,8 @@ fn hole_start_resolves_walked_plane_face_without_datum_fallback() {
         values: vec![74, 5, 1_500_000_000, 0, 3],
     }];
     let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
-    let planes = crate::resolved_features::compact_reference_planes::PlaneBindings::default();
     let witnessed = crate::design_v11::Witnessed {
         patterns: &patterns,
-        planes: &planes,
         exact_profiles: &exact,
     };
     let (timeline, _) = project_hole_with_witnessed(
@@ -1475,10 +1473,8 @@ fn hole_start_resolves_explicit_datum_plane_without_face_reference() {
         }],
     );
     let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
-    let planes = crate::resolved_features::compact_reference_planes::PlaneBindings::default();
     let witnessed = crate::design_v11::Witnessed {
         patterns: &patterns,
-        planes: &planes,
         exact_profiles: &exact,
     };
     let (timeline, _) =
@@ -1520,10 +1516,8 @@ fn hole_start_stays_unread_when_no_face_or_datum_is_stated() {
     ];
     let exact = crate::resolved_features::profiles::ExactProfiles::default();
     let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
-    let planes = crate::resolved_features::compact_reference_planes::PlaneBindings::default();
     let witnessed = crate::design_v11::Witnessed {
         patterns: &patterns,
-        planes: &planes,
         exact_profiles: &exact,
     };
     let (timeline, typed) =
@@ -1610,10 +1604,8 @@ fn hole_start_resolves_post_stop_comp_ref_plane_face_marker() {
     ];
     let exact = crate::resolved_features::profiles::ExactProfiles::default();
     let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
-    let planes = crate::resolved_features::compact_reference_planes::PlaneBindings::default();
     let witnessed = crate::design_v11::Witnessed {
         patterns: &patterns,
-        planes: &planes,
         exact_profiles: &exact,
     };
     let persistent_faces = vec![NativeIdentity {

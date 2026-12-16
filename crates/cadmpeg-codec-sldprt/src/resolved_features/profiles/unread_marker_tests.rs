@@ -114,7 +114,6 @@ fn projection(
         suppressed: false,
         native_ref: "feature-native".into(),
         role: Role::Sketch(None),
-        component: None,
         references: Vec::new(),
         repeats: None,
     }];

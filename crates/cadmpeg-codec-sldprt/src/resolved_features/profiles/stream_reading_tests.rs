@@ -210,7 +210,6 @@ fn feature(id: FeatureId, native: &str, name: &str, role: Role) -> Node {
         suppressed: false,
         native_ref: native.into(),
         role,
-        component: None,
         references: Vec::new(),
         repeats: None,
     }
