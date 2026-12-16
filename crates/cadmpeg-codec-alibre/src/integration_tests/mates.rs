@@ -456,9 +456,7 @@ fn a_second_configuration_is_a_design_configuration_of_the_root() {
         .map(|configuration| configuration.position)
         .collect::<Vec<_>>();
     assert_eq!(positions, [Some(0), Some(1)]);
-    let [scope] = ir.design.scopes.as_slice() else {
-        panic!("one scope, found {:?}", ir.design.scopes);
-    };
+    let scope = super::assembly::root_scope(ir);
     let root = ir
         .model
         .product_definitions
@@ -487,13 +485,18 @@ fn an_assembly_with_one_configuration_states_no_design_configuration() {
     let result = decode_with(M01A, &Files::corpus());
     assert!(result.ir().design.configurations.is_empty());
     // The scope holds the group of the joint features and no configuration.
-    let [scope] = result.ir().design.scopes.as_slice() else {
-        panic!("one scope, found {:?}", result.ir().design.scopes);
-    };
+    let scope = super::assembly::root_scope(result.ir());
     assert_eq!(scope.active_configuration, None);
     assert_eq!(scope.roots.len(), 1);
     // An assembly with no constraint, no anchored inclusion, and one
     // configuration has no scope at all.
     let bare = decode_with(ASM_REPEAT, &Files::corpus());
-    assert!(bare.ir().design.scopes.is_empty());
+    assert!(bare.ir().design.scopes.iter().all(|scope| {
+        !bare
+            .ir()
+            .model
+            .product_definitions
+            .iter()
+            .any(|row| row.is_root() && row.id == scope.definition)
+    }));
 }

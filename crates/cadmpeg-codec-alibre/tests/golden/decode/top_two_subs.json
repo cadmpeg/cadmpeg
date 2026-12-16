@@ -3,14 +3,1110 @@
     "design": {
       "arrangements": [],
       "configurations": [],
-      "containers": [],
+      "containers": [
+        {
+          "kind": "ordered",
+          "value": {
+            "folders": [],
+            "id": "alibre:m0/m0@step:container#timeline",
+            "kind": "timeline",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "alibre:m0/m0@step:feature#185"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:m0/m0@step:feature#186"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:m0/m0@step:feature#187"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:m0/m0@step:feature#188"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:m0/m0@step:feature#189"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:m0/m0@step:feature#190"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:m0/m0@step:feature#191"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:m0/m0@step:feature#192"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:m0/m0@step:feature#193"
+              }
+            ],
+            "rollback": {
+              "kind": "end"
+            }
+          }
+        },
+        {
+          "kind": "ordered",
+          "value": {
+            "folders": [],
+            "id": "alibre:m0/m1@step:container#timeline",
+            "kind": "timeline",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "alibre:m0/m1@step:feature#151"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:m0/m1@step:feature#152"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:m0/m1@step:feature#153"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:m0/m1@step:feature#154"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:m0/m1@step:feature#155"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:m0/m1@step:feature#156"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:m0/m1@step:feature#157"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:m0/m1@step:feature#158"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:m0/m1@step:feature#159"
+              }
+            ],
+            "rollback": {
+              "kind": "end"
+            }
+          }
+        }
+      ],
       "evaluations": [],
-      "features": [],
-      "names": [],
-      "parameters": [],
+      "features": [
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "points",
+                  "value": [
+                    {
+                      "after": [],
+                      "inputs": [],
+                      "resolved": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "resolved_in": {}
+                    }
+                  ]
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:feature#185",
+          "name": "Origin"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "axis",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "direction": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:feature#186",
+          "name": "X-Axis"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "axis",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "direction": {
+                        "x": 0.0,
+                        "y": 1.0,
+                        "z": 0.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:feature#187",
+          "name": "Y-Axis"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "axis",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "direction": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:feature#188",
+          "name": "Z-Axis"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "plane",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "normal": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "x_axis": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:feature#189",
+          "name": "XY-Plane"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "plane",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "normal": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "x_axis": {
+                        "x": 0.0,
+                        "y": 1.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:feature#190",
+          "name": "YZ-Plane"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "plane",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "normal": {
+                        "x": 0.0,
+                        "y": 1.0,
+                        "z": 0.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "x_axis": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:feature#191",
+          "name": "ZX-Plane"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "sketch",
+              "value": "alibre:m0/m0@step:sketch#165"
+            }
+          },
+          "id": "alibre:m0/m0@step:feature#192",
+          "name": "S1"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "extrude",
+              "value": {
+                "direction": {
+                  "kind": "profile_normal",
+                  "reversed": {
+                    "kind": "literal",
+                    "value": false
+                  }
+                },
+                "native_options": {},
+                "origin": {
+                  "kind": "profile_plane"
+                },
+                "output": {
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "profile": {
+                  "at": {
+                    "kind": "input"
+                  },
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "sketch",
+                          "value": "alibre:m0/m0@step:sketch#165"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {},
+                "span": {
+                  "end": {
+                    "kind": "amount",
+                    "value": {
+                      "kind": "parameter",
+                      "value": "alibre:m0/m0@step:parameter#195"
+                    }
+                  },
+                  "kind": "between",
+                  "start": {
+                    "kind": "at_origin"
+                  }
+                }
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:feature#193",
+          "name": "E1"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "points",
+                  "value": [
+                    {
+                      "after": [],
+                      "inputs": [],
+                      "resolved": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "resolved_in": {}
+                    }
+                  ]
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:m0/m1@step:feature#151",
+          "name": "Origin"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "axis",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "direction": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:m0/m1@step:feature#152",
+          "name": "X-Axis"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "axis",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "direction": {
+                        "x": 0.0,
+                        "y": 1.0,
+                        "z": 0.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:m0/m1@step:feature#153",
+          "name": "Y-Axis"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "axis",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "direction": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:m0/m1@step:feature#154",
+          "name": "Z-Axis"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "plane",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "normal": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "x_axis": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:m0/m1@step:feature#155",
+          "name": "XY-Plane"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "plane",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "normal": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "x_axis": {
+                        "x": 0.0,
+                        "y": 1.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:m0/m1@step:feature#156",
+          "name": "YZ-Plane"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "plane",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "normal": {
+                        "x": 0.0,
+                        "y": 1.0,
+                        "z": 0.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "x_axis": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:m0/m1@step:feature#157",
+          "name": "ZX-Plane"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "sketch",
+              "value": "alibre:m0/m1@step:sketch#131"
+            }
+          },
+          "id": "alibre:m0/m1@step:feature#158",
+          "name": "S1"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "extrude",
+              "value": {
+                "direction": {
+                  "kind": "profile_normal",
+                  "reversed": {
+                    "kind": "literal",
+                    "value": false
+                  }
+                },
+                "native_options": {},
+                "origin": {
+                  "kind": "profile_plane"
+                },
+                "output": {
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "profile": {
+                  "at": {
+                    "kind": "input"
+                  },
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "sketch",
+                          "value": "alibre:m0/m1@step:sketch#131"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {},
+                "span": {
+                  "end": {
+                    "kind": "amount",
+                    "value": {
+                      "kind": "parameter",
+                      "value": "alibre:m0/m1@step:parameter#161"
+                    }
+                  },
+                  "kind": "between",
+                  "start": {
+                    "kind": "at_origin"
+                  }
+                }
+              }
+            }
+          },
+          "id": "alibre:m0/m1@step:feature#159",
+          "name": "E1"
+        }
+      ],
+      "names": [
+        [
+          {
+            "kind": "face",
+            "value": "alibre:m0/m0@brep:entity#11"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:m0/m0@step:feature#193",
+                "index": 4,
+                "kind": "face",
+                "role": {
+                  "kind": "side"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#1"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:m0/m0@brep:entity#18"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:m0/m0@step:feature#193",
+                "index": 1,
+                "kind": "face",
+                "role": {
+                  "kind": "side"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#0"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:m0/m0@brep:entity#29"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:m0/m0@step:feature#193",
+                "kind": "face",
+                "role": {
+                  "kind": "end"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#5"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:m0/m0@brep:entity#4"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:m0/m0@step:feature#193",
+                "index": 2,
+                "kind": "face",
+                "role": {
+                  "kind": "side"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#3"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:m0/m0@brep:entity#50"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:m0/m0@step:feature#193",
+                "kind": "face",
+                "role": {
+                  "kind": "start"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#4"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:m0/m0@brep:entity#6"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:m0/m0@step:feature#193",
+                "index": 3,
+                "kind": "face",
+                "role": {
+                  "kind": "side"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#2"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:m0/m1@brep:entity#11"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:m0/m1@step:feature#159",
+                "kind": "face",
+                "role": {
+                  "kind": "start"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#1"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:m0/m1@brep:entity#4"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:m0/m1@step:feature#159",
+                "index": 1,
+                "kind": "face",
+                "role": {
+                  "kind": "side"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#0"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:m0/m1@brep:entity#6"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:m0/m1@step:feature#159",
+                "kind": "face",
+                "role": {
+                  "kind": "end"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#2"
+              }
+            }
+          }
+        ]
+      ],
+      "parameters": [
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "10[mm]"
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:parameter#195",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "D1",
+          "native_options": {},
+          "owner": {
+            "kind": "feature",
+            "value": "alibre:m0/m0@step:feature#193"
+          },
+          "scope": "alibre:m0@xref:product-definition#m0/m0",
+          "source_settings": {
+            "alibre:m0/m0@guid": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "FED9F599-33C8-4209-BB78-E53FD9243747"
+              }
+            }
+          },
+          "unit": [
+            {
+              "power": 1,
+              "symbol": "mm"
+            }
+          ],
+          "value": {
+            "kind": "number",
+            "value": 10.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "15[mm]"
+              }
+            }
+          },
+          "id": "alibre:m0/m1@step:parameter#161",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "D1",
+          "native_options": {},
+          "owner": {
+            "kind": "feature",
+            "value": "alibre:m0/m1@step:feature#159"
+          },
+          "scope": "alibre:m0@xref:product-definition#m0/m1",
+          "source_settings": {
+            "alibre:m0/m1@guid": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "505B070B-08CD-4E9D-9FA4-A94580ADF2E2"
+              }
+            }
+          },
+          "unit": [
+            {
+              "power": 1,
+              "symbol": "mm"
+            }
+          ],
+          "value": {
+            "kind": "number",
+            "value": 15.0
+          }
+        }
+      ],
       "programs": [],
       "publications": [],
       "scopes": [
+        {
+          "active_arrangements": [],
+          "current": [
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "feature",
+                  "value": "alibre:m0/m0@step:feature#193"
+                }
+              },
+              "bodies": [
+                "alibre:m0/m0@brep:entity#0"
+              ],
+              "poses": [],
+              "status": "current"
+            }
+          ],
+          "definition": "alibre:m0@xref:product-definition#m0/m0",
+          "occurrences": {},
+          "roots": [
+            "alibre:m0/m0@step:container#timeline"
+          ],
+          "unproduced": []
+        },
+        {
+          "active_arrangements": [],
+          "current": [
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "feature",
+                  "value": "alibre:m0/m1@step:feature#159"
+                }
+              },
+              "bodies": [
+                "alibre:m0/m1@brep:entity#0"
+              ],
+              "poses": [],
+              "status": "current"
+            }
+          ],
+          "definition": "alibre:m0@xref:product-definition#m0/m1",
+          "occurrences": {},
+          "roots": [
+            "alibre:m0/m1@step:container#timeline"
+          ],
+          "unproduced": []
+        },
         {
           "active_arrangements": [],
           "current": [],
@@ -29,12 +1125,653 @@
           },
           "roots": [],
           "unproduced": []
+        },
+        {
+          "active_arrangements": [],
+          "current": [],
+          "definition": "alibre:xref:product-definition#m0",
+          "occurrences": {
+            "alibre:m0@model:occurrence#106": {
+              "arrangements": [],
+              "grounded": true,
+              "parameters": {}
+            },
+            "alibre:m0@model:occurrence#107": {
+              "arrangements": [],
+              "parameters": {}
+            },
+            "alibre:m0@model:occurrence#108": {
+              "arrangements": [],
+              "parameters": {}
+            }
+          },
+          "roots": [],
+          "unproduced": []
         }
       ],
       "sheet_metal_rules": [],
-      "sketch_constraints": [],
-      "sketch_entities": [],
-      "sketches": [],
+      "sketch_constraints": [
+        {
+          "id": "alibre:m0/m0@step:sketch-constraint#144",
+          "native_options": {},
+          "relation": {
+            "kind": "coincident",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "alibre:m0/m0@step:sketch-entity#134"
+              },
+              "b": {
+                "kind": "entity",
+                "value": "alibre:m0/m0@step:sketch-entity#127"
+              }
+            }
+          },
+          "sketch": "alibre:m0/m0@step:sketch#165",
+          "source_settings": {}
+        },
+        {
+          "id": "alibre:m0/m0@step:sketch-constraint#145",
+          "native_options": {},
+          "relation": {
+            "kind": "coincident",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "alibre:m0/m0@step:sketch-entity#128"
+              },
+              "b": {
+                "kind": "entity",
+                "value": "alibre:m0/m0@step:sketch-entity#129"
+              }
+            }
+          },
+          "sketch": "alibre:m0/m0@step:sketch#165",
+          "source_settings": {}
+        },
+        {
+          "id": "alibre:m0/m0@step:sketch-constraint#146",
+          "native_options": {},
+          "relation": {
+            "kind": "coincident",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "alibre:m0/m0@step:sketch-entity#130"
+              },
+              "b": {
+                "kind": "entity",
+                "value": "alibre:m0/m0@step:sketch-entity#131"
+              }
+            }
+          },
+          "sketch": "alibre:m0/m0@step:sketch#165",
+          "source_settings": {}
+        },
+        {
+          "id": "alibre:m0/m0@step:sketch-constraint#147",
+          "native_options": {},
+          "relation": {
+            "kind": "coincident",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "alibre:m0/m0@step:sketch-entity#132"
+              },
+              "b": {
+                "kind": "entity",
+                "value": "alibre:m0/m0@step:sketch-entity#133"
+              }
+            }
+          },
+          "sketch": "alibre:m0/m0@step:sketch#165",
+          "source_settings": {}
+        },
+        {
+          "id": "alibre:m0/m0@step:sketch-constraint#148",
+          "native_options": {},
+          "relation": {
+            "kind": "parallel",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "alibre:m0/m0@step:sketch-entity#159"
+              },
+              "b": {
+                "kind": "frame",
+                "value": "y_axis"
+              }
+            }
+          },
+          "sketch": "alibre:m0/m0@step:sketch#165",
+          "source_settings": {}
+        },
+        {
+          "id": "alibre:m0/m0@step:sketch-constraint#149",
+          "native_options": {},
+          "relation": {
+            "kind": "parallel",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "alibre:m0/m0@step:sketch-entity#160"
+              },
+              "b": {
+                "kind": "frame",
+                "value": "x_axis"
+              }
+            }
+          },
+          "sketch": "alibre:m0/m0@step:sketch#165",
+          "source_settings": {}
+        },
+        {
+          "id": "alibre:m0/m0@step:sketch-constraint#150",
+          "native_options": {},
+          "relation": {
+            "kind": "parallel",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "alibre:m0/m0@step:sketch-entity#161"
+              },
+              "b": {
+                "kind": "frame",
+                "value": "y_axis"
+              }
+            }
+          },
+          "sketch": "alibre:m0/m0@step:sketch#165",
+          "source_settings": {}
+        },
+        {
+          "id": "alibre:m0/m0@step:sketch-constraint#151",
+          "native_options": {},
+          "relation": {
+            "kind": "parallel",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "alibre:m0/m0@step:sketch-entity#162"
+              },
+              "b": {
+                "kind": "frame",
+                "value": "x_axis"
+              }
+            }
+          },
+          "sketch": "alibre:m0/m0@step:sketch#165",
+          "source_settings": {}
+        }
+      ],
+      "sketch_entities": [
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": -10.0,
+                "v": -15.0
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:sketch-entity#127",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "alibre:m0/m0@step:sketch-entity#159",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "alibre:m0/m0@step:sketch#165",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": -10.0,
+                "v": 15.0
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:sketch-entity#128",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "alibre:m0/m0@step:sketch-entity#159",
+              "role": {
+                "kind": "end"
+              }
+            }
+          ],
+          "sketch": "alibre:m0/m0@step:sketch#165",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": -10.0,
+                "v": 15.0
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:sketch-entity#129",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "alibre:m0/m0@step:sketch-entity#160",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "alibre:m0/m0@step:sketch#165",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 10.0,
+                "v": 15.0
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:sketch-entity#130",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "alibre:m0/m0@step:sketch-entity#160",
+              "role": {
+                "kind": "end"
+              }
+            }
+          ],
+          "sketch": "alibre:m0/m0@step:sketch#165",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 10.0,
+                "v": 15.0
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:sketch-entity#131",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "alibre:m0/m0@step:sketch-entity#161",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "alibre:m0/m0@step:sketch#165",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 10.0,
+                "v": -15.0
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:sketch-entity#132",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "alibre:m0/m0@step:sketch-entity#161",
+              "role": {
+                "kind": "end"
+              }
+            }
+          ],
+          "sketch": "alibre:m0/m0@step:sketch#165",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 10.0,
+                "v": -15.0
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:sketch-entity#133",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "alibre:m0/m0@step:sketch-entity#162",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "alibre:m0/m0@step:sketch#165",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": -10.0,
+                "v": -15.0
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:sketch-entity#134",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "alibre:m0/m0@step:sketch-entity#162",
+              "role": {
+                "kind": "end"
+              }
+            }
+          ],
+          "sketch": "alibre:m0/m0@step:sketch#165",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": -10.0,
+                  "v": 15.0
+                },
+                "start": {
+                  "u": -10.0,
+                  "v": -15.0
+                }
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:sketch-entity#159",
+          "native_options": {},
+          "roles": [],
+          "sketch": "alibre:m0/m0@step:sketch#165",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 10.0,
+                  "v": 15.0
+                },
+                "start": {
+                  "u": -10.0,
+                  "v": 15.0
+                }
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:sketch-entity#160",
+          "native_options": {},
+          "roles": [],
+          "sketch": "alibre:m0/m0@step:sketch#165",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 10.0,
+                  "v": -15.0
+                },
+                "start": {
+                  "u": 10.0,
+                  "v": 15.0
+                }
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:sketch-entity#161",
+          "native_options": {},
+          "roles": [],
+          "sketch": "alibre:m0/m0@step:sketch#165",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": -10.0,
+                  "v": -15.0
+                },
+                "start": {
+                  "u": 10.0,
+                  "v": -15.0
+                }
+              }
+            }
+          },
+          "id": "alibre:m0/m0@step:sketch-entity#162",
+          "native_options": {},
+          "roles": [],
+          "sketch": "alibre:m0/m0@step:sketch#165",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 0.0,
+                "v": 0.0
+              }
+            }
+          },
+          "id": "alibre:m0/m1@step:sketch-entity#123",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "alibre:m0/m1@step:sketch-entity#128",
+              "role": {
+                "kind": "center"
+              }
+            }
+          ],
+          "sketch": "alibre:m0/m1@step:sketch#131",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "circle",
+              "value": {
+                "center": {
+                  "u": 0.0,
+                  "v": 0.0
+                },
+                "radius": 10.0
+              }
+            }
+          },
+          "id": "alibre:m0/m1@step:sketch-entity#128",
+          "native_options": {},
+          "roles": [],
+          "sketch": "alibre:m0/m1@step:sketch#131",
+          "source_settings": {}
+        }
+      ],
+      "sketches": [
+        {
+          "id": "alibre:m0/m0@step:sketch#165",
+          "loops": [],
+          "native_options": {},
+          "owner": "alibre:m0/m0@step:feature#192",
+          "plane": {
+            "after": [],
+            "inputs": [
+              {
+                "reference": {
+                  "kind": "picks",
+                  "value": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "picks": {
+                      "kind": "named",
+                      "value": [
+                        {
+                          "target": {
+                            "kind": "datum",
+                            "value": {
+                              "feature": "alibre:m0/m0@step:feature#189"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "role": {
+                  "relation": {
+                    "kind": "coincident"
+                  },
+                  "subject": "whole"
+                }
+              }
+            ],
+            "kind": "placed",
+            "resolved": {
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "z_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            },
+            "resolved_in": {}
+          },
+          "solve": {
+            "status": "current"
+          },
+          "source_settings": {}
+        },
+        {
+          "id": "alibre:m0/m1@step:sketch#131",
+          "loops": [],
+          "native_options": {},
+          "owner": "alibre:m0/m1@step:feature#158",
+          "plane": {
+            "after": [],
+            "inputs": [
+              {
+                "reference": {
+                  "kind": "picks",
+                  "value": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "picks": {
+                      "kind": "named",
+                      "value": [
+                        {
+                          "target": {
+                            "kind": "datum",
+                            "value": {
+                              "feature": "alibre:m0/m1@step:feature#155"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "role": {
+                  "relation": {
+                    "kind": "coincident"
+                  },
+                  "subject": "whole"
+                }
+              }
+            ],
+            "kind": "placed",
+            "resolved": {
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "z_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            },
+            "resolved_in": {}
+          },
+          "solve": {
+            "status": "current"
+          },
+          "source_settings": {}
+        }
+      ],
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
@@ -4523,18 +6260,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "assembly.member-design-unmerged",
-            "kind": "assembly_components_external",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component sub3/asm_box: design records of the file are not merged into the assembly",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "source.record-extensions-unprojected",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
@@ -4613,30 +6338,6 @@
           }
         },
         "message": "component sub3/asm_cylinder: states the document tolerances linear 0.000009999999999999999 mm and angular 0.0000000001 rad; the assembly keeps linear 0.000001 mm and angular 0.0000000001 rad",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.member-design-unmerged",
-            "kind": "assembly_components_external",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component sub3/asm_cylinder: design records of the file are not merged into the assembly",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.member-design-unmerged",
-            "kind": "assembly_components_external",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component sub3: design records of the file are not merged into the assembly",
         "severity": "warning"
       }
     ],
@@ -5653,7 +7354,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "8fd3cfd74aa47ea58601e297495dc5e6e21787a9286c694cb2ca22c7e21d6ea5",
+    "content_digest": "b22a80929d4753a6953919128de29fc2458c29c8b66bfa793ae9bb6fec5478fc",
     "decode_digest": "f402bc466920ce46c68d963755c5ea1dcbe12e1f50202ff44ce4a9edbe4dfcc9",
     "file_digests": {},
     "retained_records": {},

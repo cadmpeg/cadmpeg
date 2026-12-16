@@ -676,13 +676,6 @@ fn component(
                         build.ir.tolerances.angular.get()
                     )));
             }
-            if merged.design_left_out {
-                build
-                    .losses
-                    .push(AlibreLossCode::AssemblyMemberDesignUnmerged.note(format!(
-                    "component {file}: design records of the file are not merged into the assembly"
-                )));
-            }
             let mut nested = BTreeMap::new();
             for (guid, occurrence) in members {
                 if let Some(id) = crate::merge::scoped(&scope, occurrence.as_str())

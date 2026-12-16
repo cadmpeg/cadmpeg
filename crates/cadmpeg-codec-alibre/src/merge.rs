@@ -108,9 +108,13 @@ fn rescope_value(value: &mut Value, keyed: Keyed<'_>) {
             }
         }
         Value::Array(items) => items.iter_mut().for_each(|item| rescope_value(item, keyed)),
-        Value::Object(members) => members
-            .values_mut()
-            .for_each(|member| rescope_value(member, keyed)),
+        Value::Object(members) => {
+            let source = std::mem::take(members);
+            for (name, mut member) in source {
+                rescope_value(&mut member, keyed);
+                members.insert(keyed.rescope(&name).unwrap_or(name), member);
+            }
+        }
         _ => {}
     }
 }
@@ -165,6 +169,60 @@ fn rescope_fidelity(
     Ok(rescoped)
 }
 
+fn rescope_design_record<T: serde::Serialize, U: serde::de::DeserializeOwned>(
+    rewrite: &Scope<'_, '_>,
+    record: &T,
+) -> Result<U, CodecError> {
+    let mut value = cadmpeg_ir::schema::structural::project(
+        rewrite.ctx,
+        record,
+        "Alibre component design projection",
+    )?;
+    rescope_value(&mut value, rewrite.keyed);
+    cadmpeg_core::serde_erase::json::from_value(value).map_err(CodecError::malformed)
+}
+
+fn merge_design(
+    target: &mut cadmpeg_ir::document::Design,
+    source: cadmpeg_ir::document::Design,
+    rewrite: &mut Scope<'_, '_>,
+) -> Result<(), CodecError> {
+    macro_rules! append {
+        ($($field:ident),* $(,)?) => {{
+            let cadmpeg_ir::document::Design { $($field,)* names } = source;
+            $(for entity in $field {
+                target.$field.push(rescope_design_record(rewrite, &entity)?);
+            })*
+            let mut combined = target.names.entries().clone();
+            for (entity, name) in names.entries() {
+                let (entity, name) = rescope_design_record(rewrite, &(entity, name))?;
+                combined.insert(entity, name);
+            }
+            target.names = combined.into();
+        }};
+    }
+    append!(
+        scopes,
+        containers,
+        features,
+        sketches,
+        sketch_entities,
+        sketch_constraints,
+        spatial_sketches,
+        spatial_sketch_entities,
+        spatial_sketch_constraints,
+        parameters,
+        spreadsheets,
+        sheet_metal_rules,
+        programs,
+        configurations,
+        arrangements,
+        publications,
+        evaluations,
+    );
+    Ok(())
+}
+
 /// The identity that `text`, an identity of the decode of a component file,
 /// takes in the assembly when the file merges under `key`.
 pub(crate) fn scoped(key: &str, text: &str) -> Option<String> {
@@ -179,8 +237,6 @@ pub(crate) struct Merged {
     pub(crate) geometry_transferred: bool,
     /// The losses of the component decode, stated for the assembly.
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// Whether the component holds design records that the merge leaves out.
-    pub(crate) design_left_out: bool,
     /// The document tolerances of the component when they differ from the
     /// tolerances of the assembly, which the assembly keeps.
     pub(crate) tolerances_left_out: Option<cadmpeg_ir::units::Tolerances>,
@@ -203,7 +259,6 @@ pub(crate) fn merge_component(
         body,
         source_fidelity,
     } = child;
-    let design_left_out = child_ir.design.entity_count() > 0;
     let tolerances_left_out =
         (child_ir.tolerances != parent.tolerances).then_some(child_ir.tolerances);
     let source = child_ir.source.clone();
@@ -234,6 +289,7 @@ pub(crate) fn merge_component(
     parent
         .model
         .extend_rewritten(child_ir.model, &mut rewrite)?;
+    merge_design(&mut parent.design, child_ir.design, &mut rewrite)?;
     if let Some(mut namespace) = child_ir.native.0.remove("alibre") {
         let target = parent.native.namespace_mut(cadmpeg_ir::codec_id!("alibre"));
         for (name, records) in std::mem::take(namespace.arenas_mut()) {
@@ -254,7 +310,6 @@ pub(crate) fn merge_component(
             .map_err(CodecError::malformed)?,
         geometry_transferred: body.transfer.geometry_transferred(),
         losses: body.losses,
-        design_left_out,
         tolerances_left_out,
     })
 }
