@@ -48,6 +48,8 @@ struct Seen {
     hole: Hole,
     /// Whether the hole is noted for points with no face of its own.
     witnessed: bool,
+    /// Whether the hole is noted for point records of type 8.
+    point_type: bool,
     unread: String,
 }
 
@@ -253,9 +255,13 @@ fn seen(case: &Case<'_>) -> Seen {
     let code = crate::loss::SldprtLossCode::DesignHolePositionsWitnessed;
     let witnessed = super::noted(&typed.operations, code)
         .is_some_and(|note| note.message.contains(feature.id.as_str()));
+    let code = crate::loss::SldprtLossCode::DesignHolePointTypeAssumed;
+    let point_type = super::noted(&typed.operations, code)
+        .is_some_and(|note| note.message.contains(feature.id.as_str()));
     Seen {
         hole: (**hole).clone(),
         witnessed,
+        point_type,
         unread: super::dressup::unread(feature, &typed),
     }
 }
@@ -286,12 +292,17 @@ fn points_with_no_face_of_the_last_hole_stay_positions_and_are_noted() {
     assert!(!seen.unread.contains(UNSURE));
 }
 
-/// A helper point record is no position of the hole, so the solid drills
-/// every position.
+/// A helper point record and a point record of type 8 are no positions of
+/// the hole, so the solid drills every position; a point record of type 6 is
+/// a position that no face of the hole passes through.
 #[test]
 fn a_helper_point_with_no_face_of_the_hole_is_no_position() {
     use crate::design_read::sketches::Helper;
-    for helper in [Helper::Stated, Helper::PointType] {
+    for (helper, position) in [
+        (Helper::Stated, false),
+        (Helper::PointType(8), false),
+        (Helper::PointType(6), true),
+    ] {
         let seen = seen(&Case {
             drilled: TWO_OF_THREE,
             own: true,
@@ -299,7 +310,12 @@ fn a_helper_point_with_no_face_of_the_hole_is_no_position() {
             ..Case::default()
         });
         assert!(whole_sketch(&seen.hole.positions), "{helper:?}");
-        assert!(!seen.witnessed, "{helper:?}");
+        assert_eq!(seen.witnessed, position, "{helper:?}");
+        assert_eq!(
+            seen.point_type,
+            helper == Helper::PointType(8),
+            "{helper:?}"
+        );
         assert!(!seen.unread.contains(UNSURE), "{helper:?}");
     }
 }

@@ -4,10 +4,10 @@
 //! record of the same sketch, and lines the decoder builds for a relation
 //! where a line record of the sketch runs between the same points.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
+use cadmpeg_ir::design::ids::{FeatureId, SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::design::ops::dressup::HolePositions;
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, Planar, PlanarCurve, SketchConstraint, SketchEntity, SketchRelation,
@@ -215,8 +215,8 @@ pub(in crate::design_v11) struct Helpers {
     /// of [`Self::relations`] names.
     pub(in crate::design_v11) records: Vec<SketchEntityId>,
     /// Those of [`Self::records`] that are point records of type 6 or 8
-    /// ([`Helper::PointType`]).
-    pub(in crate::design_v11) point_types: Vec<SketchEntityId>,
+    /// ([`Helper::PointType`]), each with its point type.
+    pub(in crate::design_v11) point_types: Vec<(SketchEntityId, u16)>,
     /// The points the decoder derived whose roles are all on those helper
     /// curves.
     pub(in crate::design_v11) derived: Vec<SketchEntityId>,
@@ -271,8 +271,10 @@ pub(super) fn sketch_helpers<'a>(
         .collect::<Vec<_>>();
     let point_types = helpers
         .iter()
-        .filter(|entity| entity.helper == Some(Helper::PointType))
-        .map(|entity| entity.id().clone())
+        .filter_map(|entity| match entity.helper {
+            Some(Helper::PointType(kind)) => Some((entity.id().clone(), kind)),
+            _ => None,
+        })
         .collect();
     let curves = records.iter().collect::<HashSet<_>>();
     let derived = derived
@@ -300,9 +302,9 @@ fn bare(relation: &SketchRelation<Planar>) -> bool {
 /// nothing else in it names, the relations of `helpers.relations` that name
 /// only entities left out, and the roles on those entities. A helper stays
 /// where a relation still names it, where it holds a role on a curve that
-/// stays, and, for a point record of type 6 or 8, where a pattern, a sweep or
-/// a sheet metal feature picks its sketch as a whole. The entities and the
-/// relations left out.
+/// stays, and, for a point record of type 6 or 8, where an operation that
+/// keeps the type picks its sketch as a whole ([`keeps`]). The entities and
+/// the relations left out.
 pub(in crate::design_v11) fn leave_out(
     design: &mut Design,
     helpers: &Helpers,
@@ -335,7 +337,7 @@ pub(in crate::design_v11) fn leave_out(
     let mut named = HashSet::new();
     strings(&rest, &mut named);
     strings(&value, &mut named);
-    let mut whole = HashSet::new();
+    let mut whole = HashMap::<String, Vec<String>>::new();
     for feature in value
         .get("features")
         .and_then(serde_json::Value::as_array)
@@ -343,18 +345,20 @@ pub(in crate::design_v11) fn leave_out(
         .flatten()
     {
         let operation = &feature["definition"]["operation"];
-        if operation["kind"]
-            .as_str()
-            .is_some_and(|kind| POINT_CONSUMERS.contains(&kind))
-        {
-            picked_sketches(operation, &mut whole);
+        let Some(kind) = operation["kind"].as_str() else {
+            continue;
+        };
+        let mut picked = HashSet::new();
+        picked_sketches(operation, &mut picked);
+        for sketch in picked {
+            whole.entry(sketch).or_default().push(kind.to_owned());
         }
     }
     let point_types = helpers
         .point_types
         .iter()
-        .map(SketchEntityId::as_str)
-        .collect::<HashSet<_>>();
+        .map(|(id, kind)| (id.as_str(), *kind))
+        .collect::<HashMap<_, _>>();
     let ids = design
         .sketch_entities
         .iter()
@@ -370,7 +374,13 @@ pub(in crate::design_v11) fn leave_out(
         .sketch_entities
         .iter()
         .filter(|entity| {
-            !(point_types.contains(entity.id.as_str()) && whole.contains(entity.sketch.as_str()))
+            let kept = point_types
+                .get(entity.id.as_str())
+                .zip(whole.get(entity.sketch.as_str()))
+                .is_some_and(|(point_type, kinds)| {
+                    kinds.iter().any(|kind| keeps(kind, *point_type))
+                });
+            !kept
         })
         .map(|entity| entity.id.as_str())
         .filter(|id| listed.contains(id) && !named.contains(*id))
@@ -440,58 +450,64 @@ pub(in crate::design_v11) fn leave_out(
 
 /// Name the positions of each hole that picks a whole sketch in which a point
 /// of `helper_points` stays ([`name_positions`]), in the features and in
-/// their configuration definitions.
+/// their configuration definitions. The holes whose positions are unread.
 pub(in crate::design_v11) fn name_hole_positions(
     design: &mut Design,
-    helper_points: &HashSet<SketchEntityId>,
-) {
+    helper_points: &HashMap<SketchEntityId, Helper>,
+) -> Vec<FeatureId> {
     let entities = &design.sketch_entities;
-    let overridden = design
-        .configurations
-        .iter_mut()
-        .flat_map(|configuration| configuration.overrides.features.values_mut())
-        .filter_map(|state| state.definition.as_mut());
+    let overridden = design.configurations.iter_mut().flat_map(|configuration| {
+        configuration
+            .overrides
+            .features
+            .iter_mut()
+            .filter_map(|(id, state)| Some((id, state.definition.as_mut()?)))
+    });
     let definitions = design
         .features
         .iter_mut()
-        .map(|feature| &mut feature.definition)
+        .map(|feature| (&feature.id, &mut feature.definition))
         .chain(overridden);
-    for definition in definitions {
-        name_positions(&mut definition.operation, entities, helper_points);
+    let mut unread = Vec::new();
+    for (id, definition) in definitions {
+        if name_positions(&mut definition.operation, entities, helper_points)
+            && !unread.contains(id)
+        {
+            unread.push(id.clone());
+        }
     }
+    unread
 }
 
 /// Where `operation` is a hole that picks a whole sketch of `entities` in
-/// which a point of `helper_points` stays, name its positions: the points of
-/// the sketch that are no helper and no construction, in sketch order. A
-/// helper point is no position of a hole.
+/// which a non-construction point of `helper_points` stays, name its
+/// positions: the points of the sketch that are no helper and no
+/// construction, in sketch order, with no center source, as no pick targets a
+/// whole sketch. Where no such point is left, the positions are unread, and
+/// the function returns `true`. A helper point is no position of a hole.
 fn name_positions(
     operation: &mut FeatureOperation,
     entities: &[SketchEntity<Planar>],
-    helper_points: &HashSet<SketchEntityId>,
-) {
+    helper_points: &HashMap<SketchEntityId, Helper>,
+) -> bool {
     let FeatureOperation::Hole(hole) = operation else {
-        return;
+        return false;
     };
-    let HolePositions::Points { points, .. } = &mut hole.positions else {
-        return;
+    let HolePositions::Points { points, centers } = &mut hole.positions else {
+        return false;
     };
     let Picks::Named(picks) = &points.picks else {
-        return;
+        return false;
     };
     let [only] = picks.as_slice() else {
-        return;
+        return false;
     };
     let PickTarget::Sketch(sketch) = &only.target else {
-        return;
+        return false;
     };
-    let of_sketch = || entities.iter().filter(|entity| &entity.sketch == sketch);
-    if !of_sketch().any(|entity| helper_points.contains(&entity.id)) {
-        return;
-    }
-    let named = of_sketch()
-        .filter(|entity| {
-            !helper_points.contains(&entity.id)
+    let points_of_sketch = || {
+        entities.iter().filter(|entity| {
+            &entity.sketch == sketch
                 && entity.construction != Some(true)
                 && matches!(
                     &entity.definition,
@@ -502,20 +518,34 @@ fn name_positions(
                         }
                 )
         })
+    };
+    if !points_of_sketch().any(|entity| helper_points.contains_key(&entity.id)) {
+        return false;
+    }
+    let named = points_of_sketch()
+        .filter(|entity| !helper_points.contains_key(&entity.id))
         .map(|entity| super::pick(PickTarget::SketchEntity(entity.id.clone())))
         .collect::<Vec<_>>();
-    if named.is_empty() {
-        return;
-    }
-    if let Ok(members) = Members::new(named) {
-        points.picks = Picks::Named(members);
-    }
+    *centers = None;
+    points.picks = if named.is_empty() {
+        Picks::Unread
+    } else {
+        Members::new(named).map_or(Picks::Unread, Picks::Named)
+    };
+    matches!(points.picks, Picks::Unread)
 }
 
-/// The operations that take the points of a sketch they pick as a whole and
-/// keep its point records of type 6 or 8: a pattern's sketch points, a
-/// sweep's path and a sheet metal flange's sketch.
-const POINT_CONSUMERS: [&str; 3] = ["pattern", "sweep", "sheet_metal"];
+/// Whether an operation of `kind` that picks a sketch as a whole keeps its
+/// point records of `point_type` (6 or 8, open item EV-253): a pattern's
+/// sketch points, a sweep's path and a sheet metal flange's sketch keep both;
+/// a hole keeps type 6 and takes no type 8 point as a position.
+fn keeps(kind: &str, point_type: u16) -> bool {
+    match kind {
+        "pattern" | "sweep" | "sheet_metal" => true,
+        "hole" => point_type == 6,
+        _ => false,
+    }
+}
 
 /// The sketches that a pick of `value` targets as a whole: each `target`
 /// of kind `sketch`, into `into`.
@@ -562,21 +592,25 @@ fn strings(value: &serde_json::Value, into: &mut HashSet<String>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{built_lines, leave_out, name_positions, picked_sketches, repeats, Helpers};
+    use super::{built_lines, keeps, leave_out, name_positions, picked_sketches, repeats, Helpers};
     use crate::design_read::sketches::{
         self as read, Helper, SketchGeometry, SketchGeometryDefinition as Geometry,
     };
     use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ops::dressup::{Bore, CenterSource, Hole, HolePositions, HoleShape};
     use cadmpeg_ir::design::ops::sketch::{
         AngleOperands, DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve,
         SketchConstraint, SketchEntity, SketchRelation,
     };
     use cadmpeg_ir::design::options::NativeOptions;
+    use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picks, Selection};
     use cadmpeg_ir::document::Design;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::{Angle, Length};
     use cadmpeg_ir::units::FinitePoint2;
+    use std::collections::{BTreeSet, HashMap};
 
     fn sketch() -> SketchId {
         SketchId::mint("synthetic:test:sketch#helpers").unwrap()
@@ -794,91 +828,218 @@ mod tests {
         assert_eq!(design.sketch_entities.len(), 2);
     }
 
-    /// A hole that picks a whole sketch in which a helper point stays names
-    /// the other points that are no construction; with no helper point it
-    /// keeps the whole sketch.
+    /// A hole that picks `sketch` as a whole, with the center source that a
+    /// planar position sketch states.
+    fn whole_sketch_hole(sketch: SketchId) -> FeatureOperation {
+        FeatureOperation::Hole(Box::new(Hole {
+            positions: HolePositions::Points {
+                points: Selection {
+                    at: Anchor::Input,
+                    picks: Picks::Named(
+                        Members::new(vec![crate::design_v11::sketch::pick(PickTarget::Sketch(
+                            sketch,
+                        ))])
+                        .unwrap(),
+                    ),
+                    native: None,
+                },
+                centers: Some(BTreeSet::from([CenterSource::Points])),
+            },
+            start: None,
+            direction: None,
+            shape: HoleShape::Bore(Bore {
+                diameter: None,
+                head: None,
+                taper: None,
+                bottom: None,
+                near_chamfer: None,
+                neck_chamfer: None,
+                far_chamfer: None,
+            }),
+            extent: None,
+            standard: None,
+            thread: None,
+            targets: None,
+            series: Vec::new(),
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }))
+    }
+
+    /// The picks and the center sources of the positions of `operation`.
+    fn positions(
+        operation: &FeatureOperation,
+    ) -> (Option<Vec<PickTarget>>, Option<BTreeSet<CenterSource>>) {
+        let FeatureOperation::Hole(hole) = operation else {
+            panic!("hole")
+        };
+        let HolePositions::Points { points, centers } = &hole.positions else {
+            panic!("points")
+        };
+        let picks = match &points.picks {
+            Picks::Named(picks) => Some(
+                picks
+                    .as_slice()
+                    .iter()
+                    .map(|pick| pick.target.clone())
+                    .collect(),
+            ),
+            _ => None,
+        };
+        (picks, centers.clone())
+    }
+
+    /// A hole that picks a whole sketch in which a non-construction helper
+    /// point stays names the other points that are no construction, with no
+    /// center source; where only helper points are left its positions are
+    /// unread; a construction helper point or none keeps the whole sketch.
     #[test]
     fn a_hole_names_its_positions_where_a_helper_point_stays() {
-        use cadmpeg_ir::design::feature::FeatureOperation;
-        use cadmpeg_ir::design::ops::dressup::{Bore, Hole, HolePositions, HoleShape};
-        use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picks, Selection};
-
-        let hole = || {
-            FeatureOperation::Hole(Box::new(Hole {
-                positions: HolePositions::Points {
-                    points: Selection {
-                        at: Anchor::Input,
-                        picks: Picks::Named(
-                            Members::new(vec![crate::design_v11::sketch::pick(
-                                PickTarget::Sketch(sketch()),
-                            )])
-                            .unwrap(),
-                        ),
-                        native: None,
-                    },
-                    centers: None,
-                },
-                start: None,
-                direction: None,
-                shape: HoleShape::Bore(Bore {
-                    diameter: None,
-                    head: None,
-                    taper: None,
-                    bottom: None,
-                    near_chamfer: None,
-                    neck_chamfer: None,
-                    far_chamfer: None,
-                }),
-                extent: None,
-                standard: None,
-                thread: None,
-                targets: None,
-                series: Vec::new(),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            }))
+        let construction = |key: &str| {
+            let mut entity = point(key, Vec::new());
+            entity.construction = Some(true);
+            entity
         };
-        let targets = |operation: &FeatureOperation| {
-            let FeatureOperation::Hole(hole) = operation else {
-                panic!("hole")
-            };
-            let HolePositions::Points { points, .. } = &hole.positions else {
-                panic!("points")
-            };
-            let Picks::Named(picks) = &points.picks else {
-                panic!("named")
-            };
-            picks
-                .as_slice()
-                .iter()
-                .map(|pick| pick.target.clone())
-                .collect::<Vec<_>>()
+        let helpers = |keys: &[&str]| {
+            keys.iter()
+                .map(|key| (entity_id(key), Helper::Stated))
+                .collect::<HashMap<_, _>>()
         };
-        let mut construction = point("construction", Vec::new());
-        construction.construction = Some(true);
         let entities = [
             point("a", Vec::new()),
             point("helper", Vec::new()),
-            construction,
+            construction("construction"),
             point("b", Vec::new()),
         ];
-        let helpers = std::collections::HashSet::from([entity_id("helper")]);
-        let mut operation = hole();
-        name_positions(&mut operation, &entities, &helpers);
-        assert_eq!(
-            targets(&operation),
-            [
-                PickTarget::SketchEntity(entity_id("a")),
-                PickTarget::SketchEntity(entity_id("b"))
-            ]
-        );
-        let mut operation = hole();
-        name_positions(
+        let mut operation = whole_sketch_hole(sketch());
+        assert!(!name_positions(
             &mut operation,
             &entities,
-            &std::collections::HashSet::from([entity_id("other")]),
+            &helpers(&["helper"])
+        ));
+        assert_eq!(
+            positions(&operation),
+            (
+                Some(vec![
+                    PickTarget::SketchEntity(entity_id("a")),
+                    PickTarget::SketchEntity(entity_id("b"))
+                ]),
+                None
+            )
         );
-        assert_eq!(targets(&operation), [PickTarget::Sketch(sketch())]);
+
+        let mut operation = whole_sketch_hole(sketch());
+        assert!(name_positions(
+            &mut operation,
+            &entities,
+            &helpers(&["a", "helper", "b"])
+        ));
+        assert_eq!(positions(&operation), (None, None));
+
+        let whole = (
+            Some(vec![PickTarget::Sketch(sketch())]),
+            Some(BTreeSet::from([CenterSource::Points])),
+        );
+        for keys in [&["construction"][..], &["other"][..]] {
+            let mut operation = whole_sketch_hole(sketch());
+            assert!(!name_positions(&mut operation, &entities, &helpers(keys)));
+            assert_eq!(positions(&operation), whole, "{keys:?}");
+        }
+    }
+
+    /// The positions that a hole names where a helper point stays pass the
+    /// validation of the neutral model, whose rule refuses a center source
+    /// where no pick targets a whole sketch.
+    #[test]
+    fn named_hole_positions_pass_the_neutral_validation() {
+        use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+        const CENTERS: &str = "design.holepositions-points-centers-present-where-no";
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../corpus/sldprt/Pair3/sketch_concentric_ring.SLDPRT"
+        );
+        let decoded = crate::SldprtCodec
+            .decode(
+                &mut std::io::Cursor::new(std::fs::read(path).unwrap()),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        let mut ir = cadmpeg_test_support::EditableDecodeResult::from(decoded)
+            .ir()
+            .clone();
+        let design = &mut ir.design;
+        let sketch = design.sketches[0].id.clone();
+        let mut helper = design
+            .sketch_entities
+            .iter()
+            .find(|entity| {
+                entity.sketch == sketch
+                    && matches!(
+                        entity.definition,
+                        EntityDefinition::Free(PlanarCurve::Point(_))
+                    )
+            })
+            .unwrap()
+            .clone();
+        helper.id = entity_id("kept-helper");
+        design.sketch_entities.push(helper);
+        let consumer = design
+            .features
+            .iter_mut()
+            .find(|feature| !matches!(feature.definition.operation, FeatureOperation::Sketch(_)))
+            .unwrap();
+        consumer.definition.operation = whole_sketch_hole(sketch);
+        let centers = |ir: &cadmpeg_ir::CadIr| {
+            cadmpeg_ir::validate_neutral(ir)
+                .unwrap()
+                .findings
+                .iter()
+                .any(|finding| finding.rule.as_str() == CENTERS)
+        };
+        assert!(!centers(&ir));
+        let helpers = HashMap::from([(entity_id("kept-helper"), Helper::Stated)]);
+        assert!(super::name_hole_positions(&mut ir.design, &helpers).is_empty());
+        let consumer = ir
+            .design
+            .features
+            .iter()
+            .find(|feature| matches!(feature.definition.operation, FeatureOperation::Hole(_)))
+            .unwrap();
+        assert!(matches!(
+            positions(&consumer.definition.operation),
+            (Some(picks), None) if !picks.is_empty()
+                && picks.iter().all(|pick| matches!(pick, PickTarget::SketchEntity(_)))
+        ));
+        assert!(!centers(&ir));
+        let mut kept = ir.clone();
+        for feature in &mut kept.design.features {
+            if let FeatureOperation::Hole(hole) = &mut feature.definition.operation {
+                if let HolePositions::Points { centers, .. } = &mut hole.positions {
+                    *centers = Some(BTreeSet::from([CenterSource::Points]));
+                }
+            }
+        }
+        assert!(
+            centers(&kept),
+            "the rule refuses named points with a center source"
+        );
+    }
+
+    /// A pattern, a sweep and a sheet metal flange keep the point records of
+    /// type 6 and 8 of a sketch they pick as a whole; a hole keeps type 6
+    /// only; other operations keep neither.
+    #[test]
+    fn whole_sketch_consumers_keep_their_point_types() {
+        for (kind, six, eight) in [
+            ("pattern", true, true),
+            ("sweep", true, true),
+            ("sheet_metal", true, true),
+            ("hole", true, false),
+            ("extrude", false, false),
+        ] {
+            assert_eq!((keeps(kind, 6), keeps(kind, 8)), (six, eight), "{kind}");
+        }
     }
 
     /// The targets of kind `sketch` are the sketches picked as a whole; a

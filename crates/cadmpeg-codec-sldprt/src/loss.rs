@@ -832,6 +832,9 @@ pub(crate) enum SldprtLossCode {
     /// Hole positions at which the stored solid shows no face of the hole.
     /// Every point of the position sketch stays a position.
     DesignHolePositionsWitnessed,
+    /// Holes whose position sketch holds point records of point type 8, read
+    /// as no positions of the hole.
+    DesignHolePointTypeAssumed,
     /// Pattern seeds named by the copy identities of their faces. The roster
     /// can lack seeds and can name features that are not seeds.
     DesignPatternSeedsFromCopies,
@@ -1288,6 +1291,7 @@ impl SldprtLossCode {
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignHolePositionsWitnessed => "design.hole-positions-witnessed",
+            Self::DesignHolePointTypeAssumed => "design.hole-point-type-assumed",
             Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
             Self::DesignPatternDirectionSenseAssumed => "design.pattern-direction-sense-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
@@ -1609,6 +1613,7 @@ impl SldprtLossCode {
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
             | Self::DesignHolePositionsWitnessed
+            | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
             | Self::DesignPatternDirectionSenseAssumed
             | Self::DesignFeatureUnresolved
@@ -1799,6 +1804,7 @@ impl SldprtLossCode {
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
             | Self::DesignHolePositionsWitnessed
+            | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
             | Self::DesignPatternDirectionSenseAssumed
             | Self::DesignExtrudeSketchEmpty
@@ -2473,6 +2479,7 @@ mod tests {
                 "design.operand-native",
                 "design.hole-start-assumed",
                 "design.hole-positions-witnessed",
+                "design.hole-point-type-assumed",
                 "design.pattern-seeds-from-copies",
                 "design.pattern-direction-sense-assumed",
                 "design.extrude-sketch-empty",

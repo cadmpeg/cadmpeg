@@ -21,7 +21,7 @@ use super::relation_loci::{
 use super::relation_records::{
     relation_uses_dynamic_operands, relation_uses_solver_points, CircleHandleDrivers,
 };
-use super::sketch_lists::curve_record_markers;
+use super::sketch_lists::record_markers;
 use super::transforms::{
     marker_entities, sketch_entity_locus_points, sketch_frame_marker_transform, MarkerEntityFilter,
     ProfileAxis, SketchLocusRole,
@@ -2804,12 +2804,12 @@ pub(crate) fn project_relation_bindings_with_cache(
             owned_ids = LaneIds::new(lane);
             &owned_ids
         };
-        let owned_curve_markers;
-        let curve_markers = if let Some(cached) = cached {
-            cached.curve_markers()
+        let owned_listed_markers;
+        let listed_markers = if let Some(cached) = cached {
+            cached.record_markers()
         } else {
-            owned_curve_markers = curve_record_markers(lane);
-            &owned_curve_markers
+            owned_listed_markers = record_markers(lane);
+            &owned_listed_markers
         };
         for relation in &lane.relation_instances {
             let existing = constraints_by_native_ref.get(relation.id.as_str()).copied();
@@ -2958,7 +2958,7 @@ pub(crate) fn project_relation_bindings_with_cache(
             }
         }
         for marker in &lane.sketch_entities {
-            if curve_markers.contains(marker.id()) {
+            if listed_markers.contains(marker.id()) {
                 continue;
             }
             let existing = constraints_by_native_ref.get(marker.id()).copied();

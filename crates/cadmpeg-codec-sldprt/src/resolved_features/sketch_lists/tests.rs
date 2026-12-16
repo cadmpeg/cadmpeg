@@ -908,9 +908,27 @@ fn a_projected_record_leading_the_curve_run_keeps_the_list() {
     );
 }
 
-/// A sketch of points alone, with projected records after them, frames its
-/// point records: each reads as a point whatever its u32 at +17, and one
-/// whose selector has bit 0 set is a helper.
+#[test]
+fn projected_records_alone_frame_no_list() {
+    let mut payload = vec![0; 7];
+    header(&mut payload, 1);
+    let first = point(&mut payload, 0.0, 0.0);
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    projected(&mut payload);
+    projected(&mut payload);
+    let lists = SketchRecordLists::new(&payload);
+    assert_eq!(lists.record(first), None);
+}
+
+/// Writes the external flag `1` of the record that starts next.
+fn flag_next_external(payload: &mut [u8]) {
+    let at = payload.len() - EXTERNAL_FLAG_BEFORE;
+    payload[at..at + 2].copy_from_slice(&1u16.to_le_bytes());
+}
+
+/// A sketch of points alone, closed by a projected record with its external
+/// flag, frames its point records: each reads as a point whatever its u32 at
+/// +17, and one whose selector has bit 0 set is a helper.
 #[test]
 fn a_sketch_of_points_alone_frames_its_point_records() {
     let mut payload = vec![0; 7];
@@ -920,8 +938,8 @@ fn a_sketch_of_points_alone_frames_its_point_records() {
     payload[first + 17] = 2;
     payload[open + SELECTOR] = 5;
     payload.extend_from_slice(&0u32.to_le_bytes());
+    flag_next_external(&mut payload);
     let outside = projected(&mut payload);
-    projected(&mut payload);
     let lists = SketchRecordLists::new(&payload);
     assert_eq!(lists.record(first), Some(ListedRecord::Point));
     assert_eq!(lists.record(open), Some(ListedRecord::Point));
@@ -934,6 +952,71 @@ fn a_sketch_of_points_alone_frames_its_point_records() {
     );
     assert_eq!(helper(&payload, first), None);
     assert_eq!(helper(&payload, open), Some(Helper::Stated));
+}
+
+/// A sketch of points alone that the first point record of the next sketch
+/// follows frames, and so does the next sketch.
+#[test]
+fn a_sketch_of_points_alone_before_the_next_sketch_frames() {
+    let mut payload = vec![0; 7];
+    header(&mut payload, 1);
+    let first = point(&mut payload, 0.0, 0.0);
+    header(&mut payload, 2);
+    let next = point(&mut payload, 0.01, 0.0);
+    point(&mut payload, 0.0, 0.01);
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    let line = curve(&mut payload, 0, 1, 0, None);
+    let lists = SketchRecordLists::new(&payload);
+    assert_eq!(lists.record(first), Some(ListedRecord::Point));
+    assert_eq!(lists.record(next), Some(ListedRecord::Point));
+    assert!(lists.listed_curve(&payload, line).is_some());
+}
+
+/// A header-shaped run frames no sketch of points alone where its records are
+/// all projected, or where neither a flagged projected record nor the next
+/// sketch follows its points.
+#[test]
+fn a_run_of_points_alone_without_its_closing_frames_no_list() {
+    let mut payload = vec![0; 7];
+    header(&mut payload, 1);
+    let outside = projected(&mut payload);
+    flag_next_external(&mut payload);
+    projected(&mut payload);
+    assert_eq!(SketchRecordLists::new(&payload).record(outside), None);
+
+    let mut payload = vec![0; 7];
+    header(&mut payload, 1);
+    let first = point(&mut payload, 0.0, 0.0);
+    point(&mut payload, 0.01, 0.0);
+    assert_eq!(SketchRecordLists::new(&payload).record(first), None);
+}
+
+/// A marker on a point record of a sketch is a point of the sketch whatever
+/// its u32 at +17, and states no relation; a marker on a point record outside
+/// every sketch can.
+#[test]
+fn markers_on_listed_point_records_state_no_relation() {
+    use crate::records::{SketchInputEntity, SketchInputKind};
+    let mut payload = vec![0; 7];
+    header(&mut payload, 1);
+    let listed = point(&mut payload, 0.0, 0.0);
+    payload[listed + 17] = 3;
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    flag_next_external(&mut payload);
+    projected(&mut payload);
+    let loose = point(&mut payload, 0.01, 0.0);
+    let mut lane = crate::test_support::hops::EdgeLane::new().lane();
+    lane.native_payload = payload.into();
+    for (key, offset) in [("listed", listed), ("loose", loose)] {
+        lane.sketch_entities.push(SketchInputEntity::new(
+            key,
+            "lane",
+            0,
+            u64::try_from(offset).unwrap(),
+            SketchInputKind::Point,
+        ));
+    }
+    assert_eq!(record_markers(&lane), HashSet::from(["listed"]));
 }
 
 #[test]
@@ -1145,8 +1228,8 @@ fn helper_records_are_open_points_and_helper_point_types() {
         (0u16, None),
         (1, None),
         (2, Some(Helper::Stated)),
-        (6, Some(Helper::PointType)),
-        (8, Some(Helper::PointType)),
+        (6, Some(Helper::PointType(6))),
+        (8, Some(Helper::PointType(8))),
         (19, Some(Helper::Stated)),
     ] {
         sample.payload[point_type..point_type + 2].copy_from_slice(&kind.to_le_bytes());

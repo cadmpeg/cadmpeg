@@ -35,6 +35,8 @@ pub(crate) struct SpatialSketchEntity {
     /// The ids of the records of its ends, in its stored direction.
     pub(crate) endpoint_refs: Vec<String>,
     pub(crate) geometry: SpatialSketchGeometry,
+    /// Why the point record that states the entity is a helper, where it is.
+    pub(crate) helper: Option<super::sketches::Helper>,
 }
 
 impl SpatialSketchEntity {
@@ -51,6 +53,7 @@ impl SpatialSketchEntity {
             geometry_ref: None,
             endpoint_refs: Vec::new(),
             geometry,
+            helper: None,
         }
     }
 
