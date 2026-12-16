@@ -33,7 +33,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpRecord};
 
 mod surface_carriers;
-use surface_carriers::{construction_surface, drop_unused_surfaces, spun_surface, CarrierSource};
+use surface_carriers::{
+    construction_surface, drop_unused_surfaces, spun_lineage, spun_surface, CarrierSource,
+};
 
 const MM_PER_METRE: f64 = Magnification::MILLIMETERS_PER_METER.get();
 
@@ -1379,7 +1381,7 @@ pub(crate) fn project(
             if (carrier.char("sense") == Some(b'-')) != negative_major {
                 face_sense = reverse(face_sense);
             }
-            if carrier.kind() == kind::SPUN_SURF && std::env::var_os("SE_SPUN_NOFLIP").is_none() {
+            if spun_lineage(&nodes, carrier) {
                 face_sense = reverse(face_sense);
             }
         }

@@ -24,6 +24,10 @@ use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Offset links followed from a surface to the spun surface it offsets.
+// resource-cap: MAX_OFFSET_LINKS = 2
+const MAX_OFFSET_LINKS: usize = 8;
+
 #[derive(Clone, Copy)]
 pub(super) struct CarrierSource<'a, 'b> {
     pub nodes: &'a Nodes<'b>,
@@ -414,6 +418,26 @@ fn construction_surface_inner(
             .retain(|p| p.id != construction);
     }
     Ok(evaluated)
+}
+
+/// Whether `surface` is a spun surface or a chain of offsets over one. Its
+/// model parameters transpose the serialized parameters, which reverses the
+/// model normal.
+pub(super) fn spun_lineage(nodes: &Nodes<'_>, surface: Node<'_>) -> bool {
+    let mut node = surface;
+    for _ in 0..=MAX_OFFSET_LINKS {
+        if node.kind() == kind::SPUN_SURF {
+            return true;
+        }
+        if node.kind() != kind::OFFSET_SURF {
+            return false;
+        }
+        let Some(support) = node.pointer("surface").and_then(|index| nodes.get(&index)) else {
+            return false;
+        };
+        node = *support;
+    }
+    false
 }
 
 pub(super) fn spun_surface(
