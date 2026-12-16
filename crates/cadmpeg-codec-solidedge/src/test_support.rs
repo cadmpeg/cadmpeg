@@ -1126,6 +1126,7 @@ pub(crate) fn multi_profile_extent_document(
     function: &str,
     count: usize,
     duplicate: bool,
+    profile_side: Slot,
     depth: Slot,
 ) -> Vec<u8> {
     multi_profile_extent_with_side(function, count, duplicate, depth, Slot::Double(0.0))

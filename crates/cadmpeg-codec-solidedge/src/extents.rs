@@ -256,8 +256,7 @@ fn extrude(
     let end = end
         .checked_add(shift)
         .ok_or("the parameter offset overflows")?;
-    let empty_profile_side = profiles.len() > 1 && slot(object, end, PROFILE_SIDE_AFTER_NAME)? == 0;
-    if profiles.len() > 1 && !empty_profile_side {
+    if profiles.len() > 1 && slot(object, end, PROFILE_SIDE_AFTER_NAME)? != 0 {
         double_slot(
             cluster,
             types,
