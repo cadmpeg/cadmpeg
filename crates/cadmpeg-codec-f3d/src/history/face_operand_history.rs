@@ -292,8 +292,7 @@ pub(crate) fn bind_face_operand_history_candidates(
         .iter()
         .all(|operand| ids.insert(operand.id.as_str()));
     drop(ids);
-    let mut jobs = Vec::new();
-    for (position, operand) in operands.iter_mut().enumerate() {
+    for operand in operands.iter_mut() {
         operand.preceding_candidate_faces.clear();
         operand.changed_candidate_faces.clear();
         operand.historical_support_contexts.clear();
@@ -303,38 +302,45 @@ pub(crate) fn bind_face_operand_history_candidates(
         operand.resolved_face_slots.clear();
         operand.resolved_active_face = None;
         operand.recipe_face_bindings = None;
+    }
+    let resolve_job = |operand: &crate::records::topology::face::DesignFaceOperand| {
         let stream = crate::ids::native_stream(&operand.id);
-        let Some(&Some(scope)) = scope_index.get(&(stream, operand.scope_record_index)) else {
-            continue;
-        };
+        let scope = *scope_index.get(&(stream, operand.scope_record_index))?;
+        let scope = scope?;
         let bound = match scope_histories.get(&scope.id) {
-            Some(name) => {
-                let Some(index) = lookup.named(name) else {
-                    continue;
-                };
-                Some(index)
-            }
+            Some(name) => Some(lookup.named(name)?),
             None => None,
         };
-        let Some(state_id) = scope.history_state_id() else {
-            continue;
-        };
-        let Some(previous) = scope
+        let state_id = scope.history_state_id()?;
+        let previous = scope
             .previous_history_state_id()
-            .or_else(|| lookup.previous(bound, state_id))
-        else {
-            continue;
-        };
-        let Some((history_index, state_index, previous_index)) =
-            lookup.pair(bound, state_id, previous)
-        else {
-            continue;
-        };
-        jobs.push((
-            history_index,
-            previous_index,
-            (position, scope, state_index, operand),
-        ));
+            .or_else(|| lookup.previous(bound, state_id))?;
+        let (history_index, state_index, previous_index) =
+            lookup.pair(bound, state_id, previous)?;
+        Some((history_index, previous_index, scope, state_index))
+    };
+    let workers = cadmpeg_core::parallelism();
+    let resolved_jobs: Vec<_> = if workers > 1 && operands.len() >= 64 {
+        let chunk_size = (operands.len() / workers).clamp(16, 128);
+        let chunks: Vec<_> = operands.chunks(chunk_size).collect();
+        crate::scoped::ordered(chunks.len(), |ci| {
+            chunks[ci].iter().map(resolve_job).collect::<Vec<_>>()
+        })
+        .into_iter()
+        .flatten()
+        .collect()
+    } else {
+        operands.iter().map(resolve_job).collect()
+    };
+    let mut jobs = Vec::new();
+    for (position, (operand, resolved)) in operands.iter_mut().zip(resolved_jobs).enumerate() {
+        if let Some((history_index, previous_index, scope, state_index)) = resolved {
+            jobs.push((
+                history_index,
+                previous_index,
+                (position, scope, state_index, operand),
+            ));
+        }
     }
     let mut first_error = None;
     let mut withdrawals = super::fallback_face::Withdrawals::default();
