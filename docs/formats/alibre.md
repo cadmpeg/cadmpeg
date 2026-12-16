@@ -214,6 +214,13 @@ A signature whose target is an edge resolves a fillet edge. The fillet replaces 
 
 A signature that does not resolve keeps its text as the native selection of an unread selection, and the decode reports `alibre/history.edge-selection-unresolved` or `alibre/history.face-selection-unresolved` for that selection alone; for a sketch on a face that a later feature split, the report states the number of faces the face was split into.
 
+### 4.8 Primary length display unit
+
+`MEASUREMENTFORMATPAIR` attribute 0 names a format role; attribute 1 references a `MEASUREMENTFORMAT`. The role `Distance Format` selects the primary length display. `MEASUREMENTFORMAT` attribute 0 lists its `MEASUREMENTSEGMENTFORMAT` records. A single segment with the suffix `"` at attribute 6 and the scale 25.4 at attribute 10 states inches. `MEASUREMENT` attribute 1 references the format used by a dimension. The primary length display unit is independent of the centimetre storage unit.
+
+The decoder maps this single-segment inch form to the product definition's authoring length unit. Other profile settings and measurement format controls retain `alibre/history.presentation-unmapped`.
+
+
 ## 5. Assemblies (`.AD_ASM`)
 
 An Alibre assembly is a compound file of the same kind as a part. It holds no `SAB_DATA` stream and no geometry: it places component files, each a part or another assembly, and the components hold the bodies.

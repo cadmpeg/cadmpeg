@@ -157,3 +157,11 @@ This document uses ASD-STE100 Simplified Technical English.
 **Known.** The decoder leaves these body forms unset. `LOFTOPERATION` has solid output; the loft record has no thickness parameter.
 
 **Need.** Save each thin variant with a changed thickness and compare its operation and parameter records.
+
+### ALB-21. Presentation controls and part configurations
+
+**Question.** Which profile controls state decimal precision, which records select a part configuration, and which document fields have portable meaning?
+
+**Known.** `INTEGERVALUEPAIR` stores `Distance Units` with value 3, `Distance Precision` with value 3, and `Angle Precision` with value 2. `MEASUREMENTFORMATPAIR` selects primary and dual distance formats by name. A primary single-segment format stores the suffix `"` and scale 25.4; a dual format stores `mm` and scale 1. The segment also stores integers and logicals. The primary inch unit maps independently of these controls. Font, hatch, configuration, version, and remaining profile controls retain the presentation loss.
+
+**Need.** Save a dimensioned part with primary units changed from inches to millimetres, then change decimal precision, fractional display, dual units, font, and hatch separately. Compare profile pairs, segment fields, and dimension formats. Save a second named part configuration with one changed parameter and one suppressed feature; compare configuration records and the active selection. Change one non-identity document field at a time and compare its STEP records. Exclude property-stream and identity values.

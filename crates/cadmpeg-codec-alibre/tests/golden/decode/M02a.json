@@ -4484,6 +4484,9 @@
                 "kind": "classified"
               }
             }
+          },
+          "units": {
+            "length": "in"
           }
         },
         {
@@ -4535,6 +4538,9 @@
                 "kind": "classified"
               }
             }
+          },
+          "units": {
+            "length": "in"
           }
         }
       ],
@@ -5083,7 +5089,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P03a: document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "component P03a: document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
@@ -5179,7 +5185,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P16a: document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "component P16a: document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
@@ -6383,7 +6389,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "e4272d108e4258154fdf6e5bc2b314b84050b689709fb5f7f0efd3d41564fcd2",
+    "content_digest": "0715cbf3f1334a7185720a475217e691a43ec825f9a432901494e7871f8ed4f5",
     "decode_digest": "3938cc48923200112f67bb006ab4865f7934fabbdcbc468d46a08e5e4257d029",
     "file_digests": {},
     "retained_records": {},

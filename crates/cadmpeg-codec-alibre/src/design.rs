@@ -1152,7 +1152,11 @@ pub(crate) fn project(
         ));
     }
     notes.push(AlibreLossCode::HistoryPresentationUnmapped.note(
-        "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        if history.length_unit.is_some() {
+            "document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped"
+        } else {
+            "document profile, measurement format, font, hatch, configuration, and version records are not mapped"
+        },
     ));
     let mut projection = Projection {
         history,
@@ -1365,6 +1369,21 @@ pub(crate) fn project(
         .filter(|candidate| candidate.id == *definition)
         .flat_map(|candidate| candidate.bodies.iter().cloned())
         .collect();
+    if let Some(length) = history.length_unit {
+        if let Some(product) = ir
+            .model
+            .product_definitions
+            .iter_mut()
+            .find(|p| p.id == *definition)
+        {
+            product.units = Some(cadmpeg_ir::design::units::UnitSystem {
+                length,
+                angle: None,
+                mass: None,
+                time: None,
+            });
+        }
+    }
     losses.append(&mut notes);
     ir.design.spatial_sketches.extend(spatial_sketches);
     ir.design.spatial_sketch_entities.extend(spatial_entities);

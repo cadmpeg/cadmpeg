@@ -970,6 +970,7 @@ mod synthetic {
             indexed: std::collections::BTreeMap::new(),
             first_unread: None,
             losses: Vec::new(),
+            ..History::default()
         }
     }
 
@@ -1511,4 +1512,18 @@ fn variable_fillet_start_names_the_input_corner_on_the_sketch_plane_cap() {
             "{file}: no direction loss"
         );
     }
+}
+
+#[test]
+fn primary_length_unit_agrees_with_dimension_format() {
+    let result = decode(BOX);
+    let units = result
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find_map(|definition| definition.units.as_ref())
+        .unwrap();
+    assert_eq!(units.length, cadmpeg_ir::design::units::UnitSymbol::In);
+    assert!(units.angle.is_none());
 }
