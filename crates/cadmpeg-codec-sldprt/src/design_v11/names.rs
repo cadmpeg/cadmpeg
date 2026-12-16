@@ -176,17 +176,6 @@ impl<'a> Names<'a> {
             .collect()
     }
 
-    /// The face whose stored list is `list`.
-    pub(super) fn face_of(&self, list: &[u32]) -> Option<&'a FaceId> {
-        let mut faces = self
-            .identities
-            .iter()
-            .filter(|identity| identity.values == list)
-            .map(|identity| &identity.target);
-        let face = faces.next()?;
-        faces.all(|other| other == face).then_some(face)
-    }
-
     /// State `generators` as the generators of the side faces they name.
     pub(super) fn with_generators(
         mut self,

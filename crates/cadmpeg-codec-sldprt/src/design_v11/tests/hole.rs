@@ -1331,6 +1331,7 @@ fn project_hole_with_witnessed<'a>(
         linear: ir.tolerances.linear.get(),
         configured: &[],
         active: None,
+        built: None,
         sheet: crate::design_v11::sheet_metal::Inputs::default(),
     };
     let typed = super::super::typed::project(

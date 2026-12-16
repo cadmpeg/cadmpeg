@@ -805,8 +805,8 @@ pub(crate) enum SldprtLossCode {
     DesignOperandNative,
     /// Hole starts read from the sole surface selection of the placement sketch.
     DesignHoleStartAssumed,
-    /// Hole positions narrowed to the position-sketch points that a stored
-    /// cylinder axis passes through.
+    /// Hole positions at which the stored solid shows no face of the hole.
+    /// Every point of the position sketch stays a position.
     DesignHolePositionsWitnessed,
     /// Pattern seeds named by the copy identities of their faces. The roster
     /// can lack seeds and can name features that are not seeds.

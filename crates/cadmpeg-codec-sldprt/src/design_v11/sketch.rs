@@ -1752,19 +1752,18 @@ fn on_cylinder(
         .is_some_and(|size| (size - radius).abs() <= LINEAR_RESOLUTION_MM)
 }
 
-/// Whether `surface` is a plane parallel to the plane of the sketch frame
-/// `frame`, where the surface is solved.
-pub(super) fn plane_along(
-    surface: &cadmpeg_ir::geometry::Surface,
-    (_, normal, _): Frame,
-) -> Option<bool> {
-    let cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(plane) = surface.geometry.solved()?
-    else {
-        return Some(false);
-    };
-    let axis = plane.frame().axis().as_raw();
-    let alignment = axis.x * normal.x + axis.y * normal.y + axis.z * normal.z;
-    Some((alignment.abs() - 1.0).abs() <= EPS_AXIS_ALONG_NORMAL)
+/// Whether `surface` is solved and is no plane parallel to the plane of
+/// the sketch frame `frame`.
+pub(super) fn off_plane(surface: &cadmpeg_ir::geometry::Surface, (_, normal, _): Frame) -> bool {
+    match surface.geometry.solved() {
+        Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(plane)) => {
+            let axis = plane.frame().axis().as_raw();
+            let alignment = axis.x * normal.x + axis.y * normal.y + axis.z * normal.z;
+            (alignment.abs() - 1.0).abs() > EPS_AXIS_ALONG_NORMAL
+        }
+        Some(_) => true,
+        None => false,
+    }
 }
 
 /// The radius of `surface` where it is a cylinder whose axis lies along

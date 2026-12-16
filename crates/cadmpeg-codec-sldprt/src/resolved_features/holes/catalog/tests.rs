@@ -92,29 +92,31 @@ fn any_parameter_names_frame_the_record() {
 
 #[test]
 fn an_end_condition_against_the_hole_type_stays_unread() {
-    let value = read(&data(
-        ["Label A", "Label B"],
-        [220, 0],
-        1,
-        ["GB", "Kind A", "M3"],
-    ));
-    assert_eq!(value.end, Field::Unstated);
+    let record = |words, end| {
+        read(&data(
+            ["Label A", "Label B"],
+            words,
+            end,
+            ["GB", "Kind A", "M3"],
+        ))
+    };
+    let value = record([220, 0], 1).checked();
+    assert_eq!(value.end, Field::Conflicting);
     assert_eq!(value.type_end, Field::Stated(TypeEnd::Stops));
-    let value = read(&data(
-        ["Label A", "Label B"],
-        [230, 0],
-        0,
-        ["GB", "Kind A", "M3"],
-    ));
-    assert_eq!(value.end, Field::Unstated);
-    assert_eq!(value.type_end, Field::Stated(TypeEnd::Through));
-    let value = read(&data(
-        ["Label A", "Label B"],
-        [230, 0],
-        2,
-        ["GB", "Kind A", "M3"],
-    ));
-    assert_eq!(value.end, Field::Stated(EndCondition::UpToNext));
+    assert_eq!(record([230, 0], 0).checked().end, Field::Conflicting);
+    assert_eq!(
+        record([230, 0], 2).checked().end,
+        Field::Stated(EndCondition::UpToNext)
+    );
+    // A blind and a through record of one through type.
+    let merged = record([210, 0], 0).merge(record([210, 0], 1)).checked();
+    assert_eq!(merged.end, Field::Conflicting);
+    // A through record of an unlisted type and a second form that stops.
+    let merged = record([260, 0], 1)
+        .merge(read(&second_form([243, 3], 0, true)))
+        .checked();
+    assert_eq!(merged.end, Field::Conflicting);
+    assert_eq!(merged.type_end, Field::Stated(TypeEnd::Stops));
 }
 
 #[test]
@@ -157,8 +159,8 @@ fn records_that_disagree_on_one_field_keep_the_fields_they_agree_on() {
 
 #[test]
 fn a_conflict_outlasts_a_later_agreeing_or_unstated_record() {
-    let blind = read(&data(["A", "B"], [260, 0], 0, ["ISO", "Drill", "6"]));
-    let through = read(&data(["A", "B"], [260, 0], 1, ["ISO", "Drill", "6"]));
+    let blind = read(&data(["A", "B"], [220, 0], 0, ["ISO", "Drill", "6"]));
+    let through = read(&data(["A", "B"], [220, 0], 1, ["ISO", "Drill", "6"]));
     let merged = blind
         .clone()
         .merge(through)
@@ -195,7 +197,7 @@ fn the_second_data_form_states_no_end_condition_but_its_hole_type() {
     let value = read(&second_form([230, 0], 2, true));
     assert_eq!(value.end, Field::Unstated);
     assert_eq!(value.type_end, Field::Stated(TypeEnd::Through));
-    let header = read(&second_form([230, 0], 1, false));
+    let header = read(&second_form([220, 0], 1, false));
     assert_eq!(header.end, Field::Stated(EndCondition::ThroughAll));
 }
 

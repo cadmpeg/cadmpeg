@@ -116,6 +116,17 @@ impl HoleData {
         designation: Field::Unstated,
     };
 
+    /// The fields of `self`, with an end condition that the hole type
+    /// contradicts as conflicting.
+    pub(crate) fn checked(mut self) -> Self {
+        if let (Field::Stated(end), Field::Stated(type_end)) = (&self.end, &self.type_end) {
+            if TypeEnd::of_end(*end) != *type_end {
+                self.end = Field::Conflicting;
+            }
+        }
+        self
+    }
+
     /// The fields of `self` and `other`, each merged on its own.
     pub(crate) fn merge(self, other: Self) -> Self {
         Self {
@@ -188,7 +199,6 @@ fn record(bytes: &[u8], offset: usize) -> Option<HoleData> {
     text(&mut tail)?;
     text(&mut tail)?;
     let hole_type = View::u32_le_at(tail, 0)?;
-    let type_end = TypeEnd::of(hole_type);
     let family = View::u32_le_at(tail, 4)?;
     if View::u32_le_at(tail, 8)? != 0 {
         return None;
@@ -204,10 +214,8 @@ fn record(bytes: &[u8], offset: usize) -> Option<HoleData> {
         class: None,
     });
     Some(HoleData {
-        end: Field::of(end_condition(data_header).filter(|end| {
-            !in_second_form && type_end.is_none_or(|type_end| type_end == TypeEnd::of_end(*end))
-        })),
-        type_end: Field::of(type_end),
+        end: Field::of(end_condition(data_header).filter(|_| !in_second_form)),
+        type_end: Field::of(TypeEnd::of(hole_type)),
         family: Field::of(match family {
             0 => Some(Family::Drilled),
             1 => Some(Family::Counterbore),

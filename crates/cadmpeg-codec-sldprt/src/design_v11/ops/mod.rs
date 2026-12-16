@@ -19,7 +19,7 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::swept::{makes_body, Context};
+use super::swept::{changes_body, Context};
 use super::typed::listed;
 use crate::loss::SldprtLossCode;
 use crate::records;
@@ -49,8 +49,8 @@ pub(super) struct Out {
     /// The features that pick what the decoder does not resolve.
     native: Vec<FeatureId>,
     hole_starts: Vec<FeatureId>,
-    /// The holes whose positions are the position-sketch points that the
-    /// stored solid drills.
+    /// The holes whose own faces in the stored solid pass through some but
+    /// not all of their position-sketch points.
     hole_positions: Vec<FeatureId>,
     /// The linear and mirror patterns whose seeds the copy identities of
     /// their seed faces name.
@@ -75,8 +75,8 @@ impl Out {
         }
         for feature in &self.hole_positions {
             notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
-                "{feature}: the positions are the position-sketch points that a stored cylinder \
-                 axis passes through; a position whose hole a later feature removes is not read"
+                "{feature}: no face that the hole made passes through some points of its \
+                 position sketch; every point stays a position (EV-252)"
             )));
         }
         for feature in &self.copied_seeds {
@@ -247,11 +247,7 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
     let mut body = false;
     for feature in features {
         let before = body;
-        body |= makes_body(feature)
-            && context
-                .read
-                .record(feature)
-                .is_none_or(|record| record.input_class.as_deref() != Some("moSketchBitmap_c"));
+        body |= changes_body(feature, context.read);
         if matches!(
             &feature.definition.operation,
             FeatureOperation::Native { .. }

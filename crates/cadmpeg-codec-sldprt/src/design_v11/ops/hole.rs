@@ -147,6 +147,7 @@ impl<'a> Reader<'a> {
                 lane.native_payload.get(start..end).map(catalog::read)
             })
             .fold(HoleData::UNSTATED, HoleData::merge)
+            .checked()
     }
 
     /// The sketch of the positions and the sketch of the profile of the hole
@@ -232,14 +233,14 @@ impl<'a> Reader<'a> {
         self.sketch(&position.id)
     }
 
-    /// Which point entities of the planar position sketch of `position` the
-    /// stored solid shows as holes, where it drills some but not all of
+    /// What the stored solid shows of the point entities of the planar
+    /// position sketch of `position`, where it drills some but not all of
     /// them. A point is drilled where the axis of a hole face of the solid
     /// lies along the sketch normal through it. The hole faces are those
     /// that the operation made, else the concave cylinders. The test runs
     /// only when the sketch is of the configuration of the stored solid.
     fn drilled_points(&self, position: &records::Feature) -> Option<Drilled> {
-        use crate::design_v11::sketch::{cylinder_through, model_point, pick};
+        use crate::design_v11::sketch::{cylinder_through, model_point};
         use cadmpeg_ir::topology::Sense;
 
         let context = self.context;
@@ -273,14 +274,7 @@ impl<'a> Reader<'a> {
             })
             .filter_map(|face| surfaces.get(&face.surface).copied())
             .collect::<Vec<_>>();
-        let drilled = |point: cadmpeg_ir::math::Point2| {
-            let at = model_point(frame, [point.u, point.v]);
-            bores
-                .iter()
-                .any(|surface| cylinder_through(surface, normal, at).is_some())
-        };
-        let mut points = 0usize;
-        let mut picks = Vec::new();
+        let (mut points, mut drilled) = (0usize, 0usize);
         for entity in context.entities {
             if entity.sketch != sketch || entity.construction == Some(true) {
                 continue;
@@ -294,43 +288,25 @@ impl<'a> Reader<'a> {
                 continue;
             };
             points += 1;
-            if drilled(point.get()) {
-                picks.push(pick(PickTarget::SketchEntity(entity.id.clone())));
+            let point = point.get();
+            let at = model_point(frame, [point.u, point.v]);
+            if bores
+                .iter()
+                .any(|surface| cylinder_through(surface, normal, at).is_some())
+            {
+                drilled += 1;
             }
         }
-        if picks.is_empty() || picks.len() == points {
+        if drilled == 0 || drilled == points {
             return None;
         }
-        if context.last_body.as_ref() != Some(&self.feature.id) {
-            return Some(Drilled::Unsure);
-        }
-        Some(Drilled::Points(cadmpeg_ir::design::selection::Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(Members::new(picks).ok()?),
-            native: None,
-        }))
-    }
-
-    /// Whether the stored solid shows that the face `face`, which the
-    /// planar position sketch of `position` selects, is no plane parallel to
-    /// the sketch.
-    fn off_sketch_plane(
-        &self,
-        position: &records::Feature,
-        face: &crate::design_v11::read::selections::Stored<'_>,
-    ) -> bool {
-        let context = self.context;
-        (|| {
-            let frame = context.stored.get(&self.sketch_of(&position.id)?)?.frame?;
-            let id = context.names.face_of(face.hops.first()?)?;
-            let face = context.faces.iter().find(|face| &face.id == id)?;
-            let surface = context
-                .surfaces
-                .iter()
-                .find(|surface| surface.id == face.surface)?;
-            crate::design_v11::sketch::plane_along(surface, frame).map(|along| !along)
-        })()
-        .unwrap_or(false)
+        Some(
+            if !own.is_empty() && context.last_body.as_ref() == Some(&self.feature.id) {
+                Drilled::Undrilled
+            } else {
+                Drilled::Unsure
+            },
+        )
     }
 
     /// The explicitly owned points of a spatial position sketch.
@@ -514,25 +490,22 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         ),
         None => {
             let sketched = position.and_then(|position| reader.planar_hole_sketch(position));
-            let drilled = match position
+            match position
                 .filter(|_| sketched.is_some())
                 .and_then(|position| reader.drilled_points(position))
             {
-                Some(Drilled::Points(points)) => {
-                    reader.inferred("definition.operation.value.positions");
+                Some(Drilled::Undrilled) => {
                     reader.out.hole_positions.push(reader.feature.id.clone());
-                    Some(points)
                 }
                 Some(Drilled::Unsure) => {
                     reader.unread("which points of the position sketch are holes");
-                    None
                 }
-                None => None,
-            };
-            let centers = (sketched.is_some() && drilled.is_none())
+                None => {}
+            }
+            let centers = sketched
+                .is_some()
                 .then(|| BTreeSet::from([CenterSource::Points]));
-            let points = drilled
-                .or(sketched)
+            let points = sketched
                 .or_else(|| position.and_then(|position| reader.spatial_hole_points(position)))
                 .unwrap_or_else(|| reader.unread_picks("the positions of a hole"));
             (HolePositions::Points { points, centers }, None)
@@ -692,17 +665,57 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         .or_else(|| {
             let position = position?;
             let faces = context.read.faces(position);
-            match faces.as_slice() {
-                [face] if !reader.off_sketch_plane(position, face) => {
-                    let start = reader.faces(std::iter::once(face))?;
-                    reader.inferred("definition.operation.value.start");
-                    reader.out.hole_starts.push(reader.feature.id.clone());
-                    return Some(start);
+            let rejected = match faces.as_slice() {
+                [face] => {
+                    let off_plane = match face.hops {
+                        [list] => {
+                            let mut faces = context
+                                .names
+                                .identities()
+                                .iter()
+                                .filter(|identity| identity.values == *list)
+                                .map(|identity| &identity.target);
+                            let frame = reader
+                                .sketch_of(&position.id)
+                                .and_then(|sketch| context.stored.get(&sketch)?.frame);
+                            match (faces.next(), frame) {
+                                (Some(id), Some(frame)) if faces.all(|other| other == id) => {
+                                    context
+                                        .faces
+                                        .iter()
+                                        .find(|face| &face.id == id)
+                                        .and_then(|face| {
+                                            context
+                                                .surfaces
+                                                .iter()
+                                                .find(|surface| surface.id == face.surface)
+                                        })
+                                        .is_some_and(|surface| {
+                                            crate::design_v11::sketch::off_plane(surface, frame)
+                                        })
+                                }
+                                _ => false,
+                            }
+                        }
+                        _ => false,
+                    };
+                    if !off_plane {
+                        let start = reader.faces(std::iter::once(face))?;
+                        reader.inferred("definition.operation.value.start");
+                        reader.out.hole_starts.push(reader.feature.id.clone());
+                        return Some(start);
+                    }
+                    face.hops.first().cloned()
                 }
-                [] | [_] => {}
+                [] => None,
                 _ => return None,
-            }
+            };
             let start = match context.read.hole_start_on_sketch(position)? {
+                crate::design_v11::read::selections::HoleStartCandidate::Face { hops, .. }
+                    if rejected.is_some() && hops.first() == rejected.as_ref() =>
+                {
+                    return None;
+                }
                 crate::design_v11::read::selections::HoleStartCandidate::Face { hops, owner } => {
                     let stored = crate::design_v11::read::selections::Stored {
                         hops: &hops,
@@ -756,13 +769,14 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-/// What the stored solid shows of the points of a position sketch.
+/// What the stored solid shows of the points of a position sketch that it
+/// drills in part. Every point stays a position of the hole.
 enum Drilled {
-    /// The solid drills these points and is the result of the hole: the
-    /// other points drill nothing.
-    Points(cadmpeg_ir::design::selection::OrderedSelection),
-    /// The solid drills some points, and a later feature changes it: the
-    /// other points can be holes that the later feature fills or removes.
+    /// The solid is the result of the hole, and no face that the hole made
+    /// passes through some points.
+    Undrilled,
+    /// A bore passes through some points, but the faces of the hole or the
+    /// result of the hole are not stored.
     Unsure,
 }
 

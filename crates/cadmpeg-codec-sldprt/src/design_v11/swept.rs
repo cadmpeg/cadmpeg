@@ -74,23 +74,34 @@ impl Context<'_> {
     }
 }
 
-/// Whether `feature` is an unsuppressed feature that makes or changes a body.
-pub(super) fn makes_body(feature: &Feature) -> bool {
-    let reference = match &feature.definition.operation {
+/// Whether `feature` is an unsuppressed feature that makes or changes a body:
+/// no reference geometry, cosmetic thread, sketch picture or timeline
+/// marker.
+pub(super) fn changes_body(feature: &Feature, read: &Read<'_>) -> bool {
+    let other = match &feature.definition.operation {
         FeatureOperation::Unresolved { family, .. } => matches!(
             family,
             OperationFamily::Curve
                 | OperationFamily::Datum
                 | OperationFamily::Sketch
                 | OperationFamily::SpatialSketch
+                | OperationFamily::Thread
         ),
         FeatureOperation::Curve(_)
         | FeatureOperation::Datum(_)
         | FeatureOperation::Sketch(_)
-        | FeatureOperation::SpatialSketch(_) => true,
+        | FeatureOperation::SpatialSketch(_)
+        | FeatureOperation::Thread(_)
+        | FeatureOperation::Native {
+            marker: Some(_), ..
+        } => true,
         _ => false,
     };
-    !reference && !suppressed(feature)
+    !other
+        && !suppressed(feature)
+        && read
+            .record(feature)
+            .is_none_or(|record| record.input_class.as_deref() != Some("moSketchBitmap_c"))
 }
 
 pub(super) fn suppressed(feature: &Feature) -> bool {
