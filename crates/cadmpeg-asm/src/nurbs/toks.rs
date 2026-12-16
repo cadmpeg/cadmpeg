@@ -698,7 +698,7 @@ pub fn payload_subtype_toks<'r>(
 }
 
 struct SubtypeDef {
-    tokens: std::sync::Arc<[Token]>,
+    tokens: crate::sab::TokenSlice,
     start: usize,
     /// Closing `SubtypeClose` token index (inclusive), or `0` when `from_definitions`
     /// skipped precomputation (a balanced scope never closes at index 0).
@@ -751,6 +751,9 @@ impl SubtypeTable {
         open_stack: &mut Vec<Option<usize>>,
         record: &crate::sab::Record,
     ) {
+        if !record.tokens.has_subtype_open() {
+            return;
+        }
         open_stack.clear();
         for (pos, token) in record.tokens.iter().enumerate() {
             match token {
@@ -759,7 +762,7 @@ impl SubtypeTable {
                         Some(Token::Ident(name) | Token::SubIdent(name)) if name != "ref" => {
                             let idx = defs.len();
                             defs.push(SubtypeDef {
-                                tokens: std::sync::Arc::clone(&record.tokens),
+                                tokens: record.tokens.clone(),
                                 start: pos,
                                 end: 0,
                             });
@@ -781,7 +784,7 @@ impl SubtypeTable {
 
     /// Build from definition token positions in complete record-table order.
     /// Each pair names the owning payload and its opening subtype token.
-    pub fn from_definitions(defs: Vec<(std::sync::Arc<[Token]>, usize)>) -> Self {
+    pub fn from_definitions(defs: Vec<(crate::sab::TokenSlice, usize)>) -> Self {
         Self {
             defs: defs
                 .into_iter()
@@ -1037,7 +1040,7 @@ impl ReferenceReach {
 pub fn lex_test_span(
     bytes: &[u8],
     ref_width: RefWidth,
-) -> Result<std::sync::Arc<[Token]>, crate::stream_error::StreamError> {
+) -> Result<crate::sab::TokenSlice, crate::stream_error::StreamError> {
     let mut wrapped = vec![0x0d, 1, b'x'];
     wrapped.extend_from_slice(bytes);
     wrapped.push(0x11);
@@ -1240,7 +1243,7 @@ mod tests {
     fn supplied_definitions_preserve_global_order_and_admit_external_references() {
         use crate::sab::Record;
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-        let payload: std::sync::Arc<[Token]> = vec![
+        let payload: crate::sab::TokenSlice = vec![
             Token::SubtypeOpen,
             Token::Ident("first".into()),
             Token::SubtypeClose,
@@ -1287,7 +1290,7 @@ mod tests {
     }
 
     fn ident(name: &str) -> Token {
-        Token::Ident(name.to_string())
+        Token::Ident(name.into())
     }
 
     #[test]
@@ -1575,7 +1578,7 @@ mod tests {
 
     #[test]
     fn sparse_reference_reach_matches_dense_tarjan_on_cycles_and_large_tables() {
-        fn ref_def(refs: &[i64]) -> (std::sync::Arc<[Token]>, usize) {
+        fn ref_def(refs: &[i64]) -> (crate::sab::TokenSlice, usize) {
             let mut toks = vec![Token::SubtypeOpen, ident("holder")];
             for &r in refs {
                 toks.push(Token::SubtypeOpen);
@@ -1707,5 +1710,52 @@ mod tests {
         }
         // Only the reachable neighborhood of probed entries was interned (`<< 2048`).
         assert!(sparse.global.len() < 32);
+    }
+
+    #[test]
+    fn subtype_table_matches_with_and_without_subtype_open_flag() {
+        let with_open = crate::sab::Record {
+            index: 0,
+            name: "plane-surface".to_owned(),
+            tokens: crate::sab::TokenSlice::from_vec(vec![
+                Token::SubtypeOpen,
+                ident("nested_def"),
+                Token::Long(7),
+                Token::SubtypeClose,
+            ]),
+            offset: 0,
+            len: 0,
+        };
+        let without_open_plain = crate::sab::Record {
+            index: 1,
+            name: "point".to_owned(),
+            tokens: crate::sab::TokenSlice::from_vec(vec![Token::Long(1), Token::Double(2.0)]),
+            offset: 10,
+            len: 0,
+        };
+        let without_open_ref = crate::sab::Record {
+            index: 2,
+            name: "body".to_owned(),
+            tokens: crate::sab::TokenSlice::from_vec(vec![Token::Ref(1), Token::SubtypeClose]),
+            offset: 20,
+            len: 0,
+        };
+        assert!(with_open.tokens.has_subtype_open());
+        assert!(!without_open_plain.tokens.has_subtype_open());
+        assert!(!without_open_ref.tokens.has_subtype_open());
+
+        let records = vec![with_open.clone(), without_open_plain, without_open_ref];
+        let table = super::SubtypeTable::from_records(&records);
+        let refs: Vec<&crate::sab::Record> = records.iter().collect();
+        let table_refs = super::SubtypeTable::from_record_refs(&refs);
+        let only_open = super::SubtypeTable::from_records(&[with_open]);
+
+        assert_eq!(table.defs.len(), 1);
+        assert_eq!(table_refs.defs.len(), only_open.defs.len());
+        assert_eq!(
+            table.span(0).expect("span").tokens(),
+            only_open.span(0).expect("span").tokens()
+        );
+        assert!(table.span(1).is_none());
     }
 }

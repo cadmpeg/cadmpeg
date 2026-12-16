@@ -278,7 +278,8 @@ pub(super) fn part_bodies(
     creators: &[usize],
     inputs: &topology::Inputs<'_>,
     model: &Model,
-) -> std::collections::BTreeMap<usize, cadmpeg_ir::ids::BodyId> {
+    final_state: usize,
+) -> std::collections::BTreeMap<usize, Vec<cadmpeg_ir::ids::BodyId>> {
     let mut named: std::collections::BTreeMap<&str, Vec<&cadmpeg_ir::ids::BodyId>> =
         std::collections::BTreeMap::new();
     for body in &model.ir.geometry.bodies {
@@ -286,32 +287,43 @@ pub(super) fn part_bodies(
             named.entry(name).or_default().push(&body.id);
         }
     }
-    let mut claims: std::collections::BTreeMap<usize, &cadmpeg_ir::ids::BodyId> =
-        std::collections::BTreeMap::new();
+    let last = inputs.parts(final_state).ok();
+    let mut claims = Vec::new();
     for &ordinal in creators {
         let (Ok(before), Ok(after)) = (inputs.parts(ordinal), inputs.parts(ordinal + 1)) else {
             continue;
         };
-        let made: Vec<&Option<String>> = after
-            .iter()
-            .filter(|(id, _)| !before.contains_key(*id))
-            .map(|(_, name)| name)
-            .collect();
-        let [Some(name)] = made.as_slice() else {
-            continue;
-        };
-        if after.values().filter(|n| n.as_ref() == Some(name)).count() != 1 {
-            continue;
-        }
-        if let Some([body]) = named.get(name.as_str()).map(Vec::as_slice) {
-            claims.insert(ordinal, body);
+        for (native, name) in after.iter().filter(|(id, _)| !before.contains_key(*id)) {
+            let evidence = last
+                .as_ref()
+                .and_then(|parts| parts.get(native).map(|name| (name, parts)));
+            let (name, state) = evidence.unwrap_or((name, &after));
+            let Some(name) = name else { continue };
+            if state.values().filter(|n| n.as_ref() == Some(name)).count() != 1 {
+                continue;
+            }
+            if let Some([body]) = named.get(name.as_str()).map(Vec::as_slice) {
+                claims.push((ordinal, *body, evidence.is_some()));
+            }
         }
     }
-    claims
-        .iter()
-        .filter(|(_, body)| claims.values().filter(|b| b == body).count() == 1)
-        .map(|(ordinal, body)| (*ordinal, (*body).clone()))
-        .collect()
+    let mut bound = std::collections::BTreeMap::<usize, Vec<_>>::new();
+    for &(ordinal, body, by_id) in &claims {
+        let preferred = claims
+            .iter()
+            .any(|(_, candidate, proven)| candidate == &body && *proven);
+        if by_id != preferred
+            || claims
+                .iter()
+                .filter(|(_, candidate, proven)| candidate == &body && *proven == preferred)
+                .count()
+                != 1
+        {
+            continue;
+        }
+        bound.entry(ordinal).or_default().push(body.clone());
+    }
+    bound
 }
 
 fn boolean_field(row: &Value, key: &str) -> Mapping<bool> {
@@ -747,16 +759,17 @@ fn studio_in(
     };
     let parts = model.ir.geometry.bodies.len();
     let part_bodies = if single_body.is_none() && parts > 1 && !creators.is_empty() {
-        let bound = part_bodies(&creators, &inputs, &model);
-        if bound.len() < parts {
+        let bound = part_bodies(&creators, &inputs, &model, features.len());
+        let bound_count: usize = bound.values().map(Vec::len).sum();
+        if bound_count < parts {
             report.push_coded(
-                "part names",
+                "part identities",
                 OnshapeLossCode::PartNotMatched,
                 format!(
-                    "{} of {} parts could not be matched by name to the feature that made \
+                    "{} of {} parts could not be matched by body id or name to the feature that made \
                      them; part identities and colours remain unbound",
                     parts
-                        .checked_sub(bound.len())
+                        .checked_sub(bound_count)
                         .ok_or_else(|| Error::Decode("part claim count exceeds bodies".into()))?,
                     parts
                 ),
@@ -1102,7 +1115,7 @@ fn studio_in(
         }
         source.outputs = single_body
             .iter()
-            .chain(part_bodies.get(&ordinal))
+            .chain(part_bodies.get(&ordinal).into_iter().flatten())
             .filter(|_| suppressed == Ok(false))
             .filter(|_| {
                 features::value(feature, "operationType") == Some("NEW")

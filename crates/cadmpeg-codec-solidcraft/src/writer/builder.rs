@@ -765,13 +765,13 @@ fn serialize_features(
             let record = if let FeatureOperation::Extrude(extrude) =
                 &item.feature.definition.operation
             {
-                let name = item.feature.name.as_deref().unwrap_or("Extrude");
                 super::extrude::record(
                     ir,
                     &lowered.lineage,
+                    &item.feature,
+                    lowered.configuration.as_ref(),
                     extrude,
                     item.id,
-                    name,
                     item.suppressed,
                 )?
             } else if let FeatureOperation::Revolve(revolve) = &item.feature.definition.operation {

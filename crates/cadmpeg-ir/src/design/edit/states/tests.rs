@@ -352,11 +352,113 @@ fn the_typed_reach_is_the_reach_through_string_values() {
             assert_eq!(reached(topology, &set).unwrap(), expected, "{set:?}");
             for block in [1, 2, 3] {
                 let reach = reach_in_blocks(topology, &set, block).unwrap();
-                let held: BTreeSet<String> = reach.held.iter().map(|id| (*id).to_owned()).collect();
+                let held: BTreeSet<String> =
+                    reach.held_ids().into_iter().map(str::to_owned).collect();
                 assert_eq!(held, expected, "{set:?} in blocks of {block}");
             }
             compared += 1;
         }
     }
     assert!(compared >= 8);
+}
+
+#[test]
+fn reach_and_extent_parts_match_reference_with_orphans_and_partial_subsets() {
+    use crate::design::evaluation::{CurrentState, EvaluationStatus};
+    use crate::design::ids::ContainerId;
+    use crate::design::refs::Position;
+    use crate::design::scope::DesignScope;
+    use crate::ids::{CurveId, PointId, ProductDefinitionId, SurfaceId};
+
+    let mut ir = crate::examples::unit_cube().unwrap();
+    let cube_only = ir.geometry.clone();
+    let all_bodies: Vec<BodyId> = cube_only.bodies.iter().map(|b| b.id.clone()).collect();
+    let def = ProductDefinitionId::mint("test:edit:product-definition#root").unwrap();
+    let cid = ContainerId::mint("test:edit:container#1").unwrap();
+    ir.design.scopes.push(DesignScope {
+        definition: def.clone(),
+        roots: vec![cid.clone()],
+        active_configuration: None,
+        active_arrangements: BTreeSet::new(),
+        occurrences: BTreeMap::new(),
+        current: Vec::new(),
+        unproduced: BTreeSet::new(),
+        unstated: None,
+    });
+
+    // Without orphans, full bodies reach 100% of topology (Borrowed cow).
+    let current_all = CurrentState {
+        at: Position::Start(cid.clone()),
+        bodies: all_bodies.clone(),
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
+    };
+    let full_reach = reach_in_blocks(&ir.geometry, &all_bodies, 2).unwrap();
+    assert!(full_reach.whole);
+    let (records, _) = ir.extent_parts(&def, &current_all).unwrap();
+    assert!(matches!(records, std::borrow::Cow::Borrowed(_)));
+
+    // Add orphan entities (unreferenced point/curve/surface); reach must exclude them.
+    let mut with_orphans = two_cubes().0;
+    let orphan_pt = PointId::mint("test:model:point#orphan").unwrap();
+    let orphan_cv = CurveId::mint("test:model:curve#orphan").unwrap();
+    let orphan_sf = SurfaceId::mint("test:model:surface#orphan").unwrap();
+    let mut pt = with_orphans.points[0].clone();
+    pt.id = orphan_pt.clone();
+    with_orphans.points.push(pt);
+    let mut cv = with_orphans.curves[0].clone();
+    cv.id = orphan_cv.clone();
+    with_orphans.curves.push(cv);
+    let mut sf = with_orphans.surfaces[0].clone();
+    sf.id = orphan_sf.clone();
+    with_orphans.surfaces.push(sf);
+
+    let orphan_bodies: Vec<BodyId> = with_orphans.bodies.iter().map(|b| b.id.clone()).collect();
+    let orphan_reach = reach_in_blocks(&with_orphans, &orphan_bodies, 2).unwrap();
+    assert!(!orphan_reach.whole);
+    assert_eq!(
+        reached(&with_orphans, &orphan_bodies).unwrap(),
+        string_reach(&with_orphans, &orphan_bodies)
+    );
+    assert!(!orphan_reach.contains(orphan_pt.as_str()));
+    assert!(!orphan_reach.contains(orphan_cv.as_str()));
+    assert!(!orphan_reach.contains(orphan_sf.as_str()));
+
+    ir.geometry = with_orphans;
+    let partial = CurrentState {
+        at: Position::Start(cid),
+        bodies: vec![orphan_bodies[0].clone()],
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
+    };
+    let (subset_records, _) = ir.extent_parts(&def, &partial).unwrap();
+    assert!(matches!(subset_records, std::borrow::Cow::Owned(_)));
+    let expected_ids = string_reach(&ir.geometry, &partial.bodies);
+    assert_eq!(ids(&subset_records), expected_ids);
+    assert_eq!(
+        subset_records
+            .faces
+            .iter()
+            .map(|f| f.id.as_str())
+            .collect::<Vec<_>>(),
+        ir.geometry
+            .faces
+            .iter()
+            .filter(|f| expected_ids.contains(f.id.as_str()))
+            .map(|f| f.id.as_str())
+            .collect::<Vec<_>>()
+    );
+
+    // Empty body list on a non-empty topology must yield an empty selection without panicking.
+    let empty_current = CurrentState {
+        at: partial.at.clone(),
+        bodies: Vec::new(),
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
+    };
+    let (empty_records, _) = ir.extent_parts(&def, &empty_current).unwrap();
+    assert!(ids(&empty_records).is_empty());
 }
