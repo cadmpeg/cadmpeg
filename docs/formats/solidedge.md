@@ -1539,7 +1539,8 @@ far line and lying beyond it.
 
 A relief width or a relief length of zero has no field in the relief of the IR.
 The decoder keeps it as a native option and reports
-`sheet-metal.flange-field-unread`.
+`sheet-metal.flange-field-unread`. The feature is marked as incomplete where it
+holds the field in no form.
 
 The length `CLSID_JDim` stores the flange length. The length runs from the
 outer sharp, the intersection of the outer faces of the base and the flange,

@@ -2729,6 +2729,251 @@ source = "spec"
 anchor = "puts the name count at `D + 75`"
 
 [[record]]
+name = "base_tab_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal.rs"
+section = "15.2"
+anchor = "`CLSID_JMPart` feature with function `JMBaseTabFunction`"
+size = 104
+note = "Offsets are relative to the end of the function name."
+
+[[record.gap]]
+offset = 0
+size = 100
+note = "Other feature fields."
+
+[[record.field]]
+name = "thickness"
+offset = 100
+type = "u32"
+source = "spec"
+anchor = "variable object (§15.1) 100 bytes after the end of its function name"
+
+[[record]]
+name = "flange_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal/flange.rs"
+section = "15.3"
+anchor = "A `CLSID_JMPart` feature with function `JMMultiFlangeFunction`"
+size = 892
+note = "Offsets are relative to the end of the function name."
+
+[[record.gap]]
+offset = 0
+size = 72
+note = "Other feature fields."
+
+[[record.field]]
+name = "edge"
+offset = 72
+type = "u32"
+source = "spec"
+anchor = "| 72 | the `CLSID_JMTopologyProxy` edge selection (§7.6) |"
+
+[[record.gap]]
+offset = 76
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "length"
+offset = 100
+type = "u32"
+source = "spec"
+anchor = "| 100 | `CLSID_JDim` flange length |"
+
+[[record.gap]]
+offset = 104
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "angle"
+offset = 128
+type = "u32"
+source = "spec"
+anchor = "| 128 | `CLSID_JDim` entered angle |"
+
+[[record.gap]]
+offset = 132
+size = 52
+note = "Other feature fields."
+
+[[record.field]]
+name = "extent"
+offset = 184
+type = "u32"
+source = "spec"
+anchor = "| 184 | `Double Value Object` extent kind |"
+
+[[record.gap]]
+offset = 188
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "material_side"
+offset = 212
+type = "u32"
+source = "spec"
+anchor = "| 212 | `Double Value Object` material side |"
+
+[[record.gap]]
+offset = 216
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "side"
+offset = 240
+type = "u32"
+source = "spec"
+anchor = "| 240 | `Double Value Object` side |"
+
+[[record.gap]]
+offset = 244
+size = 52
+note = "Other feature fields."
+
+[[record.field]]
+name = "radius"
+offset = 296
+type = "u32"
+source = "spec"
+anchor = "| 296 | `Double Value Object` inside bend radius |"
+
+[[record.gap]]
+offset = 300
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "neutral_factor"
+offset = 324
+type = "u32"
+source = "spec"
+anchor = "| 324 | `Double Value Object` neutral factor |"
+
+[[record.gap]]
+offset = 328
+size = 52
+note = "Other feature fields."
+
+[[record.field]]
+name = "relief_width"
+offset = 380
+type = "u32"
+source = "spec"
+anchor = "| 380 | `Double Value Object` relief width |"
+
+[[record.gap]]
+offset = 384
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "relief_length"
+offset = 408
+type = "u32"
+source = "spec"
+anchor = "| 408 | `Double Value Object` relief length |"
+
+[[record.gap]]
+offset = 412
+size = 80
+note = "Other feature fields."
+
+[[record.field]]
+name = "partial_width"
+offset = 492
+type = "u32"
+source = "spec"
+anchor = "| 492 | `CLSID_JDim` partial width where the extent kind is `135`; offset where the extent kind is `138` or `139`; setback from the start of the edge where the extent kind is `140` |"
+
+[[record.field]]
+name = "relief_type"
+offset = 496
+type = "u32"
+source = "spec"
+anchor = "| 496 | `Double Value Object` relief type, where the extent kind is `134` |"
+
+[[record.gap]]
+offset = 500
+size = 12
+note = "Other feature fields."
+
+[[record.field]]
+name = "width"
+offset = 512
+type = "u32"
+source = "spec"
+anchor = "| 512 | `CLSID_JDim` width where the extent kind is `138` or `139`; setback from the end of the edge where the extent kind is `140` |"
+
+[[record.gap]]
+offset = 516
+size = 316
+note = "Other feature fields."
+
+[[record.field]]
+name = "bend_method"
+offset = 832
+type = "u32"
+source = "spec"
+anchor = "| 832 | `Double Value Object` bend method, the document variable of §15.1 index 13 |"
+
+[[record.gap]]
+offset = 836
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "bend_deduction"
+offset = 860
+type = "u32"
+source = "spec"
+anchor = "| 860 | `Double Value Object` bend deduction, the document variable of §15.1 index 11 |"
+
+[[record.gap]]
+offset = 864
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "bend_allowance"
+offset = 888
+type = "u32"
+source = "spec"
+anchor = "| 888 | `Double Value Object` bend allowance, the document variable of §15.1 index 12 |"
+
+[[record]]
+name = "flange_centred_extension"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal/flange.rs"
+section = "15.3"
+anchor = "The slots from offset 492 on are 24 bytes later"
+size = 24
+note = "Bytes that a centred partial width inserts before the slot at offset 492."
+
+[[record.gap]]
+offset = 0
+size = 24
+note = "Inserted fields."
+
+[[record]]
+name = "flange_offset_extension"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal/flange.rs"
+section = "15.3"
+anchor = "and 44 bytes later where the extent kind is"
+size = 44
+note = "Bytes that an offset and a width insert before the slots from offset 492 on."
+
+[[record.gap]]
+offset = 0
+size = 44
+note = "Inserted fields."
+
+[[record]]
 name = "helix_options"
 kind = "byte"
 section = "6.5"
