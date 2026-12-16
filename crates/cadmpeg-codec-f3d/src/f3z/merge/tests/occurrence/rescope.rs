@@ -353,7 +353,11 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
                     "positions": [{"source": ["f3d:Design/BulkStream.dat:ref#5"]}],
                     "resources": [{"source": "f3d:Design/BulkStream.dat:ref#6"}],
                     "resource_states": [{"resource": {"source": "f3d:Design/BulkStream.dat:ref#7"}}],
-                    "references": [{"source": "f3d:Design/BulkStream.dat:ref#8", "target": {"kind": "local", "value": "f3d:Design/BulkStream.dat:ref#9"}}],
+                    "references": [{
+                        "source": "f3d:Design/BulkStream.dat:ref#8",
+                        "target": {"kind": "local", "value": "f3d:Design/BulkStream.dat:ref#9"},
+                        "resource": {"source": "f3d:Design/BulkStream.dat:ref#13", "entry": "TSpline.0.tsm"}
+                    }],
                     "observations": [{
                         "paths": [["f3d:Design/BulkStream.dat:ref#10"]],
                         "binding": {"kind": "decoded", "value": {"cage": "f3d:model:subd#2", "resource": {"source": "f3d:Design/BulkStream.dat:ref#11"}}}

@@ -2646,6 +2646,9 @@ fn scope_form_evidence(
                         scope_typed_field(target, "value", scope)?;
                     }
                 }
+                if let Some(Value::Object(res)) = ref_fields.get_mut("resource") {
+                    scope_typed_field(res, "source", scope)?;
+                }
             }
         }
     }
