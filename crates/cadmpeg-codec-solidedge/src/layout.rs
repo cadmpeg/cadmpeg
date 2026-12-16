@@ -898,3 +898,15 @@ pub(crate) mod sheet_long_name_prefix {
     /// Offset of `name_count` (`u32`, little-endian). Spec §14.2.
     pub(crate) const NAME_COUNT: usize = 75;
 }
+
+/// Byte offsets for the `base_tab_slots` record.
+///
+/// Spec §15.2. Record length 104 B.
+///
+/// ```text
+/// Offsets are relative to the end of the function name.
+/// ```
+pub(crate) mod base_tab_slots {
+    /// Offset of `thickness` (`u32`, little-endian). Spec §15.2.
+    pub(crate) const THICKNESS: usize = 100;
+}

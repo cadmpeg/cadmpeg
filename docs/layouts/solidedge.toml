@@ -2727,3 +2727,24 @@ offset = 75
 type = "u32"
 source = "spec"
 anchor = "puts the name count at `D + 75`"
+
+[[record]]
+name = "base_tab_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal.rs"
+section = "15.2"
+anchor = "`CLSID_JMPart` feature with function `JMBaseTabFunction`"
+size = 104
+note = "Offsets are relative to the end of the function name."
+
+[[record.gap]]
+offset = 0
+size = 100
+note = "Other feature fields."
+
+[[record.field]]
+name = "thickness"
+offset = 100
+type = "u32"
+source = "spec"
+anchor = "variable object (§15.1) 100 bytes after the end of its function name"

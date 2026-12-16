@@ -1167,6 +1167,23 @@ Unstated regions:
 
 - `0..75` (75 B): Dimension pair, name-prefix selector, 18-byte extension, and unresolved properties. Relative to D.
 
+## `base_tab_slots`
+
+Spec §15.2 · layout: byte offsets · size: 104 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 100 | 4 | `thickness` | `u32` | little | spec | variable object (§15.1) 100 bytes after the end of its function name |
+
+Unstated regions:
+
+- `0..100` (100 B): Other feature fields.
+
 ## Not tabulated
 
 | Area | Spec | Reason |
