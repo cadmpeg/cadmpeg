@@ -1487,7 +1487,12 @@ fn shell(
             selections::selection(Vec::new()).unwrap_or_else(|_| selections::unread())
         }
         removed => {
-            let removed = source.members(removed, "the removed faces");
+            let operand = if removed.is_none() && !removes_nothing {
+                "the removed faces (DR-3805)"
+            } else {
+                "the removed faces"
+            };
+            let removed = source.members(removed, operand);
             match slots {
                 Some(slots) => expanded(removed, slots.tangent_chain, &mut native_options),
                 None => removed,
