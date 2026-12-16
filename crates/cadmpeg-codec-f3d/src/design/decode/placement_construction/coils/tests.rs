@@ -380,3 +380,39 @@ fn version_sixteen_coils_bind_the_placement_after_their_leading_support_selectio
         );
     }
 }
+
+#[test]
+fn a_long_coil_matrix_lies_in_the_frame_of_its_placement_construction() {
+    let (_, scope, _, _) = fixture();
+    let placement = version_sixteen_placement();
+    let local = [
+        [1.0, 0.0, 0.0, -1.5],
+        [0.0, 1.0, 0.0, 2.5],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for references in [
+        vec![300, 301, 100, 41, 302, 303, 304, 305, 306, 307],
+        vec![100, 41, 302, 303, 304, 305, 306, 307, 300, 301],
+    ] {
+        let mut long = version_twelve(scope.clone(), 578, references);
+        if let DesignScopePayloadMut::CoilPrimitive(slot) = long.payload_mut() {
+            slot.get_or_insert_with(Default::default).transform = Some(DesignCoilTransform {
+                transform: local.try_into().unwrap(),
+                transform_offset: 77,
+            });
+        }
+        let support = crate::test_support::placement_construction::GRAMMAR_FRAME_ROWS;
+        let expected: [[f64; 4]; 4] = std::array::from_fn(|row| {
+            std::array::from_fn(|column| {
+                (0..4)
+                    .map(|inner| support[row][inner] * local[inner][column])
+                    .sum()
+            })
+        });
+        let placed = supported_long_frame(&long, std::slice::from_ref(&placement))
+            .expect("the composed frame");
+        assert_eq!(placed.rows(), expected);
+        assert!(supported_long_frame(&long, &[]).is_none());
+    }
+}

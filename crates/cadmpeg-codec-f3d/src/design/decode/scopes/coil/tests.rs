@@ -1136,7 +1136,7 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
         Some(DesignCoilSectionPlacement::Inside)
     );
     assert_eq!(boolean.coil_section_placement_offset(), None);
-    assert_eq!(boolean.coil_clockwise(), Some(false));
+    assert_eq!(boolean.coil_clockwise(), Some(true));
     assert_eq!(boolean.coil_clockwise_offset(), None);
 
     let new_body = scope(578, 2, 1, 1);
@@ -1187,7 +1187,11 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
     let boolean = scope(573, 1, 2, 3);
     assert_eq!(boolean.coil_section_placement_offset(), Some(216));
     assert_eq!(boolean.coil_section_offset(), Some(231));
-    assert_eq!(scope(578, 1, 1, 1).coil_operation(), None);
+    assert_eq!(
+        scope(578, 1, 1, 1).coil_operation(),
+        Some(DesignExtrudeOperation::Join)
+    );
+    assert_eq!(scope(578, 3, 1, 1).coil_operation(), None);
     for (length, operation, position_at) in [(572, 1, 220), (573, 3, 216), (578, 2, 216)] {
         for (position, shape, expected_position, expected_shape) in [
             (
@@ -1229,7 +1233,7 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
             assert_eq!(decoded.coil_section_offset(), Some(position_at + 15));
             assert!(decoded.coil_operation().is_some());
             assert!(decoded.coil_transform().is_some());
-            assert_eq!(decoded.coil_clockwise(), Some(false));
+            assert_eq!(decoded.coil_clockwise(), Some(true));
         }
         for shape in [0, 5] {
             let decoded = scope(length, operation, 3, shape);

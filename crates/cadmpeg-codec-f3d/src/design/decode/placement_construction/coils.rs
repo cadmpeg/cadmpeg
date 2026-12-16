@@ -12,6 +12,7 @@ use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
 use crate::records::placement_construction::DesignPlacementConstruction;
+use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_core::CodecError;
 
 /// The placement a Coil scope binds: its support selection with the solved
@@ -133,6 +134,50 @@ fn resolved_placement(
     })))
 }
 
+/// The frame of a ten-reference long Coil whose stored matrix lies in the
+/// frame of a registered placement construction: the construction at
+/// ordinal 3, or at ordinal 1 where the target group follows the other
+/// references.
+fn supported_long_frame(
+    scope: &DesignParameterScope,
+    placements: &[DesignPlacementConstruction],
+) -> Option<SketchPlacementMatrix> {
+    let local = scope.coil_transform()?;
+    if scope.kind() != DesignFeatureKind::CoilPrimitive
+        || scope.reference_members().len() != 10
+        || scope.coil_placement().is_some()
+    {
+        return None;
+    }
+    let stream = native_stream(&scope.id)?;
+    let mut found = [3usize, 1].into_iter().filter_map(|ordinal| {
+        let index = *scope.reference_members().values().nth(ordinal)?;
+        let mut candidates = placements.iter().filter(|placement| {
+            native_stream(&placement.id) == Some(stream)
+                && placement.record_index == u64::from(index)
+        });
+        let placement = candidates.next()?;
+        candidates.next().is_none().then_some(placement)
+    });
+    let placement = found.next()?;
+    if found.next().is_some()
+        || placement.fields.inferred_x_axis.value != 0
+        || placement.fields.inferred_z_axis.value != 0
+    {
+        return None;
+    }
+    let support = super::checked_solved_frame(placement)?.value.rows();
+    let local = local.transform.rows();
+    let rows: [[f64; 4]; 4] = std::array::from_fn(|row| {
+        std::array::from_fn(|column| {
+            (0..4)
+                .map(|inner| support[row][inner] * local[inner][column])
+                .sum()
+        })
+    });
+    SketchPlacementMatrix::try_from(rows).ok()
+}
+
 pub(crate) fn bind(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -140,6 +185,14 @@ pub(crate) fn bind(
     placements: &[DesignPlacementConstruction],
 ) -> Result<(), CodecError> {
     for scope in scopes {
+        if let Some(placed) = supported_long_frame(scope, placements) {
+            if let DesignScopePayloadMut::CoilPrimitive(Some(coil)) = scope.payload_mut() {
+                if let Some(frame) = coil.transform.as_mut() {
+                    frame.transform = placed;
+                }
+            }
+            continue;
+        }
         if scope.kind() != DesignFeatureKind::CoilPrimitive
             || scope.coil_placement().is_some()
             || scope.coil_transform().is_some()

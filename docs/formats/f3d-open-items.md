@@ -1839,6 +1839,18 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 **Note.** `feature.shell-removed-faces-assumed` names differing recipe and wall-derived face sets and retains the recipe faces. Keep a group native when both its recipes and wall comparison are unresolved. Unequal inside and outside offsets project as a neutral Shell with `BothSides` and absent total thickness. The design states both offsets.
 
+### DR-3807. Turning sense of the ten-reference long `CoilPrimitive` forms
+
+**Question.** Which field of a ten-reference long `CoilPrimitive` scope stores its turning sense?
+
+**Known.** The compact forms store a left-hand Boolean at offset 25. The long forms store no Boolean at that offset. A 578-byte join form saved with the default rotation turns clockwise viewed along the positive axis of its frame, as a compact right-hand coil does. The decoder reads every long form so and charges `feature.coil-long-turning-sense-assumed`.
+
+**Need.** Two saves of one long-form coil that differ only in the rotation control.
+
+**Conflict.** None.
+
+**Note.** None.
+
 ### DR-126. Auxiliary references of a Move scope
 
 **Question.** How do the ordered references beyond the body group, its members, and the transform record affect the motion of a `Move` scope?

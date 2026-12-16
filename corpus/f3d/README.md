@@ -149,6 +149,15 @@ Built through the Fusion API in Fusion `2704.1.53` for body selections of a remo
 | `Mirror1` across `YZ` origin plane | 2 | `1987.43363` | 16 |
 | `RemoveBody` of original body | 1 | `993.716815` | 8 |
 
+### Coils
+
+Placed through the Fusion UI in Fusion `2706.1.17`, type `Revolution and Height`, angle `0°`, circular `2 mm` section on center.
+
+| File | Placement | Coil | Result volume (mm³) |
+| --- | --- | --- | ---: |
+| `coil_newbody_plane.f3d` | root `XY` plane, centre at the origin | diameter `20`, `3` revolutions, height `15`, new body | `592.1763` |
+| `coil_join_face.f3d` | top face of a `40 × 30 × 10` block | diameter `10`, `2` revolutions, height `8`, join | `12192.095` |
+
 ### Combine tools
 
 Built through the Fusion API in Fusion `2704.1.53`. A target box (`Extrude 1`) is joined with tool boxes created by separate Extrudes that partly overlap it (`Keep Tools` off).

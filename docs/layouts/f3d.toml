@@ -15331,7 +15331,7 @@ anchor = "Offset 107 selects the section shape"
 name = "coil_long_scope_fixed_prologue"
 kind = "byte"
 section = "3.1"
-anchor = "The ten-reference `CoilPrimitive` form has a 450-byte Boolean, a 572-byte matrix Boolean, or a 578-byte matrix new-body scope frame."
+anchor = "The ten-reference `CoilPrimitive` form has a 450-byte Boolean, a 572-byte matrix Boolean, or a 578-byte matrix scope frame."
 size = 52
 note = "Offsets are relative to the primary indexed scope header. The two marked references repeat ordered-reference ordinals four and eight; their target records are dynamic indexed records."
 

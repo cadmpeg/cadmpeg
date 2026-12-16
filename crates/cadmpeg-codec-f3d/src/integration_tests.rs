@@ -22,6 +22,7 @@ mod external_placement;
 mod f30_placements;
 mod feature_input_geometry;
 mod fusion_circular_patterns;
+mod fusion_coils;
 mod fusion_combine_middle_lists;
 mod fusion_combine_patterns;
 mod fusion_combine_producers;

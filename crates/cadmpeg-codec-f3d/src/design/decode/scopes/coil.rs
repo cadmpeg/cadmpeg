@@ -779,6 +779,7 @@ fn exact_long_coil_discriminators(
         (572 | 573, 1) if matrix_form => DesignExtrudeOperation::Join,
         (572 | 573, 2) if matrix_form => DesignExtrudeOperation::Cut,
         (572 | 573, 3) if matrix_form => DesignExtrudeOperation::Intersect,
+        (578 | 582, 1) if matrix_form => DesignExtrudeOperation::Join,
         (578 | 582, 2) if matrix_form => DesignExtrudeOperation::NewBody,
         _ => return None,
     };
@@ -833,7 +834,7 @@ fn exact_long_coil_discriminators(
         section_offset,
         section_placement,
         section_placement_offset,
-        clockwise: false,
+        clockwise: true,
         clockwise_offset: None,
     })
 }

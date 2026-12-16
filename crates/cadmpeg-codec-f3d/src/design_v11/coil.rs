@@ -95,6 +95,12 @@ pub(super) fn coil(stored: &DesignCoilScope, source: &mut Source<'_>) -> Feature
         "the diameter",
         source,
     );
+    if source.scope.coil_clockwise().is_some() && source.scope.coil_clockwise_offset().is_none() {
+        source.assume(
+            F3dLossCode::CoilLongTurningSenseAssumed,
+            "the long form is read as turning clockwise viewed along its axis (DR-3807)",
+        );
+    }
     if source.scope.coil_has_short_compact_prologue() {
         source.assume(
             F3dLossCode::CoilShortControlsAssumed,

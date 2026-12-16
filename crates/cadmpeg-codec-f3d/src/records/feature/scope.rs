@@ -4969,7 +4969,6 @@ impl DesignParameterScope {
             .and_then(|coil| coil.section_placement.and_then(|field| field.offset()))
     }
 
-    #[cfg(test)]
     pub(crate) fn coil_clockwise_offset(&self) -> Option<u64> {
         self.coil()
             .and_then(|coil| coil.clockwise.and_then(|field| field.offset()))
