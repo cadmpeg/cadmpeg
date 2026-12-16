@@ -771,6 +771,19 @@ identifier at object offset 104, so that its geometry record starts at offset
 120 and the edge start point, the unit direction and the length are at object
 offsets 121, 145 and 177.
 
+The 559-byte straight-edge proxy stores this feature reference:
+
+| Object offset | Field |
+| ---: | --- |
+| 360 | `u32` `16` |
+| 364 | `u32` `0x80000000` |
+| 368 | `u32` identifier of a `CLSID_JMPart` feature |
+
+The reference does not name the feature that created the selected edge. Where
+an older feature supplies the edge, the reference names a later feature, in
+most proxies the one directly before the selecting feature. The byte at object
+offset 70 differs between edges of one feature.
+
 A proxy of another size holds the geometry class identifier at another
 offset, and its geometry record follows it as above. The geometry record of a
 straight-edge proxy of size `S` starts at offset `S` - 439. A proxy of 563
