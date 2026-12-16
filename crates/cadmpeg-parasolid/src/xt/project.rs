@@ -42,8 +42,8 @@ type Membership<K> = std::collections::HashSet<K, cadmpeg_ir::index::FastBuildHa
 
 use super::carrier::geometry_work::GeometryWorkBudget;
 use super::carrier::pcurves::{
-    attach_tolerant_edge_intersections_with_budget, check_fin_endpoints,
-    complete_exact_boundary_intersection_pcurves_with_budget,
+    attach_tolerant_edge_intersections_with_budget, check_fin_endpoints_with_workers,
+    complete_exact_boundary_intersection_pcurves_with_budget_and_workers,
     complete_tolerant_intersection_pcurves_from_serialized_branches_for_stream_with_budget,
     ordered_parameter_range, pcurve_matches_edge_range_with_index_and_budget,
     pcurve_parameter_range, DeferredFinPcurve, EndpointWitnesses, IntersectionEntityStarts,
@@ -168,6 +168,8 @@ pub(crate) struct TopologyBudgets<'inputs> {
     pub(crate) completion_geometry: &'inputs GeometryWorkBudget<'inputs>,
     /// Parent of the geometry work slice of each FIN pcurve endpoint check.
     pub(crate) fin_pcurve_check: &'inputs GeometryWorkBudget<'inputs>,
+    /// Maximum worker threads leased for parallel topology edge projection.
+    pub(crate) workers: usize,
 }
 
 /// Where topology projection states what it leaves out: the issues the host
@@ -226,6 +228,26 @@ pub(crate) struct TopologyProjection {
     pub(crate) chart_edges: BTreeMap<EdgeId, Option<cadmpeg_ir::scalar::PositiveLength>>,
 }
 
+struct PreparedEdge {
+    xmt: u32,
+    id: EdgeId,
+    curve: Option<CurveId>,
+    param_range: Option<[f64; 2]>,
+    start: VertexId,
+    end: VertexId,
+    against_source: bool,
+    edge_tolerance: Option<cadmpeg_ir::scalar::PositiveLength>,
+    stated_tolerance: Option<cadmpeg_ir::scalar::PositiveLength>,
+    nurbs_range_job: Option<usize>,
+}
+
+struct EdgeRangeJob {
+    curve_index: usize,
+    endpoints: [Point3; 2],
+    tolerances: [Option<f64>; 2],
+    cache_fit_tolerance: Option<f64>,
+}
+
 /// Emit the bodies, shells, faces, loops, coedges, edges, and vertices of one
 /// decoded stream into `ir`, then attach the intersection-derived carriers.
 ///
@@ -262,6 +284,7 @@ pub(crate) fn emit_topology(
         adaptive_geometry: adaptive_geometry_budget,
         completion_geometry: completion_geometry_budget,
         fin_pcurve_check: fin_pcurve_check_budget,
+        workers: topology_workers,
     } = topology_budgets;
 
     let &TopologyStream {
@@ -850,6 +873,8 @@ pub(crate) fn emit_topology(
     let mut dropped_edge_intervals = 0_usize;
     let mut edges: BTreeMap<u32, EdgeId> = BTreeMap::new();
     let mut edges_against_source: BTreeSet<u32> = BTreeSet::new();
+    let mut prepared_edges = Vec::new();
+    let mut range_jobs = Vec::new();
     for node in graph
         .of_kind(NodeKind::Edge)
         .filter(|node| valid_edge_xmts.contains(&node.xmt()))
@@ -1373,20 +1398,112 @@ pub(crate) fn emit_topology(
                 annotations.derived(&id, "carrier.param_range")?;
             }
         }
+        let mut nurbs_range_job = None;
         if param_range.is_none() {
-            let derived = vertex_range(
-                ctx,
-                ir,
-                &curve_indices,
-                curve.as_ref(),
-                [
-                    vertex_positions.get(&start).copied(),
-                    vertex_positions.get(&end).copied(),
-                ],
-                curve
-                    .as_ref()
-                    .and_then(|carrier| curve_cache_tolerances.get(carrier).copied()),
-            )?;
+            if let Some((curve_index, &(start_pos, start_tol), &(end_pos, end_tol))) = curve
+                .as_ref()
+                .and_then(|carrier| curve_indices.get(carrier).copied())
+                .zip(vertex_positions.get(&start))
+                .zip(vertex_positions.get(&end))
+                .map(|((curve_index, start), end)| (curve_index, start, end))
+            {
+                if let Some(SolvedCurveGeometry::Nurbs(nurbs)) =
+                    ir.geometry.curves[curve_index].geometry.solved()
+                {
+                    if !nurbs.periodic() {
+                        let job_idx = range_jobs.len();
+                        range_jobs.push(EdgeRangeJob {
+                            curve_index,
+                            endpoints: [start_pos, end_pos],
+                            tolerances: [start_tol, end_tol],
+                            cache_fit_tolerance: curve
+                                .as_ref()
+                                .and_then(|carrier| curve_cache_tolerances.get(carrier).copied()),
+                        });
+                        nurbs_range_job = Some(job_idx);
+                    }
+                }
+            }
+        }
+        prepared_edges.push(PreparedEdge {
+            xmt: node.xmt(),
+            id,
+            curve,
+            param_range,
+            start,
+            end,
+            against_source,
+            edge_tolerance,
+            stated_tolerance: decoded_tolerance(fields.tolerance()),
+            nurbs_range_job,
+        });
+    }
+    let workers = topology_workers.max(1);
+    let precomputed_ranges: Vec<Option<([f64; 2], bool)>> = if workers > 1 && range_jobs.len() >= 4
+    {
+        ctx.fork_prefix(workers, &range_jobs, |fork_ctx, job| {
+            let Some(SolvedCurveGeometry::Nurbs(nurbs)) =
+                ir.geometry.curves[job.curve_index].geometry.solved()
+            else {
+                return Some(None);
+            };
+            vertex_range_nurbs(
+                fork_ctx,
+                nurbs,
+                job.endpoints,
+                job.tolerances,
+                job.cache_fit_tolerance,
+            )
+            .ok()
+        })
+    } else {
+        Vec::new()
+    };
+    for PreparedEdge {
+        xmt,
+        id,
+        curve,
+        mut param_range,
+        mut start,
+        mut end,
+        mut against_source,
+        mut edge_tolerance,
+        stated_tolerance,
+        nurbs_range_job,
+    } in prepared_edges
+    {
+        if param_range.is_none() {
+            let derived = if let Some(job_idx) = nurbs_range_job {
+                if let Some(&cached) = precomputed_ranges.get(job_idx) {
+                    cached
+                } else {
+                    let job = &range_jobs[job_idx];
+                    match ir.geometry.curves[job.curve_index].geometry.solved() {
+                        Some(SolvedCurveGeometry::Nurbs(nurbs)) => vertex_range_nurbs(
+                            ctx,
+                            nurbs,
+                            job.endpoints,
+                            job.tolerances,
+                            job.cache_fit_tolerance,
+                        )?,
+                        _ => None,
+                    }
+                }
+            } else {
+                vertex_range(
+                    ctx,
+                    ir,
+                    &curve_indices,
+                    curve.as_ref(),
+                    [
+                        vertex_positions.get(&start).copied(),
+                        vertex_positions.get(&end).copied(),
+                    ],
+                    curve
+                        .as_ref()
+                        .and_then(|carrier| curve_cache_tolerances.get(carrier).copied()),
+                )?
+            };
             if let Some((range, reverse_edge)) = derived {
                 param_range = Some(range);
                 annotations.derived(&id, "carrier.param_range")?;
@@ -1443,7 +1560,7 @@ pub(crate) fn emit_topology(
             if edge_tolerance.is_none_or(|stated| stated.get() < chart_tolerance) {
                 edge_tolerance = cadmpeg_ir::scalar::PositiveLength::new(chart_tolerance);
                 annotations.derived(&id, "tolerance")?;
-                chart_edges.insert(id.clone(), decoded_tolerance(fields.tolerance()));
+                chart_edges.insert(id.clone(), stated_tolerance);
             }
         }
         ir.geometry.edges.push(Edge {
@@ -1453,9 +1570,9 @@ pub(crate) fn emit_topology(
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start, end)),
             tolerance: edge_tolerance,
         });
-        edges.insert(node.xmt(), id);
+        edges.insert(xmt, id);
         if against_source {
-            edges_against_source.insert(node.xmt());
+            edges_against_source.insert(xmt);
         }
     }
     let mut edge_curves_by_id: Lookup<EdgeId, CurveId> = Lookup::default();
@@ -1732,8 +1849,13 @@ pub(crate) fn emit_topology(
                 Some((*fin_xmt, edge, support, carrier, parameter_range))
             })
             .collect();
-        let checks = check_fin_endpoints(&index, &tasks, fin_pcurve_check_budget)?;
-        let mut valid_pcurve_fins = BTreeSet::new();
+        let checks = check_fin_endpoints_with_workers(
+            &index,
+            &tasks,
+            fin_pcurve_check_budget,
+            topology_workers,
+        )?;
+        let mut valid_pcurve_fins: Membership<u32> = Membership::default();
         for ((fin_xmt, edge, support, carrier, parameter_range), check) in
             tasks.into_iter().zip(checks)
         {
@@ -1780,6 +1902,10 @@ pub(crate) fn emit_topology(
                 ));
             }
         }
+        let int_pcurve_keys: Membership<(&str, &str)> = intersection_pcurves
+            .keys()
+            .map(|(c, s)| (c.as_str(), s.as_str()))
+            .collect();
         let fallback_pcurves = fin_ids
             .keys()
             .map(|fin_xmt| -> Result<Option<_>, CodecError> {
@@ -1812,6 +1938,9 @@ pub(crate) fn emit_topology(
                     let Some(carrier) = edge_curves_by_id.get(edge) else {
                         return Ok(None);
                     };
+                    if !int_pcurve_keys.contains(&(carrier.as_str(), support_ref.as_str())) {
+                        return Ok(None);
+                    }
                     let support: SurfaceId = support_ref.clone();
                     let lookup = (carrier.clone(), support.clone());
                     let Some((geometry, parameter_range, fit_tolerance)) =
@@ -2130,11 +2259,19 @@ pub(crate) fn emit_topology(
             loops.push(id.clone());
         }
     }
-    let mut surface_indices = HashMap::with_capacity(ir.geometry.surfaces.len());
+    let mut surface_indices: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
+        ir.geometry.surfaces.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
     for (index, surface) in ir.geometry.surfaces.iter().enumerate() {
-        surface_indices.entry(surface.id.clone()).or_insert(index);
+        surface_indices.entry(surface.id.as_str()).or_insert(index);
     }
-    for pending in pending_faces {
+    let pending_surface_indices: Vec<Option<usize>> = pending_faces
+        .iter()
+        .map(|pending| surface_indices.get(pending.surface.as_str()).copied())
+        .collect();
+    drop(surface_indices);
+    for (pending, surface_idx) in pending_faces.into_iter().zip(pending_surface_indices) {
         let boundary_failed = if let Some(failure) = face_loop_failures.remove(&pending.xmt) {
             projection_issues.push(XtProjectIssue::FaceLoopUnresolved {
                 stream: stream_index,
@@ -2152,9 +2289,8 @@ pub(crate) fn emit_topology(
             .and_then(Node::face_fields)
             .is_some_and(|fields| fields.loop_xmt.is_none());
         if loops.is_empty() && !boundary_failed && has_null_loop_ref {
-            if let Some(sphere) = surface_indices
-                .get(&pending.surface)
-                .and_then(|&index| ir.geometry.surfaces[index].geometry.solved())
+            if let Some(sphere) = surface_idx
+                .and_then(|index| ir.geometry.surfaces[index].geometry.solved())
                 .and_then(|solved| match solved {
                     SolvedSurfaceGeometry::Sphere(sphere) => Some(*sphere),
                     _ => None,
@@ -2175,9 +2311,7 @@ pub(crate) fn emit_topology(
             cadmpeg_ir::topology::FaceLoops::PartialUnspecified { loops }
         } else {
             let surface = if loops.is_empty() {
-                surface_indices
-                    .get(&pending.surface)
-                    .map(|&index| &ir.geometry.surfaces[index].geometry)
+                surface_idx.map(|index| &ir.geometry.surfaces[index].geometry)
             } else {
                 None
             };
@@ -2224,22 +2358,25 @@ pub(crate) fn emit_topology(
         completion_geometry_budget,
     )?;
     if host.derive_intersection_lanes {
-        complete_exact_boundary_intersection_pcurves_with_budget(
+        complete_exact_boundary_intersection_pcurves_with_budget_and_workers(
             ir,
             annotations,
             (procedural_start, completion_ledger),
             exact_transfer_budget,
             completion_geometry_budget,
+            topology_workers,
         )?;
     }
     intersection_index.complete_new_pcurves_from_stream(ir, intersection_starts.pcurves);
 
-    let mut owned_edges: Membership<EdgeId> = Membership::default();
-    for coedge in &ir.geometry.coedges {
-        owned_edges.insert(coedge.edge.clone());
-    }
-    let mut fins_by_edge = BTreeMap::new();
-    let mut fins_by_vertex = BTreeMap::new();
+    let owned_edges: Membership<&str> = ir
+        .geometry
+        .coedges
+        .iter()
+        .map(|coedge| coedge.edge.as_str())
+        .collect();
+    let mut fins_by_edge: Lookup<u32, u32> = Lookup::default();
+    let mut fins_by_vertex: Lookup<u32, u32> = Lookup::default();
     for fin_xmt in &valid_fin_xmts {
         if left_out.get(NodeKind::Fin, *fin_xmt).is_none() {
             continue;
@@ -2254,16 +2391,19 @@ pub(crate) fn emit_topology(
             fins_by_vertex.entry(u32::from(vertex)).or_insert(*fin_xmt);
         }
     }
+    let unowned_edge_indices: Lookup<&str, usize> = ir
+        .geometry
+        .edges
+        .iter()
+        .enumerate()
+        .filter(|(_, edge)| !owned_edges.contains(edge.id.as_str()))
+        .map(|(index, edge)| (edge.id.as_str(), index))
+        .collect();
     let mut candidate_edges = Membership::default();
     for (edge_xmt, edge) in edges {
-        if !owned_edges.contains(&edge) {
-            if let Some(dropped) = ir
-                .geometry
-                .edges
-                .iter()
-                .find(|candidate| candidate.id == edge)
-            {
-                for vertex in dropped.vertices() {
+        if !owned_edges.contains(edge.as_str()) {
+            if let Some(&edge_idx) = unowned_edge_indices.get(edge.as_str()) {
+                for vertex in ir.geometry.edges[edge_idx].vertices() {
                     vertex_needs
                         .entry(vertex.clone())
                         .or_insert((NodeKind::Edge, edge_xmt));
@@ -2282,24 +2422,27 @@ pub(crate) fn emit_topology(
         }
         candidate_edges.insert(edge);
     }
-    ir.geometry
+    ir.geometry.edges.retain(|edge| {
+        !candidate_edges.contains(&edge.id) || owned_edges.contains(edge.id.as_str())
+    });
+    let retained_vertices: Membership<&str> = ir
+        .geometry
         .edges
-        .retain(|edge| !candidate_edges.contains(&edge.id) || owned_edges.contains(&edge.id));
-    let mut retained_vertices = Membership::default();
-    for edge in &ir.geometry.edges {
-        for vertex in edge.vertices() {
-            retained_vertices.insert(vertex.clone());
-        }
-    }
-    for loop_ in &ir.geometry.loops {
-        if let cadmpeg_ir::topology::LoopBoundary::Vertex { vertex, .. } = &loop_.boundary {
-            retained_vertices.insert(vertex.clone());
-        }
-    }
+        .iter()
+        .flat_map(|edge| edge.vertices().map(VertexId::as_str))
+        .chain(ir.geometry.loops.iter().filter_map(|loop_| {
+            if let cadmpeg_ir::topology::LoopBoundary::Vertex { vertex, .. } = &loop_.boundary {
+                Some(vertex.as_str())
+            } else {
+                None
+            }
+        }))
+        .collect();
     let scope_prefix = scope.prefix();
     let vertex_xmts: Lookup<&VertexId, u32> = vertices.iter().map(|(xmt, id)| (id, *xmt)).collect();
     for vertex in &ir.geometry.vertices {
-        if !vertex.id.as_str().starts_with(&scope_prefix) || retained_vertices.contains(&vertex.id)
+        if !vertex.id.as_str().starts_with(&scope_prefix)
+            || retained_vertices.contains(vertex.id.as_str())
         {
             continue;
         }
@@ -2319,7 +2462,8 @@ pub(crate) fn emit_topology(
         }
     }
     ir.geometry.vertices.retain(|vertex| {
-        !vertex.id.as_str().starts_with(&scope_prefix) || retained_vertices.contains(&vertex.id)
+        !vertex.id.as_str().starts_with(&scope_prefix)
+            || retained_vertices.contains(vertex.id.as_str())
     });
     split_partial_hierarchy(ir, annotations, (&scope, host), &hierarchy_shells, derived)?;
     Ok(TopologyProjection {
@@ -3102,6 +3246,38 @@ fn synthesize_closed_edge_vertex(
 /// # Errors
 ///
 /// Returns [`CodecError`] when a bounded curve evaluation refuses to continue.
+fn vertex_range_nurbs(
+    ctx: &DecodeContext<'_>,
+    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    [start, end]: [Point3; 2],
+    [start_tolerance, end_tolerance]: [Option<f64>; 2],
+    cache_fit_tolerance: Option<f64>,
+) -> Result<Option<([f64; 2], bool)>, CodecError> {
+    use super::emitted::carrier::LINEAR_RESOLUTION_MM;
+    use super::emitted::project::{
+        nurbs_parameter_at_point, nurbs_vertex_range_ref, InverseResolution,
+    };
+    if nurbs.periodic() {
+        return Ok(None);
+    }
+    if let (InverseResolution::Unique(first), InverseResolution::Unique(last)) = (
+        nurbs_parameter_at_point(ctx, nurbs, start)?,
+        nurbs_parameter_at_point(ctx, nurbs, end)?,
+    ) {
+        return Ok(match first.partial_cmp(&last) {
+            Some(std::cmp::Ordering::Less) => Some(([first, last], false)),
+            Some(std::cmp::Ordering::Greater) => Some(([last, first], true)),
+            _ => None,
+        });
+    }
+    let allowance = [start_tolerance, end_tolerance, cache_fit_tolerance]
+        .into_iter()
+        .flatten()
+        .fold(LINEAR_RESOLUTION_MM, f64::max);
+    Ok(nurbs_vertex_range_ref(ctx, nurbs, [start, end], allowance)?
+        .map(|(range, reversed, _)| (range, reversed)))
+}
+
 fn vertex_range(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -3111,10 +3287,7 @@ fn vertex_range(
     cache_fit_tolerance: Option<f64>,
 ) -> Result<Option<([f64; 2], bool)>, CodecError> {
     use super::emitted::carrier::LINEAR_RESOLUTION_MM;
-    use super::emitted::project::{
-        conic_edge_range, looser_tolerance, nurbs_parameter_at_point, nurbs_vertex_range,
-        InverseResolution,
-    };
+    use super::emitted::project::{conic_edge_range, looser_tolerance};
     let Some(geometry) = curve
         .and_then(|curve| curve_indices.get(curve))
         .and_then(|index| ir.geometry.curves.get(*index))
@@ -3126,26 +3299,13 @@ fn vertex_range(
         return Ok(None);
     };
     if let Some(SolvedCurveGeometry::Nurbs(nurbs)) = geometry.solved() {
-        if nurbs.periodic() {
-            return Ok(None);
-        }
-        if let (InverseResolution::Unique(first), InverseResolution::Unique(last)) = (
-            nurbs_parameter_at_point(ctx, nurbs, start)?,
-            nurbs_parameter_at_point(ctx, nurbs, end)?,
-        ) {
-            return Ok(match first.partial_cmp(&last) {
-                Some(std::cmp::Ordering::Less) => Some(([first, last], false)),
-                Some(std::cmp::Ordering::Greater) => Some(([last, first], true)),
-                _ => None,
-            });
-        }
-        let allowance = [start_tolerance, end_tolerance, cache_fit_tolerance]
-            .into_iter()
-            .flatten()
-            .fold(LINEAR_RESOLUTION_MM, f64::max);
-        let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs.clone()));
-        return Ok(nurbs_vertex_range(ctx, &solved, [start, end], allowance)?
-            .map(|(range, reversed, _)| (range, reversed)));
+        return vertex_range_nurbs(
+            ctx,
+            nurbs,
+            [start, end],
+            [start_tolerance, end_tolerance],
+            cache_fit_tolerance,
+        );
     }
     let allowance = |tolerance: Option<f64>| {
         tolerance.map_or(LINEAR_RESOLUTION_MM, |tolerance| {
@@ -4518,62 +4678,98 @@ pub fn prune_unreferenced_carriers(
     use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
     let (surfaces, curves) = (ir.geometry.surfaces.len(), ir.geometry.curves.len());
     loop {
-        let mut referenced = Membership::default();
-        let mut visit = |id: &str| {
-            if !referenced.contains(id) {
-                referenced.insert(id.to_owned());
+        let s_len = ir.geometry.surfaces.len();
+        let c_len = ir.geometry.curves.len();
+        let ps_len = ir.geometry.procedural_surfaces.len();
+        let pc_len = ir.geometry.procedural_curves.len();
+        let total = s_len + c_len + ps_len + pc_len;
+        let mut keep = ctx.alloc_filled(total, false, "prune unreferenced carriers")?;
+        {
+            let mut slot_by_id: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
+                total,
+                cadmpeg_ir::index::FastBuildHasher::default(),
+            );
+            for (i, item) in ir.geometry.surfaces.iter().enumerate() {
+                slot_by_id.insert(item.id.as_str(), i);
             }
-            Ok(())
-        };
-        for face in &ir.geometry.faces {
-            visit(face.surface.as_str())?;
-        }
-        for edge in &ir.geometry.edges {
-            if let Some(curve) = edge.curve() {
-                visit(curve.as_str())?;
+            let c_off = s_len;
+            for (i, item) in ir.geometry.curves.iter().enumerate() {
+                slot_by_id.insert(item.id.as_str(), c_off + i);
+            }
+            let ps_off = c_off + c_len;
+            for (i, item) in ir.geometry.procedural_surfaces.iter().enumerate() {
+                slot_by_id.insert(item.id.as_str(), ps_off + i);
+            }
+            let pc_off = ps_off + ps_len;
+            for (i, item) in ir.geometry.procedural_curves.iter().enumerate() {
+                slot_by_id.insert(item.id.as_str(), pc_off + i);
+            }
+            let mut visit = |id: &str| {
+                if let Some(&slot) = slot_by_id.get(id) {
+                    keep[slot] = true;
+                }
+                Ok(())
+            };
+            for face in &ir.geometry.faces {
+                visit(face.surface.as_str())?;
+            }
+            for edge in &ir.geometry.edges {
+                if let Some(curve) = edge.curve() {
+                    visit(curve.as_str())?;
+                }
+            }
+            for procedural in &ir.geometry.procedural_surfaces {
+                procedural
+                    .definition()
+                    .visit_identity_references(ctx, &mut visit)?;
+            }
+            for procedural in &ir.geometry.procedural_curves {
+                procedural
+                    .definition()
+                    .visit_identity_references(ctx, &mut visit)?;
+            }
+            for surface in &ir.geometry.surfaces {
+                surface
+                    .geometry
+                    .visit_identity_references(ctx, &mut visit)?;
+            }
+            for curve in &ir.geometry.curves {
+                curve.geometry.visit_identity_references(ctx, &mut visit)?;
+            }
+            for record in unknowns {
+                for link in record.links() {
+                    visit(link.as_ref())?;
+                }
             }
         }
-        for procedural in &ir.geometry.procedural_surfaces {
-            procedural
-                .definition()
-                .visit_identity_references(ctx, &mut visit)?;
-        }
-        for procedural in &ir.geometry.procedural_curves {
-            procedural
-                .definition()
-                .visit_identity_references(ctx, &mut visit)?;
-        }
-        for surface in &ir.geometry.surfaces {
-            surface
-                .geometry
-                .visit_identity_references(ctx, &mut visit)?;
-        }
-        for curve in &ir.geometry.curves {
-            curve.geometry.visit_identity_references(ctx, &mut visit)?;
-        }
-        for record in unknowns {
-            for link in record.links() {
-                visit(link.as_ref())?;
-            }
-        }
-        let before = (
-            ir.geometry.surfaces.len(),
-            ir.geometry.curves.len(),
-            ir.geometry.procedural_surfaces.len(),
-            ir.geometry.procedural_curves.len(),
-        );
-        ir.geometry
-            .surfaces
-            .retain(|item| referenced.contains(item.id.as_str()));
-        ir.geometry
-            .curves
-            .retain(|item| referenced.contains(item.id.as_str()));
-        ir.geometry
-            .procedural_surfaces
-            .retain(|item| referenced.contains(item.id.as_str()));
-        ir.geometry
-            .procedural_curves
-            .retain(|item| referenced.contains(item.id.as_str()));
+        let before = (s_len, c_len, ps_len, pc_len);
+        let c_off = s_len;
+        let ps_off = c_off + c_len;
+        let pc_off = ps_off + ps_len;
+        let mut i = 0;
+        ir.geometry.surfaces.retain(|_| {
+            let k = keep[i];
+            i += 1;
+            k
+        });
+        let mut i = 0;
+        ir.geometry.curves.retain(|_| {
+            let k = keep[c_off + i];
+            i += 1;
+            k
+        });
+        let mut i = 0;
+        ir.geometry.procedural_surfaces.retain(|_| {
+            let k = keep[ps_off + i];
+            i += 1;
+            k
+        });
+        let mut i = 0;
+        ir.geometry.procedural_curves.retain(|_| {
+            let k = keep[pc_off + i];
+            i += 1;
+            k
+        });
         let after = (
             ir.geometry.surfaces.len(),
             ir.geometry.curves.len(),
@@ -4718,14 +4914,16 @@ pub(crate) fn finalize_point_topology(
     annotations: &mut AnnotationBuilder,
     host: &XtProjectionHost<'_>,
 ) -> Result<(), CodecError> {
-    let mut referenced_points = Membership::default();
-    for vertex in &ir.geometry.vertices {
-        referenced_points.insert(vertex.point.clone());
-    }
+    let referenced_points: Membership<&str> = ir
+        .geometry
+        .vertices
+        .iter()
+        .map(|vertex| vertex.point.as_str())
+        .collect();
     if !ir.geometry.bodies.is_empty() {
         ir.geometry
             .points
-            .retain(|point| referenced_points.contains(&point.id));
+            .retain(|point| referenced_points.contains(point.id.as_str()));
         return Ok(());
     }
 
@@ -5123,117 +5321,119 @@ fn shell_face_components(
 /// has two coedge uses, or when it uses no edge and each of its faces lies
 /// on a closed surface and states no loop other than vertex loops. Any other
 /// body is a sheet.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when a body ownership lookup breaks.
-pub(crate) fn classify_body_kinds(ir: &mut CadIr) -> Result<(), CodecError> {
-    let mut region_bodies: BTreeMap<RegionId, BodyId> = BTreeMap::new();
-    for region in &ir.geometry.regions {
-        region_bodies.insert(region.id.clone(), region.body.clone());
+pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
+    let body_count = ir.geometry.bodies.len();
+    let mut body_indices: Lookup<&str, usize> =
+        Lookup::with_capacity_and_hasher(body_count, cadmpeg_ir::index::FastBuildHasher::default());
+    for (idx, body) in ir.geometry.bodies.iter().enumerate() {
+        body_indices.insert(body.id.as_str(), idx);
     }
-    let mut shell_bodies: BTreeMap<ShellId, BodyId> = BTreeMap::new();
-    let mut wire_bodies: BTreeSet<BodyId> = BTreeSet::new();
-    let mut faced_bodies: BTreeSet<BodyId> = BTreeSet::new();
-    let faced_shells: BTreeSet<&ShellId> =
-        ir.geometry.faces.iter().map(|face| &face.shell).collect();
+    let mut region_bodies: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
+        ir.geometry.regions.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
+    for region in &ir.geometry.regions {
+        if let Some(&body) = body_indices.get(region.body.as_str()) {
+            region_bodies.insert(region.id.as_str(), body);
+        }
+    }
+    let mut shell_bodies: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
+        ir.geometry.shells.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
+    let mut wire_bodies = vec![false; ir.geometry.bodies.len()];
+    let mut faced_bodies = vec![false; ir.geometry.bodies.len()];
+    let mut faced_shells: Membership<&str> = Membership::with_capacity_and_hasher(
+        ir.geometry.faces.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
+    for face in &ir.geometry.faces {
+        faced_shells.insert(face.shell.as_str());
+    }
     for shell in &ir.geometry.shells {
-        if let Some(body) = region_bodies.get(&shell.region) {
-            shell_bodies.insert(shell.id.clone(), body.clone());
+        if let Some(&body) = region_bodies.get(shell.region.as_str()) {
+            shell_bodies.insert(shell.id.as_str(), body);
             if shell.wire_edges().next().is_some() || shell.free_vertices().next().is_some() {
-                wire_bodies.insert(body.clone());
+                wire_bodies[body] = true;
             }
-            if faced_shells.contains(&shell.id) {
-                faced_bodies.insert(body.clone());
+            if faced_shells.contains(shell.id.as_str()) {
+                faced_bodies[body] = true;
             }
         }
     }
-    let mut face_bodies: BTreeMap<FaceId, BodyId> = BTreeMap::new();
-    let mut open_bodies: BTreeSet<BodyId> = BTreeSet::new();
-    let surfaces: BTreeMap<&SurfaceId, &SurfaceGeometry> = ir
-        .geometry
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, &surface.geometry))
-        .collect();
-    let vertex_loops: BTreeSet<&LoopId> = ir
-        .geometry
-        .loops
-        .iter()
-        .filter(|loop_| {
-            matches!(
-                loop_.boundary,
-                cadmpeg_ir::topology::LoopBoundary::Vertex { .. }
-            )
-        })
-        .map(|loop_| &loop_.id)
-        .collect();
+    let mut face_bodies: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
+        ir.geometry.faces.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
+    let mut open_bodies = vec![false; ir.geometry.bodies.len()];
+    let mut surfaces: Lookup<&str, &SurfaceGeometry> = Lookup::with_capacity_and_hasher(
+        ir.geometry.surfaces.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
+    for surface in &ir.geometry.surfaces {
+        surfaces.insert(surface.id.as_str(), &surface.geometry);
+    }
+    let mut vertex_loops: Membership<&str> = Membership::with_capacity_and_hasher(
+        ir.geometry.loops.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
+    for loop_ in &ir.geometry.loops {
+        if matches!(
+            loop_.boundary,
+            cadmpeg_ir::topology::LoopBoundary::Vertex { .. }
+        ) {
+            vertex_loops.insert(loop_.id.as_str());
+        }
+    }
     for face in &ir.geometry.faces {
-        if let Some(body) = shell_bodies.get(&face.shell) {
-            face_bodies.insert(face.id.clone(), body.clone());
+        if let Some(&body) = shell_bodies.get(face.shell.as_str()) {
+            face_bodies.insert(face.id.as_str(), body);
             let closed = face
                 .loops
                 .stated()
-                .all(|loop_| vertex_loops.contains(loop_))
+                .all(|loop_| vertex_loops.contains(loop_.as_str()))
                 && surfaces
-                    .get(&face.surface)
+                    .get(face.surface.as_str())
                     .is_some_and(|geometry| closed_surface(geometry));
             if !closed {
-                open_bodies.insert(body.clone());
+                open_bodies[body] = true;
             }
         }
     }
-    let mut loop_bodies: BTreeMap<LoopId, BodyId> = BTreeMap::new();
+    let mut loop_bodies: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
+        ir.geometry.loops.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
     for loop_ in &ir.geometry.loops {
-        if let Some(body) = face_bodies.get(&loop_.face) {
-            loop_bodies.insert(loop_.id.clone(), body.clone());
+        if let Some(&body) = face_bodies.get(loop_.face.as_str()) {
+            loop_bodies.insert(loop_.id.as_str(), body);
         }
     }
-    let mut coedge_bodies: BTreeMap<CoedgeId, BodyId> = BTreeMap::new();
+    let mut edge_uses: Vec<Lookup<&str, usize>> = (0..body_count)
+        .map(|_| Lookup::with_hasher(cadmpeg_ir::index::FastBuildHasher::default()))
+        .collect();
     for coedge in &ir.geometry.coedges {
-        if let Some(body) = loop_bodies.get(&coedge.owner_loop) {
-            coedge_bodies.insert(coedge.id.clone(), body.clone());
-        }
-    }
-    let mut edge_uses = BTreeMap::<BodyId, BTreeMap<EdgeId, usize>>::new();
-    for coedge in &ir.geometry.coedges {
-        let Some(body) = coedge_bodies.get(&coedge.id) else {
+        let Some(&body) = loop_bodies.get(coedge.owner_loop.as_str()) else {
             continue;
         };
-        if !edge_uses.contains_key(body) {
-            edge_uses.insert(body.clone(), BTreeMap::new());
-        }
-        let Some(edges) = edge_uses.get_mut(body) else {
-            return Err(CodecError::malformed("body classification owner missing"));
-        };
-        if !edges.contains_key(&coedge.edge) {
-            edges.insert(coedge.edge.clone(), 0);
-        }
-        let Some(count) = edges.get_mut(&coedge.edge) else {
-            return Err(CodecError::malformed("body classification edge missing"));
-        };
-        *count += 1;
+        *edge_uses[body].entry(coedge.edge.as_str()).or_insert(0) += 1;
     }
-    for body in &mut ir.geometry.bodies {
-        body.kind = if wire_bodies.contains(&body.id) {
-            if faced_bodies.contains(&body.id) {
+    for (idx, body) in ir.geometry.bodies.iter_mut().enumerate() {
+        body.kind = if wire_bodies[idx] {
+            if faced_bodies[idx] {
                 BodyKind::General
             } else {
                 BodyKind::Wire
             }
-        } else if edge_uses
-            .get(&body.id)
-            .is_some_and(|uses| !uses.is_empty() && uses.values().all(|use_count| *use_count == 2))
-            || (faced_bodies.contains(&body.id)
-                && !open_bodies.contains(&body.id)
-                && edge_uses.get(&body.id).is_none_or(BTreeMap::is_empty))
+        } else if !edge_uses[idx].is_empty()
+            && edge_uses[idx].values().all(|use_count| *use_count == 2)
+            || (faced_bodies[idx] && !open_bodies[idx] && edge_uses[idx].is_empty())
         {
             BodyKind::Solid
         } else {
             BodyKind::Sheet
         };
     }
-    Ok(())
 }
 
 /// Whether `geometry` bounds a region without a boundary curve: a sphere, a
