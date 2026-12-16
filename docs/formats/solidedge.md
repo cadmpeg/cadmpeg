@@ -710,6 +710,13 @@ stores:
 | 96 | `c` `u32` seed feature identifiers |
 | 325 + 4·`c` | `u32` identifier of the mirror plane |
 
+A fast-mirror group stores its `JMFastMirrorFunction` part identifier at
+object offset 106 and its seed feature identifier at offset 337. The part
+stores the `ReferencePlaneObject` identifier 68 bytes after the end of its
+function name, including its zero byte. The reader assumes these operands
+state one mirror of the seed and reports `feature.mirror-layout-assumed`.
+An unread seed or plane slot leaves the group unresolved.
+
 The mirror plane is a `ReferencePlaneObject`, the plane about which the seed
 is mirrored. Its object stores three `f64` at offset 13, a point on the plane,
 and three `f64` at offset 37, the unit plane normal. The point is in metres.

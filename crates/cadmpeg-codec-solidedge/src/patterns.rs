@@ -33,7 +33,9 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use crate::construction;
 use crate::extents::{model_point, named, real_at, slot, MM_PER_M, PART_CLASS};
 use crate::features::{feature_id, function_span, Kind, Listed};
-use crate::layout::{arc_2d, line_2d, mirror_group, pattern_group, reference_plane};
+use crate::layout::{
+    arc_2d, fast_mirror_slots, line_2d, mirror_group, pattern_group, reference_plane,
+};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profile_frame, profile_members, PROFILE_AFTER_NAME_SHORT};
@@ -424,9 +426,8 @@ fn read_mirror(
     Ok(pattern(seeds(&ids)?, layout))
 }
 
-/// The `JMFastPatternFunction` part the group names, with the offset after
-/// its function name. `None` where the group names no such part.
-fn fast_pattern_part<'a>(
+/// The fast-pattern or fast-mirror part of a group and the end of its name.
+fn group_function_part<'a>(
     cluster: &Cluster<'a>,
     types: &TypeTable,
     group: &Object<'_>,
@@ -437,7 +438,41 @@ fn fast_pattern_part<'a>(
         return None;
     }
     let (function, end) = function_span(&part)?;
-    (function == FAST_PATTERN_FUNCTION).then_some((part, end))
+    matches!(
+        function.as_str(),
+        FAST_PATTERN_FUNCTION | "JMFastMirrorFunction"
+    )
+    .then_some((part, end))
+}
+
+fn read_fast_mirror(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    group: &Object<'_>,
+    part: &Object<'_>,
+    end: usize,
+) -> Result<FeatureOperation, String> {
+    let seed = seed_of(
+        listed,
+        word(group, pattern_group::SEED, "seed slot at 337")?,
+    )
+    .map_err(|reason| format!("seed slot at 337: {reason}"))?;
+    let plane_id = slot(part, end, fast_mirror_slots::PLANE)
+        .map_err(|reason| format!("plane slot at name end + 68: {reason}"))?;
+    let (plane, class) = named(cluster, types, plane_id, "plane slot at name end + 68")?;
+    if class != PLANE_CLASS {
+        return Err(format!(
+            "the plane slot at name end + 68 names class {class}"
+        ));
+    }
+    Ok(pattern(
+        seeds(&[seed])?,
+        PatternLayout::Mirror(MirrorLayout {
+            plane: mirror_plane(&plane)?,
+            stitch_tolerance: None,
+        }),
+    ))
 }
 
 /// State the operation of each pattern and mirror group that reads. A group
@@ -454,7 +489,16 @@ pub(crate) fn project(
         let Some(group) = cluster.object(entry.object) else {
             continue;
         };
-        let (read, what) = match fast_pattern_part(cluster, types, &group) {
+        let (read, what) = match group_function_part(cluster, types, &group) {
+            Some((part, end))
+                if function_span(&part)
+                    .is_some_and(|(function, _)| function == "JMFastMirrorFunction") =>
+            {
+                (
+                    read_fast_mirror(cluster, types, listed, &group, &part, end),
+                    "fast mirror",
+                )
+            }
             Some((part, end)) => (
                 read_pattern(cluster, types, listed, &group, &part, end),
                 "pattern",
@@ -463,6 +507,11 @@ pub(crate) fn project(
         };
         match read {
             Ok(operation) => {
+                if what == "fast mirror" {
+                    losses.push(SolidEdgeLossCode::FeatureMirrorLayoutAssumed.note(
+                        "the fast-mirror group seed and function plane are read as a mirror pattern",
+                    ));
+                }
                 let id = feature_id(entry.object);
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
                     feature.definition.operation = operation;

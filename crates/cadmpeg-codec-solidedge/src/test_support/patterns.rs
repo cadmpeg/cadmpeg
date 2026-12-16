@@ -217,3 +217,30 @@ pub(crate) fn mirror_document(spec: &MirrorSpec<'_>) -> Vec<u8> {
     };
     assemble(group, extra, more)
 }
+
+pub(crate) fn fast_mirror_document(seed: u32, part_form: u16, plane_form: u16) -> Vec<u8> {
+    let mut group = group_body();
+    put_words(&mut group, 106, &[FAST_PART]);
+    put_words(&mut group, 337, &[seed]);
+    let mut plane = vec![0; 61 - 8];
+    put_reals(&mut plane, 13, &[0.02, 0.0, 0.0]);
+    put_reals(&mut plane, 37, &[1.0, 0.0, 0.0]);
+    assemble(
+        group,
+        vec![
+            Object {
+                id: FAST_PART,
+                form: part_form,
+                flags: 0,
+                body: part_body_with_profile("JMFastMirrorFunction", 68, PLANE),
+            },
+            Object {
+                id: PLANE,
+                form: plane_form,
+                flags: 0,
+                body: plane,
+            },
+        ],
+        &[],
+    )
+}
