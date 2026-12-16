@@ -76,9 +76,21 @@ const T05B: &[u8] = include_bytes!("../../../corpus/alibre/T05b.AD_PRT");
 const T05C: &[u8] = include_bytes!("../../../corpus/alibre/T05c.AD_PRT");
 const LOFT_TWIN: &[u8] = include_bytes!("../../../corpus/alibre/loft.stp");
 
-pub(crate) fn specimens() -> [(&'static str, &'static [u8]); 20] {
+pub(crate) fn specimens() -> [(&'static str, &'static [u8]); 23] {
     [
         ("box", BOX),
+        (
+            "varfillet_forward",
+            include_bytes!("../../../corpus/alibre/varfillet_forward.AD_PRT"),
+        ),
+        (
+            "varfillet_reversed",
+            include_bytes!("../../../corpus/alibre/varfillet_reversed.AD_PRT"),
+        ),
+        (
+            "varfillet_revolve",
+            include_bytes!("../../../corpus/alibre/varfillet_revolve.AD_PRT"),
+        ),
         ("box_hole", BOX_HOLE),
         ("cone", CONE),
         ("cylinder", CYLINDER),
