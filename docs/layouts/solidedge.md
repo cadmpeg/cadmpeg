@@ -1581,6 +1581,21 @@ Unstated regions:
 
 - `0..65` (65 B): Annotation prefix is unresolved.
 
+## `drawing_background_wrapper`
+
+Spec §14.7 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `sheet` | `u32` | little | spec | A background wrapper stores its sheet reference at object offset 8. |
+
+Unstated regions:
+
+- `0..8` (8 B): PSM object frame.
+
 ## Not tabulated
 
 | Area | Spec | Reason |

@@ -3745,3 +3745,23 @@ offset = 65
 type = "u16"
 source = "spec"
 anchor = "The `u16` at offset 65 is its count of UTF-16LE code units"
+
+[[record]]
+name = "drawing_background_wrapper"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+section = "14.7"
+anchor = "A background wrapper stores its sheet reference at object offset 8."
+size = 12
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "PSM object frame."
+
+[[record.field]]
+name = "sheet"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "A background wrapper stores its sheet reference at object offset 8."

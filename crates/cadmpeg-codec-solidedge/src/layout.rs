@@ -1216,3 +1216,11 @@ pub(crate) mod drawing_balloon_text {
     /// Offset of `count` (`u16`, little-endian). Spec §14.7.
     pub(crate) const COUNT: usize = 65;
 }
+
+/// Byte offsets for the `drawing_background_wrapper` record.
+///
+/// Spec §14.7. Record length 12 B.
+pub(crate) mod drawing_background_wrapper {
+    /// Offset of `sheet` (`u32`, little-endian). Spec §14.7.
+    pub(crate) const SHEET: usize = 8;
+}

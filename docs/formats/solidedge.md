@@ -1523,7 +1523,22 @@ sheet, with the position of a text box. `drawing.annotation-assumed` marks the
 reading of the text and the position. The rotation, text height and leader are
 not read, nor is the position of a balloon.
 
-Most text boxes and balloons belong to background sheets, which hold the sheet
-template, or are named by a `JLayer Object` only. They are not stated.
+Text boxes and balloons that reach no working sheet are not stated.
 `drawing.note-unread` and `drawing.balloon-unread` count them, and also report
 a text that does not read.
+
+A background wrapper stores its sheet reference at object offset 8.
+A working sheet can name a `CLSID_JBackgroundSheetWrapper` in its initial
+reference sequence. Its target must be a `JSheet Object`. The decoder adds
+the target sheet's annotation references to those of the working sheet.
+The wrapper prefix supplies no numeric transform. The decoder assumes that
+the background preserves the working sheet frame and charges
+`drawing.annotation-assumed`. An annotation of a background sheet is stated
+once on each working sheet that shows the background. An annotation that more
+than one working sheet lists directly stays counted and is not placed. A layer
+membership list states no sheet ownership.
+
+Property text remains unread as a displayed string. A property expression
+must not be substituted for its evaluated display value. Balloon positions
+and leader endpoints remain unresolved; a pair of finite numbers alone does
+not establish a sheet point.
