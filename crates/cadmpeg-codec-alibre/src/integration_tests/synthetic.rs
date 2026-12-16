@@ -1180,3 +1180,19 @@ fn constraints_on_datums_state_joints_and_the_others_are_reported() {
         1
     );
 }
+
+#[test]
+fn an_available_invalid_member_is_undecoded_not_unavailable() {
+    let synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
+    let files = Beside::with(vec![("asm_box.AD_PRT".to_owned(), vec![0; 512])]);
+    let result = decode_synth(&synth, &files);
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyMemberUnavailable),
+        0
+    );
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyMemberUndecoded),
+        1
+    );
+    assert_eq!(files.asked.borrow().len(), 1);
+}
