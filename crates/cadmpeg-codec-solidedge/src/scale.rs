@@ -73,7 +73,6 @@ pub(crate) fn project(
             }
             value
         });
-        let partial = factors.iter().any(Option::is_none);
         let center = slot(&object, end, scale_body::ORIGIN)
             .ok()
             .and_then(|id| cluster.object(id))
@@ -90,6 +89,7 @@ pub(crate) fn project(
                     .note("scale origin proxy is absent or invalid"),
             );
         }
+        let partial = center.is_none() || factors.iter().any(Option::is_none);
         let key = slot(&object, end, scale_body::BODY)
             .ok()
             .and_then(|id| cluster.object(id))

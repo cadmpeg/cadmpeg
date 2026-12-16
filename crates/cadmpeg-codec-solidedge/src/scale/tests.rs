@@ -3,6 +3,39 @@
 use super::*;
 use crate::psm::SpaceMap;
 
+/// A listed feature before its scale is read.
+fn unread_scale() -> cadmpeg_ir::design::feature::Feature {
+    cadmpeg_ir::design::feature::Feature {
+        id: feature_id(10),
+        name: None,
+        suppressed: None,
+        definition: cadmpeg_ir::design::feature::FeatureDefinition {
+            operation: FeatureOperation::TransformBodies(Box::new(TransformBodies {
+                bodies: Selection {
+                    at: Anchor::Input,
+                    picks: Picks::Unread,
+                    native: None,
+                },
+                transformation: Transformation {
+                    steps: Vec::new(),
+                    resolved: None,
+                },
+                mode: None,
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            })),
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        driven_by: None,
+        unstated: None,
+        native_ref: None,
+    }
+}
+
 #[test]
 fn factors_and_origin_survive_an_unresolved_body_and_invalid_axis() {
     let (bytes, map, types) =
@@ -28,37 +61,7 @@ fn factors_and_origin_survive_an_unresolved_body_and_invalid_axis() {
         suppressed: Some(false),
     }];
     let mut ir = CadIr::empty();
-    ir.design
-        .features
-        .push(cadmpeg_ir::design::feature::Feature {
-            id: feature_id(10),
-            name: None,
-            suppressed: None,
-            definition: cadmpeg_ir::design::feature::FeatureDefinition {
-                operation: FeatureOperation::TransformBodies(Box::new(TransformBodies {
-                    bodies: Selection {
-                        at: Anchor::Input,
-                        picks: Picks::Unread,
-                        native: None,
-                    },
-                    transformation: Transformation {
-                        steps: Vec::new(),
-                        resolved: None,
-                    },
-                    mode: None,
-                    native_options: BTreeMap::new(),
-                    source_settings: BTreeMap::new(),
-                })),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
-            native_ref: None,
-        });
+    ir.design.features.push(unread_scale());
     let mut losses = Vec::new();
     project(
         &cluster,
@@ -187,7 +190,49 @@ fn decoded_scale_feature_states_per_axis_factors_and_reports_the_selection() {
     assert!(charged(&result, SolidEdgeLossCode::ScaleBodyUnread));
     assert!(charged(&result, SolidEdgeLossCode::ScaleOriginUnread));
     assert!(!charged(&result, SolidEdgeLossCode::ScaleFactorInvalid));
-    assert!(result.ir().design.features[0].unstated.is_none());
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+}
+
+#[test]
+fn only_a_scale_with_an_unread_operand_is_marked_as_incomplete() {
+    use cadmpeg_ir::topology::Unstated;
+    for (factors, at, marked) in [
+        ([2.0, 3.0, -4.0], [0.01, -0.02, 0.03], None),
+        (
+            [2.0, 3.0, -4.0],
+            [f64::NAN, 0.0, 0.0],
+            Some(Unstated::Members),
+        ),
+        (
+            [2.0, 0.0, -4.0],
+            [0.01, -0.02, 0.03],
+            Some(Unstated::Members),
+        ),
+    ] {
+        let (bytes, map, types) = crate::test_support::scale::cluster(factors, at, 101);
+        let map = SpaceMap::parse(&map).unwrap();
+        let cluster = Cluster::parse(&bytes, &map).unwrap();
+        let types = TypeTable::parse(&types).unwrap();
+        let listed = [Listed {
+            object: 10,
+            kind: Kind::Function(Some("JMScaleBodyFunction".into())),
+            suppressed: Some(false),
+        }];
+        let mut ir = CadIr::empty();
+        ir.design.features.push(unread_scale());
+        project(
+            &cluster,
+            &types,
+            &listed,
+            &BTreeMap::new(),
+            &mut ir,
+            &mut Vec::new(),
+        );
+        assert_eq!(ir.design.features[0].unstated, marked);
+    }
 }
 
 #[test]

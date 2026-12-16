@@ -673,7 +673,8 @@ part axes. The body proxy stores its body key as a `u32` at object offset
 21. This key is the body role identifier (§12.1) and the PartsLiteData
 body identifier (§12.2). The vertex proxy stores three `f64` coordinates
 in metres at object offset 136. The decoder retains each readable operand
-when another operand is unread.
+when another operand is unread. An unread factor or origin marks the feature
+as incomplete.
 
 ## 8. Patterns and mirrors
 
