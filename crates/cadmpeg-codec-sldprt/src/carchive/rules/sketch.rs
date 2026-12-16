@@ -6215,6 +6215,11 @@ fn planetrailer(reader: &mut Reader<'_>, short: bool) -> Res<()> {
             // The trailer ends at its u32 `3` before the owner block's zero bytes.
             return Ok(());
         }
+        if reader.zeros(reader.p, 4) && objat(reader, reader.p + 4) {
+            // u32 `0` and the next object, with no u32 `1`.
+            reader.skip(4);
+            return Ok(());
+        }
         reader.expect_bytes(&[0, 0, 0, 0, 1, 0, 0, 0], "plane trailer 0 1")?;
         return Ok(());
     }

@@ -33,6 +33,13 @@ fn chamfer_edge_lead(r: &Reader<'_>) -> Res<Option<usize>> {
 
 /// The bytes `00 0a 00` that can stand before a chamfer's edge component.
 const CHAMFER_EDGE_LEAD: [u8; 3] = [0, 0x0a, 0];
+/// The zero bytes after a chamfer's last edge, before the u32 that precedes its end block.
+const CHAMFER_END_ZEROS: usize = 66;
+/// The zero bytes in the shorter form of that run.
+const CHAMFER_END_ZEROS_SHORT: usize = 62;
+/// The zero bytes after the end block of a chamfer with the shorter zero run, before the next
+/// object.
+const CHAMFER_SHORT_TAIL: usize = 5;
 /// The largest u32 a chamfer writes before its end block.
 const CHAMFER_END_WORD_MAX: u32 = 2;
 
@@ -85,30 +92,64 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
                 _ => break,
             }
         }
-        r.expect_zeros(66, "chamfer 66 zero")?;
-        let word = r.u32()?;
-        if !(1..=CHAMFER_END_WORD_MAX).contains(&word) {
-            return Err(bad(format!("chamfer u32 {word} at +{}", r.p)));
-        }
+        let word = end(r)?;
         n.set("word", V::from(word));
-        if let Some(z) = (0..FILLET_END.len()).find(|&z| r.zeros(r.p, z) && objat(r, r.p + z)) {
-            // Zero bytes in place of the end block.
-            r.skip(z);
-            return Ok(n);
-        }
-        if !r.eq(r.p, &[6, 0, 0, 0, 0, 0]) || !r.zeros(r.p + 26, 14) {
-            return Err(bad(format!("chamfer end block at +{}", r.p)));
-        }
-        r.skip(40);
-        if r.zeros(r.p, 6) && objat(r, r.p + 6) {
-            r.skip(6);
-            return Ok(n);
-        }
-        r.expect_bytes(&[1, 0, 0, 0, 0, 1], "chamfer 1 0 1")?;
-        if r.zeros(r.p, 4) && objat(r, r.p + 4) {
-            r.skip(4);
-        }
         return Ok(n);
     }
     Err(bad(format!("chamfer form not read (EV-17) at +{}", r.p)))
 }
+
+/// The end of a chamfer after its last edge: a zero run, a little-endian u32 from `1` to
+/// [`CHAMFER_END_WORD_MAX`], and the end block or zero bytes in its place. Returns the u32.
+fn end(r: &mut Reader<'_>) -> Res<u32> {
+    let zeros = if !r.zeros(r.p, CHAMFER_END_ZEROS)
+        && r.zeros(r.p, CHAMFER_END_ZEROS_SHORT)
+        && r.pu32(r.p + CHAMFER_END_ZEROS_SHORT)
+            .is_ok_and(|word| (1..=CHAMFER_END_WORD_MAX).contains(&word))
+    {
+        CHAMFER_END_ZEROS_SHORT
+    } else {
+        CHAMFER_END_ZEROS
+    };
+    r.expect_zeros(zeros, "chamfer end zero")?;
+    let word = r.u32()?;
+    if !(1..=CHAMFER_END_WORD_MAX).contains(&word) {
+        return Err(bad(format!("chamfer u32 {word} at +{}", r.p)));
+    }
+    if let Some(z) = (0..FILLET_END.len()).find(|&z| r.zeros(r.p, z) && objat(r, r.p + z)) {
+        // Zero bytes in place of the end block.
+        r.skip(z);
+        return Ok(word);
+    }
+    if !r.eq(r.p, &[6, 0, 0, 0, 0, 0]) || !r.zeros(r.p + 26, 14) {
+        return Err(bad(format!("chamfer end block at +{}", r.p)));
+    }
+    r.skip(40);
+    if r.zeros(r.p, 6) && objat(r, r.p + 6) {
+        r.skip(6);
+        return Ok(word);
+    }
+    if zeros == CHAMFER_END_ZEROS_SHORT
+        && r.zeros(r.p, CHAMFER_SHORT_TAIL)
+        && objat(r, r.p + CHAMFER_SHORT_TAIL)
+    {
+        r.skip(CHAMFER_SHORT_TAIL);
+        return Ok(word);
+    }
+    if r.len()
+        .checked_sub(r.p)
+        .is_some_and(|rest| r.zeros(r.p, rest))
+    {
+        // Zero bytes to the end of the stream.
+        r.p = r.len();
+        return Ok(word);
+    }
+    r.expect_bytes(&[1, 0, 0, 0, 0, 1], "chamfer 1 0 1")?;
+    if r.zeros(r.p, 4) && objat(r, r.p + 4) {
+        r.skip(4);
+    }
+    Ok(word)
+}
+
+#[cfg(test)]
+mod tests;

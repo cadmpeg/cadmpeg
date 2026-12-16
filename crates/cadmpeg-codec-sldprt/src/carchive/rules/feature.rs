@@ -7959,16 +7959,6 @@ pub(crate) fn matrixhelper(r: &mut Reader<'_>) -> Res<V> {
     Ok(list(vec![V::from(a), V::List(arrays), V::List(objs)]))
 }
 
-/// `n` little-endian u32 flags of a hole, each `0` or `1`.
-fn hole_flags(r: &mut Reader<'_>, n: usize) -> Res<()> {
-    for _ in 0..n {
-        if r.u32()? > 1 {
-            return Err(bad(format!("hole flag at +{}", r.p)));
-        }
-    }
-    Ok(())
-}
-
 /// How far flag bytes can run before a hole's mark record.
 const HOLE_BODY_FLAGS_REACH: usize = 64;
 
@@ -8062,7 +8052,7 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     }
     reader.expect_zeros(52, "hole 52 zero")?;
     reader.cstring()?;
-    hole_flags(reader, 3)?;
+    hole_data::read_controls(reader)?;
     let catalog_data = hole_data::read_catalog_tail(reader)?;
     reader.cstring()?;
     reader.cstring()?;
@@ -8074,6 +8064,8 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
         // 14000: the u32 before the zeros.
         reader.skip(4);
         reader.expect_zeros(12, "hole end 12 zero 14000")?;
+    } else if hole_data::short_end_at(reader, reader.p) {
+        reader.skip(hole_data::SHORT_END_LEN);
     } else {
         reader.expect_zeros(12, "hole end 12 zero")?;
         reader.u32()?;

@@ -101,3 +101,70 @@ fn suffix_preserves_nonzero_unframed_data_as_a_stopped_record() {
     assert!(finish(&mut reader).is_err());
     assert_eq!(reader.p, 2);
 }
+
+/// A reader over `bytes` that knows `moNodeName_c` at class index 1.
+fn with_reader<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> T {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let known = HashMap::from([(1, std::sync::Arc::from("moNodeName_c"))]);
+    let mut reader = Reader::new(&ctx, bytes, 0, known, 1000, None);
+    read(&mut reader)
+}
+
+fn words(values: [u32; 3]) -> Vec<u8> {
+    values.into_iter().flat_map(u32::to_le_bytes).collect()
+}
+
+#[test]
+fn control_words_hold_a_flag_and_two_words_of_any_value() {
+    for values in [
+        [0, 0, 0],
+        [1, 1, 1],
+        [0, 0x0086_8686, 0x0096_9696],
+        [1, u32::MAX, 2],
+    ] {
+        let bytes = words(values);
+        assert_eq!(
+            with_reader(&bytes, |r| read_controls(r).map(|()| r.p)),
+            Ok(12),
+            "{values:?}"
+        );
+    }
+}
+
+#[test]
+fn control_words_with_a_flag_above_one_stop() {
+    let bytes = words([2, 0, 0]);
+    assert!(with_reader(&bytes, read_controls).is_err());
+    assert!(with_reader(&bytes[..8], read_controls).is_err());
+}
+
+#[test]
+fn a_short_end_is_u32_one_and_eight_zero_bytes_before_an_object_or_the_stream_end() {
+    let declaration = [&[255, 255, 1, 0, 12, 0][..], b"moNodeName_c"].concat();
+    for next in [&[][..], &[1, 128][..], &declaration[..]] {
+        let mut bytes = 1_u32.to_le_bytes().to_vec();
+        bytes.extend_from_slice(&[0; 8]);
+        bytes.extend_from_slice(next);
+        assert!(with_reader(&bytes, |r| short_end_at(r, 0)), "{next:?}");
+    }
+}
+
+#[test]
+fn a_short_end_needs_u32_one_its_zero_bytes_and_an_object_after_them() {
+    let tagged = |word: u32, zeros: usize, next: &[u8]| {
+        let mut bytes = word.to_le_bytes().to_vec();
+        bytes.resize(4 + zeros, 0);
+        bytes.extend_from_slice(next);
+        bytes
+    };
+    for bytes in [
+        tagged(0, 8, &[1, 128]),
+        tagged(2, 8, &[1, 128]),
+        tagged(1, 7, &[1, 128]),
+        tagged(1, 12, &[1, 128]),
+        tagged(1, 8, &[0xab, 0x00, 0x00]),
+    ] {
+        assert!(!with_reader(&bytes, |r| short_end_at(r, 0)), "{bytes:?}");
+    }
+}

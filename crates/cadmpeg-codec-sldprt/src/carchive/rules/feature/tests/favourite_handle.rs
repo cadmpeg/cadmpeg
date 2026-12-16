@@ -313,3 +313,41 @@ fn a_favourite_handle_of_swversion_20000_is_followed_by_four_zero_bytes_before_a
         Ok(flag_end + 54)
     );
 }
+
+/// The declaration of a display class.
+const ANGULAR_DISPLAY: &[u8] = b"\xff\xff\x01\x00\x15\x00moDisplayAngularDim_c";
+
+/// A favourite handle of a file before 11000 with the zero flag word, 42 bytes after it (zero
+/// bytes with one nonzero word) and `next`.
+fn zero_flag_handle(next: &[u8]) -> (Vec<u8>, usize) {
+    let mut bytes = favourite_handle_head(40);
+    bytes.extend(0_u32.to_le_bytes());
+    let flag_end = bytes.len();
+    bytes.extend([0; 36]);
+    bytes.extend(0xcccc_cccd_u32.to_le_bytes());
+    bytes.extend([0; 2]);
+    bytes.extend(next);
+    bytes.extend([0; 16]);
+    (bytes, flag_end)
+}
+
+#[test]
+fn a_favourite_handle_before_11000_ends_42_bytes_after_its_zero_flag_word_before_a_display() {
+    for version in [9000, 10000] {
+        let (bytes, flag_end) = zero_flag_handle(ANGULAR_DISPLAY);
+        assert_eq!(
+            favourite_handle_end_in(&bytes, version, false),
+            Ok(flag_end + 42),
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn a_favourite_handle_tail_of_42_bytes_needs_a_display_after_it() {
+    let (bytes, flag_end) = zero_flag_handle(b"\xff\xff\x01\x00\x0f\x00moCompFeature_c");
+    assert_ne!(
+        favourite_handle_end_in(&bytes, 9000, false),
+        Ok(flag_end + 42)
+    );
+}
