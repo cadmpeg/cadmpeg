@@ -548,6 +548,16 @@ impl NativeRecord {
         }
     }
 
+    /// The parts of [`Self::full_text`] without a copy: the identity where
+    /// the stored text leaves out the `id` member, and the stored text after
+    /// its opening brace; otherwise no identity and the whole stored text.
+    pub(crate) fn format_parts(&self) -> (Option<&str>, &str) {
+        match self.text.strip_prefix('{') {
+            Some(fields) if !self.text.starts_with(ID_MEMBER) => (Some(self.id.as_str()), fields),
+            _ => (None, &self.text),
+        }
+    }
+
     /// The canonical compact JSON object text: `id` first, then the
     /// codec-owned fields in key order.
     pub(crate) fn full_text(&self) -> Cow<'_, str> {

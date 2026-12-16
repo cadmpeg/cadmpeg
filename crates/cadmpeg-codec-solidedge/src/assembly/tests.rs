@@ -7,9 +7,12 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 
+use super::link_path;
+use crate::layout::file_moniker;
 use crate::test_support::{
-    assembly_document, assembly_document_with_table, assembly_document_with_visibility,
-    mirror_document, visibility_stream, MirrorSpec, OccurrenceSpec, SiteSpec,
+    assembly_document, assembly_document_unprefixed, assembly_document_with_structure,
+    assembly_document_with_table, assembly_document_with_visibility, break_stream, link_stream,
+    mirror_document, structure_stream, visibility_stream, MirrorSpec, OccurrenceSpec, SiteSpec,
 };
 use crate::SolidEdgeCodec;
 
@@ -78,6 +81,7 @@ fn site() -> SiteSpec<'static> {
     SiteSpec {
         id: SITE,
         links: Some([ABSOLUTE, RELATIVE]),
+        long: [None, None],
     }
 }
 
@@ -94,7 +98,7 @@ fn identity_occurrence_states_its_document() {
     let [occurrence] = occurrences(&result) else {
         panic!("one occurrence")
     };
-    assert_eq!(occurrence.suppressed, Some(false));
+    assert_eq!(occurrence.suppressed, None);
     assert_eq!(occurrence.visible, None);
     assert!(near(
         place(occurrence, [40.0, 5.0, -3.0]),
@@ -151,6 +155,7 @@ fn occurrences_of_one_site_share_a_definition() {
     let other = SiteSpec {
         id: 11,
         links: Some(["C:\\x\\b.par", "b.par"]),
+        long: [None, None],
     };
     let result = decode(assembly_document(
         &[20, 21, 22],
@@ -173,9 +178,18 @@ fn occurrences_of_one_site_share_a_definition() {
 
 #[test]
 fn suppressed_bit_is_the_state_word_bit_four() {
-    for (state, suppressed) in [(2, false), (6, true), (4, true), (0, false)] {
+    for (state, _) in [(2, false), (6, true), (4, true), (0, false)] {
         let result = single(|spec| spec.state = state);
-        assert_eq!(occurrences(&result)[0].suppressed, Some(suppressed));
+        assert_eq!(occurrences(&result)[0].suppressed, None);
+    }
+}
+
+#[test]
+fn state_word_states_no_suppression() {
+    for state in [2, 4, 6, 0] {
+        let result = single(|spec| spec.state = state);
+        assert_eq!(occurrences(&result).len(), 1);
+        assert_eq!(occurrences(&result)[0].suppressed, None);
     }
 }
 
@@ -208,6 +222,7 @@ fn missing_moniker_keeps_the_occurrence_without_a_path() {
     let bare = SiteSpec {
         id: SITE,
         links: None,
+        long: [None, None],
     };
     let result = decode(assembly_document(
         &[20],
@@ -237,14 +252,27 @@ fn truncated_occurrence_is_not_transferred() {
 }
 
 #[test]
-fn listed_object_that_is_absent_is_not_transferred() {
+fn unresolved_collection_uses_reference_objects() {
     let result = decode(assembly_document(
-        &[20, 99],
-        &[OccurrenceSpec::at_identity(20, SITE)],
+        &[22, 99],
+        &[
+            OccurrenceSpec::at_identity(20, SITE),
+            OccurrenceSpec::at_identity(22, SITE),
+        ],
         &[site()],
     ));
-    assert_eq!(occurrences(&result).len(), 1);
-    assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+    assert_eq!(occurrences(&result).len(), 2);
+    assert_eq!(occurrences(&result)[0].id, super::occurrence_id(20));
+    assert_eq!(occurrences(&result)[1].id, super::occurrence_id(22));
+    assert_eq!(count(&result, "assembly.occurrence-order-assumed"), 1);
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
+}
+
+#[test]
+fn no_transferred_occurrence_states_no_design_scope() {
+    let result = decode(assembly_document(&[99], &[], &[site()]));
+    assert!(occurrences(&result).is_empty());
+    assert!(result.ir().design.scopes.is_empty());
 }
 
 #[test]
@@ -260,6 +288,65 @@ fn site_that_is_not_a_site_object_is_not_transferred() {
     ));
     assert_eq!(occurrences(&result).len(), 1);
     assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+}
+
+const SHOWN: u32 = 0x4000_0001;
+const HIDDEN: u32 = 0x4000_0003;
+
+/// Two occurrences, objects 20 and 22, with the structure list `structure`.
+fn pair(structure: Option<Vec<u8>>) -> DecodeResult {
+    decode(assembly_document_with_structure(
+        &[20, 22],
+        &[
+            OccurrenceSpec::at_identity(20, SITE),
+            OccurrenceSpec::at_identity(22, SITE),
+        ],
+        &[site()],
+        structure,
+    ))
+}
+
+#[test]
+fn structure_list_states_shown_hidden_and_suppressed() {
+    let result = pair(Some(structure_stream(&[(SHOWN, 20), (HIDDEN, 22)])));
+    let [first, second] = occurrences(&result) else {
+        panic!("two occurrences")
+    };
+    assert_eq!((first.suppressed, first.visible), (Some(false), Some(true)));
+    assert_eq!(
+        (second.suppressed, second.visible),
+        (Some(false), Some(false))
+    );
+    assert_eq!(count(&result, "assembly.visibility-unread"), 0);
+
+    let result = pair(Some(structure_stream(&[(SHOWN, 20)])));
+    let [first, second] = occurrences(&result) else {
+        panic!("two occurrences")
+    };
+    assert_eq!((first.suppressed, first.visible), (Some(false), Some(true)));
+    assert_eq!(second.suppressed, Some(true));
+    assert_eq!(second.visible, None);
+    assert_eq!(count(&result, "assembly.visibility-unread"), 0);
+}
+
+#[test]
+fn structure_list_of_the_wrong_length_states_nothing() {
+    let mut stream = structure_stream(&[(SHOWN, 20), (SHOWN, 22)]);
+    stream.pop();
+    let result = pair(Some(stream));
+    for occurrence in occurrences(&result) {
+        assert_eq!((occurrence.suppressed, occurrence.visible), (None, None));
+    }
+    assert_eq!(count(&result, "assembly.visibility-unread"), 1);
+}
+
+#[test]
+fn structure_list_naming_an_occurrence_twice_states_nothing() {
+    let result = pair(Some(structure_stream(&[(SHOWN, 20), (HIDDEN, 20)])));
+    for occurrence in occurrences(&result) {
+        assert_eq!(occurrence.suppressed, None);
+    }
+    assert_eq!(count(&result, "assembly.visibility-unread"), 1);
 }
 
 #[test]
@@ -357,4 +444,203 @@ fn visibility_table_without_a_count_states_no_visibility() {
     ));
     assert_eq!(occurrences(&result)[0].visible, None);
     assert_eq!(count(&result, "assembly.visibility-unread"), 1);
+}
+
+#[test]
+fn unicode_extension_states_the_long_path() {
+    let long = SiteSpec {
+        id: SITE,
+        links: Some(["C:\\x\\LONGNA~1.PAR", "LONGNA~1.PAR"]),
+        long: [Some("C:\\x\\long name.par"), Some("long name.par")],
+    };
+    let result = decode(assembly_document(
+        &[20],
+        &[OccurrenceSpec::at_identity(20, SITE)],
+        &[long],
+    ));
+    let [occurrence] = occurrences(&result) else {
+        panic!("one occurrence")
+    };
+    assert_eq!(path(&result, occurrence), Some("C:\\x\\long name.par"));
+}
+
+#[test]
+fn moniker_without_extension_keeps_the_ansi_path() {
+    let short = SiteSpec {
+        id: SITE,
+        links: Some(["C:\\x\\SHORT~1.PAR", "SHORT~1.PAR"]),
+        long: [None, None],
+    };
+    let result = decode(assembly_document(
+        &[20],
+        &[OccurrenceSpec::at_identity(20, SITE)],
+        &[short],
+    ));
+    let [occurrence] = occurrences(&result) else {
+        panic!("one occurrence")
+    };
+    assert_eq!(path(&result, occurrence), Some("C:\\x\\SHORT~1.PAR"));
+}
+
+#[test]
+fn relative_moniker_states_its_long_path() {
+    let mut bytes = link_stream(
+        ["C:\\x\\LONGNA~1.PAR", "LONGNA~1.PAR"],
+        [Some("C:\\x\\long name.par"), Some("long name.par")],
+    );
+    // An absolute moniker that does not read leaves the relative one.
+    bytes[12 + file_moniker::UP_LEVEL] = 7;
+    assert_eq!(
+        link_path(&bytes).as_ref().map(NonBlankString::as_str),
+        Some("long name.par")
+    );
+}
+
+#[test]
+fn a_path_count_past_the_stream_reads_no_path() {
+    // A moniker extension that claims a 2 GiB path in a 32-byte stream.
+    use crate::layout::file_moniker_extension;
+    let count: u32 = 0x8000_0000;
+    let mut bytes = 0xDEAD_u16.to_le_bytes().to_vec();
+    bytes.resize(2 + file_moniker_extension::LEN, 0);
+    let base = 2;
+    bytes[base + file_moniker_extension::SIZE..][..4].copy_from_slice(&(count + 6).to_le_bytes());
+    bytes[base + file_moniker_extension::PATH_BYTES..][..4].copy_from_slice(&count.to_le_bytes());
+    assert!(super::unicode_path(&bytes, 0).is_none());
+}
+
+#[test]
+fn sites_without_declared_occurrences_charge_a_warning() {
+    let result = decode(assembly_document(&[], &[], &[site()]));
+    assert!(occurrences(&result).is_empty());
+    let losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "assembly.occurrence-unread")
+        .collect();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].severity, cadmpeg_ir::report::Severity::Warning);
+    assert!(losses[0].message.contains("1 site object(s)"));
+}
+
+#[test]
+fn unresolved_collection_without_reference_objects_charges_the_assumption() {
+    let result = decode(assembly_document(&[99, 100], &[], &[site()]));
+    assert!(occurrences(&result).is_empty());
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
+    assert_eq!(count(&result, "assembly.occurrence-order-assumed"), 1);
+}
+
+#[test]
+fn unprefixed_reference_and_site_classes_read_occurrences() {
+    let result = decode(assembly_document_unprefixed(
+        &[20],
+        &[OccurrenceSpec::at_identity(20, SITE)],
+        &[site()],
+    ));
+    let [occurrence] = occurrences(&result) else {
+        panic!("one occurrence")
+    };
+    assert_eq!(path(&result, occurrence), Some(ABSOLUTE));
+    assert!(near(place(occurrence, [1.0, 2.0, 3.0]), [1.0, 2.0, 3.0]));
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
+    assert_eq!(count(&result, "assembly.occurrence-order-assumed"), 0);
+}
+
+#[test]
+fn earlier_tail_reads_site_and_placement_with_assumption() {
+    let result = single(|spec| {
+        spec.early_tail = true;
+        spec.translation = [0.01, 0.02, 0.03];
+        spec.rotation = [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        spec.keep = Some(217);
+    });
+    let [occurrence] = occurrences(&result) else {
+        panic!("one occurrence")
+    };
+    assert_eq!(path(&result, occurrence), Some(ABSOLUTE));
+    assert!(near(
+        place(occurrence, [40.0, 0.0, 0.0]),
+        [10.0, 60.0, 30.0]
+    ));
+    assert_eq!(count(&result, "assembly.reference-tail-shifted"), 1);
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
+}
+
+#[test]
+fn missing_site_in_both_tails_keeps_occurrence_error() {
+    let result = single(|spec| spec.site = 99);
+    assert!(occurrences(&result).is_empty());
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+    assert_eq!(count(&result, "assembly.reference-tail-shifted"), 0);
+    assert!(result.report().losses.iter().any(|loss| loss
+        .message
+        .contains("the site object 0x63 is not in the cluster")));
+}
+
+#[test]
+fn invalid_earlier_placement_keeps_occurrence_error() {
+    let result = single(|spec| {
+        spec.early_tail = true;
+        spec.unit = 2.0;
+    });
+    assert!(occurrences(&result).is_empty());
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+    assert_eq!(count(&result, "assembly.reference-tail-shifted"), 0);
+}
+
+#[test]
+fn absent_space_map_with_site_storage_charges_loss() {
+    let result = decode(crate::test_support::document(&[
+        ("PSMcluster0", vec![0; 40]),
+        (
+            "JSite10/\u{1}Ole",
+            link_stream([ABSOLUTE, RELATIVE], [None, None]),
+        ),
+    ]));
+    assert!(occurrences(&result).is_empty());
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("the space map stream is absent")));
+}
+
+#[test]
+fn absent_space_map_without_assembly_evidence_stays_silent() {
+    let result = decode(crate::test_support::document(&[(
+        "PSMcluster0",
+        vec![0; 40],
+    )]));
+    assert!(codes(&result)
+        .iter()
+        .all(|code| !code.starts_with("assembly.")));
+}
+
+#[test]
+fn occurrence_grounding_states_are_transferred() {
+    for (state, expected) in [(2, Some(true)), (4, Some(false)), (8, None)] {
+        let result = single(|spec| spec.state = state);
+        let occurrence = &occurrences(&result)[0];
+        let scopes = &result.ir().design.scopes;
+        assert_eq!(scopes.len(), 1);
+        assert_eq!(scopes[0].occurrences[&occurrence.id].grounded, expected);
+        assert_eq!(
+            count(&result, "assembly.grounding-unread"),
+            usize::from(expected.is_none())
+        );
+    }
+}
+
+#[test]
+fn unread_assembly_storage_keeps_the_decode() {
+    for name in ["0x00000000", "PSMtypetable"] {
+        let bytes = assembly_document(&[20], &[OccurrenceSpec::at_identity(20, SITE)], &[site()]);
+        let result = decode(break_stream(bytes, name));
+        assert_eq!(count(&result, "assembly.storage-unread"), 1);
+        assert!(occurrences(&result).is_empty());
+        assert_eq!(count(&result, "feature.storage-unread"), 1);
+    }
 }

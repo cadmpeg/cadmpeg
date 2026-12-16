@@ -93,6 +93,7 @@ fn picked(key: u32) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 

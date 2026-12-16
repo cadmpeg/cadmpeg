@@ -362,7 +362,7 @@ fn the_bytes_group_prefix_reaches_the_tool_and_its_help() {
         .assert()
         .success()
         .stdout(
-            predicate::str::contains("inspect bytes hex [OPTIONS] [FILE]")
+            predicate::str::contains("inspect bytes hex [OPTIONS] <FILE>")
                 .and(predicate::str::contains("--width <WIDTH>")),
         );
 
@@ -677,15 +677,7 @@ fn inspect_without_an_input_or_a_subcommand_is_a_usage_error() {
 #[test]
 fn inspect_help_lists_every_byte_subcommand() {
     let mut expected = predicate::str::contains("hex").boxed();
-    for name in [
-        "read",
-        "find",
-        "strings",
-        "struct",
-        "container",
-        "cmp",
-        "cmp-container",
-    ] {
+    for name in ["read", "find", "strings", "struct", "container", "cmp"] {
         expected = expected.and(predicate::str::contains(name)).boxed();
     }
     cadmpeg()
@@ -1146,10 +1138,7 @@ fn json_on_a_tool_without_a_json_form_teaches_where_json_lives() {
         assert_eq!(output.status.code(), Some(2), "{tool}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("inspect find --json"), "{tool}: {stderr}");
-        assert!(
-            stderr.contains("inspect cmp-container --json"),
-            "{tool}: {stderr}"
-        );
+        assert!(stderr.contains("inspect cmp --json"), "{tool}: {stderr}");
     }
 }
 
@@ -1173,7 +1162,7 @@ fn zip_archive(parts: &[(&str, &[u8], zip::CompressionMethod, u16)]) -> Vec<u8> 
 }
 
 #[test]
-fn cmp_container_repacked_zip_exits_zero() {
+fn cmp_on_two_zip_archives_compares_their_members() {
     let dir = tempdir().unwrap();
     let payload = vec![0x11u8; 64];
     let stored = zip::CompressionMethod::Stored;
@@ -1193,12 +1182,7 @@ fn cmp_container_repacked_zip_exits_zero() {
     let b = write(dir.path(), "repacked.zip", &repacked);
 
     cadmpeg()
-        .args([
-            "inspect",
-            "cmp-container",
-            a.to_str().unwrap(),
-            b.to_str().unwrap(),
-        ])
+        .args(["inspect", "cmp", a.to_str().unwrap(), b.to_str().unwrap()])
         .assert()
         .success()
         .stdout(
@@ -1212,18 +1196,18 @@ fn cmp_container_repacked_zip_exits_zero() {
     cadmpeg()
         .args([
             "inspect",
-            "bytes",
-            "cmp-container",
-            b.to_str().unwrap(),
+            "cmp",
             a.to_str().unwrap(),
+            b.to_str().unwrap(),
+            "--bytes",
         ])
         .assert()
-        .success()
-        .stdout(predicate::str::contains("verdict: identical"));
+        .code(1)
+        .stdout(predicate::str::contains("verdict: differ"));
 }
 
 #[test]
-fn cmp_container_differing_zip_exits_one_in_text_and_json() {
+fn cmp_on_differing_zip_archives_exits_one_in_text_and_json() {
     let dir = tempdir().unwrap();
     let stored = zip::CompressionMethod::Stored;
     let left = zip_archive(&[
@@ -1242,7 +1226,7 @@ fn cmp_container_differing_zip_exits_one_in_text_and_json() {
     cadmpeg()
         .args([
             "inspect",
-            "cmp-container",
+            "cmp",
             a.to_str().unwrap(),
             b.to_str().unwrap(),
             "--gap",
@@ -1256,13 +1240,13 @@ fn cmp_container_differing_zip_exits_one_in_text_and_json() {
                 .and(predicate::str::contains("'gone.txt'"))
                 .and(predicate::str::contains("'next.txt'"))
                 .and(predicate::str::contains("first 0x00000001"))
-                .and(predicate::str::contains("[0x00000001..0x00000004)")),
+                .and(predicate::str::contains("0x00000001..0x00000004  3 bytes")),
         );
 
     let output = cadmpeg()
         .args([
             "inspect",
-            "cmp-container",
+            "cmp",
             a.to_str().unwrap(),
             b.to_str().unwrap(),
             "--json",
@@ -1274,7 +1258,8 @@ fn cmp_container_differing_zip_exits_one_in_text_and_json() {
     assert_eq!(output.status.code(), Some(1));
     let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["command"], "inspect");
-    assert_eq!(value["subcommand"], "cmp-container");
+    assert_eq!(value["subcommand"], "cmp");
+    assert_eq!(value["mode"], "members");
     assert_eq!(value["status"], "ok");
     assert!(value["refusal"].is_null());
     assert_eq!(value["ir_version"], cadmpeg_ir::IR_VERSION);
@@ -1282,13 +1267,13 @@ fn cmp_container_differing_zip_exits_one_in_text_and_json() {
     assert_eq!(value["container_kind"], "zip");
     assert_eq!(value["identical"], false);
     assert_eq!(value["unchanged_count"], 1);
-    assert_eq!(value["removed"][0]["name"], "gone.txt");
-    assert_eq!(value["removed"][0]["size_a"], 4);
-    assert_eq!(value["added"][0]["name"], "next.txt");
-    assert_eq!(value["added"][0]["size_b"], 4);
-    assert_eq!(value["changed"][0]["name"], "change.txt");
+    assert_eq!(value["removed"][0]["path"], "gone.txt");
+    assert_eq!(value["removed"][0]["uncompressed_size"], 4);
+    assert_eq!(value["added"][0]["path"], "next.txt");
+    assert_eq!(value["added"][0]["uncompressed_size"], 4);
+    assert_eq!(value["changed"][0]["path"], "change.txt");
     assert_eq!(value["changed"][0]["differing_bytes"], 2);
-    assert_eq!(value["changed"][0]["first_diff"], 1);
+    assert_eq!(value["changed"][0]["first_difference"], 1);
     assert_eq!(value["changed"][0]["runs"][0]["start"], 1);
     assert_eq!(value["changed"][0]["runs"][0]["len"], 3);
     assert_eq!(value["changed"][0]["runs_truncated"], false);
@@ -1307,7 +1292,7 @@ fn cmp_container_differing_zip_exits_one_in_text_and_json() {
 }
 
 #[test]
-fn cmp_container_cfb_exit_codes_follow_stream_bytes() {
+fn cmp_on_two_cfb_files_follows_stream_bytes() {
     let dir = tempdir().unwrap();
     let original = compound_fixture();
     let mut changed = original.clone();
@@ -1316,12 +1301,7 @@ fn cmp_container_cfb_exit_codes_follow_stream_bytes() {
     let b = write(dir.path(), "changed.cfb", &changed);
 
     cadmpeg()
-        .args([
-            "inspect",
-            "cmp-container",
-            a.to_str().unwrap(),
-            a.to_str().unwrap(),
-        ])
+        .args(["inspect", "cmp", a.to_str().unwrap(), a.to_str().unwrap()])
         .assert()
         .success()
         .stdout(
@@ -1330,12 +1310,7 @@ fn cmp_container_cfb_exit_codes_follow_stream_bytes() {
         );
 
     cadmpeg()
-        .args([
-            "inspect",
-            "cmp-container",
-            a.to_str().unwrap(),
-            b.to_str().unwrap(),
-        ])
+        .args(["inspect", "cmp", a.to_str().unwrap(), b.to_str().unwrap()])
         .assert()
         .code(1)
         .stdout(
@@ -1347,7 +1322,7 @@ fn cmp_container_cfb_exit_codes_follow_stream_bytes() {
 }
 
 #[test]
-fn cmp_container_refuses_a_mismatch_and_an_unreadable_container() {
+fn cmp_on_mixed_kinds_compares_bytes_and_a_broken_container_names_the_file() {
     let dir = tempdir().unwrap();
     let zip = write(
         dir.path(),
@@ -1355,42 +1330,47 @@ fn cmp_container_refuses_a_mismatch_and_an_unreadable_container() {
         &zip_archive(&[("a.txt", b"a", zip::CompressionMethod::Stored, 2001)]),
     );
     let cfb = write(dir.path(), "book.cfb", &compound_fixture());
-    let plain = write(dir.path(), "plain.bin", b"not a zip archive at all");
 
     cadmpeg()
         .args([
             "inspect",
-            "cmp-container",
+            "cmp",
             zip.to_str().unwrap(),
             cfb.to_str().unwrap(),
         ])
         .assert()
-        .code(2)
-        .stderr(predicate::str::contains(
-            "cannot compare a zip container with a cfb container",
-        ));
+        .code(1)
+        .stdout(
+            predicate::str::contains("verdict: differ")
+                .and(predicate::str::contains("container:").not()),
+        );
 
+    let mut truncated = fs::read(&zip).unwrap();
+    truncated.truncate(truncated.len() - 4);
+    let broken = write(dir.path(), "broken.zip", &truncated);
     cadmpeg()
         .args([
             "inspect",
-            "cmp-container",
-            plain.to_str().unwrap(),
-            plain.to_str().unwrap(),
-            "--json",
+            "cmp",
+            broken.to_str().unwrap(),
+            zip.to_str().unwrap(),
         ])
         .assert()
         .code(2)
-        .stderr(predicate::str::contains("ZIP central directory"));
+        .stderr(
+            predicate::str::contains(broken.to_str().unwrap())
+                .and(predicate::str::contains("--bytes")),
+        );
 }
 
 #[test]
-fn cmp_container_json_refuses_over_the_input_limit() {
+fn cmp_json_refuses_over_the_input_limit_and_names_the_file() {
     let dir = tempdir().unwrap();
     let input = write(dir.path(), "input.bin", b"12345");
     let output = cadmpeg()
         .args([
             "inspect",
-            "cmp-container",
+            "cmp",
             input.to_str().unwrap(),
             input.to_str().unwrap(),
             "--json",
@@ -1402,11 +1382,10 @@ fn cmp_container_json_refuses_over_the_input_limit() {
     assert_eq!(output.status.code(), Some(2));
     let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["command"], "inspect");
-    assert_eq!(value["subcommand"], "cmp-container");
-    assert_eq!(value["status"], "refused");
+    assert_eq!(value["subcommand"], "cmp");
+    assert_eq!(value["status"], "failed");
     assert_eq!(value["refusal"]["code"], "resource_limit");
     assert_eq!(value["ir_version"], cadmpeg_ir::IR_VERSION);
-    assert!(value["generator"].as_str().unwrap().starts_with("cadmpeg "));
-    assert!(value["refusal"].is_object());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("complete input"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("input.bin"), "{stderr}");
 }

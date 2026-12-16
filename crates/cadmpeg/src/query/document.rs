@@ -41,7 +41,8 @@ pub(super) struct CadirDocument {
 
 #[derive(Debug, clap::Args)]
 pub(super) struct RecordArgs {
-    /// Record IDs (exact or unique suffix). Omit for the first record.
+    /// Record IDs (exact or unique suffix). Omit for the first record, or for
+    /// every record that matches `--where`.
     #[arg(value_name = "ID")]
     ids: Vec<String>,
     /// Take the first N records in arena order.
@@ -56,9 +57,10 @@ pub(super) enum RecordSelection<'a> {
 }
 
 impl RecordArgs {
-    pub(super) fn selection(&self) -> RecordSelection<'_> {
+    /// The IDs, else the first `--head` records, else the first `default_head`.
+    pub(super) fn selection(&self, default_head: usize) -> RecordSelection<'_> {
         if self.ids.is_empty() {
-            RecordSelection::Head(self.head.unwrap_or(1))
+            RecordSelection::Head(self.head.unwrap_or(default_head))
         } else {
             RecordSelection::Ids(&self.ids)
         }
@@ -283,13 +285,13 @@ pub(super) fn reject_non_cadir(bytes: &[u8], path: &Path, view: &str) -> Result<
         ArtifactKind::Report => bail!(
             "{} is a command report; reports have no arenas. Use \
              `cadmpeg query findings` / `cadmpeg query losses` on the report, or \
-             `cadmpeg dump SOURCE -o doc.json && cadmpeg query {view} doc.json …`",
+             `cadmpeg query {view} SOURCE` on the CAD file",
             path.display()
         ),
         ArtifactKind::Sidecar => bail!(
             "{} is a decode sidecar (`<stem>.fidelity.json`); sidecars have no \
-             arenas. Run `cadmpeg dump SOURCE -o doc.json && cadmpeg query {view} \
-             doc.json …`",
+             arenas. Run `cadmpeg query {view} SOURCE` on the CAD file, or \
+             `cadmpeg query fidelity` on the sidecar",
             path.display()
         ),
     }

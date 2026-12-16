@@ -325,7 +325,7 @@ fn variable_fillet_stations(ir: &CadIr) -> Vec<(f64, f64)> {
         panic!("variable radius");
     };
     assert!(stations.law.is_none());
-    assert!(stations.chain_start.is_none());
+    assert!(stations.chain_start.is_some());
     stations
         .points
         .iter()
@@ -356,7 +356,7 @@ fn a_variable_fillet_states_its_radius_at_each_end_of_the_edge() {
             "{name}"
         );
         assert!(
-            has_loss(
+            !has_loss(
                 &result,
                 AlibreLossCode::HistoryVariableFilletDirectionAssumed
             ),
@@ -481,6 +481,10 @@ fn loft_history_joins_a_square_and_a_circle_on_an_offset_plane() {
         panic!("loft");
     };
     assert_eq!(loft.sections.len(), 2);
+    assert!(matches!(
+        loft.output.body,
+        Some(cadmpeg_ir::design::options::BodyForm::Solid)
+    ));
     let sections: Vec<_> = loft
         .sections
         .iter()
@@ -1435,5 +1439,76 @@ mod synthetic {
             .losses
             .iter()
             .any(|loss| loss.code == AlibreLossCode::HistoryOperationUnmapped.kind()));
+    }
+}
+
+#[test]
+fn variable_fillet_start_names_the_input_corner_on_the_sketch_plane_cap() {
+    // The start vertex is a corner of the fillet's input body (the extrusion before the fillet), where the two
+    // side faces beside the edge meet the sketch-plane cap. The fillet consumes that corner, so the name is
+    // anchored at the input state and is not expected among the vertices of the finished body.
+    for (file, bytes) in super::specimens().into_iter().filter(|(file, _)| {
+        matches!(
+            *file,
+            "P04d" | "P04e" | "varfillet_forward" | "varfillet_reversed"
+        )
+    }) {
+        let result = decode(bytes);
+        let ir = result.ir();
+        let FeatureOperation::Fillet(fillet) = operation(ir, "VarFillet3") else {
+            panic!("{file}: fillet");
+        };
+        let [FilletSet::Edges { section, .. }] = fillet.sets.as_slice() else {
+            panic!("{file}: one edge set");
+        };
+        let Some(FilletSize::Variable(stations)) = &section.size else {
+            panic!("{file}: variable radius");
+        };
+        let start = cadmpeg_core::serde_erase::json::to_value(
+            stations.chain_start.as_ref().expect("chain start"),
+        )
+        .unwrap();
+        assert_eq!(
+            start["at"]["kind"], "input",
+            "{file}: anchored at the input state"
+        );
+        let picks = start["picks"]["value"].as_array().expect("named picks");
+        assert_eq!(picks.len(), 1, "{file}: one pick");
+        let name = &picks[0]["target"]["value"];
+        assert_eq!(
+            name["kind"], "meeting",
+            "{file}: a vertex name, not an edge name"
+        );
+        assert!(
+            name["value"].get("index").is_none(),
+            "{file}: unique meeting"
+        );
+        let faces = name["value"]["faces"].as_array().expect("faces");
+        assert_eq!(faces.len(), 3, "{file}: three faces");
+        let feature = &faces[0]["value"]["feature"];
+        let mut roles: Vec<&str> = faces
+            .iter()
+            .map(|face| {
+                assert_eq!(face["kind"], "generated", "{file}: generated face");
+                assert_eq!(
+                    &face["value"]["feature"], feature,
+                    "{file}: faces of one feature"
+                );
+                face["value"]["role"]["kind"].as_str().unwrap()
+            })
+            .collect();
+        roles.sort_unstable();
+        assert_eq!(
+            roles,
+            ["side", "side", "start"],
+            "{file}: two sides and the sketch-plane cap"
+        );
+        assert!(
+            !has_loss(
+                &result,
+                AlibreLossCode::HistoryVariableFilletDirectionAssumed
+            ),
+            "{file}: no direction loss"
+        );
     }
 }

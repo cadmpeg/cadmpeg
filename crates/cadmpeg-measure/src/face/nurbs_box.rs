@@ -424,7 +424,7 @@ fn refine(
             [patch.domain[0][1], patch.domain[1][1]],
         ] {
             if member(uv)? {
-                let point = chart.partials(eval, uv[0], uv[1])?.point;
+                let point = chart.point(eval, uv[0], uv[1])?;
                 result = Some(result.map_or_else(
                     || Aabb::of_point(point),
                     |mut aabb| {

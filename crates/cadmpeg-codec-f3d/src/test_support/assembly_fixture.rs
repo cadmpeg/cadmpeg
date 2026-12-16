@@ -99,6 +99,23 @@ pub(crate) fn f3d_with_xref_placements(
     placements: &[(&str, &str, [[f64; 4]; 4])],
     redirections: Option<&[u8]>,
 ) -> Vec<u8> {
+    f3d_with_xref_placements_and_records(doc_type, own_name, placements, redirections, &[], &[])
+}
+
+/// [`f3d_with_xref_placements`] whose Design `BulkStream` continues with
+/// `trailing` after the placement carriers, which are records 10 onward and
+/// of class 256. Each `(type GUID, record index, offset in trailing)` of
+/// `trailing_records` registers one more type, of the next class tag from 257,
+/// and lists the record in the primary index, so each carrier's extent ends
+/// where the trailing records begin.
+pub(crate) fn f3d_with_xref_placements_and_records(
+    doc_type: &str,
+    own_name: &str,
+    placements: &[(&str, &str, [[f64; 4]; 4])],
+    redirections: Option<&[u8]>,
+    trailing: &[u8],
+    trailing_records: &[(&str, u64, u64)],
+) -> Vec<u8> {
     if placements.is_empty() {
         let generated = redirections_json(own_name, &[]);
         return f3d_with_redirections_json(doc_type, redirections.unwrap_or(generated.as_bytes()));
@@ -138,17 +155,33 @@ pub(crate) fn f3d_with_xref_placements(
         })
         .collect::<Vec<_>>();
     let indices = records.iter().map(|(index, _)| *index).collect::<Vec<_>>();
-    zip.write_all(&design_metastream_with_records(
-        &[(
-            "CE2913AA-CFE0-4F04-9102-24424ED3BCFA",
-            "",
-            2,
-            "Component",
-            &indices,
-        )],
-        &records,
-    ))
-    .unwrap();
+    let base = u64::try_from(bulk.len()).unwrap();
+    let mut records = records;
+    records.extend(
+        trailing_records
+            .iter()
+            .map(|(_, index, offset)| (*index, base + offset)),
+    );
+    bulk.extend_from_slice(trailing);
+    let trailing_ids = trailing_records
+        .iter()
+        .map(|(_, index, _)| [*index])
+        .collect::<Vec<_>>();
+    let mut types: Vec<(&str, &str, u32, &str, &[u64])> = vec![(
+        "CE2913AA-CFE0-4F04-9102-24424ED3BCFA",
+        "",
+        2,
+        "Component",
+        &indices,
+    )];
+    types.extend(
+        trailing_records
+            .iter()
+            .zip(&trailing_ids)
+            .map(|((guid, _, _), ids)| (*guid, "", 1, "Fusion", &ids[..])),
+    );
+    zip.write_all(&design_metastream_with_records(&types, &records))
+        .unwrap();
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
         .unwrap();
     zip.write_all(&bulk).unwrap();

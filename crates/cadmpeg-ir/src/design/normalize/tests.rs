@@ -100,6 +100,7 @@ fn pick(target: PickTarget) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 
@@ -1732,4 +1733,174 @@ fn the_normalizer_reads_the_callers_ceilings() {
     let ratio = Some(ScalarDimension::Ratio(Dimension::Literal(real(1.0))));
     assert_eq!(innermost_value(result.ir(), "deep"), ratio);
     assert!(incomplete(&result).is_empty());
+}
+
+#[test]
+fn normalizing_preserves_block_instance_placements_and_references() {
+    use crate::design::evaluation::EvaluationStatus;
+    use crate::design::ids::{SketchEntityId, SketchId};
+    use crate::design::ops::sketch::{
+        BlockInstance, DefiningRole, EntityDefinition, EntityForm, EntityRole, PlanarCurve, Sketch,
+        SketchEntity, SketchPlane, SketchSolve,
+    };
+    use crate::design::options::NativeOptions;
+    use crate::math::Point2;
+    use crate::one_zero::OneZero;
+    use crate::transform::Transform2;
+    use crate::units::FinitePoint2;
+
+    let mut ir = CadIr::empty();
+    let host: SketchId = id("sketch", "host");
+    let block: SketchId = id("sketch", "block");
+    let inst_id: SketchEntityId = id("sketch-entity", "inst");
+    let pt_id: SketchEntityId = id("sketch-entity", "pt");
+    let def_line_id: SketchEntityId = id("sketch-entity", "def-line");
+    let inst_line_id: SketchEntityId = id("sketch-entity", "inst-line");
+
+    ir.design.sketches.push(Sketch {
+        id: host.clone(),
+        owner: feature("host"),
+        name: None,
+        plane: SketchPlane::Block,
+        solve: SketchSolve {
+            state: None,
+            status: EvaluationStatus::Current,
+        },
+        loops: Vec::new(),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: None,
+    });
+    ir.design.sketches.push(Sketch {
+        id: block.clone(),
+        owner: feature("block"),
+        name: None,
+        plane: SketchPlane::Block,
+        solve: SketchSolve {
+            state: None,
+            status: EvaluationStatus::Current,
+        },
+        loops: Vec::new(),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: None,
+    });
+    let placement =
+        Transform2::affine([[2.0, -0.0, 4.0], [-0.0, -3.0, -0.0]]).expect("finite placement");
+    ir.design.sketch_entities.extend([
+        SketchEntity {
+            id: def_line_id.clone(),
+            sketch: block.clone(),
+            definition: EntityDefinition::Free(PlanarCurve::Line {
+                start: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+                end: FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
+            }),
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        },
+        SketchEntity {
+            id: inst_id.clone(),
+            sketch: host.clone(),
+            definition: EntityDefinition::Defined {
+                form: Box::new(EntityForm::BlockInstance(BlockInstance {
+                    block: block.clone(),
+                    angle: None,
+                    scale: None,
+                    placement: Some(placement),
+                })),
+                solved: None,
+            },
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        },
+        SketchEntity {
+            id: pt_id,
+            sketch: host.clone(),
+            definition: EntityDefinition::Free(PlanarCurve::Point(
+                FinitePoint2::new(Point2::new(4.0, -0.0)).unwrap(),
+            )),
+            roles: vec![EntityRole {
+                of: inst_id.clone(),
+                role: DefiningRole::Insertion,
+            }],
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        },
+        SketchEntity {
+            id: inst_line_id,
+            sketch: host,
+            definition: EntityDefinition::Defined {
+                form: Box::new(EntityForm::Instanced {
+                    instance: inst_id.clone(),
+                    of: def_line_id.clone(),
+                }),
+                solved: Some(PlanarCurve::Line {
+                    start: FinitePoint2::new(Point2::new(4.0, 0.0)).unwrap(),
+                    end: FinitePoint2::new(Point2::new(6.0, 0.0)).unwrap(),
+                }),
+            },
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        },
+    ]);
+
+    ir.one_zero();
+    normalize(&mut ir).unwrap();
+
+    let EntityDefinition::Defined { form, solved: None } = &ir.design.sketch_entities[1].definition
+    else {
+        panic!("block instance entity");
+    };
+    let EntityForm::BlockInstance(placed) = form.as_ref() else {
+        panic!("block instance form");
+    };
+    assert_eq!(placed.block, block);
+    assert_eq!(placed.angle, None);
+    assert_eq!(placed.scale, None);
+    let rows = placed.placement.expect("placement preserved").affine_rows();
+    assert_eq!(rows, [[2.0, 0.0, 4.0], [0.0, -3.0, 0.0]]);
+    for value in rows.into_iter().flatten() {
+        if value == 0.0 {
+            assert_eq!(value.to_bits(), 0);
+        }
+    }
+    assert_eq!(
+        ir.design.sketch_entities[2].roles,
+        vec![EntityRole {
+            of: inst_id.clone(),
+            role: DefiningRole::Insertion,
+        }]
+    );
+    assert_eq!(
+        ir.design.sketch_entities[3].definition,
+        EntityDefinition::Defined {
+            form: Box::new(EntityForm::Instanced {
+                instance: inst_id,
+                of: def_line_id,
+            }),
+            solved: Some(PlanarCurve::Line {
+                start: FinitePoint2::new(Point2::new(4.0, 0.0)).unwrap(),
+                end: FinitePoint2::new(Point2::new(6.0, 0.0)).unwrap(),
+            }),
+        }
+    );
 }

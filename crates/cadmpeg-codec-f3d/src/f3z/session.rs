@@ -201,7 +201,7 @@ impl crate::F3dCodec {
         ctx: &DecodeContext<'a>,
         root: View<'a>,
     ) -> Result<F3zSession<'a>, CodecError> {
-        F3zSession::open_scanned(ctx, super::observer::scan(ctx, root)?)
+        F3zSession::open_scanned(ctx, crate::f3z_observer::scan(ctx, root)?)
     }
 }
 
@@ -217,7 +217,7 @@ impl<'a> F3zSession<'a> {
         }
         let mut identity_losses = Vec::new();
         let (model_root, omitted_drawing_root, identities, mut archive) =
-            super::observer::phase(super::observer::F3zPhase::Classify, || {
+            crate::f3z_observer::phase(crate::f3z_observer::F3zPhase::Classify, || {
                 let (model_root, omitted_drawing_root) = archive::model_root(ctx, &scan)?;
                 let identities = archive::document_identities(ctx, &scan, &mut identity_losses)?;
                 let archive = archive::classify_members(ctx, &scan, &identities, true)?;
@@ -225,7 +225,7 @@ impl<'a> F3zSession<'a> {
             })?;
         archive.losses.append(&mut identity_losses);
         let (checkpoint, mut members) =
-            super::observer::phase(super::observer::F3zPhase::SessionOpen, || {
+            crate::f3z_observer::phase(crate::f3z_observer::F3zPhase::SessionOpen, || {
                 archive.member_checkpoint(&model_root)?;
                 let checkpoint = ctx.checkpoint();
                 let mut members = Vec::new();
@@ -354,7 +354,7 @@ impl<'a> F3zSession<'a> {
     /// position. Returns no result where an observer times member decodes on
     /// this thread.
     pub(super) fn decode_reachable_members(&self) -> BTreeMap<String, F3zDecodedMember> {
-        if super::observer::installed() {
+        if crate::f3z_observer::installed() {
             return BTreeMap::new();
         }
         self.decode_reachable_members_on(cadmpeg_core::parallelism().min(MEMBER_WORKERS))
@@ -388,7 +388,9 @@ impl<'a> F3zSession<'a> {
     }
 
     /// The decodable members that the model root reaches through member
-    /// references, the root first, each once, in depth-first order.
+    /// references, each once, the largest first. Composition takes each
+    /// result by its member path, so this order changes only when a decode
+    /// starts.
     fn reachable_members(&self) -> Vec<&str> {
         let listed = self
             .members
@@ -411,10 +413,11 @@ impl<'a> F3zSession<'a> {
             ) {
                 continue;
             }
-            reachable.push(id);
+            reachable.push((id, member.bytes));
             stack.extend(member.references.iter().rev().map(String::as_str));
         }
-        reachable
+        reachable.sort_by_key(|&(_, bytes)| std::cmp::Reverse(bytes));
+        reachable.into_iter().map(|(id, _)| id).collect()
     }
 
     /// Composes one result for every listed entry, in any arrival order,
@@ -518,7 +521,7 @@ impl<'a> F3zSession<'a> {
         id: &str,
         design: bool,
     ) -> Result<MemberDecoded, CodecError> {
-        super::observer::observed(id, || self.decode_member_scan(ctx, id, design))
+        crate::f3z_observer::observed(id, || self.decode_member_scan(ctx, id, design))
     }
 
     fn decode_member_scan(

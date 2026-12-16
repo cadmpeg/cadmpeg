@@ -44,6 +44,7 @@ fn factors_and_origin_survive_an_unresolved_body_and_invalid_axis() {
                     transformation: Transformation {
                         steps: Vec::new(),
                         resolved: None,
+                        resolution: None,
                     },
                     mode: None,
                     native_options: BTreeMap::new(),

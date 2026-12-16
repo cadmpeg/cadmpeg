@@ -127,6 +127,7 @@ pub(crate) fn edge_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O
                 body: None,
             }),
             resolved: None,
+            resolution: None,
         };
         Members::new(vec![pick]).ok()
     });

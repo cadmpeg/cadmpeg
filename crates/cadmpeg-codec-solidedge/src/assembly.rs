@@ -2,16 +2,24 @@
 //! Assembly occurrences (`docs/formats/solidedge.md` §9): the placements of
 //! the documents an assembly references.
 //!
-//! Each `CLSID_JAsmReference` object listed by the `References Collection
-//! Object` becomes one occurrence of the external definition of its
+//! Each reference-class object selected by the `References Collection
+//! Object` or the object-table fallback becomes one occurrence of the external definition of its
 //! `CLSID_JSite` object. The definition's path is the drive-absolute path of
 //! the first file moniker of the site's link stream; CADIR states one path per
 //! document, and the relative moniker is the path a reader resolves against the
 //! assembly's own folder, which the decode does not know. A moniker that does
 //! not read leaves the definition without a path. An occurrence that does not
 //! read adds `assembly.occurrence-unread`, a site whose link does not read adds
-//! `assembly.reference-unread`, and a document whose visibility table (§9.12)
-//! is absent or does not read adds `assembly.visibility-unread` once. A
+//! `assembly.reference-unread`. The occurrence structure list (§9.4) states
+//! each occurrence's display state and suppression: an occurrence it does not
+//! list is suppressed, and a listed occurrence is hidden where its flags say
+//! so. Without the list, `IOT/Default` (§9.12) can state visibility. A document
+//! without either readable stream states neither and adds
+//! `assembly.visibility-unread` once. The state word states whether the
+//! occurrence is grounded, so it states no suppression; the relations of the
+//! document (`relations`) state the grounded joints and agree with it. A value
+//! that §9.2 does not give adds `assembly.grounding-unread`. A space map or
+//! type table stream that does not open adds `assembly.storage-unread`. A
 //! document with no references collection adds nothing.
 //!
 //! Stored lengths are metres and CADIR states millimetres. The stored rotation
@@ -20,10 +28,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_container::compound::CompoundSnapshot;
+use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
@@ -31,18 +40,21 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
 use crate::extents::MM_PER_M;
-use crate::layout::{assembly_reference, file_moniker, references_collection};
+use crate::layout::{
+    assembly_reference, assembly_reference_early_tail, file_moniker, file_moniker_extension,
+    occurrence_structure_entry, occurrence_structure_header, references_collection,
+};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TABLE_STREAM};
+
+mod relations;
 
 /// The class of the object that lists the occurrences.
 const COLLECTION_CLASS: &str = "References Collection Object";
 /// The class of an occurrence.
-const REFERENCE_CLASS: &str = "CLSID_JAsmReference";
+const REFERENCE_CLASSES: [&str; 2] = ["CLSID_JAsmReference", "JAsmReference"];
 /// The class of a referenced document's site.
-const SITE_CLASS: &str = "CLSID_JSite";
-/// Bit of the state word that states a suppressed occurrence (§9.2).
-const SUPPRESSED_BIT: u32 = 0x04;
+const SITE_CLASSES: [&str; 2] = ["CLSID_JSite", "JSite"];
 /// Offset of the first file moniker in a site's link stream, after its 12-byte
 /// header (§9.3).
 const FIRST_MONIKER_AT: usize = 12;
@@ -59,6 +71,20 @@ const VISIBILITY_COUNT_AT: usize = 104;
 const VISIBILITY_RECORD_LEN: usize = 12;
 /// Offset of the occurrence identifier within a record (§9.12).
 const VISIBILITY_ID_AT: usize = 8;
+
+/// The word that follows `PATH_END` and precedes the Unicode extension (§9.3).
+const MONIKER_VERSION: u16 = 0xDEAD;
+/// Bytes of the Unicode extension counted by its size word besides the path:
+/// the byte count and the key value (§9.3).
+const EXTENSION_FIXED: usize = 6;
+/// The stream that lists the occurrences of an assembly (§9.4).
+const STRUCTURE_STREAM: &str = "Preview/Structure/IOT";
+/// The flag of a structure entry that marks a hidden occurrence (§9.4).
+const HIDDEN_FLAG: u32 = 0x2;
+/// The state words of a grounded occurrence and of an occurrence that is not
+/// grounded (§9.2).
+const STATE_GROUNDED: u32 = 2;
+const STATE_FREE: u32 = 4;
 
 /// Largest deviation of a rotation entry from an orthonormal matrix.
 const EPS_ORTHO: f64 = 1e-6;
@@ -121,7 +147,9 @@ fn listing(cluster: &Cluster<'_>, types: &TypeTable) -> Option<Listing> {
 /// One occurrence as stored.
 struct Stored {
     site: u32,
-    suppressed: bool,
+    shifted_tail: bool,
+    /// Whether the state word says the occurrence is grounded.
+    grounded: Option<bool>,
     /// The placement, or the reason it is not stated.
     transform: Result<Transform, String>,
 }
@@ -155,11 +183,16 @@ fn proper_rotation(r: &[[f64; 3]; 3]) -> bool {
     (det - 1.0).abs() <= EPS_DET
 }
 
-fn placement(bytes: &[u8]) -> Result<Transform, String> {
+fn placement(
+    bytes: &[u8],
+    rotation: usize,
+    translation: usize,
+    unit: usize,
+) -> Result<Transform, String> {
     let (Some(flat), Some(t), Some([unit])) = (
-        reals::<9>(bytes, assembly_reference::ROTATION),
-        reals::<3>(bytes, assembly_reference::TRANSLATION),
-        reals::<1>(bytes, assembly_reference::UNIT),
+        reals::<9>(bytes, rotation),
+        reals::<3>(bytes, translation),
+        reals::<1>(bytes, unit),
     ) else {
         return Err("the rotation or translation holds a value that is not finite".into());
     };
@@ -183,32 +216,69 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
         .object(id)
         .ok_or_else(|| "the object is not in the cluster".to_owned())?;
     match types.class_name(object.form, object.flags) {
-        Some(REFERENCE_CLASS) => {}
+        Some(name) if REFERENCE_CLASSES.contains(&name) => {}
         Some(other) => return Err(format!("the object is of class {other}")),
         None => return Err("the object has no class".into()),
     }
     let bytes = object.bytes;
-    if bytes.len() < assembly_reference::LEN {
+    if bytes.len() < assembly_reference_early_tail::LEN {
         return Err(format!(
             "the object has {} bytes, fewer than the {} of an occurrence",
             bytes.len(),
-            assembly_reference::LEN
+            assembly_reference_early_tail::LEN
         ));
     }
-    let state = View::u32_le_at(bytes, assembly_reference::STATE)
-        .ok_or_else(|| "the state word is unreadable".to_owned())?;
     let site = View::u32_le_at(bytes, assembly_reference::SITE)
         .ok_or_else(|| "the site identifier is unreadable".to_owned())?;
-    let site_object = cluster
-        .object(site)
-        .ok_or_else(|| format!("the site object {site:#x} is not in the cluster"))?;
-    if types.class_name(site_object.form, site_object.flags) != Some(SITE_CLASS) {
-        return Err(format!("the object {site:#x} is not a {SITE_CLASS}"));
-    }
+    let site_check = |site| {
+        let object = cluster
+            .object(site)
+            .ok_or_else(|| format!("the site object {site:#x} is not in the cluster"))?;
+        if types
+            .class_name(object.form, object.flags)
+            .is_some_and(|name| SITE_CLASSES.contains(&name))
+        {
+            Ok(())
+        } else {
+            Err(format!("the object {site:#x} is not a site"))
+        }
+    };
+    let (site, transform, shifted_tail) = match site_check(site) {
+        Ok(()) => (
+            site,
+            placement(
+                bytes,
+                assembly_reference::ROTATION,
+                assembly_reference::TRANSLATION,
+                assembly_reference::UNIT,
+            ),
+            false,
+        ),
+        Err(reason) => {
+            let early_site = View::u32_le_at(bytes, assembly_reference_early_tail::SITE)
+                .filter(|site| site_check(*site).is_ok());
+            let early_transform = placement(
+                bytes,
+                assembly_reference_early_tail::ROTATION,
+                assembly_reference_early_tail::TRANSLATION,
+                assembly_reference_early_tail::UNIT,
+            );
+            match (early_site, early_transform) {
+                (Some(site), Ok(transform)) => (site, Ok(transform), true),
+                _ => return Err(reason),
+            }
+        }
+    };
+    let grounded = match View::u32_le_at(bytes, assembly_reference::STATE) {
+        Some(STATE_GROUNDED) => Some(true),
+        Some(STATE_FREE) => Some(false),
+        _ => None,
+    };
     Ok(Stored {
         site,
-        suppressed: state & SUPPRESSED_BIT != 0,
-        transform: placement(bytes),
+        shifted_tail,
+        grounded,
+        transform,
     })
 }
 
@@ -235,8 +305,50 @@ fn moniker(bytes: &[u8], at: usize, up_level: u16) -> Option<(NonBlankString, us
     if View::u16_le_at(bytes, end)? != PATH_END {
         return None;
     }
-    let path = NonBlankString::new(String::from_utf8(text.to_vec()).ok()?)?;
-    Some((path, end.checked_add(2)?))
+    let after = end.checked_add(2)?;
+    let ansi = String::from_utf8(text.to_vec()).ok()?;
+    if let Some((long, next)) = unicode_path(bytes, after) {
+        return Some((long, next));
+    }
+    Some((NonBlankString::new(ansi)?, after))
+}
+
+/// The Unicode path of the extension that follows the word at `at`, and the
+/// offset after the extension (§9.3). `None` where the word is not `0xDEAD`,
+/// the moniker stores no Unicode path, or the extension does not read.
+fn unicode_path(bytes: &[u8], at: usize) -> Option<(NonBlankString, usize)> {
+    if View::u16_le_at(bytes, at)? != MONIKER_VERSION {
+        return None;
+    }
+    let base = at.checked_add(2)?;
+    let size = usize::try_from(View::u32_le_at(
+        bytes,
+        base.checked_add(file_moniker_extension::SIZE)?,
+    )?)
+    .ok()?;
+    let count = usize::try_from(View::u32_le_at(
+        bytes,
+        base.checked_add(file_moniker_extension::PATH_BYTES)?,
+    )?)
+    .ok()?;
+    if size != count.checked_add(EXTENSION_FIXED)? || count % 2 != 0 {
+        return None;
+    }
+    let start = base.checked_add(file_moniker_extension::LEN)?;
+    let end = start.checked_add(count)?;
+    let raw = bytes.get(start..end)?;
+    let mut units = Vec::with_capacity(raw.len() / 2);
+    for pair in raw.chunks_exact(2) {
+        units.push(View::u16_le_at(pair, 0)?);
+    }
+    while units.last() == Some(&0) {
+        units.pop();
+    }
+    if units.contains(&0) {
+        return None;
+    }
+    let path = NonBlankString::new(String::from_utf16(&units).ok()?)?;
+    Some((path, end))
 }
 
 /// The document path of a site's link stream: the first moniker's path, or
@@ -282,8 +394,61 @@ fn hidden_occurrences<'a>(
     Some(hidden)
 }
 
+/// The flags of each entry of an occurrence structure list (§9.4) by occurrence
+/// object, or `None` where the stream is not 20 + 20·`n` bytes long for its
+/// stated count `n`.
+fn structure_flags(bytes: &[u8]) -> Option<BTreeMap<u32, u32>> {
+    let count =
+        usize::try_from(View::u32_le_at(bytes, occurrence_structure_header::COUNT)?).ok()?;
+    let body = count.checked_mul(occurrence_structure_entry::LEN)?;
+    if occurrence_structure_header::LEN.checked_add(body)? != bytes.len() {
+        return None;
+    }
+    let mut flags = BTreeMap::new();
+    for index in 0..count {
+        let at = index
+            .checked_mul(occurrence_structure_entry::LEN)?
+            .checked_add(occurrence_structure_header::LEN)?;
+        let object = View::u32_le_at(bytes, at.checked_add(occurrence_structure_entry::OBJECT)?)?;
+        let entry = View::u32_le_at(bytes, at.checked_add(occurrence_structure_entry::FLAGS)?)?;
+        if flags.insert(object, entry).is_some() {
+            return None;
+        }
+    }
+    Some(flags)
+}
+
 fn site_stream(site: u32) -> String {
     format!("JSite{site}/\u{1}Ole")
+}
+
+/// The number of `JSite<N>` root storages, each the site of a referenced
+/// document.
+fn storage_sites(snapshot: &CompoundSnapshot<'_>) -> usize {
+    snapshot
+        .entries()
+        .iter()
+        .filter(|entry| {
+            matches!(entry, CompoundEntry::Storage(_))
+                && entry.path().strip_prefix("JSite").is_some_and(|suffix| {
+                    !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+                })
+        })
+        .count()
+}
+
+/// Charge the occurrences of an assembly whose cluster does not open.
+pub(crate) fn cluster_unread(
+    snapshot: &CompoundSnapshot<'_>,
+    reason: &str,
+    losses: &mut Vec<LossNote>,
+) {
+    let storage_sites = storage_sites(snapshot);
+    if storage_sites > 0 {
+        losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
+            "{reason}; {storage_sites} JSite root storage(s) hold references; no occurrences are transferred"
+        )));
+    }
 }
 
 /// State the occurrences of an assembly on the root definition.
@@ -295,40 +460,92 @@ pub(crate) fn project<'a>(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let (Some(map), Some(types)) = (
-        snapshot.stream(SPACE_MAP_STREAM),
-        snapshot.stream(TYPE_TABLE_STREAM),
-    ) else {
+    let storage_sites = storage_sites(snapshot);
+    let unread =
+        |losses: &mut Vec<LossNote>, reason: &str| cluster_unread(snapshot, reason, losses);
+    let Some(map) = snapshot.stream(SPACE_MAP_STREAM) else {
+        unread(losses, "the space map stream is absent");
         return Ok(());
     };
-    let map = snapshot.open(ctx, map)?;
-    let types = snapshot.open(ctx, types)?;
-    let (Some(map), Some(types)) = (
-        SpaceMap::parse(map.window()),
-        TypeTable::parse(types.window()),
-    ) else {
+    let Some(types) = snapshot.stream(TYPE_TABLE_STREAM) else {
+        unread(losses, "the type table stream is absent");
+        return Ok(());
+    };
+    let (map, types) = match (snapshot.open(ctx, map), snapshot.open(ctx, types)) {
+        (Ok(map), Ok(types)) => (map, types),
+        (Err(error @ CodecError::ResourceLimit(_)), _)
+        | (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
+        (Err(error), _) | (_, Err(error)) => {
+            losses.push(SolidEdgeLossCode::AssemblyStorageUnread.note(format!(
+                "the PSM space map or type table could not be read: {error}; occurrences are not transferred"
+            )));
+            return Ok(());
+        }
+    };
+    let Some(map) = SpaceMap::parse(map.window()) else {
+        unread(losses, "the space map does not parse");
+        return Ok(());
+    };
+    let Some(types) = TypeTable::parse(types.window()) else {
+        unread(losses, "the type table does not parse");
         return Ok(());
     };
     let Some(cluster) = Cluster::parse(cluster.window(), &map) else {
+        unread(losses, "the cluster does not parse");
         return Ok(());
     };
-    let Some(listing) = listing(&cluster, &types) else {
-        return Ok(());
-    };
-    if listing.ids.len() < listing.declared {
+    let sites = cluster
+        .objects()
+        .filter(|object| {
+            types
+                .class_name(object.form, object.flags)
+                .is_some_and(|name| SITE_CLASSES.contains(&name))
+        })
+        .count();
+    let listing = listing(&cluster, &types);
+    if (sites > 0 || storage_sites > 0)
+        && listing.as_ref().is_none_or(|listing| listing.declared == 0)
+    {
         losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
-            "the references collection states {} occurrence(s) and holds the identifiers of {}; \
-             the others are not transferred",
-            listing.declared,
-            listing.ids.len()
+            "the cluster holds {sites} site object(s), but the references collection states no \
+             occurrences or does not read; no occurrences are transferred"
         )));
     }
-    let hidden = hidden_occurrences(ctx, snapshot);
+    let Some(listing) = listing else {
+        return Ok(());
+    };
+    let use_collection = listing.ids.len() == listing.declared
+        && listing.ids.iter().all(|id| {
+            cluster.object(*id).is_some_and(|object| {
+                types
+                    .class_name(object.form, object.flags)
+                    .is_some_and(|name| REFERENCE_CLASSES.contains(&name))
+            })
+        });
+    let ids = if use_collection {
+        listing.ids
+    } else {
+        losses.push(SolidEdgeLossCode::AssemblyOccurrenceOrderAssumed.note(
+            "the collection identifiers do not all resolve to reference objects; all reference \
+             objects are read as occurrences in object-table order",
+        ));
+        cluster
+            .objects()
+            .filter(|object| {
+                types
+                    .class_name(object.form, object.flags)
+                    .is_some_and(|name| REFERENCE_CLASSES.contains(&name))
+            })
+            .map(|object| object.id)
+            .collect()
+    };
     let mut definitions: BTreeMap<u32, ProductDefinitionId> = BTreeMap::new();
     let mut placed = BTreeSet::new();
     let mut new_definitions = Vec::new();
     let mut occurrences = Vec::new();
-    for id in listing.ids {
+    let mut placements = relations::Placements::new();
+    let mut occurrence_designs = BTreeMap::new();
+    for id in ids {
         if !placed.insert(id) {
             losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
                 "occurrence object {id:#x} is listed twice; the second entry is not transferred"
@@ -344,6 +561,26 @@ pub(crate) fn project<'a>(
                 continue;
             }
         };
+        if stored.shifted_tail {
+            losses.push(SolidEdgeLossCode::AssemblyReferenceTailShifted.note(format!(
+                "occurrence object {id:#x} uses the tail 12 bytes earlier; its site and placement select this layout"
+            )));
+        }
+        if stored.grounded.is_none() {
+            losses.push(SolidEdgeLossCode::AssemblyGroundingUnread.note(format!(
+                "occurrence object {id:#x} has an unknown grounding state; grounding is not transferred"
+            )));
+        }
+        occurrence_designs.insert(
+            occurrence_id(id),
+            OccurrenceDesign {
+                grounded: stored.grounded,
+                configuration: None,
+                arrangements: Vec::new(),
+                flexible: None,
+                parameters: BTreeMap::new(),
+            },
+        );
         ctx.charge_entities(1, "project Solid Edge occurrence")?;
         let prototype = match definitions.get(&stored.site) {
             Some(prototype) => prototype.clone(),
@@ -382,20 +619,50 @@ pub(crate) fn project<'a>(
                 None
             }
         };
-        let mut occurrence = Occurrence::new(occurrence_id(id), prototype, transform);
-        occurrence.suppressed = Some(stored.suppressed);
-        occurrence.visible = hidden.as_ref().map(|hidden| !hidden.contains(&id));
-        occurrences.push(occurrence);
+        placements.insert(
+            id,
+            relations::Placed {
+                occurrence: occurrence_id(id),
+                transform,
+                grounded: stored.grounded,
+            },
+        );
+        occurrences.push((id, Occurrence::new(occurrence_id(id), prototype, transform)));
     }
     if occurrences.is_empty() {
         return Ok(());
     }
-    if hidden.is_none() {
-        losses.push(SolidEdgeLossCode::AssemblyVisibilityUnread.note(
-            "the visibility table of the assembly is absent or does not read; the occurrences \
-             state no visibility",
-        ));
+    let structure = snapshot
+        .stream(STRUCTURE_STREAM)
+        .and_then(|entry| snapshot.open(ctx, entry).ok())
+        .and_then(|view| structure_flags(view.window()));
+    let hidden = snapshot
+        .stream(STRUCTURE_STREAM)
+        .is_none()
+        .then(|| hidden_occurrences(ctx, snapshot))
+        .flatten();
+    match (&structure, hidden) {
+        (Some(flags), _) => {
+            for (id, occurrence) in &mut occurrences {
+                let entry = flags.get(id);
+                occurrence.suppressed = Some(entry.is_none());
+                occurrence.visible = entry.map(|bits| bits & HIDDEN_FLAG == 0);
+            }
+        }
+        (None, Some(hidden)) => {
+            for (id, occurrence) in &mut occurrences {
+                occurrence.visible = Some(!hidden.contains(id));
+            }
+        }
+        (None, None) => losses.push(SolidEdgeLossCode::AssemblyVisibilityUnread.note(
+            "the occurrence structure list does not read; the occurrences state no suppression \
+             or visibility",
+        )),
     }
+    let occurrences: Vec<Occurrence> = occurrences
+        .into_iter()
+        .map(|(_, occurrence)| occurrence)
+        .collect();
     if let Some(owner) = ir
         .model
         .product_definitions
@@ -406,9 +673,28 @@ pub(crate) fn project<'a>(
             .occurrences
             .extend(occurrences.iter().map(|occurrence| occurrence.id.clone()));
     }
+    if let Some(scope) = ir
+        .design
+        .scopes
+        .iter_mut()
+        .find(|scope| scope.definition == *root)
+    {
+        scope.occurrences.extend(occurrence_designs);
+    } else if !occurrence_designs.is_empty() {
+        ir.design.scopes.push(DesignScope {
+            definition: root.clone(),
+            occurrences: occurrence_designs,
+            roots: Vec::new(),
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        });
+    }
     ir.model.product_definitions.extend(new_definitions);
     ir.model.occurrences.extend(occurrences);
-    Ok(())
+    relations::project(ctx, &cluster, &types, &placements, root, ir, losses)
 }
 
 #[cfg(test)]

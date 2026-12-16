@@ -24,7 +24,7 @@ use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell,
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::unknown::UnknownRecord;
 
-use crate::decode::geometry_admission::{self, Note, Projection};
+use crate::geometry_admission::{self, Note, Projection};
 use crate::history::stored_states::{prefixed, StateRecords};
 
 use super::{

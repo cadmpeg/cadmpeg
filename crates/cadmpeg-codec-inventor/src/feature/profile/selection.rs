@@ -160,6 +160,33 @@ impl ProfileIndex<'_> {
             .then_some(count)
     }
 
+    /// Model-space sample points of every edge in the wire `ordinal` selects
+    /// whose associative name matches `associative_id`.
+    pub(in crate::feature) fn wire_curve_points(
+        &self,
+        token: &str,
+        ordinal: u32,
+        associative_id: i64,
+    ) -> Vec<Point3> {
+        let Some((link, wire)) = self.wire(token, ordinal) else {
+            return Vec::new();
+        };
+        let mut points = Vec::new();
+        for edge in &wire.edges {
+            if edge.name.is_some_and(|name| {
+                name.naming_type == i64::from(link.entity_type)
+                    && name.associative_id == associative_id
+            }) {
+                points.push(edge.start);
+                points.push(edge.end);
+                if let Some(middle) = edge.middle {
+                    points.push(middle);
+                }
+            }
+        }
+        points
+    }
+
     pub(in crate::feature) fn circle(
         &self,
         token: &str,

@@ -135,6 +135,7 @@ pub(crate) fn project(
                     }),
                 }],
                 resolved: None,
+                resolution: None,
             },
             mode: Some(TransformMode::Move),
             native_options: BTreeMap::new(),
