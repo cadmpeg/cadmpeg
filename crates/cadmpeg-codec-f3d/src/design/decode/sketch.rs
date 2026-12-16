@@ -4589,16 +4589,18 @@ fn decode_sketch_curve_identities_with_frames(
         } else {
             None
         };
-        let (geometry, geometry_offset, planar_z_noise) = parsed_geometry.map_or(
+        let (geometry, geometry_offset, tail_payload_len, planar_z_noise) = parsed_geometry.map_or(
             (
                 None,
                 unread_geometry_offset(payload, geometry_shift, curve_class),
+                PLANAR_ANALYTIC_PAYLOAD_LEN,
                 None,
             ),
             |parsed| {
                 (
                     Some(parsed.geometry),
                     parsed.geometry_offset,
+                    parsed.tail_payload_len,
                     parsed.planar_z_noise,
                 )
             },
@@ -4612,7 +4614,9 @@ fn decode_sketch_curve_identities_with_frames(
                     SketchCurveGeometry::Line { .. } | SketchCurveGeometry::Arc { .. }
                 )
             })
-            .and_then(|_| planar_curve_tail(payload, geometry_offset));
+            .and_then(|_| {
+                planar_curve_tail_for_payload(payload, geometry_offset, tail_payload_len)
+            });
         if planar_tail.is_some_and(|tail| tail.short) {
             short_tails += 1;
         }
@@ -5219,8 +5223,17 @@ pub(crate) struct PlanarCurveTail {
 /// three or two opaque bytes, the marker, the u32 lane, and the construction
 /// flag. The two-byte form has a u32 lane of `0` or `1` and a flag byte of
 /// `1`. `None` for a tail of another shape.
+#[cfg(test)]
 pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Option<PlanarCurveTail> {
-    let start = geometry_offset.checked_add(PLANAR_ANALYTIC_PAYLOAD_LEN)?;
+    planar_curve_tail_for_payload(payload, geometry_offset, PLANAR_ANALYTIC_PAYLOAD_LEN)
+}
+
+fn planar_curve_tail_for_payload(
+    payload: &[u8],
+    geometry_offset: usize,
+    payload_len: usize,
+) -> Option<PlanarCurveTail> {
+    let start = geometry_offset.checked_add(payload_len)?;
     let end = start
         .checked_add(PLANAR_TAIL_WINDOW_LEN)?
         .min(payload.len());
@@ -5236,12 +5249,12 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
     }
     let pad = if references == 1 { 5 } else { 3 };
     let pad_bytes = tail.get(cursor..cursor + pad)?;
-    let (zeros, fixed) = if references == 2 {
-        (&pad_bytes[..2], pad_bytes[2])
+    let (centerline, zeros, fixed) = if references == 2 {
+        (pad_bytes[0], &pad_bytes[1..2], pad_bytes[2])
     } else {
-        (pad_bytes, 0)
+        (0, pad_bytes, 0)
     };
-    if zeros.iter().any(|&byte| byte != 0) || fixed > 1 {
+    if centerline > 1 || zeros.iter().any(|&byte| byte != 0) || fixed > 1 {
         return None;
     }
     let fields = cursor + pad;
@@ -5250,7 +5263,7 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
     if let Some(lane) = short_lane {
         return Some(PlanarCurveTail {
             marker: *tail.get(fields + 2)?,
-            construction: Some(lane == 1),
+            construction: Some(lane == 1 || centerline == 1),
             short: true,
             fixed: (references == 2).then_some(fixed == 1),
         });
@@ -5260,7 +5273,7 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
         construction: View::u32_le_at(tail, fields + 4)
             .zip(tail.get(fields + 8).copied())
             .and_then(|(lane, flag)| match (lane, flag) {
-                (0, 1) | (1, 0) => Some(false),
+                (0, 1) | (1, 0) => Some(centerline == 1),
                 (1, 1) => Some(true),
                 _ => None,
             }),
@@ -5367,6 +5380,7 @@ fn conic_curve_construction(
 struct DecodedSketchCurveGeometry {
     geometry: SketchCurveGeometry,
     geometry_offset: usize,
+    tail_payload_len: usize,
     planar_z_noise: Option<[f64; 3]>,
 }
 
@@ -5380,11 +5394,13 @@ fn decode_sketch_curve_geometry(
     let Some(geometry_payload) = payload.get(geometry_shift..) else {
         return Ok(None);
     };
+    let mut tail_payload_len = PLANAR_ANALYTIC_PAYLOAD_LEN;
     let mut planar_z_noise = None;
     let decoded = match class {
         SketchCurveClass::Line => {
             if let Some((geometry, form)) = decode_line_family(geometry_payload, record_at)? {
                 if form == COMPACT_PLANAR_LINE_VALUES {
+                    tail_payload_len = COMPACT_PLANAR_LINE_VALUES * 8;
                     planar_z_noise = compact_planar_line_z_noise(geometry_payload);
                 }
                 Some((geometry, 133))
@@ -5394,6 +5410,7 @@ fn decode_sketch_curve_geometry(
                     .as_ref()
                     .is_some_and(|(_, form)| *form == COMPACT_PLANAR_LINE_VALUES)
                 {
+                    tail_payload_len = COMPACT_PLANAR_LINE_VALUES * 8;
                     planar_z_noise = compact_planar_line_z_noise(referenced);
                 }
                 decoded.map(|(geometry, _)| (geometry, 11 + 133))
@@ -5443,6 +5460,7 @@ fn decode_sketch_curve_geometry(
         decoded.map(|(geometry, offset)| DecodedSketchCurveGeometry {
             geometry,
             geometry_offset: geometry_shift + offset,
+            tail_payload_len,
             planar_z_noise,
         }),
     )
@@ -5760,51 +5778,78 @@ fn decode_conic(
     Ok(SketchCurveGeometry::conic_from_parts(rho, geometry).ok())
 }
 
+#[derive(Clone, Copy)]
+enum NurbsReferenceRunLayout {
+    PlainFour,
+    TypedFour,
+    PlainTwo,
+}
+
 fn decode_legacy_sketch_nurbs(
     payload: &[u8],
     record_at: usize,
 ) -> Option<Result<(SketchCurveGeometry, usize), CodecError>> {
-    decode_reference_run_sketch_nurbs(payload, record_at, false)
-        .or_else(|| decode_reference_run_sketch_nurbs(payload, record_at, true))
+    decode_reference_run_sketch_nurbs(payload, record_at, NurbsReferenceRunLayout::PlainFour)
+        .or_else(|| {
+            decode_reference_run_sketch_nurbs(
+                payload,
+                record_at,
+                NurbsReferenceRunLayout::TypedFour,
+            )
+        })
+        .or_else(|| {
+            decode_reference_run_sketch_nurbs(payload, record_at, NurbsReferenceRunLayout::PlainTwo)
+        })
 }
 
-/// Bytes the four typed local references add over the four plain ones in the
-/// NURBS reference run: each is 40 bytes longer.
-const TYPED_REFERENCE_RUN_EXTRA: usize = 4 * (51 - 11);
-
-/// Decode the NURBS record whose four local references precede the degree.
-/// The references are all plain (eleven bytes) or all typed (51 bytes). The
-/// fifth byte after the fit tolerance is `01` in the typed form and zero in
-/// the plain form.
+/// Decode the NURBS record whose local references precede the degree:
+/// - `PlainFour`: four 11-byte references, `second - 1 == 0`.
+/// - `TypedFour`: four 51-byte references, `second - 1 == 1`.
+/// - `PlainTwo`: two 11-byte references, `second - 1 == 1`, followed by `00 00`.
 fn decode_reference_run_sketch_nurbs(
     payload: &[u8],
     record_at: usize,
-    typed: bool,
+    layout: NurbsReferenceRunLayout,
 ) -> Option<Result<(SketchCurveGeometry, usize), CodecError>> {
     let base = 133usize;
     let carrier = View::u64_le_at(payload, base)?;
     let carrier_reference = (carrier != u64::MAX).then_some(carrier);
-    let (reference_len, shift) = if typed {
-        (51, TYPED_REFERENCE_RUN_EXTRA)
-    } else {
-        (11, 0)
+    let (reference_len, typed) = match layout {
+        NurbsReferenceRunLayout::PlainFour | NurbsReferenceRunLayout::PlainTwo => (11, false),
+        NurbsReferenceRunLayout::TypedFour => (51, true),
     };
-    // Offsets of the four references, the fit tolerance and the flags.
+    let expected_flag_before_second = match layout {
+        NurbsReferenceRunLayout::PlainFour => 0u8,
+        NurbsReferenceRunLayout::TypedFour | NurbsReferenceRunLayout::PlainTwo => 1u8,
+    };
     let first = base + 27;
     let tolerance_at = first + reference_len + 4;
     let second = tolerance_at + 8 + 5;
-    let third = second + reference_len;
-    let fourth = third + reference_len;
-    let flags_at = base + 88 + shift;
+    let (refs_ok, flags_at) = match layout {
+        NurbsReferenceRunLayout::PlainFour | NurbsReferenceRunLayout::TypedFour => {
+            let third = second + reference_len;
+            let fourth = third + reference_len;
+            let tail_ok = typed || payload.get(fourth + 3..fourth + 11) == Some(&[0; 8]);
+            let ok = [first, second, third, fourth]
+                .iter()
+                .all(|at| crate::bytes::local_reference_target(payload, *at, typed).is_some())
+                && tail_ok;
+            (ok, fourth + reference_len)
+        }
+        NurbsReferenceRunLayout::PlainTwo => {
+            let ok = [first, second]
+                .iter()
+                .all(|at| crate::bytes::local_reference_target(payload, *at, false).is_some())
+                && payload.get(second + reference_len..second + reference_len + 2) == Some(&[0; 2]);
+            (ok, second + reference_len + 2)
+        }
+    };
     if View::u32_le_at(payload, base + 8) != Some(3)
         || payload.get(base + 19..base + 27) != Some(&[0; 8])
-        || [first, second, third, fourth]
-            .iter()
-            .any(|at| crate::bytes::local_reference_target(payload, *at, typed).is_none())
+        || !refs_ok
         || payload.get(first + reference_len..tolerance_at) != Some(&[0; 4])
         || payload.get(tolerance_at + 8..second - 1) != Some(&[0; 4])
-        || payload.get(second - 1) != Some(&u8::from(typed))
-        || (!typed && payload.get(fourth + 3..fourth + 11) != Some(&[0; 8]))
+        || payload.get(second - 1) != Some(&expected_flag_before_second)
         || payload.get(flags_at).is_none_or(|value| *value > 1)
         || payload.get(flags_at + 1).is_none_or(|value| *value > 1)
         || payload.get(flags_at + 6..flags_at + 14)
@@ -5817,19 +5862,19 @@ fn decode_reference_run_sketch_nurbs(
         .to_string();
     let subtype_class_tag =
         crate::records::references::DesignClassTag::try_from(subtype_class_tag).ok()?;
-    let degree = View::u32_le_at(payload, base + 90 + shift)?;
+    let degree = View::u32_le_at(payload, flags_at + 2)?;
     let fit_tolerance = View::f64_le_at(payload, tolerance_at)?;
-    let knot_count = usize::try_from(View::u32_le_at(payload, base + 102 + shift)?).ok()?;
-    let knot_capacity = usize::try_from(View::u32_le_at(payload, base + 106 + shift)?).ok()?;
+    let knot_count = usize::try_from(View::u32_le_at(payload, flags_at + 14)?).ok()?;
+    let knot_capacity = usize::try_from(View::u32_le_at(payload, flags_at + 18)?).ok()?;
     if degree == 0
         || knot_capacity < knot_count
-        || View::u32_le_at(payload, base + 110 + shift)? != 8
+        || View::u32_le_at(payload, flags_at + 22)? != 8
         || knot_capacity > 100_000
     {
         return None;
     }
-    let knots = sketch_scalar_values(payload, base + 114 + shift, knot_count)?;
-    let weights_at = base + 114 + shift + knot_count * 8;
+    let knots = sketch_scalar_values(payload, flags_at + 26, knot_count)?;
+    let weights_at = flags_at + 26 + knot_count * 8;
     let weight_count = usize::try_from(View::u32_le_at(payload, weights_at)?).ok()?;
     let weight_capacity = usize::try_from(View::u32_le_at(payload, weights_at + 4)?).ok()?;
     if weight_capacity < weight_count
