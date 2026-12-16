@@ -57,6 +57,8 @@ const PROFILE_SIDE_AFTER_NAME: usize = 156;
 const DEPTH_AFTER_NAME: usize = 184;
 const AXIS_AFTER_NAME: usize = 184;
 const ANGLE_AFTER_NAME: usize = 212;
+/// The limiting planes of an extent between two planes (§6.2).
+const LIMIT_PLANES_AFTER_NAME: [usize; 2] = [268, 296];
 
 /// The extent-kind values (§6.2).
 pub(crate) const KIND_FINITE: f64 = 13.0;
@@ -73,6 +75,11 @@ const SIDE_BOTH_THROUGH: f64 = 6.0;
 
 /// A stored enumeration value equals its code within this distance.
 pub(crate) const EPS_CODE: f64 = 1e-9;
+/// The cosine between a limiting plane normal and the profile normal differs
+/// from one by no more than this.
+const EPS_LIMIT_PARALLEL: f64 = 1e-9;
+/// Two limiting planes are at least this far apart, in millimetres.
+const EPS_LIMIT_DISTANCE: f64 = 1e-6;
 /// A stored axis direction has unit length within this distance.
 const EPS_AXIS_UNIT: f64 = 1e-6;
 /// A profile point lies on the axis when its sense value is within this
@@ -313,6 +320,56 @@ fn key_point_limit(
     }))
 }
 
+/// The span between the two limiting planes of extent kind `15`: the plane
+/// farther along the profile normal ends the extent and the other starts it.
+fn between_planes(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    frame: &FrameValue,
+) -> Result<Span<Length>, String> {
+    let normal = Vector3::from(frame.z_axis);
+    let origin = frame.origin.get();
+    let mut limits = Vec::new();
+    for after in LIMIT_PLANES_AFTER_NAME {
+        let (plane, class) = named(cluster, types, slot(object, end, after)?, "limiting plane")?;
+        if class != crate::patterns::PLANE_CLASS {
+            return Err(format!("the limiting plane object is of class {class}"));
+        }
+        let plane = crate::patterns::reference_plane_of(&plane, "limiting plane")?;
+        let value = plane
+            .resolved
+            .as_ref()
+            .ok_or("the limiting plane has no position")?;
+        if Vector3::from(value.normal).dot(normal).abs() < 1.0 - EPS_LIMIT_PARALLEL {
+            return Err("a limiting plane is not parallel to the profile plane".to_owned());
+        }
+        limits.push((value.origin.get().vector_from(origin).dot(normal), plane));
+    }
+    limits.sort_by(|left, right| left.0.total_cmp(&right.0));
+    let mut limits = limits.into_iter();
+    let (Some((low, start)), Some((high, stop))) = (limits.next(), limits.next()) else {
+        return Err("the extent does not name two limiting planes".to_owned());
+    };
+    if high - low <= EPS_LIMIT_DISTANCE {
+        return Err("the limiting planes coincide".to_owned());
+    }
+    Ok(Span::Between {
+        start: Box::new(Limit::ToPlane(start)),
+        end: Box::new(Limit::ToPlane(stop)),
+    })
+}
+
+/// The frame of the placed sketch `id`.
+fn sketch_frame(ir: &CadIr, id: &SketchId) -> Option<FrameValue> {
+    let sketch = ir.design.sketches.iter().find(|sketch| &sketch.id == id)?;
+    match &sketch.plane {
+        cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) => plane.resolved.clone(),
+        _ => None,
+    }
+}
+
 fn extrude(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -320,6 +377,7 @@ fn extrude(
     end: usize,
     cut: bool,
     profiles: &[SketchId],
+    frame: Option<&FrameValue>,
 ) -> Result<FeatureOperation, String> {
     let shift = (profiles.len() - 1) * crate::sketches::LOFT_SECTION_STRIDE;
     let end = end
@@ -337,11 +395,13 @@ fn extrude(
     }
     let kind = double_slot(cluster, types, object, end, KIND_AFTER_NAME, "extent kind")?;
     if is(kind, KIND_FROM_TO) {
-        return Err(
-            "the extent runs between two limiting planes (kind 15); the planes are \
-                    not read"
-                .to_owned(),
-        );
+        let span = frame
+            .ok_or_else(|| "the profile plane has no position".to_owned())
+            .and_then(|frame| between_planes(cluster, types, object, end, frame))
+            .map_err(|reason| {
+                format!("the limiting planes of extent kind 15 do not read: {reason}")
+            })?;
+        return extrusion(profiles, span, false, cut);
     }
     let side = double_slot(cluster, types, object, end, SIDE_AFTER_NAME, "side")?;
     let through = is(kind, KIND_THROUGH_ALL) || is(kind, KIND_THROUGH_NEXT);
@@ -398,6 +458,15 @@ fn extrude(
     } else {
         return Err(format!("the extent kind {kind} is not 13, 14, 16 or 72"));
     };
+    extrusion(profiles, span, against, cut)
+}
+
+fn extrusion(
+    profiles: &[SketchId],
+    span: Span<Length>,
+    against: bool,
+    cut: bool,
+) -> Result<FeatureOperation, String> {
     Ok(FeatureOperation::Extrude(Box::new(Extrude {
         profile: profiles_selection(profiles)?,
         loops: None,
@@ -719,7 +788,18 @@ pub(crate) fn project(
                         crate::sketches::stated_sketch(ir, &id, *profile, "extrusion profile")
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let operation = extrude(cluster, types, &object, end, cut, &sketches)?;
+                let frame = sketches.first().and_then(|id| sketch_frame(ir, id));
+                let operation =
+                    extrude(cluster, types, &object, end, cut, &sketches, frame.as_ref())?;
+                if matches!(&operation, FeatureOperation::Extrude(extrude)
+                    if matches!(&extrude.span, Some(Span::Between { start, .. })
+                        if matches!(start.as_ref(), Limit::ToPlane(_))))
+                {
+                    losses.push(SolidEdgeLossCode::FeatureLimitPlanesAssumed.note(format!(
+                        "feature object {:#x}: the two reference planes after the depth slots are assumed to limit the extent",
+                        entry.object
+                    )));
+                }
                 let (key_point, both) = match &operation {
                     FeatureOperation::Extrude(extrude) => match &extrude.span {
                         Some(Span::Between { end, .. }) => {

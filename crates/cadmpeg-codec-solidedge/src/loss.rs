@@ -36,6 +36,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureExtentUnread,
     FeatureKeyPointPickAssumed,
     FeatureKeyPointSidesAssumed,
+    FeatureLimitPlanesAssumed,
     FeatureProfileCombinationAssumed,
     FeaturePatternUnread,
     FeaturePatternSenseUnread,
@@ -164,6 +165,10 @@ impl SolidEdgeLossCode {
             ),
             Self::FeatureKeyPointSidesAssumed => (
                 "feature.key-point-sides-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureLimitPlanesAssumed => (
+                "feature.limit-planes-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::FeatureKeyPointPickAssumed => (

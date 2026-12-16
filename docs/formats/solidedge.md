@@ -467,8 +467,13 @@ function or pattern feature in the feature order (§4) creates the part body.
 The extent kind is a `Double Value Object`. Value `13` is a finite extent,
 value `14` ends at the next face, value `15` runs between two limiting
 planes, and value `16` is an extent through all material. A feature of kind
-`15` names no side and no depth object; the decoder does not read its
-limiting planes and charges `feature.extent-unread`.
+`15` names no side and no depth object. Its slots at name-end + 268 and
++ 296 name two `ReferencePlaneObject` objects (§8.2) parallel to the profile
+plane. The decoder reads them as the limits: the plane farther along the
+profile normal ends the extent, and the other starts it. It charges
+`feature.limit-planes-assumed`. A plane of another class, a tilted plane, or
+two planes at one position leave the feature unresolved with
+`feature.extent-unread`.
 
 The side is a `Double Value Object`. Value `2` extends the feature along the
 profile normal `A` (§5.1), value `1` extends it against the normal, and

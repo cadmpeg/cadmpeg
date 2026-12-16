@@ -244,6 +244,54 @@ fn from_to_extent_stays_unresolved_with_its_kind() {
     assert!(notes[0].message.contains("kind 15"), "{}", notes[0].message);
 }
 
+fn between(planes: [([f64; 3], [f64; 3]); 2]) -> DecodeResult {
+    decode(crate::test_support::limit_plane_document(
+        CUTOUT,
+        &XY,
+        &square(),
+        planes,
+    ))
+}
+
+#[test]
+fn an_extent_between_two_planes_starts_at_the_lower_one_in_either_order() {
+    let planes = [
+        ([0.0, 0.0, 0.004], [0.0, 0.0, 1.0]),
+        ([0.5, 0.0, -0.003], [0.0, 0.0, -1.0]),
+    ];
+    for planes in [planes, [planes[1], planes[0]]] {
+        let result = between(planes);
+        let extrude = extrude_of(&result);
+        assert!(!reversed(extrude));
+        assert!(is_cut(extrude));
+        let Some(Span::Between { start, end }) = &extrude.span else {
+            panic!("expected a span between two limits")
+        };
+        for (limit, height) in [(start, -3.0), (end, 4.0)] {
+            let Limit::ToPlane(plane) = limit.as_ref() else {
+                panic!("expected a plane limit")
+            };
+            let origin = plane.resolved.as_ref().unwrap().origin.get();
+            assert!((origin.z - height).abs() < EPS_VALUE);
+        }
+        assert_eq!(design_errors(&result), Vec::<String>::new());
+        assert!(codes(&result).contains(&"feature.limit-planes-assumed".to_owned()));
+        assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+    }
+}
+
+#[test]
+fn limiting_planes_that_tilt_or_coincide_leave_the_extent_unread() {
+    for second in [
+        ([0.0, 0.0, 0.004], [0.0, 1.0, 0.0]),
+        ([0.2, 0.1, 0.004], [0.0, 0.0, 1.0]),
+    ] {
+        let result = between([([0.0, 0.0, 0.004], [0.0, 0.0, 1.0]), second]);
+        assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+        assert!(!codes(&result).contains(&"feature.limit-planes-assumed".to_owned()));
+    }
+}
+
 #[test]
 fn finite_cutout_against_the_normal() {
     let result = extrusion(CUTOUT, 13.0, 1.0, Slot::Dim(0.004));

@@ -1101,6 +1101,38 @@ fn slot_object(id: u32, slot: Slot) -> Option<Object> {
     })
 }
 
+/// [`extent_document`] of an extent between two planes, each a point in
+/// metres and a normal.
+pub(crate) fn limit_plane_document(
+    function: &str,
+    frame: &ProfileFrame,
+    members: &[Member2d],
+    planes: [([f64; 3], [f64; 3]); 2],
+) -> Vec<u8> {
+    let mut body = part_body_with_profile(function, 72, EXTENT_SET + 1);
+    let end = body.len() - 72 - 4;
+    body.resize(end + 300 + 4, 0);
+    let mut extra = profile_group(EXTENT_SET, frame, 1, 200, members);
+    body[end + 100..end + 104].copy_from_slice(&SLOT_OBJECT.to_le_bytes());
+    extra.extend(slot_object(SLOT_OBJECT, Slot::Double(15.0)));
+    for (id, after, (point, normal)) in [
+        (SLOT_OBJECT + 1, 268, planes[0]),
+        (SLOT_OBJECT + 2, 296, planes[1]),
+    ] {
+        body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+        let mut plane = vec![0_u8; 61 - 8];
+        put_reals(&mut plane, 13, &point);
+        put_reals(&mut plane, 37, &normal);
+        extra.push(Object {
+            id,
+            form: 0,
+            flags: 0,
+            body: plane,
+        });
+    }
+    feature_with_groups(body, extra, &EXTENT_CLASSES)
+}
+
 /// A document with one feature of `function` whose profile is a group of
 /// `members` on `frame` and whose slots hold `slots`. The feature is object
 /// 10.

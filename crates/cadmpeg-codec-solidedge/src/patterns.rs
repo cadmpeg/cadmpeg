@@ -49,8 +49,8 @@ const ARC_CLASS: &str = "CLSID_JArc2d";
 /// group of no seeds; the identifier stands at this offset plus 4 per seed
 /// (§8.2).
 const MIRROR_PLANE_BASE: usize = 325;
-/// The class of a mirror plane.
-const PLANE_CLASS: &str = "ReferencePlaneObject";
+/// The class of a mirror plane and of a limiting plane.
+pub(crate) const PLANE_CLASS: &str = "ReferencePlaneObject";
 
 /// The class GUID `{0145EEC0-1602-11CE-B7EE-08003601E53B}` in stored byte
 /// order, after whose last occurrence in a pattern object the parameters
@@ -344,21 +344,24 @@ fn read_pattern(
 }
 
 /// The plane of a `ReferencePlaneObject` as a construction, in millimetres.
-fn mirror_plane(object: &Object<'_>) -> Result<Construction<kinds::Plane>, String> {
+pub(crate) fn reference_plane_of(
+    object: &Object<'_>,
+    what: &str,
+) -> Result<Construction<kinds::Plane>, String> {
     let at = |base: usize| -> Result<Vector3, String> {
         let get = |index: usize| {
             index
                 .checked_mul(REAL)
                 .and_then(|bytes| base.checked_add(bytes))
                 .ok_or_else(|| "an offset overflows".to_owned())
-                .and_then(|offset| real_at(object, offset, "mirror plane"))
+                .and_then(|offset| real_at(object, offset, what))
         };
         Ok(Vector3::new(get(0)?, get(1)?, get(2)?))
     };
     let point = at(reference_plane::POINT)?;
     let normal = at(reference_plane::NORMAL)?;
     if (normal.norm() - 1.0).abs() > EPS_NORMAL_UNIT {
-        return Err("the mirror plane normal is not a unit vector".to_owned());
+        return Err(format!("the {what} normal is not a unit vector"));
     }
     let basis = if normal.x.abs() <= normal.y.abs() && normal.x.abs() <= normal.z.abs() {
         Vector3::new(1.0, 0.0, 0.0)
@@ -375,9 +378,9 @@ fn mirror_plane(object: &Object<'_>) -> Result<Construction<kinds::Plane>, Strin
                 point.z * MM_PER_M,
             ))?,
             normal: UnitVector3::normalized(normal)
-                .ok_or_else(|| "the mirror plane normal is not a unit vector".to_owned())?,
+                .ok_or_else(|| format!("the {what} normal is not a unit vector"))?,
             x_axis: UnitVector3::normalized(normal.cross(basis))
-                .ok_or_else(|| "the mirror plane frame is degenerate".to_owned())?,
+                .ok_or_else(|| format!("the {what} frame is degenerate"))?,
         }),
         ..construction::empty()
     })
@@ -423,7 +426,7 @@ fn read_mirror(
         return Err(format!("the mirror plane object is of class {class}"));
     }
     let layout = PatternLayout::Mirror(MirrorLayout {
-        plane: mirror_plane(&plane)?,
+        plane: reference_plane_of(&plane, "mirror plane")?,
         stitch_tolerance: None,
     });
     Ok(pattern(seeds(&ids)?, layout))
