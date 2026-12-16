@@ -304,7 +304,7 @@ pub(crate) mod dimension_older_402 {
 
 /// Byte offsets for the `hole_prop_data` record.
 ///
-/// Spec §7.2. Record length 80 B.
+/// Spec §7.2. Record length 100 B.
 pub(crate) mod hole_prop_data {
     /// Offset of `hole_type` (`u32`, little-endian). Spec §7.2.
     pub(crate) const HOLE_TYPE: usize = 8;
@@ -318,6 +318,8 @@ pub(crate) mod hole_prop_data {
     pub(crate) const SINK_ANGLE: usize = 36;
     /// Offset of `depth` (`f64`, little-endian). Spec §7.2.
     pub(crate) const DEPTH: usize = 72;
+    /// Offset of `thread_depth` (`f64`, little-endian). Spec §7.2.
+    pub(crate) const THREAD_DEPTH: usize = 92;
 }
 
 /// Byte offsets for the `hole_2d` record.
@@ -328,6 +330,18 @@ pub(crate) mod hole_2d {
     pub(crate) const X: usize = 8;
     /// Offset of `y` (`f64`, little-endian). Spec §7.2.
     pub(crate) const Y: usize = 16;
+}
+
+/// Byte offsets for the `hole_thread` record.
+///
+/// Spec §7.2. Record length 1073 B.
+pub(crate) mod hole_thread {
+    /// Offset of `minor_diameter` (`f64`, little-endian). Spec §7.2.
+    pub(crate) const MINOR_DIAMETER: usize = 1053;
+    /// Offset of `major_diameter` (`f64`, little-endian). Spec §7.2.
+    pub(crate) const MAJOR_DIAMETER: usize = 1061;
+    /// Offset of `designation_length` (`u32`, little-endian). Spec §7.2.
+    pub(crate) const DESIGNATION_LENGTH: usize = 1069;
 }
 
 /// Byte offsets for the `ref_axis` record.
@@ -356,14 +370,12 @@ pub(crate) mod pattern_group {
 
 /// Byte offsets for the `mirror_group` record.
 ///
-/// Spec §8.2. Record length 333 B.
+/// Spec §8.2. Record length 329 B.
 pub(crate) mod mirror_group {
     /// Offset of `seed_count` (`u32`, little-endian). Spec §8.2.
     pub(crate) const SEED_COUNT: usize = 92;
     /// Offset of `first_seed` (`u32`, little-endian). Spec §8.2.
     pub(crate) const FIRST_SEED: usize = 96;
-    /// Offset of `plane` (`u32`, little-endian). Spec §8.2.
-    pub(crate) const PLANE: usize = 329;
 }
 
 /// Byte offsets for the `reference_plane` record.
