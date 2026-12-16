@@ -129,6 +129,24 @@ pub(crate) struct Change<'a> {
     pub(crate) placement: Option<PlacedState>,
 }
 
+pub(crate) fn cover_interval<'a>(change: Change<'a>, interval: &[PlacedState]) -> Vec<Change<'a>> {
+    let covered = interval
+        .iter()
+        .filter(|state| {
+            change
+                .placement
+                .is_some_and(|end| end.history == state.history)
+        })
+        .map(|state| Change {
+            feature: change.feature,
+            ordinal: change.ordinal,
+            bodies: change.bodies,
+            placement: Some(*state),
+        })
+        .collect::<Vec<_>>();
+    std::iter::once(change).chain(covered).collect()
+}
+
 pub(crate) fn collect(
     changes: &[Change<'_>],
     histories: &[AsmHistory],

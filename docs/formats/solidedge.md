@@ -389,13 +389,44 @@ profile items.
 
 A `CLSID_JMPart` feature with function `JMProtrusionFunction`,
 `JMCutoutFunction`, `JMRevolvedProtrusionFunction`,
-`JMMultiSweepProtrusionFunction`, `JMLoftedProtrusionFunction` or
-`JMBaseTabFunction` stores the identifier of its profile as the `u32` 72
-bytes after the end of its function name (§4.2). A feature with function
+`JMMultiSweepProtrusionFunction` or `JMBaseTabFunction` stores the identifier
+of its profile as the `u32` 72 bytes after the end of its function name
+(§4.2). For
+`JMMultiSweepProtrusionFunction` that profile is the sweep path, and the
+`u32` 104 bytes after the end of the function name is the identifier of the
+section profile. A feature with function
 `JMHoleFunction`, `JMFlangeFunction` or `JMFastPatternFunction` stores it 68
 bytes after the end of its function name. The identifier names a
 `CLSID_JProfile` object, or a `CLSID_JPatternProfile` object for a pattern
 profile. At most one feature names a profile.
+
+A feature with function `JMLoftedProtrusionFunction` stores the identifiers
+of its section profiles in loft order. The first is the `u32` 72 bytes after
+the end of its function name. Each later one is 20 bytes after the one
+before it, and each entry is a `u32` identifier followed by 16 bytes. The
+list ends at the first entry whose identifier does not name a
+`CLSID_JProfile` object. Each section lies on the frame of its profile
+(§5.1), and its curves are in that frame (§5.2).
+
+The section count `n` is the `u32` 64 bytes after the end of the function
+name. The `u32` `0x80000010` is 60 bytes after that end, and the `u32`
+`0x80000000` is 68 bytes after it. After the section list a loft stores 12
+bytes of reference words and the identifier of a `CLSID_JMVertexMap` object at
+84 + 20·`n` bytes after the end of the function name.
+
+The guide count `g` is the `u32` 440 + 20·`n` bytes after the end of the
+function name. The `u32` `0x80000010` is 4 bytes before it and the `u32`
+`0x80000000` is 4 bytes after it. The identifiers of the guide curves follow
+in the same entry form as the sections: the first is 8 bytes after the count,
+and each later one is 20 bytes after the one before it. Each names a
+`CLSID_JProfile` object. A loft with no guide curve stores `0`. A guide
+profile lies on its own frame (§5.1), and its curves are in that frame
+(§5.2).
+
+Two `Double Value Object` identifiers are 140 + 20·`n` and 224 + 20·`n` bytes
+after the end of the function name. Both store `44` for an open loft and both
+store `47` for a closed loft. A closed loft has one periodic face through the
+sections.
 
 ## 6. Feature extents
 
@@ -457,7 +488,7 @@ object offset 12 is `3`. The three `f64` at offset 13 are a point on the
 axis in model space, and the three `f64` at offset 37 are the unit axis
 direction. The sweep angle is a `Double Value Object` or a `CLSID_JDim`.
 
-## 7. Holes, rounds and chamfers
+## 7. Holes, rounds, chamfers and thin walls
 
 ### 7.1 Dimension values
 
@@ -498,6 +529,32 @@ A `CLSID_JMHolePropData` object stores:
 | 28 | `f64` counterbore depth |
 | 36 | `f64` countersink angle, in degrees |
 | 72 | `f64` hole depth |
+| 92 | `f64` thread depth, in millimetres |
+| 1053 | `f64` thread minor diameter, in millimetres |
+| 1061 | `f64` thread major diameter, in millimetres |
+| 1069 | `u32` thread designation length `k`, in UTF-16 code units |
+| 1073 | `k` UTF-16LE code units: the thread designation |
+
+A hole of type `3` can store a counterbore diameter and depth at offsets 20
+and 28, together with the thread depth at offset 92.
+
+A hole of type `3` is threaded with the stored thread. A hole of another
+type can keep thread values from an earlier type; they do not apply. The
+thread depth at offset 92 is stored for every hole type. It does not change
+the solid. The field that stores the thread depth method is not known
+(DR-1027). The decoder states the depth as a blind thread length and reports
+`feature.thread-depth-assumed`.
+
+A hole of type `0` can store a counterbore diameter and depth at offsets 20
+and 28. They do not apply, and the hole removes a bore only.
+
+A hole of type `2` removes a bore of the diameter at offset 12 and a
+counterbore of the diameter at offset 20. The depth of the counterbore is the
+dimension of slot 124, or the `f64` at offset 28 when the slot is `0`. Both
+start at the profile plane. The depth of the hole is measured from the
+profile plane and includes the counterbore depth. A tapped hole with no
+selected thread has the type of its hole shape, `2` with a counterbore and `0`
+without one, and it stores `-1` at offsets 1053 and 1061.
 
 ### 7.3 Rounds
 
@@ -520,7 +577,7 @@ radius slot of the set holds `0`. The vertex proxies follow: `m` consecutive
 `CLSID_JMTopologyProxy` identifiers, 20 bytes apart, start 168 bytes after the
 name. The `m` radii follow: `m` `CLSID_JDim` identifiers, 20 bytes apart, start
 12 bytes after the last vertex proxy. Vertex `j` and radius `j` form one
-station. A vertex proxy (§7.5) holds an end point of the edge of the set. The
+station. A vertex proxy (§7.6) holds an end point of the edge of the set. The
 station is at the start of the edge when the vertex is the start point of the
 edge, and at its end when the vertex is the end point. The stored vertex
 order does not follow the direction of the edge.
@@ -538,15 +595,30 @@ object identifiers after the end of its function name:
 | 156 | the first setback, a `CLSID_JDim` |
 | 184 | the second setback or the angle, a `CLSID_JDim`, or `0` |
 
-Chamfer type `41` has one setback on both faces. Type `43` has two setbacks.
-Type `42` has a setback and an angle.
+Chamfer type `41` has one setback on both faces. Type `43` has two setbacks;
+the first setback is on the reference face. Type `42` has a setback on the
+reference face and an angle from it.
 
 In a chamfer of type `43`, the reference slot selects the planar face on which
 the first setback is measured. The second setback is measured on the other face
 at the edge. The slot selects the same face when the two setbacks exchange
 values.
 
-### 7.5 Topology proxies
+### 7.5 Thin walls
+
+A `CLSID_JMPart` feature with function `JMThinwallAssocFunctionNew` stores
+these object identifiers after the end of its function name:
+
+| Bytes after the name | Object |
+| ---: | --- |
+| 68 | the thin-wall type, a `Double Value Object` |
+| 96 | the wall thickness, a `CLSID_JDim` |
+| 124 | the `CLSID_JMTopologyProxy` of the open faces |
+
+Type `4` hollows the body inward by the thickness, with the open faces
+removed.
+
+### 7.6 Topology proxies
 
 A `CLSID_JMTopologyProxy` object holds the geometry of the entity it selects,
 in the part frame and in metres. The geometry class identifier is the first
@@ -570,11 +642,10 @@ The arc starts at `t` = `0` and ends at the end angle.
 The end point of a straight edge is the start point plus the length times the
 direction. The unit normal of a planar face points out of the material.
 
-### 7.6 Thin walls
-
-A `CLSID_JMPart` feature with function `JMThinwallAssocFunctionNew` stores a
-`CLSID_JMTopologyProxy` of its open faces after the end of its function name.
-DR-1021 records the position of the proxy and the faces after the first.
+A proxy of 559 bytes that selects a straight edge holds the geometry class
+identifier at object offset 104, so that its geometry record starts at offset
+120 and the edge start point, the unit direction and the length are at object
+offsets 121, 145 and 177.
 
 ## 8. Patterns and mirrors
 
@@ -614,7 +685,8 @@ direction, and the second count and spacing along the second direction.
 A circular pattern references one `CLSID_JArc2d` object. Its centre is on
 the pattern axis, which is normal to the profile plane. The first count is
 the number of instances, and the angle between instances is the
-`f64` at `E` + 34.
+`f64` at `E` + 34. The instances follow the seed counter-clockwise about
+the profile normal `A` (§5.1).
 
 All values are in profile coordinates, metres and radians.
 
@@ -627,7 +699,7 @@ stores:
 | ---: | --- |
 | 92 | `u32` seed count `c` |
 | 96 | `c` `u32` seed feature identifiers |
-| 329 | for `c` = 1, `u32` identifier of the mirror plane |
+| 325 + 4·`c` | `u32` identifier of the mirror plane |
 
 The mirror plane is a `ReferencePlaneObject`, the plane about which the seed
 is mirrored. Its object stores three `f64` at offset 13, a point on the plane,
@@ -728,7 +800,8 @@ entry stores:
 An occurrence that the references collection (§9.1) lists and the stream
 does not list is suppressed. Its `CLSID_JAsmReference` object and the
 references collection are the same as for an active occurrence. A hidden
-occurrence keeps its entry.
+occurrence keeps its entry. The entry also holds a `u32` at offset 4,
+`u32` `0x80000027` at offset 12, and a `u32` sequence number at offset 16.
 
 ### 9.5 Relation list
 
@@ -924,6 +997,25 @@ Occurrence references name `CLSID_JAsmReference` objects. Pick identifiers
 name `CLSID_JMembassy` objects.
 The `u32` at offset 40 holds the relation state. A change of only the
 suppression state changes bytes 0, 1 and 3 of this word.
+
+### 9.12 Occurrence visibility
+
+The stream `IOT/Default` of an assembly states which occurrences are hidden.
+It has `108 + 12 m` bytes, where `m` is the number of hidden occurrences. The
+first 104 bytes are a header that states no visibility. The `u32` `m` is at
+offset 104. `m` records of 12 bytes follow, from offset 108:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `u32` `0x40000002` |
+| 4 | `u32` `0` |
+| 8 | `u32` identifier of a hidden `CLSID_JAsmReference` object (§9.2) |
+
+An occurrence is hidden if and only if a record names its object. The records
+are in the order of the occurrence list (§9.1). An assembly with no hidden
+occurrence has `m` `0`. Hiding an occurrence leaves its
+`CLSID_JAsmReference` object, `JAsmRefAttr`, `JSitesList` and `PSMroots`
+unchanged. The stream `JVisibleData` states no visibility.
 
 ## 10. Kernel stream map
 
