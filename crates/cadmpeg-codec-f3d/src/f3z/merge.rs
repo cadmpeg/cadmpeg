@@ -2356,6 +2356,9 @@ pub(super) fn rescope_record(
     arena: &str,
     scope: &dyn Fn(&str) -> Option<String>,
 ) -> Result<NativeRecord, CodecError> {
+    if let Some(fast) = try_rescope_record_fast(ctx, record, arena, scope) {
+        return fast;
+    }
     let mut fields = record.fields()?;
     rescope_typed_fields(ctx, arena, &mut fields, scope)?;
     rescope_native_reference_fields(ctx, arena, &mut fields, scope)?;
@@ -2365,6 +2368,244 @@ pub(super) fn rescope_record(
         fields,
     )
     .map_err(CodecError::from)
+}
+
+fn scalar_arena_spec(arena: &str) -> Option<(bool, &'static [&'static str])> {
+    match arena {
+        "body_visibilities" | "design_body_bindings" => Some((true, &["body"])),
+        "asm_bulletin_boards"
+        | "asm_delta_states"
+        | "asm_entity_changes"
+        | "asm_face_boundaries"
+        | "asm_history_records" => Some((false, &["parent"])),
+        "body_native_keys" | "transform_hints" => Some((false, &["body"])),
+        "edge_continuities" | "tolerant_edge_tails" => Some((false, &["edge"])),
+        "edge_ownerships" => Some((false, &["edge", "owner_coedge"])),
+        "face_native_keys" | "face_sidedness" => Some((false, &["face"])),
+        "mesh_surface_sentinels" => Some((false, &["surface"])),
+        "tolerant_coedge_parameters" => Some((false, &["coedge"])),
+        "tolerant_vertex_tails" => Some((false, &["vertex"])),
+        "vertex_ownerships" => Some((false, &["owning_edge", "vertex"])),
+        // Complex / nested / array arenas walk their typed & nested fields via DOM.
+        "creation_timestamps"
+        | "persistent_design_links"
+        | "persistent_subentity_tags"
+        | "sketch_curve_links"
+        | "design_body_recipe_operands"
+        | "design_dimension_recipe_records"
+        | "design_edge_operands"
+        | "design_edge_treatment_vertex_operands"
+        | "design_face_operands"
+        | "design_parameter_scopes"
+        | "design_body_bounds"
+        | "design_construction_operand_groups"
+        | "design_extrude_selection_members"
+        | "design_edge_identity_operands"
+        | "design_parameter_companions"
+        | "unknowns"
+        | "wire_topologies"
+        | "design_entity_selection_operands"
+        | "design_mesh_features"
+        | "xref_references"
+        | "design_hidden_occurrences" => None,
+        _ => Some((false, &[])),
+    }
+}
+
+fn scan_json_string(s: &str, start: usize) -> Option<(usize, std::borrow::Cow<'_, str>)> {
+    let bytes = s.as_bytes();
+    if bytes.get(start) != Some(&b'"') {
+        return None;
+    }
+    let mut i = start + 1;
+    let mut has_escape = false;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                has_escape = true;
+                i += 2;
+            }
+            b'"' => {
+                let end = i + 1;
+                if !has_escape {
+                    return Some((end, std::borrow::Cow::Borrowed(&s[start + 1..i])));
+                }
+                let decoded: String =
+                    cadmpeg_core::serde_erase::from_json_str(&s[start..end]).ok()?;
+                return Some((end, std::borrow::Cow::Owned(decoded)));
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+fn push_json_string(out: &mut String, value: &str) {
+    if value.bytes().all(|b| b >= 0x20 && b != b'"' && b != b'\\') {
+        out.push('"');
+        out.push_str(value);
+        out.push('"');
+    } else if let Ok(encoded) = cadmpeg_core::serde_erase::to_json_string(value) {
+        out.push_str(&encoded);
+    }
+}
+
+fn skip_json_value_tracking_depth(
+    bytes: &[u8],
+    start: usize,
+    depth: &mut usize,
+    max_depth: &mut usize,
+) -> Option<usize> {
+    let first = *bytes.get(start)?;
+    if first == b'"' {
+        let mut i = start + 1;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\\' => i += 2,
+                b'"' => return Some(i + 1),
+                _ => i += 1,
+            }
+        }
+        return None;
+    }
+    if first == b'{' || first == b'[' {
+        let base_depth = *depth;
+        let mut i = start;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'"' => {
+                    i += 1;
+                    while i < bytes.len() {
+                        match bytes[i] {
+                            b'\\' => i += 2,
+                            b'"' => {
+                                i += 1;
+                                break;
+                            }
+                            _ => i += 1,
+                        }
+                    }
+                }
+                b'{' | b'[' => {
+                    *depth += 1;
+                    if *depth > *max_depth {
+                        *max_depth = *depth;
+                    }
+                    i += 1;
+                }
+                b'}' | b']' => {
+                    *depth = depth.checked_sub(1)?;
+                    i += 1;
+                    if *depth == base_depth {
+                        return Some(i);
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+        return None;
+    }
+    let mut i = start + 1;
+    while i < bytes.len() {
+        if matches!(bytes[i], b',' | b'}' | b']') {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn try_rescope_record_fast(
+    ctx: &DecodeContext<'_>,
+    record: &NativeRecord,
+    arena: &str,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Option<Result<NativeRecord, CodecError>> {
+    let (typed_check, target_fields) = scalar_arena_spec(arena)?;
+    let full = serde_json::to_string(record).ok()?;
+    let s = full.as_str();
+    let bytes = s.as_bytes();
+    if bytes.first() != Some(&b'{') || bytes.last() != Some(&b'}') {
+        return None;
+    }
+
+    let id_str = scope(record.id()).unwrap_or_else(|| record.id().to_string());
+    let new_id = match cadmpeg_ir::ids::Identity::new(id_str).map_err(CodecError::malformed) {
+        Ok(id) => id,
+        Err(err) => return Some(Err(err)),
+    };
+
+    let mut depth = 1_usize;
+    let mut max_depth = 1_usize;
+    let mut pos = 1_usize;
+    let mut first = true;
+    let mut out = String::new();
+    let mut copy_from = 0_usize;
+
+    while pos < bytes.len() {
+        if bytes[pos] == b'}' {
+            pos += 1;
+            depth -= 1;
+            break;
+        }
+        if !first {
+            if bytes[pos] != b',' {
+                return None;
+            }
+            pos += 1;
+        }
+        first = false;
+        let (after_key, key) = scan_json_string(s, pos)?;
+        if bytes.get(after_key) != Some(&b':') {
+            return None;
+        }
+        let val_start = after_key + 1;
+        if key == "id" {
+            let (val_end, _) = scan_json_string(s, val_start)?;
+            if new_id.as_str() != record.id() {
+                if out.is_empty() {
+                    out.reserve(s.len());
+                }
+                out.push_str(&s[copy_from..val_start]);
+                push_json_string(&mut out, new_id.as_str());
+                copy_from = val_end;
+            }
+            pos = val_end;
+        } else if target_fields.contains(&key.as_ref()) && bytes.get(val_start) == Some(&b'"') {
+            let (val_end, val_str) = scan_json_string(s, val_start)?;
+            if let Some(rescoped) = scope(&val_str) {
+                if typed_check {
+                    if let Err(err) =
+                        cadmpeg_ir::ids::Identity::new(&rescoped).map_err(CodecError::malformed)
+                    {
+                        return Some(Err(err));
+                    }
+                }
+                if out.is_empty() {
+                    out.reserve(s.len());
+                }
+                out.push_str(&s[copy_from..val_start]);
+                push_json_string(&mut out, &rescoped);
+                copy_from = val_end;
+            }
+            pos = val_end;
+        } else {
+            pos = skip_json_value_tracking_depth(bytes, val_start, &mut depth, &mut max_depth)?;
+        }
+    }
+    if pos != bytes.len() || depth != 0 {
+        return None;
+    }
+
+    if copy_from == 0 {
+        s.clone_into(&mut out);
+    } else {
+        out.push_str(&s[copy_from..]);
+    }
+    Some(
+        NativeRecord::from_canonical_identity(ctx, new_id, out, max_depth)
+            .map_err(CodecError::from),
+    )
 }
 
 fn scope_typed_identity_value(

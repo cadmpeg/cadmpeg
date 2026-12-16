@@ -168,8 +168,9 @@ fn holed_change(change: impl FnOnce(&mut BTreeMap<i64, Record>) -> Slots) -> Sta
 }
 
 fn set_ref(records: &mut BTreeMap<i64, Record>, slot: i64, field: usize, reference: i64) {
-    std::sync::Arc::make_mut(&mut records.get_mut(&slot).unwrap().tokens)[field] =
-        Token::Ref(reference);
+    records.get_mut(&slot).unwrap().tokens.with_mut(|tokens| {
+        tokens[field] = Token::Ref(reference);
+    });
 }
 
 fn compare_step(
@@ -678,7 +679,9 @@ fn shell_change_outside_its_wire_links_stays_incremental() {
         (32, refs(32, "edge", &[(3, 15), (5, 15), (8, 17)])),
     ]);
     let mut b = a.clone();
-    std::sync::Arc::make_mut(&mut b.get_mut(&3).unwrap().tokens)[11] = Token::Long(1);
+    b.get_mut(&3).unwrap().tokens.with_mut(|tokens| {
+        tokens[11] = Token::Long(1);
+    });
     let stats = compare_step(&a, &b, &Slots::from([3]), None);
     assert_eq!(stats.fallbacks.get("wire-change"), None);
     assert!(
@@ -777,7 +780,9 @@ fn inherited_attribute_insertion_updates_its_owner_unit() {
     incremental_change(|b| {
         b.insert(40, refs(40, "color-attrib", &[(4, 20)]));
         // A current attribute has an integer marker after the reserved ref.
-        std::sync::Arc::make_mut(&mut b.get_mut(&40).unwrap().tokens)[1] = Token::Long(0);
+        b.get_mut(&40).unwrap().tokens.with_mut(|tokens| {
+            tokens[1] = Token::Long(0);
+        });
         Slots::from([40])
     });
 }
@@ -876,8 +881,9 @@ fn definition_content_change_dirties_unchanged_reference() {
     append_subtype(&mut a, 11, "example", 0);
     append_subtype(&mut a, 21, "ref", 0);
     let mut b = a.clone();
-    let tokens = std::sync::Arc::make_mut(&mut b.get_mut(&11).unwrap().tokens);
-    tokens[6] = Token::Long(1);
+    b.get_mut(&11).unwrap().tokens.with_mut(|tokens| {
+        tokens[6] = Token::Long(1);
+    });
     let changed = Slots::from([11]);
     assert_reference_dirty(&a, &b, &changed);
     let stats = compare_step(&a, &b, &changed, None);
@@ -892,7 +898,9 @@ fn definition_reference_dependencies_propagate_between_records() {
     append_subtype(&mut a, 17, "ref", 0);
     append_subtype(&mut a, 21, "ref", 1);
     let mut b = a.clone();
-    std::sync::Arc::make_mut(&mut b.get_mut(&11).unwrap().tokens)[6] = Token::Long(1);
+    b.get_mut(&11).unwrap().tokens.with_mut(|tokens| {
+        tokens[6] = Token::Long(1);
+    });
     let changed = Slots::from([11]);
     assert_reference_dirty(&a, &b, &changed);
     let stats = compare_step(&a, &b, &changed, None);
@@ -905,7 +913,9 @@ fn face_attribute_change_keeps_container_membership_and_reads_current_records() 
     let mut b = a.clone();
     set_ref(&mut b, 10, 0, 40);
     b.insert(40, refs(40, "color-attrib", &[(4, 10)]));
-    std::sync::Arc::make_mut(&mut b.get_mut(&40).unwrap().tokens)[1] = Token::Long(0);
+    b.get_mut(&40).unwrap().tokens.with_mut(|tokens| {
+        tokens[1] = Token::Long(0);
+    });
     let changed = Slots::from([10, 40]);
     let stats = compare_step(&a, &b, &changed, None);
     assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
@@ -1304,7 +1314,9 @@ fn container_unit_merge_diff_and_single_body_borrow() {
     // Face 10 attribute edit reuses container membership via single-body borrow fast path.
     set_ref(&mut b, 10, 0, 40);
     b.insert(40, refs(40, "color-attrib", &[(4, 10)]));
-    std::sync::Arc::make_mut(&mut b.get_mut(&40).unwrap().tokens)[1] = Token::Long(0);
+    b.get_mut(&40).unwrap().tokens.with_mut(|tokens| {
+        tokens[1] = Token::Long(0);
+    });
 
     // Step 2 adds a new shell slot 4 into body 1's closure, exercising container merge-diff.
     let mut c = b.clone();
@@ -1496,4 +1508,51 @@ fn over_budget_and_parallel_refusal_parity() {
     assert!(serial_work.exhausted());
     assert!(serial_states.iter().all(|s| s.transition.is_none()));
     assert_eq!(serial_stats.decoded_records, 0);
+}
+
+#[test]
+fn binder_update_ids_btreemap_maintains_sorted_definition_slots_and_counts() {
+    let mut records = BTreeMap::new();
+    for slot in [11_i64, 17, 21] {
+        records.insert(slot, refs(slot, "edge", &[]));
+    }
+    append_subtype(&mut records, 17, "second", 0);
+    append_subtype(&mut records, 11, "first", 0);
+    append_subtype(&mut records, 21, "ref", 1);
+
+    let archive: crate::history_records::archive::HistoricalRecordArchive =
+        records.into_iter().collect();
+    let versions: crate::history_records::fast_map::FastMap<i64, i64> =
+        [(11, 11), (17, 17), (21, 21)].into_iter().collect();
+    let budget = cadmpeg_core::decode::WorkBudget::new(1024);
+    let mut binder = super::Binder::new(&archive, None, &budget);
+    binder
+        .update(&Slots::from([11, 17, 21]), &versions)
+        .expect("initial update");
+    assert_eq!(binder.definitions_len, 2);
+    assert_eq!(
+        binder.definitions.keys().copied().collect::<Vec<_>>(),
+        [11, 17]
+    );
+    assert_eq!(
+        binder.resolution_changes(&Slots::from([11]), &versions),
+        Slots::from([11])
+    );
+
+    // Removing slot 11 definitions shrinks global definition count and invalidates ref offsets.
+    let mut next_versions = versions;
+    let mut stripped_archive = archive;
+    stripped_archive.insert(111, refs(11, "edge", &[]));
+    let mut binder = super::Binder::new(&stripped_archive, None, &budget);
+    binder
+        .update(&Slots::from([11, 17, 21]), &next_versions)
+        .expect("init");
+    next_versions.insert(11, 111);
+    let affected = binder.resolution_changes(&Slots::from([11]), &next_versions);
+    assert_eq!(affected, Slots::from([11, 21]));
+    binder
+        .update(&Slots::from([11]), &next_versions)
+        .expect("remove defs");
+    assert_eq!(binder.definitions_len, 1);
+    assert_eq!(binder.definitions.keys().copied().collect::<Vec<_>>(), [17]);
 }
