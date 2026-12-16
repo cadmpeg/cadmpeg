@@ -75,19 +75,6 @@ impl InputDescriptor {
         }
     }
 
-    pub(crate) fn scan_compound_match(
-        &self,
-        entries: &[cadmpeg_container::compound::scan::ScanCompoundEntry],
-        budget: &cadmpeg_core::scan::ScanBudget<'_>,
-    ) -> Result<bool, cadmpeg_core::scan::StopReason> {
-        if let InputKind::Native { native, .. } = &self.kind {
-            if let Some(probe) = native.compound_scan_probe {
-                return probe(entries, budget);
-            }
-        }
-        Ok(false)
-    }
-
     pub(crate) fn scan(
         &self,
         input: View<'_>,
@@ -619,7 +606,7 @@ mod tests {
             .descriptors()
             .find(|descriptor| descriptor.format_id().as_str() == "solidedge")
             .expect("Solid Edge descriptor exists");
-        assert_eq!(descriptor.extensions(), ["par", "psm", "asm"]);
+        assert_eq!(descriptor.extensions(), ["par", "psm", "asm", "dft"]);
         assert!(descriptor.codec().is_some());
         assert!(crate::Format::from_name("solidedge")
             .expect("registry loads")

@@ -13,11 +13,11 @@ use super::face_resolution::{
     resolve_split_tool_face, resolve_thread_face_by_transition,
     select_legacy_extrude_face_candidate, LegacyFaceResolution,
 };
-use super::history_states::StateLookup;
 use super::profile_face_groups::bind_profile_face_group_cardinality;
 use super::projection_was_finalized;
 use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::TopologyQueryCache;
+use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -67,6 +67,7 @@ enum RecipeReading {
     /// Its nodes bind several complete face boundaries, and one of them binds
     /// faces that carry every persistent name of their operands.
     EveryName,
+    StaleReference,
 }
 
 fn select_recipe_face(
@@ -78,6 +79,9 @@ fn select_recipe_face(
     operand.resolved_face_slots = vec![face];
     let loss = match reading {
         RecipeReading::Unique => return,
+        RecipeReading::StaleReference => crate::loss::F3dLossCode::FeatureFaceRecipeDesignReferenceStaleAssumed.note(format!(
+            "Face operand {} selects preceding face {face} by one complete counted boundary from matching persistent tokens, assuming its positive Design references are stale.", operand.id
+        )),
         RecipeReading::PriorFeature => crate::loss::F3dLossCode::FeatureFaceRecipePriorFeatureAssumed.note(format!(
             "Face operand {} selects preceding face {face} by a complete counted boundary whose references name one earlier feature.",
             operand.id
@@ -88,6 +92,41 @@ fn select_recipe_face(
         )),
     };
     withdrawals.losses.push(loss);
+}
+
+fn stale_reference_face(
+    operand: &crate::records::topology::face::DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    index: &super::face_recipe::FaceRecipeIndex,
+) -> Result<Option<i64>, cadmpeg_core::CodecError> {
+    if operand.recipe_references.is_empty()
+        || operand.recipe_references.iter().any(|reference| {
+            reference.design_reference < 0 || !reference.candidate_faces.is_empty()
+        })
+    {
+        return Ok(None);
+    }
+    let mut candidate = operand.clone();
+    for reference in &mut candidate.recipe_references {
+        for tag in &topology.persistent_subentity_tags {
+            if tag.entity_kind == AsmHistoricalEntityKind::Face
+                && tag.token == reference.token
+                && tag.token_integer == reference.token_integer
+            {
+                reference
+                    .candidate_faces
+                    .push(historical_face_id(tag.entity_ref)?);
+            }
+        }
+        reference
+            .candidate_faces
+            .sort_by(|left, right| left.as_str().cmp(right.as_str()));
+        reference.candidate_faces.dedup();
+        if reference.candidate_faces.is_empty() {
+            return Ok(None);
+        }
+    }
+    Ok(index.resolve(&candidate))
 }
 
 /// Retain the complete face boundaries that the counted recipe of `operand`
@@ -248,7 +287,7 @@ pub(crate) fn bind_face_operand_history_candidates(
         .collect::<std::collections::HashMap<_, _>>();
     let lookup = StateLookup::new(histories.get());
     let scope_index = super::binding_histories::scope_index(scopes);
-    let mut ids = super::binding::FastSet::default();
+    let mut ids = crate::history_records::fast_map::FastSet::default();
     let independent = operands
         .iter()
         .all(|operand| ids.insert(operand.id.as_str()));
@@ -340,13 +379,16 @@ pub(crate) fn bind_face_operand_history_candidates(
                     withdrawals,
                 ) {
                     keep_first_error(first_error, position, error);
-                } else if let Some(loss) = super::face_recipe::bind_operation_operand(
-                    operand,
-                    &scope.kind(),
-                    topology,
-                    &mut caches.face_recipes,
-                ) {
-                    withdrawals.losses.push(loss);
+                } else {
+                    if let Some(loss) = super::face_recipe::bind_operation_operand(
+                        operand,
+                        &scope.kind(),
+                        topology,
+                        &mut caches.face_recipes,
+                    ) {
+                        withdrawals.losses.push(loss);
+                    }
+                    bind_offset_face_motion(operand, &transition, operand_groups);
                 }
             }
         },
@@ -371,6 +413,45 @@ pub(crate) fn bind_face_operand_history_candidates(
         &mut withdrawals,
     )?;
     Ok(withdrawals.losses)
+}
+
+fn bind_offset_face_motion(
+    operand: &mut crate::records::topology::face::DesignFaceOperand,
+    transition: &FaceOperandTransition<'_>,
+    operand_groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
+) {
+    let FaceOperandTransition {
+        scope,
+        history,
+        state,
+        previous,
+        topology,
+        held,
+        ..
+    } = *transition;
+    if operand.resolved_face_slots.is_empty() {
+        if let crate::records::feature::scope::DesignScopePayload::OffsetFaces(Some(stored)) =
+            scope.payload()
+        {
+            let single_member = exact_face_selection_group(operand, scope, operand_groups)
+                .is_some_and(|group| group.members().len() == 1);
+            if single_member {
+                if let (Some(distance), Some(result)) = (
+                    cadmpeg_ir::scalar::Length::new(stored.distance.get() * 10.0),
+                    held.topology(history, state),
+                ) {
+                    operand.resolved_face_slots = super::face_motion::offset_face_selection(
+                        distance,
+                        history,
+                        (state, previous),
+                        (topology, result),
+                        operand,
+                    )
+                    .unwrap_or_default();
+                }
+            }
+        }
+    }
 }
 
 /// One face operand's scope and state pair with the previous-state topology.
@@ -478,6 +559,10 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             reading = RecipeReading::PriorFeature;
         }
         if recipe_face.is_none() && has_extrude_face_group {
+            recipe_face = stale_reference_face(operand, topology, recipe_index)?;
+            reading = RecipeReading::StaleReference;
+        }
+        if recipe_face.is_none() && has_extrude_face_group {
             recipe_face = recipe_index.resolve_every_name(operand);
             reading = RecipeReading::EveryName;
         }
@@ -500,12 +585,13 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         .collect::<Vec<_>>();
         operand.alternate_selector_candidate_faces.clear();
     }
+    let records_shell_bindings = feature_family == Some(crate::design::DesignFeatureFamily::Shell);
     let Some(changed_faces) = face_changes_across_state_chain(history, state, previous_state_id)
     else {
         if let Some(face) = recipe_face {
             select_recipe_face(operand, face, reading, withdrawals);
         }
-        if has_extrude_face_group && reads_index {
+        if (has_extrude_face_group || records_shell_bindings) && reads_index {
             record_recipe_face_bindings(operand, topology, face_recipes);
         }
         return Ok(());
@@ -967,7 +1053,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         }
     }
 
-    if has_extrude_face_group && reads_index {
+    if (has_extrude_face_group || records_shell_bindings) && reads_index {
         record_recipe_face_bindings(operand, topology, face_recipes);
     }
 

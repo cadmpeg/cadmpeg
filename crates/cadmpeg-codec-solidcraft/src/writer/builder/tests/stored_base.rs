@@ -121,6 +121,7 @@ fn cut_target(body: cadmpeg_ir::ids::BodyId) -> Boolean {
                     domain: None,
                     witness: None,
                     resolved: Some(vec![EntityRef::Body(body)]),
+                    resolution: None,
                 }])
                 .unwrap(),
             ),

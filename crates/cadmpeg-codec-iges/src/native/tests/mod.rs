@@ -460,3 +460,87 @@ fn absent_native_parameter_record_keeps_empty_wire_fields() {
         })
     );
 }
+
+#[test]
+fn directory_id_serializes_identically_to_string_uri() {
+    let wire = json::to_value(super::NativeEntity {
+        id: "iges:entity:directory#1".into(),
+        directory_sequence: 1,
+        entity_type: 116,
+        form: 0,
+        parameter_start: 1,
+        parameter_line_count: 1,
+        structure: 0,
+        line_font: Some(0),
+        level: Some(0),
+        view: Some(0),
+        transform: 0,
+        label_display: Some(0),
+        status: crate::directory::SourceStatus::from_codes([0, 0, 0, 0]),
+        line_weight: Some(0),
+        color: Some(0),
+        reserved: [*b"        ", *b"        "].map(cadmpeg_ir::native::bytes::NativeBytes::from),
+        label: cadmpeg_ir::native::bytes::NativeBytes::from(*b"        "),
+        subscript: Some(0),
+        parameter_record: None,
+        association_links: vec![super::DirectoryId(3), super::DirectoryId(5)],
+        property_links: vec![super::DirectoryId(7)],
+        links: vec![super::DirectoryId(9), super::DirectoryId(11)],
+        references: Vec::new(),
+    })
+    .unwrap();
+    assert_eq!(
+        wire["association_links"],
+        cadmpeg_core::json!(["iges:entity:directory#3", "iges:entity:directory#5"])
+    );
+    assert_eq!(
+        wire["property_links"],
+        cadmpeg_core::json!(["iges:entity:directory#7"])
+    );
+    assert_eq!(
+        wire["links"],
+        cadmpeg_core::json!(["iges:entity:directory#9", "iges:entity:directory#11"])
+    );
+
+    // Also exercise parallel NativeEntity + NativeDisplayAttributes (>= 512 entries).
+    let mut entities = Vec::with_capacity(600);
+    entities.push(OwnedTestEntity {
+        entity_type: 406,
+        form: 15,
+        label: "NAME".into(),
+        status: "00010000",
+        parameters: "406,1,4HTEST;".into(),
+    });
+    for i in 1..600 {
+        entities.push(OwnedTestEntity {
+            entity_type: 116,
+            form: 0,
+            label: format!("P{i}"),
+            status: "00000000",
+            parameters: "116,1,2,3,0,0,1,1;".into(),
+        });
+    }
+    let decoded = IgesCodec
+        .decode(
+            &mut Cursor::new(owned_test_file(&entities)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let ns = decoded.ir().native.namespace("iges").unwrap();
+    assert_eq!(ns.arenas()["entities"].len(), 600);
+    assert_eq!(ns.arenas()["display_attributes"].len(), 600);
+    let second = ns.arenas()["entities"]
+        .iter()
+        .find(|record| record.id() == "iges:entity:directory#3")
+        .unwrap()
+        .fields()
+        .unwrap();
+    assert_eq!(
+        second["property_links"],
+        cadmpeg_core::json!(["iges:entity:directory#1"])
+    );
+    assert_eq!(
+        second["links"],
+        cadmpeg_core::json!(["iges:entity:directory#1"])
+    );
+}

@@ -366,3 +366,25 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
         (0..ring.len()).any(|index| ring[index] == start && ring[(index + 1) % ring.len()] == end);
     assert!(on_ring, "{start:?} {end:?} is no edge of {ring:?}");
 }
+
+#[test]
+fn localized_bookkeeping_kinds_leave_the_sheet_unchanged() {
+    for (kind, unchanged) in [
+        ("sldprt:Blech", true),
+        ("sldprt:Abwicklung", true),
+        ("sldprt:Skizzen-Transformation", true),
+        ("sldprt:Zuschnittslistenelement", true),
+        ("sldprt:Kante-Lasche", false),
+        ("sldprt:Blechkantenrand", false),
+        ("sldprt:Ecke brechen", false),
+    ] {
+        let feature: Feature = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "id": "sldprt:model:feature#900:7",
+            "definition": {"operation": {"kind": "native", "value": {
+                "kind": kind, "native_options": {}, "source_settings": {}
+            }}}
+        }))
+        .unwrap();
+        assert_eq!(leaves_sheet(&feature), unchanged, "{kind}");
+    }
+}

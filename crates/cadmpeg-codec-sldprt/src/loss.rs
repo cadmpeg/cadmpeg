@@ -279,6 +279,8 @@ pub(crate) enum SldprtLossCode {
     FeatureInputObjectUnbound,
     /// A solid-body transmit remains in its native feature-input or stock-body section.
     FeatureInputSolidBodyRetained,
+    /// A support-face sheet transmit remains in its native feature-input section.
+    FeatureInputSupportFaceRetained,
     /// The archive walk of a feature-input lane stopped before the stream's
     /// end, so the lane scalars keep no archive parameter class.
     FeatureInputArchiveWalkStopped,
@@ -451,6 +453,8 @@ pub(crate) enum SldprtLossCode {
     TopologyFaceSenseInvalid,
     /// The region has both proven and unresolved shell roles.
     TopologyShellRoleUnstated,
+    /// A shell edge has fewer or more than two coedge uses.
+    TopologyShellEdgeUnpaired,
     /// Referenced FIN records have conflicting complete frames.
     TopologyFinRecordAmbiguous,
     /// A canonical edge whose FIN record is an unwalked boundary dummy lacks
@@ -681,6 +685,9 @@ pub(crate) enum SldprtLossCode {
     DesignSheetFlangeUnread,
     /// A neutral flange retains unread relief settings in its native record.
     DesignSheetFlangeReliefUnread,
+    /// A Convert to Sheet Metal stays native, or holds operands the decoder
+    /// does not read.
+    DesignSheetConvertUnread,
     /// A display folder spans the folded and flat histories.
     DesignFlatPatternFolderSplit,
     /// User datums state neither what they follow nor their geometry: the
@@ -842,6 +849,9 @@ pub(crate) enum SldprtLossCode {
     /// u-axis of their angular frame; offset planes on them can store
     /// another u-axis for it (open item DI-82).
     DesignDatumPlaneAxisAngled,
+    /// Fillet or chamfer edges selected by generated identity that carry no
+    /// source curve or midpoint geometry.
+    DesignBlendEdgeGeometryUnavailable,
 }
 }
 
@@ -959,6 +969,7 @@ impl SldprtLossCode {
             Self::FeatureThinRevolveRetained => "feature.thin-revolve-retained",
             Self::FeatureInputObjectUnbound => "feature.input-object-unbound",
             Self::FeatureInputSolidBodyRetained => "feature.input-solid-body-retained",
+            Self::FeatureInputSupportFaceRetained => "feature.input-support-face-retained",
             Self::FeatureBoundingBoxBodyListNative => "feature.bounding-box-body-list-native",
             Self::FeatureArchiveLayoutAssumed => "feature.archive-layout-assumed",
             Self::FeatureScaleNameDuplicate => "feature.scale-name-duplicate",
@@ -1032,6 +1043,7 @@ impl SldprtLossCode {
             Self::TopologyOwnershipWithheld => "topology.ownership-withheld",
             Self::TopologyFaceSenseInvalid => "topology.face-sense-invalid",
             Self::TopologyShellRoleUnstated => "topology.shell-role-unstated",
+            Self::TopologyShellEdgeUnpaired => "topology.shell-edge-unpaired",
             Self::TopologyLoopChainCut => "topology.loop-chain-cut",
             Self::TopologyFinRecordAmbiguous => "topology.fin-record-ambiguous",
             Self::TopologyFinPartnerUnresolved => "topology.fin-partner-unresolved",
@@ -1150,6 +1162,7 @@ impl SldprtLossCode {
             Self::DesignSheetWallFirstFlagUnread => "design.sheet-wall-first-flag-unread",
             Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
             Self::DesignSheetFlangeReliefUnread => "design.sheet-flange-relief-unread",
+            Self::DesignSheetConvertUnread => "design.sheet-convert-unread",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
             Self::DesignFolderDropped => "design.folder-dropped",
@@ -1194,6 +1207,7 @@ impl SldprtLossCode {
             Self::DesignRevolveSenseAssumed => "design.revolve-sense-assumed",
             Self::DesignDatumPlaneAxisConstructed => "design.datum-plane-axis-constructed",
             Self::DesignDatumPlaneAxisAngled => "design.datum-plane-axis-angled",
+            Self::DesignBlendEdgeGeometryUnavailable => "design.blend-edge-geometry-unavailable",
             Self::DesignSketchDimensionCircle => "design.sketch-dimension-circle",
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
             Self::DesignSketchLocusAmbiguous => "design.sketch-locus-ambiguous",
@@ -1345,6 +1359,7 @@ impl SldprtLossCode {
             | Self::SplitBodySourceValueKept
             | Self::FeatureThinRevolveRetained
             | Self::FeatureInputSolidBodyRetained
+            | Self::FeatureInputSupportFaceRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureBoundingBoxBodyListNative
             | Self::FeatureArchiveLayoutAssumed
@@ -1414,6 +1429,7 @@ impl SldprtLossCode {
             | Self::TopologyBodyHierarchyDerived
             | Self::TopologyFaceSenseInvalid
             | Self::TopologyOwnershipWithheld
+            | Self::TopologyShellEdgeUnpaired
             | Self::TopologyShellRoleUnstated
             | Self::TopologyLoopChainCut
             | Self::TopologyFinRecordAmbiguous
@@ -1502,6 +1518,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
+            | Self::DesignBlendEdgeGeometryUnavailable
             | Self::AssemblyFlexiblePlacementsNotTransferred => Severity::Warning,
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
             Self::AssemblyPlacementUnresolved => Severity::Error,
@@ -1516,6 +1533,7 @@ impl SldprtLossCode {
             | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
+            | Self::DesignSheetConvertUnread
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
             | Self::DesignExtrudeProfileUnchecked
@@ -1639,6 +1657,7 @@ impl SldprtLossCode {
             | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
+            | Self::DesignSheetConvertUnread
             | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
             Self::DesignConfigurationBodyUnplaced
@@ -1676,6 +1695,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
+            | Self::DesignBlendEdgeGeometryUnavailable
             | Self::TopologyFaceSenseInvalid => LossTaxonomy::DecodeDiagnostic,
             Self::TopologyBodyHierarchyDerived | Self::TopologyFinLinkUnpairedAssumed => {
                 LossTaxonomy::TopologyGaugeSubstituted
@@ -1729,7 +1749,8 @@ impl SldprtLossCode {
             Self::AppearanceFaceColorUnresolved
             | Self::AppearanceAssignmentUnresolved
             | Self::NativeAppearanceScopeUnresolved => LossTaxonomy::MaterialNotTransferred,
-            Self::TessellationFaceOwnershipUnresolved
+            Self::TopologyShellEdgeUnpaired
+            | Self::TessellationFaceOwnershipUnresolved
             | Self::TessellationOwnerWorkCapped
             | Self::TessellationReusedTagAmbiguous
             | Self::TessellationDisplayWithoutGeometry => LossTaxonomy::ReferenceGraphNotClosed,
@@ -1821,6 +1842,7 @@ impl SldprtLossCode {
             | Self::SplitBodySourceValueKept
             | Self::FeatureThinRevolveRetained
             | Self::FeatureInputSolidBodyRetained
+            | Self::FeatureInputSupportFaceRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureBoundingBoxBodyListNative
             | Self::FeatureArchiveLayoutAssumed
@@ -2114,6 +2136,7 @@ mod tests {
                 "feature.thin-revolve-retained",
                 "feature.input-object-unbound",
                 "feature.input-solid-body-retained",
+                "feature.input-support-face-retained",
                 "feature.input-archive-walk-stopped",
                 "feature.input-class-map-unreconciled",
                 "feature.bounding-box-body-list-native",
@@ -2184,6 +2207,7 @@ mod tests {
                 "topology.ownership-withheld",
                 "topology.face-sense-invalid",
                 "topology.shell-role-unstated",
+                "topology.shell-edge-unpaired",
                 "topology.fin-record-ambiguous",
                 "topology.fin-partner-unresolved",
                 "topology.fin-link-unpaired-assumed",
@@ -2271,6 +2295,7 @@ mod tests {
                 "design.sheet-wall-first-flag-unread",
                 "design.sheet-flange-unread",
                 "design.sheet-flange-relief-unread",
+                "design.sheet-convert-unread",
                 "design.flat-pattern-folder-split",
                 "design.datum-unresolved",
                 "design.folder-dropped",
@@ -2321,6 +2346,7 @@ mod tests {
                 "design.revolve-sense-assumed",
                 "design.datum-plane-axis-constructed",
                 "design.datum-plane-axis-angled",
+                "design.blend-edge-geometry-unavailable",
             ]
         );
     }

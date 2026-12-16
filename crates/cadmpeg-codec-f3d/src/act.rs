@@ -643,15 +643,7 @@ fn decode_component_link(
 }
 
 /// Whether `key` has the ACT entity-key form `<segment id>_<entity id>`.
-pub(crate) fn is_entity_key(key: &str) -> bool {
-    let Some((segment, entity)) = key.split_once('_') else {
-        return false;
-    };
-    !segment.is_empty()
-        && !entity.is_empty()
-        && segment.bytes().all(|byte| byte.is_ascii_digit())
-        && entity.bytes().all(|byte| byte.is_ascii_digit())
-}
+use crate::records::act::is_entity_key;
 
 fn marker_ref(
     bytes: &[u8],

@@ -52,12 +52,16 @@ const ANGLE_CEILING: f64 = std::f64::consts::PI;
 /// The native kinds of features that make no geometry between a base flange
 /// and an edge flange: the template's sheet-metal records, the flat pattern's
 /// bookkeeping and the cut list.
-const NEUTRAL_KINDS: [&str; 5] = [
+const NEUTRAL_KINDS: [&str; 9] = [
     "sldprt:Sheet-Metal",
     "sldprt:Flat-Pattern",
     "sldprt:Sketch Transformation",
     "sldprt:Cut-List-Item",
     "sldprt:Quantity",
+    "sldprt:Blech",
+    "sldprt:Abwicklung",
+    "sldprt:Skizzen-Transformation",
+    "sldprt:Zuschnittslistenelement",
 ];
 
 /// What typing the edge flanges states.
@@ -182,10 +186,11 @@ pub(super) fn project(
         }
         match build(features, at, brep, flange, inputs) {
             Ok(built) => {
-                out.notes.push(SldprtLossCode::DesignSheetFlangeReliefUnread.note(format!(
-                    "{}: flange relief settings remain unread in the native record",
-                    features[at].id
-                )));
+                out.notes
+                    .push(SldprtLossCode::DesignSheetFlangeReliefUnread.note(format!(
+                        "{}: flange relief settings remain unread in the native record",
+                        features[at].id
+                    )));
                 features[at].unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                 let FeatureOperation::Native {
                     native_options,

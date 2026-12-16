@@ -23,10 +23,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::parameters::Entries;
 use super::swept::Context;
 use super::tree::Timeline;
-use super::{base_flange, edge_flange};
+use super::{base_flange, convert, edge_flange};
 use crate::loss::SldprtLossCode;
 use crate::records::{Feature as Record, FeatureHistory, FeatureInputLane};
 use crate::resolved_features::base_flanges::BaseFlange;
+use crate::resolved_features::conversions::Conversion;
 use crate::resolved_features::edge_flanges::EdgeFlange;
 use crate::resolved_features::template_dimensions;
 
@@ -36,6 +37,7 @@ pub(super) struct Inputs<'a> {
     pub(super) base_flanges: &'a [BaseFlange],
     pub(super) edge_flanges: &'a [EdgeFlange],
     pub(super) rules: &'a [SheetMetalRule],
+    pub(super) conversions: &'a [Conversion],
 }
 
 /// What typing the base flanges states.
@@ -56,9 +58,12 @@ pub(super) fn project(
 ) -> Typed {
     let walls = base_flange::project(features, context, inputs);
     edge_flange::name(features, context, inputs.edge_flanges, inputs.base_flanges);
+    let converted = convert::project(features, context, inputs.conversions);
     let mut out = Typed::default();
     out.notes.extend(project_templates(features, inputs.rules));
     out.bound.extend(walls.bound);
+    out.bound.extend(converted.bound.iter().cloned());
+    out.notes.extend(convert::notes(&converted));
     out.notes.extend(base_flange::note(&walls.unprojected));
     out.notes
         .extend(base_flange::first_flag_note(&walls.first_flag_unread));
@@ -113,13 +118,26 @@ pub(super) fn exact_lengths(
         let Some(owner) = timeline.features_by_record.get(&template.feature) else {
             continue;
         };
-        for (name, metres) in [("Thickness", template.thickness), ("D1", template.radius)] {
-            if let (Some(id), Some(metres)) = (entries.owned(owner, name), metres) {
+        for (id, metres) in [
+            (thickness_parameter(entries, owner), template.thickness),
+            (entries.owned(owner, "D1"), template.radius),
+        ] {
+            if let (Some(id), Some(metres)) = (id, metres) {
                 exact.insert(id.clone(), metres);
             }
         }
     }
     exact
+}
+
+fn thickness_parameter<'a>(entries: &'a Entries<'_>, owner: &FeatureId) -> Option<&'a ParameterId> {
+    match (
+        entries.owned(owner, "Thickness"),
+        entries.owned(owner, "Dicke"),
+    ) {
+        (Some(id), None) | (None, Some(id)) => Some(id),
+        _ => None,
+    }
 }
 
 pub(super) fn rules(
@@ -136,7 +154,7 @@ pub(super) fn rules(
         .filter(|feature| feature.input_class.as_deref() == Some("moTemplateSheetMetal_c"))
         .filter_map(|feature| {
             let owner = timeline.features_by_record.get(&feature.id)?;
-            let thickness = entries.owned(owner, "Thickness").cloned();
+            let thickness = thickness_parameter(entries, owner).cloned();
             let radius = entries.owned(owner, "D1").cloned();
             if thickness.is_none() && radius.is_none() {
                 return None;

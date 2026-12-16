@@ -109,6 +109,7 @@ pub(crate) struct ModelTables<'a> {
     pub(super) seam_rings: FastMap<&'a str, SeamRing<'a>>,
     pub(super) collapsed_curveless_coedges: BTreeSet<&'a str>,
     pub(super) omitted_prototype_bodies: FastSet<BodyId>,
+    pub(super) precomputed_directed_ranges: FastMap<(&'a str, usize), Option<[f64; 2]>>,
 }
 
 impl<'a> ModelTables<'a> {
@@ -142,71 +143,6 @@ impl<'a> ModelTables<'a> {
             }
             _ => None,
         }
-    }
-
-    /// Compute `(chart, reversed_normal)` for `surface_id` purely from the
-    /// immutable model tables, matching [`emit_surface_with`].
-    pub(super) fn surface_written_meta(
-        &self,
-        surface_id: &str,
-        depth: usize,
-        active: &mut Vec<&'a str>,
-    ) -> Option<(Option<geometry::WrittenChart>, bool)> {
-        let surf = self.surfaces.get(surface_id).copied()?;
-        if depth >= 256 || active.contains(&surf.id.as_str()) {
-            return None;
-        }
-        active.push(surf.id.as_str());
-        let solved = surf.geometry.solved();
-        let meta = if let Some(procedural) = self.procedural_surfaces.get(surface_id) {
-            let definition = procedural.definition();
-            if will_emit_procedural_surface(solved, definition) {
-                match definition {
-                    ProceduralSurfaceDefinition::ParallelOffset(payload) => {
-                        let sup = self.surface_written_meta(
-                            payload.support().as_str(),
-                            depth + 1,
-                            active,
-                        );
-                        sup.unwrap_or((None, false))
-                    }
-                    ProceduralSurfaceDefinition::Offset(payload) => {
-                        let sup = self.surface_written_meta(
-                            payload.support().as_str(),
-                            depth + 1,
-                            active,
-                        );
-                        sup.unwrap_or((None, false))
-                    }
-                    ProceduralSurfaceDefinition::Replica { source, .. } => {
-                        let sup = self.surface_written_meta(source.as_str(), depth + 1, active);
-                        sup.unwrap_or((None, false))
-                    }
-                    ProceduralSurfaceDefinition::DegenerateTorus { .. } => {
-                        (solved.and_then(geometry::WrittenChart::of), false)
-                    }
-                    _ => (None, false),
-                }
-            } else if let Some(solved) = solved.filter(|s| geometry::surface_is_supported(s)) {
-                let basis = geometry::emitted_basis(solved);
-                let chart = geometry::WrittenChart::of(basis);
-                let reversed_normal = chart.is_some_and(geometry::WrittenChart::reverses_normal)
-                    || matches!(basis, SolvedSurfaceGeometry::Nurbs(nurbs) if nurbs.normal_reversed());
-                (chart, reversed_normal)
-            } else {
-                (None, false)
-            }
-        } else if let Some(solved) = solved.filter(|s| geometry::surface_is_supported(s)) {
-            let basis = geometry::emitted_basis(solved);
-            let chart = geometry::WrittenChart::of(basis);
-            let reversed_normal = chart.is_some_and(geometry::WrittenChart::reverses_normal)
-                || matches!(basis, SolvedSurfaceGeometry::Nurbs(nurbs) if nurbs.normal_reversed());
-            (chart, reversed_normal)
-        } else {
-            (None, false)
-        };
-        active.pop();
-        Some(meta)
     }
 
     pub(super) fn directed_use_range(
@@ -270,6 +206,138 @@ impl<'a> ModelTables<'a> {
         } else {
             (first <= second).then_some([first, second])
         })
+    }
+
+    pub(super) fn precompute_directed_ranges(
+        &mut self,
+        context: &DecodeContext<'_>,
+        workers: usize,
+    ) {
+        struct DirectedRangeJob<'a> {
+            coedge: &'a str,
+            use_index: usize,
+            pcurve: &'a PcurveGeometry,
+            parameter_range: Option<DirectedParameterRange>,
+            surface: &'a str,
+            edge: &'a Edge,
+        }
+        if workers < 2 || context.resource_refusal().is_some() {
+            return;
+        }
+        let mut seen_edges = FastSet::default();
+        let mut seen_uses = FastSet::default();
+        let mut jobs = Vec::new();
+        for region in &self.ir.geometry.regions {
+            if self.omitted_prototype_bodies.contains(&region.body) {
+                continue;
+            }
+            let complete = self.children.complete_shells(region);
+            let stated: Vec<cadmpeg_ir::ids::ShellId>;
+            let region_shells = match complete {
+                Some(shells) => shells,
+                None => {
+                    stated = region.stated_shells().cloned().collect();
+                    stated.as_slice()
+                }
+            };
+            for shell_id in region_shells {
+                let Some(shell) = self.shells.get(shell_id.as_str()).copied() else {
+                    continue;
+                };
+                for face in self.children.stated_shell_faces(&shell.id) {
+                    if face.loops.is_partial() {
+                        continue;
+                    }
+                    let Some(face_loops) = face.loops.boundary() else {
+                        continue;
+                    };
+                    for loop_id in face_loops
+                        .iter()
+                        .filter(|id| !self.seam_rings.contains_key(id.as_str()))
+                        .chain(
+                            face_loops
+                                .iter()
+                                .filter(|id| self.seam_rings.contains_key(id.as_str())),
+                        )
+                    {
+                        let Some(lp) = self.loops.get(loop_id.as_str()).copied() else {
+                            continue;
+                        };
+                        for coedge_id in lp.coedges() {
+                            let Some(coedge) = self.coedges.get(coedge_id.as_str()).copied() else {
+                                continue;
+                            };
+                            let edge_id = coedge.edge.as_str();
+                            if !seen_edges.insert(edge_id) {
+                                continue;
+                            }
+                            let Some(edge) = self.edges.get(edge_id).copied() else {
+                                continue;
+                            };
+                            if edge.ends.is_none() || edge.curve().is_none() {
+                                continue;
+                            }
+                            let Some(associated) = self.edge_coedges.get(edge_id) else {
+                                continue;
+                            };
+                            for &use_ in associated {
+                                if use_.use_.parameter_range.is_none()
+                                    || !self.procedural_surfaces.contains_key(use_.surface)
+                                    || self.unsolved_helix_surface(use_.surface).is_some()
+                                {
+                                    continue;
+                                }
+                                let Some(pcurve) =
+                                    self.pcurves.get(use_.use_.pcurve.as_str()).copied()
+                                else {
+                                    continue;
+                                };
+                                if seen_uses.insert((use_.coedge, use_.use_index)) {
+                                    jobs.push(DirectedRangeJob {
+                                        coedge: use_.coedge,
+                                        use_index: use_.use_index,
+                                        pcurve: &pcurve.geometry,
+                                        parameter_range: use_.use_.parameter_range,
+                                        surface: use_.surface,
+                                        edge,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if jobs.len() < 2 {
+            return;
+        }
+        let support_feet =
+            std::sync::Arc::<cadmpeg_ir::eval::nurbs_projection::SupportFeet>::default();
+        let forks = context.fork_each(workers, &jobs, |fork_ctx, job| {
+            let value = support_feet
+                .scope(|| {
+                    cadmpeg_ir::eval::with_section_memo(|| {
+                        self.directed_use_range(
+                            fork_ctx,
+                            job.pcurve,
+                            job.parameter_range,
+                            job.surface,
+                            job.edge,
+                        )
+                    })
+                })
+                .ok()?;
+            Some(value)
+        });
+        self.precomputed_directed_ranges
+            .reserve(jobs.len().min(forks.len()));
+        for (job, forked) in jobs.into_iter().zip(forks) {
+            if !context.commit_fork(&forked) {
+                break;
+            }
+            self.precomputed_directed_ranges
+                .insert((job.coedge, job.use_index), forked.value);
+        }
     }
 
     pub(super) fn loop_pcurve_period_shifts(
@@ -374,6 +442,16 @@ impl<'a> ModelTables<'a> {
         }))
     }
 
+    fn has_single_vertex_edge(&self, lp: &Loop) -> bool {
+        lp.coedges().iter().any(|coedge_id| {
+            self.coedges
+                .get(coedge_id.as_str())
+                .copied()
+                .and_then(|coedge| self.edges.get(coedge.edge.as_str()).copied())
+                .is_some_and(|edge| single_vertex(edge).is_some())
+        })
+    }
+
     pub(super) fn point_loop(
         &self,
         lp: &Loop,
@@ -401,13 +479,49 @@ impl<'a> ModelTables<'a> {
         Some((vertex?, curves))
     }
 
+    fn is_point_loop(&self, lp: &Loop) -> bool {
+        let mut vertex = None;
+        for coedge_id in lp.coedges() {
+            let Some(coedge) = self.coedges.get(coedge_id.as_str()).copied() else {
+                return false;
+            };
+            if !coedge.pcurves.is_empty() || coedge.use_curve.is_some() {
+                return false;
+            }
+            let Some(edge) = self.edges.get(coedge.edge.as_str()).copied() else {
+                return false;
+            };
+            let Some(curve_id) = edge.curve() else {
+                return false;
+            };
+            let Some(curve) = self.curves.get(curve_id.as_str()).copied() else {
+                return false;
+            };
+            let Some(start) = single_vertex(edge) else {
+                return false;
+            };
+            if !matches!(
+                curve.geometry,
+                CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(_))
+            ) || vertex.is_some_and(|v| v != start)
+            {
+                return false;
+            }
+            vertex = Some(start);
+        }
+        vertex.is_some()
+    }
+
     pub(super) fn seam_rings(
         &self,
         context: &DecodeContext<'_>,
     ) -> Result<FastMap<&'a str, SeamRing<'a>>, ResourceLimit> {
         let mut rings = FastMap::default();
         for (loop_id, lp) in self.loops.iter() {
-            if matches!(lp.boundary, LoopBoundary::Ring(_)) && self.point_loop(lp).is_none() {
+            if matches!(lp.boundary, LoopBoundary::Ring(_))
+                && self.has_single_vertex_edge(lp)
+                && !self.is_point_loop(lp)
+            {
                 if let Some(ring) = self.seam_loop(context, lp)? {
                     rings.insert(loop_id, ring);
                 }
@@ -440,6 +554,9 @@ impl<'a> ModelTables<'a> {
         context: &DecodeContext<'_>,
         lp: &Loop,
     ) -> Result<Option<SeamRing<'a>>, ResourceLimit> {
+        if lp.coedges().len() < 3 || !self.has_single_vertex_edge(lp) {
+            return Ok(None);
+        }
         let mut poles: Vec<&'a cadmpeg_ir::ids::VertexId> = Vec::new();
         let mut uses: FastMap<&str, [usize; 2]> = FastMap::default();
         let mut curves = Vec::new();
@@ -1388,17 +1505,24 @@ fn emit_pcurve_with<'a, S: EmitStore<'a>>(
     if s.surface_is_fitted_helix(surface_id) {
         return None;
     }
-    let range = s
+    let range = if let Some(&precomputed) = s
         .tables()
-        .directed_use_range(
-            s.context(),
-            &pcurve.geometry,
-            use_.use_.parameter_range,
-            surface_id,
-            edge,
-        )
-        .ok()
-        .flatten();
+        .precomputed_directed_ranges
+        .get(&(use_.coedge, use_.use_index))
+    {
+        precomputed
+    } else {
+        s.tables()
+            .directed_use_range(
+                s.context(),
+                &pcurve.geometry,
+                use_.use_.parameter_range,
+                surface_id,
+                edge,
+            )
+            .ok()
+            .flatten()
+    };
     let lowered = pcurves::lower_placed_conic(&pcurve.geometry, use_.use_.parameter_range);
     let recovered = s.tables().recovered_edges.contains(&edge.id);
     let aligned = match lowered.as_ref() {
