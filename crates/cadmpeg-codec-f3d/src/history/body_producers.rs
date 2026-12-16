@@ -42,7 +42,20 @@ pub(crate) fn read<'a>(
         let anywhere = || {
             let state = inserter(&native.asm_histories, slot)?;
             let mut scopes = native.design_parameter_scopes.iter().filter(|scope| {
-                native_stream(&scope.id) == stream && scope.history_state_id() == Some(state)
+                native_stream(&scope.id) == stream
+                    && graph.history_id(scope).map_or_else(
+                        || scope.history_state_id() == Some(state),
+                        |id| {
+                            native.asm_histories.iter().any(|history| {
+                                history.id == id
+                                    && history
+                                        .states()
+                                        .iter()
+                                        .any(|row| row.state_id == state && inserts_body(row, slot))
+                                    && scope_owns_state(scope, history, state)
+                            })
+                        },
+                    )
             });
             let found = scopes.next()?;
             scopes.next().is_none().then_some(found)
@@ -202,7 +215,7 @@ fn inserter<'a>(histories: impl IntoIterator<Item = &'a AsmHistory>, slot: i64) 
     states.next().is_none().then_some(state.state_id)
 }
 
-/// The last state before the result of `scope` that inserts or updates the
+/// The last state before the interval of `scope` that inserts or updates the
 /// body `slot`.
 fn last_writer(history: &AsmHistory, scope: &DesignParameterScope, slot: i64) -> Option<i64> {
     let result = scope.history_state_id()?;
@@ -211,7 +224,14 @@ fn last_writer(history: &AsmHistory, scope: &DesignParameterScope, slot: i64) ->
         .into_iter()
         .filter_map(|state| history.states().get(state))
         .collect::<Vec<_>>();
-    let end = states.iter().position(|state| state.state_id == result)?;
+    let end = effective_scope_previous_history_state_id(scope, std::slice::from_ref(history))
+        .and_then(|previous| {
+            states
+                .iter()
+                .position(|state| state.state_id == previous)
+                .map(|index| index + 1)
+        })
+        .or_else(|| states.iter().position(|state| state.state_id == result))?;
     states[..end]
         .iter()
         .rev()
@@ -219,7 +239,26 @@ fn last_writer(history: &AsmHistory, scope: &DesignParameterScope, slot: i64) ->
         .map(|state| state.state_id)
 }
 
-/// The one scope whose result is `state` of `history`.
+fn scope_owns_state(scope: &DesignParameterScope, history: &AsmHistory, state: i64) -> bool {
+    let Some(result) = scope.history_state_id() else {
+        return false;
+    };
+    if result == state {
+        return true;
+    }
+    effective_scope_previous_history_state_id(scope, std::slice::from_ref(history))
+        .and_then(|previous| {
+            super::output_chain::OutputChain::resolve(
+                std::slice::from_ref(history),
+                result,
+                previous,
+                Some(&history.id),
+            )
+        })
+        .is_some_and(|chain| chain.states.contains(&state))
+}
+
+/// The one scope whose stored interval owns `state` of `history`.
 fn state_scope<'a>(
     native: &'a F3dNative,
     graph: &ScopeHistoryGraph<'_>,
@@ -227,8 +266,8 @@ fn state_scope<'a>(
     state: i64,
 ) -> Option<&'a DesignParameterScope> {
     let mut scopes = native.design_parameter_scopes.iter().filter(|scope| {
-        scope.history_state_id() == Some(state)
-            && graph.history_id(scope) == Some(history.id.as_str())
+        graph.history_id(scope) == Some(history.id.as_str())
+            && scope_owns_state(scope, history, state)
     });
     let scope = scopes.next()?;
     scopes.next().is_none().then_some(scope)
@@ -499,8 +538,92 @@ pub(super) fn body_revision_without_topology_change(
 
 #[cfg(test)]
 mod tests {
-    use super::created_body;
+    use super::{created_body, last_writer, state_scope};
+    use crate::history::scope_graph::{ScopeHistoryBinding, ScopeHistoryGraph};
+    use crate::native::F3dNative;
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     use crate::test_support::history::{history, linked_state};
+    use std::collections::HashMap;
+
+    fn scope(record: u32, current: i64, previous: i64) -> DesignParameterScope {
+        let mut scope = DesignParameterScope::empty(
+            &format!("f3d:Design1:design-parameter-scope#{record}"),
+            DesignFeatureKind::Move,
+            record,
+        );
+        scope
+            .try_edit(|draft| {
+                draft.history_state_id = Some(current);
+                draft.previous_history_state_id = Some(previous);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        scope
+    }
+
+    #[test]
+    fn an_intermediate_writer_belongs_to_the_unique_bound_interval() {
+        let history = history(
+            "history".into(),
+            0,
+            None,
+            false,
+            vec![
+                linked_state(3, Some(2)),
+                linked_state(2, Some(1)),
+                linked_state(1, None),
+            ],
+        );
+        let mut native = F3dNative::default();
+        native.design_parameter_scopes = vec![scope(1, 3, 1), scope(2, 3, 1)];
+        let mut graph = ScopeHistoryGraph {
+            binding: ScopeHistoryBinding::Bound(HashMap::from([
+                (
+                    native.design_parameter_scopes[0].id.clone(),
+                    "history".into(),
+                ),
+                (native.design_parameter_scopes[1].id.clone(), "other".into()),
+            ])),
+            component_namespaces: HashMap::new(),
+            scopes_by_state: HashMap::new(),
+        };
+        for state in [2, 3] {
+            assert_eq!(
+                state_scope(&native, &graph, &history, state)
+                    .unwrap()
+                    .record_index,
+                1
+            );
+        }
+        assert!(state_scope(&native, &graph, &history, 1).is_none());
+        let ScopeHistoryBinding::Bound(bindings) = &mut graph.binding else {
+            unreachable!()
+        };
+        bindings.insert(
+            native.design_parameter_scopes[1].id.clone(),
+            "history".into(),
+        );
+        assert!(state_scope(&native, &graph, &history, 2).is_none());
+    }
+
+    #[test]
+    fn an_input_writer_precedes_the_whole_feature_interval() {
+        let mut end = linked_state(3, Some(2));
+        let mut middle = linked_state(2, Some(1));
+        let mut start = linked_state(1, None);
+        for row in [&mut end, &mut middle, &mut start] {
+            row.1.as_mut().unwrap().bodies = vec![7];
+        }
+        let mut history = history("history".into(), 0, None, false, vec![end, middle, start]);
+        history.states_mut()[1]
+            .transition
+            .as_mut()
+            .unwrap()
+            .topology
+            .bodies
+            .updated = vec![7];
+        assert_eq!(last_writer(&history, &scope(1, 3, 1), 7), Some(1));
+    }
 
     #[test]
     fn a_creator_interval_keeps_an_intermediate_insertion() {
