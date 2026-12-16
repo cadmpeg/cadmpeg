@@ -2753,9 +2753,10 @@ pub(super) struct FacePlane {
 /// object `[start, end)` store (`sldprt.md` §2). An object is written as the
 /// class declaration or as a class token behind six zero bytes, and its body
 /// follows at once. A token is the class where the walk's class map gives its
-/// index that class. Where the walk stopped before the class declaration, a
-/// token at or after the stop whose index is at or above the map counter at
-/// the stop is taken for the class, with `class_assumed`. A body that reads
+/// index that class. Where the walk stopped before the class declaration, or
+/// no walk read the lane, a token at or after the stop whose index is at or
+/// above the map counter at the stop is taken for the class, with
+/// `class_assumed`. A body that reads
 /// no frame is skipped; the frames read must all be one frame.
 pub(super) fn profile_face_plane_frame(
     payload: &[u8],

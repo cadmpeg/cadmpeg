@@ -91,6 +91,17 @@ pub(crate) struct WalkStop {
     pub(crate) counter: u32,
 }
 
+impl WalkStop {
+    /// The stop of a `ResolvedFeatures` stream that no walk read: its start,
+    /// with the map count the stream opens with, or `0` where it states none.
+    pub(crate) fn unread(resolved: &[u8]) -> Self {
+        Self {
+            at: 0,
+            counter: crate::archive::resolved_count(resolved).unwrap_or(0),
+        }
+    }
+}
+
 impl Walk {
     /// Where the walk stopped, `None` for a walk that reached the end.
     pub(crate) fn stop(&self) -> Option<WalkStop> {

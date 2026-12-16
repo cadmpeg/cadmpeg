@@ -1761,6 +1761,7 @@ fn profile_face_plane_reads_tokens_by_the_walked_class_map() {
             "stop at {at}, counter {counter:#x}"
         );
     }
+    assert_eq!(face_plane(&payload, classes(None, stop(0, 0))), read(true));
     let after_stop = classes(Some(&walked), stop(0, 0x110));
     let declaration = &b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c"[..];
     let agreeing = [declaration, &body, &token(0x300)].concat();

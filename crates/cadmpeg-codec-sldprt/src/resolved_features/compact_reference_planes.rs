@@ -863,8 +863,9 @@ impl PlaneBindings {
         if face_class.count() > 0 {
             routes.push(format!(
                 "{} take the face frame of a plane-data object of their own object that is \
-                 written as a class token after the stop of the archive walk of their lane, \
-                 whose map index is at or above the map counter at the stop; the decoder \
+                 written as a class token after the stop of the archive walk of their lane, or \
+                 in a lane that no walk read, whose map index is at or above the map counter \
+                 at the stop; the decoder \
                  takes the token for `moFaceRefPlnData_c` (sldprt.md §2) ({face_class})",
                 face_class.count(),
             ));
