@@ -55,6 +55,7 @@ impl<'a> RecordTable<'a> {
     ) -> Option<&[&'a Record]> {
         match self.changed.replace(BTreeSet::new()) {
             None => {
+                self.referrers.reserve(versions.len());
                 let mut slots = versions.keys().copied().collect::<Vec<_>>();
                 slots.sort_unstable();
                 self.patch(&slots, versions, archive);
@@ -146,13 +147,37 @@ impl<'a> RecordTable<'a> {
         if removed.is_empty() && placed.is_empty() {
             return;
         }
-        let mut removed = removed.into_iter().peekable();
-        let held = std::mem::take(&mut self.records)
-            .into_iter()
-            .enumerate()
-            .filter(|(position, _)| removed.next_if_eq(position).is_none())
-            .map(|(_, record)| record);
-        self.records = merge(held, placed);
+        let old_records = std::mem::take(&mut self.records);
+        let cap = old_records.len() - removed.len() + placed.len();
+        let mut out = Vec::with_capacity(cap);
+        let mut old_idx = 0_usize;
+        let mut rem_idx = 0_usize;
+        for record in placed {
+            while old_idx < old_records.len() {
+                if rem_idx < removed.len() && removed[rem_idx] == old_idx {
+                    old_idx += 1;
+                    rem_idx += 1;
+                    continue;
+                }
+                let existing = old_records[old_idx];
+                if existing.index >= record.index {
+                    break;
+                }
+                out.push(existing);
+                old_idx += 1;
+            }
+            out.push(record);
+        }
+        while old_idx < old_records.len() {
+            if rem_idx < removed.len() && removed[rem_idx] == old_idx {
+                old_idx += 1;
+                rem_idx += 1;
+                continue;
+            }
+            out.push(old_records[old_idx]);
+            old_idx += 1;
+        }
+        self.records = out;
     }
 }
 
@@ -162,20 +187,6 @@ fn references(tokens: &[Token]) -> impl Iterator<Item = i64> + '_ {
         Token::Ref(target) if target >= 0 => Some(target),
         _ => None,
     })
-}
-
-/// The records of `held` and `placed`, each in slot order, in slot order.
-fn merge<'a>(held: impl Iterator<Item = &'a Record>, placed: Vec<&'a Record>) -> Vec<&'a Record> {
-    let mut out = Vec::with_capacity(placed.len());
-    let mut held = held.peekable();
-    for record in placed {
-        while let Some(next) = held.next_if(|next| next.index < record.index) {
-            out.push(next);
-        }
-        out.push(record);
-    }
-    out.extend(held);
-    out
 }
 
 /// What identifies a record of a table: its slot, its bytes, and its
