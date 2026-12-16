@@ -38,7 +38,7 @@ name = "zero"
 offset = 4
 type = "u16"
 source = "spec"
-anchor = "u16 `0`, a little-endian f64 depth"
+anchor = "u16 `0`"
 value = 0
 
 [[record.field]]
@@ -54,6 +54,85 @@ offset = 14
 type = "u32"
 source = "spec"
 anchor = "and little-endian u32 `1`"
+value = 1
+
+[[record]]
+name = "hole_wizard_second_data_form"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/holes/catalog.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "The 56-byte second Hole Wizard data form writes"
+size = 56
+endianness = "little"
+
+[[record.field]]
+name = "first_sign"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "four little-endian f64 `-1`, `1`, `1` and `-1`"
+value = -1.0
+
+[[record.field]]
+name = "first_unit"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "four little-endian f64 `-1`, `1`, `1` and `-1`"
+value = 1.0
+
+[[record.field]]
+name = "second_unit"
+offset = 16
+type = "f64"
+source = "spec"
+anchor = "four little-endian f64 `-1`, `1`, `1` and `-1`"
+value = 1.0
+
+[[record.field]]
+name = "second_sign"
+offset = 24
+type = "f64"
+source = "spec"
+anchor = "four little-endian f64 `-1`, `1`, `1` and `-1`"
+value = -1.0
+
+[[record.field]]
+name = "separator"
+offset = 32
+type = "u32"
+source = "spec"
+anchor = "u32 `0`, a first u32 identifier"
+value = 0
+
+[[record.field]]
+name = "first_identifier"
+offset = 36
+type = "u32"
+source = "spec"
+anchor = "a first u32 identifier"
+
+[[record.field]]
+name = "second_identifier"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "a second u32 identifier"
+
+[[record.field]]
+name = "depth"
+offset = 44
+type = "f64"
+source = "spec"
+anchor = "f64 `0` and u32 `1` before the parameter names"
+value = 0.0
+
+[[record.field]]
+name = "one"
+offset = 52
+type = "u32"
+source = "spec"
+anchor = "f64 `0` and u32 `1` before the parameter names"
 value = 1
 
 [[record]]
@@ -210,6 +289,72 @@ offset = 1
 type = "u16"
 source = "spec"
 anchor = "a class token or class declaration"
+
+[[record]]
+name = "feature_input_padded_sketch_trailer"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/scalars.rs"
+kind = "byte"
+section = "2"
+anchor = "The trailer of a sketch-dimension scalar behind this header stores"
+size = 45
+endianness = "little"
+note = "Offsets from the end of the f64 behind the zero-padded 22-byte header, in a lane that writes that header. The decoder reads the operand cells and no role."
+
+[[record.field]]
+name = "zero_prefix"
+offset = 0
+type = "bytes[3]"
+source = "spec"
+anchor = "stores three zero bytes"
+
+[[record.field]]
+name = "object_id"
+offset = 3
+type = "u32"
+source = "spec"
+anchor = "the scalar object identifier at trailer +3"
+
+[[record.field]]
+name = "zero_object_tail"
+offset = 7
+type = "bytes[8]"
+source = "spec"
+anchor = "eight zero bytes at trailer +7"
+
+[[record.field]]
+name = "layout_marker"
+offset = 15
+type = "bytes[6]"
+source = "spec"
+anchor = "`xx 00 00 00 02 00` or `xx 00 00 00 03 00` at trailer +15"
+
+[[record.field]]
+name = "flag"
+offset = 21
+type = "u8"
+source = "spec"
+anchor = "a byte `0` or `1` at trailer +21"
+
+[[record.field]]
+name = "zero_tail"
+offset = 22
+type = "bytes[7]"
+source = "spec"
+anchor = "seven zero bytes at trailer +22"
+
+[[record.field]]
+name = "first_operand"
+offset = 29
+type = "bytes[8]"
+source = "spec"
+anchor = "two eight-byte operand cells at trailer +29"
+
+[[record.field]]
+name = "second_operand"
+offset = 37
+type = "bytes[8]"
+source = "spec"
+anchor = "and trailer +37"
 
 [[record]]
 name = "feature_input_operand_cell12"

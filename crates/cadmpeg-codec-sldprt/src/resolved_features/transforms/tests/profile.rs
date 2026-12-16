@@ -576,6 +576,87 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
     assert!(replacement_entities
         .iter()
         .all(|entity| entity.sketch == expected_sketch));
+
+    // A text placed in the replaced compact sketch moves to the marker
+    // sketch, anchored in its frame, and its off-plane position is charged
+    // once.
+    let compact_id = SketchId::mint("sldprt:model:sketch#compact:lane:7").unwrap();
+    let mut compact_sketch = sketches[0].clone();
+    compact_sketch.id = compact_id.clone();
+    compact_sketch.profiles = crate::design_read::sketches::SketchProfiles::default();
+    let mut text_features = features.clone();
+    text_features[1].role = Role::Sketch(Some(compact_id.clone()));
+    let mut text_sketches = vec![compact_sketch];
+    let text_id = SketchEntityId::mint("sldprt:model:sketch-entity#markers:lane:text:101").unwrap();
+    let mut texts = vec![crate::design_read::sketches::SketchText {
+        id: text_id.clone(),
+        sketch: compact_id,
+        content: "Label A".to_owned(),
+        format: None,
+        anchor: Some(cadmpeg_ir::math::Point2::new(1.0, 2.0)),
+    }];
+    let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+    exact.texts.insert(
+        "lane".to_owned(),
+        vec![crate::carchive::reader::WalkedText {
+            at: 101,
+            content: "Label A".to_owned(),
+            position: [0.001, 0.002, 0.003],
+            format: None,
+            on_path: false,
+        }],
+    );
+    let mut losses = Vec::new();
+    crate::resolved_features::profiles::project_marker_backed_sketches_with_cache(
+        crate::resolved_features::lane_cache::CachedLaneContext {
+            exact: Some(&exact),
+            ..Default::default()
+        },
+        &ctx,
+        &mut text_features,
+        &mut text_sketches,
+        MarkerSketchEntities {
+            projected: &mut Vec::new(),
+            held: &mut HeldMarkerGeometry::default(),
+            texts: &mut texts,
+        },
+        crate::resolved_features::profiles::MarkerSources {
+            histories: &histories,
+            lanes: &lanes,
+            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+        },
+        &mut losses,
+    )
+    .expect("text replacement projection fits service policy");
+    assert_eq!(
+        text_sketches
+            .iter()
+            .map(|sketch| &sketch.id)
+            .collect::<Vec<_>>(),
+        [&expected_sketch]
+    );
+    let [text] = texts.as_slice() else {
+        panic!("one text: {texts:#?}")
+    };
+    assert_eq!(text.id, text_id);
+    assert_eq!(text.sketch, expected_sketch);
+    assert!(text.anchor.is_some());
+    let notes = |code: crate::loss::SldprtLossCode| {
+        losses
+            .iter()
+            .filter(|loss| loss.code == code.kind())
+            .count()
+    };
+    assert_eq!(
+        notes(crate::loss::SldprtLossCode::DesignSketchTextOffPlane),
+        1,
+        "{losses:#?}"
+    );
+    assert_eq!(
+        notes(crate::loss::SldprtLossCode::SketchTextDropped),
+        0,
+        "{losses:#?}"
+    );
 }
 
 #[test]

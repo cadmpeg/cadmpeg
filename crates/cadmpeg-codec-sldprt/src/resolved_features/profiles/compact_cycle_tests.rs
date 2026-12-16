@@ -318,3 +318,129 @@ fn the_configuration_pass_reads_no_compact_sketch_beside_its_marker_sketch() {
         Role::Sketch(Some(id)) if *id == markers
     ));
 }
+
+#[test]
+fn a_compact_sketch_places_its_walked_texts_once() {
+    use crate::carchive::reader::{TextSize, WalkedCharFormat, WalkedText};
+    use crate::resolved_features::lane_cache::{CachedLaneContext, CachedLanes};
+
+    let (history, mut lane, feature) =
+        super::detached_legacy_sketch_tests::compact_profile_projection_fixture();
+    lane.native_payload.extend(b"moSketchRegion_c");
+    lane.native_payload.extend(0x8060u16.to_le_bytes());
+    lane.native_payload.extend(4u16.to_le_bytes());
+    for address in [2u16, 1, 4, 3] {
+        lane.native_payload.extend(0x80e1u16.to_le_bytes());
+        lane.native_payload.extend(address.to_le_bytes());
+        lane.native_payload.extend([0xff; 4]);
+        lane.native_payload.extend([0; 4]);
+    }
+    lane.classes.push(crate::records::FeatureInputClass {
+        id: "line-class".into(),
+        parent: lane.id.clone(),
+        ordinal: 0,
+        offset: 0,
+        name: "sgLineHandle".into(),
+    });
+    let mut exact = super::ExactProfiles::default();
+    exact.texts.insert(
+        lane.id.clone(),
+        vec![WalkedText {
+            at: 4,
+            content: "Label A".to_owned(),
+            position: [0.002, 0.003, 0.0],
+            format: Some(WalkedCharFormat {
+                at: 0,
+                font: "Font A".to_owned(),
+                size: TextSize::CapHeight(0.005),
+            }),
+            on_path: false,
+        }],
+    );
+    let context = CachedLaneContext {
+        exact: Some(&exact),
+        ..Default::default()
+    };
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &lane.native_payload,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let mut features = [feature];
+    let mut sketches = Vec::new();
+    let mut entities = Vec::new();
+    let mut texts = Vec::new();
+    let mut losses = Vec::new();
+    super::project_compact_sketch_profiles_with_cache(
+        &ctx,
+        &mut features,
+        &mut sketches,
+        super::CompactSketchEntities {
+            projected: &mut entities,
+            texts: &mut texts,
+        },
+        std::slice::from_ref(&history),
+        CachedLanes {
+            lanes: std::slice::from_ref(&lane),
+            context,
+        },
+        &mut losses,
+    )
+    .unwrap();
+    let [sketch] = sketches.as_slice() else {
+        panic!("one compact sketch: {sketches:#?}")
+    };
+    assert_eq!(sketch.id.as_str(), "sldprt:model:sketch#compact:1:30");
+    let [text] = texts.as_slice() else {
+        panic!("one placed text: {texts:#?}")
+    };
+    assert_eq!(
+        text.id.as_str(),
+        "sldprt:model:sketch-entity#markers:1:text:4"
+    );
+    assert_eq!(text.sketch, sketch.id);
+    assert_eq!(text.content, "Label A");
+    let anchor = text.anchor.expect("an anchor");
+    assert!(
+        (anchor.u - 2.0).abs() < 1e-9 && (anchor.v - 3.0).abs() < 1e-9,
+        "{anchor:?}"
+    );
+
+    // The marker pass that follows places no second copy and charges no
+    // drop for it.
+    super::project_marker_backed_sketches_with_cache(
+        context,
+        &ctx,
+        &mut features,
+        &mut sketches,
+        super::MarkerSketchEntities {
+            projected: &mut entities,
+            held: &mut super::HeldMarkerGeometry::default(),
+            texts: &mut texts,
+        },
+        super::MarkerSources {
+            histories: std::slice::from_ref(&history),
+            lanes: std::slice::from_ref(&lane),
+            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+        },
+        &mut losses,
+    )
+    .unwrap();
+    let [text] = texts.as_slice() else {
+        panic!("one placed text: {texts:#?}")
+    };
+    // The marker sketch reads no profile, so the compact sketch stays.
+    assert_eq!(text.sketch.as_str(), "sldprt:model:sketch#compact:1:30");
+    assert!(
+        sketches.iter().any(|sketch| sketch.id == text.sketch),
+        "{texts:#?}"
+    );
+    assert!(
+        losses
+            .iter()
+            .all(|loss| loss.code != crate::loss::SldprtLossCode::SketchTextDropped.kind()),
+        "{losses:#?}"
+    );
+}

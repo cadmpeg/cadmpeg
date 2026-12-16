@@ -387,6 +387,7 @@ fn end_specs(
         HashMap::<String, Vec<super::extrusion_start::StartCondition>>::new();
     let mut start_offsets = HashMap::<String, Vec<StartOffset>>::new();
     for (lane_index, lane) in lanes.iter().enumerate() {
+        let padded = super::scalars::padded_header(&lane.native_payload, &lane.names);
         let mut names_by_id = HashMap::new();
         for name in &lane.names {
             names_by_id.insert(name.id.as_str(), name);
@@ -580,7 +581,7 @@ fn end_specs(
                                 .then_some((scalar, *name))
                         })
                         .filter(|(scalar, name)| {
-                            value_only_scalar_offset(&lane.native_payload, name)
+                            value_only_scalar_offset(&lane.native_payload, name, padded)
                                 == usize::try_from(scalar.offset).ok()
                         })
                         .min_by_key(|(scalar, _)| scalar.offset)

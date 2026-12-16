@@ -569,7 +569,7 @@
             "namespace": "sldprt"
           }
         },
-        "message": "sldprt:history:feature-history#247 keeps Keywords order for 2 features: active configuration roster is absent or conflicting",
+        "message": "sldprt:history:feature-history#247 keeps Keywords order for 2 construction features: active configuration roster is absent or conflicting",
         "severity": "warning"
       },
       {

@@ -150,6 +150,11 @@ pub(in crate::design_v11) struct Stored<'a> {
 }
 
 impl Read<'_> {
+    /// The slot of the active configuration.
+    pub(in crate::design_v11) fn active_slot(&self) -> Option<usize> {
+        self.hops.active
+    }
+
     /// The lane of the active configuration where it holds `stored`, else
     /// the first lane that does.
     fn lane(&self, stored: impl Fn(&FeatureInputLane) -> bool) -> Option<&FeatureInputLane> {

@@ -61,6 +61,8 @@ mod class {
     pub(super) const FILLET: u32 = 72;
     /// `moSurfaceIdRep_c`: the four-word set of a feature's faces.
     pub(super) const SURFACE: u32 = 36;
+    /// `moWzdHoleSurfIdRep_c`: a face that a Hole Wizard operation makes.
+    pub(super) const WIZARD_HOLE: u32 = 49;
 }
 
 /// The persistent ids the Parasolid partitions store on decoded faces and
@@ -157,6 +159,21 @@ impl<'a> Names<'a> {
     /// face.
     pub(super) fn identities(&self) -> &'a [NativeIdentity<FaceId>] {
         self.identities
+    }
+
+    /// The faces that the Hole Wizard operation `feature` made.
+    pub(super) fn wizard_hole_faces(&self, feature: &FeatureId) -> HashSet<&'a FaceId> {
+        self.identities
+            .iter()
+            .filter(|identity| match identity.values.as_slice() {
+                &[class::WIZARD_HOLE, producer, ..] => matches!(
+                    self.producers.get(&producer),
+                    Some(Producer::Feature(made)) if made == feature
+                ),
+                _ => false,
+            })
+            .map(|identity| &identity.target)
+            .collect()
     }
 
     /// State `generators` as the generators of the side faces they name.

@@ -585,7 +585,10 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
                 ctx,
                 &mut nodes,
                 &mut read.sketches,
-                &mut read.sketch_entities,
+                crate::resolved_features::profiles::CompactSketchEntities {
+                    projected: &mut read.sketch_entities,
+                    texts: &mut read.sketch_texts,
+                },
                 histories,
                 scoped_cached_lanes,
                 &mut losses,

@@ -601,7 +601,8 @@ fn stored_offset_distance(
         .filter_map(|name| usize::try_from(name.offset).ok())
         .filter(|offset| *offset > start && *offset < end)
         .min()?;
-    let cell = super::scalars::scalar_value_offset(&lane.native_payload, name)?;
+    let padded = super::scalars::padded_header(&lane.native_payload, &lane.names);
+    let cell = super::scalars::scalar_value_offset(&lane.native_payload, name, padded)?;
     let metres = View::f64_le_at(&lane.native_payload, cell)?;
     let distance = Length::new(metres.abs() * NATIVE_TO_MM)?;
     display_shows(text, distance, unit).then_some(distance)

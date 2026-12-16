@@ -29,9 +29,28 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `end_condition` | `u32` | little | spec | a little-endian u32 end condition |
-| 4 | 2 | `zero` | `u16` | little | spec | u16 `0`, a little-endian f64 depth · value `0` |
+| 4 | 2 | `zero` | `u16` | little | spec | u16 `0` · value `0` |
 | 6 | 8 | `depth` | `f64` | little | spec | a little-endian f64 depth |
 | 14 | 4 | `one` | `u32` | little | spec | and little-endian u32 `1` · value `1` |
+
+## `hole_wizard_second_data_form`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 56 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/holes/catalog.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `first_sign` | `f64` | little | spec | four little-endian f64 `-1`, `1`, `1` and `-1` · value `-1.0` |
+| 8 | 8 | `first_unit` | `f64` | little | spec | four little-endian f64 `-1`, `1`, `1` and `-1` · value `1.0` |
+| 16 | 8 | `second_unit` | `f64` | little | spec | four little-endian f64 `-1`, `1`, `1` and `-1` · value `1.0` |
+| 24 | 8 | `second_sign` | `f64` | little | spec | four little-endian f64 `-1`, `1`, `1` and `-1` · value `-1.0` |
+| 32 | 4 | `separator` | `u32` | little | spec | u32 `0`, a first u32 identifier · value `0` |
+| 36 | 4 | `first_identifier` | `u32` | little | spec | a first u32 identifier |
+| 40 | 4 | `second_identifier` | `u32` | little | spec | a second u32 identifier |
+| 44 | 8 | `depth` | `f64` | little | spec | f64 `0` and u32 `1` before the parameter names · value `0.0` |
+| 52 | 4 | `one` | `u32` | little | spec | f64 `0` and u32 `1` before the parameter names · value `1` |
 
 ## `hole_wizard_catalog_tail`
 
@@ -94,6 +113,26 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 1 | `zero` | `u8` | little | spec | with a zero byte and a class token |
 | 1 | 2 | `class_reference` | `u16` | little | spec | a class token or class declaration |
+
+## `feature_input_padded_sketch_trailer`
+
+Spec §2 · layout: byte offsets · size: 45 B
+
+Offsets from the end of the f64 behind the zero-padded 22-byte header, in a lane that writes that header. The decoder reads the operand cells and no role.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/scalars.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 3 | `zero_prefix` | `bytes[3]` | little | spec | stores three zero bytes |
+| 3 | 4 | `object_id` | `u32` | little | spec | the scalar object identifier at trailer +3 |
+| 7 | 8 | `zero_object_tail` | `bytes[8]` | little | spec | eight zero bytes at trailer +7 |
+| 15 | 6 | `layout_marker` | `bytes[6]` | little | spec | `xx 00 00 00 02 00` or `xx 00 00 00 03 00` at trailer +15 |
+| 21 | 1 | `flag` | `u8` | little | spec | a byte `0` or `1` at trailer +21 |
+| 22 | 7 | `zero_tail` | `bytes[7]` | little | spec | seven zero bytes at trailer +22 |
+| 29 | 8 | `first_operand` | `bytes[8]` | little | spec | two eight-byte operand cells at trailer +29 |
+| 37 | 8 | `second_operand` | `bytes[8]` | little | spec | and trailer +37 |
 
 ## `feature_input_operand_cell12`
 
