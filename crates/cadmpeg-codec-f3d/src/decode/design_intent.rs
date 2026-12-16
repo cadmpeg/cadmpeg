@@ -1607,6 +1607,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &design.design_construction_operand_groups,
             &sketch_resolution,
         )?,
+        crate::design::profile_select::bind_sweep_sketch_profiles(
+            ctx,
+            &profile_work,
+            &design.design_parameter_scopes,
+            &design.design_construction_operand_groups,
+            &sketch_resolution,
+        )?,
     ] {
         losses.extend(bound.losses);
         bound_profiles.extend(bound.profiles);

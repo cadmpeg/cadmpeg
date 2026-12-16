@@ -6160,6 +6160,54 @@ fn sketch_profile_member_entity<'a>(
     Some(entity.id())
 }
 
+/// When `member` names a `(curve_primary_id, curve_secondary_id)` with no
+/// exact curve match, return all non-construction entities in `sketch` sharing
+/// `(stream, owner_reference, curve_primary_id)` when there are at least two and
+/// all lie on the same geometric line or circle carrier.
+pub(super) fn sketch_profile_member_split_carrier(
+    stream: &str,
+    owner_reference: u32,
+    member: &DesignSketchProfileRegionMember,
+    sketch: &crate::design::sketches::Sketch,
+    curve_identities: &[SketchCurveIdentity],
+    sketch_entities: &[crate::design::sketches::SketchEntity],
+    linear_tolerance: f64,
+) -> Option<Vec<cadmpeg_ir::design::ids::SketchEntityId>> {
+    let curves: Vec<_> = curve_identities
+        .iter()
+        .filter(|curve| {
+            curve.owner_reference == Some(owner_reference)
+                && curve.primary_id.get() == u64::from(member.curve_primary_id.get())
+                && native_stream(&curve.id) == Some(stream)
+        })
+        .collect();
+    if curves.len() < 2 {
+        return None;
+    }
+    let mut matched = Vec::with_capacity(curves.len());
+    for curve in curves {
+        let entity_id = crate::ids::neutral_sketch_curve_id(
+            &sketch.id,
+            curve.primary_id.get(),
+            curve.secondary_id,
+        );
+        let mut entities = sketch_entities
+            .iter()
+            .filter(|entity| entity.sketch == sketch.id && entity.id() == &entity_id);
+        let entity = entities.next()?;
+        if entities.next().is_some() {
+            return None;
+        }
+        matched.push(entity);
+    }
+    crate::design::geometry::entities_share_carrier(&matched, linear_tolerance).then(|| {
+        matched
+            .into_iter()
+            .map(|entity| entity.id().clone())
+            .collect()
+    })
+}
+
 /// The regions of the counted selection whose loops are sketch profile loops:
 /// those that make up its selected regions, or the `whole` selected regions.
 pub(crate) fn resolved_sketch_profile_regions(
@@ -7583,17 +7631,17 @@ pub(crate) fn bind_face_source_profiles(
     Ok(bound)
 }
 
-/// Resolve the region selection of each sketch-profile operand carried by a
-/// `BaseFlange` or `ContourFlange` scope (or its `PROFILE` construction group).
-pub(crate) fn bind_sheet_metal_sketch_profiles(
+/// Bind the planar sketch-profile selections owned by each matching scope (or its
+/// `PROFILE` construction group).
+fn bind_scope_sketch_profiles(
     ctx: &DecodeContext<'_>,
     profile_work: &ProfileGeometryWork,
-    scopes: &[DesignParameterScope],
-    groups: &[DesignConstructionOperandGroup],
+    (scopes, groups): (&[DesignParameterScope], &[DesignConstructionOperandGroup]),
     resolution: &SketchProfileResolution<'_>,
+    include_scope: impl Fn(&DesignParameterScope) -> bool,
+    operand_of: impl Fn(&DesignParameterScope) -> Option<&DesignSketchProfileOperand>,
+    label: &str,
 ) -> Result<BoundSketchSelections, CodecError> {
-    use crate::records::feature::scope::DesignFeatureKind;
-
     let scoped = ScopedExtrudeProfileResolution {
         entities: resolution.sketch_entities,
         spatial_entities: resolution.spatial_sketch_entities,
@@ -7608,12 +7656,7 @@ pub(crate) fn bind_sheet_metal_sketch_profiles(
         profiles: HashMap::new(),
         loft_sections: HashMap::new(),
     };
-    for scope in scopes.iter().filter(|scope| {
-        matches!(
-            scope.kind(),
-            DesignFeatureKind::BaseFlange | DesignFeatureKind::ContourFlange
-        )
-    }) {
+    for scope in scopes.iter().filter(|scope| include_scope(scope)) {
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
@@ -7626,22 +7669,64 @@ pub(crate) fn bind_sheet_metal_sketch_profiles(
                     && group.role() == DesignOperandRole::PROFILE
             })
             .filter_map(|group| group.sketch_profile.as_ref());
-        for operand in scope
-            .base_flange_profile()
-            .into_iter()
-            .chain(group_profiles)
-        {
+        for operand in operand_of(scope).into_iter().chain(group_profiles) {
             if !seen.insert(operand.record_index) {
                 continue;
             }
-            let owner = format!(
-                "Sheet-metal profile {} of {}",
-                operand.record_index, scope.id
-            );
+            let owner = format!("{label} {} of {}", operand.record_index, scope.id);
             bind_planar_selection_operand(stream, &owner, operand, resolution, scoped, &mut bound)?;
         }
     }
     Ok(bound)
+}
+
+/// Bind the planar sketch-profile selections owned by each sheet-metal
+/// `BaseFlange` or `ContourFlange` scope (or its `PROFILE` construction group).
+pub(crate) fn bind_sheet_metal_sketch_profiles(
+    ctx: &DecodeContext<'_>,
+    profile_work: &ProfileGeometryWork,
+    scopes: &[DesignParameterScope],
+    groups: &[DesignConstructionOperandGroup],
+    resolution: &SketchProfileResolution<'_>,
+) -> Result<BoundSketchSelections, CodecError> {
+    use crate::records::feature::scope::DesignFeatureKind;
+
+    bind_scope_sketch_profiles(
+        ctx,
+        profile_work,
+        (scopes, groups),
+        resolution,
+        |scope| {
+            matches!(
+                scope.kind(),
+                DesignFeatureKind::BaseFlange | DesignFeatureKind::ContourFlange
+            )
+        },
+        DesignParameterScope::base_flange_profile,
+        "Sheet-metal profile",
+    )
+}
+
+/// Bind the planar sketch-profile selections owned by each `Sweep` scope (or
+/// its `PROFILE` construction group).
+pub(crate) fn bind_sweep_sketch_profiles(
+    ctx: &DecodeContext<'_>,
+    profile_work: &ProfileGeometryWork,
+    scopes: &[DesignParameterScope],
+    groups: &[DesignConstructionOperandGroup],
+    resolution: &SketchProfileResolution<'_>,
+) -> Result<BoundSketchSelections, CodecError> {
+    use crate::records::feature::scope::DesignFeatureKind;
+
+    bind_scope_sketch_profiles(
+        ctx,
+        profile_work,
+        (scopes, groups),
+        resolution,
+        |scope| scope.kind() == DesignFeatureKind::Sweep,
+        DesignParameterScope::sweep_profile,
+        "Sweep profile",
+    )
 }
 
 #[cfg(test)]
