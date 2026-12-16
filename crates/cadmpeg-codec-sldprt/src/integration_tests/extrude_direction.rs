@@ -211,6 +211,34 @@ fn a_cut_keeps_the_normal_under_the_reversal_flag() {
     }
 }
 
+/// The committed cuts on the front plane travel as their flag states: the
+/// default cut against the profile normal, the flipped cut along it, and the
+/// two-direction cut takes its first depth against it. No witness overrules
+/// another.
+#[test]
+fn committed_cuts_travel_by_their_flag() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/sldprt/");
+    for (part, reversed) in [
+        ("cut_blind_default", true),
+        ("cut_blind_flip", false),
+        ("cut_two_dir_unequal", true),
+    ] {
+        let decoded = decode(std::fs::read(format!("{root}{part}.SLDPRT")).unwrap());
+        let feature = design_feature(decoded.ir(), "Cut-Extrude1");
+        let DesignOperation::Extrude(extrude) = &feature.definition.operation else {
+            panic!("extrusion");
+        };
+        assert_eq!(extrude.direction, Some(normal(reversed)), "{part}");
+        assert!(
+            !has(
+                &losses(&decoded),
+                SldprtLossCode::FeatureExtrudeReversalContradicted
+            ),
+            "{part}"
+        );
+    }
+}
+
 /// A one-face solid on the plane `base + 100` at `z` with normal `(0, 0,
 /// normal)`, by [`owned_triangle_on`] with corners `(0,0,z)`, `(1,0,z)`, and
 /// `(0,1,z)`.

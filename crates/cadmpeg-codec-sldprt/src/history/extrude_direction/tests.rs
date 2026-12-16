@@ -219,3 +219,105 @@ fn end_caps_confirm_a_two_direction_reversal() {
         assert_eq!(evidence.confirms(&swept), expected);
     }
 }
+
+/// The unit cube whose top face mesh leaves the square from `(4, 4)` to
+/// `(6, 6)` open.
+fn opened() -> CadIr {
+    use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
+    let mut ir = model();
+    let top = ir
+        .geometry
+        .faces
+        .iter()
+        .find(|face| {
+            let surface = ir.geometry.surfaces.iter().find(|s| s.id == face.surface);
+            matches!(
+                surface.and_then(|surface| surface.geometry.solved()),
+                Some(SolvedSurfaceGeometry::Plane(plane)) if plane.origin().get().z == 10.0
+                    && plane.frame().axis().as_raw().z.abs() == 1.0
+            )
+        })
+        .unwrap()
+        .id
+        .clone();
+    let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+    let inner = [(4.0, 4.0), (6.0, 4.0), (6.0, 6.0), (4.0, 6.0)];
+    let mut mesh = Tessellation::new(
+        TessellationId::mint("synthetic:travel:mesh#opening").unwrap(),
+        TessellationMesh::List {
+            vertices: corners
+                .into_iter()
+                .chain(inner)
+                .map(|(x, y)| Point3::new(x, y, 10.0))
+                .collect(),
+            triangles: (0..4)
+                .flat_map(|side| {
+                    let next = (side + 1) % 4;
+                    [[side, next, next + 4], [side, next + 4, side + 4]]
+                })
+                .collect(),
+        },
+        Vec::new(),
+    )
+    .unwrap();
+    mesh.of = Meshed::Body {
+        body: ir.geometry.bodies[0].id.clone(),
+        faces: vec![top],
+    };
+    ir.model.tessellations.push(mesh);
+    ir
+}
+
+/// A cut of the profile `corners` on the plane `z = 10` with normal
+/// `(0, 0, normal)`.
+fn cut(normal: f64, corners: [(f64, f64); 4]) -> Swept {
+    Swept {
+        origin: Point3::new(0.0, 0.0, 10.0),
+        normal: Vector3::new(0.0, 0.0, normal),
+        points: Some(
+            corners
+                .into_iter()
+                .map(|(x, y)| Point3::new(x, y, 10.0))
+                .collect(),
+        ),
+        adds: false,
+        reach: Reach::OneSided {
+            reversed: false,
+            depth: None,
+        },
+    }
+}
+
+/// A cut enters the material against the outward normal of the face around
+/// its opening, whichever sense its profile normal has.
+#[test]
+fn a_cut_enters_against_the_outward_normal_of_the_face_around_its_opening() {
+    let ir = opened();
+    let evidence = Evidence::new(&ir.geometry, &ir.model.tessellations);
+    let opening = [(4.0, 4.0), (6.0, 4.0), (6.0, 6.0), (4.0, 6.0)];
+    assert_eq!(evidence.entry(&cut(1.0, opening)), Some(true));
+    assert_eq!(evidence.entry(&cut(-1.0, opening)), Some(false));
+    let mut cavity = opened();
+    for face in &mut cavity.geometry.faces {
+        face.sense = Sense::Reversed;
+    }
+    let evidence = Evidence::new(&cavity.geometry, &cavity.model.tessellations);
+    assert_eq!(evidence.entry(&cut(1.0, opening)), Some(false));
+}
+
+/// A face that covers the profile, an extrusion that adds material, and a
+/// profile off every face leave the side unknown.
+#[test]
+fn a_covered_profile_states_no_entry() {
+    let ir = model();
+    let evidence = Evidence::new(&ir.geometry, &ir.model.tessellations);
+    let inside = [(2.0, 2.0), (8.0, 2.0), (8.0, 8.0), (2.0, 8.0)];
+    assert_eq!(evidence.entry(&cut(1.0, inside)), None);
+    let opened = opened();
+    let evidence = Evidence::new(&opened.geometry, &opened.model.tessellations);
+    let mut adds = cut(1.0, [(4.0, 4.0), (6.0, 4.0), (6.0, 6.0), (4.0, 6.0)]);
+    adds.adds = true;
+    assert_eq!(evidence.entry(&adds), None);
+    let off = [(4.0, 4.0), (16.0, 4.0), (16.0, 6.0), (4.0, 6.0)];
+    assert_eq!(evidence.entry(&cut(1.0, off)), None);
+}
