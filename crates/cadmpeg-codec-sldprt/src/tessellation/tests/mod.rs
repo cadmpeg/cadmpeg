@@ -25,9 +25,7 @@ use super::PlanarOuter;
 use super::PlanarTrim;
 use super::PlaneFrame;
 use super::TrimPolygon;
-use super::CLASS_MARKER;
 use super::EPS_DISPLAY_QUANTIZATION;
-use super::SCENE_SOURCE_MARKER;
 use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::PersistentFaceIdentity;
 use cadmpeg_ir::geometry::CurveGeometry;
@@ -131,16 +129,6 @@ fn table() -> Vec<u8> {
     out.extend(descriptor(4, 8, 1, &4_u32.to_le_bytes()));
     out.extend(descriptor(1, 8, 4, &[0; 4]));
     out
-}
-
-fn class(payload: &mut Vec<u8>, name: &str, sources: &[u32]) {
-    payload.extend_from_slice(CLASS_MARKER);
-    payload.extend_from_slice(&(u16::try_from(name.len()).expect("length fits u16")).to_le_bytes());
-    payload.extend_from_slice(name.as_bytes());
-    for source in sources {
-        payload.extend_from_slice(SCENE_SOURCE_MARKER);
-        payload.extend_from_slice(&source.to_le_bytes());
-    }
 }
 
 #[test]

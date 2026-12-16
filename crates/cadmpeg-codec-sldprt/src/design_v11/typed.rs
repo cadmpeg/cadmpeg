@@ -81,6 +81,9 @@ pub(super) struct Scope<'a> {
     /// The lane of each configuration, and what is read from it.
     pub(super) configured: &'a [(ConfigurationId, Read<'a>)],
     pub(super) active: Option<&'a ConfigurationId>,
+    /// How many leading features of the timeline the stored solid builds,
+    /// where the rollback position is read.
+    pub(super) built: Option<usize>,
     /// What the sheet-metal features are typed from.
     pub(super) sheet: sheet_metal::Inputs<'a>,
 }
@@ -167,6 +170,17 @@ pub(super) fn project<'a>(
         merged: &sketches.merged,
         stored: &sketches.stored,
         surfaces: &scope.geometry.surfaces,
+        faces: &scope.geometry.faces,
+        last_body: scope
+            .built
+            .and_then(|built| timeline.features.get(..built))
+            .and_then(|built| {
+                built
+                    .iter()
+                    .rev()
+                    .find(|feature| swept::changes_body(feature, read))
+            })
+            .map(|feature| feature.id.clone()),
         solid: Evidence::new(scope.geometry, tessellations),
         outside_profile: scope.outside_profile,
         profiles: RefCell::default(),
@@ -199,6 +213,7 @@ pub(super) fn project<'a>(
     }
     context.solid = Evidence::new(&no_solid, &[]);
     context.surfaces = &no_solid.surfaces;
+    context.faces = &no_solid.faces;
     for (configuration, read) in scope.configured {
         context.read = read;
         context.compare_keywords = scope.active == Some(configuration);

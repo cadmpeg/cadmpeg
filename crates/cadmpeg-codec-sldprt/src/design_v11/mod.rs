@@ -408,8 +408,13 @@ pub(crate) fn project(
         objects,
         ir.tolerances.angular.get(),
     );
+    let built = match stated(&timeline.features, rollback.clone()) {
+        Ok((built, None)) => Some(built),
+        Ok((_, Some(_))) | Err(_) => None,
+    };
     let scope = typed::Scope {
         ctx,
+        built,
         definition: &definition,
         outside_profile,
         geometry: &ir.geometry,

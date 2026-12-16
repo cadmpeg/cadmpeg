@@ -274,7 +274,11 @@ fn padded_value_only_scalar_value_follows_its_four_zero_bytes() {
             panic!("expected one name");
         };
         assert_eq!(
-            super::super::parameters::value_only_scalar_offset(&payload, name),
+            super::super::parameters::value_only_scalar_offset(
+                &payload,
+                name,
+                super::padded_header(&payload, &names)
+            ),
             Some(value_offset)
         );
     }
@@ -307,8 +311,151 @@ fn eight_byte_padded_scalar_reads_the_value_and_its_own_identifier() {
     );
     assert_eq!(scalar.object_id, Some(48));
     assert_eq!(
-        super::super::parameters::value_only_scalar_offset(&payload, &names[0]),
+        super::super::parameters::value_only_scalar_offset(
+            &payload,
+            &names[0],
+            super::padded_header(&payload, &names)
+        ),
         Some(value_offset)
+    );
+}
+
+/// Appends a value-only scalar named `name` whose 14-byte header is
+/// followed by `padding` zero bytes, the f64 `value`, and a 48-byte trailer
+/// that opens with `opening`; returns the value offset.
+fn push_value_only(
+    payload: &mut Vec<u8>,
+    name: &str,
+    padding: usize,
+    value: f64,
+    opening: &[u8],
+) -> usize {
+    payload.extend_from_slice(NAME_MARKER);
+    payload.push(u8::try_from(name.encode_utf16().count()).unwrap());
+    for unit in name.encode_utf16() {
+        payload.extend_from_slice(&unit.to_le_bytes());
+    }
+    payload.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
+    payload.resize(payload.len() + padding, 0);
+    let value_offset = payload.len();
+    payload.extend_from_slice(&value.to_le_bytes());
+    let trailer = payload.len();
+    payload.resize(trailer + 48, 0);
+    payload[trailer..trailer + opening.len()].copy_from_slice(opening);
+    value_offset
+}
+
+/// The opening of a trailer of the first form: three zero bytes and the
+/// object identifier `id`.
+fn identified(id: u32) -> Vec<u8> {
+    let mut opening = vec![0, 0, 0];
+    opening.extend_from_slice(&id.to_le_bytes());
+    opening
+}
+
+/// The value and offset of each scalar of the lane `payload`.
+fn values(payload: &[u8]) -> Vec<(f64, u64)> {
+    let names = decoded_names(payload);
+    named_scalars(payload, "lane", &names)
+        .unwrap()
+        .iter()
+        .map(|scalar| (scalar.value.unwrap().get(), scalar.offset))
+        .collect()
+}
+
+#[test]
+fn an_eight_byte_padded_scalar_whose_trailer_opens_with_a_class_reference_holds_its_f64() {
+    // A class token (`0x8134`) or a class declaration after a zero byte.
+    let token = vec![0x00, 0x34, 0x81];
+    let mut declaration = vec![0x00, 0xff, 0xff, 0x01, 0x00, 0x05, 0x00];
+    declaration.extend_from_slice(b"sgArc");
+    for opening in [token, declaration] {
+        let mut payload = Vec::new();
+        let value_offset = push_value_only(&mut payload, "D3", 8, 0.00762, &opening);
+        assert_eq!(
+            values(&payload),
+            [(0.00762, cadmpeg_core::decode::u64_from_index(value_offset))]
+        );
+    }
+}
+
+#[test]
+fn a_padded_lane_reads_a_value_whose_low_bytes_open_a_short_count_trailer() {
+    // 0.0821 stores `dc 68 00` in its low bytes: after the zero padding a
+    // count trailer opens four bytes after the 14-byte header. The lane's
+    // other scalar establishes the padded header.
+    let mut payload = Vec::new();
+    let first = push_value_only(&mut payload, "D1", 8, 0.00762, &identified(48));
+    let second = push_value_only(&mut payload, "D2", 8, 0.0821, &identified(49));
+    assert_eq!(
+        values(&payload),
+        [
+            (0.00762, cadmpeg_core::decode::u64_from_index(first)),
+            (0.0821, cadmpeg_core::decode::u64_from_index(second)),
+        ]
+    );
+}
+
+#[test]
+fn an_eighteen_byte_scalar_whose_low_half_is_zero_is_not_padded() {
+    for value in [0.5, 1.0, 2.0] {
+        let mut payload = Vec::new();
+        let alone = push_value_only(&mut payload, "D1", 4, value, &identified(0x48));
+        assert_eq!(
+            values(&payload),
+            [(value, cadmpeg_core::decode::u64_from_index(alone))],
+            "{value}"
+        );
+        // A small identifier and a nonzero u32 at trailer +7 give the bytes
+        // a padded reading; the lane's other 18-byte scalar excludes it.
+        let mut payload = Vec::new();
+        let witness = push_value_only(&mut payload, "D1", 4, 0.0127, &identified(0x47));
+        let mut opening = identified(0x48);
+        opening.extend_from_slice(&5_u32.to_le_bytes());
+        let shifted = push_value_only(&mut payload, "D2", 4, value, &opening);
+        assert_eq!(
+            values(&payload),
+            [
+                (0.0127, cadmpeg_core::decode::u64_from_index(witness)),
+                (value, cadmpeg_core::decode::u64_from_index(shifted)),
+            ],
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn a_padded_sketch_dimension_trailer_carries_two_operand_cells() {
+    let mut opening = identified(0x0f);
+    opening.resize(15, 0);
+    opening.extend_from_slice(&[0x01, 0, 0, 0, 0x02, 0, 0x01]);
+    opening.resize(29, 0);
+    opening.extend_from_slice(&[0x81, 0x80, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff]);
+    opening.extend_from_slice(&[0x81, 0x80, 0x02, 0x00, 0xff, 0xff, 0xff, 0xff]);
+    let mut payload = Vec::new();
+    let value_offset = push_value_only(&mut payload, "D1", 8, 0.0825, &opening);
+    let names = decoded_names(&payload);
+    let scalars = named_scalars(&payload, "lane", &names).unwrap();
+    let [scalar] = scalars.as_slice() else {
+        panic!("expected one scalar");
+    };
+    assert_eq!(
+        scalar.offset,
+        cadmpeg_core::decode::u64_from_index(value_offset)
+    );
+    assert_eq!(scalar.object_id, Some(0x0f));
+    assert_eq!(scalar.role, crate::records::FeatureInputScalarRole::Native);
+    let trailer = value_offset + 8;
+    assert_eq!(
+        scalar
+            .operands
+            .iter()
+            .map(|operand| (operand.offset, operand.entity_index))
+            .collect::<Vec<_>>(),
+        [
+            (cadmpeg_core::decode::u64_from_index(trailer + 29), 0),
+            (cadmpeg_core::decode::u64_from_index(trailer + 37), 2),
+        ]
     );
 }
 

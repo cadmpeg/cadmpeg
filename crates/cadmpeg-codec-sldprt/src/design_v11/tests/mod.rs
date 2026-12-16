@@ -892,6 +892,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            built: None,
             sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
@@ -1084,6 +1085,7 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            built: None,
             sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
@@ -1169,6 +1171,24 @@ fn typed_timeline_with_read<'a>(
     super::parameters::Entries<'a>,
     super::typed::Typed<'static>,
 ) {
+    typed_timeline_with_ids(ir, native, active, objects, read, None, no_ids())
+}
+
+/// The typed timeline of `ir`, whose stored solid builds the first `built`
+/// features where stated, and whose faces carry the stored lists `persistent`.
+fn typed_timeline_with_ids<'a>(
+    ir: &CadIr,
+    native: &'a crate::native::SldprtNative,
+    active: Option<usize>,
+    objects: super::read::objects::Objects<'_>,
+    read: &crate::design_read::DesignRead,
+    built: Option<usize>,
+    persistent: super::Persistent<'static>,
+) -> (
+    super::tree::Timeline,
+    super::parameters::Entries<'a>,
+    super::typed::Typed<'static>,
+) {
     let lanes = native.feature_input_lanes.as_slice();
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
     let mut entries = super::parameters::Entries::new(
@@ -1203,7 +1223,7 @@ fn typed_timeline_with_read<'a>(
                 &native.feature_histories,
                 witnessed().exact_profiles,
                 None,
-                no_ids(),
+                persistent,
                 active,
                 &mut Vec::new(),
             ),
@@ -1220,9 +1240,10 @@ fn typed_timeline_with_read<'a>(
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            built,
             sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
-        no_ids(),
+        persistent,
     )
     .expect("the session admits the evaluation");
     (timeline, entries, typed)
@@ -1657,6 +1678,7 @@ fn members_follow_the_features_they_pick() {
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            built: None,
             sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
@@ -1952,6 +1974,7 @@ mod dimension_curves;
 mod dressup;
 mod extrude;
 mod hole;
+mod hole_witness;
 mod native_values;
 mod operations;
 pub(super) mod outside_history;
