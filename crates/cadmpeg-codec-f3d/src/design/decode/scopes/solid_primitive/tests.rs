@@ -832,13 +832,13 @@ fn marked_reference_boxes_project_both_selection_cardinalities() {
                         )
                         .unwrap(),
                         expression: "1".to_owned(),
-                        expression_offset: 0,
-                        source_kind_offset: 0,
+                        expression_offset: 40,
+                        source_kind_offset: 60,
                         unit: None,
                         name: kind.into(),
-                        name_offset: 0,
+                        name_offset: 80,
                         evaluated_value: 0.0,
-                        evaluated_value_offset: 0,
+                        evaluated_value_offset: 90,
                     },
                 )
                 .unwrap()
