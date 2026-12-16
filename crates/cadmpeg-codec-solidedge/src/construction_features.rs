@@ -27,7 +27,8 @@ fn function_end(bytes: &[u8]) -> Option<usize> {
                 && at
                     .checked_sub(4)
                     .and_then(|start| View::u32_le_at(bytes, start))
-                    == Some(name.len() as u32))
+                    .and_then(|count| usize::try_from(count).ok())
+                    == Some(name.len()))
             .then_some(at + name.len())
         });
     let end = ends.next()?;
@@ -221,12 +222,12 @@ mod tests {
     #[test]
     fn offset_function_requires_count_and_unique_name() {
         let name = b"JMOffsetSurfaceAssocFunc\0";
-        let mut bytes = (name.len() as u32).to_le_bytes().to_vec();
+        let mut bytes = 25_u32.to_le_bytes().to_vec();
         bytes.extend_from_slice(name);
         assert_eq!(function_end(&bytes), Some(bytes.len()));
         bytes[0] = 0;
         assert_eq!(function_end(&bytes), None);
-        bytes[0] = name.len() as u8;
+        bytes[0] = 25;
         bytes.extend_from_within(..);
         assert_eq!(function_end(&bytes), None);
     }
