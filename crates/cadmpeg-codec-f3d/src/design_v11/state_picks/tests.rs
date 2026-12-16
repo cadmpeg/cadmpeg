@@ -1149,7 +1149,7 @@ mod tail_bodies {
                 panic!("Combine payload");
             };
             slot.operation.as_mut().unwrap().destination = DesignCombineDestination::NewComponent {
-                browser_node_record_index: 130,
+                browser_node_record_index: Some(130),
             };
         }
         if case == 2 {
