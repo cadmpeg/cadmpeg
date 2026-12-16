@@ -4274,19 +4274,57 @@
         "inclusions": [
           {
             "guid": "90437689-1321-4D72-808E-BBA8FDCF945A",
-            "id": "alibre:m0@model:inclusion#90437689-1321-4D72-808E-BBA8FDCF945A"
+            "id": "alibre:m0@model:inclusion#90437689-1321-4D72-808E-BBA8FDCF945A",
+            "members": [
+              {
+                "guid": "C441B953-E343-49AE-B0A8-CF95C40DEE97",
+                "record": 102,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "CF5629DF-5543-44AA-A1F5-BA196D3BC4D1",
-            "id": "alibre:m0@model:inclusion#CF5629DF-5543-44AA-A1F5-BA196D3BC4D1"
+            "id": "alibre:m0@model:inclusion#CF5629DF-5543-44AA-A1F5-BA196D3BC4D1",
+            "members": [
+              {
+                "guid": "9900A340-590E-48C3-A1F3-5267C729AE71",
+                "record": 101,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "F2F4FEA6-87A2-4381-994D-CD88EAF5A9DB",
-            "id": "alibre:m0@model:inclusion#F2F4FEA6-87A2-4381-994D-CD88EAF5A9DB"
+            "id": "alibre:m0@model:inclusion#F2F4FEA6-87A2-4381-994D-CD88EAF5A9DB",
+            "members": [
+              {
+                "guid": "2B71B8A1-6C5D-47DE-95C1-78BC0764F30B",
+                "record": 100,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "72FEE889-AF6E-48BB-A9E8-98F268F95BF1",
-            "id": "alibre:model:inclusion#72FEE889-AF6E-48BB-A9E8-98F268F95BF1"
+            "id": "alibre:model:inclusion#72FEE889-AF6E-48BB-A9E8-98F268F95BF1",
+            "members": [
+              {
+                "guid": "3846D75D-C10B-4B33-89D0-F56106BC084C",
+                "record": 99,
+                "target": "2B71B8A1-6C5D-47DE-95C1-78BC0764F30B"
+              },
+              {
+                "guid": "9975BA69-A7CB-4580-B6CD-2E60EE0D115F",
+                "record": 100,
+                "target": "9900A340-590E-48C3-A1F3-5267C729AE71"
+              },
+              {
+                "guid": "2D02FDAF-5B98-451D-B567-5E9AC5E56580",
+                "record": 101,
+                "target": "C441B953-E343-49AE-B0A8-CF95C40DEE97"
+              }
+            ]
           }
         ],
         "mesh_surface_sentinels": [],
@@ -4377,36 +4415,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "assembly.member-guid-unmapped",
-            "kind": "object_records_untransferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "1 inclusion(s) list 3 member(s) that state 6 GUID(s) (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of a subassembly); the occurrence carries the GUID of its inclusion only",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "source.streams-undecoded",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
           }
         },
         "message": "component sub3: streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS, GLOBAL_PARAMETER_DATA_CACHE; the component references of CONSTITUENTS repeat those of STEP_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.member-guid-unmapped",
-            "kind": "object_records_untransferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component sub3: 3 inclusion(s) list 3 member(s) that state 3 GUID(s) (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of a subassembly); the occurrence carries the GUID of its inclusion only",
         "severity": "warning"
       },
       {
@@ -5603,7 +5617,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "f81a4a6a4bd63d61614c81edf2baf1ae50951439d15dfcf58d07a738262215fb",
+    "content_digest": "a5321c012a19617178ba9198b261d570e081c605a188c52ec34225204693ed19",
     "decode_digest": "704a59bbd70b5d10162aa059765ca917325028c7dc4bd914ad4ebd752e5e55c7",
     "file_digests": {},
     "retained_records": {},
