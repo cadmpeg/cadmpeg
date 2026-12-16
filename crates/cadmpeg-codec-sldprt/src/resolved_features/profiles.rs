@@ -5806,13 +5806,11 @@ mod detached_legacy_sketch_tests {
         );
     }
 
-    /// A legacy configuration sketch whose frame the feature's principal Top
-    /// record gives reads its marker pairs as Top sketch coordinates
-    /// (`sldprt.md` §3.3), and its feature carries the coordinate tag that
-    /// later readers follow; a stored frame equal to the Top frame keeps the
-    /// model-component reading (open item DI-80).
+    /// A legacy configuration sketch on the Top frame reads its marker pairs as
+    /// Top sketch coordinates (`sldprt.md` §2, §3.3), whether the feature's
+    /// principal Top record or a stored frame gives the frame.
     #[test]
-    fn legacy_configuration_sketch_reads_markers_by_its_principal_top_binding() {
+    fn legacy_configuration_sketch_reads_markers_as_top_sketch_coordinates() {
         use super::super::compact_reference_planes::principal_sketch_frame;
         use super::super::transforms::feature_sketch_marker_transform;
         use super::SupportFrame;
@@ -5828,9 +5826,9 @@ mod detached_legacy_sketch_tests {
             features: vec![feature()],
         }];
         let lanes = [collinear_lane()];
-        for (binding, v) in [
-            (PlaneBinding::Principal(PrincipalPlane::Top), 1000.0),
-            (PlaneBinding::Stored, -1000.0),
+        for binding in [
+            PlaneBinding::Principal(PrincipalPlane::Top),
+            PlaneBinding::Stored,
         ] {
             let mut features = [sketch_node(
                 "synthetic:test:id#legacy-profile",
@@ -5865,13 +5863,16 @@ mod detached_legacy_sketch_tests {
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            assert!(points.contains(&Point2::new(8000.0, v)), "{points:?}");
-            assert!(!points.contains(&Point2::new(8000.0, -v)), "{points:?}");
+            assert!(points.contains(&Point2::new(8000.0, 1000.0)), "{points:?}");
+            assert!(
+                !points.contains(&Point2::new(8000.0, -1000.0)),
+                "{points:?}"
+            );
             let stored = crate::resolved_features::grid::quantize(Point2::new(8.0, 1.0), 1.0);
             assert_eq!(
                 feature_sketch_marker_transform(sketch, 1.0, &features)
                     .and_then(|transform| transform.apply(stored)),
-                Some((8, if v > 0.0 { 1 } else { -1 }))
+                Some((8, 1))
             );
         }
     }
