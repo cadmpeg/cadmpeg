@@ -401,7 +401,7 @@ Unstated regions:
 
 ## `hole_prop_data`
 
-Spec §7.2 · layout: byte offsets · size: 80 B
+Spec §7.2 · layout: byte offsets · size: 100 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/dressup.rs`
@@ -414,11 +414,13 @@ Parsed by:
 | 28 | 8 | `head_depth` | `f64` | little | spec | \| 28 \| `f64` counterbore depth \| |
 | 36 | 8 | `sink_angle` | `f64` | little | spec | \| 36 \| `f64` countersink angle, in degrees \| |
 | 72 | 8 | `depth` | `f64` | little | spec | \| 72 \| `f64` hole depth \| |
+| 92 | 8 | `thread_depth` | `f64` | little | spec | \| 92 \| `f64` thread depth, in millimetres \| |
 
 Unstated regions:
 
 - `0..8` (8 B): §7.2 states no field before the hole type.
 - `44..72` (28 B): §7.2 states no field between the countersink angle and the hole depth.
+- `80..92` (12 B): §7.2 states no field between the hole depth and the thread depth.
 
 ## `hole_2d`
 
@@ -435,6 +437,23 @@ Parsed by:
 Unstated regions:
 
 - `0..8` (8 B): §7.2 states no field before the position x.
+
+## `hole_thread`
+
+Spec §7.2 · layout: byte offsets · size: 1073 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dressup.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 1053 | 8 | `minor_diameter` | `f64` | little | spec | \| 1053 \| `f64` thread minor diameter, in millimetres \| |
+| 1061 | 8 | `major_diameter` | `f64` | little | spec | \| 1061 \| `f64` thread major diameter, in millimetres \| |
+| 1069 | 4 | `designation_length` | `u32` | little | spec | \| 1069 \| `u32` thread designation length `k`, in UTF-16 code units \| |
+
+Unstated regions:
+
+- `0..1053` (1053 B): §7.2 states the fields before the thread in the hole_prop_data record.
 
 ## `ref_axis`
 
@@ -472,7 +491,7 @@ Unstated regions:
 
 ## `mirror_group`
 
-Spec §8.2 · layout: byte offsets · size: 333 B
+Spec §8.2 · layout: byte offsets · size: 329 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/patterns.rs`
@@ -481,12 +500,11 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 92 | 4 | `seed_count` | `u32` | little | spec | \| 92 \| `u32` seed count `c` \| |
 | 96 | 4 | `first_seed` | `u32` | little | spec | \| 96 \| `c` `u32` seed feature identifiers \| |
-| 329 | 4 | `plane` | `u32` | little | spec | \| 329 \| for `c` = 1, `u32` identifier of the mirror plane \| |
 
 Unstated regions:
 
 - `0..92` (92 B): §8.2 states no field before the seed count.
-- `100..329` (229 B): §8.2 states no field between the seed list's first word and the mirror plane.
+- `100..329` (229 B): §8.2 states the mirror plane identifier at 325 + 4·c, after the seed list, and no other field.
 
 ## `reference_plane`
 
