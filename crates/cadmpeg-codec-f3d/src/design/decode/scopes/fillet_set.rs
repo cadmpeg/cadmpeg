@@ -470,7 +470,7 @@ fn extended_set(
     })
 }
 
-fn asymmetric_set(frame: &[u8]) -> Option<(u32, DesignFilletSetLaw, Option<u32>)> {
+fn asymmetric_set(frame: &[u8]) -> Option<SetFields> {
     use asymmetric as layout;
     let zero_runs = [
         (layout::ZERO_RUN_10_AT_11, layout::FORM_MARKER),
@@ -506,7 +506,10 @@ fn asymmetric_set(frame: &[u8]) -> Option<(u32, DesignFilletSetLaw, Option<u32>)
     ))
 }
 
-fn weighted_offsets_set(frame: &[u8]) -> Option<((u32, DesignFilletSetLaw, Option<u32>), bool)> {
+/// Edge group record, law and tangency weight owner record of a fillet set.
+type SetFields = (u32, DesignFilletSetLaw, Option<u32>);
+
+fn weighted_offsets_set(frame: &[u8]) -> Option<(SetFields, bool)> {
     use weighted as layout;
     let zero_runs = [
         (layout::ZERO_RUN_10_AT_11, layout::FORM_MARKER),
@@ -556,7 +559,7 @@ fn weighted_offsets_set(frame: &[u8]) -> Option<((u32, DesignFilletSetLaw, Optio
     Some((set, tangent_chain))
 }
 
-fn variable_set(frame: &[u8]) -> Option<(u32, DesignFilletSetLaw, Option<u32>)> {
+fn variable_set(frame: &[u8]) -> Option<SetFields> {
     use variable as layout;
     let zero_runs = [
         (layout::ZERO_RUN_18_AT_11, layout::EDGE_GROUP_REFERENCE),
