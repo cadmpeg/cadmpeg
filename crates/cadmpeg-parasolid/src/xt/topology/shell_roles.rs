@@ -481,8 +481,7 @@ mod tests {
         bytes.extend(fields);
         Ok(Node {
             kind,
-            xmt: crate::xmt::NonNullXmt::try_from(u32::from(xmt))
-                .map_err(CodecError::malformed)?,
+            xmt: crate::xmt::NonNullXmt::try_from(u32::from(xmt)).map_err(CodecError::malformed)?,
             pos: 0,
             end: bytes.len(),
             shift: 0,
