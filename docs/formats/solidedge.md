@@ -364,6 +364,10 @@ offset 8 is the member count `n`, and `n` `u32` member identifiers follow
 it.
 A member identifier `0xFFFFFFFF` names no object; the profile of a revolved
 protrusion lists one.
+The identifier `0xFFFFFFFD` is read as an empty entry too, because its
+cluster bits name no cluster of the document. The decoder charges
+`sketch.empty-member-assumed`. Any other identifier that the cluster does
+not hold is an unread curve with `sketch.unread`.
 
 ### 5.2 Profile curves
 
@@ -380,6 +384,15 @@ offsets 10, 18 and 26 are the centre x, y and the radius. The `f64` at
 offsets 35 and 43 are the start and end angles, measured from the local x
 axis towards the local y axis. The arc runs from the start angle to the end
 angle in that sense.
+
+A member of class `CLSID_JBspCurve2d` is a spline curve.
+The `u32` at object offset 18 is the pole count `n`.
+The poles follow from offset 26 as `n` pairs of `f64` x and y in the profile frame.
+One byte follows the last pole. Then come a `u32` count `m` of distinct
+knots, `m` `u32` multiplicities, and `m` `f64` knot values in increasing
+order. The first multiplicity is the order of the curve, and the
+multiplicities sum to `n` plus the order. A curve that does not meet this
+is unread with `sketch.unread`; the sketch states its other curves.
 
 A member of class `CLSID_JKeyPoint2d` joins two curves and stores no
 coordinate. Members of other classes are constraints, dimensions and other

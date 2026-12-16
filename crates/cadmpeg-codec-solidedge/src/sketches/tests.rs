@@ -349,3 +349,114 @@ fn a_member_list_that_is_not_the_next_object_is_read() {
     assert_eq!(result.ir().design.sketch_entities.len(), 1);
     assert!(messages(&result, "sketch.unread").is_empty());
 }
+
+const POLES: [[f64; 2]; 5] = [
+    [0.0, 0.0],
+    [0.01, 0.02],
+    [0.02, -0.02],
+    [0.03, 0.02],
+    [0.04, 0.0],
+];
+
+fn spline_profile(knots: &'static [(u32, f64)]) -> DecodeResult {
+    decode(sketch_document(
+        EXTRUDE,
+        72,
+        SET + 1,
+        vec![profile_group(
+            SET,
+            &XY,
+            1,
+            200,
+            &[
+                Member2d::Spline(&POLES, knots),
+                Member2d::Line([0.04, 0.0, 0.0, 0.0]),
+            ],
+        )],
+    ))
+}
+
+#[test]
+fn a_spline_member_states_its_poles_and_knots() {
+    let result = spline_profile(&[(4, 0.0), (1, 0.25), (4, 1.0)]);
+    assert!(messages(&result, "sketch.unread").is_empty());
+    let entities = &result.ir().design.sketch_entities;
+    assert_eq!(entities.len(), 2);
+    let spline = entities
+        .iter()
+        .find_map(|entity| match &entity.definition {
+            EntityDefinition::Free(PlanarCurve::Nurbs(curve)) => Some(curve),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(spline.degree(), 3);
+    for (read, stored) in spline.control_points().iter().zip(POLES) {
+        assert!((read.get().u - stored[0] * 1000.0).abs() < EPS_MM);
+        assert!((read.get().v - stored[1] * 1000.0).abs() < EPS_MM);
+    }
+    let mut ir = result.ir().clone();
+    ir.source = None;
+    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    assert!(!report
+        .findings
+        .iter()
+        .any(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error));
+}
+
+#[test]
+fn a_spline_with_knots_that_do_not_fit_its_poles_is_unread() {
+    let knots: [&'static [(u32, f64)]; 4] = [
+        &[(4, 0.0), (2, 0.25), (4, 1.0)],
+        &[(4, 0.0), (1, 1.5), (4, 1.0)],
+        &[(4, 0.0), (0, 0.25), (5, 1.0)],
+        &[],
+    ];
+    for knots in knots {
+        let result = spline_profile(knots);
+        assert_eq!(messages(&result, "sketch.unread").len(), 1);
+        assert_eq!(result.ir().design.sketches.len(), 1);
+        assert_eq!(result.ir().design.sketch_entities.len(), 1);
+    }
+}
+
+#[test]
+fn a_truncated_spline_is_unread() {
+    let mut group = profile_group(
+        SET,
+        &XY,
+        1,
+        200,
+        &[
+            Member2d::Spline(&POLES, &[(4, 0.0), (1, 0.25), (4, 1.0)]),
+            Member2d::Line([0.04, 0.0, 0.0, 0.0]),
+        ],
+    );
+    let spline = group.iter_mut().find(|object| object.form == 14).unwrap();
+    spline.body.truncate(60);
+    let result = decode(sketch_document(EXTRUDE, 72, SET + 1, vec![group]));
+    assert_eq!(messages(&result, "sketch.unread").len(), 1);
+    assert_eq!(result.ir().design.sketch_entities.len(), 1);
+}
+
+#[test]
+fn an_assumed_empty_member_is_not_an_unread_curve() {
+    let result = decode(sketch_document(
+        EXTRUDE,
+        72,
+        SET + 1,
+        vec![profile_group(
+            SET,
+            &XY,
+            1,
+            200,
+            &[
+                Member2d::AssumedEmpty,
+                Member2d::Line([0.0, 0.0, 0.01, 0.0]),
+                Member2d::AssumedEmpty,
+            ],
+        )],
+    ));
+    assert!(messages(&result, "sketch.unread").is_empty());
+    assert_eq!(messages(&result, "sketch.empty-member-assumed").len(), 1);
+    assert_eq!(result.ir().design.sketch_entities.len(), 1);
+}

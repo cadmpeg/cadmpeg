@@ -1121,6 +1121,24 @@ Unstated regions:
 
 - `0..75` (75 B): Dimension pair, name-prefix selector, 18-byte extension, and unresolved properties. Relative to D.
 
+## `bsp_curve_2d`
+
+Spec §5.2 · layout: byte offsets · size: 42 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 18 | 4 | `pole_count` | `u32` | little | spec | The `u32` at object offset 18 is the pole count `n`. |
+| 26 | 8 | `first_pole_x` | `f64` | little | spec | The poles follow from offset 26 as `n` pairs of `f64` x and y in the profile frame. |
+| 34 | 8 | `first_pole_y` | `f64` | little | spec | The poles follow from offset 26 as `n` pairs of `f64` x and y in the profile frame. |
+
+Unstated regions:
+
+- `0..18` (18 B): §5.2 states no field before the pole count.
+- `22..26` (4 B): §5.2 states no field between the pole count and the first pole.
+
 ## Not tabulated
 
 | Area | Spec | Reason |

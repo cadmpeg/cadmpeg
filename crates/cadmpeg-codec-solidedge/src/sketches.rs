@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
@@ -20,6 +20,7 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
@@ -28,7 +29,7 @@ use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 use crate::construction;
 use crate::extents::profile_selection;
 use crate::features::{feature_id, function_span, Kind, Listed};
-use crate::layout::{arc_2d, circle_2d, hole_2d, line_2d, profile, profile_2d};
+use crate::layout::{arc_2d, bsp_curve_2d, circle_2d, hole_2d, line_2d, profile, profile_2d};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 
@@ -44,6 +45,7 @@ const PROFILE_2D_CLASS: &str = "CLSID_JProfile2d";
 const LINE_CLASS: &str = "CLSID_JLine2d";
 const CIRCLE_CLASS: &str = "CLSID_JCircle2d";
 const ARC_CLASS: &str = "CLSID_JArc2d";
+const SPLINE_CLASS: &str = "CLSID_JBspCurve2d";
 const KEYPOINT_CLASS: &str = "CLSID_JKeyPoint2d";
 /// The class of a hole position of a profile (§7.2), stated as a sketch point.
 pub(crate) const HOLE_2D_CLASS: &str = "CLSID_JHole2d";
@@ -80,8 +82,12 @@ const EPS_AXIS_ORTHO: f64 = 1e-6;
 const REAL: usize = 8;
 /// A member identifier that names no object (§5.1).
 const NO_MEMBER: u32 = 0xFFFF_FFFF;
+/// A member identifier that is read as an empty entry (§5.1).
+const ASSUMED_EMPTY_MEMBER: u32 = 0xFFFF_FFFD;
 /// Bytes of one member identifier.
 const WORD: usize = 4;
+/// Bytes from the last pole of a spline to its knot count (§5.2).
+const SPLINE_KNOT_COUNT: usize = 1;
 
 /// The offsets after a function name at which the profile identifiers of
 /// `function` are stored, empty for a function that stores no profile.
@@ -238,6 +244,49 @@ fn arc(bytes: &[u8]) -> Option<PlanarCurve> {
     })
 }
 
+/// A spline: its poles, then its distinct knots with their multiplicities
+/// (§5.2).
+fn spline(bytes: &[u8]) -> Option<PlanarCurve> {
+    let count_at = |at: usize, size: usize, from: usize| {
+        let remaining = bytes.len().checked_sub(from)?;
+        bounded_len(u64::from(View::u32_le_at(bytes, at)?), size, remaining)
+    };
+    let pole_count = count_at(
+        bsp_curve_2d::POLE_COUNT,
+        2 * REAL,
+        bsp_curve_2d::FIRST_POLE_X,
+    )?;
+    let mut poles = Vec::new();
+    for index in 0..pole_count {
+        poles.push(point(bytes, bsp_curve_2d::FIRST_POLE_X + 2 * REAL * index)?);
+    }
+    let knot_count_at = bsp_curve_2d::FIRST_POLE_X + 2 * REAL * pole_count + SPLINE_KNOT_COUNT;
+    let multiplicities_at = knot_count_at + WORD;
+    let knot_count = count_at(knot_count_at, WORD + REAL, multiplicities_at)?;
+    let values_at = multiplicities_at + WORD * knot_count;
+    let mut knots = Vec::new();
+    let mut order = 0;
+    for index in 0..knot_count {
+        let multiplicity =
+            usize::try_from(View::u32_le_at(bytes, multiplicities_at + WORD * index)?).ok()?;
+        if multiplicity == 0 || multiplicity > pole_count {
+            return None;
+        }
+        if index == 0 {
+            order = multiplicity;
+        }
+        let value = View::f64_le_at(bytes, values_at + REAL * index)?;
+        knots.extend(std::iter::repeat_n(value, multiplicity));
+    }
+    if knots.len() != pole_count.checked_add(order)? {
+        return None;
+    }
+    let degree = u32::try_from(order.checked_sub(1)?).ok()?;
+    PcurveNurbs::from_lanes(degree, knots, poles, None, false)
+        .ok()
+        .map(PlanarCurve::Nurbs)
+}
+
 /// What a member of a profile states.
 enum Member {
     /// A curve.
@@ -263,6 +312,7 @@ fn member(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Member {
         CIRCLE_CLASS => circle(object.bytes),
         ARC_CLASS => arc(object.bytes),
         HOLE_2D_CLASS => hole_position(object.bytes),
+        SPLINE_CLASS => spline(object.bytes),
         KEYPOINT_CLASS => return Member::Keypoint,
         _ => return Member::Other,
     };
@@ -278,6 +328,8 @@ struct Profile {
     unstated: usize,
     /// Members that name a curve whose values do not read.
     unread: usize,
+    /// Entries that hold [`ASSUMED_EMPTY_MEMBER`].
+    assumed_empty: usize,
 }
 
 /// Read profile `id`. The error is the reason it does not read.
@@ -303,10 +355,15 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         curves: Vec::new(),
         unstated: 0,
         unread: 0,
+        assumed_empty: 0,
     };
     let mut seen = BTreeSet::new();
     for member_id in ids {
         if member_id == NO_MEMBER {
+            continue;
+        }
+        if member_id == ASSUMED_EMPTY_MEMBER {
+            profile.assumed_empty += 1;
             continue;
         }
         if !seen.insert(member_id) {
@@ -554,6 +611,13 @@ pub(crate) fn project(
                     "profile object {profile_id:#x} has {} curve member(s) that do not read; they \
                      are not stated",
                     profile.unread
+                )));
+            }
+            if profile.assumed_empty > 0 {
+                losses.push(SolidEdgeLossCode::SketchEmptyMemberAssumed.note(format!(
+                    "profile object {profile_id:#x} has {} member entries with identifier \
+                     {ASSUMED_EMPTY_MEMBER:#x}; they are read as empty",
+                    profile.assumed_empty
                 )));
             }
             unstated = unstated

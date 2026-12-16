@@ -667,10 +667,14 @@ pub(crate) enum Member2d {
     Constraint,
     /// The identifier `0xFFFFFFFF`, which names no object.
     None,
+    /// The identifier `0xFFFFFFFD`.
+    AssumedEmpty,
     /// The identifier of the member at this earlier index, listed again.
     Repeat(usize),
     /// A hole position by x and y.
     Hole([f64; 2]),
+    /// A spline by its poles and its knots with their multiplicities.
+    Spline(&'static [[f64; 2]], &'static [(u32, f64)]),
 }
 
 /// The frame of a synthetic profile: origin, normal `A` and x axis `B`.
@@ -757,6 +761,10 @@ pub(crate) fn profile_group(
             ids.push(u32::MAX);
             continue;
         }
+        if matches!(member, Member2d::AssumedEmpty) {
+            ids.push(0xFFFF_FFFD);
+            continue;
+        }
         if let Member2d::Repeat(earlier) = member {
             ids.push(ids[*earlier]);
             continue;
@@ -764,7 +772,9 @@ pub(crate) fn profile_group(
         let id = first_member + u32::try_from(index).unwrap();
         ids.push(id);
         let (form, body) = match member {
-            Member2d::None | Member2d::Repeat(_) => unreachable!("handled above"),
+            Member2d::None | Member2d::AssumedEmpty | Member2d::Repeat(_) => {
+                unreachable!("handled above")
+            }
             Member2d::Line(values) => (8, curve_body(&values[..], 42)),
             Member2d::Circle(values) => (9, curve_body(&values[..3], 34)),
             Member2d::Arc(values) => (10, arc_body(values)),
@@ -775,6 +785,7 @@ pub(crate) fn profile_group(
                 put_reals(&mut bytes, 8, &values[..]);
                 (17, bytes)
             }
+            Member2d::Spline(poles, knots) => (14, spline_body(poles, knots)),
         };
         stored.push(Object {
             id,
@@ -800,6 +811,24 @@ fn curve_body(values: &[f64], size: usize) -> Vec<u8> {
     body
 }
 
+fn spline_body(poles: &[[f64; 2]], knots: &[(u32, f64)]) -> Vec<u8> {
+    let mut body = vec![0_u8; 18 - 8];
+    body.extend_from_slice(&u32::try_from(poles.len()).unwrap().to_le_bytes());
+    body.extend_from_slice(&[0; 4]);
+    for value in poles.iter().flatten() {
+        body.extend_from_slice(&value.to_le_bytes());
+    }
+    body.push(0);
+    body.extend_from_slice(&u32::try_from(knots.len()).unwrap().to_le_bytes());
+    for (multiplicity, _) in knots {
+        body.extend_from_slice(&multiplicity.to_le_bytes());
+    }
+    for (_, value) in knots {
+        body.extend_from_slice(&value.to_le_bytes());
+    }
+    body
+}
+
 fn arc_body(values: &[f64; 5]) -> Vec<u8> {
     let mut body = vec![0_u8; 51 - 8];
     put_reals(&mut body, 10, &values[..3]);
@@ -808,7 +837,7 @@ fn arc_body(values: &[f64; 5]) -> Vec<u8> {
 }
 
 /// The class names of [`sketch_document`], by form.
-pub(crate) const SKETCH_CLASSES: [&str; 14] = [
+pub(crate) const SKETCH_CLASSES: [&str; 15] = [
     "ReferencePlaneObject",
     "CLSID_JMPart",
     "CLSID_JMGroup",
@@ -823,6 +852,7 @@ pub(crate) const SKETCH_CLASSES: [&str; 14] = [
     "CLSID_JKeyPoint2d",
     "CLSID_JConstraint2d",
     "CLSID_JPatternProfile",
+    "CLSID_JBspCurve2d",
 ];
 
 /// A document with one base-plane triple, one feature of `function` whose

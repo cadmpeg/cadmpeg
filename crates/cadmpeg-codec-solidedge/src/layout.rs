@@ -850,3 +850,13 @@ pub(crate) mod sheet_long_name_prefix {
     /// Offset of `name_count` (`u32`, little-endian). Spec §14.2.
     pub(crate) const NAME_COUNT: usize = 75;
 }
+
+/// Byte offsets for the `bsp_curve_2d` record.
+///
+/// Spec §5.2. Record length 42 B.
+pub(crate) mod bsp_curve_2d {
+    /// Offset of `pole_count` (`u32`, little-endian). Spec §5.2.
+    pub(crate) const POLE_COUNT: usize = 18;
+    /// Offset of `first_pole_x` (`f64`, little-endian). Spec §5.2.
+    pub(crate) const FIRST_POLE_X: usize = 26;
+}

@@ -183,3 +183,11 @@ the opaque prefix and name-extension fields.
 **Known.** A protrusion or cutout stores profile identifiers at name-end + 72 + 20·`k` for `k` from zero through `n` − 1. The run ends at the first identifier that does not name a profile object. The extent-kind, side, profile-side and depth references move by 20·(`n` − 1) from their single-profile positions. The decoder reads the run as one combined region set and charges `feature.profile-combination-assumed`. CADIR v11 states the profiles as distinct sketch picks in one extrusion operation. A repeated profile or an unresolved required slot leaves the operation unresolved with `feature.extent-unread`.
 
 **Need.** Save one feature with one closed profile, then with two disconnected closed profiles. Save separate copies with only the depth changed and with only one profile changed. Save one sketch with two loops. Reopen each save, compare the profile references and shifted parameter slots, and compare the native and STEP regions to establish the combination and loop rules.
+
+### DR-3807. Absent sketch members and the remaining spline fields
+
+**Question.** Which absent profile member identifiers state an empty entry, and what do the spline fields outside the poles and knots state?
+
+**Known.** Section 5.2 states the poles and knots of `CLSID_JBspCurve2d`. A `u32` at offset 10, the `u32` at offset 14 and the bytes after the last knot are not read. No field that states weights is known, so each spline is read as polynomial. The identifier `0xFFFFFFFD` is read as an empty entry with `sketch.empty-member-assumed`. Another identifier that the cluster does not hold is an unread curve with `sketch.unread`.
+
+**Need.** Save a sketch with one spline and a closing line. Save one variant per change: the pole count, the closure, one fit point, and a curve projected from a model edge. Save the same sketch with one curve deleted, with that curve restored, and with that curve changed to construction geometry. Reopen each save and compare the member list, the spline bytes and the STEP region.
