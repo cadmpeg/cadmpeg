@@ -19556,3 +19556,331 @@ note = "The first two bytes of the class: a class token, or the start of the `mo
 offset = 0
 size = 111
 note = "The specification states no field of the parameters before the thickness."
+
+[[record]]
+name = "context_form_a_tail"
+kind = "byte"
+section = "In-context references"
+anchor = "20 bytes in other files"
+size = 20
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/ctx.rs"
+note = "The tail after the sixteen `ff` bytes of a form A context component, in a file of `swVersion` other than 11000 and 12000."
+
+[[record.field]]
+name = "bytes"
+offset = 0
+type = "bytes[20]"
+source = "spec"
+anchor = "20 bytes in other files"
+
+[[record]]
+name = "context_form_a_tail_short"
+kind = "byte"
+section = "In-context references"
+anchor = "The form A tail is eight zero bytes in a file of `swVersion` 11000"
+size = 8
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/ctx.rs"
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "The form A tail is eight zero bytes in a file of `swVersion` 11000"
+
+[[record]]
+name = "context_form_a_tail_middle"
+kind = "byte"
+section = "In-context references"
+anchor = "sixteen zero bytes in a file of `swVersion` 12000"
+size = 16
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/ctx.rs"
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[16]"
+source = "spec"
+anchor = "sixteen zero bytes in a file of `swVersion` 12000"
+
+[[record]]
+name = "context_old_lead"
+kind = "byte"
+section = "In-context references"
+anchor = "a 25-byte lead (four zero bytes, u32 `1`, four zero bytes, u32 `0` or `1` and nine zero bytes)"
+size = 25
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/ctx.rs"
+note = "The lead of a form A context component that holds its referenced entity in place, in a file of `swVersion` below 11000; the entity's object follows it."
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[4]"
+source = "spec"
+anchor = "four zero bytes, u32 `1`, four zero bytes, u32 `0` or `1` and nine zero bytes"
+
+[[record.field]]
+name = "one"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "four zero bytes, u32 `1`, four zero bytes, u32 `0` or `1` and nine zero bytes"
+value = 1
+
+[[record.field]]
+name = "zeros_after_one"
+offset = 8
+type = "bytes[4]"
+source = "spec"
+anchor = "four zero bytes, u32 `1`, four zero bytes, u32 `0` or `1` and nine zero bytes"
+
+[[record.field]]
+name = "flag"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "four zero bytes, u32 `1`, four zero bytes, u32 `0` or `1` and nine zero bytes"
+
+[[record.field]]
+name = "tail"
+offset = 16
+type = "bytes[9]"
+source = "spec"
+anchor = "four zero bytes, u32 `1`, four zero bytes, u32 `0` or `1` and nine zero bytes"
+
+[[record]]
+name = "edge_context_lead"
+kind = "byte"
+section = "In-context references"
+anchor = "an edge context lead of 64 zero bytes"
+size = 64
+endianness = "little"
+parsed_by = ["crates/cadmpeg-codec-sldprt/src/carchive/rules/ctx.rs", "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"]
+note = "The zero bytes between an edge component whose context component holds the edge in place and its owner's next context component, in a file of `swVersion` 10000 or later."
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[64]"
+source = "spec"
+anchor = "an edge context lead of 64 zero bytes"
+
+[[record]]
+name = "edge_context_lead_narrow"
+kind = "byte"
+section = "In-context references"
+anchor = "(60 in a file of `swVersion` below 10000)"
+size = 60
+endianness = "little"
+parsed_by = ["crates/cadmpeg-codec-sldprt/src/carchive/rules/ctx.rs", "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"]
+note = "The edge context lead in a file of `swVersion` below 10000."
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[60]"
+source = "spec"
+anchor = "(60 in a file of `swVersion` below 10000)"
+
+[[record]]
+name = "context_vertex_name_tail"
+kind = "byte"
+section = "In-context references"
+anchor = "its six u32 end with the handle block's version; eighteen zero bytes and the name follow it"
+size = 22
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+note = "From the last of a form B context component's six u32 to the name of the in-context vertex that holds it."
+
+[[record.field]]
+name = "version"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "its six u32 end with the handle block's version"
+
+[[record.field]]
+name = "zeros"
+offset = 4
+type = "bytes[18]"
+source = "spec"
+anchor = "eighteen zero bytes and the name follow it"
+
+[[record]]
+name = "named_two_word_sketch_handle"
+kind = "byte"
+section = "Sketch objects"
+anchor = "Two other little-endian u32 can stand in place of the two i32 `-12345` of a named block"
+size = 54
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+note = "The named handle block with two words in place of its sentinels; the name follows it. Below `swVersion` 10000 the block lacks its first four bytes."
+
+[[record.gap]]
+offset = 0
+size = 20
+note = "Native handle fields."
+
+[[record.field]]
+name = "first_word"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "Two other little-endian u32 can stand in place of the two i32 `-12345` of a named block"
+
+[[record.field]]
+name = "second_word"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "Two other little-endian u32 can stand in place of the two i32 `-12345` of a named block"
+
+[[record.field]]
+name = "reserved"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes"
+value = 0
+
+[[record.field]]
+name = "version"
+offset = 32
+type = "u32"
+source = "spec"
+anchor = "when its version word is a multiple of 100 from 4400"
+
+[[record.field]]
+name = "tail"
+offset = 36
+type = "bytes[18]"
+source = "spec"
+anchor = "two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes"
+
+[[record]]
+name = "face_support_two_sentinel"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "the two-sentinel face form writes eight zero bytes, a little-endian u32, twelve bytes"
+size = 40
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+note = "The face form of the in-context support sequence with two i32 `-12345`, from the end of its gap to its tail zero bytes."
+
+[[record.field]]
+name = "lead"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "the two-sentinel face form writes eight zero bytes, a little-endian u32, twelve bytes"
+
+[[record.field]]
+name = "word"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "the two-sentinel face form writes eight zero bytes, a little-endian u32, twelve bytes"
+
+[[record.field]]
+name = "frame"
+offset = 12
+type = "bytes[12]"
+source = "spec"
+anchor = "twelve bytes (zero bytes, or four zero bytes, i32 `-1` and four zero bytes)"
+
+[[record.field]]
+name = "first_sentinel"
+offset = 24
+type = "i32"
+source = "spec"
+anchor = "the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes"
+value = -12345
+
+[[record.field]]
+name = "second_sentinel"
+offset = 28
+type = "i32"
+source = "spec"
+anchor = "the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes"
+value = -12345
+
+[[record.field]]
+name = "reserved"
+offset = 32
+type = "u32"
+source = "spec"
+anchor = "the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes"
+value = 0
+
+[[record.field]]
+name = "version"
+offset = 36
+type = "u32"
+source = "spec"
+anchor = "the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes"
+
+[[record]]
+name = "face_support_two_sentinel_narrow"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "the two-sentinel face form writes four zero bytes in place of the eight before its u32"
+size = 36
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+note = "The two-sentinel face form in a file of `swVersion` below 10000."
+
+[[record.field]]
+name = "lead"
+offset = 0
+type = "bytes[4]"
+source = "spec"
+anchor = "the two-sentinel face form writes four zero bytes in place of the eight before its u32"
+
+[[record.field]]
+name = "word"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the two-sentinel face form writes eight zero bytes, a little-endian u32, twelve bytes"
+
+[[record.field]]
+name = "frame"
+offset = 8
+type = "bytes[12]"
+source = "spec"
+anchor = "twelve bytes (zero bytes, or four zero bytes, i32 `-1` and four zero bytes)"
+
+[[record.field]]
+name = "first_sentinel"
+offset = 20
+type = "i32"
+source = "spec"
+anchor = "the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes"
+value = -12345
+
+[[record.field]]
+name = "second_sentinel"
+offset = 24
+type = "i32"
+source = "spec"
+anchor = "the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes"
+value = -12345
+
+[[record.field]]
+name = "reserved"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes"
+value = 0
+
+[[record.field]]
+name = "version"
+offset = 32
+type = "u32"
+source = "spec"
+anchor = "its version word can be a multiple of 100 from 4400"

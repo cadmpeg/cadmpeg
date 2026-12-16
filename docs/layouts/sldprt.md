@@ -5828,6 +5828,159 @@ Unstated regions:
 
 - `0..111` (111 B): The specification states no field of the parameters before the thickness.
 
+## `context_form_a_tail`
+
+Spec §In-context references · layout: byte offsets · size: 20 B
+
+The tail after the sixteen `ff` bytes of a form A context component, in a file of `swVersion` other than 11000 and 12000.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/ctx.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 20 | `bytes` | `bytes[20]` | little | spec | 20 bytes in other files |
+
+## `context_form_a_tail_short`
+
+Spec §In-context references · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/ctx.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `zeros` | `bytes[8]` | little | spec | The form A tail is eight zero bytes in a file of `swVersion` 11000 |
+
+## `context_form_a_tail_middle`
+
+Spec §In-context references · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/ctx.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 16 | `zeros` | `bytes[16]` | little | spec | sixteen zero bytes in a file of `swVersion` 12000 |
+
+## `context_old_lead`
+
+Spec §In-context references · layout: byte offsets · size: 25 B
+
+The lead of a form A context component that holds its referenced entity in place, in a file of `swVersion` below 11000; the entity's object follows it.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/ctx.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `zeros` | `bytes[4]` | little | spec | four zero bytes, u32 `1`, four zero bytes, u32 `0` or `1` and nine zero bytes |
+| 4 | 4 | `one` | `u32` | little | spec | four zero bytes, u32 `1`, four zero bytes, u32 `0` or `1` and nine zero bytes · value `1` |
+| 8 | 4 | `zeros_after_one` | `bytes[4]` | little | spec | four zero bytes, u32 `1`, four zero bytes, u32 `0` or `1` and nine zero bytes |
+| 12 | 4 | `flag` | `u32` | little | spec | four zero bytes, u32 `1`, four zero bytes, u32 `0` or `1` and nine zero bytes |
+| 16 | 9 | `tail` | `bytes[9]` | little | spec | four zero bytes, u32 `1`, four zero bytes, u32 `0` or `1` and nine zero bytes |
+
+## `edge_context_lead`
+
+Spec §In-context references · layout: byte offsets · size: 64 B
+
+The zero bytes between an edge component whose context component holds the edge in place and its owner's next context component, in a file of `swVersion` 10000 or later.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/ctx.rs`
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 64 | `zeros` | `bytes[64]` | little | spec | an edge context lead of 64 zero bytes |
+
+## `edge_context_lead_narrow`
+
+Spec §In-context references · layout: byte offsets · size: 60 B
+
+The edge context lead in a file of `swVersion` below 10000.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/ctx.rs`
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 60 | `zeros` | `bytes[60]` | little | spec | (60 in a file of `swVersion` below 10000) |
+
+## `context_vertex_name_tail`
+
+Spec §In-context references · layout: byte offsets · size: 22 B
+
+From the last of a form B context component's six u32 to the name of the in-context vertex that holds it.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `version` | `u32` | little | spec | its six u32 end with the handle block's version |
+| 4 | 18 | `zeros` | `bytes[18]` | little | spec | eighteen zero bytes and the name follow it |
+
+## `named_two_word_sketch_handle`
+
+Spec §Sketch objects · layout: byte offsets · size: 54 B
+
+The named handle block with two words in place of its sentinels; the name follows it. Below `swVersion` 10000 the block lacks its first four bytes.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 4 | `first_word` | `u32` | little | spec | Two other little-endian u32 can stand in place of the two i32 `-12345` of a named block |
+| 24 | 4 | `second_word` | `u32` | little | spec | Two other little-endian u32 can stand in place of the two i32 `-12345` of a named block |
+| 28 | 4 | `reserved` | `u32` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes · value `0` |
+| 32 | 4 | `version` | `u32` | little | spec | when its version word is a multiple of 100 from 4400 |
+| 36 | 18 | `tail` | `bytes[18]` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes |
+
+Unstated regions:
+
+- `0..20` (20 B): Native handle fields.
+
+## `face_support_two_sentinel`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 40 B
+
+The face form of the in-context support sequence with two i32 `-12345`, from the end of its gap to its tail zero bytes.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `lead` | `bytes[8]` | little | spec | the two-sentinel face form writes eight zero bytes, a little-endian u32, twelve bytes |
+| 8 | 4 | `word` | `u32` | little | spec | the two-sentinel face form writes eight zero bytes, a little-endian u32, twelve bytes |
+| 12 | 12 | `frame` | `bytes[12]` | little | spec | twelve bytes (zero bytes, or four zero bytes, i32 `-1` and four zero bytes) |
+| 24 | 4 | `first_sentinel` | `i32` | little | spec | the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes · value `-12345` |
+| 28 | 4 | `second_sentinel` | `i32` | little | spec | the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes · value `-12345` |
+| 32 | 4 | `reserved` | `u32` | little | spec | the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes · value `0` |
+| 36 | 4 | `version` | `u32` | little | spec | the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes |
+
+## `face_support_two_sentinel_narrow`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 36 B
+
+The two-sentinel face form in a file of `swVersion` below 10000.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `lead` | `bytes[4]` | little | spec | the two-sentinel face form writes four zero bytes in place of the eight before its u32 |
+| 4 | 4 | `word` | `u32` | little | spec | the two-sentinel face form writes eight zero bytes, a little-endian u32, twelve bytes |
+| 8 | 12 | `frame` | `bytes[12]` | little | spec | twelve bytes (zero bytes, or four zero bytes, i32 `-1` and four zero bytes) |
+| 20 | 4 | `first_sentinel` | `i32` | little | spec | the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes · value `-12345` |
+| 24 | 4 | `second_sentinel` | `i32` | little | spec | the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes · value `-12345` |
+| 28 | 4 | `reserved` | `u32` | little | spec | the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes · value `0` |
+| 32 | 4 | `version` | `u32` | little | spec | its version word can be a multiple of 100 from 4400 |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

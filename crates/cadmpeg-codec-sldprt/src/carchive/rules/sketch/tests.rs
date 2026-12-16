@@ -701,22 +701,27 @@ fn a_plane_trailer_with_a_block_definition_identity_and_another_zero_run_stops()
     }
 }
 
+/// A `moUnitComponent_c` declaration and body as a file of `file_version` writes it, then the
+/// owner component's zero byte and a null entity pointer.
+fn unit_component(file_version: u32) -> Vec<u8> {
+    let mut bytes = b"\xff\xff\x01\x00\x11\x00moUnitComponent_c".to_vec();
+    bytes.extend_from_slice(&2_u16.to_le_bytes());
+    bytes.extend_from_slice(&[0; 41]);
+    if file_version >= 11000 {
+        bytes.extend_from_slice(&[0xff; 16]);
+        bytes.extend_from_slice(&[0; 8]);
+    }
+    bytes.extend_from_slice(&[0; 3]);
+    bytes
+}
+
 /// An external reference to an edge in a file of `swVersion` `file_version`: a `moCompEdge_c` holding a
 /// `moUnitComponent_c` and a null pointer, then `zeros` zero bytes, the two i32 `-12345`, four zero bytes,
 /// `version`, eighteen zero bytes and the name `e`.
 fn external_edge(file_version: u32, zeros: usize, version: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(b"\xff\xff\x01\x00\x0c\x00moCompEdge_c");
-    bytes.extend_from_slice(b"\xff\xff\x01\x00\x11\x00moUnitComponent_c");
-    bytes.extend_from_slice(&2_u16.to_le_bytes());
-    bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&[0; 39]);
-    if file_version >= 11000 {
-        bytes.extend_from_slice(&[0xff; 16]);
-        bytes.extend_from_slice(&[0; 8]);
-    }
-    bytes.push(0);
-    bytes.extend_from_slice(&[0; 2]);
+    bytes.extend(unit_component(file_version));
     bytes.resize(bytes.len() + zeros, 0);
     bytes.extend_from_slice(&M12345[..8]);
     bytes.extend_from_slice(&[0; 4]);
@@ -782,16 +787,7 @@ fn an_external_edge_from_10000_with_the_handle_block_82_bytes_after_the_componen
 fn external_vertex(file_version: u32, near: usize, version: u32, tail_zeros: usize) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(b"\xff\xff\x01\x00\x0e\x00moCompVertex_c");
-    bytes.extend_from_slice(b"\xff\xff\x01\x00\x11\x00moUnitComponent_c");
-    bytes.extend_from_slice(&2_u16.to_le_bytes());
-    bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&[0; 39]);
-    if file_version >= 11000 {
-        bytes.extend_from_slice(&[0xff; 16]);
-        bytes.extend_from_slice(&[0; 8]);
-    }
-    bytes.push(0);
-    bytes.extend_from_slice(&[0; 2]);
+    bytes.extend(unit_component(file_version));
     bytes.extend_from_slice(&[0; 6]);
     bytes.resize(bytes.len() + 20 - near, 0);
     bytes.extend_from_slice(&M12345[..8]);
@@ -1071,6 +1067,8 @@ mod spatial_sketch;
 mod block_map;
 
 mod named_edge_tail;
+
+mod external_names;
 
 mod linear_pattern_tail;
 
