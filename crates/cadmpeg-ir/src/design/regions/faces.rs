@@ -357,6 +357,41 @@ struct Walk {
     bounds: Bounds,
 }
 
+fn ellipse_heading_turn(curve: Curve, [from, to]: [f64; 2], away: f64) -> f64 {
+    let start = curve.point_at(from);
+    let span = to - from;
+    let farthest = [0.25, 0.5, 0.75, 1.0]
+        .into_iter()
+        .map(|fraction| from + fraction * span)
+        .chain((span.abs() > PI).then(|| from + PI.copysign(span)))
+        .max_by(|left, right| {
+            distance(start, curve.point_at(*left))
+                .total_cmp(&distance(start, curve.point_at(*right)))
+        })
+        .unwrap_or(to);
+    let reach_span = farthest - from;
+    let steps = 16_u32;
+    let mut lo = from;
+    let mut hi = farthest;
+    for step in 1..=steps {
+        let t = from + reach_span * (f64::from(step) / f64::from(steps));
+        if distance(start, curve.point_at(t)) >= away {
+            hi = t;
+            break;
+        }
+        lo = t;
+    }
+    for _ in 0..54 {
+        let mid = 0.5 * (lo + hi);
+        if distance(start, curve.point_at(mid)) >= away {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    0.5 * (lo + hi) - from
+}
+
 impl Curve {
     /// The distance of the farthest point of the piece from its start.
     fn reach(self, [from, to]: [f64; 2]) -> f64 {
@@ -364,6 +399,18 @@ impl Curve {
             Self::Line { .. } => distance(self.point_at(from), self.point_at(to)),
             Self::Arc { radius, .. } | Self::Circle { radius, .. } => {
                 2.0 * radius * ((to - from).min(PI) / 2.0).portable_sin()
+            }
+            Self::EllipticalArc { .. } | Self::Ellipse { .. } => {
+                let start = self.point_at(from);
+                let span = to - from;
+                [0.25, 0.5, 0.75, 1.0]
+                    .into_iter()
+                    .map(|fraction| distance(start, self.point_at(from + fraction * span)))
+                    .chain(
+                        (span.abs() > PI)
+                            .then(|| distance(start, self.point_at(from + PI.copysign(span)))),
+                    )
+                    .fold(0.0_f64, f64::max)
             }
         }
     }
@@ -377,6 +424,9 @@ impl Curve {
                 let turn = 2.0 * (away / (2.0 * radius)).min(1.0).portable_asin();
                 turn.copysign(to - from)
             }
+            Self::EllipticalArc { .. } | Self::Ellipse { .. } => {
+                ellipse_heading_turn(self, [from, to], away)
+            }
         };
         let (start, end) = (self.point_at(from), self.point_at(from + turn));
         (end.v - start.v).portable_atan2(end.u - start.u)
@@ -389,28 +439,52 @@ impl Curve {
             (point.v - at.v).portable_atan2(point.u - at.u)
         };
         let swept = (angle(to) - angle(from)).rem_euclid(TAU);
-        match self {
-            // From inside its circle an arc turns one way, by a whole turn
-            // where it is the whole circle.
-            Self::Arc { center, radius, .. } | Self::Circle { center, radius }
-                if distance(center, at) < radius =>
-            {
-                // Two cuts of a circle are farther apart than this.
-                if (TAU - (to - from).abs()) * radius <= EPS_USE_END_MM {
-                    TAU.copysign(to - from)
-                } else if to > from {
-                    swept
-                } else {
-                    swept - TAU
-                }
+        let inside = match self {
+            Self::Arc { center, radius, .. } | Self::Circle { center, radius } => {
+                distance(center, at) < radius
             }
-            Self::Line { .. } | Self::Arc { .. } | Self::Circle { .. } => {
-                if swept > PI {
-                    swept - TAU
-                } else {
-                    swept
-                }
+            Self::EllipticalArc {
+                center,
+                major: [ux, uy],
+                radii: [a, b],
+                ..
             }
+            | Self::Ellipse {
+                center,
+                major: [ux, uy],
+                radii: [a, b],
+            } => {
+                let du = at.u - center.u;
+                let dv = at.v - center.v;
+                let x = (du * ux + dv * uy) / a;
+                let y = (-du * uy + dv * ux) / b;
+                x * x + y * y < 1.0
+            }
+            Self::Line { .. } => false,
+        };
+        if inside {
+            // From inside its conic an arc turns one way, by a whole turn
+            // where it is the whole conic.
+            let full_turn = match self {
+                Self::Arc { radius, .. } | Self::Circle { radius, .. } => {
+                    (TAU - (to - from).abs()) * radius <= EPS_USE_END_MM
+                }
+                Self::EllipticalArc { radii: [a, b], .. } | Self::Ellipse { radii: [a, b], .. } => {
+                    (TAU - (to - from).abs()) * a.max(b) <= EPS_USE_END_MM
+                }
+                Self::Line { .. } => false,
+            };
+            if full_turn {
+                TAU.copysign(to - from)
+            } else if to > from {
+                swept
+            } else {
+                swept - TAU
+            }
+        } else if swept > PI {
+            swept - TAU
+        } else {
+            swept
         }
     }
 }

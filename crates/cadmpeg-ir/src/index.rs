@@ -338,6 +338,84 @@ macro_rules! define_model_index {
                 self.procedural();
             }
 
+            /// Builds all independent geometry indexes in parallel on large documents.
+            pub fn warm_geometry(&self) {
+                self.warm_geometry_with_workers(cadmpeg_core::parallelism::parallelism());
+            }
+
+            pub(crate) fn warm_geometry_with_workers(&self, workers: usize) {
+                const TASKS: usize = 11;
+                if workers <= 1 {
+                    return;
+                }
+                let total = self.ir.geometry.faces.len()
+                    + self.ir.geometry.loops.len()
+                    + self.ir.geometry.coedges.len()
+                    + self.ir.geometry.edges.len()
+                    + self.ir.geometry.vertices.len()
+                    + self.ir.geometry.points.len()
+                    + self.ir.geometry.surfaces.len()
+                    + self.ir.geometry.curves.len()
+                    + self.ir.geometry.pcurves.len();
+                if total < 8_192 {
+                    return;
+                }
+                let next = std::sync::atomic::AtomicUsize::new(0);
+                let worker = || loop {
+                    let task = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if task >= TASKS {
+                        break;
+                    }
+                    match task {
+                        0 => {
+                            self.procedural();
+                        }
+                        1 => {
+                            self.coedges
+                                .get_or_init(|| build_identity_index(&self.ir.geometry.coedges));
+                        }
+                        2 => {
+                            self.edges
+                                .get_or_init(|| build_identity_index(&self.ir.geometry.edges));
+                        }
+                        3 => {
+                            self.curves
+                                .get_or_init(|| build_identity_index(&self.ir.geometry.curves));
+                        }
+                        4 => {
+                            self.pcurves
+                                .get_or_init(|| build_identity_index(&self.ir.geometry.pcurves));
+                        }
+                        5 => {
+                            self.points
+                                .get_or_init(|| build_identity_index(&self.ir.geometry.points));
+                        }
+                        6 => {
+                            self.vertices
+                                .get_or_init(|| build_identity_index(&self.ir.geometry.vertices));
+                        }
+                        7 => {
+                            self.faces
+                                .get_or_init(|| build_identity_index(&self.ir.geometry.faces));
+                        }
+                        8 => {
+                            self.loops
+                                .get_or_init(|| build_identity_index(&self.ir.geometry.loops));
+                        }
+                        9 => {
+                            self.surfaces
+                                .get_or_init(|| build_identity_index(&self.ir.geometry.surfaces));
+                        }
+                        10 => {
+                            self.child_lists();
+                        }
+                        _ => {}
+                    }
+                };
+                let helpers = workers.min(TASKS) - 1;
+                cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
+            }
+
             /// Parameter hull of the edges and coedge uses on this carrier.
             pub fn curve_use_hull(&self, curve: &str) -> Option<[f64; 2]> {
                 self.curve_use_hulls.get_or_init(|| {
@@ -441,13 +519,35 @@ macro_rules! define_model_index {
                 let built: Vec<_> = if count == 1 || cadmpeg_core::parallelism::parallelism() == 1 {
                     (0..count).map(build).collect()
                 } else {
-                    std::thread::scope(|threads| {
-                        let rest: Vec<_> = (1..count).map(|shard| threads.spawn(move || build(shard))).collect();
+                    let next = std::sync::atomic::AtomicUsize::new(1);
+                    let ran = std::sync::Mutex::new(Vec::new());
+                    let worker = || {
+                        let mut local = Vec::new();
+                        loop {
+                            let shard = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if shard >= count {
+                                break;
+                            }
+                            local.push((shard, build(shard)));
+                        }
+                        ran.lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .append(&mut local);
+                    };
+                    let first = cadmpeg_core::parallelism::join_pool(count - 1, &worker, || {
                         let first = build(0);
-                        std::iter::once(first)
-                            .chain(rest.into_iter().map(|thread| thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))))
-                            .collect()
-                    })
+                        worker();
+                        first
+                    });
+                    let mut slots: Vec<Option<_>> = std::iter::repeat_with(|| None).take(count).collect();
+                    slots[0] = Some(first);
+                    for (shard, result) in ran
+                        .into_inner()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    {
+                        slots[shard] = Some(result);
+                    }
+                    slots.into_iter().flatten().collect()
                 };
                 let recorded: usize = built.iter().map(|(_, recorded)| recorded).sum();
                 // Each model entity and native record holds its own identity
@@ -1052,6 +1152,224 @@ mod tests {
         assert_eq!(
             found.position().get(),
             crate::math::Point3::new(1.0, 0.0, 0.0)
+        );
+    }
+
+    #[test]
+    fn warm_geometry_matches_lazy_lookups_on_large_model() {
+        use crate::geometry::analytic::LineCurve;
+        use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+        use crate::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+        use crate::geometry::procedural_curves::ProceduralCurveDefinition;
+        use crate::geometry::{Curve, CurveGeometry, ProceduralCurve};
+        use crate::ids::{
+            CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
+            ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
+        };
+        use crate::math::{Point2, Point3, Vector3};
+        use crate::topology::{
+            Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
+            Region, Sense, Shell, Vertex,
+        };
+        use crate::units::{FinitePoint3, UnitVector3};
+
+        let mut ir = CadIr::empty();
+        let region_id = RegionId::mint("test:model:region#0").unwrap();
+        let body_id = crate::ids::BodyId::mint("test:model:body#0").unwrap();
+        let shell_id = ShellId::mint("test:model:shell#0").unwrap();
+        ir.geometry.regions.push(Region::new(
+            region_id.clone(),
+            body_id,
+            vec![shell_id.clone()],
+        ));
+        ir.geometry
+            .shells
+            .push(Shell::new(shell_id.clone(), region_id));
+
+        let unit_dir = UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0)).unwrap();
+        let plane = SolvedSurfaceGeometry::Nurbs(
+            NurbsSurface::new(
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsPoleGrid::Polynomial {
+                    rows: vec![
+                        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                        vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+                    ],
+                },
+                false,
+            )
+            .unwrap(),
+        );
+        for i in 0..1_000_usize {
+            let pid = PointId::mint(format!("test:model:point#{i}")).unwrap();
+            let vid = VertexId::mint(format!("test:model:vertex#{i}")).unwrap();
+            let cid = CurveId::mint(format!("test:model:curve#{i}")).unwrap();
+            let eid = EdgeId::mint(format!("test:model:edge#{i}")).unwrap();
+            let ceid = CoedgeId::mint(format!("test:model:coedge#{i}")).unwrap();
+            let lid = LoopId::mint(format!("test:model:loop#{i}")).unwrap();
+            let fid = FaceId::mint(format!("test:model:face#{i}")).unwrap();
+            let sid = SurfaceId::mint(format!("test:model:surface#{i}")).unwrap();
+            let pcid = PcurveId::mint(format!("test:model:pcurve#{i}")).unwrap();
+
+            ir.geometry
+                .points
+                .push(Point::new(pid.clone(), FinitePoint3::ZERO, None));
+            ir.geometry.vertices.push(Vertex {
+                id: vid,
+                point: pid,
+                tolerance: None,
+            });
+            ir.geometry.curves.push(Curve {
+                id: cid.clone(),
+                geometry: CurveGeometry::Solved(crate::geometry::SolvedCurveGeometry::Line(
+                    LineCurve::new(FinitePoint3::ZERO, unit_dir),
+                )),
+                parameter_range: None,
+                source_object: None,
+            });
+            ir.geometry.edges.push(Edge {
+                id: eid.clone(),
+                carrier: EdgeCarrier::unbounded(Some(cid)),
+                ends: None,
+                tolerance: None,
+            });
+            ir.geometry.coedges.push(Coedge {
+                id: ceid.clone(),
+                owner_loop: lid.clone(),
+                edge: eid,
+                radial_next: ceid.clone(),
+                sense: Sense::Forward,
+                pcurves: Vec::new(),
+                use_curve: None,
+            });
+            ir.geometry.loops.push(Loop {
+                id: lid.clone(),
+                face: fid.clone(),
+                boundary: LoopBoundary::Ring(LoopRing::new(vec![ceid], Vec::new()).unwrap()),
+            });
+            ir.geometry.surfaces.push(Surface {
+                id: sid.clone(),
+                geometry: SurfaceGeometry::Solved(plane.clone()),
+                source_object: None,
+            });
+            ir.geometry.faces.push(Face {
+                id: fid,
+                shell: shell_id.clone(),
+                surface: sid,
+                sense: Sense::Forward,
+                loops: FaceLoops::unspecified(vec![lid]),
+                name: None,
+                color: None,
+                tolerance: None,
+            });
+            ir.geometry.pcurves.push(Pcurve {
+                id: pcid,
+                geometry: PcurveGeometry::Line(
+                    LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
+                ),
+                metadata: PcurveMetadata::default(),
+            });
+        }
+        let proc_surf_id = ProceduralSurfaceId::mint("test:model:proc_surf#0").unwrap();
+        let proc_surf_owner = ir.geometry.surfaces[0].id.clone();
+        ir.geometry
+            .add_procedural_surface(
+                &proc_surf_owner,
+                ProceduralSurface::new(
+                    proc_surf_id,
+                    ProceduralSurfaceDefinition::Unknown {
+                        record: None,
+                        cache: None,
+                    },
+                    None,
+                ),
+            )
+            .unwrap();
+        let proc_curve_id = ProceduralCurveId::mint("test:model:proc_curve#0").unwrap();
+        let proc_curve_owner = ir.geometry.curves[0].id.clone();
+        ir.geometry
+            .add_procedural_curve(
+                &proc_curve_owner,
+                ProceduralCurve::new(
+                    proc_curve_id,
+                    ProceduralCurveDefinition::Unknown {
+                        native_kind: None,
+                        record: None,
+                        cache: None,
+                    },
+                ),
+            )
+            .unwrap();
+
+        let lazy = ModelIndex::new_model_only(&ir);
+        let warmed = ModelIndex::new_model_only(&ir);
+        warmed.warm_geometry_with_workers(8);
+
+        for sample in [0_usize, 123, 500, 999] {
+            let pt = format!("test:model:point#{sample}");
+            let vt = format!("test:model:vertex#{sample}");
+            let cr = format!("test:model:curve#{sample}");
+            let ed = format!("test:model:edge#{sample}");
+            let ce = format!("test:model:coedge#{sample}");
+            let lp = format!("test:model:loop#{sample}");
+            let fc = format!("test:model:face#{sample}");
+            let sf = format!("test:model:surface#{sample}");
+            let pc = format!("test:model:pcurve#{sample}");
+            assert_eq!(
+                warmed.points(&pt, super::StandardIndex).map(|r| &r.id),
+                lazy.points(&pt, super::StandardIndex).map(|r| &r.id)
+            );
+            assert_eq!(
+                warmed.vertices(&vt, super::StandardIndex).map(|r| &r.id),
+                lazy.vertices(&vt, super::StandardIndex).map(|r| &r.id)
+            );
+            assert_eq!(
+                warmed.curves(&cr, super::StandardIndex).map(|r| &r.id),
+                lazy.curves(&cr, super::StandardIndex).map(|r| &r.id)
+            );
+            assert_eq!(
+                warmed.edges(&ed, super::StandardIndex).map(|r| &r.id),
+                lazy.edges(&ed, super::StandardIndex).map(|r| &r.id)
+            );
+            assert_eq!(
+                warmed.coedges(&ce, super::StandardIndex).map(|r| &r.id),
+                lazy.coedges(&ce, super::StandardIndex).map(|r| &r.id)
+            );
+            assert_eq!(
+                warmed.loops(&lp, super::StandardIndex).map(|r| &r.id),
+                lazy.loops(&lp, super::StandardIndex).map(|r| &r.id)
+            );
+            assert_eq!(
+                warmed.faces(&fc, super::StandardIndex).map(|r| &r.id),
+                lazy.faces(&fc, super::StandardIndex).map(|r| &r.id)
+            );
+            assert_eq!(
+                warmed.surfaces(&sf, super::StandardIndex).map(|r| &r.id),
+                lazy.surfaces(&sf, super::StandardIndex).map(|r| &r.id)
+            );
+            assert_eq!(
+                warmed.pcurves(&pc, super::StandardIndex).map(|r| &r.id),
+                lazy.pcurves(&pc, super::StandardIndex).map(|r| &r.id)
+            );
+        }
+        assert_eq!(
+            warmed
+                .procedural_surface_for_surface(proc_surf_owner.as_str(), super::StandardIndex)
+                .map(|s| &s.id),
+            lazy.procedural_surface_for_surface(proc_surf_owner.as_str(), super::StandardIndex)
+                .map(|s| &s.id)
+        );
+        assert_eq!(
+            warmed
+                .procedural_curves_for_curve(proc_curve_owner.as_str(), super::StandardIndex)
+                .map(|cs| cs.iter().map(|c| &c.id).collect::<Vec<_>>()),
+            lazy.procedural_curves_for_curve(proc_curve_owner.as_str(), super::StandardIndex)
+                .map(|cs| cs.iter().map(|c| &c.id).collect::<Vec<_>>())
+        );
+        assert_eq!(
+            warmed.child_lists().stated_shell_faces(&shell_id).len(),
+            lazy.child_lists().stated_shell_faces(&shell_id).len()
         );
     }
 }

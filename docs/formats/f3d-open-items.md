@@ -1847,6 +1847,18 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 **Note.** `feature.shell-removed-faces-assumed` names differing recipe and wall-derived face sets and retains the recipe faces. Keep a group native when both its recipes and wall comparison are unresolved. Unequal inside and outside offsets project as a neutral Shell with `BothSides` and absent total thickness. The design states both offsets.
 
+### DR-3805. `Shell` scopes with several removed-face groups
+
+**Question.** Does a `Shell` scope store more than one role-`0x0000001000000000` construction group that has members, and which faces does the shell remove when it does?
+
+**Known.** A `Shell` scope with one role-`0x0000001000000000` group that has members removes the faces of that group. A `Shell` scope with a role-`0x0000000400000000` group and no role-`0x0000001000000000` group that has members removes no face. A `Shell` that removes two faces with no common edge stores both faces in one role-`0x0000001000000000` group. The decoder leaves the removed faces of a scope with several such groups unread and charges `feature.design-operand-omitted`.
+
+**Need.** A save whose `Shell` scope stores more than one role-`0x0000001000000000` group, read back with its removed faces.
+
+**Conflict.** None.
+
+**Note.** Keep the empty removed-face selection for the closed shell only.
+
 ### DR-126. Auxiliary references of a Move scope
 
 **Question.** How do the ordered references beyond the body group, its members, and the transform record affect the motion of a `Move` scope?
@@ -2009,7 +2021,7 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 **Question.** Which Hole parameters remain active when the extent controls, parameter associations, or entry-treatment dimensions leave the complete construction unresolved, and which standard sizing controls define a neutral clearance or thread specification?
 
-**Known.** Extent control `1` can coexist with a `HoleDepth` owner and an absent saved-depth property; `f3d.md` §3.1 "A `Hole` scope starts after its indexed header with eight zero bytes" reads that retained depth as no bound of a Through All hole. The parameter owners retain the diameter, tip, treatment and reference-distance expressions and evaluated values. The sizing block retains four ordered names for standard, fit, size and fastener, followed by the entry-type word for simple, counterbore or countersink form. The standard, size and fit names of a clearance hole fill its neutral clearance specification; that specification's modeled, cosmetic, hand and depth fields take fixed values.
+**Known.** Extent control `1` can coexist with a `HoleDepth` owner and an absent saved-depth property; `f3d.md` §3.1 "A `Hole` scope starts after its indexed header with eight zero bytes" reads that retained depth as no bound of a Through All hole. The parameter owners retain the diameter, tip, treatment and reference-distance expressions and evaluated values. A saved-depth control-`1` Hole without `HoleDepth` keeps a sole face member of its role-`0x0000000500000000` group as `ToGeometry`. A sole whole-body recipe member with face operands outside the known start-face sets is read as Through All with `feature.hole-through-all-assumed`. Other group shapes remain unread with `feature.hole-termination-unresolved`. An extent whose fields and operands establish no termination stays unread with `feature.hole-termination-unresolved`. The sizing block retains four ordered names for standard, fit, size and fastener, followed by the entry-type word for simple, counterbore or countersink form. The standard, size and fit names of a clearance hole fill its neutral clearance specification; that specification's modeled, cosmetic, hand and depth fields take fixed values.
 
 **Need.** Controlled non-distance Holes that vary the stored depth independently of the target, partial and competing treatment parameter sets, and standard sizing controls that establish modeled, cosmetic, handedness and depth settings.
 

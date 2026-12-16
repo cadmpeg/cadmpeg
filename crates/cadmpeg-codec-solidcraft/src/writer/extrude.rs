@@ -32,11 +32,13 @@ fn refuse(message: &str) -> CodecError {
 pub(super) fn record(
     ir: &CadIr,
     lineage: &Lineage,
+    feature: &cadmpeg_ir::design::feature::Feature,
+    configuration: Option<&cadmpeg_ir::design::ids::ConfigurationId>,
     extrude: &Extrude,
     id: u64,
-    name: &str,
     suppressed: bool,
 ) -> Result<Value, CodecError> {
+    let name = feature.name.as_deref().unwrap_or("Extrude");
     if extrude.fit.is_some() || extrude.outside.is_some() || extrude.sheet_cut.is_some() {
         return Err(refuse("has unsupported options"));
     }
@@ -87,9 +89,19 @@ pub(super) fn record(
         }
         Some(Span::Symmetric {
             amount: Some(value),
-            measure: Some(measure),
+            measure,
             limit: None,
         }) if !reversed => {
+            let resolved = (*measure).or_else(|| {
+                ir.resolve_symmetric_extrude_measure(
+                    &feature.id,
+                    configuration,
+                    &cadmpeg_core::decode::ResourceLimits::desktop(),
+                )
+            });
+            let Some(measure) = resolved else {
+                return Err(refuse("has an unsupported span"));
+            };
             extent["distance"] = json!(dim(value)?);
             extent["direction"] = json!("symmetric");
             extent["convention"] = json!(match measure {
@@ -363,8 +375,9 @@ fn profile_selection(
         Err(error) => return Err(refuse(error)),
     };
     let faces = arrangement.faces().map_err(refuse)?;
-    if whole.is_some_and(|pick| pick.native.is_none())
-        && !faces.faces().is_empty()
+    if whole.is_some_and(|pick| {
+        pick.native.is_none() || is_single_closed_non_analytic_sketch(ir, &sketch.id)
+    }) && !faces.faces().is_empty()
         && taken.iter().flatten().count() == faces.faces().len()
     {
         return Ok(json!({"type": "all"}));
