@@ -36,6 +36,7 @@ use crate::design_v11::typed;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::datums::Datums;
 use crate::resolved_features::extrusion_start::StartCondition;
+use crate::resolved_features::terminations::StartOffset;
 use crate::resolved_features::terminations::{
     EndSpec, FaceCondition, FaceReference, SecondDirection, Termination,
 };
@@ -200,6 +201,7 @@ fn ended(dimensions: &[(&'static str, &str)], termination: Option<Termination>) 
                 termination,
                 reversed: false,
                 travel: None,
+                start_offset: None,
             },
         );
     })
@@ -256,6 +258,7 @@ fn an_extrude_that_starts_off_its_profile_plane_states_no_origin() {
             StartCondition::ProfilePlane,
             Some(ExtrudeOrigin::ProfilePlane),
         ),
+        (StartCondition::Offset, None),
         (StartCondition::Unresolved, None),
     ] {
         let boss = boss(&[("D1", "10")], None, |objects, record| {
@@ -267,12 +270,69 @@ fn an_extrude_that_starts_off_its_profile_plane_states_no_origin() {
                     termination: None,
                     reversed: false,
                     travel: None,
+                    start_offset: None,
                 },
             );
         });
         assert_eq!(boss.unread("where an extrude starts"), origin.is_none());
         assert_eq!(boss.extrude.origin, origin);
     }
+}
+
+/// An offset start lies on the side of the profile plane that the span of
+/// its dimension takes relative to the travel of the first direction.
+#[test]
+fn an_offset_start_takes_the_side_of_its_dimension_span() {
+    for (span, along) in [([0.0, 0.0, 0.005], true), ([0.0, 0.0, -0.005], false)] {
+        let boss = boss(&[("D1", "10"), ("D19", "5")], None, |objects, record| {
+            objects.end_specs.insert(
+                record.to_owned(),
+                EndSpec {
+                    outside: false,
+                    start: Some(StartCondition::Offset),
+                    termination: Some(Termination::Blind { depth_m: None }),
+                    reversed: false,
+                    travel: Some([0.0, 0.0, 1.0]),
+                    start_offset: Some(StartOffset {
+                        dimension: "D19".to_owned(),
+                        span: Some(span),
+                    }),
+                },
+            );
+        });
+        let parameter = boss.dimensions["D19"].clone();
+        let distance = if along {
+            Dimension::Parameter(parameter)
+        } else {
+            Dimension::Negated(parameter)
+        };
+        assert_eq!(boss.extrude.origin, Some(ExtrudeOrigin::Offset(distance)));
+        assert!(!boss.unread("where an extrude starts"));
+    }
+}
+
+/// An offset start whose dimension writes no span states no side, and so no
+/// origin.
+#[test]
+fn an_offset_start_without_a_span_states_no_origin() {
+    let boss = boss(&[("D1", "10"), ("D19", "5")], None, |objects, record| {
+        objects.end_specs.insert(
+            record.to_owned(),
+            EndSpec {
+                outside: false,
+                start: Some(StartCondition::Offset),
+                termination: Some(Termination::Blind { depth_m: None }),
+                reversed: false,
+                travel: Some([0.0, 0.0, 1.0]),
+                start_offset: Some(StartOffset {
+                    dimension: "D19".to_owned(),
+                    span: None,
+                }),
+            },
+        );
+    });
+    assert_eq!(boss.extrude.origin, None);
+    assert!(boss.unread("the side of the profile plane where an extrude starts"));
 }
 
 #[test]
@@ -308,12 +368,28 @@ fn each_termination_states_its_limit() {
         &[],
         Some(Termination::ToVertex {
             reference: "vertex".into(),
+            point: None,
         }),
     );
     assert!(matches!(
         ends(&boss),
-        (Limit::AtOrigin, Limit::ToPoint(point)) if point.inputs.len() == 1
+        (Limit::AtOrigin, Limit::ToPoint(point)) if point.inputs.len() == 1 && point.resolved.is_none()
     ));
+
+    let boss = ended(
+        &[],
+        Some(Termination::ToVertex {
+            reference: "vertex".into(),
+            point: Some([0.0625, 0.125, 0.5]),
+        }),
+    );
+    let (_, Limit::ToPoint(point)) = ends(&boss) else {
+        panic!("a vertex limit");
+    };
+    assert_eq!(
+        point.resolved.map(cadmpeg_ir::units::FinitePoint3::get),
+        Some(cadmpeg_ir::math::Point3::new(62.5, 125.0, 500.0))
+    );
     assert!(boss.noted(SldprtLossCode::DesignOperandNative));
     assert_eq!(boss.unstated, None);
 }
@@ -518,6 +594,7 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
                     termination: Some(termination.clone()),
                     reversed: reversal,
                     travel: None,
+                    start_offset: None,
                 },
             );
         });
@@ -557,6 +634,7 @@ fn the_stored_travel_sets_the_side_of_a_cut() {
                         termination: Some(Termination::Blind { depth_m: None }),
                         reversed,
                         travel: Some(travel),
+                        start_offset: None,
                     },
                 );
             },
@@ -598,6 +676,7 @@ fn the_end_spec_states_a_cut_of_the_outside() {
                     termination: Some(Termination::ThroughAll),
                     reversed: false,
                     travel: None,
+                    start_offset: None,
                 },
             );
         });
@@ -632,6 +711,7 @@ fn the_stored_travel_sets_the_first_side_of_a_two_direction_extrude() {
                         termination: Some(two.clone()),
                         reversed: true,
                         travel: Some(travel),
+                        start_offset: None,
                     },
                 );
             },
@@ -694,6 +774,7 @@ fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
                         termination: Some(one.clone()),
                         reversed: reversal,
                         travel: Some(travel),
+                        start_offset: None,
                     },
                 );
             },
@@ -739,6 +820,7 @@ fn the_caps_still_confirm_the_first_side_over_a_stored_travel() {
                     termination: Some(two.clone()),
                     reversed: true,
                     travel: Some([0.0, 0.0, 1.0]),
+                    start_offset: None,
                 },
             );
         },
@@ -777,6 +859,7 @@ fn the_solid_settles_no_direction_of_a_configuration() {
                 termination: Some(Termination::Blind { depth_m: None }),
                 reversed,
                 travel: None,
+                start_offset: None,
             },
         );
         Read::new(

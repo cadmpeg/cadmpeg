@@ -4315,6 +4315,20 @@ Parsed by:
 | 103 | 2 | `direction_marker` | `u16` | little | spec | the u16 `1` at +103 · value `1` |
 | 105 | 24 | `direction` | `f64[3]` | little | spec | the unit direction at +105 |
 
+## `extrusion_vertex_point_tail`
+
+Spec §2 · layout: byte offsets · size: 8 B
+
+Offsets from the end of the run of i32 -12345 words. As many zero u32 words as the run holds follow, then the position as three f64 values in metres.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/terminations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `zero_word` | `u32` | little | spec | a zero u32 at run +0 · value `0` |
+| 4 | 4 | `version` | `u32` | little | spec | a nonzero u32 schema version at run +4 |
+
 ## `pmark_record_head`
 
 Spec §3.4 · layout: byte offsets · size: 12 B

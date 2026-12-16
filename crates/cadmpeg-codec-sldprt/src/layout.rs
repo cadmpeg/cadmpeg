@@ -3970,6 +3970,24 @@ pub(crate) mod extrusion_depth_dimension_travel {
     pub(crate) const DIRECTION: usize = 105;
 }
 
+/// Byte offsets for the `extrusion_vertex_point_tail` record.
+///
+/// Spec §2. Record length 8 B.
+///
+/// ```text
+/// Offsets from the end of the run of i32 -12345 words. As many zero u32 words as the run holds follow, then the position as three f64 values in metres.
+/// ```
+pub(crate) mod extrusion_vertex_point_tail {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 8;
+    /// Offset of `zero_word` (`u32`, little-endian). Spec §2.
+    pub(crate) const ZERO_WORD: usize = 0;
+    /// Stated value of `zero_word` (`u32`). Spec §2.
+    pub(crate) const ZERO_WORD_VALUE: u32 = 0x0000_0000;
+    /// Offset of `version` (`u32`, little-endian). Spec §2.
+    pub(crate) const VERSION: usize = 4;
+}
+
 /// Byte offsets for the `pmark_record_head` record.
 ///
 /// Spec §3.4. Record length 12 B.

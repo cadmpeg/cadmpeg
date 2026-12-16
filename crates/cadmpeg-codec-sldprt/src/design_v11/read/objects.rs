@@ -50,6 +50,9 @@ pub(in crate::design_v11) struct Objects<'a> {
     pub(in crate::design_v11) operations: HashMap<String, BooleanOp>,
     /// Extrusion operations established by lane records, without history defaults.
     pub(in crate::design_v11) lane_operations: HashMap<String, BooleanOp>,
+    /// The extrusions whose lane operation rests on a form code that also
+    /// occurs on the other operation.
+    pub(in crate::design_v11) assumed_operations: HashSet<String>,
     /// The history features whose objects the lanes hold.
     pub(in crate::design_v11) held: HashSet<String>,
     /// The extrusions and the revolutions that the lanes hold with an end or
@@ -96,6 +99,7 @@ impl<'a> Objects<'a> {
         let mut loft_operands = HashMap::new();
         let mut operations = HashMap::new();
         let mut lane_operations = HashMap::new();
+        let mut assumed_operations = HashSet::new();
         let mut held = HashSet::new();
         for (history, record) in histories
             .iter()
@@ -112,15 +116,17 @@ impl<'a> Objects<'a> {
             };
             operations.extend(operation.map(|operation| (record.id.clone(), operation)));
             if classify(record) == Some(FeatureClass::Extrude) {
-                lane_operations.extend(
-                    extrusion_lane_operation_of(
-                        record,
-                        &history.features,
-                        &lane_names,
-                        form_padding,
-                    )
-                    .map(|operation| (record.id.clone(), operation)),
-                );
+                if let Some((operation, assumed)) = extrusion_lane_operation_of(
+                    record,
+                    &history.features,
+                    &lane_names,
+                    form_padding,
+                ) {
+                    lane_operations.insert(record.id.clone(), operation);
+                    if assumed {
+                        assumed_operations.insert(record.id.clone());
+                    }
+                }
             }
             if lane_names
                 .iter()
@@ -156,6 +162,7 @@ impl<'a> Objects<'a> {
             end_specs: extrusion_end_specs(ctx, histories, lanes)?,
             operations,
             lane_operations,
+            assumed_operations,
             held,
             unread: HashSet::new(),
             profiles: adjacent_extrusion_profiles(histories, lanes),
@@ -208,6 +215,8 @@ impl<'a> Objects<'a> {
         self.end_specs.clone_from(&other.end_specs);
         self.operations.clone_from(&other.operations);
         self.lane_operations.clone_from(&other.lane_operations);
+        self.assumed_operations
+            .clone_from(&other.assumed_operations);
         self.profiles.clone_from(&other.profiles);
         self.combines.clone_from(&other.combines);
         let inputs = &mut self.revolutions.inputs;
