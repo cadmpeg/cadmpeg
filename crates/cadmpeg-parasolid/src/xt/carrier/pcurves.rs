@@ -2232,7 +2232,7 @@ fn boundary_attempts<'t, T: Sync, R: Send, S>(
         tasks,
         &mut BlendGrids::new(),
         || {
-            if geometry.exhausted() {
+            if geometry.exhausted() || transfers.exhausted() {
                 return None;
             }
             Some((
@@ -2250,18 +2250,14 @@ fn boundary_attempts<'t, T: Sync, R: Send, S>(
                 run(task, &work, &transfer, &mut local)
             })
             .ok()?;
-            let work_consumed = work.consumed();
-            let work_exhausted = work.exhausted();
-            let frames = work.into_blend_frame_fork()?;
+            if work.exhausted() || transfer.exhausted() {
+                return None;
+            }
             Some((
                 value,
-                work_consumed,
-                work_exhausted,
-                *available,
+                work.consumed(),
                 transfer.consumed(),
-                transfer.exhausted(),
-                *samples,
-                frames,
+                work.into_blend_frame_fork()?,
                 local.into_parts(),
             ))
         },
@@ -2270,29 +2266,11 @@ fn boundary_attempts<'t, T: Sync, R: Send, S>(
                 return Ok(std::ops::ControlFlow::Continue(()));
             }
             let accepted = fork.filter(|fork| {
-                let (
-                    _,
-                    work,
-                    work_exhausted,
-                    start_work,
-                    samples,
-                    transfer_exhausted,
-                    start_samples,
-                    frames,
-                    (_, reads),
-                ) = &fork.value;
-                let work_ok = if *work_exhausted {
-                    !geometry.exhausted() && geometry.remaining() <= *start_work
-                } else {
-                    !geometry.exhausted() && geometry.remaining() >= *work
-                };
-                let transfer_ok = if *transfer_exhausted {
-                    transfers.remaining() == *start_samples
-                } else {
-                    transfers.remaining() >= *samples
-                };
-                work_ok
-                    && transfer_ok
+                let (_, work, samples, frames, (_, reads)) = &fork.value;
+                !geometry.exhausted()
+                    && !transfers.exhausted()
+                    && geometry.remaining() >= *work
+                    && transfers.remaining() >= *samples
                     && geometry.admits_blend_frame_fork(frames)
                     && reads
                         .iter()
@@ -2300,16 +2278,9 @@ fn boundary_attempts<'t, T: Sync, R: Send, S>(
                     && geometry.ctx.commit_fork(fork)
             });
             let value = if let Some(fork) = accepted {
-                let (value, work, work_exhausted, _, samples, _, _, frames, (built, _)) =
-                    fork.value;
-                if work_exhausted {
-                    geometry.exhaust();
-                } else {
-                    let charged = geometry.consume_work(work).is_ok();
-                    debug_assert!(charged);
-                }
-                let transfer_charged = samples == 0 || transfers.charge_by(samples);
-                debug_assert!(transfer_charged);
+                let (value, work, samples, frames, (built, _)) = fork.value;
+                let charged = geometry.consume_work(work).is_ok() && transfers.charge_by(samples);
+                debug_assert!(charged);
                 geometry.absorb_blend_frame_fork(frames);
                 grids.extend(built);
                 value
@@ -2397,9 +2368,6 @@ fn exact_boundary_pair<'a>(
         tolerance: admitted_tolerance,
         ..
     } = *task;
-    if geometry_budget.exhausted() {
-        return Ok(None);
-    }
     let tolerance = admitted_tolerance.get();
     let [first_surface, second_surface] = supports;
     let c1 = exact_boundary_pcurve_with_index(

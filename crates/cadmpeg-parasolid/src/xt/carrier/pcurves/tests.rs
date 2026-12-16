@@ -585,6 +585,178 @@ fn boundary_attempts_skip_decided_probes_and_retry_at_the_shared_remainder() {
 }
 
 #[test]
+fn boundary_attempts_rejects_exhausted_forks_and_stops_when_transfers_exhaust() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    crate::test_support::with_decode_context(|ctx| {
+        // 1. A speculative fork whose geometry budget exhausts is rejected and
+        //    re-evaluated serially at the parent remainder.
+        let geometry = super::GeometryWorkBudget::from_context(ctx, 10);
+        let transfers = super::WorkBudget::new(10);
+        let serial_runs = AtomicUsize::new(0);
+        let ctx_addr = std::ptr::from_ref(ctx).addr();
+        let mut results = Vec::new();
+        super::boundary_attempts(
+            (&[0usize, 1], 2),
+            (&geometry, &transfers),
+            &mut results,
+            |_, _| true,
+            (|_| [None, None], |_, _| false),
+            |&task, work, _, _| {
+                if task == 0 {
+                    assert!(work.consume_work(6).is_ok());
+                    return Ok((true, work.remaining()));
+                }
+                if std::ptr::from_ref(work.ctx).addr() != ctx_addr {
+                    // Exhaust the larger wave snapshot (10) while returning Ok.
+                    assert!(work.consume_work(11).is_err());
+                    assert!(work.exhausted());
+                    return Ok((false, 999));
+                }
+                serial_runs.fetch_add(1, Ordering::SeqCst);
+                let rem = work.remaining();
+                let ok = work.consume_work(4).is_ok();
+                Ok((ok, rem))
+            },
+            |results, &task, value| results.push((task, value)),
+        )
+        .unwrap();
+        assert_eq!(results, [(0, (true, 4)), (1, (true, 4))]);
+        assert!(!geometry.exhausted());
+        assert_eq!(geometry.remaining(), 0);
+        if cadmpeg_core::parallelism() > 1 {
+            assert_eq!(serial_runs.load(Ordering::SeqCst), 1);
+        }
+
+        // 2. A speculative fork whose transfer budget exhausts is rejected and
+        //    re-evaluated serially.
+        let geometry = super::GeometryWorkBudget::from_context(ctx, 10);
+        let transfers = super::WorkBudget::new(5);
+        let mut results = Vec::new();
+        super::boundary_attempts(
+            (&[0usize, 1], 2),
+            (&geometry, &transfers),
+            &mut results,
+            |_, _| true,
+            (|_| [None, None], |_, _| false),
+            |&task, work, transfer, _| {
+                if task == 0 {
+                    assert!(transfer.charge_by(3));
+                    return Ok((true, transfer.remaining()));
+                }
+                if std::ptr::from_ref(work.ctx).addr() != ctx_addr {
+                    assert!(!transfer.charge_by(6));
+                    assert!(transfer.exhausted());
+                    return Ok((false, 999));
+                }
+                let rem = transfer.remaining();
+                let ok = transfer.charge_by(2);
+                Ok((ok, rem))
+            },
+            |results, &task, value| results.push((task, value)),
+        )
+        .unwrap();
+        assert_eq!(results, [(0, (true, 2)), (1, (true, 2))]);
+        assert!(!transfers.exhausted());
+        assert_eq!(transfers.remaining(), 0);
+
+        // 3. When the transfer budget is exhausted, `ahead` stops speculating
+        //    so every item runs on the caller context without forking.
+        let geometry = super::GeometryWorkBudget::from_context(ctx, 10);
+        let transfers = super::WorkBudget::new(1);
+        transfers.exhaust();
+        let mut results = Vec::new();
+        super::boundary_attempts(
+            (&[0usize, 1, 2], 4),
+            (&geometry, &transfers),
+            &mut results,
+            |_, _| true,
+            (|_| [None, None], |_, _| false),
+            |&task, work, _, _| {
+                assert_eq!(std::ptr::from_ref(work.ctx).addr(), ctx_addr);
+                Ok(task)
+            },
+            |results, _, value| results.push(value),
+        )
+        .unwrap();
+        assert_eq!(results, [0, 1, 2]);
+    });
+}
+
+#[test]
+fn exact_boundary_pair_matches_serial_refusal_when_geometry_budget_exhausts() {
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface};
+    use cadmpeg_ir::geometry::{
+        Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    };
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::NonNegativeReal;
+
+    let mut ir = CadIr::empty();
+    let curve_id = CurveId::mint("nx:s0:curve#0").unwrap();
+    let proc_id = ProceduralCurveId::mint("nx:s0:intersection#0").unwrap();
+    let cyl_a = SurfaceId::mint("nx:s0:surface#0").unwrap();
+    let cyl_b = SurfaceId::mint("nx:s0:surface#1").unwrap();
+    ir.geometry.curves.push(Curve {
+        id: curve_id.clone(),
+        parameter_range: None,
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                1.0,
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    });
+    for id in [&cyl_a, &cyl_b] {
+        ir.geometry.surfaces.push(Surface {
+            id: id.clone(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                CylinderSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    1.0,
+                )
+                .unwrap(),
+            )),
+            source_object: None,
+        });
+    }
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let task = super::ExactBoundary {
+        id: &proc_id,
+        owner: &curve_id,
+        supports: [&cyl_a, &cyl_b],
+        endpoints: [Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+        range: [0.0, std::f64::consts::TAU],
+        tolerance: NonNegativeReal::new(1.0e-5).unwrap(),
+    };
+    crate::test_support::with_decode_context_over(
+        &[],
+        |policy| policy.limits.max_entities = 0,
+        |ctx| {
+            assert!(ctx.charge_entities(1, "fuse").is_err());
+            let geometry = super::GeometryWorkBudget::from_context(ctx, 1);
+            assert!(geometry.consume_work(2).is_err());
+            assert!(geometry.exhausted());
+            let transfers = super::WorkBudget::new(16);
+            let grids = super::BlendGrids::new();
+            let mut local = super::LaneGrids::new(&grids);
+            let result =
+                super::exact_boundary_pair(&index, &task, &geometry, &transfers, &mut local);
+            assert!(
+                matches!(result, Err(cadmpeg_core::CodecError::ResourceLimit(_))),
+                "expected resource refusal on exhausted geometry budget, got {result:?}"
+            );
+        },
+    );
+}
+
+#[test]
 fn exact_boundary_pcurve_uses_trimmed_edge_parameter_range() {
     use crate::test_support::intersection::intersection_cube;
     use crate::xt::carrier::geometry_work::GeometryWorkBudget;

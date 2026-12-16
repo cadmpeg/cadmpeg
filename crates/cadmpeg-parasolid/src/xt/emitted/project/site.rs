@@ -414,47 +414,20 @@ pub fn refine_intersection_charts(
         };
         Ok((reaches && solved.chord_error_mm <= tolerance).then_some(solved))
     };
-    let refined = if let Some(state) = solves.and_then(ReplaySolves::version) {
-        let mut hits = Vec::new();
-        let mut misses: Vec<(Chart<'_, '_>, Option<CompactInputKey>)> = Vec::new();
-        let mut scratch_key = CompactInputKey::default();
-        for &(index, stored, sides, tolerance) in &charts {
-            let keyed = chart_key(&mut scratch_key, stored, sides, tolerance).is_some();
-            if keyed {
-                if let Some(super::super::replay_solves::MemoHit(solved)) =
-                    state.lookup_chart(ctx, &scratch_key)
-                {
-                    if let Some(solved) = solved {
-                        hits.push((index, solved));
-                    }
-                    continue;
-                }
-            }
-            misses.push((
-                (index, stored, sides, tolerance),
-                keyed.then_some(scratch_key),
-            ));
-        }
-        if misses.len() > 1 {
-            let offset = state.miss_rotation(misses.len());
-            misses.rotate_left(offset);
-        }
-        let solved_misses = ordered_fits(ctx, solves, &misses, |ctx, &(chart, key)| {
-            let solved = state.chart(ctx, key, || run_one(ctx, &chart))?;
-            Ok::<_, CodecError>(solved.map(|solved| (chart.0, solved)))
-        })?;
-        hits.extend(solved_misses.into_iter().flatten());
-        hits.sort_by_key(|(index, _)| *index);
-        hits
-    } else {
-        ordered_fits(ctx, solves, &charts, |ctx, chart| {
-            let solved = run_one(ctx, chart)?;
-            Ok::<_, CodecError>(solved.map(|solved| (chart.0, solved)))
-        })?
-        .into_iter()
-        .flatten()
-        .collect()
-    };
+    let state = solves.and_then(ReplaySolves::version);
+    let refined = ordered_fits(ctx, solves, &charts, |ctx, chart| {
+        let solved = if let Some(state) = state {
+            let mut key = CompactInputKey::default();
+            let key = chart_key(&mut key, chart.1, chart.2, chart.3).map(|()| key);
+            state.chart(ctx, key, || run_one(ctx, chart))?
+        } else {
+            run_one(ctx, chart)?
+        };
+        Ok::<_, CodecError>(solved.map(|solved| (chart.0, solved)))
+    })?
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
     let points: HashMap<_, _> = brep
         .points
         .iter()
@@ -2223,7 +2196,6 @@ where
     };
     let solve = |ctx: &DecodeContext<'_>,
                  position: usize,
-                 key: Option<CompactInputKey>,
                  state: Option<&crate::xt::emitted::replay_solves::StateVersion>| {
         let Some((surface, construction, face, blend, signed_radius)) = target_face(position)
         else {
@@ -2528,6 +2500,8 @@ where
             Ok((Some(cache), issue))
         };
         let (cache, issue) = if let Some(state) = state {
+            let mut key = CompactInputKey::default();
+            let key = build_face_key(&mut key, construction, face).map(|()| key);
             state.face(ctx, key, run)?
         } else {
             run()?
@@ -2545,63 +2519,17 @@ where
             issue,
         ))
     };
+    let state = solves.and_then(ReplaySolves::version);
     let mut caches = Vec::new();
-    if let Some(state) = solves.and_then(ReplaySolves::version) {
-        let mut results: Vec<Option<(Option<SolvedBlendCache>, Option<BlendCacheIssue>)>> =
-            vec![None; positions.len()];
-        let mut misses: Vec<(usize, usize, Option<CompactInputKey>)> = Vec::new();
-        let mut scratch_key = CompactInputKey::default();
-        for (idx, &position) in positions.iter().enumerate() {
-            let Some((surface, construction, face, _, _)) = target_face(position) else {
-                results[idx] = Some((None, None));
-                continue;
-            };
-            let keyed = build_face_key(&mut scratch_key, construction, face).is_some();
-            if keyed {
-                if let Some((cache, issue)) = state.lookup_face(ctx, &scratch_key) {
-                    results[idx] = Some((
-                        cache.map(|cache| {
-                            (
-                                position,
-                                surface,
-                                (*construction).clone(),
-                                SolvedSurfaceGeometry::Nurbs(cache.surface),
-                                cache.fit_tolerance,
-                            )
-                        }),
-                        issue,
-                    ));
-                    continue;
-                }
-            }
-            misses.push((idx, position, keyed.then_some(scratch_key)));
-        }
-        if misses.len() > 1 {
-            let offset = state.miss_rotation(misses.len());
-            misses.rotate_left(offset);
-        }
-        let solved_misses = ordered_fits(ctx, solves, &misses, |ctx, &(idx, position, key)| {
-            let (cache, issue) = solve(ctx, position, key, Some(state))?;
-            Ok::<_, CodecError>((idx, cache, issue))
-        })?;
-        for (idx, cache, issue) in solved_misses {
-            results[idx] = Some((cache, issue));
-        }
-        for (position, (cache, issue)) in positions.iter().zip(results.into_iter().flatten()) {
-            caches.extend(cache);
-            issues.extend(issue.map(|issue| (*position, issue)));
-        }
-    } else {
-        for (position, (cache, issue)) in
-            positions
-                .iter()
-                .zip(ordered_fits(ctx, solves, positions, |ctx, &pos| {
-                    solve(ctx, pos, None, None)
-                })?)
-        {
-            caches.extend(cache);
-            issues.extend(issue.map(|issue| (*position, issue)));
-        }
+    for (position, (cache, issue)) in
+        positions
+            .iter()
+            .zip(ordered_fits(ctx, solves, positions, |ctx, &pos| {
+                solve(ctx, pos, state)
+            })?)
+    {
+        caches.extend(cache);
+        issues.extend(issue.map(|issue| (*position, issue)));
     }
     Ok(caches)
 }
@@ -4612,4 +4540,120 @@ fn synthesize_seams(
         spheres,
     )?;
     apply_seam_rewrites(brep, rewrites)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::xt::emitted::replay_solves::StateBaseline;
+    use cadmpeg_core::decode::{DecodeArena, DecodeDepth, DecodePolicy, ResourceLimits};
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn ordered_fits_at_positive_step_preserves_serial_charge_and_refusal_order_with_interleaved_hits(
+    ) {
+        let baseline = Arc::new(StateBaseline::for_test(&[(10, 0), (20, 1)]));
+        let solves = ReplaySolves::default();
+        let arena = DecodeArena::new();
+        let key_of = |slot: u64| {
+            let mut key = CompactInputKey::default();
+            key.add([slot].into_iter()).unwrap();
+            key
+        };
+
+        // Warm slot 1 (middle item) at step 0 so step 1 sees [miss, hit, miss].
+        let warm_ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let warm = solves.at_mark(&baseline, 10);
+        let warm_state = warm.version().unwrap();
+        warm_state
+            .chart(&warm_ctx, Some(key_of(1)), || {
+                warm_ctx.charge_entities(1, "chart-1")?;
+                Ok(None)
+            })
+            .unwrap();
+        warm_state
+            .face(&warm_ctx, Some(key_of(1)), || {
+                warm_ctx.charge_entities(1, "face-1")?;
+                Ok((None, None))
+            })
+            .unwrap();
+
+        let tight = DecodePolicy {
+            limits: ResourceLimits {
+                max_entities: 2,
+                ..ResourceLimits::default()
+            },
+        };
+        let replay = solves.at_mark(&baseline, 20);
+        let state = replay.version().unwrap();
+
+        // Chart lane: slot 0 (miss, charges 1) -> slot 1 (hit, charges 1) -> slot 2 (miss, refuses).
+        let chart_ctx = DecodeContext::new(&arena, &tight, DecodeDepth::Design);
+        let chart_calls = Mutex::new(Vec::new());
+        let Err(chart_err) =
+            ordered_fits(&chart_ctx, Some(&replay), &[0u64, 1, 2], |ctx, &slot| {
+                state.chart(ctx, Some(key_of(slot)), || {
+                    chart_calls.lock().unwrap().push(slot);
+                    let op = match slot {
+                        0 => "chart-0",
+                        1 => "chart-1",
+                        _ => "chart-2",
+                    };
+                    ctx.charge_entities(1, op)?;
+                    Ok(None)
+                })
+            })
+        else {
+            panic!("expected resource limit refusal");
+        };
+        let CodecError::ResourceLimit(chart_limit) = chart_err else {
+            panic!("expected resource limit refusal");
+        };
+        assert_eq!(chart_limit.operation, "chart-2");
+        assert!(chart_calls.lock().unwrap().contains(&0));
+        assert!(!chart_calls.lock().unwrap().contains(&1));
+
+        // Slot 0 was committed to the memo, while slot 2 (refused) was not.
+        let check_ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let slot0_calls = std::cell::Cell::new(0);
+        state
+            .chart(&check_ctx, Some(key_of(0)), || {
+                slot0_calls.set(slot0_calls.get() + 1);
+                Ok(None)
+            })
+            .unwrap();
+        assert_eq!(slot0_calls.get(), 0);
+        let slot2_calls = std::cell::Cell::new(0);
+        state
+            .chart(&check_ctx, Some(key_of(2)), || {
+                slot2_calls.set(slot2_calls.get() + 1);
+                Ok(None)
+            })
+            .unwrap();
+        assert_eq!(slot2_calls.get(), 1);
+
+        // Face lane: slot 0 (miss, charges 1) -> slot 1 (hit, charges 1) -> slot 2 (miss, refuses).
+        let face_ctx = DecodeContext::new(&arena, &tight, DecodeDepth::Design);
+        let face_calls = Mutex::new(Vec::new());
+        let Err(face_err) = ordered_fits(&face_ctx, Some(&replay), &[0u64, 1, 2], |ctx, &slot| {
+            state.face(ctx, Some(key_of(slot)), || {
+                face_calls.lock().unwrap().push(slot);
+                let op = match slot {
+                    0 => "face-0",
+                    1 => "face-1",
+                    _ => "face-2",
+                };
+                ctx.charge_entities(1, op)?;
+                Ok((None, None))
+            })
+        }) else {
+            panic!("expected resource limit refusal");
+        };
+        let CodecError::ResourceLimit(face_limit) = face_err else {
+            panic!("expected resource limit refusal");
+        };
+        assert_eq!(face_limit.operation, "face-2");
+        assert!(face_calls.lock().unwrap().contains(&0));
+        assert!(!face_calls.lock().unwrap().contains(&1));
+    }
 }

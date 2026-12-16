@@ -712,3 +712,57 @@ fn concurrency_budget_respects_state_workers() {
     assert_eq!(two_states.count, 2);
     assert_eq!(solves.fit_workers_within(4, 4).count(), 2);
 }
+
+#[test]
+fn rail_starts_at_positive_step_preserves_serial_charge_and_refusal_order() {
+    let mut baseline = StateBaseline::default();
+    baseline.marks.extend([(10, 0), (20, 1)]);
+    let baseline = Arc::new(baseline);
+    let solves = ReplaySolves::default();
+    let arena = DecodeArena::new();
+    let key_of = |slot: u64| {
+        let mut key = CompactInputKey::default();
+        key.add([slot].into_iter()).unwrap();
+        key
+    };
+
+    let warm_ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let warm = solves.at_mark(&baseline, 10);
+    warm.rail_order(&warm_ctx, Some(key_of(1)), || {
+        warm_ctx.admit_optional(0, 1, "rail-1")?;
+        Ok(Some(1))
+    })
+    .unwrap();
+
+    let tight = DecodePolicy {
+        limits: ResourceLimits {
+            max_entities: 2,
+            ..ResourceLimits::default()
+        },
+    };
+    let replay_ctx = DecodeContext::new(&arena, &tight, DecodeDepth::Design);
+    let replay = solves.at_mark(&baseline, 20);
+    let calls = std::sync::Mutex::new(Vec::new());
+    let limit = ReplaySolves::rail_starts(
+        Some(&replay),
+        &replay_ctx,
+        4,
+        &[0u64, 1, 2],
+        |ctx, &slot| {
+            replay.rail_order(ctx, Some(key_of(slot)), || {
+                calls.lock().unwrap().push(slot);
+                let op = match slot {
+                    0 => "rail-0",
+                    1 => "rail-1",
+                    _ => "rail-2",
+                };
+                ctx.admit_optional(0, 1, op)?;
+                Ok(Some(usize::try_from(slot).unwrap()))
+            })
+        },
+    )
+    .unwrap_err();
+    assert_eq!(limit.operation, "rail-2");
+    assert!(calls.lock().unwrap().contains(&0));
+    assert!(!calls.lock().unwrap().contains(&1));
+}

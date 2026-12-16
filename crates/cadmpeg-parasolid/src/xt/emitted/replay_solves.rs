@@ -208,12 +208,21 @@ impl StateBaseline {
             ..Self::default()
         }
     }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(marks: &[(u32, usize)]) -> Self {
+        Self {
+            marks: marks.iter().copied().collect(),
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(Clone)]
 pub(crate) struct StateVersion {
     baseline: Arc<StateBaseline>,
     waiting: Arc<AtomicUsize>,
+    #[cfg(test)]
     step: usize,
 }
 
@@ -222,13 +231,6 @@ pub(crate) struct StateVersion {
 pub(crate) struct MemoHit<T>(pub(crate) T);
 
 impl StateVersion {
-    pub(crate) fn miss_rotation(&self, count: usize) -> usize {
-        if count <= 1 {
-            return 0;
-        }
-        // wrapping-exception: multiplicative Knuth permutation hash operates modulo pointer width
-        (self.step.wrapping_mul(0x9e37_79b9) >> 16) % count
-    }
     #[cfg(test)]
     pub(crate) fn stamp_parts(&self, id: &str) -> Option<(u32, u64)> {
         let xmt = id.split_once('#')?.1.parse::<u32>().ok()?;
@@ -244,14 +246,6 @@ impl StateVersion {
     pub(crate) fn stamp(&self, key: &mut impl KeySink, id: &str) -> Option<()> {
         let (xmt, generation) = self.stamp_parts(id)?;
         key.add([u64::from(xmt), generation].into_iter())
-    }
-
-    pub(super) fn lookup_face(
-        &self,
-        ctx: &DecodeContext<'_>,
-        key: &CompactInputKey,
-    ) -> Option<FaceFit> {
-        self.baseline.budget.lookup(ctx, &self.baseline.faces, key)
     }
 
     pub(super) fn face(
@@ -279,17 +273,6 @@ impl StateVersion {
                     .checked_add(u64_from_index(extra + std::mem::size_of::<FaceFit>()))
             },
         )
-    }
-
-    pub(super) fn lookup_chart(
-        &self,
-        ctx: &DecodeContext<'_>,
-        key: &CompactInputKey,
-    ) -> Option<MemoHit<Option<RefinedChart>>> {
-        self.baseline
-            .budget
-            .lookup(ctx, &self.baseline.charts, key)
-            .map(MemoHit)
     }
 
     pub(super) fn chart(
@@ -747,10 +730,16 @@ impl ReplaySolves {
     pub fn at_mark(&self, baseline: &Arc<StateBaseline>, mark: u32) -> Self {
         Self {
             shared: Arc::clone(&self.shared),
-            state: baseline.marks.get(&mark).map(|&step| StateVersion {
-                baseline: Arc::clone(baseline),
-                waiting: Arc::clone(&self.shared.waiting_flights),
-                step,
+            state: baseline.marks.get(&mark).map(|&step| {
+                #[cfg(not(test))]
+                // discarded-value: step is read only by test dependency stamping.
+                let _ = step;
+                StateVersion {
+                    baseline: Arc::clone(baseline),
+                    waiting: Arc::clone(&self.shared.waiting_flights),
+                    #[cfg(test)]
+                    step,
+                }
             }),
         }
     }
@@ -1012,19 +1001,6 @@ impl ReplaySolves {
     /// Share the carrier projections of the current state and its replay.
     pub fn with_projections<T>(&self, run: impl FnOnce() -> T) -> T {
         self.shared.projections.scope(run)
-    }
-
-    pub(crate) fn lookup_rail_order(
-        &self,
-        ctx: &DecodeContext<'_>,
-        key: &CompactInputKey,
-    ) -> Option<MemoHit<Option<usize>>> {
-        let state = self.version()?;
-        state
-            .baseline
-            .rail_budget
-            .lookup(ctx, &state.baseline.rails, key)
-            .map(MemoHit)
     }
 
     pub(crate) fn rail_order(

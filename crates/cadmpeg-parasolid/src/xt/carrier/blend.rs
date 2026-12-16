@@ -6316,55 +6316,33 @@ pub fn state_blend_supports_in_rail_order_with_solves(
             return Ok(0);
         }
         let version = solves.and_then(ReplaySolves::version);
-        let mut starts: Vec<Option<usize>> = vec![None; candidates.len()];
-        let mut misses = Vec::new();
-        for (idx, candidate) in candidates.iter().enumerate() {
-            let key = solves
-                .zip(version.as_ref())
-                .and_then(|(_, state)| candidate.key(&index, state, &settled));
-            if let (Some(shared), Some(k)) = (solves, key) {
-                if let Some(crate::xt::emitted::replay_solves::MemoHit(cached)) =
-                    shared.lookup_rail_order(ctx, &k)
-                {
-                    starts[idx] = cached;
-                    continue;
-                }
-            }
-            misses.push((idx, candidate, key));
-        }
-        if !misses.is_empty() {
-            if misses.len() > 1 {
-                if let Some(state) = &version {
-                    let offset = state.miss_rotation(misses.len());
-                    misses.rotate_left(offset);
-                }
-            }
-            let miss_starts = ReplaySolves::rail_starts(
-                solves,
-                ctx,
-                cadmpeg_core::parallelism(),
-                &misses,
-                |ctx, &(_, candidate, key)| {
-                    let run = || {
-                        blend_rail_start_at_points(
-                            &index,
-                            candidate.surface,
-                            candidate.spine,
-                            candidate.points,
-                            0,
-                            ctx,
-                        )
-                    };
-                    match solves {
-                        None => run(),
-                        Some(shared) => shared.rail_order(ctx, key, run),
+        let starts = ReplaySolves::rail_starts(
+            solves,
+            ctx,
+            cadmpeg_core::parallelism(),
+            &candidates,
+            |ctx, candidate| {
+                let run = || {
+                    blend_rail_start_at_points(
+                        &index,
+                        candidate.surface,
+                        candidate.spine,
+                        candidate.points,
+                        0,
+                        ctx,
+                    )
+                };
+                match solves {
+                    None => run(),
+                    Some(shared) => {
+                        let key = version
+                            .as_ref()
+                            .and_then(|state| candidate.key(&index, state, &settled));
+                        shared.rail_order(ctx, key, run)
                     }
-                },
-            )?;
-            for ((idx, _, _), start) in misses.iter().zip(miss_starts) {
-                starts[*idx] = start;
-            }
-        }
+                }
+            },
+        )?;
         candidates
             .iter()
             .zip(starts)
