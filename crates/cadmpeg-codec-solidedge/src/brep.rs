@@ -1258,6 +1258,7 @@ pub(crate) fn project(
                     vertex_position(&nodes, end)?,
                 ])
             });
+            let mut owner = curve_id(stream, stated);
             if let (None, Some(surface), Some(ends)) = (&sampled, &support, ends) {
                 sampled = crate::sp_curve::sample_on_chart_blend(
                     ctx,
@@ -1270,13 +1271,13 @@ pub(crate) fn project(
                 )?
                 .filter(reaches);
                 if sampled.is_some() {
+                    owner = curve_id(stream, edge);
                     losses.push(SolidEdgeLossCode::EdgeBlendParameterAssumed.note(
                         "a tolerant edge states its curve on a blend by a spine parameter that departs from the parameter of the spine chart; the departure is assumed to vary linearly between the edge vertices",
                     ));
                 }
             }
             if let Some(sampled) = sampled {
-                let owner = curve_id(stream, stated);
                 if !emitted.curves.contains_key(&owner) {
                     fit_tolerances.insert(owner.clone(), sampled.fit_tolerance);
                     if sampled.departure > document_linear {

@@ -2022,6 +2022,11 @@ fn a_tolerant_edge_on_a_chart_blend_takes_the_spine_parameters_of_its_vertices()
         assert!(!result.report().losses.iter().any(|loss| loss
             .message
             .contains("does not sample to a model-space carrier")));
+        let number = |id: &str| id.rsplit('#').next().map(str::to_owned);
+        assert!(result.ir().geometry.edges.iter().any(|edge| {
+            edge.curve()
+                .is_some_and(|curve| number(curve.as_str()) == number(edge.id.as_str()))
+        }));
         let blend = result
             .ir()
             .geometry

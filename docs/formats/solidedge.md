@@ -1032,7 +1032,8 @@ the chart parameter by up to 3 % of the parameter travelled from
 `xyz3` chart point"). The decoder gives each end of a non-rational SP_CURVE the
 spine parameter whose blend point is nearest to its edge vertex within that
 bound, lets the departure vary linearly between the ends, and charges
-`curve.blend-parameter-assumed`. The section parameter runs from the support
+`curve.blend-parameter-assumed`. Such a curve depends on the vertices, so each
+edge has its own, also when two edges name one SP_CURVE. The section parameter runs from the support
 that the spine direction selects; the decoder reads the direction that reaches
 the vertices. A blend with another spine keeps the unsampled-carrier loss. This path adds no coedge pcurve.
 

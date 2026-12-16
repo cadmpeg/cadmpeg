@@ -320,7 +320,10 @@ fn nearest_station(
             best = (at, found);
         }
     }
-    let [mut low, mut high] = [best.0 - step, best.0 + step];
+    let [mut low, mut high] = [
+        (best.0 - step).max(centre - reach),
+        (best.0 + step).min(centre + reach),
+    ];
     for _ in 0..STATION_REDUCTIONS {
         let third = (high - low) / 3.0;
         let [left, right] = [low + third, high - third];
@@ -540,7 +543,7 @@ fn sample_polyline(
 
 #[cfg(test)]
 mod tests {
-    use super::{ir_parameters, polyline, FIT_TOLERANCE_MM, MAX_SAMPLE_POINTS};
+    use super::{ir_parameters, nearest_station, polyline, FIT_TOLERANCE_MM, MAX_SAMPLE_POINTS};
     const TARGET_MM: f64 = 5.0e-6;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
@@ -550,6 +553,16 @@ mod tests {
     use cadmpeg_ir::units::FinitePoint2;
 
     const EPS_POINT: f64 = 1.0e-9;
+
+    #[test]
+    fn a_station_search_stays_within_its_reach() {
+        for (least, expected) in [(1.032, 1.03), (0.968, 0.97), (1.011, 1.011)] {
+            let (station, distance) =
+                nearest_station(1.0, 0.03, |at| Ok((at - least).abs())).unwrap();
+            assert!((station - expected).abs() < EPS_POINT);
+            assert!((distance - (least - expected).abs()).abs() < EPS_POINT);
+        }
+    }
 
     fn line(from: [f64; 2], to: [f64; 2]) -> PcurveNurbs {
         PcurveNurbs::from_lanes(
