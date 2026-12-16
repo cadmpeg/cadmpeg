@@ -2072,7 +2072,7 @@ where
                     let [Some(first), Some(second)] = sides else {
                         continue;
                     };
-                    let needs_boundary_proof = [&first, &second].iter().any(|side| {
+                    let on_nurbs = [&first, &second].iter().any(|side| {
                         matches!(
                             side,
                             super::super::blend_fit::Side::Surface(SurfaceGeometry::Solved(
@@ -2094,18 +2094,19 @@ where
                                 surface: fit.surface,
                                 fit_tolerance: fit.fit_tolerance,
                             };
-                            if needs_boundary_proof {
-                                let allowed =
-                                    branch.min(edge_allowance + cache.fit_tolerance).min(1.0e-4);
+                            if on_nurbs {
                                 let mut points = covered.clone();
                                 points.extend_from_slice(&vertices);
-                                if ReplaySolves::covers(
-                                    solves, ctx, &cache, fit_spine, &points, allowed,
-                                )? != Some(true)
-                                {
+                                let miss = ReplaySolves::vertex_miss(
+                                    solves, ctx, &cache, fit_spine, &points,
+                                )?;
+                                if miss.is_none_or(|miss| miss > branch) {
                                     sections = BlendUnsolved::RollingFit {
                                         sections: Box::new(sections),
-                                        rolling: "NURBS-supported cache does not cover the face boundary within the boundary check tolerance".to_owned(),
+                                        rolling: miss.map_or_else(
+                                            || "a point of the face boundary does not project onto the spine".to_owned(),
+                                            |miss| format!("the fit on a NURBS support misses the face boundary by {miss:.6} mm, more than {branch:.6} mm"),
+                                        ),
                                     };
                                     continue;
                                 }
