@@ -1409,22 +1409,29 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             let changes = producers
                 .iter()
                 .zip(&bound_outputs.placements)
-                .filter(|(producer, _)| {
+                .zip(&bound_outputs.intervals)
+                .filter(|((producer, _), _)| {
                     !crate::design::features::suppressed(producer.scope, &mut Vec::new())
                 })
-                .filter_map(|(producer, placement)| {
+                .filter_map(|((producer, placement), interval)| {
                     let scope = producer.scope;
                     let stream = crate::ids::native_stream(&scope.id)?;
-                    Some(crate::history::body_history_tail::Change {
+                    let ordinal = *ordinals.positions.get(&(stream, scope.record_index))?;
+                    let bodies = producer
+                        .results
+                        .as_deref()
+                        .or_else(|| bound_outputs.bodies.get(&scope.id).map(Vec::as_slice))?;
+                    let change = crate::history::body_history_tail::Change {
                         feature: &producer.id,
-                        ordinal: *ordinals.positions.get(&(stream, scope.record_index))?,
-                        bodies: producer
-                            .results
-                            .as_deref()
-                            .or_else(|| bound_outputs.bodies.get(&scope.id).map(Vec::as_slice))?,
+                        ordinal,
+                        bodies,
                         placement: *placement,
-                    })
+                    };
+                    Some(crate::history::body_history_tail::cover_interval(
+                        change, interval,
+                    ))
                 })
+                .flatten()
                 .collect::<Vec<_>>();
             let tails = crate::history::body_history_tail::collect(
                 &changes,
