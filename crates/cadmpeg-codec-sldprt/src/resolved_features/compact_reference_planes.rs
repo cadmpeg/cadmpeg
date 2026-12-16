@@ -1177,19 +1177,25 @@ impl PlaneBindings {
         }
         if axes_assumed.count() > 0 {
             routes.push(format!(
-                "{} lie on the principal plane that the principal-plane component records of                  their own object name, with that plane's principal axes, because the records                  turn the plane's axes in different ways (sldprt.md §2) ({axes_assumed})",
+                "{} lie on the principal plane that the principal-plane component records of \
+                 their own object name, with that plane's principal axes, because the records \
+                 turn the plane's axes in different ways (sldprt.md §2) ({axes_assumed})",
                 axes_assumed.count(),
             ));
         }
         if padded.count() > 0 {
             routes.push(format!(
-                "{} lie on the principal plane that the selector of a padded declared                  `moCompRefPlane_c` record of their own object names: a record whose u32 at +4                  is zero and whose u32 at +0 is a time stamp is taken for the padded form                  (sldprt.md §2) ({padded})",
+                "{} lie on the principal plane that the selector of a padded declared \
+                 `moCompRefPlane_c` record of their own object names: a record whose u32 at +4 \
+                 is zero and whose u32 at +0 is a time stamp is taken for the padded form \
+                 (sldprt.md §2) ({padded})",
                 padded.count(),
             ));
         }
         if kind_three.count() > 0 {
             routes.push(format!(
-                "{} take the frame of a single-frame component frame record of their own object                  whose trailer-kind word is `3`, open item DI-73 ({kind_three})",
+                "{} take the frame of a single-frame component frame record of their own object \
+                 whose trailer-kind word is `3`, open item DI-73 ({kind_three})",
                 kind_three.count(),
             ));
         }

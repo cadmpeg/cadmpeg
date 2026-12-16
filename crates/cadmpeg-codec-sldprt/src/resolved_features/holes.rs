@@ -1511,7 +1511,7 @@ pub(super) fn feature_input_support_frame_with_cache(
         Inheritance::Inherited,
     );
     if support.is_some_and(SupportFrame::settled) {
-        return support;
+        return support.map(|support| kind_three_binding(plane_index, [start, end], support));
     }
     pointed_plane(walk.pointers, start, end)
         .and_then(|plane| {
