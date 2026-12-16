@@ -572,7 +572,7 @@ fn state(ir: &mut CadIr, joints: &[ScopeJoint], losses: &mut Vec<LossNote>) -> u
 }
 
 #[test]
-fn a_linked_holder_outside_the_shared_frame_takes_it_for_its_contained_occurrence() {
+fn a_contained_occurrence_outside_the_shared_frame_carries_its_linked_holder_into_it() {
     for linked in [
         crate::xref::document_definition_id("linked.f3d"),
         ProductDefinitionId::mint("f3d:xref:product-definition#linked.f3d").unwrap(),
@@ -584,13 +584,14 @@ fn a_linked_holder_outside_the_shared_frame_takes_it_for_its_contained_occurrenc
             &[
                 member("a", translate(20.0, 0.0, 0.0)),
                 member("b", translate(10.0, 0.0, 0.0)),
+                member("child", translate(0.0, 0.0, 2.0)),
             ],
         );
         let mut losses = Vec::new();
         assert_eq!(state(&mut ir, &joints, &mut losses), 1);
         let holder = ir.model.occurrences[2].transform.unwrap();
         let child = ir.model.occurrences[3].transform.unwrap();
-        assert_transform_close(holder.compose(child).unwrap(), translate(30.0, 0.0, 0.0));
+        assert_transform_close(holder.compose(child).unwrap(), translate(30.0, 0.0, -2.0));
         assert_transform_close(child, translate(0.0, 7.0, 0.0));
         assert_eq!(
             losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
@@ -603,7 +604,7 @@ fn a_linked_holder_outside_the_shared_frame_takes_it_for_its_contained_occurrenc
 }
 
 #[test]
-fn a_linked_holder_keeps_its_pose_where_its_contained_occurrence_is_a_member() {
+fn a_linked_holder_keeps_its_pose_where_the_group_names_its_contained_occurrence() {
     let linked = crate::xref::document_definition_id("linked.f3d");
     let placed = translate(500.0, 0.0, 0.0);
     let inner = [

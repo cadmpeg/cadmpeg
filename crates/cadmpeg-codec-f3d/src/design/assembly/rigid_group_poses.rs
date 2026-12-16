@@ -169,7 +169,13 @@ pub(crate) fn state_member_poses(
         }
 
         let Some(group_frame) = agreed_group_frame(&resolved)? else {
-            for (idx, local) in majority_targets(ir, &resolved, &connectors, &parents)? {
+            let foreign = |id: &OccurrenceId| {
+                let idx = *occ_index.get(id)?;
+                (places_linked_design(&ir.model.occurrences[idx])
+                    && (scope_member.is_none() || instance_scopes.get(id) != scope_member.as_ref()))
+                .then_some(idx)
+            };
+            for (idx, local) in majority_targets(ir, &resolved, &connectors, &parents, foreign)? {
                 moved.entry(idx).or_default().push((scope_id, local));
             }
             continue;
@@ -253,18 +259,34 @@ pub(crate) fn state_member_poses(
     Ok(updated)
 }
 
+/// A connector of a group with the body that its locator follows.
+struct Vote {
+    /// The occurrence that carries the connector's object along, or `None` for
+    /// the group's owner.
+    carrier: Option<usize>,
+    /// The world pose of the occurrence that holds `carrier`.
+    parent_world: Transform,
+    /// The connector's frame in `carrier`.
+    locator: Transform,
+    /// The connector's frame in world coordinates.
+    frame: Transform,
+    explicit: bool,
+}
+
 /// The poses that the members of a group with disagreeing anchors take from the
 /// frame that more members share than any other.
 ///
 /// The sharing members number at least two and include an explicit anchor. A
-/// linked holder whose contained occurrence has a connector of its own in the
-/// group takes no part: that connector states its place, and the holder's
+/// linked design takes part through the connectors of its contained
+/// occurrences, which carry their holder along. The holder's own connector
+/// takes part only where the group names no contained occurrence, because its
 /// locator dates from the insertion.
 fn majority_targets(
     ir: &CadIr,
     resolved: &[ResolvedMember],
     connectors: &[&Connector],
     parents: &BTreeMap<OccurrenceId, OccurrenceId>,
+    foreign: impl Fn(&OccurrenceId) -> Option<usize>,
 ) -> Result<Vec<(usize, Transform)>, CodecError> {
     let overflow = |_| CodecError::malformed("F3D rigid-group majority frame overflow");
     let direct = resolved
@@ -272,86 +294,96 @@ fn majority_targets(
         .filter_map(|member| member.occ_idx)
         .map(|idx| &ir.model.occurrences[idx].id)
         .collect::<BTreeSet<_>>();
-    let mut voters = Vec::new();
+    let mut ballot = Vec::new();
     for member in resolved {
-        let contained = match member.occ_idx {
-            None => Transform::identity(),
-            Some(idx) => {
-                let occ = &ir.model.occurrences[idx];
-                if ancestors(&occ.id, parents).any(|id| direct.contains(id)) {
-                    continue;
-                }
-                if places_linked_design(occ) {
-                    if connectors
-                        .iter()
-                        .any(|connector| reaches_into(&connector.operand, &occ.id, parents))
-                    {
-                        continue;
-                    }
-                    let Some(contained) = contained_local(ir, &occ.id, parents) else {
-                        continue;
-                    };
-                    contained
-                } else {
-                    Transform::identity()
-                }
-            }
-        };
-        let locator = contained.compose(member.locator).map_err(overflow)?;
-        let frames = [
-            member
+        let mut vote = Vote {
+            carrier: member.occ_idx,
+            parent_world: member.parent_world,
+            locator: member.locator,
+            frame: member
                 .member_world
                 .compose(member.locator)
                 .map_err(overflow)?,
-            member.member_world.compose(locator).map_err(overflow)?,
-        ];
-        voters.push((member, locator, frames));
+            explicit: member.anchor_explicit,
+        };
+        if let Some(idx) = member.occ_idx {
+            let occ = &ir.model.occurrences[idx];
+            if places_linked_design(occ)
+                && connectors
+                    .iter()
+                    .any(|connector| reaches_into(&connector.operand, &occ.id, parents))
+            {
+                continue;
+            }
+            let mut carrier = &occ.id;
+            if let Some(holder) = parents.get(&occ.id).and_then(&foreign) {
+                let holder = &ir.model.occurrences[holder];
+                let Ok(inv_pose) = holder.transform.unwrap_or_default().try_inverse_affine() else {
+                    continue;
+                };
+                carrier = &holder.id;
+                vote.carrier = foreign(carrier);
+                vote.locator = occ
+                    .transform
+                    .unwrap_or_default()
+                    .compose(member.locator)
+                    .map_err(overflow)?;
+                vote.parent_world = member.parent_world.compose(inv_pose).map_err(overflow)?;
+            }
+            if ancestors(carrier, parents).any(|id| direct.contains(id) || foreign(id).is_some()) {
+                continue;
+            }
+        }
+        ballot.push(vote);
     }
-    let shares = |frames: &[Transform; 2], frame: Transform| {
-        frames.iter().any(|&other| frames_agree(other, frame))
-    };
-    let votes = |frame: Transform| {
-        voters
+    let sharing = |frame: Transform| {
+        ballot
             .iter()
-            .filter(|(_, _, frames)| shares(frames, frame))
-            .count()
+            .filter(|vote| frames_agree(vote.frame, frame))
+            .map(|vote| vote.carrier)
+            .collect::<BTreeSet<_>>()
     };
-    let Some((count, shared)) = voters
+    let Some((shared, members)) = ballot
         .iter()
-        .flat_map(|(_, _, frames)| frames)
-        .map(|&frame| (votes(frame), frame))
-        .max_by_key(|(count, _)| *count)
+        .map(|vote| (vote.frame, sharing(vote.frame)))
+        .max_by_key(|(_, members)| members.len())
     else {
         return Ok(Vec::new());
     };
-    let rivalled = voters
+    let rivalled = ballot.iter().any(|vote| {
+        !frames_agree(vote.frame, shared) && sharing(vote.frame).len() == members.len()
+    });
+    let anchored = ballot
         .iter()
-        .flat_map(|(_, _, frames)| frames)
-        .any(|&frame| !frames_agree(frame, shared) && votes(frame) == count);
-    let anchored = voters
-        .iter()
-        .any(|(member, _, frames)| member.anchor_explicit && shares(frames, shared));
-    if count < 2 || rivalled || !anchored {
+        .any(|vote| vote.explicit && frames_agree(vote.frame, shared));
+    if members.len() < 2 || rivalled || !anchored {
         return Ok(Vec::new());
     }
-    let mut targets = Vec::new();
-    for (member, locator, frames) in &voters {
-        let Some(idx) = member.occ_idx else {
+    let mut targets = BTreeMap::<usize, Vec<Transform>>::new();
+    for vote in ballot {
+        let Some(carrier) = vote.carrier else {
             continue;
         };
-        if shares(frames, shared) {
+        if members.contains(&vote.carrier) {
             continue;
         }
         let (Ok(inv_locator), Ok(inv_parent)) = (
-            locator.try_inverse_affine(),
-            member.parent_world.try_inverse_affine(),
+            vote.locator.try_inverse_affine(),
+            vote.parent_world.try_inverse_affine(),
         ) else {
             continue;
         };
         let world = shared.compose(inv_locator).map_err(overflow)?;
-        targets.push((idx, inv_parent.compose(world).map_err(overflow)?));
+        targets
+            .entry(carrier)
+            .or_default()
+            .push(inv_parent.compose(world).map_err(overflow)?);
     }
-    Ok(targets)
+    Ok(targets
+        .into_iter()
+        .filter(|(_, poses)| poses.iter().all(|pose| frames_agree(poses[0], *pose)))
+        .map(|(carrier, poses)| (carrier, poses[0]))
+        .collect())
 }
 
 /// The occurrences that hold `id`, innermost first.
@@ -395,24 +427,6 @@ fn reaches_into(
 fn places_linked_design(occurrence: &cadmpeg_ir::products::Occurrence) -> bool {
     crate::xref::is_document_definition(&occurrence.prototype)
         || crate::ids::member_definition_key(occurrence.prototype.as_str()).is_some()
-}
-
-/// The pose that a linked holder's only contained occurrence has in it.
-fn contained_local(
-    ir: &CadIr,
-    holder: &OccurrenceId,
-    parents: &BTreeMap<OccurrenceId, OccurrenceId>,
-) -> Option<Transform> {
-    let mut children = ir
-        .model
-        .occurrences
-        .iter()
-        .filter(|occurrence| parents.get(&occurrence.id) == Some(holder));
-    let child = children.next()?;
-    children
-        .next()
-        .is_none()
-        .then(|| child.transform.unwrap_or_default())
 }
 
 struct ResolvedMember {
