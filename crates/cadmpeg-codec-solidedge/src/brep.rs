@@ -1907,32 +1907,38 @@ fn trim_edges(
                     .max(fit)
                     .max(document_linear)
             });
-            let start = cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance(
-                ctx,
-                &index,
-                curve,
-                positions[0],
-                0.0,
-                start_admitted,
-            )?;
-            let end = cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance(
-                ctx,
-                &index,
-                curve,
-                positions[1],
-                start.map_or(0.0, cadmpeg_ir::scalar::FiniteReal::get),
-                end_admitted,
-            )?;
-            start
-                .zip(end)
-                .map(|(start, end)| [start.get(), end.get()])
-                .or_else(|| {
-                    let geometry = &index.curves(curve.as_str(), StandardIndex)?.geometry;
-                    let start =
-                        polyline_endpoint_parameter(geometry, positions[0], start_admitted)?;
-                    let end = polyline_endpoint_parameter(geometry, positions[1], end_admitted)?;
-                    Some([start, end])
-                })
+            let geometry = index
+                .curves(curve.as_str(), StandardIndex)
+                .map(|c| &c.geometry);
+            let projected = geometry.and_then(|geometry| {
+                Some([
+                    polyline_endpoint_parameter(geometry, positions[0], start_admitted)?,
+                    polyline_endpoint_parameter(geometry, positions[1], end_admitted)?,
+                ])
+            });
+            if projected.is_some() {
+                projected
+            } else {
+                let start =
+                    cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance(
+                        ctx,
+                        &index,
+                        curve,
+                        positions[0],
+                        0.0,
+                        start_admitted,
+                    )?;
+                let end =
+                    cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance(
+                        ctx,
+                        &index,
+                        curve,
+                        positions[1],
+                        start.map_or(0.0, cadmpeg_ir::scalar::FiniteReal::get),
+                        end_admitted,
+                    )?;
+                start.zip(end).map(|(start, end)| [start.get(), end.get()])
+            }
         } else {
             None
         };
@@ -2045,6 +2051,53 @@ mod tests {
             )
             .expect("curve"),
         ))
+    }
+
+    #[test]
+    fn polyline_trim_uses_nearest_points_instead_of_tolerance_witnesses() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[0; 4], &arena, &policy).expect("context");
+        let mut ir = CadIr::empty();
+        for (id, position) in [
+            (1, Point3::new(0.0, 0.01, 0.0)),
+            (2, Point3::new(10.0, 2.0, 0.0)),
+        ] {
+            ir.geometry.points.push(Point::new(
+                point_id(0, id),
+                FinitePoint3::new(position).expect("point"),
+                None,
+            ));
+            ir.geometry.vertices.push(Vertex {
+                id: vertex_id(0, id),
+                point: point_id(0, id),
+                tolerance: None,
+            });
+        }
+        ir.geometry.curves.push(Curve {
+            id: curve_id(0, 1),
+            geometry: synthetic_polyline(&[
+                [0.0, 0.0, 0.0],
+                [0.0, 10.0, 0.0],
+                [10.0, 10.0, 0.0],
+                [10.0, 0.0, 0.0],
+            ]),
+            parameter_range: None,
+            source_object: None,
+        });
+        ir.geometry.edges.push(Edge {
+            id: edge_id(0, 1),
+            carrier: EdgeCarrier::Curve(curve_id(0, 1)),
+            ends: Some(EdgeEnds::new(vertex_id(0, 1), vertex_id(0, 2))),
+            tolerance: PositiveLength::new(0.02),
+        });
+        let mut losses = Vec::new();
+        trim_edges(&ctx, &mut ir, &BTreeMap::new(), 1e-6, &mut losses).expect("trim");
+        assert!(losses.is_empty());
+        let range = ir.geometry.edges[0].param_range().expect("range").get();
+        assert!((range[0] - 0.001).abs() < 1e-12);
+        assert!((range[1] - 2.8).abs() < 1e-12);
+        ctx.finish_session().expect("session");
     }
 
     #[test]
