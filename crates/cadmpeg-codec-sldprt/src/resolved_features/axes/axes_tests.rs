@@ -51,8 +51,15 @@ fn revolution_line_reference_inputs(
     object_end: usize,
     profile_sources: &HashSet<u32>,
 ) -> Option<(u32, Point3, Vector3)> {
-    typed_revolution_line_reference_inputs(payload, object_start, object_end, profile_sources)
-        .map(|(source, origin, direction)| (source, origin.get(), *direction.as_raw()))
+    typed_revolution_line_reference_inputs(payload, object_start, object_end, profile_sources).map(
+        |reference| {
+            (
+                reference.source,
+                reference.origin.get(),
+                *reference.direction.as_raw(),
+            )
+        },
+    )
 }
 
 fn profile_roster_construction_axis_test(
@@ -487,6 +494,38 @@ fn revolution_line_reference_inputs_decode_profile_owner_and_placed_axis() {
     );
 }
 
+/// The u16 after the class token of the source cell is the position of the
+/// axis line among the line records of the profile sketch; two cells that
+/// name different positions name no line.
+#[test]
+fn revolution_line_reference_source_cell_names_the_axis_line() {
+    let record = |line: u16| {
+        let mut payload = vec![0; 240];
+        let handles = 96;
+        write_source_cell(&mut payload, 64, word(1), token(0));
+        payload[64 + 10..64 + 12].copy_from_slice(&line.to_le_bytes());
+        payload[handles..handles + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+        payload[handles + 4..handles + 8].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+        payload[handles + 12..handles + 16].copy_from_slice(&word(2).to_le_bytes());
+        write_values(
+            &mut payload,
+            handles + 16,
+            &[length(0), length(1), -length(2), length(3), 0.0, 1.0, 0.0],
+        );
+        payload[handles + 73..handles + 77].copy_from_slice(CLASS_MARKER);
+        payload
+    };
+    let read = |payload: &[u8]| {
+        typed_revolution_line_reference_inputs(payload, 32, payload.len(), &HashSet::from([SOURCE]))
+            .map(|reference| (reference.source, reference.line))
+    };
+    assert_eq!(read(&record(4)), Some((SOURCE, Some(4))));
+    let mut twice = record(4);
+    twice.copy_within(64..80, 40);
+    twice[40 + 10..40 + 12].copy_from_slice(&6_u16.to_le_bytes());
+    assert_eq!(read(&twice), Some((SOURCE, None)));
+}
+
 #[test]
 fn revolution_line_reference_inputs_decode_repeated_instance_frame() {
     let mut payload = vec![0; 240];
@@ -818,7 +857,7 @@ fn temporary_axis_reference_decodes_middle_point_and_zero_address() {
         for address in [0u32, 5000] {
             for start in [0, 40] {
                 let mut record = authored_temporary_axis([0.011, -0.023, 0.037], compact);
-                record[temporary_axis::STREAM_ADDRESS..temporary_axis::STREAM_ADDRESS + 4]
+                record[temporary_axis::VERSION..temporary_axis::VERSION + 4]
                     .copy_from_slice(&address.to_le_bytes());
                 let mut payload = vec![0; start];
                 payload.extend(record);

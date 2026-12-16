@@ -824,6 +824,10 @@ pub(crate) enum SldprtLossCode {
     /// lies on the stored axis; the decoder does not read which entity the
     /// record's axis reference names.
     DesignRevolveAxisLineInferred,
+    /// Typed revolves whose axis picks the line of their profile sketch that
+    /// lies on the stored axis, where the line that the axis reference names
+    /// by its position among the sketch's line records does not lie on it.
+    DesignRevolveAxisLineIndexDisagrees,
     /// Typed revolves whose axis no record stores: the decoder derived it
     /// from the sketch's records or the solid's surfaces, and the axis states
     /// the line of the profile sketch that lies on it.
@@ -1198,6 +1202,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
+            Self::DesignRevolveAxisLineIndexDisagrees => "design.revolve-axis-line-index-disagrees",
             Self::DesignRevolveAxisDerived => "design.revolve-axis-derived",
             Self::DesignRevolveProfileDiffers => "design.revolve-profile-differs",
             Self::DesignRevolveProfileUnchecked => "design.revolve-profile-unchecked",
@@ -1511,6 +1516,7 @@ impl SldprtLossCode {
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisDerived
+            | Self::DesignRevolveAxisLineIndexDisagrees
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
@@ -1684,6 +1690,7 @@ impl SldprtLossCode {
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisLineInferred
+            | Self::DesignRevolveAxisLineIndexDisagrees
             | Self::DesignRevolveAxisDerived
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveProfileUnchecked
@@ -2334,6 +2341,7 @@ mod tests {
                 "design.sketch-block-instance-native",
                 "design.sketch-dimension-unbound",
                 "design.revolve-axis-line-inferred",
+                "design.revolve-axis-line-index-disagrees",
                 "design.revolve-axis-derived",
                 "design.revolve-profile-differs",
                 "design.revolve-profile-unchecked",

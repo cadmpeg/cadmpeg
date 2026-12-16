@@ -3777,14 +3777,15 @@ const REVOLVE_FACE_REACH: usize = 512;
 /// The zero bytes between a revolve end's u32 and its face reference.
 const REVOLVE_FACE_GAP: usize = 4;
 
-/// `moRevEndSpec_c`.
+/// `moRevEndSpec_c`: a u32, eight zero bytes and the end condition, then the
+/// end's face or its values.
 pub(crate) fn revendspec(r: &mut Reader<'_>) -> Res<V> {
-    let t = r.u32()?;
+    let lead = r.u32()?;
     let face_at = r.p + 12 + REVOLVE_FACE_GAP;
     if r.zeros(r.p, 8) && r.zeros(r.p + 12, REVOLVE_FACE_GAP) && objat(r, face_at) {
-        // An end at a face: eight zero bytes, a u32, zero bytes and the face reference.
+        // An end at a face: eight zero bytes, the end condition, zero bytes and the face reference.
         r.skip(8);
-        let word = r.u32()?;
+        let condition = r.u32()?;
         r.p = face_at;
         let face = r.ptr(None)?;
         // The face's handle block and box, the end's values and zero bytes up to the next object.
@@ -3805,8 +3806,8 @@ pub(crate) fn revendspec(r: &mut Reader<'_>) -> Res<V> {
         let values = r.slice(r.p, end - r.p).to_vec();
         r.p = end;
         return Ok(V::map([
-            ("type", V::from(t)),
-            ("word", V::from(word)),
+            ("lead", V::from(lead)),
+            ("condition", V::from(condition)),
             ("face", V::from(face)),
             ("values", V::Bytes(values)),
         ]));
@@ -3814,12 +3815,15 @@ pub(crate) fn revendspec(r: &mut Reader<'_>) -> Res<V> {
     if !r.zeros(r.p, 8) || !r.zeros(r.p + 12, 12) {
         return Err(bad("rev end 24 zero"));
     }
-    r.pu32(r.p + 8)?;
+    let condition = r.pu32(r.p + 8)?;
     r.skip(24);
     r.f64()?;
     r.f64()?;
     r.expect_zeros(8, "rev end 8 zero")?;
-    Ok(V::from(t))
+    Ok(V::map([
+        ("lead", V::from(lead)),
+        ("condition", V::from(condition)),
+    ]))
 }
 
 /// A body head's `g == 1` continuation (with the u16 1, 18 bytes and u32 1
