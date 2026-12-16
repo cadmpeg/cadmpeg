@@ -1325,3 +1325,45 @@ fn sorted_rows_equal_matches_linear_filter_and_exact_work_charge() {
     assert!(ne_linear);
     assert_eq!(w_fast_ne.remaining(), w_lin_ne.remaining());
 }
+
+#[test]
+fn a_feature_interval_owns_its_intermediate_body_changes() {
+    let history = three_state_history(true);
+    let output = [body(1)];
+    let first = FeatureId::mint("test:model:feature#first").unwrap();
+    let last = FeatureId::mint("test:model:feature#last").unwrap();
+    for (owner_history, expected) in [(0, 0), (1, 1)] {
+        let mut changes = vec![Change {
+            feature: &first,
+            ordinal: 1,
+            bodies: &output,
+            placement: Some(PlacedState {
+                history: 0,
+                state_id: 59,
+            }),
+        }];
+        let covered = cover_interval(
+            Change {
+                feature: &last,
+                ordinal: 2,
+                bodies: &output,
+                placement: Some(PlacedState {
+                    history: 0,
+                    state_id: 64,
+                }),
+            },
+            &[PlacedState {
+                history: owner_history,
+                state_id: 61,
+            }],
+        );
+        assert_eq!(covered[0].placement.unwrap().state_id, 64);
+        changes.extend(covered);
+        assert_eq!(
+            super::collect(&changes, std::slice::from_ref(&history), None)
+                .tails
+                .len(),
+            expected
+        );
+    }
+}
