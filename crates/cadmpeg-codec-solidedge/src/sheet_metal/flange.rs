@@ -21,9 +21,12 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::OrderedSelection;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, PositiveLength};
 
-use super::{option_key, positive};
+use super::{
+    millimetres, option_key, positive, METHOD_BEND_ALLOWANCE, METHOD_BEND_DEDUCTION,
+    METHOD_CODE_MAX, METHOD_NEUTRAL_FACTOR,
+};
 use crate::extents::{
     dimension_value, double_slot, is, named, slot, DIMENSION_CLASS, MM_PER_M, PART_CLASS,
 };
@@ -48,6 +51,7 @@ const EXTENT_AFTER_NAME: usize = 184;
 const MATERIAL_SIDE_AFTER_NAME: usize = 212;
 const SIDE_AFTER_NAME: usize = 240;
 const RADIUS_AFTER_NAME: usize = 296;
+const NEUTRAL_FACTOR_AFTER_NAME: usize = 324;
 const RELIEF_WIDTH_AFTER_NAME: usize = 380;
 const RELIEF_LENGTH_AFTER_NAME: usize = 408;
 const PARTIAL_WIDTH_AFTER_NAME: usize = 492;
@@ -59,6 +63,9 @@ const PARTIAL_SHIFT: usize = 24;
 /// flange has an offset and a width: two `CLSID_JDim` slots.
 const OFFSET_SHIFT: usize = 44;
 const WIDTH_AFTER_NAME: usize = 512;
+const BEND_METHOD_AFTER_NAME: usize = 832;
+const BEND_DEDUCTION_AFTER_NAME: usize = 860;
+const BEND_ALLOWANCE_AFTER_NAME: usize = 888;
 
 /// Rounding tolerance of the setback from the end an offset and a width leave
 /// free, in millimetres.
@@ -279,6 +286,82 @@ fn relief(
     })
 }
 
+/// The bend method of the flange and the value it selects, as native options
+/// (§15.3). A flange whose method and value follow the document variables of a
+/// stated rule adds no option.
+fn bend_method(
+    slots: &Slots<'_, '_>,
+    shift: usize,
+    object: u32,
+    bound: &BTreeSet<u32>,
+    governed: bool,
+    options: &mut NativeOptions,
+    losses: &mut Vec<LossNote>,
+) {
+    let method_at = BEND_METHOD_AFTER_NAME + shift;
+    let Some(code) = take(losses, object, slots.double(method_at, "bend method")) else {
+        return;
+    };
+    let (name, what, value_at) = if is(code, METHOD_NEUTRAL_FACTOR) {
+        (
+            "neutral_factor",
+            "neutral factor",
+            NEUTRAL_FACTOR_AFTER_NAME,
+        )
+    } else if is(code, METHOD_BEND_DEDUCTION) {
+        (
+            "bend_deduction",
+            "bend deduction",
+            BEND_DEDUCTION_AFTER_NAME + shift,
+        )
+    } else if is(code, METHOD_BEND_ALLOWANCE) {
+        (
+            "bend_allowance",
+            "bend allowance",
+            BEND_ALLOWANCE_AFTER_NAME + shift,
+        )
+    } else {
+        unread(
+            losses,
+            object,
+            &format!("the bend method {code} is not a method of §15.1"),
+        );
+        return;
+    };
+    let follows = |after: usize| matches!(slots.bound(after, bound), Ok(true));
+    let own = !follows(method_at) || !follows(value_at);
+    if governed && !own {
+        return;
+    }
+    if let (Some(key), Some(code)) = (
+        option_key("bend_method"),
+        (0..=METHOD_CODE_MAX).find(|n| is(code, f64::from(*n))),
+    ) {
+        options.insert(
+            key,
+            NativeOption::Integer(Dimension::Literal(i64::from(code))),
+        );
+    }
+    let value = take(losses, object, slots.double(value_at, what)).and_then(|value| {
+        if value_at == NEUTRAL_FACTOR_AFTER_NAME {
+            FiniteReal::new(value).map(|value| NativeOption::Real(Dimension::Literal(value)))
+        } else {
+            millimetres(value).map(|value| NativeOption::Length(Dimension::Literal(value)))
+        }
+    });
+    if let (Some(key), Some(value)) = (option_key(name), value) {
+        options.insert(key, value);
+    }
+    let source = if own {
+        "the flange sets its own bend method or value, which governs in place of the rule allowance"
+    } else {
+        "the document states no rule for the bend method of the flange"
+    };
+    losses.push(SolidEdgeLossCode::SheetMetalBendValueUnstated.note(format!(
+        "{source}; feature object {object:#x} states the {what} method only as native options"
+    )));
+}
+
 /// The setbacks of an offset and a width along the edge (§15.3): the offset
 /// counts from the start of the edge, or from its end where `from_end`, and the
 /// setback from the other end is the edge length less the offset and the width.
@@ -477,6 +560,23 @@ fn flange(
         None
     };
     let mut native_options = NativeOptions::new();
+    if let Some(shift) = shift {
+        bend_method(
+            slots,
+            shift,
+            object,
+            bound,
+            governed,
+            &mut native_options,
+            losses,
+        );
+    } else {
+        unread(
+            losses,
+            object,
+            "the bend method is at an offset that the extent kind selects, and the extent kind does not read",
+        );
+    }
     for name in overrides {
         if let Some(key) = option_key(&format!("{name}_overrides_rule")) {
             native_options.insert(key, NativeOption::Bool(Dimension::Literal(true)));
