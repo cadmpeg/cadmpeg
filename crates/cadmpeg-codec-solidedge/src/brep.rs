@@ -971,7 +971,7 @@ pub(crate) fn project(
             let Some(source) = nodes.get(&curve_index).copied() else {
                 continue;
             };
-            if source.char("sense") == Some(b'-') {
+            if geometry::runs_against_carrier(&nodes, source) {
                 endpoints = endpoints.map(|[start, end]| [end, start]);
             }
             if !emitted.curves.contains_key(&curve_id(stream, curve_index)) {
@@ -1338,7 +1338,7 @@ pub(crate) fn project(
         let curve = ptr(edge_node, "curve")
             .and_then(|index| nodes.get(&index))
             .copied();
-        if curve.is_some_and(|curve| curve.char("sense") == Some(b'-')) {
+        if curve.is_some_and(|curve| geometry::runs_against_carrier(&nodes, curve)) {
             use_sense = reverse(use_sense);
         }
         // The next fin around the edge that a transferred loop uses.
@@ -1701,10 +1701,11 @@ fn ring_vertex(
     Ok(Some(EdgeEnds::new(vertex.clone(), vertex)))
 }
 
-/// Places each edge's endpoints on its carrier. A carrier fitted through a
-/// native chart admits its stated fit tolerance as the endpoint residual,
-/// because the chart polyline departs from the exact intersection by that
-/// amount; other carriers admit the document tolerance.
+/// Places each edge's endpoints on its carrier. The endpoint residual is
+/// admitted up to the largest of the document tolerance, the tolerance the
+/// edge states, the tolerance the vertex states, and the fit tolerance of a
+/// carrier fitted through a native chart, because the chart polyline departs
+/// from the exact intersection by that amount.
 fn trim_edges(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1737,16 +1738,26 @@ fn trim_edges(
             })
             .collect();
         let range = if let Some(positions) = positions {
-            let admitted = fit_tolerances
-                .get(curve)
-                .map_or(document_linear, |fit| fit.max(document_linear));
+            let stated = edge
+                .tolerance
+                .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get);
+            let fit = fit_tolerances.get(curve).copied().unwrap_or(0.0);
+            let [start_admitted, end_admitted] = [&ends.start, &ends.end].map(|id| {
+                index
+                    .vertices(id.as_str(), StandardIndex)
+                    .and_then(|vertex| vertex.tolerance)
+                    .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get)
+                    .max(stated)
+                    .max(fit)
+                    .max(document_linear)
+            });
             let start = cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance(
                 ctx,
                 &index,
                 curve,
                 positions[0],
                 0.0,
-                admitted,
+                start_admitted,
             )?;
             let end = cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance(
                 ctx,
@@ -1754,7 +1765,7 @@ fn trim_edges(
                 curve,
                 positions[1],
                 start.map_or(0.0, cadmpeg_ir::scalar::FiniteReal::get),
-                admitted,
+                end_admitted,
             )?;
             start.zip(end).map(|(start, end)| [start.get(), end.get()])
         } else {
@@ -1841,6 +1852,7 @@ mod tests {
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::report::loss::LossNote;
+    use cadmpeg_ir::scalar::PositiveLength;
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
     use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::CadIr;
@@ -1886,6 +1898,65 @@ mod tests {
         assert!(losses.is_empty());
         ctx.finish_session().expect("session");
     }
+
+    #[test]
+    fn an_end_point_off_its_carrier_is_placed_within_the_stated_tolerance() {
+        // The end vertex lies 0.01 mm off the line, 2 mm along it.
+        for (edge_tolerance, vertex_tolerance, placed) in [
+            (None, None, false),
+            (Some(0.02), None, true),
+            (None, Some(0.02), true),
+            (Some(0.005), Some(0.005), false),
+        ] {
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::default();
+            let (ctx, _) =
+                DecodeContext::from_root_bytes(&[0; 4], &arena, &policy).expect("context");
+            let mut ir = CadIr::empty();
+            for (id, position, tolerance) in [
+                (1, Point3::new(0.0, 0.0, 0.0), None),
+                (2, Point3::new(2.0, 0.01, 0.0), vertex_tolerance),
+            ] {
+                ir.geometry.points.push(Point::new(
+                    point_id(0, id),
+                    FinitePoint3::new(position).expect("finite"),
+                    None,
+                ));
+                ir.geometry.vertices.push(Vertex {
+                    id: vertex_id(0, id),
+                    point: point_id(0, id),
+                    tolerance: tolerance.and_then(PositiveLength::new),
+                });
+            }
+            ir.geometry.curves.push(Curve {
+                id: curve_id(0, 1),
+                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                    LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
+                        .expect("line"),
+                )),
+                parameter_range: None,
+                source_object: None,
+            });
+            ir.geometry.edges.push(Edge {
+                id: edge_id(0, 1),
+                carrier: EdgeCarrier::Curve(curve_id(0, 1)),
+                ends: Some(EdgeEnds::new(vertex_id(0, 1), vertex_id(0, 2))),
+                tolerance: edge_tolerance.and_then(PositiveLength::new),
+            });
+            let mut losses = Vec::new();
+            trim_edges(&ctx, &mut ir, &BTreeMap::new(), 1.0e-6, &mut losses).expect("trim");
+            assert_eq!(losses.is_empty(), placed);
+            let range = ir.geometry.edges[0]
+                .param_range()
+                .map(cadmpeg_ir::units::FiniteVector::get);
+            assert_eq!(range.is_some(), placed);
+            if let Some([start, end]) = range {
+                assert!(start.abs() <= 1.0e-6 && (end - 2.0).abs() <= 1.0e-6);
+            }
+            ctx.finish_session().expect("session");
+        }
+    }
+
     #[test]
     fn role_string_states_its_trailing_number() {
         assert_eq!(role_number(b"SE 7.0.0.1 Type96"), Some(96));
