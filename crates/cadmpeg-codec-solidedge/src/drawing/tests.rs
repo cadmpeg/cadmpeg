@@ -752,27 +752,37 @@ fn ambiguous_view_member_association_keeps_dimension_unattached() {
     assert!(dimension.measured.is_none());
     assert!(annotation.targets.is_empty());
     assert!(dimension.nominal.is_some());
-    assert_eq!(charged(&losses, Loss::DrawingDimensionViewUnread), 1);
-    assert_eq!(charged(&losses, Loss::DrawingDimensionTargetUnread), 2);
+    assert_eq!(charged(&losses, Loss::DrawingDimensionViewUnread), 3);
+    assert_eq!(charged(&losses, Loss::DrawingDimensionTargetUnread), 0);
     assert_eq!(loss_count(&losses, "no unique drawing view lists it"), 2);
 }
 
 #[test]
-fn member_lists_reject_form_tag_and_truncation() {
+fn member_lists_reject_form_and_keep_entries_around_an_unread_one() {
+    let mut losses = Vec::new();
     let list = member_list(1, &[(7, 9), (8, 10)]);
     assert_eq!(
-        member_entries(&list, 0, 1, 1, 6),
+        member_entries(&list, 0, 1, 1, 6, &mut losses),
         Some(vec![(7, 9), (8, 10)])
     );
-    assert!(member_entries(&list, 0, 3, 1, 6).is_none());
-    assert!(member_entries(&list[..list.len() - 1], 0, 1, 1, 6).is_none());
+    assert!(member_entries(&list, 0, 3, 1, 6, &mut losses).is_none());
+    assert_eq!(charged(&losses, Loss::DrawingMemberListUnread), 0);
+    assert_eq!(
+        member_entries(&list[..list.len() - 1], 0, 1, 1, 6, &mut losses),
+        Some(vec![(7, 9)])
+    );
+    assert_eq!(charged(&losses, Loss::DrawingMemberListUnread), 1);
     let mut retagged = list.clone();
     retagged[6 + member_entry::TAG] = 0;
-    assert!(member_entries(&retagged, 0, 1, 1, 6).is_none());
+    assert_eq!(
+        member_entries(&retagged, 0, 1, 1, 6, &mut losses),
+        Some(vec![(8, 10)])
+    );
+    assert_eq!(charged(&losses, Loss::DrawingMemberListUnread), 2);
     let mut association = vec![0; association::FORM];
     association.extend(list);
     assert_eq!(
-        association_entries(&association),
+        association_entries(&association, &mut losses),
         Some(vec![(7, 9), (8, 10)])
     );
 }
