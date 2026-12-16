@@ -75,7 +75,8 @@ fn suffix_padding_ends_at_the_next_archive_object_or_stream_end() {
     for count in [0, 12, 24, 40, 128] {
         let declaration = [&[255, 255, 1, 0, 12, 0][..], b"moNodeName_c"].concat();
         for next in [&[][..], &[1, 128][..], &[0, 129][..], &declaration[..]] {
-            let mut bytes = vec![0; count];
+            let mut bytes = RECORD_END.to_vec();
+            bytes.resize(RECORD_END.len() + count, 0);
             bytes.extend_from_slice(next);
             let arena = DecodeArena::new();
             let (ctx, _) =
@@ -85,19 +86,99 @@ fn suffix_padding_ends_at_the_next_archive_object_or_stream_end() {
                 (256, std::sync::Arc::from("moNodeName_c")),
             ]);
             let mut reader = Reader::new(&ctx, &bytes, 0, known, 1000, None);
-            finish(&mut reader).unwrap();
-            assert_eq!(reader.p, count);
+            read_record_end(&mut reader).unwrap();
+            assert_eq!(reader.p, RECORD_END.len() + count);
         }
     }
 }
 
 #[test]
 fn suffix_preserves_nonzero_unframed_data_as_a_stopped_record() {
-    let bytes = [0, 0, 2, 0];
+    let bytes = [&RECORD_END[..], &[0, 0, 2, 0]].concat();
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
     let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 1000, None);
-    assert!(finish(&mut reader).is_err());
-    assert_eq!(reader.p, 2);
+    assert!(read_record_end(&mut reader).is_err());
+    assert_eq!(reader.p, RECORD_END.len() + 2);
+}
+
+/// A reader over `bytes` that knows `moNodeName_c` at class index 1.
+fn with_reader<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> T {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let known = HashMap::from([(1, std::sync::Arc::from("moNodeName_c"))]);
+    let mut reader = Reader::new(&ctx, bytes, 0, known, 1000, None);
+    read(&mut reader)
+}
+
+fn words(values: [u32; 3]) -> Vec<u8> {
+    values.into_iter().flat_map(u32::to_le_bytes).collect()
+}
+
+#[test]
+fn catalogue_flags_hold_a_flag_and_two_words() {
+    for values in [
+        [0, 0, 0],
+        [1, 1, 1],
+        [0, 0x0086_8686, 0x0096_9696],
+        [1, u32::MAX, 2],
+    ] {
+        let bytes = words(values);
+        assert_eq!(
+            with_reader(&bytes, |r| read_catalog_words(r).map(|()| r.p)),
+            Ok(12),
+            "{values:?}"
+        );
+    }
+}
+
+#[test]
+fn catalogue_flags_with_a_flag_above_one_stop() {
+    let bytes = words([2, 0, 0]);
+    assert!(with_reader(&bytes, read_catalog_words).is_err());
+    assert!(with_reader(&bytes[..8], read_catalog_words).is_err());
+}
+
+/// `word`, `zeros` zero bytes and `next` after a record's f64.
+fn record_end(word: u32, zeros: usize, next: &[u8]) -> Vec<u8> {
+    let mut bytes = word.to_le_bytes().to_vec();
+    bytes.resize(4 + zeros, 0);
+    bytes.extend_from_slice(next);
+    bytes
+}
+
+/// The reader position after `read_record_end` reads `bytes`.
+fn record_end_from(bytes: &[u8]) -> Res<usize> {
+    with_reader(bytes, |r| read_record_end(r).map(|()| r.p))
+}
+
+#[test]
+fn a_record_ends_with_u32_one_and_eight_zero_bytes_before_an_object_or_the_stream_end() {
+    let declaration = [&[255, 255, 1, 0, 12, 0][..], b"moNodeName_c"].concat();
+    for next in [&[][..], &[1, 128][..], &declaration[..]] {
+        let bytes = record_end(1, 8, next);
+        assert_eq!(record_end_from(&bytes), Ok(12), "{next:?}");
+    }
+}
+
+#[test]
+fn zero_bytes_after_a_record_end_reach_the_next_object_or_the_stream_end() {
+    assert_eq!(record_end_from(&record_end(1, 12, &[1, 128])), Ok(16));
+    assert_eq!(record_end_from(&record_end(1, 16, &[])), Ok(20));
+}
+
+#[test]
+fn a_record_end_needs_u32_one_its_zero_bytes_and_an_object_after_them() {
+    for bytes in [
+        record_end(0, 8, &[1, 128]),
+        record_end(2, 8, &[1, 128]),
+        record_end(1, 7, &[1, 128]),
+        record_end(0, 12, &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 128]),
+        record_end(1, 8, &[0xab, 0x00, 0x00]),
+        record_end(0, 8, &[&[1, 0, 0, 0][..], &[0; 10], &[1, 128]].concat()),
+        record_end(0, 22, &[1, 128]),
+    ] {
+        assert!(record_end_from(&bytes).is_err(), "{bytes:?}");
+    }
 }

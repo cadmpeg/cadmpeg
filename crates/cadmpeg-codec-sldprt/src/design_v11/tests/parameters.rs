@@ -237,23 +237,62 @@ fn parameters_with_readings(
 /// name, dimension name, and the scalar.
 type NamedScalars<'a> = [(&'a str, &'a str, super::super::parameters::NamedScalar)];
 
+/// The decoder's readings of dimensions: feature name, dimension name, the
+/// value, and the scalar it is bound to.
+type DimensionReadings<'a> = [(
+    &'a str,
+    &'a str,
+    crate::design_read::parameters::ParameterValue,
+    Option<&'a str>,
+)];
+
 /// As [`parameters_with_readings`], with what the records of the scalars
 /// `stated` state of their parameters, the scalars `named` the features hold
 /// under their dimensions' names, and the part's length precision
 /// `length_places`.
 fn parameters_with_scalars(
     keywords: &[u8],
-    readings: &[(
-        &str,
-        &str,
-        crate::design_read::parameters::ParameterValue,
-        Option<&str>,
-    )],
+    readings: &DimensionReadings<'_>,
     classes: &[(&str, crate::records::ArchiveParameterClass)],
     stated: &[(&str, crate::resolved_features::parameter_classes::Statement)],
     named: &NamedScalars<'_>,
     length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
     length_places: Option<u32>,
+) -> (
+    CadIr,
+    Vec<cadmpeg_ir::design::parameter::DesignParameter>,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    parameters_with_scalars_and_records(
+        keywords,
+        readings,
+        classes,
+        stated,
+        named,
+        (&[], &[]),
+        (length_unit, length_places),
+    )
+}
+
+/// The dimensions (feature, dimension) the decoder bound to a PMI record,
+/// and the dimensions (feature, dimension, metres) whose stored metres a line
+/// of the equation manager confirms.
+type Records<'a> = (&'a [(&'a str, &'a str)], &'a [(&'a str, &'a str, f64)]);
+
+/// As [`parameters_with_scalars`], in a part of length unit and precision
+/// `units`, where the decoder bound the dimensions `pmi` (feature,
+/// dimension) of `records` to a PMI record and the active configuration's
+/// equation manager stores the metres of its `confirmed` (feature,
+/// dimension, metres) beside those dimensions, each confirmed by the line
+/// that drives it.
+fn parameters_with_scalars_and_records(
+    keywords: &[u8],
+    readings: &DimensionReadings<'_>,
+    classes: &[(&str, crate::records::ArchiveParameterClass)],
+    stated: &[(&str, crate::resolved_features::parameter_classes::Statement)],
+    named: &NamedScalars<'_>,
+    (pmi, confirmed): Records<'_>,
+    (length_unit, length_places): (Option<cadmpeg_ir::design::units::UnitSymbol>, Option<u32>),
 ) -> (
     CadIr,
     Vec<cadmpeg_ir::design::parameter::DesignParameter>,
@@ -276,6 +315,34 @@ fn parameters_with_scalars(
         parameter.value = Some(value.clone());
         parameter.native_ref = scalar.map(str::to_owned);
     }
+    for (feature, name) in pmi {
+        let owner = owner(&native, feature);
+        read.iter_mut()
+            .find(|parameter| parameter.owner.as_ref() == Some(&owner) && parameter.name == *name)
+            .unwrap()
+            .pmi = Some(crate::design_read::parameters::Pmi {
+            subtype: crate::design_read::parameters::PmiDimensionSubtype::Linear,
+            precision: 2,
+            display_text: None,
+            basic: false,
+            inspection: false,
+            reference_only: false,
+            native_ref: "pmi-record".to_owned(),
+        });
+    }
+    let manager = confirmed
+        .iter()
+        .map(|(feature, name, metres)| {
+            let owner = owner(&native, feature);
+            let parameter = read
+                .iter()
+                .find(|parameter| {
+                    parameter.owner.as_ref() == Some(&owner) && parameter.name == *name
+                })
+                .unwrap();
+            (parameter.id.clone(), *metres)
+        })
+        .collect::<std::collections::HashMap<_, _>>();
     let decoded = super::super::parameters::Decoded {
         parameters: read
             .iter()
@@ -318,8 +385,8 @@ fn parameters_with_scalars(
             bound: std::collections::HashMap::new(),
             measured: std::collections::HashMap::new(),
             driven: std::collections::HashSet::new(),
-            manager: std::collections::HashMap::new(),
-            confirmed: std::collections::HashSet::new(),
+            confirmed: manager.keys().cloned().collect(),
+            manager,
             exact: std::collections::HashMap::new(),
         },
     );

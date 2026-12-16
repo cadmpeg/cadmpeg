@@ -27,6 +27,14 @@ const DISPLAY_GAP_LATE_VERSION: u32 = 14000;
 /// below [`DISPLAY_GAP_VERSION`].
 const DISPLAY_GAP_BEFORE_11000: usize = 105;
 
+/// The first `swVersion` whose display dimension writes [`DISPLAY_GAP_7000`] bytes between its
+/// identifiers and its `CString`, up to [`super::FIRST_BLOCK_CONTAINER_VERSION`].
+const DISPLAY_GAP_7000_VERSION: u32 = 7000;
+
+/// The bytes a display dimension writes between its identifiers and its `CString` from
+/// [`DISPLAY_GAP_7000_VERSION`] below [`super::FIRST_BLOCK_CONTAINER_VERSION`].
+const DISPLAY_GAP_7000: usize = 101;
+
 /// The bytes a display dimension writes between its identifiers and its string, in a file whose `swVersion` is
 /// [`DISPLAY_GAP_VERSION`] or above and below [`DISPLAY_GAP_LATE_VERSION`].
 const DISPLAY_GAP: usize = 109;
@@ -162,13 +170,17 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
     }
     let ids = u32s(r, k)?;
     let version = ver_or(r, 99999);
-    r.skip(if version < DISPLAY_GAP_VERSION {
-        DISPLAY_GAP_BEFORE_11000
-    } else if version < DISPLAY_GAP_LATE_VERSION {
-        DISPLAY_GAP
-    } else {
-        DISPLAY_GAP_LATE
-    });
+    r.skip(
+        if (DISPLAY_GAP_7000_VERSION..super::FIRST_BLOCK_CONTAINER_VERSION).contains(&version) {
+            DISPLAY_GAP_7000
+        } else if version < DISPLAY_GAP_VERSION {
+            DISPLAY_GAP_BEFORE_11000
+        } else if version < DISPLAY_GAP_LATE_VERSION {
+            DISPLAY_GAP
+        } else {
+            DISPLAY_GAP_LATE
+        },
+    );
     if r.eq(r.p, &FFFEFF) {
         r.cstring()?;
     } else {

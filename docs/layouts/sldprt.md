@@ -2509,6 +2509,20 @@ Parsed by:
 | 22 | 4 | `third` | `u32` | little | spec | a u32 in place of the u16 (its high half is zero) |
 | 26 | 4 | `last` | `u32` | little | spec | and the last u32 |
 
+## `sketch_dimension_tail_before_8000`
+
+Spec §Sketch objects · layout: byte offsets · size: 10 B
+
+The bytes a sketch dimension writes after its handle objects in a file whose `swVersion` is below 8000.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 6 | `ones` | `bytes[6]` | little | spec | u16 `1` three times · value `[1, 0, 1, 0, 1, 0]` |
+| 6 | 4 | `zero` | `u32` | little | spec | and u32 `0` · value `0` |
+
 ## `weldment_feature_own_bytes`
 
 Spec §2.3 · layout: byte offsets · size: 8 B
@@ -3501,7 +3515,7 @@ Parsed by:
 
 Spec §2.3 · layout: byte offsets · size: 140 B
 
-Offsets from the end of the feature-object block. Ten zero bytes follow at +140, or six below swVersion 13000.
+Offsets from the end of the feature-object block. Ten zero bytes follow at +140, or six below swVersion 13000. Below swVersion 7000 the zero run at +68 is 40 bytes, the later fields are four bytes earlier, and four zero bytes follow them.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

@@ -2319,6 +2319,26 @@ pub(crate) mod sketch_relation_head_before_10000 {
     pub(crate) const RELATION_TYPE: usize = 14;
 }
 
+/// Byte offsets for the `sketch_dimension_tail_before_8000` record.
+///
+/// Spec §Sketch objects. Record length 10 B.
+///
+/// ```text
+/// The bytes a sketch dimension writes after its handle objects in a file whose `swVersion` is below 8000.
+/// ```
+pub(crate) mod sketch_dimension_tail_before_8000 {
+    /// Record length in bytes. Spec §Sketch objects.
+    pub(crate) const LEN: usize = 10;
+    /// Offset of `ones` (`bytes[6]`). Spec §Sketch objects.
+    pub(crate) const ONES: usize = 0;
+    /// Stated value of `ones` (`bytes[6]`). Spec §Sketch objects.
+    pub(crate) const ONES_VALUE: [u8; 6] = [0x01, 0x00, 0x01, 0x00, 0x01, 0x00];
+    /// Offset of `zero` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const ZERO: usize = 6;
+    /// Stated value of `zero` (`u32`). Spec §Sketch objects.
+    pub(crate) const ZERO_VALUE: u32 = 0x0000_0000;
+}
+
 /// Byte offsets for the `weldment_feature_own_bytes` record.
 ///
 /// Spec §2.3. Record length 8 B.

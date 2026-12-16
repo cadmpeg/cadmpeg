@@ -624,6 +624,63 @@ fn read_plane_trailer(bytes: &[u8]) -> (Result<(), Stop>, usize) {
     (planetrailer(&mut reader, false), reader.p)
 }
 
+/// A short plane trailer: the zero bytes, the kind byte, i32 `-5`, u32 `0`, the identifier, the
+/// u32 after it and `rest`.
+fn short_plane_trailer(word: u32, rest: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0, 0, 0, 4, 0, 0, 0];
+    bytes.extend_from_slice(&(-5_i32).to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&0x7b_u32.to_le_bytes());
+    bytes.extend_from_slice(&word.to_le_bytes());
+    bytes.extend_from_slice(rest);
+    bytes
+}
+
+/// Reads the short plane trailer at the start of `bytes`; returns the result and the read
+/// position.
+fn read_short_plane_trailer(bytes: &[u8]) -> (Result<(), Stop>, usize) {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(11000));
+    (planetrailer(&mut reader, true), reader.p)
+}
+
+#[test]
+fn a_short_plane_trailer_ends_with_u32_zero_and_u32_one() {
+    for word in [0, 1, 6] {
+        let mut rest = 0_u32.to_le_bytes().to_vec();
+        rest.extend_from_slice(&1_u32.to_le_bytes());
+        let end = short_plane_trailer(word, &rest).len();
+        rest.extend_from_slice(NEXT_DECLARATION);
+        let bytes = short_plane_trailer(word, &rest);
+        assert_eq!(read_short_plane_trailer(&bytes), (Ok(()), end), "{word}");
+    }
+}
+
+#[test]
+fn a_short_plane_trailer_can_end_with_u32_zero_before_the_next_object() {
+    let mut rest = 0_u32.to_le_bytes().to_vec();
+    rest.extend_from_slice(NEXT_DECLARATION);
+    let bytes = short_plane_trailer(0, &rest);
+    assert_eq!(
+        read_short_plane_trailer(&bytes),
+        (Ok(()), bytes.len() - NEXT_DECLARATION.len())
+    );
+}
+
+#[test]
+fn a_short_plane_trailer_with_u32_zero_and_no_object_after_it_stops() {
+    let mut rest = 0_u32.to_le_bytes().to_vec();
+    rest.extend_from_slice(&[0x12, 0x34, 0, 0]);
+    rest.extend_from_slice(NEXT_DECLARATION);
+    let bytes = short_plane_trailer(0, &rest);
+    assert!(matches!(
+        read_short_plane_trailer(&bytes).0,
+        Err(Stop::Bad(_))
+    ));
+}
+
 #[test]
 fn a_plane_trailer_holds_a_block_definition_identity_before_six_or_eight_zero_bytes() {
     for zeros in [6, 8] {
@@ -1022,3 +1079,5 @@ mod compact_mirror_plane;
 mod record_list;
 
 mod axis_tail_after_reference;
+
+mod before_8000;

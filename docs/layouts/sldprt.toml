@@ -9898,6 +9898,32 @@ source = "spec"
 anchor = "and the last u32"
 
 [[record]]
+name = "sketch_dimension_tail_before_8000"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+kind = "byte"
+section = "Sketch objects"
+anchor = "writes its handle objects in place after the parameter and then ten bytes"
+size = 10
+endianness = "little"
+note = "The bytes a sketch dimension writes after its handle objects in a file whose `swVersion` is below 8000."
+
+[[record.field]]
+name = "ones"
+offset = 0
+type = "bytes[6]"
+source = "spec"
+anchor = "u16 `1` three times"
+value = [0x1, 0x0, 0x1, 0x0, 0x1, 0x0]
+
+[[record.field]]
+name = "zero"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "and u32 `0`"
+value = 0
+
+[[record]]
 
 name = "weldment_feature_own_bytes"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
@@ -12772,7 +12798,7 @@ section = "2.3"
 anchor = "a `moRefPlane_c` reference plane writes these bytes of its own"
 size = 140
 endianness = "little"
-note = "Offsets from the end of the feature-object block. Ten zero bytes follow at +140, or six below swVersion 13000."
+note = "Offsets from the end of the feature-object block. Ten zero bytes follow at +140, or six below swVersion 13000. Below swVersion 7000 the zero run at +68 is 40 bytes, the later fields are four bytes earlier, and four zero bytes follow them."
 
 [[record.field]]
 name = "zero_0"

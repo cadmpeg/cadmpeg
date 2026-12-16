@@ -6,8 +6,9 @@ use super::super::Status;
 use super::{known, stream, walk_with, walk_with_known};
 use crate::test_support::carchive::{
     config_object_stream, inline_declaration, integer_parameter_body, name_body,
-    named_feature_object, put_u32, reader_over, real_parameter_body, resolved_features_stream,
-    toleranced_and_integer_parameters_stream, AFTER_NAMED_OBJECT, NODE_NAME,
+    named_feature_object, put_f64s, put_u32, reader_over, real_parameter_body,
+    resolved_features_stream, toleranced_and_integer_parameters_stream, AFTER_NAMED_OBJECT,
+    NODE_NAME,
 };
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
 use std::collections::{BTreeMap, HashMap};
@@ -181,7 +182,7 @@ fn every_parameter_class_reports_the_class_and_value_offset() {
         let mut object = vec![0x07, 0x80];
         object.extend(real_parameter_body(value));
         let bytes = stream(7, &object);
-        let walk = walk_with_known(&bytes, &known);
+        let walk = walk_with_known(&bytes, &known, 17000);
         assert_eq!(walk.status, Status::End, "{class}");
         assert_eq!(walk.parameters.len(), 1, "{class}");
         let parameter = &walk.parameters[0];
@@ -196,7 +197,7 @@ fn every_parameter_class_reports_the_class_and_value_offset() {
     let mut object = vec![0x07, 0x80];
     object.extend(integer_parameter_body(42));
     let bytes = stream(7, &object);
-    let walk = walk_with_known(&bytes, &known);
+    let walk = walk_with_known(&bytes, &known, 17000);
     assert_eq!(walk.status, Status::End);
     assert_eq!(&*walk.parameters[0].class, "moIntegerParameter_c");
     assert_eq!(walk.parameters[0].value_at, 38);
@@ -261,12 +262,12 @@ fn a_truncated_counted_string_stops_the_parameter_walk() {
 
     let mut complete = object.clone();
     complete.extend_from_slice(&name_body());
-    let walk = walk_with_known(&stream(7, &complete), &known);
+    let walk = walk_with_known(&stream(7, &complete), &known, 17000);
     assert_eq!(walk.status, Status::End);
     assert_eq!(walk.parameters.len(), 1);
 
     object.extend_from_slice(&[0xff, 0xfe, 0xff, 0x02, b'A', 0x00]);
-    let walk = walk_with_known(&stream(7, &object), &known);
+    let walk = walk_with_known(&stream(7, &object), &known, 17000);
     assert!(matches!(walk.status, Status::Stop(Stop::End(_))));
     assert!(walk.parameters.is_empty());
 }
@@ -283,7 +284,7 @@ fn a_walk_that_meets_an_unknown_class_stops() {
     object.extend_from_slice(&3_u16.to_le_bytes());
     object.extend_from_slice(b"xyz");
     let bytes = stream(7, &object);
-    let walk = walk_with_known(&bytes, &known);
+    let walk = walk_with_known(&bytes, &known, 17000);
     assert!(matches!(
         walk.status,
         Status::Stop(Stop::Unknown(ref class)) if &**class == "xyz"
@@ -1280,6 +1281,75 @@ fn folder_with_no_tail_walks_on(folder: &str) {
     assert_eq!(classes, [folder, NODE_NAME, NODE_NAME]);
 }
 
+/// A favourites folder whose u16 item count is zero, then the next object.
+fn favourite_folder_with_no_items() -> Vec<u8> {
+    const FOLDER: &str = "moFavoriteFolder_c";
+    let mut object = vec![0xff, 0xff, 0, 0];
+    object.extend_from_slice(&u16::try_from(FOLDER.len()).unwrap().to_le_bytes());
+    object.extend_from_slice(FOLDER.as_bytes());
+    let mut named = named_feature_object(false, false);
+    named.truncate(named.len() - AFTER_NAMED_OBJECT.len());
+    object.extend(named);
+    object.extend([0, 0, 0x01, 0x80]);
+    object.extend(name_body());
+    stream(2, &object)
+}
+
+/// A favourites folder of a file below `swVersion` 8000 writes a u16 count,
+/// zero included, and that many item objects; from 8000 a count is at
+/// least one.
+#[test]
+fn a_favourite_folder_reads_an_item_count_of_zero_only_below_8000() {
+    let bytes = favourite_folder_with_no_items();
+    let walk = walk_version(&bytes, 7999);
+    assert_eq!(walk.status, Status::End);
+    assert_eq!(walk.tops, 2);
+    assert_ne!(walk_version(&bytes, 8000).status, Status::End);
+}
+
+/// A declared `moRefPlane_c` with no inputs: its named block, a body head
+/// with one empty body group, and the plane's own bytes, with 40 and four
+/// zero bytes when `short` and 44 and six otherwise.
+fn reference_plane(short: bool) -> Vec<u8> {
+    const PLANE: &str = "moRefPlane_c";
+    let mut object = vec![0xff, 0xff, 0, 0];
+    object.extend_from_slice(&u16::try_from(PLANE.len()).unwrap().to_le_bytes());
+    object.extend_from_slice(PLANE.as_bytes());
+    let mut named = named_feature_object(false, false);
+    named.truncate(named.len() - AFTER_NAMED_OBJECT.len());
+    object.extend(named);
+    object.extend_from_slice(&[0; 12]);
+    for word in [0_u32, 0, 0, 1] {
+        put_u32(&mut object, word);
+    }
+    object.extend_from_slice(&[0; 2]);
+    object.extend_from_slice(&[0; 6]);
+    put_u32(&mut object, 0);
+    object.extend(vec![0; if short { 40 } else { 44 }]);
+    put_f64s(&mut object, &[1.0, 2.0, 3.0]);
+    put_u32(&mut object, 0);
+    object.extend(vec![0; if short { 4 } else { 6 }]);
+    stream(2, &object)
+}
+
+/// A reference plane of a file below `swVersion` 7000 writes 40 zero bytes
+/// before its three f64 and four after its u32.
+#[test]
+fn a_reference_plane_below_7000_writes_the_short_layout() {
+    assert_eq!(
+        walk_version(&reference_plane(true), 6000).status,
+        Status::End
+    );
+    assert_eq!(
+        walk_version(&reference_plane(false), 7000).status,
+        Status::End
+    );
+    assert_ne!(
+        walk_version(&reference_plane(true), 7000).status,
+        Status::End
+    );
+}
+
 #[test]
 fn pattern_seeds_name_map_indices_through_positions() {
     let lists = [super::super::reader::PatternSeedList {
@@ -1308,4 +1378,64 @@ fn pattern_seeds_name_map_indices_through_positions() {
     let unnamed = super::super::pattern_seeds(&lists, &positions, &HashMap::new());
     assert_eq!(unnamed[0].pattern, None);
     assert_eq!(unnamed[0].seeds, vec![None; 4]);
+}
+
+/// A stream of a declared `moFavoriteHandle_c` whose second group of strings is followed by
+/// `tail`, then a named object.
+fn favourite_handle_stream(tail: &[u8]) -> Vec<u8> {
+    let empty = [0xff, 0xfe, 0xff, 0x00];
+    let mut object = inline_declaration("moFavoriteHandle_c");
+    let mut head = vec![0_u8; 206];
+    head[4..8].copy_from_slice(&[0xff; 4]);
+    object.extend(head);
+    for _ in 0..4 {
+        object.extend(empty);
+    }
+    object.extend([0; 92]);
+    object.extend(empty);
+    object.extend(empty);
+    object.extend_from_slice(tail);
+    object.extend([0x01, 0x80]);
+    object.extend(name_body());
+    stream(3, &object)
+}
+
+/// The bytes after the second group of strings of a favourite handle of an earlier file: i32 `-1`,
+/// the flag word and its 46-byte tail.
+fn early_favourite_tail() -> Vec<u8> {
+    let mut tail = vec![0xff; 4];
+    tail.extend(0x200_u32.to_le_bytes());
+    tail.extend([0; 46]);
+    tail
+}
+
+#[test]
+fn a_favourite_handle_before_9000_writes_its_flag_word_after_i32_minus_one() {
+    let walk = walk_with_known(
+        &favourite_handle_stream(&early_favourite_tail()),
+        &known(),
+        8000,
+    );
+    assert_eq!(walk.status, Status::End);
+    let classes: Vec<&str> = walk.trace.iter().map(|t| &*t.class).collect();
+    assert_eq!(classes, ["moFavoriteHandle_c", NODE_NAME]);
+}
+
+#[test]
+fn a_favourite_handle_flag_word_after_its_second_strings_needs_an_earlier_file_and_minus_one() {
+    let walk = walk_with_known(
+        &favourite_handle_stream(&early_favourite_tail()),
+        &known(),
+        9000,
+    );
+    assert!(matches!(walk.status, Status::Stop(_)));
+}
+
+#[test]
+fn a_favourite_handle_before_9000_without_minus_one_stops() {
+    let mut tail = early_favourite_tail();
+    tail[..4].fill(0);
+    let walk = walk_with_known(&favourite_handle_stream(&tail), &known(), 8000);
+    let description = walk.stop_description().expect("the walk stops");
+    assert!(description.contains("favourite handle -1"), "{description}");
 }

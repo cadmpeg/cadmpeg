@@ -48,7 +48,7 @@ fn a_mark_record_is_noted_with_the_feature_that_holds_it() {
     rest.extend_from_slice(&[0; 16]);
     let bytes = stream(3, &rest);
     let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
-    let walk = walk_with_known(&bytes, &known);
+    let walk = walk_with_known(&bytes, &known, 17000);
     assert_eq!(walk.status, Status::End);
     assert_eq!(
         walk.marks,

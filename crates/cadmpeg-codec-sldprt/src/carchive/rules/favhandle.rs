@@ -42,6 +42,10 @@ const FAV_STRING_REACH: usize = 160;
 /// The fewest zero bytes after that string before the next object.
 const FAV_TAIL_SHORTEST: usize = 8;
 
+/// The first `swVersion` whose favourite handle writes twelve bytes, a third `CString` and a
+/// block after its second group of strings.
+const FAV_THIRD_GROUP_VERSION: u32 = 9000;
+
 /// The first `swVersion` whose favourite handle writes a `CString` after its last 40 bytes.
 const FAVOURITE_LAST_STRING_VERSION: u32 = 11000;
 
@@ -53,6 +57,12 @@ const FAV_ZERO_NAME_LEAD: usize = 96;
 const FAV_ZERO_NAME_REACH: usize = 128;
 /// The zero bytes after that name before the next object.
 const FAV_ZERO_NAME_TAIL: usize = 12;
+
+/// The bytes after a zero flag word before a display object that follows the handle, in a file
+/// whose `swVersion` is below [`FAVOURITE_LAST_STRING_VERSION`].
+const FAV_OLD_DISPLAY_TAIL: usize = 42;
+/// The zero bytes that open the 42 bytes of [`FAV_OLD_DISPLAY_TAIL`].
+const FAV_OLD_DISPLAY_ZEROS: usize = 36;
 
 /// The flag bit of a favourite handle's word that announces the handle's view block.
 const FAV_VIEW_BLOCK: u32 = 0x1_0000;
@@ -79,9 +89,14 @@ const FAV_VIEW_STRING_GAP: usize = crate::layout::favourite_view_string_tail::LE
 /// when the u32 that stands where the long form's block ends is not zero (that u32 is the flag word, or the class tag
 /// of an object that follows the handle at once).
 fn short_favourite(r: &Reader<'_>) -> bool {
-    before_named_string(r)
-        && (r.open.iter().any(|(class, _)| &**class == "sgSketch")
-            || r.pu32(r.p + FAV_SHORT_BLOCK).is_ok_and(|word| word != 0))
+    sketch_favourite(r)
+        || (before_named_string(r) && r.pu32(r.p + FAV_SHORT_BLOCK).is_ok_and(|word| word != 0))
+}
+
+/// Whether the favourite handle being read is a sketch dimension's handle in a file whose
+/// `swVersion` is below [`NAMED_STRING_VERSION`]: it has the short form.
+fn sketch_favourite(r: &Reader<'_>) -> bool {
+    before_named_string(r) && r.open.iter().any(|(class, _)| &**class == "sgSketch")
 }
 
 /// `moFavoriteHandle_c`.
@@ -97,17 +112,28 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     r.skip(92);
     s.push(V::from(r.cstring()?));
     s.push(V::from(r.cstring()?));
-    r.skip(12);
-    s.push(V::from(r.cstring()?));
-    let short_form = short_favourite(r);
-    r.skip(if short_form {
-        FAV_SHORT_BLOCK
+    let short_form = if ver_or(r, 99999) < FAV_THIRD_GROUP_VERSION {
+        // i32 `-1` in place of the twelve bytes, the third `CString` and the block; the flag
+        // word follows.
+        if !r.ffs(r.p, 4) {
+            return Err(bad(format!("favourite handle -1 at +{}", r.p)));
+        }
+        r.skip(4);
+        sketch_favourite(r)
     } else {
-        FAV_BLOCK
-    });
-    if ver_or(r, 99999) >= FAVOURITE_LAST_STRING_VERSION {
+        r.skip(12);
         s.push(V::from(r.cstring()?));
-    }
+        let short_form = short_favourite(r);
+        r.skip(if short_form {
+            FAV_SHORT_BLOCK
+        } else {
+            FAV_BLOCK
+        });
+        if ver_or(r, 99999) >= FAVOURITE_LAST_STRING_VERSION {
+            s.push(V::from(r.cstring()?));
+        }
+        short_form
+    };
     if r.trace.len() > 1 && r.trace[r.trace.len() - 2].class.ends_with("PattCnt_c") {
         return Ok(list(s));
     }
@@ -234,6 +260,13 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
             .into_iter()
             .find(|&k| objat(r, r.p + k))
             .or_else(|| (fl == 0 && r.zeros(r.p, l + 1) && objat(r, r.p + l + 1)).then_some(l + 1))
+            .or_else(|| {
+                (fl == 0
+                    && ver_or(r, 99999) < FAVOURITE_LAST_STRING_VERSION
+                    && r.zeros(r.p, FAV_OLD_DISPLAY_ZEROS)
+                    && isclass(r, r.p + FAV_OLD_DISPLAY_TAIL, DISPLAY).unwrap_or(false))
+                .then_some(FAV_OLD_DISPLAY_TAIL)
+            })
     } else {
         None
     };
