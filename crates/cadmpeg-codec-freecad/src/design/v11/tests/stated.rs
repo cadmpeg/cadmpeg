@@ -1539,7 +1539,6 @@ fn body_with_tool_payload(kind: &str, controls: &str, joined: bool) -> CadIr {
         objects.push(("Seed", "PartDesign::AdditiveBox", &seed));
     }
     let ir = document_with(&objects, &[("Shape.brp", &brep), ("Tool.brp", &brep)]);
-    use crate::native::EntryFacts;
     let entries = ir
         .native
         .namespace("fcstd")
