@@ -567,8 +567,7 @@ fn boundary_attempts_skip_decided_probes_and_retry_at_the_shared_remainder() {
         let mut accepted = Vec::new();
         super::boundary_attempts(
             (&[0, 1, 2, 3], 1),
-            &geometry,
-            &transfers,
+            (&geometry, &transfers),
             &mut accepted,
             |results, &i| i != 1 || results.is_empty(),
             (|_| [None, None], |_, _| false),

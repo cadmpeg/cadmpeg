@@ -150,10 +150,9 @@ pub(crate) fn decode_bodies(
 }
 
 /// Outcome of decoding a written state transmit after a single reframing check.
-#[allow(clippy::large_enum_variant)]
 pub(crate) enum WrittenDecode {
     /// Reframing succeeded; inner holds the decoded B-rep or non-fatal failure reason.
-    Decoded(Result<Brep, String>),
+    Decoded(Result<Box<Brep>, String>),
     /// Reframing the written transmit failed.
     Reframe,
 }
@@ -192,11 +191,11 @@ pub(crate) fn decode_written_with_solves(
         drop(written);
         match prefix {
             Ok(prefix) => match decode_site_suffix(ctx, stream, Some(solves), prefix) {
-                Ok(brep) => Ok(WrittenDecode::Decoded(Ok(brep))),
+                Ok(brep) => Ok(WrittenDecode::Decoded(Ok(Box::new(brep)))),
                 Err(error @ CodecError::ResourceLimit(_)) => Err(error),
                 Err(error) => Ok(WrittenDecode::Decoded(Err(error.to_string()))),
             },
-            Err(refused) => Ok(WrittenDecode::Decoded(Ok(refused))),
+            Err(refused) => Ok(WrittenDecode::Decoded(Ok(Box::new(refused)))),
         }
     })
 }

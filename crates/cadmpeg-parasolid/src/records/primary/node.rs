@@ -36,8 +36,10 @@ impl<'a> PrimaryRecords<'a> {
         let mut view = View::over_retained(stream);
         view.seek(start)?;
         let mut schemas = std::collections::BTreeMap::new();
-        let mut schema_slots: Vec<Option<std::rc::Rc<SchemaPlan>>> =
-            vec![None; usize::from(header.maximum).saturating_add(1)];
+        let slot_count = usize::from(header.maximum).checked_add(1)?;
+        let mut schema_slots: Vec<Option<std::rc::Rc<SchemaPlan>>> = Vec::new();
+        schema_slots.try_reserve_exact(slot_count).ok()?;
+        schema_slots.resize_with(slot_count, || None);
         let mut records = Vec::with_capacity(expected.len());
         for image in expected {
             let start = view.position();

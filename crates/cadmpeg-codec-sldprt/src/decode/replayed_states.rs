@@ -33,10 +33,9 @@ pub(crate) struct DecodedState {
 }
 
 /// Result of decoding one written state transmit.
-#[allow(clippy::large_enum_variant)]
 pub(crate) enum WrittenState {
     /// Written transmit reframed cleanly.
-    State(Result<DecodedState, String>),
+    State(Result<Box<DecodedState>, String>),
     /// Written transmit failed reframing.
     Reframe,
 }
@@ -53,13 +52,13 @@ pub(crate) fn decode_written_state(
 ) -> Result<WrittenState, CodecError> {
     let _active_state = solves.begin_state();
     let brep = match decode_written_with_solves(ctx, written, section.source_stream(), solves)? {
-        WrittenDecode::Decoded(Ok(brep)) => brep,
+        WrittenDecode::Decoded(Ok(brep)) => *brep,
         WrittenDecode::Decoded(Err(reason)) => return Ok(WrittenState::State(Err(reason))),
         WrittenDecode::Reframe => return Ok(WrittenState::Reframe),
     };
-    Ok(WrittenState::State(finish_decoded_state(
-        ctx, section, qualifier, brep,
-    )?))
+    Ok(WrittenState::State(
+        finish_decoded_state(ctx, section, qualifier, brep)?.map(Box::new),
+    ))
 }
 
 fn finish_decoded_state(

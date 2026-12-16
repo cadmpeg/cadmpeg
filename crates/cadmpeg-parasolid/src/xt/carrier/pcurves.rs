@@ -2208,11 +2208,9 @@ fn reverse_blend_boundary_transfer_available(
 
 /// Each attempt reads the grids and blend certificates at the start of its batch.
 /// Accept its charges only if the preceding attempts left those reads valid.
-#[allow(clippy::too_many_arguments)]
 fn boundary_attempts<'t, T: Sync, R: Send, S>(
     (tasks, workers): (&'t [T], usize),
-    geometry: &GeometryWorkBudget<'_>,
-    transfers: &WorkBudget,
+    (geometry, transfers): (&GeometryWorkBudget<'_>, &WorkBudget),
     state: &mut S,
     needed: impl Fn(&mut S, &T) -> bool,
     (conflict_surfaces, is_warm): (
@@ -2230,8 +2228,7 @@ fn boundary_attempts<'t, T: Sync, R: Send, S>(
 ) -> Result<(), cadmpeg_core::CodecError> {
     let projections = Projections::current();
     attempt_in_order_conflict_aware_with_cap(
-        (geometry.ctx, workers.max(1)),
-        workers.max(16),
+        ((geometry.ctx, workers.max(1)), workers.max(16)),
         tasks,
         &mut BlendGrids::new(),
         || {
@@ -2346,8 +2343,7 @@ pub(crate) fn check_fin_endpoints_with_workers<T: Sync>(
     let mut checks = Vec::new();
     boundary_attempts(
         (tasks, workers),
-        fin_pcurve_check_budget,
-        &WorkBudget::new(0),
+        (fin_pcurve_check_budget, &WorkBudget::new(0)),
         &mut checks,
         |_, _| true,
         (
@@ -2646,8 +2642,7 @@ pub(crate) fn complete_exact_boundary_intersection_pcurves_with_budget_and_worke
     }
     boundary_attempts(
         (&tasks, workers),
-        geometry_budget,
-        transfer_budget,
+        (geometry_budget, transfer_budget),
         &mut replacements,
         |_, _| true,
         (
@@ -5295,8 +5290,7 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
         let mut results = (vec![true; candidates.len()], BTreeMap::new());
         boundary_attempts(
             (&probes, cadmpeg_core::parallelism()),
-            geometry_budget,
-            &WorkBudget::new(0),
+            (geometry_budget, &WorkBudget::new(0)),
             &mut results,
             |(valid, fits), probe| {
                 if !valid[probe.edge] {
@@ -5875,7 +5869,9 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
                     Some(key)
                 });
                 if let Some(ref key) = key {
-                    if let Some(endpoints) = solves.lookup_fin_endpoint(geometry_budget.ctx, key) {
+                    if let Some(super::super::emitted::replay_solves::MemoHit(endpoints)) =
+                        solves.lookup_fin_endpoint(geometry_budget.ctx, key)
+                    {
                         let check = match endpoints {
                             None => PcurveEndpointCheck::Unevaluated,
                             Some(coincident_surface) => {
@@ -5917,8 +5913,7 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
                 let mut miss_checks = Vec::new();
                 boundary_attempts(
                     (&misses, workers),
-                    geometry_budget,
-                    &WorkBudget::new(0),
+                    (geometry_budget, &WorkBudget::new(0)),
                     &mut miss_checks,
                     |_, _| true,
                     (

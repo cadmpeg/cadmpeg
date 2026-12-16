@@ -2282,8 +2282,7 @@ pub(super) fn attempt_in_order_conflict_aware<'t, T: Sync, B: Sync, R: Send>(
     ) -> Result<ControlFlow<()>, cadmpeg_core::CodecError>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     attempt_in_order_conflict_aware_with_cap(
-        (ctx, workers),
-        (8 * workers).max(32),
+        ((ctx, workers), (8 * workers).max(32)),
         tasks,
         grids,
         ahead,
@@ -2293,10 +2292,8 @@ pub(super) fn attempt_in_order_conflict_aware<'t, T: Sync, B: Sync, R: Send>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn attempt_in_order_conflict_aware_with_cap<'t, T: Sync, B: Sync, R: Send>(
-    (ctx, workers): (&DecodeContext<'_>, usize),
-    launch_cap: usize,
+    ((ctx, workers), launch_cap): ((&DecodeContext<'_>, usize), usize),
     tasks: &'t [T],
     grids: &mut BlendGrids,
     ahead: impl Fn() -> Option<B>,
@@ -2327,13 +2324,11 @@ pub(super) fn attempt_in_order_conflict_aware_with_cap<'t, T: Sync, B: Sync, R: 
     let mut warmed: HashSet<&SurfaceId, FastBuildHasher> =
         HashSet::with_hasher(FastBuildHasher::default());
 
-    let note_warm =
-        |grids: &BlendGrids, warmed: &mut HashSet<&'t SurfaceId, FastBuildHasher>, task: &'t T| {
-            for surface in conflict_surfaces(task).into_iter().flatten() {
-                let _ = is_warm(grids, surface);
-                warmed.insert(surface);
-            }
-        };
+    let note_warm = |warmed: &mut HashSet<&'t SurfaceId, FastBuildHasher>, task: &'t T| {
+        for surface in conflict_surfaces(task).into_iter().flatten() {
+            warmed.insert(surface);
+        }
+    };
 
     while cursor < tasks.len() {
         while matches!(prefetched.front(), Some(Some(_))) {
@@ -2342,7 +2337,7 @@ pub(super) fn attempt_in_order_conflict_aware_with_cap<'t, T: Sync, B: Sync, R: 
             if take(grids, task, fork_opt)?.is_break() {
                 return Ok(());
             }
-            note_warm(grids, &mut warmed, task);
+            note_warm(&mut warmed, task);
             cursor += 1;
         }
         if cursor >= tasks.len() {
@@ -2353,7 +2348,7 @@ pub(super) fn attempt_in_order_conflict_aware_with_cap<'t, T: Sync, B: Sync, R: 
             if take(grids, task, None)?.is_break() {
                 return Ok(());
             }
-            note_warm(grids, &mut warmed, task);
+            note_warm(&mut warmed, task);
             prefetched.pop_front();
             cursor += 1;
             continue;
@@ -2403,7 +2398,7 @@ pub(super) fn attempt_in_order_conflict_aware_with_cap<'t, T: Sync, B: Sync, R: 
             if take(grids, task, None)?.is_break() {
                 return Ok(());
             }
-            note_warm(grids, &mut warmed, task);
+            note_warm(&mut warmed, task);
             prefetched.pop_front();
             cursor += 1;
             continue;
@@ -2420,7 +2415,7 @@ pub(super) fn attempt_in_order_conflict_aware_with_cap<'t, T: Sync, B: Sync, R: 
             if take(grids, task, None)?.is_break() {
                 return Ok(());
             }
-            note_warm(grids, &mut warmed, task);
+            note_warm(&mut warmed, task);
             prefetched.pop_front();
             cursor += 1;
             continue;

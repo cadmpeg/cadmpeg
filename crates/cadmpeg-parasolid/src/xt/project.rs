@@ -4683,7 +4683,7 @@ pub fn prune_unreferenced_carriers(
         let ps_len = ir.geometry.procedural_surfaces.len();
         let pc_len = ir.geometry.procedural_curves.len();
         let total = s_len + c_len + ps_len + pc_len;
-        let mut keep = vec![false; total];
+        let mut keep = ctx.alloc_filled(total, false, "prune unreferenced carriers")?;
         {
             let mut slot_by_id: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
                 total,
@@ -5341,8 +5341,8 @@ pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
         ir.geometry.shells.len(),
         cadmpeg_ir::index::FastBuildHasher::default(),
     );
-    let mut wire_bodies = vec![false; body_count];
-    let mut faced_bodies = vec![false; body_count];
+    let mut wire_bodies = vec![false; ir.geometry.bodies.len()];
+    let mut faced_bodies = vec![false; ir.geometry.bodies.len()];
     let mut faced_shells: Membership<&str> = Membership::with_capacity_and_hasher(
         ir.geometry.faces.len(),
         cadmpeg_ir::index::FastBuildHasher::default(),
@@ -5365,7 +5365,7 @@ pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
         ir.geometry.faces.len(),
         cadmpeg_ir::index::FastBuildHasher::default(),
     );
-    let mut open_bodies = vec![false; body_count];
+    let mut open_bodies = vec![false; ir.geometry.bodies.len()];
     let mut surfaces: Lookup<&str, &SurfaceGeometry> = Lookup::with_capacity_and_hasher(
         ir.geometry.surfaces.len(),
         cadmpeg_ir::index::FastBuildHasher::default(),

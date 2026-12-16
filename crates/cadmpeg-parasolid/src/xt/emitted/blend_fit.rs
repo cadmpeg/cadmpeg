@@ -504,11 +504,10 @@ fn hermite_spine_point(nodes: &[SpineNode], s: f64) -> Option<Point3> {
 /// One support candidate of a blend side: an analytic surface, another
 /// rolling-ball blend the ball rolls against, or a support pair's convex
 /// edge.
-#[allow(clippy::large_enum_variant)]
 pub(crate) enum Side<'a, 'ctx> {
     Surface(&'a SurfaceGeometry),
     Blend(std::rc::Rc<BlendGeometry<'a, 'ctx>>),
-    Wedge(Wedge<'a>),
+    Wedge(Box<Wedge<'a>>),
 }
 
 pub(crate) type KeyAliases<'a, 'ctx> =
@@ -2016,7 +2015,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
 
     /// The ball center at spine parameter `s` solved from the stored spine
     /// point by Newton steps on the two offsets.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     fn solve_center(&self, s: f64, members: [&Side<'a, 'ctx>; 2]) -> Option<Point3> {
         let hoisted_feet = [
             match members[0] {
@@ -2644,11 +2643,11 @@ mod tests {
             &solved_spines,
         )
         .unwrap();
-        let wedge = Side::Wedge(
+        let wedge = Side::Wedge(Box::new(
             super::Wedge::new(&ctx, &spine, [&floor, &wall], &[])
                 .unwrap()
                 .unwrap(),
-        );
+        ));
         for (point, foot) in [
             (Point3::new(-0.5, 2.0, 2.0), Point3::new(-0.5, 2.0, 0.0)),
             (Point3::new(2.0, 2.0, -0.5), Point3::new(0.0, 2.0, -0.5)),

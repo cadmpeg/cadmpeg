@@ -1029,7 +1029,7 @@ fn read_state_written(
         written,
         solves,
     ) {
-        Ok(crate::decode::replayed_states::WrittenState::State(Ok(decoded))) => decoded,
+        Ok(crate::decode::replayed_states::WrittenState::State(Ok(decoded))) => *decoded,
         Ok(crate::decode::replayed_states::WrittenState::State(Err(reason))) => {
             return Ok(Ok(Err(reason)))
         }

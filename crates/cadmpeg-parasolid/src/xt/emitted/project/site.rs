@@ -421,7 +421,9 @@ pub fn refine_intersection_charts(
         for &(index, stored, sides, tolerance) in &charts {
             let keyed = chart_key(&mut scratch_key, stored, sides, tolerance).is_some();
             if keyed {
-                if let Some(solved) = state.lookup_chart(ctx, &scratch_key) {
+                if let Some(super::super::replay_solves::MemoHit(solved)) =
+                    state.lookup_chart(ctx, &scratch_key)
+                {
                     if let Some(solved) = solved {
                         hits.push((index, solved));
                     }
@@ -434,7 +436,7 @@ pub fn refine_intersection_charts(
             ));
         }
         if misses.len() > 1 {
-            let offset = (state.step().wrapping_mul(0x9e37_79b9) >> 16) % misses.len();
+            let offset = state.miss_rotation(misses.len());
             misses.rotate_left(offset);
         }
         let solved_misses = ordered_fits(ctx, solves, &misses, |ctx, &(chart, key)| {
@@ -2168,9 +2170,7 @@ where
             key,
             construction,
             static_ctx,
-            faces,
-            surfaces,
-            procedural_surfaces,
+            (faces, surfaces, procedural_surfaces),
             face,
         )?;
         for loop_id in face.loops.stated() {
@@ -2577,7 +2577,7 @@ where
             misses.push((idx, position, keyed.then_some(scratch_key)));
         }
         if misses.len() > 1 {
-            let offset = (state.step().wrapping_mul(0x9e37_79b9) >> 16) % misses.len();
+            let offset = state.miss_rotation(misses.len());
             misses.rotate_left(offset);
         }
         let solved_misses = ordered_fits(ctx, solves, &misses, |ctx, &(idx, position, key)| {
@@ -3158,15 +3158,16 @@ impl<'a> RollingIndex<'a> {
     }
 
     /// Include all exact geometric values of a blend and its nested supports.
-    #[allow(clippy::too_many_arguments)]
     fn face_blend_inputs<'s>(
         &self,
         key: &mut CompactInputKey,
         id: &cadmpeg_ir::ids::ProceduralSurfaceId,
         static_ctx: &BlendStaticContext<'s>,
-        faces: &'s [cadmpeg_ir::topology::Face],
-        surfaces: &[cadmpeg_ir::geometry::Surface],
-        procedural_surfaces: &[cadmpeg_ir::geometry::ProceduralSurface],
+        (faces, surfaces, procedural_surfaces): (
+            &'s [cadmpeg_ir::topology::Face],
+            &[cadmpeg_ir::geometry::Surface],
+            &[cadmpeg_ir::geometry::ProceduralSurface],
+        ),
         face: &cadmpeg_ir::topology::Face,
     ) -> Option<()> {
         use cadmpeg_ir::geometry::{
@@ -3487,7 +3488,9 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
             Some(geometry @ SurfaceGeometry::Solved(_)) => Ok(Some(Side::Surface(geometry))),
             Some(SurfaceGeometry::Procedural { construction, .. }) => {
                 if let Some(members) = self.support_pair(construction) {
-                    return Ok(Wedge::new(self.ctx, spine, members, vertices)?.map(Side::Wedge));
+                    return Ok(Wedge::new(self.ctx, spine, members, vertices)?
+                        .map(Box::new)
+                        .map(Side::Wedge));
                 }
                 // A support that is no such blend rolls the ball on its cache.
                 Ok(match self.blend(construction, vertices, depth + 1, memo)? {

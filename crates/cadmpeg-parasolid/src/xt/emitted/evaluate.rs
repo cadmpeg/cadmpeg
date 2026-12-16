@@ -1062,7 +1062,7 @@ impl HoistedFoot {
         let mut last = None;
         for step in 0..MAX_FOOT_STEPS {
             let (base, point_offset, du, dv) = match *self {
-                Self::Plane { .. } => unreachable!(),
+                Self::Plane { .. } => return None,
                 Self::Cylinder {
                     base,
                     axis,

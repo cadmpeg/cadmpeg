@@ -17,6 +17,7 @@ use std::thread::ThreadId;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace, ResourceLimit};
 use cadmpeg_core::CodecError;
+#[cfg(test)]
 use cadmpeg_ir::eval::nurbs_projection::SurfaceKey;
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsError, NurbsPoleGrid, NurbsPoles3, NurbsSurface, WeightedPole3,
@@ -189,6 +190,7 @@ impl StateBaseline {
         deltas: &[crate::deltas::replay::Delta<'_>],
     ) -> Self {
         #[cfg(not(test))]
+        // discarded-value: primary is read only when test dependency stamping is compiled.
         let _ = primary;
         #[cfg(test)]
         let Some(changes) = crate::deltas::replay::dependencies::generations(primary, deltas) else {
@@ -215,9 +217,17 @@ pub(crate) struct StateVersion {
     step: usize,
 }
 
+/// Wrapper distinguishing a cached `Option` hit from a cache miss.
+#[repr(transparent)]
+pub(crate) struct MemoHit<T>(pub(crate) T);
+
 impl StateVersion {
-    pub(crate) const fn step(&self) -> usize {
-        self.step
+    pub(crate) fn miss_rotation(&self, count: usize) -> usize {
+        if count <= 1 {
+            return 0;
+        }
+        // wrapping-exception: multiplicative Knuth permutation hash operates modulo pointer width
+        (self.step.wrapping_mul(0x9e37_79b9) >> 16) % count
     }
     #[cfg(test)]
     pub(crate) fn stamp_parts(&self, id: &str) -> Option<(u32, u64)> {
@@ -253,9 +263,8 @@ impl StateVersion {
         use super::project::site::{BlendCacheIssue, BlendUnsolved};
         let baseline = &self.baseline;
         baseline.budget.solve_with_wait(
-            ctx,
-            &[&baseline.faces, &baseline.charts],
-            &baseline.faces,
+            (ctx, Some(&self.waiting)),
+            (&[&baseline.faces, &baseline.charts], &baseline.faces),
             key,
             run,
             |(fit, issue)| {
@@ -269,17 +278,18 @@ impl StateVersion {
                 surface_bytes(fit.as_ref().map(|fit| &fit.surface))?
                     .checked_add(u64_from_index(extra + std::mem::size_of::<FaceFit>()))
             },
-            Some(&self.waiting),
         )
     }
 
-    #[allow(clippy::option_option)]
     pub(super) fn lookup_chart(
         &self,
         ctx: &DecodeContext<'_>,
         key: &CompactInputKey,
-    ) -> Option<Option<RefinedChart>> {
-        self.baseline.budget.lookup(ctx, &self.baseline.charts, key)
+    ) -> Option<MemoHit<Option<RefinedChart>>> {
+        self.baseline
+            .budget
+            .lookup(ctx, &self.baseline.charts, key)
+            .map(MemoHit)
     }
 
     pub(super) fn chart(
@@ -290,13 +300,11 @@ impl StateVersion {
     ) -> Result<Option<RefinedChart>, CodecError> {
         let baseline = &self.baseline;
         baseline.budget.solve_with_wait(
-            ctx,
-            &[&baseline.faces, &baseline.charts],
-            &baseline.charts,
+            (ctx, Some(&self.waiting)),
+            (&[&baseline.faces, &baseline.charts], &baseline.charts),
             key,
             run,
             |chart| chart_bytes(chart.as_ref()),
-            Some(&self.waiting),
         )
     }
 }
@@ -351,6 +359,7 @@ pub(crate) trait MemoKey: Eq + std::hash::Hash + Clone + Send + Sync {
     fn shrink_storage(&mut self) {}
 }
 
+#[cfg(test)]
 impl MemoKey for InputKey {
     fn key_bytes(&self) -> u64 {
         self.bytes()
@@ -392,6 +401,7 @@ impl CompactInputKey {
 
     fn push_word(&mut self, word: u64) {
         for (lane, &(mult, rot)) in Self::SEEDS.iter().enumerate() {
+            // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
             self.digest[lane] = self.digest[lane].rotate_left(rot).wrapping_mul(mult) ^ word;
         }
     }
@@ -449,7 +459,7 @@ impl MemoKey for CompactInputKey {
     }
 }
 
-struct Memo<T, K = InputKey> {
+struct Memo<T, K = CompactInputKey> {
     entries: HashMap<K, Entry<T>, FastBuildHasher>,
     /// The solves a thread runs now. Another thread that needs one of them
     /// waits for its result instead of running it again.
@@ -512,7 +522,7 @@ impl<T: Clone> Flight<T> {
 
 /// Ends a running solve, on every return and unwind of the thread that runs
 /// it.
-struct Landing<'m, T, K: MemoKey = InputKey> {
+struct Landing<'m, T, K: MemoKey = CompactInputKey> {
     memo: &'m RwLock<Memo<T, K>>,
     key: K,
     flight: Arc<Flight<T>>,
@@ -759,8 +769,12 @@ impl ReplaySolves {
 
     pub(super) fn blend_workers_within(&self, requested: usize, limit: usize) -> BlendWorkers<'_> {
         let available = |active: usize| {
-            let busy = active.saturating_sub(self.shared.waiting_flights.load(Ordering::Relaxed));
-            let Some(idle) = limit.checked_sub(busy) else {
+            let waiting = self.shared.waiting_flights.load(Ordering::Relaxed);
+            let idle = match active.checked_sub(waiting) {
+                Some(busy) => limit.checked_sub(busy),
+                None => Some(limit),
+            };
+            let Some(idle) = idle else {
                 return 0;
             };
             let count = requested.min(idle);
@@ -875,15 +889,15 @@ impl ReplaySolves {
         Ok((maximum, complete))
     }
 
-    #[allow(clippy::option_option)]
     pub(crate) fn lookup_fin_endpoint(
         &self,
         ctx: &DecodeContext<'_>,
         key: &CompactInputKey,
-    ) -> Option<Option<[Point3; 2]>> {
+    ) -> Option<MemoHit<Option<[Point3; 2]>>> {
         self.shared
             .fin_budget
             .lookup(ctx, &self.shared.fin_endpoints, key)
+            .map(MemoHit)
     }
 
     pub(crate) fn fin_endpoint(
@@ -893,13 +907,11 @@ impl ReplaySolves {
         run: impl FnOnce() -> Result<Option<[Point3; 2]>, cadmpeg_core::decode::ResourceLimit>,
     ) -> Result<Option<[Point3; 2]>, cadmpeg_core::decode::ResourceLimit> {
         self.shared.fin_budget.solve_with_wait(
-            ctx,
-            &[&self.shared.fin_endpoints],
-            &self.shared.fin_endpoints,
+            (ctx, Some(&self.shared.waiting_flights)),
+            (&[&self.shared.fin_endpoints], &self.shared.fin_endpoints),
             key,
             run,
             |_| Some(u64_from_index(std::mem::size_of::<Option<[Point3; 2]>>())),
-            Some(&self.shared.waiting_flights),
         )
     }
 
@@ -1002,17 +1014,17 @@ impl ReplaySolves {
         self.shared.projections.scope(run)
     }
 
-    #[allow(clippy::option_option)]
     pub(crate) fn lookup_rail_order(
         &self,
         ctx: &DecodeContext<'_>,
         key: &CompactInputKey,
-    ) -> Option<Option<usize>> {
+    ) -> Option<MemoHit<Option<usize>>> {
         let state = self.version()?;
         state
             .baseline
             .rail_budget
             .lookup(ctx, &state.baseline.rails, key)
+            .map(MemoHit)
     }
 
     pub(crate) fn rail_order(
@@ -1026,13 +1038,11 @@ impl ReplaySolves {
         };
         let baseline = &state.baseline;
         baseline.rail_budget.solve_with_wait(
-            ctx,
-            &[&baseline.rails],
-            &baseline.rails,
+            (ctx, Some(&self.shared.waiting_flights)),
+            (&[&baseline.rails], &baseline.rails),
             key,
             run,
             |_| Some(0),
-            Some(&self.shared.waiting_flights),
         )
     }
 
@@ -1178,13 +1188,11 @@ impl ReplaySolves {
             &self.shared.charts,
         ];
         self.shared.fits.solve_with_wait(
-            ctx,
-            &group,
-            memo,
+            (ctx, Some(&self.shared.waiting_flights)),
+            (&group, memo),
             key,
             run,
             heap_bytes,
-            Some(&self.shared.waiting_flights),
         )
     }
 
@@ -1571,19 +1579,16 @@ impl Budget {
         run: impl FnOnce() -> Result<T, E>,
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
     ) -> Result<T, E> {
-        self.solve_with_wait(ctx, group, memo, key, run, heap_bytes, None)
+        self.solve_with_wait((ctx, None), (group, memo), key, run, heap_bytes)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn solve_with_wait<T: Clone, K: MemoKey, E>(
         &self,
-        ctx: &DecodeContext<'_>,
-        group: &[&dyn Generations],
-        memo: &RwLock<Memo<T, K>>,
+        (ctx, wait_counter): (&DecodeContext<'_>, Option<&AtomicUsize>),
+        (group, memo): (&[&dyn Generations], &RwLock<Memo<T, K>>),
         key: Option<K>,
         run: impl FnOnce() -> Result<T, E>,
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
-        wait_counter: Option<&AtomicUsize>,
     ) -> Result<T, E> {
         let Some(mut key) = key else {
             return run();
@@ -1787,6 +1792,7 @@ pub(crate) trait KeySink {
         for chunk in bytes.chunks(8) {
             let mut buf = [0_u8; 8];
             buf[..chunk.len()].copy_from_slice(chunk);
+            // endian-exception: reconstructed-scalar
             self.add([u64::from_le_bytes(buf)].into_iter())?;
         }
         Some(())
@@ -2056,9 +2062,11 @@ impl KeySink for CompactInputKey {
 }
 
 /// Exact solve inputs, including the sign of zero on every floating lane.
+#[cfg(test)]
 #[derive(Clone, Default, PartialEq, Eq, Hash)]
 pub(crate) struct InputKey(Vec<u64>);
 
+#[cfg(test)]
 impl KeySink for InputKey {
     fn clear(&mut self) {
         self.0.clear();
@@ -2077,15 +2085,14 @@ impl KeySink for InputKey {
     }
 }
 
+#[cfg(test)]
 impl InputKey {
-    #[cfg_attr(not(test), allow(dead_code))]
     fn new(inputs: &BlendInputs<'_>) -> Option<Self> {
         let mut key = Self::default();
         write_blend_inputs(&mut key, inputs)?;
         Some(key)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn bytes(&self) -> u64 {
         u64_from_index(self.0.capacity()) * u64_from_index(std::mem::size_of::<u64>())
     }
@@ -2094,12 +2101,10 @@ impl InputKey {
         KeySink::add(self, words)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn curve(&mut self, curve: &CurveGeometry) -> Option<()> {
         KeySink::curve(self, curve)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn surface_geometry(&mut self, surface: &SurfaceGeometry) -> Option<()> {
         KeySink::surface_geometry(self, surface)
     }

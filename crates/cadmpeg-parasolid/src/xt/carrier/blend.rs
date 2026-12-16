@@ -1229,8 +1229,8 @@ struct Slot<K, V> {
     seq: u64,
     /// The write that set the value.
     stamp: u64,
-    /// Next slot index in the same hash bucket, or `usize::MAX`.
-    next: usize,
+    /// Next slot index in the same hash bucket.
+    next: Option<usize>,
 }
 
 /// One step of a fork store, in order: a lookup with the stamp of the entry
@@ -1302,8 +1302,8 @@ impl<K: Clone + Eq + Hash, V: Clone + BitEq> Certificates<K, V> {
         key_hash: u64,
         matches: impl Fn(&K) -> bool,
     ) -> Option<usize> {
-        let mut idx = *self.buckets.get(&key_hash)?;
-        while idx != usize::MAX {
+        let mut current = self.buckets.get(&key_hash).copied();
+        while let Some(idx) = current {
             let slot = self.slots[idx].as_ref()?;
             if slot.key_hash == key_hash
                 && Self::holds(self.capacity, slot.seq, inserted)
@@ -1311,7 +1311,7 @@ impl<K: Clone + Eq + Hash, V: Clone + BitEq> Certificates<K, V> {
             {
                 return Some(idx);
             }
-            idx = slot.next;
+            current = slot.next;
         }
         None
     }
@@ -1353,19 +1353,20 @@ impl<K: Clone + Eq + Hash, V: Clone + BitEq> Certificates<K, V> {
             return;
         };
         if head == evict_idx {
-            if evict_next == usize::MAX {
-                self.buckets.remove(&evict_hash);
-            } else if let Some(bucket) = self.buckets.get_mut(&evict_hash) {
-                *bucket = evict_next;
+            match evict_next {
+                None => {
+                    self.buckets.remove(&evict_hash);
+                }
+                Some(next_idx) => {
+                    if let Some(bucket) = self.buckets.get_mut(&evict_hash) {
+                        *bucket = next_idx;
+                    }
+                }
             }
             return;
         }
         let mut cur = head;
-        while cur != usize::MAX {
-            let next = match self.slots[cur].as_ref() {
-                Some(slot) => slot.next,
-                None => break,
-            };
+        while let Some(next) = self.slots[cur].as_ref().and_then(|slot| slot.next) {
             if next == evict_idx {
                 if let Some(slot) = self.slots[cur].as_mut() {
                     slot.next = evict_next;
@@ -1442,7 +1443,7 @@ impl<K: Clone + Eq + Hash, V: Clone + BitEq> Certificates<K, V> {
                 idx
             }
         };
-        let head = self.buckets.insert(key_hash, idx).unwrap_or(usize::MAX);
+        let head = self.buckets.insert(key_hash, idx);
         self.slots[idx] = Some(Slot {
             key,
             key_hash,
@@ -6322,7 +6323,9 @@ pub fn state_blend_supports_in_rail_order_with_solves(
                 .zip(version.as_ref())
                 .and_then(|(_, state)| candidate.key(&index, state, &settled));
             if let (Some(shared), Some(k)) = (solves, key) {
-                if let Some(cached) = shared.lookup_rail_order(ctx, &k) {
+                if let Some(crate::xt::emitted::replay_solves::MemoHit(cached)) =
+                    shared.lookup_rail_order(ctx, &k)
+                {
                     starts[idx] = cached;
                     continue;
                 }
@@ -6332,7 +6335,7 @@ pub fn state_blend_supports_in_rail_order_with_solves(
         if !misses.is_empty() {
             if misses.len() > 1 {
                 if let Some(state) = &version {
-                    let offset = (state.step().wrapping_mul(0x9e37_79b9) >> 16) % misses.len();
+                    let offset = state.miss_rotation(misses.len());
                     misses.rotate_left(offset);
                 }
             }
