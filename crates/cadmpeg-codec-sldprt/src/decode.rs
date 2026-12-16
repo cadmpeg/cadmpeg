@@ -2856,6 +2856,11 @@ fn build_ir(
         )?;
     crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
     crate::resolved_features::split::enrich(&mut histories, &lanes, &mut pmi_losses);
+    let scene_feature_classes = if modeling || ctx.wants_native("sldprt") {
+        crate::tessellation::scene_feature_classes(scan)
+    } else {
+        HashMap::new()
+    };
     if modeling || ctx.wants_native("sldprt") {
         let active_history_configuration =
             container::active_configuration_index(scan).or_else(|| {
@@ -2874,6 +2879,7 @@ fn build_ir(
         crate::resolved_features::construction_order::assign(
             &mut histories,
             &lanes,
+            &scene_feature_classes,
             &mut pmi_losses,
             active_history_configuration,
         );
@@ -2927,6 +2933,7 @@ fn build_ir(
             lanes: &lanes,
             supplemental_lanes: &supplemental_config_lanes,
             pmi_dimensions: &pmi_dimensions,
+            scene_feature_classes: &scene_feature_classes,
         },
         scan,
         &mut pmi_losses,
@@ -3652,10 +3659,7 @@ fn build_ir(
     }
     let projection = if let (Some(rollback), Some(equations)) = (rollback, equation_managers) {
         let mut tree_histories = native.feature_histories.clone();
-        crate::history::enrich_scene_classes(
-            &mut tree_histories,
-            &design_history.scene_feature_classes,
-        );
+        crate::history::enrich_scene_classes(&mut tree_histories, &scene_feature_classes);
         project_design(
             ctx,
             &mut ir,
@@ -4739,13 +4743,13 @@ struct DesignHistoryInput<'a> {
     lanes: &'a [crate::records::FeatureInputLane],
     supplemental_lanes: &'a [crate::records::FeatureInputLane],
     pmi_dimensions: &'a [crate::records::PmiDimension],
+    scene_feature_classes: &'a HashMap<u32, String>,
 }
 
 /// What the design reads of the history with the lanes.
 #[derive(Default)]
 struct DesignHistory {
     read: DesignRead,
-    scene_feature_classes: HashMap<u32, String>,
     parameter_histories: Vec<crate::records::FeatureHistory>,
     configuration_samples: crate::history::configuration::ConfigurationSamples,
     datums: crate::resolved_features::datums::Datums,
@@ -4767,6 +4771,7 @@ fn project_design_history(
         lanes,
         supplemental_lanes,
         pmi_dimensions,
+        scene_feature_classes,
     } = input;
     if !ctx.wants(Product::ModelingHistory) {
         ir.model.pmi = crate::history::project::project_notes(histories)?;
@@ -4784,8 +4789,7 @@ fn project_design_history(
     }
     let length_unit = crate::design_v11::length_unit(scan);
     let mut semantic_projection = histories.to_vec();
-    let scene_feature_classes = crate::tessellation::scene_feature_classes(scan);
-    crate::history::enrich_scene_classes(&mut semantic_projection, &scene_feature_classes);
+    crate::history::enrich_scene_classes(&mut semantic_projection, scene_feature_classes);
     let (datums, notes) = crate::history::configuration::enrich_history_semantic(
         ctx,
         &mut semantic_projection,
@@ -4877,7 +4881,6 @@ fn project_design_history(
             values: projection.values,
             ..DesignRead::default()
         },
-        scene_feature_classes,
         parameter_histories: parameter_projection,
         configuration_samples: projection.observed,
         datums,
