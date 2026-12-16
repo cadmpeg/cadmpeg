@@ -1121,6 +1121,23 @@ Unstated regions:
 
 - `0..75` (75 B): Dimension pair, name-prefix selector, 18-byte extension, and unresolved properties. Relative to D.
 
+## `multi_profile_slots`
+
+Spec §6.1 · layout: byte offsets · size: 160 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 156 | 4 | `profile_side` | `u32` | little | spec | \| 156 \| the profile side \| |
+
+Unstated regions:
+
+- `0..156` (156 B): Other feature fields.
+
 ## `part_copy`
 
 Spec §6.5 · layout: byte offsets · size: 520 B
