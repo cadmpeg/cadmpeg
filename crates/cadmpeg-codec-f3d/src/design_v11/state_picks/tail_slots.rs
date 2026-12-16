@@ -248,8 +248,16 @@ fn node_slot(
         (None, _) => None,
         (Some(_), Some(_)) => return None,
     };
-    let (history, previous, after) = match scope.history_state_id() {
-        Some(state) => {
+    let new_component = scope.combine_operation().is_some_and(|operation| {
+        matches!(
+            operation.destination,
+            crate::records::feature::combine::DesignCombineDestination::NewComponent { .. }
+        )
+    });
+    let entering = scope
+        .history_state_id()
+        .filter(|_| !new_component)
+        .and_then(|state| {
             let previous = effective_scope_previous_history_state_id(scope, &records.histories)?;
             let (history, _, previous) = disambiguated_history_state_pair(
                 records,
@@ -260,37 +268,40 @@ fn node_slot(
                 state,
                 previous,
             )?;
-            if bound.is_some_and(|held| *held != history.id) {
+            bound
+                .is_none_or(|held| *held == history.id)
+                .then_some((history, previous))
+        });
+    let fallback = entering.is_none() && scope.history_state_id().is_some();
+    let (history, previous, after) = if let Some((history, previous)) = entering {
+        (history, Some(previous), None)
+    } else {
+        if fallback {
+            scope.combine_operation()?;
+            if !new_component && !scope.tail_flags.is_some_and(|flags| flags.rolled_back) {
                 return None;
             }
-            (history, Some(previous), None)
         }
-        None => {
-            let pair = pair?;
-            if !pair.history_only && pair.body.is_none() {
-                return None;
+        let pair = pair?;
+        if !pair.history_only && pair.body.is_none() {
+            return None;
+        }
+        let mut histories = records.histories.iter().filter(|history| {
+            if let Some(bound) = bound {
+                return *bound == history.id;
             }
-            let held = records
-                .histories
-                .iter()
-                .find(|history| Some(&history.id) == bound)
-                .or_else(|| {
-                    if pair.history_only || pair.body.is_none() {
-                        return None;
-                    }
-                    let blob = pair.blob_name();
-                    let mut matching = records.histories.iter().filter(|history| {
-                        historical_brep_source(&history.id)
-                            .is_some_and(|source| blob.strip_prefix("BREP.") == Some(source))
-                    });
-                    matching.next().filter(|_| matching.next().is_none())
-                })?;
-            (
-                held,
-                None,
-                Some(crate::record_ids::neutral_feature_id(creator)),
-            )
-        }
+            historical_brep_source(&history.id)
+                .is_some_and(|source| pair.blob_name().strip_prefix("BREP.") == Some(source))
+                && pair.body.is_some()
+        });
+        let (Some(held), None) = (histories.next(), histories.next()) else {
+            return None;
+        };
+        (
+            held,
+            None,
+            Some(crate::record_ids::neutral_feature_id(creator)),
+        )
     };
     let mut states = history
         .states()
@@ -334,7 +345,7 @@ fn node_slot(
     }
     Some(TailSlot {
         slot,
-        assumed,
+        assumed: assumed || fallback,
         after,
         history: history.id.clone(),
     })

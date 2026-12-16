@@ -1079,6 +1079,30 @@ mod tail_bodies {
 
     #[test]
     fn a_combine_operand_with_body_node_binds_in_ambiguous_multi_history_document() {
+        combine_binding(0);
+    }
+
+    #[test]
+    fn a_new_component_combine_reads_the_source_creator_history() {
+        combine_binding(1);
+    }
+
+    #[test]
+    fn a_suppressed_combine_reads_its_solved_selector_body() {
+        combine_binding(2);
+    }
+
+    #[test]
+    fn a_rolled_combine_reads_the_edited_creator_state() {
+        combine_binding(3);
+    }
+
+    #[test]
+    fn a_suppressed_rolled_combine_reads_the_creator_state() {
+        combine_binding(4);
+    }
+
+    fn combine_binding(case: u8) {
         use crate::records::feature::combine::{
             BooleanKind, DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
             DesignCombineOperation, DesignCombineTools,
@@ -1120,6 +1144,35 @@ mod tail_bodies {
             created_body_nodes: Vec::new(),
             consumed_body_nodes: Vec::new(),
         });
+        if case == 1 {
+            let DesignScopePayloadMut::Combine(slot) = consumer.payload_mut() else {
+                panic!("Combine payload");
+            };
+            slot.operation.as_mut().unwrap().destination = DesignCombineDestination::NewComponent {
+                browser_node_record_index: 130,
+            };
+        }
+        if case == 2 {
+            consumer
+                .try_edit(|draft| {
+                    draft.history_state_id = None;
+                    draft.previous_history_state_id = None;
+                })
+                .unwrap();
+        }
+        if case >= 3 {
+            consumer = with_states(consumer, 7, 1);
+            consumer.tail_flags = Some(crate::records::feature::scope::DesignScopeTailFlags {
+                suppression: [case == 4, false],
+                unevaluated: false,
+                wide_state: None,
+                state_offset: 0,
+                no_result: true,
+                rolled_back: true,
+                no_result_offset: 0,
+                envelope_offset: None,
+            });
+        }
         let mut document = Document::new([consumer.clone(), creator.clone()]);
         let mut binding_b = pair(0, 7, Some("f3d:brep/b.smbh/brep:entity#6"), false);
         let mut wire_b = DesignBodyBindingWire::from(binding_b.clone());
@@ -1158,6 +1211,9 @@ mod tail_bodies {
         records.histories.extend(histories);
         let mut scope_histories = HashMap::new();
         scope_histories.insert(creator.id.clone(), history_b.to_owned());
+        if case == 1 {
+            scope_histories.insert(consumer.id.clone(), history_b.to_owned());
+        }
         let mut marks = Vec::new();
         let mut losses = Vec::new();
         resolve(
@@ -1184,7 +1240,13 @@ mod tail_bodies {
                 BodyId::mint("f3d:brep/b.smbh/brep:entity#6").unwrap()
             )])
         );
-        assert!(losses.is_empty(), "{losses:?}");
+        if case == 1 || case >= 3 {
+            assert!(losses
+                .iter()
+                .any(|loss| loss.code == F3dLossCode::FeatureBodyTailSlotAssumed.kind()));
+        } else {
+            assert!(losses.is_empty(), "{losses:?}");
+        }
         assert!(unstored::pick_errors(&ir).is_empty());
     }
 }
