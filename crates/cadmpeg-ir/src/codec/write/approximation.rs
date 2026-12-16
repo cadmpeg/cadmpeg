@@ -26,7 +26,7 @@ use crate::math::{Point2, Point3};
 use crate::topology::{Edge, Face};
 use crate::CadIr;
 use cadmpeg_core::convert::f64_from_index;
-use cadmpeg_core::decode::{DecodeContext, Forked, ResourceLimit, WorkBudget};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, Forked, ResourceLimit, WorkBudget};
 
 /// Largest patch count along one parameter axis.
 // resource-cap: MAX_PATCHES = N
@@ -231,6 +231,60 @@ pub enum AheadRequest<'a> {
     ExactIntersection(&'a str),
     /// A procedural curve to sample as a B-spline carrier.
     Sampled(&'a str),
+}
+
+/// Kind of precomputed [`Approximator`] entry consumed during parallel emission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AheadKind {
+    /// A precomputed procedural surface approximation.
+    Surface,
+    /// A precomputed exact surface-surface intersection curve.
+    ExactIntersection,
+    /// A precomputed sampled procedural curve.
+    SampledCurve,
+}
+
+/// Result of a read-only [`Approximator::peek_surface`] lookup.
+pub enum SurfacePeek<'a> {
+    /// Already known to fail or the evaluation budget is spent.
+    Failed,
+    /// Precomputed ahead; `None` inside means fitting returned no surface.
+    Ahead(Option<&'a NurbsSurface>),
+    /// Not precomputed ahead; caller must fall back to serial mutation.
+    Miss,
+}
+
+/// Result of a read-only [`Approximator::peek_exact_intersection`] lookup.
+pub enum ExactCurvePeek<'a> {
+    /// Already resolved and cached by an earlier call.
+    Cached(Option<&'a SolvedCurveGeometry>),
+    /// Precomputed ahead; `None` inside means fitting returned no curve.
+    Ahead(Option<&'a SolvedCurveGeometry>),
+    /// Not an eligible degree-one intersection chart; serial call would return `None` with zero budget.
+    NotApplicable,
+    /// Eligible intersection chart not precomputed ahead; caller must fall back to serial mutation.
+    Miss,
+}
+
+/// Result of a read-only [`Approximator::peek_sampled_curve`] lookup.
+pub enum SampledCurvePeek<'a> {
+    /// Already resolved and cached by an earlier call.
+    Cached(Option<&'a SolvedCurveGeometry>),
+    /// Precomputed ahead; `None` inside means sampling returned no curve.
+    Ahead(Option<&'a SolvedCurveGeometry>),
+    /// Not precomputed ahead; caller must fall back to serial mutation.
+    Miss,
+}
+
+/// Outcome of atomically committing a parallel chunk's precomputed approximations and context fork.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BatchCommitOutcome {
+    /// All precomputed approximations and the chunk fork committed cleanly.
+    Committed,
+    /// An approximation budget differed from the precomputed fit; fall back to serial for this chunk.
+    ApproximatorMismatch,
+    /// The `DecodeContext` refused a fork; fall back to serial from this chunk onward.
+    ContextRefused,
 }
 
 enum AheadResult {
@@ -460,8 +514,8 @@ struct CurveEdges<'a> {
 }
 
 impl CurveEdges<'_> {
-    fn get(&self, curve: &CurveId) -> &[&Edge] {
-        let by_curve = self.by_curve.get_or_init(|| {
+    fn warm(&self) -> &HashMap<&CurveId, Vec<&Edge>, FastBuildHasher> {
+        self.by_curve.get_or_init(|| {
             let mut groups = HashMap::<_, Vec<_>, FastBuildHasher>::default();
             for edge in self.edges {
                 if let Some(curve) = edge.curve() {
@@ -469,8 +523,11 @@ impl CurveEdges<'_> {
                 }
             }
             groups
-        });
-        by_curve.get(curve).map_or(&[], Vec::as_slice)
+        })
+    }
+
+    fn get(&self, curve: &CurveId) -> &[&Edge] {
+        self.warm().get(curve).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -671,7 +728,9 @@ impl<'a> Approximator<'a> {
         let index = &*self
             .index
             .get_or_insert_with(|| ModelIndex::new_model_only(ir));
+        index.warm_geometry();
         index.warm_procedural();
+        self.edges.warm();
         if workers < 2 || self.evaluation.context.resource_refusal().is_some() {
             return;
         }
@@ -1063,6 +1122,282 @@ impl Approximator<'_> {
         };
         self.curves.insert(curve.to_owned(), sampled.clone());
         sampled
+    }
+}
+
+/// Read-only `Sync` view of precomputed [`Approximator`] fits for parallel emission.
+#[derive(Clone, Copy)]
+pub struct ApproximatorView<'view, 'ir> {
+    index: Option<&'view ModelIndex<'ir>>,
+    edges: &'view CurveEdges<'ir>,
+    surface_work_spent: bool,
+    failed_surfaces: &'view HashSet<String>,
+    ahead: &'view HashMap<String, Forked<Option<AheadFit<Option<SurfaceFit>>>>>,
+    exact_ahead: &'view HashMap<String, Forked<Option<AheadFit<Option<CurveFit>>>>>,
+    sampled_ahead: &'view HashMap<String, Forked<Option<AheadFit<Option<CurveFit>>>>>,
+    exact_intersections: &'view HashMap<String, Option<SolvedCurveGeometry>>,
+    curves: &'view HashMap<String, Option<SolvedCurveGeometry>>,
+}
+
+impl<'view> ApproximatorView<'view, '_> {
+    /// Read-only check for a precomputed surface approximation.
+    pub fn peek_surface(&self, surface: &str) -> SurfacePeek<'view> {
+        if self.surface_work_spent || self.failed_surfaces.contains(surface) {
+            return SurfacePeek::Failed;
+        }
+        match self.ahead.get(surface) {
+            Some(forked) => match forked.value.as_ref() {
+                Some(ahead) => SurfacePeek::Ahead(ahead.fit.as_ref().map(|fit| &fit.surface)),
+                None => SurfacePeek::Miss,
+            },
+            None => SurfacePeek::Miss,
+        }
+    }
+
+    /// Read-only check for a precomputed exact intersection curve.
+    pub fn peek_exact_intersection(&self, curve: &str) -> ExactCurvePeek<'view> {
+        if let Some(cached) = self.exact_intersections.get(curve) {
+            return ExactCurvePeek::Cached(cached.as_ref());
+        }
+        if let Some(forked) = self.exact_ahead.get(curve) {
+            return match forked.value.as_ref() {
+                Some(ahead) => ExactCurvePeek::Ahead(ahead.fit.as_ref().map(|fit| &fit.curve)),
+                None => ExactCurvePeek::Miss,
+            };
+        }
+        let Some(index) = self.index else {
+            return ExactCurvePeek::Miss;
+        };
+        if exact_intersection_chart(index, curve).is_none() {
+            ExactCurvePeek::NotApplicable
+        } else {
+            ExactCurvePeek::Miss
+        }
+    }
+
+    /// Read-only check for a precomputed sampled procedural curve.
+    pub fn peek_sampled_curve(&self, curve: &str) -> SampledCurvePeek<'view> {
+        if let Some(cached) = self.curves.get(curve) {
+            return SampledCurvePeek::Cached(cached.as_ref());
+        }
+        match self.sampled_ahead.get(curve) {
+            Some(forked) => match forked.value.as_ref() {
+                Some(ahead) => SampledCurvePeek::Ahead(ahead.fit.as_ref().map(|fit| &fit.curve)),
+                None => SampledCurvePeek::Miss,
+            },
+            None => SampledCurvePeek::Miss,
+        }
+    }
+
+    /// Read-only equivalent of [`Approximator::chart_on_edge_vertices`] using the index
+    /// initialized by [`Approximator::fit_requests_ahead_with_workers`].
+    pub fn chart_on_edge_vertices_ro(&self, curve: &str) -> Option<SolvedCurveGeometry> {
+        let index = self.index?;
+        let (owner, chart, cache) = exact_intersection_chart(index, curve)?;
+        chart_ending_on_edge_vertices(index, self.edges.get(owner), chart, cache)
+            .map(SolvedCurveGeometry::Nurbs)
+    }
+}
+
+impl<'ir> Approximator<'ir> {
+    /// Returns a `Sync` read-only view of precomputed fits for parallel region emission.
+    pub fn ahead_view(&self) -> ApproximatorView<'_, 'ir> {
+        ApproximatorView {
+            index: self.index.as_ref(),
+            edges: &self.edges,
+            surface_work_spent: self.evaluation.work.exhausted()
+                && self.evaluation.context.resource_refusal().is_none(),
+            failed_surfaces: &self.failed_surfaces,
+            ahead: &self.ahead,
+            exact_ahead: &self.exact_ahead,
+            sampled_ahead: &self.sampled_ahead,
+            exact_intersections: &self.exact_intersections,
+            curves: &self.curves,
+        }
+    }
+
+    /// Read-only check for a precomputed surface approximation.
+    pub fn peek_surface(&self, surface: &str) -> SurfacePeek<'_> {
+        self.ahead_view().peek_surface(surface)
+    }
+
+    /// Read-only check for a precomputed exact intersection curve.
+    pub fn peek_exact_intersection(&self, curve: &str) -> ExactCurvePeek<'_> {
+        self.ahead_view().peek_exact_intersection(curve)
+    }
+
+    /// Read-only check for a precomputed sampled procedural curve.
+    pub fn peek_sampled_curve(&self, curve: &str) -> SampledCurvePeek<'_> {
+        self.ahead_view().peek_sampled_curve(curve)
+    }
+
+    /// Read-only equivalent of [`Self::chart_on_edge_vertices`] using the index initialized by
+    /// [`Self::fit_requests_ahead_with_workers`].
+    pub fn chart_on_edge_vertices_ro(&self, curve: &str) -> Option<SolvedCurveGeometry> {
+        self.ahead_view().chart_on_edge_vertices_ro(curve)
+    }
+
+    /// Atomically verifies and commits a chunk's precomputed approximation hits (in exact call
+    /// order) together with `chunk_fork`. On failure, neither `self` nor the context is mutated.
+    pub fn commit_ahead_batch_with_chunk<T>(
+        &mut self,
+        items: &[(AheadKind, &str)],
+        chunk_fork: &Forked<T>,
+    ) -> BatchCommitOutcome {
+        fn check_entry<U>(
+            forked: Option<&Forked<Option<AheadFit<U>>>>,
+            trial: &DecodeContext<'_>,
+            rem_work: &mut [Option<usize>; 3],
+            rem_samples: &mut usize,
+            rem_poles: &mut usize,
+        ) -> BatchCommitOutcome {
+            let Some(forked) = forked else {
+                return BatchCommitOutcome::ApproximatorMismatch;
+            };
+            let Some(ahead) = forked.value.as_ref() else {
+                return BatchCommitOutcome::ApproximatorMismatch;
+            };
+            let strict_matches = if ahead.assumed_strict_exhausted {
+                rem_work[2].is_none()
+            } else if ahead.used_strict || ahead.strict_exhausted || ahead.work[2] > 0 {
+                rem_work[2].is_some()
+            } else {
+                true
+            };
+            if !strict_matches {
+                return BatchCommitOutcome::ApproximatorMismatch;
+            }
+            for (rem_slot, &work) in rem_work.iter_mut().zip(&ahead.work) {
+                if work > 0 {
+                    let Some(rem) = *rem_slot else {
+                        return BatchCommitOutcome::ApproximatorMismatch;
+                    };
+                    if work > rem {
+                        return BatchCommitOutcome::ApproximatorMismatch;
+                    }
+                    *rem_slot = Some(rem - work);
+                }
+            }
+            if ahead.strict_exhausted {
+                rem_work[2] = None;
+            }
+            if ahead.samples > *rem_samples || ahead.largest_grid > *rem_poles {
+                return BatchCommitOutcome::ApproximatorMismatch;
+            }
+            *rem_samples -= ahead.samples;
+            *rem_poles -= ahead.poles;
+            if !trial.commit_fork(forked) {
+                return BatchCommitOutcome::ContextRefused;
+            }
+            BatchCommitOutcome::Committed
+        }
+
+        if items.is_empty() {
+            return if self.evaluation.context.commit_fork(chunk_fork) {
+                BatchCommitOutcome::Committed
+            } else {
+                BatchCommitOutcome::ContextRefused
+            };
+        }
+
+        let surface_spent = self.evaluation.work.exhausted()
+            && self.evaluation.context.resource_refusal().is_none();
+        let counters = self.evaluation.counters();
+        let mut rem_work =
+            counters.map(|counter| (!counter.exhausted()).then(|| counter.remaining()));
+        let mut rem_samples = self.budget.samples;
+        let mut rem_poles = self.budget.poles;
+        let arena = DecodeArena::new();
+        let trial = self.evaluation.context.checkpoint().resume(&arena);
+
+        let mut seen = HashSet::new();
+        for &(kind, key) in items {
+            if !seen.insert((kind, key)) {
+                return BatchCommitOutcome::ApproximatorMismatch;
+            }
+            if matches!(kind, AheadKind::Surface)
+                && (surface_spent || self.failed_surfaces.contains(key))
+            {
+                return BatchCommitOutcome::ApproximatorMismatch;
+            }
+            let outcome = match kind {
+                AheadKind::Surface => check_entry(
+                    self.ahead.get(key),
+                    &trial,
+                    &mut rem_work,
+                    &mut rem_samples,
+                    &mut rem_poles,
+                ),
+                AheadKind::ExactIntersection => check_entry(
+                    self.exact_ahead.get(key),
+                    &trial,
+                    &mut rem_work,
+                    &mut rem_samples,
+                    &mut rem_poles,
+                ),
+                AheadKind::SampledCurve => check_entry(
+                    self.sampled_ahead.get(key),
+                    &trial,
+                    &mut rem_work,
+                    &mut rem_samples,
+                    &mut rem_poles,
+                ),
+            };
+            if outcome != BatchCommitOutcome::Committed {
+                return outcome;
+            }
+        }
+        if !trial.commit_fork(chunk_fork) {
+            return BatchCommitOutcome::ContextRefused;
+        }
+
+        for &(kind, key) in items {
+            match kind {
+                AheadKind::Surface => {
+                    let Some(ahead) = self.ahead.remove(key).and_then(|forked| self.take(forked))
+                    else {
+                        debug_assert!(false, "verified ahead surface must commit");
+                        return BatchCommitOutcome::ApproximatorMismatch;
+                    };
+                    if let Some(fit) = ahead.fit {
+                        self.free_form_blends += usize::from(fit.free_form_blend);
+                        self.analytic_blends += usize::from(fit.analytic_blend);
+                    } else {
+                        self.failed_surfaces.insert(key.to_owned());
+                    }
+                }
+                AheadKind::ExactIntersection => {
+                    let Some(ahead) = self
+                        .exact_ahead
+                        .remove(key)
+                        .and_then(|forked| self.take(forked))
+                    else {
+                        debug_assert!(false, "verified ahead exact intersection must commit");
+                        return BatchCommitOutcome::ApproximatorMismatch;
+                    };
+                    let fitted = ahead.fit.map(|fit| {
+                        self.free_form_curves += usize::from(fit.relaxed);
+                        fit.curve
+                    });
+                    self.exact_intersections.insert(key.to_owned(), fitted);
+                }
+                AheadKind::SampledCurve => {
+                    let Some(ahead) = self
+                        .sampled_ahead
+                        .remove(key)
+                        .and_then(|forked| self.take(forked))
+                    else {
+                        debug_assert!(false, "verified ahead sampled curve must commit");
+                        return BatchCommitOutcome::ApproximatorMismatch;
+                    };
+                    let sampled = ahead.fit.map(|fit| fit.curve);
+                    self.curves.insert(key.to_owned(), sampled);
+                }
+            }
+        }
+        let committed = self.evaluation.context.commit_fork(chunk_fork);
+        debug_assert!(committed, "verified chunk fork must commit");
+        BatchCommitOutcome::Committed
     }
 }
 

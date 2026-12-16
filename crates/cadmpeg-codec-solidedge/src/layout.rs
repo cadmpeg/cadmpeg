@@ -854,16 +854,16 @@ pub(crate) mod sheet_long_name_prefix {
     pub(crate) const NAME_COUNT: usize = 75;
 }
 
-/// Byte offsets for the `fast_mirror_slots` record.
+/// Byte offsets for the `multi_profile_slots` record.
 ///
-/// Spec §8.2. Record length 72 B.
+/// Spec §6.1. Record length 160 B.
 ///
 /// ```text
-/// Offsets start after the function name, including its zero byte.
+/// Offsets are relative to the end of the function name.
 /// ```
-pub(crate) mod fast_mirror_slots {
-    /// Offset of `plane` (`u32`, little-endian). Spec §8.2.
-    pub(crate) const PLANE: usize = 68;
+pub(crate) mod multi_profile_slots {
+    /// Offset of `profile_side` (`u32`, little-endian). Spec §6.1.
+    pub(crate) const PROFILE_SIDE: usize = 156;
 }
 
 /// Byte offsets for the `reference_plane_construction` record.
@@ -878,4 +878,16 @@ pub(crate) mod reference_plane_construction {
     pub(crate) const SECOND_PARENT: usize = 494;
     /// Offset of `third_parent` (`u32`, little-endian). Spec §8.2.
     pub(crate) const THIRD_PARENT: usize = 522;
+}
+
+/// Byte offsets for the `fast_mirror_slots` record.
+///
+/// Spec §8.2. Record length 72 B.
+///
+/// ```text
+/// Offsets start after the function name, including its zero byte.
+/// ```
+pub(crate) mod fast_mirror_slots {
+    /// Offset of `plane` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const PLANE: usize = 68;
 }

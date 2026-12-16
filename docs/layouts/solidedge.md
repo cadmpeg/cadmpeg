@@ -1121,22 +1121,22 @@ Unstated regions:
 
 - `0..75` (75 B): Dimension pair, name-prefix selector, 18-byte extension, and unresolved properties. Relative to D.
 
-## `fast_mirror_slots`
+## `multi_profile_slots`
 
-Spec §8.2 · layout: byte offsets · size: 72 B
+Spec §6.1 · layout: byte offsets · size: 160 B
 
-Offsets start after the function name, including its zero byte.
+Offsets are relative to the end of the function name.
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
+- `crates/cadmpeg-codec-solidedge/src/extents.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 68 | 4 | `plane` | `u32` | little | spec | stores the `ReferencePlaneObject` identifier 68 bytes after the end of its |
+| 156 | 4 | `profile_side` | `u32` | little | spec | \| 156 \| the profile side \| |
 
 Unstated regions:
 
-- `0..68` (68 B): Other function slots are not read.
+- `0..156` (156 B): Other feature fields.
 
 ## `reference_plane_construction`
 
@@ -1158,6 +1158,23 @@ Unstated regions:
 - `442..466` (24 B): Other construction fields.
 - `470..494` (24 B): Other construction fields.
 - `498..522` (24 B): Other construction fields.
+
+## `fast_mirror_slots`
+
+Spec §8.2 · layout: byte offsets · size: 72 B
+
+Offsets start after the function name, including its zero byte.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `plane` | `u32` | little | spec | stores the `ReferencePlaneObject` identifier 68 bytes after the end of its |
+
+Unstated regions:
+
+- `0..68` (68 B): Other function slots are not read.
 
 ## Not tabulated
 
