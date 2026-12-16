@@ -123,6 +123,8 @@ struct Read {
     selection_unread: bool,
     /// The feature is tapped and its thread is not stated.
     thread_unread: bool,
+    /// The feature states its stored thread depth as a blind length.
+    thread_depth_assumed: bool,
 }
 
 fn unread<O: MemberOrder>() -> Selection<O> {
@@ -481,6 +483,7 @@ fn hole(
     };
     let mut thread = None;
     let mut thread_unread = false;
+    let mut thread_depth_assumed = false;
     let head = match code {
         HOLE_SIMPLE => HoleHead::Plain,
         HOLE_COUNTERSINK => {
@@ -507,6 +510,9 @@ fn hole(
         HOLE_TAPPED => {
             thread = thread_spec(&prop);
             thread_unread = thread.is_none();
+            thread_depth_assumed = thread
+                .as_ref()
+                .is_some_and(|thread| thread.length.is_some());
             if head_diameter > 0.0 && head_depth > 0.0 {
                 counterbore()?
             } else {
@@ -576,6 +582,7 @@ fn hole(
         })),
         selection_unread: false,
         thread_unread,
+        thread_depth_assumed,
     })
 }
 
@@ -658,6 +665,7 @@ fn round(
         })),
         selection_unread,
         thread_unread: false,
+        thread_depth_assumed: false,
     })
 }
 
@@ -723,6 +731,7 @@ fn chamfer(
         })),
         selection_unread: !stated || has_reference,
         thread_unread: false,
+        thread_depth_assumed: false,
     })
 }
 
@@ -773,6 +782,7 @@ fn thinwall(
         })),
         selection_unread: true,
         thread_unread: false,
+        thread_depth_assumed: false,
     })
 }
 
@@ -791,6 +801,7 @@ pub(crate) fn project(
 ) {
     let mut selections = 0_usize;
     let mut threads = 0_usize;
+    let mut depths = 0_usize;
     for entry in listed {
         let Kind::Function(Some(function)) = &entry.kind else {
             continue;
@@ -828,6 +839,7 @@ pub(crate) fn project(
                     feature.definition.operation = read.operation;
                     selections += usize::from(read.selection_unread);
                     threads += usize::from(read.thread_unread);
+                    depths += usize::from(read.thread_depth_assumed);
                 }
             }
             Err(reason) => losses.push(SolidEdgeLossCode::FeatureDressupUnread.note(format!(
@@ -847,6 +859,12 @@ pub(crate) fn project(
         losses.push(SolidEdgeLossCode::FeatureThreadUnread.note(format!(
             "{threads} tapped hole feature(s) store a thread that is not read; each states its \
              tap drill bore without a thread"
+        )));
+    }
+    if depths > 0 {
+        losses.push(SolidEdgeLossCode::FeatureThreadDepthAssumed.note(format!(
+            "{depths} tapped hole feature(s) store a thread depth and no known thread depth \
+             method; each states the depth as a blind thread length"
         )));
     }
 }
