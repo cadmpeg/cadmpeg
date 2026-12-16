@@ -611,54 +611,6 @@ pub(crate) mod file_moniker_extension {
     pub(crate) const PATH_BYTES: usize = 24;
 }
 
-/// Byte offsets for the `variable_table_header` record.
-///
-/// Spec §15.1. Record length 8 B.
-pub(crate) mod variable_table_header {
-    /// Record length in bytes. Spec §15.1.
-    pub(crate) const LEN: usize = 8;
-    /// Offset of `count` (`u32`, little-endian). Spec §15.1.
-    pub(crate) const COUNT: usize = 0;
-    /// Offset of `version` (`u32`, little-endian). Spec §15.1.
-    pub(crate) const VERSION: usize = 4;
-    /// Stated value of `version` (`u32`). Spec §15.1.
-    pub(crate) const VERSION_VALUE: u32 = 0x0000_0001;
-}
-
-/// Byte offsets for the `variable_record` record.
-///
-/// Spec §15.1. Record length 24 B.
-pub(crate) mod variable_record {
-    /// Record length in bytes. Spec §15.1.
-    pub(crate) const LEN: usize = 24;
-    /// Offset of `key` (`u32`, little-endian). Spec §15.1.
-    pub(crate) const KEY: usize = 0;
-    /// Offset of `index` (`u32`, little-endian). Spec §15.1.
-    pub(crate) const INDEX: usize = 4;
-    /// Offset of `object` (`u32`, little-endian). Spec §15.1.
-    pub(crate) const OBJECT: usize = 8;
-    /// Offset of `unit` (`u16`, little-endian). Spec §15.1.
-    pub(crate) const UNIT: usize = 12;
-    /// Offset of `reserved` (`u16`, little-endian). Spec §15.1.
-    pub(crate) const RESERVED: usize = 14;
-    /// Stated value of `reserved` (`u16`). Spec §15.1.
-    pub(crate) const RESERVED_VALUE: u16 = 0x0000;
-    /// Offset of `value` (`f64`, little-endian). Spec §15.1.
-    pub(crate) const VALUE: usize = 16;
-}
-
-/// Byte offsets for the `standard_relation` record.
-///
-/// Spec §15.3. Record length 161 B.
-pub(crate) mod standard_relation {
-    /// Record length in bytes. Spec §15.3.
-    pub(crate) const LEN: usize = 161;
-    /// Offset of `own_object` (`u32`, little-endian). Spec §15.3.
-    pub(crate) const OWN_OBJECT: usize = 99;
-    /// Offset of `variable_object` (`u32`, little-endian). Spec §15.3.
-    pub(crate) const VARIABLE_OBJECT: usize = 127;
-}
-
 /// Byte offsets for the `parts_lite_body_entry` record.
 ///
 /// Spec §12.2. Record length 32 B.
@@ -901,6 +853,93 @@ pub(crate) mod sheet_long_name_prefix {
     pub(crate) const NAME_COUNT: usize = 75;
 }
 
+/// Byte offsets for the `drawing_view_header` record.
+///
+/// Spec §14.4. Record length 34 B.
+pub(crate) mod drawing_view_header {
+    /// Record length in bytes. Spec §14.4.
+    pub(crate) const LEN: usize = 34;
+    /// Offset of `kind` (`u8`). Spec §14.4.
+    pub(crate) const KIND: usize = 1;
+    /// Offset of `related_kind` (`u32`, little-endian). Spec §14.4.
+    pub(crate) const RELATED_KIND: usize = 9;
+    /// Offset of `label_bytes` (`u32`, little-endian). Spec §14.4.
+    pub(crate) const LABEL_BYTES: usize = 30;
+}
+
+/// Byte offsets for the `drawing_view_numeric` record.
+///
+/// Spec §14.4. Record length 104 B.
+///
+/// ```text
+/// Offsets are relative to the numeric base after the two counted UTF-16LE strings and four unresolved bytes.
+/// ```
+pub(crate) mod drawing_view_numeric {
+    /// Record length in bytes. Spec §14.4.
+    pub(crate) const LEN: usize = 104;
+    /// Offset of `diagonal_x` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const DIAGONAL_X: usize = 0;
+    /// Offset of `diagonal_y` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const DIAGONAL_Y: usize = 32;
+    /// Offset of `diagonal_z` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const DIAGONAL_Z: usize = 64;
+    /// Offset of `x` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const X: usize = 72;
+    /// Offset of `y` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const Y: usize = 80;
+    /// Offset of `scale` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const SCALE: usize = 96;
+}
+
+/// Byte offsets for the `drawing_view_orientation` record.
+///
+/// Spec §14.4. Record length 373 B.
+pub(crate) mod drawing_view_orientation {
+    /// Record length in bytes. Spec §14.4.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 373;
+    /// Offset of `numeric_base` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const NUMERIC_BASE: usize = 50;
+    /// Offset of `rotation` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const ROTATION: usize = 365;
+}
+
+/// Byte offsets for the `variable_table_header` record.
+///
+/// Spec §15.1. Record length 8 B.
+pub(crate) mod variable_table_header {
+    /// Record length in bytes. Spec §15.1.
+    pub(crate) const LEN: usize = 8;
+    /// Offset of `count` (`u32`, little-endian). Spec §15.1.
+    pub(crate) const COUNT: usize = 0;
+    /// Offset of `version` (`u32`, little-endian). Spec §15.1.
+    pub(crate) const VERSION: usize = 4;
+    /// Stated value of `version` (`u32`). Spec §15.1.
+    pub(crate) const VERSION_VALUE: u32 = 0x0000_0001;
+}
+
+/// Byte offsets for the `variable_record` record.
+///
+/// Spec §15.1. Record length 24 B.
+pub(crate) mod variable_record {
+    /// Record length in bytes. Spec §15.1.
+    pub(crate) const LEN: usize = 24;
+    /// Offset of `key` (`u32`, little-endian). Spec §15.1.
+    pub(crate) const KEY: usize = 0;
+    /// Offset of `index` (`u32`, little-endian). Spec §15.1.
+    pub(crate) const INDEX: usize = 4;
+    /// Offset of `object` (`u32`, little-endian). Spec §15.1.
+    pub(crate) const OBJECT: usize = 8;
+    /// Offset of `unit` (`u16`, little-endian). Spec §15.1.
+    pub(crate) const UNIT: usize = 12;
+    /// Offset of `reserved` (`u16`, little-endian). Spec §15.1.
+    pub(crate) const RESERVED: usize = 14;
+    /// Stated value of `reserved` (`u16`). Spec §15.1.
+    pub(crate) const RESERVED_VALUE: u16 = 0x0000;
+    /// Offset of `value` (`f64`, little-endian). Spec §15.1.
+    pub(crate) const VALUE: usize = 16;
+}
+
 /// Byte offsets for the `base_tab_slots` record.
 ///
 /// Spec §15.2. Record length 104 B.
@@ -911,6 +950,18 @@ pub(crate) mod sheet_long_name_prefix {
 pub(crate) mod base_tab_slots {
     /// Offset of `thickness` (`u32`, little-endian). Spec §15.2.
     pub(crate) const THICKNESS: usize = 100;
+}
+
+/// Byte offsets for the `standard_relation` record.
+///
+/// Spec §15.3. Record length 161 B.
+pub(crate) mod standard_relation {
+    /// Record length in bytes. Spec §15.3.
+    pub(crate) const LEN: usize = 161;
+    /// Offset of `own_object` (`u32`, little-endian). Spec §15.3.
+    pub(crate) const OWN_OBJECT: usize = 99;
+    /// Offset of `variable_object` (`u32`, little-endian). Spec §15.3.
+    pub(crate) const VARIABLE_OBJECT: usize = 127;
 }
 
 /// Byte offsets for the `flange_slots` record.
