@@ -3061,6 +3061,7 @@ fn build_ir(
                 crate::resolved_features::profiles::MarkerSketchEntities {
                     projected: &mut read.sketch_entities,
                     held: &mut held_handles,
+                    texts: &mut read.sketch_texts,
                 },
                 crate::resolved_features::profiles::MarkerSources {
                     histories: &histories,

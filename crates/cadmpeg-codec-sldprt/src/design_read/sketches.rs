@@ -32,6 +32,33 @@ impl Sketch {
     }
 }
 
+/// A text of a planar sketch (§2.3).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SketchText {
+    pub(crate) id: SketchEntityId,
+    pub(crate) sketch: SketchId,
+    pub(crate) content: String,
+    /// Its character format's font and size. `None` for a text with no
+    /// format of its own, which takes the document's.
+    pub(crate) format: Option<(String, SketchTextSize)>,
+    /// Its position in the sketch's coordinates. `None` for a text on a
+    /// path, whose path curve the decoder does not resolve, and for a
+    /// position that does not project.
+    pub(crate) anchor: Option<Point2>,
+}
+
+/// The size a sketch text's character format states.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum SketchTextSize {
+    /// The cap height.
+    CapHeight(PositiveLength),
+    /// The font size in points.
+    Points(std::num::NonZeroU32),
+    /// A cap height slot that is neither positive nor `-1`, or a point
+    /// size of `0`.
+    Unread,
+}
+
 /// Where the coordinates of a sketch lie in model space.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum SketchPlacement {
