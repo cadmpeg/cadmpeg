@@ -2618,6 +2618,27 @@ source = "spec"
 anchor = "puts the name count at `D + 75`"
 
 [[record]]
+name = "multi_profile_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/extents.rs"
+section = "6.1"
+anchor = "| 156 | the profile side |"
+size = 160
+note = "Offsets are relative to the end of the function name."
+
+[[record.gap]]
+offset = 0
+size = 156
+note = "Other feature fields."
+
+[[record.field]]
+name = "profile_side"
+offset = 156
+type = "u32"
+source = "spec"
+anchor = "| 156 | the profile side |"
+
+[[record]]
 name = "key_point_extent"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/extents.rs"
