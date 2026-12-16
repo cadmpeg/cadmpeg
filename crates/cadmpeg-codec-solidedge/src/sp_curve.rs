@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Model-space carriers sampled from edge-owned or fin-owned SP_CURVEs.
+//! Model-space carriers sampled from edge-owned or fin-owned `SP_CURVE` records.
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;

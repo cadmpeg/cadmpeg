@@ -268,9 +268,9 @@ fn construction_surface_inner(
                     if projected.is_none() {
                         match crate::chart::project(ctx, nodes, source) {
                             Ok(chart) => {
-                                projected = Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                                    chart.curve,
-                                )))
+                                projected = Some(CurveGeometry::Solved(
+                                    SolvedCurveGeometry::Nurbs(chart.curve),
+                                ));
                             }
                             Err(crate::chart::ChartError::Refusal(error)) => return Err(error),
                             Err(crate::chart::ChartError::Data(_)) => {}
