@@ -1752,12 +1752,9 @@ fn annotation_text(class: &str, bytes: &[u8]) -> Option<String> {
         _ => return None,
     };
     let count = bounded_len(u64::from(count), 2, bytes.get(start..)?.len())?;
-    let end = start.checked_add(count.checked_mul(2)?)?;
-    let units = bytes
-        .get(start..end)?
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-        .collect::<Vec<_>>();
+    let units = (0..count)
+        .map(|index| View::u16_le_at(bytes, start + 2 * index))
+        .collect::<Option<Vec<_>>>()?;
     let text = String::from_utf16(&units)
         .ok()?
         .trim_end_matches('\0')
