@@ -78,6 +78,56 @@ fn zip_members_beyond_the_prefix_resolve_with_or_without_first_frame_damage() {
     }
 }
 
+#[cfg(feature = "onshape")]
+#[test]
+fn an_onshape_bundle_longer_than_the_prefix_resolves_from_its_directory() {
+    let resolve = |members: &[&str]| {
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer
+            .start_file("partstudios/studio/export.step", options)
+            .expect("geometry member");
+        writer
+            .write_all(&vec![b'g'; 2 * crate::DETECTION_PREFIX_LEN])
+            .expect("geometry longer than the prefix");
+        for member in members {
+            writer.start_file(*member, options).expect("member");
+            writer.write_all(b"{}").expect("member contents");
+        }
+        let bytes = writer.finish().expect("archive").into_inner();
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&bytes[..crate::DETECTION_PREFIX_LEN], &arena, &policy)
+                .expect("bounded prefix");
+        let catalog = InputCatalog::with_builtins();
+        let found =
+            match catalog.resolve_seekable_source(&ctx, root, &mut Cursor::new(&bytes), None) {
+                Ok(ResolvedSource::Native {
+                    codec,
+                    selection: crate::Selection::Detected { confidence },
+                }) => Some((codec.id().as_str().to_owned(), confidence)),
+                _ => None,
+            };
+        ctx.finish_session().expect("session");
+        found
+    };
+    let bundle = [
+        "partstudios/studio/features.json",
+        "partstudios/studio/bodydetails/index.json",
+        "manifest.json",
+    ];
+    assert_eq!(
+        resolve(&bundle),
+        Some(("onshape".to_owned(), cadmpeg_ir::Confidence::Medium))
+    );
+    assert_ne!(
+        resolve(&bundle[..2]),
+        Some(("onshape".to_owned(), cadmpeg_ir::Confidence::Medium))
+    );
+}
+
 #[test]
 fn payload_markers_do_not_become_remote_directory_evidence() {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
