@@ -15401,7 +15401,7 @@ name = "trailer_reserved"
 offset = 119
 type = "bytes[3]"
 source = "spec"
-anchor = "Three zero bytes, the trailer-kind word `4`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1`"
+anchor = "Three zero bytes, the trailer-kind word `4` or `3`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1`"
 value = [0, 0, 0]
 
 [[record.field]]
@@ -15409,15 +15409,15 @@ name = "trailer_kind"
 offset = 122
 type = "u32"
 source = "spec"
-anchor = "Three zero bytes, the trailer-kind word `4`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1`"
-value = 4
+anchor = "Three zero bytes, the trailer-kind word `4` or `3`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1`"
+note = "`4` or `3`."
 
 [[record.field]]
 name = "trailer_sentinel"
 offset = 126
 type = "u32"
 source = "spec"
-anchor = "Three zero bytes, the trailer-kind word `4`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1`"
+anchor = "Three zero bytes, the trailer-kind word `4` or `3`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1`"
 value = 4294967295
 
 [[record.gap]]

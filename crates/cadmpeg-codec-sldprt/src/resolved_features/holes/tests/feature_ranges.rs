@@ -486,6 +486,80 @@ fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
     }
 }
 
+/// A profile whose own object holds a principal-plane component record that
+/// turns the Top axes about the normal, with a second frame, lies on Top with
+/// the turned axes, over the lane's declared Front record (`sldprt.md` §2,
+/// §3.3).
+#[test]
+fn turned_principal_record_places_the_profile_on_its_axes() {
+    use crate::classification::PrincipalPlane;
+    use crate::resolved_features::compact_reference_planes::{
+        principal_sketch_frame, CompactReferencePlaneIndex, PlaneBinding,
+    };
+    use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
+    use crate::resolved_features::holes::feature_input_support_frame_with_cache;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use std::collections::HashMap;
+
+    let mut payload = super::profile_reference_plane_payload(false);
+    let start = payload.len();
+    let mut record = vec![0u8; 119];
+    record[..4].copy_from_slice(&3u32.to_le_bytes());
+    record[10..14].copy_from_slice(&2u32.to_le_bytes());
+    record[14] = 1;
+    // u = (0,0,-1), v = (-1,0,0), n = (0,1,0); a zero translation and the
+    // scale 1.
+    for (index, value) in [
+        0.0f64, -1.0, 0.0, 0.0, 0.0, 1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let offset = 15 + index * 8;
+        record[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    record.extend([0, 1, 0, 1]);
+    // A quarter turn about the normal, a zero translation and the scale 1.
+    for value in [
+        0.0f64, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
+    ] {
+        record.extend(value.to_le_bytes());
+    }
+    record.push(0);
+    record.extend(4u32.to_le_bytes());
+    record.extend([0xff; 4]);
+    payload.extend(&record);
+    payload.extend([0u8; 16]);
+    let index = CompactReferencePlaneIndex::new(&payload);
+    let frames = HashMap::from([(
+        2,
+        SketchPlaneFrame::from_frame(
+            principal_sketch_frame(PrincipalPlane::Front),
+            SketchPlaneUAxisSource::Native,
+        ),
+    )]);
+    let support = feature_input_support_frame_with_cache(
+        None,
+        &payload,
+        &frames,
+        &index,
+        &[],
+        [0, start, payload.len()],
+    )
+    .map(|support| (support.frame, support.binding));
+    assert_eq!(
+        support,
+        Some((
+            (
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(0.0, 0.0, -1.0),
+            ),
+            PlaneBinding::Principal(PrincipalPlane::Top),
+        ))
+    );
+}
+
 /// A marker sketch whose own lane gives no frame takes the frame table's
 /// principal Top frame, and reads its marker pairs as Top sketch coordinates
 /// (`sldprt.md` §2, §3.3): the projected entities and the later readers

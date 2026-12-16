@@ -397,11 +397,23 @@ fn top_component_frame_requires_a_complete_local_unmixed_record() {
     record[layout::TRAILER_SENTINEL..layout::TRAILER_SENTINEL + 4].fill(0xff);
     let index = CompactReferencePlaneIndex::new(&record);
     assert_eq!(
-        index.principal_profile_plane(0, record.len()),
+        index
+            .principal_profile_plane(0, record.len())
+            .map(|(plane, _)| plane),
         Some(PrincipalPlane::Top)
     );
-    assert_eq!(index.principal_profile_plane(1, record.len()), None);
-    assert_eq!(index.principal_profile_plane(0, record.len() - 1), None);
+    assert_eq!(
+        index
+            .principal_profile_plane(1, record.len())
+            .map(|(plane, _)| plane),
+        None
+    );
+    assert_eq!(
+        index
+            .principal_profile_plane(0, record.len() - 1)
+            .map(|(plane, _)| plane),
+        None
+    );
     // The trailer count word is 2, 3 or 4.
     for (count, expected) in [
         (1u32, None),
@@ -413,7 +425,9 @@ fn top_component_frame_requires_a_complete_local_unmixed_record() {
         counted[layout::TRAILER_KIND..layout::TRAILER_KIND + 4]
             .copy_from_slice(&count.to_le_bytes());
         assert_eq!(
-            CompactReferencePlaneIndex::new(&counted).principal_profile_plane(0, counted.len()),
+            CompactReferencePlaneIndex::new(&counted)
+                .principal_profile_plane(0, counted.len())
+                .map(|(plane, _)| plane),
             expected,
             "trailer count {count}"
         );
@@ -430,7 +444,9 @@ fn top_component_frame_requires_a_complete_local_unmixed_record() {
         right[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
     }
     assert_eq!(
-        CompactReferencePlaneIndex::new(&right).principal_profile_plane(0, right.len()),
+        CompactReferencePlaneIndex::new(&right)
+            .principal_profile_plane(0, right.len())
+            .map(|(plane, _)| plane),
         Some(PrincipalPlane::Right)
     );
     // The selector names the plane; the source is the plane's feature number,
@@ -440,23 +456,31 @@ fn top_component_frame_requires_a_complete_local_unmixed_record() {
     let mut shifted_right = right;
     shifted_right[layout::SOURCE..layout::SOURCE + 4].copy_from_slice(&5u32.to_le_bytes());
     assert_eq!(
-        CompactReferencePlaneIndex::new(&shifted_top).principal_profile_plane(0, top.len()),
+        CompactReferencePlaneIndex::new(&shifted_top)
+            .principal_profile_plane(0, top.len())
+            .map(|(plane, _)| plane),
         Some(PrincipalPlane::Top)
     );
     assert_eq!(
-        CompactReferencePlaneIndex::new(&shifted_right).principal_profile_plane(0, right.len()),
+        CompactReferencePlaneIndex::new(&shifted_right)
+            .principal_profile_plane(0, right.len())
+            .map(|(plane, _)| plane),
         Some(PrincipalPlane::Right)
     );
     let mut both_right = right.to_vec();
     both_right.extend_from_slice(&right);
     assert_eq!(
-        CompactReferencePlaneIndex::new(&both_right).principal_profile_plane(0, both_right.len()),
+        CompactReferencePlaneIndex::new(&both_right)
+            .principal_profile_plane(0, both_right.len())
+            .map(|(plane, _)| plane),
         Some(PrincipalPlane::Right)
     );
     let mut mixed = top.to_vec();
     mixed.extend_from_slice(&right);
     assert_eq!(
-        CompactReferencePlaneIndex::new(&mixed).principal_profile_plane(0, mixed.len()),
+        CompactReferencePlaneIndex::new(&mixed)
+            .principal_profile_plane(0, mixed.len())
+            .map(|(plane, _)| plane),
         None
     );
     let mut custom = top;
@@ -471,13 +495,17 @@ fn top_component_frame_requires_a_complete_local_unmixed_record() {
     let mut mixed = top.to_vec();
     mixed.extend_from_slice(&custom);
     assert_eq!(
-        CompactReferencePlaneIndex::new(&mixed).principal_profile_plane(0, mixed.len()),
+        CompactReferencePlaneIndex::new(&mixed)
+            .principal_profile_plane(0, mixed.len())
+            .map(|(plane, _)| plane),
         None
     );
     // A Right selector with the Top matrix is no principal record.
     record[layout::SELECTOR] = 1;
     assert_eq!(
-        CompactReferencePlaneIndex::new(&record).principal_profile_plane(0, record.len()),
+        CompactReferencePlaneIndex::new(&record)
+            .principal_profile_plane(0, record.len())
+            .map(|(plane, _)| plane),
         None
     );
 }
@@ -512,12 +540,16 @@ fn padded_principal_component_record_names_its_plane_by_the_selector() {
     // there holds it whole.
     for start in [0, layout::TIME_STAMP] {
         assert_eq!(
-            index.principal_profile_plane(start, record.len()),
+            index
+                .principal_profile_plane(start, record.len())
+                .map(|(plane, _)| plane),
             Some(PrincipalPlane::Right)
         );
     }
     assert_eq!(
-        index.principal_profile_plane(layout::TIME_STAMP + 1, record.len()),
+        index
+            .principal_profile_plane(layout::TIME_STAMP + 1, record.len())
+            .map(|(plane, _)| plane),
         None
     );
 }
@@ -563,4 +595,143 @@ fn own_declared_record_after_the_lane_class_name_is_the_profile_source() {
     let index = CompactReferencePlaneIndex::new(&unnamed);
     assert_eq!(index.profile_source_route(0, 0, unnamed.len()), None);
     assert!(!index.holds_plane_record(0, unnamed.len()));
+}
+
+/// A principal-plane component record with the selector `selector`, the
+/// row-major matrix `matrix`, a zero translation and the scale `1`, then the
+/// trailer kind `4` and sentinel, or `00 01 00`, the flag byte `1`, the
+/// second rotation `second`, a zero translation, the scale `1`, one zero byte
+/// and the trailer.
+fn principal_record_bytes(selector: u32, matrix: [f64; 9], second: Option<[f64; 9]>) -> Vec<u8> {
+    use crate::layout::compact_principal_plane_component as layout;
+    let mut record = vec![0u8; layout::TRAILER_RESERVED];
+    record[layout::SOURCE..layout::SOURCE + 4].copy_from_slice(&3u32.to_le_bytes());
+    record[layout::SELECTOR..layout::SELECTOR + 4].copy_from_slice(&selector.to_le_bytes());
+    record[layout::MATRIX_PRESENT] = 1;
+    for (index, value) in matrix.into_iter().chain([0.0, 0.0, 0.0, 1.0]).enumerate() {
+        let offset = layout::BASIS + index * 8;
+        record[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    match second {
+        Some(rotation) => {
+            record.extend([0, 1, 0, 1]);
+            for value in rotation.into_iter().chain([0.0, 0.0, 0.0, 1.0]) {
+                record.extend(value.to_le_bytes());
+            }
+            record.push(0);
+        }
+        None => record.extend([0; 3]),
+    }
+    record.extend(4u32.to_le_bytes());
+    record.extend([0xff; 4]);
+    record.extend([0; 8]);
+    record
+}
+
+/// A principal-plane component record whose matrix turns the principal axes
+/// about the plane's normal gives the turned axes as the sketch axes on the
+/// plane the selector names, in the single-frame form and in the form whose
+/// second frame is a rotation about the normal (`sldprt.md` §2). A matrix
+/// with another normal, or a second rotation that tilts the normal, gives
+/// none.
+#[test]
+fn turned_principal_record_gives_its_axes_on_the_named_plane() {
+    // Top turned a quarter turn: u = (0,0,-1), v = (-1,0,0), n = (0,1,0).
+    let top_turned = [0.0, -1.0, 0.0, 0.0, 0.0, 1.0, -1.0, 0.0, 0.0];
+    // Right turned a quarter turn: u = (0,-1,0), v = (0,0,-1), n = (1,0,0).
+    let right_turned = [-0.0, -0.0, 1.0, -1.0, 0.0, 0.0, 0.0, -1.0, 0.0];
+    let quarter_turn = [0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let half_turn_about_u = [1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0];
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let top = Some((
+        PrincipalPlane::Top,
+        (
+            origin,
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, -1.0),
+        ),
+    ));
+    let right = Some((
+        PrincipalPlane::Right,
+        (
+            origin,
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, -1.0, 0.0),
+        ),
+    ));
+    for (selector, matrix, second, expected) in [
+        (2, top_turned, None, top),
+        (2, top_turned, Some(quarter_turn), top),
+        (1, right_turned, Some(quarter_turn), right),
+        (2, top_turned, Some(half_turn_about_u), None),
+        (1, top_turned, None, None),
+        (2, right_turned, Some(quarter_turn), None),
+    ] {
+        let record = principal_record_bytes(selector, matrix, second);
+        let index = CompactReferencePlaneIndex::new(&record);
+        assert_eq!(
+            index.principal_profile_plane(0, record.len()),
+            expected,
+            "selector {selector}, second {second:?}"
+        );
+    }
+    // The principal matrix gives the principal frame bit for bit, also where
+    // it stores negative zeros.
+    let right_principal = [-0.0, 0.0, 1.0, -0.0, 1.0, 0.0, -1.0, 0.0, 0.0];
+    let record = principal_record_bytes(1, right_principal, None);
+    let (plane, (origin, normal, u_axis)) = CompactReferencePlaneIndex::new(&record)
+        .principal_profile_plane(0, record.len())
+        .expect("principal Right record");
+    let principal = principal_sketch_frame(PrincipalPlane::Right);
+    assert_eq!(plane, PrincipalPlane::Right);
+    assert_eq!((origin, normal, u_axis), principal);
+    assert_eq!(
+        [u_axis.x, u_axis.y, u_axis.z].map(f64::to_bits),
+        [principal.2.x, principal.2.y, principal.2.z].map(f64::to_bits)
+    );
+    // A record that ends past the interval gives none.
+    let record = principal_record_bytes(2, top_turned, Some(quarter_turn));
+    let index = CompactReferencePlaneIndex::new(&record);
+    assert_eq!(index.principal_profile_plane(0, record.len() - 9), None);
+    // Records of one plane with different axes give none.
+    let principal_top = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0];
+    let mixed = [
+        principal_record_bytes(2, principal_top, None),
+        principal_record_bytes(2, top_turned, None),
+    ]
+    .concat();
+    assert_eq!(
+        CompactReferencePlaneIndex::new(&mixed).principal_profile_plane(0, mixed.len()),
+        None
+    );
+}
+
+/// A single-frame component frame record places its profile with the
+/// trailer-kind word `4` or `3`; other kind words give no record.
+#[test]
+fn component_frame_record_reads_trailer_kinds_four_and_three() {
+    let record = component_record([
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, -0.026,
+    ]);
+    let expected = (
+        Point3::new(0.0, 26.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
+    for (kind, placed) in [(4u32, true), (3, true), (2, false), (5, false)] {
+        let mut payload = record.clone();
+        payload[122..126].copy_from_slice(&kind.to_le_bytes());
+        let index = CompactReferencePlaneIndex::new(&payload);
+        let end = payload.len();
+        assert_eq!(
+            index.profile_component_frame(0, 0, end),
+            placed.then_some(expected),
+            "trailer kind {kind}"
+        );
+        assert_eq!(
+            index.profile_source(0, 0, end),
+            placed.then_some(89),
+            "trailer kind {kind}"
+        );
+    }
 }

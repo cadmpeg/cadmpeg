@@ -4346,9 +4346,9 @@ Parsed by:
 | 15 | 72 | `basis` | `f64[9]` | little | spec | Row-major; the columns are the sketch's u-axis, v-axis and normal. |
 | 87 | 24 | `translation` | `f64[3]` | little | spec | Metres; the sketch origin is -M*t. |
 | 111 | 8 | `scale` | `f64` | little | spec | has the fields of `compact_component_plane_frame` · value `1.0` |
-| 119 | 3 | `trailer_reserved` | `bytes[3]` | little | spec | Three zero bytes, the trailer-kind word `4`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1` · value `[0, 0, 0]` |
-| 122 | 4 | `trailer_kind` | `u32` | little | spec | Three zero bytes, the trailer-kind word `4`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1` · value `4` |
-| 126 | 4 | `trailer_sentinel` | `u32` | little | spec | Three zero bytes, the trailer-kind word `4`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1` · value `4294967295` |
+| 119 | 3 | `trailer_reserved` | `bytes[3]` | little | spec | Three zero bytes, the trailer-kind word `4` or `3`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1` · value `[0, 0, 0]` |
+| 122 | 4 | `trailer_kind` | `u32` | little | spec | `4` or `3`. |
+| 126 | 4 | `trailer_sentinel` | `u32` | little | spec | Three zero bytes, the trailer-kind word `4` or `3`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1` · value `4294967295` |
 
 Unstated regions:
 

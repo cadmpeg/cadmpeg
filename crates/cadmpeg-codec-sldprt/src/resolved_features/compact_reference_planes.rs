@@ -31,13 +31,22 @@ struct ComponentFrame {
     inward: bool,
 }
 
+/// A principal-plane component record: the plane its selector names, the
+/// sketch frame its matrix stores on that plane, and the end of the record.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PrincipalRecord {
+    plane: crate::classification::PrincipalPlane,
+    frame: PlaneFrame,
+    end: usize,
+}
+
 pub(crate) struct CompactReferencePlaneIndex {
     payload_len: usize,
     /// The end of the lane's first `moCompRefPlane_c` class name.
     class_end: Option<usize>,
     declared: Vec<(usize, u32)>,
     component_frames: Vec<(usize, ComponentFrame)>,
-    principal_components: Vec<(usize, crate::classification::PrincipalPlane)>,
+    principal_components: Vec<(usize, PrincipalRecord)>,
 }
 
 /// Where a profile's plane reference source came from (`profile_source`).
@@ -80,14 +89,6 @@ impl CompactReferencePlaneIndex {
             if !matches!(payload[offset], 2..=4) {
                 continue;
             }
-            if let Some(start) = offset.checked_sub(122) {
-                if let Some(bytes) = payload.get(start..start + COMPACT_COMPONENT_PLANE_RECORD_LEN)
-                {
-                    if let Some(plane) = compact_principal_reference_plane_record(bytes) {
-                        principal_components.push((start, plane));
-                    }
-                }
-            }
             for kind_offset in [
                 component_frame::TRAILER_KIND,
                 second_translation::TRAILER_KIND,
@@ -97,11 +98,16 @@ impl CompactReferencePlaneIndex {
                     if let Some(record) = component_frame_record(payload, start) {
                         component_frames.push((start, record));
                     }
+                    if let Some(record) = principal_record(payload, start) {
+                        principal_components.push((start, record));
+                    }
                 }
             }
         }
         component_frames.sort_by_key(|(start, _)| *start);
         component_frames.dedup_by_key(|(start, _)| *start);
+        principal_components.sort_by_key(|(start, _)| *start);
+        principal_components.dedup_by_key(|(start, _)| *start);
         Self {
             payload_len: payload.len(),
             class_end,
@@ -111,24 +117,30 @@ impl CompactReferencePlaneIndex {
         }
     }
 
-    /// The principal plane that every principal-plane component record of
-    /// `[start, end)` names, when the interval holds at least one and no custom
-    /// component frame (`sldprt.md` §2).
+    /// The principal plane and the sketch frame that every principal-plane
+    /// component record lying wholly in `[start, end)` gives, when the
+    /// interval holds at least one and no custom component frame
+    /// (`sldprt.md` §2).
     pub(super) fn principal_profile_plane(
         &self,
         start: usize,
         end: usize,
-    ) -> Option<crate::classification::PrincipalPlane> {
+    ) -> Option<(crate::classification::PrincipalPlane, PlaneFrame)> {
         if self.component_frames_in(start, end).next().is_some() {
             return None;
         }
-        unique_indexed_value(records_in_range(
+        let mut placements = records_in_range(
             &self.principal_components,
             start,
             end,
             COMPACT_COMPONENT_PLANE_RECORD_LEN,
             |(offset, _)| *offset,
-        ))
+        )
+        .iter()
+        .filter(|(_, record)| record.end <= end)
+        .map(|(_, record)| (record.plane, record.frame));
+        let first = placements.next()?;
+        placements.all(|other| other == first).then_some(first)
     }
 
     pub(super) fn has_component_frame(&self, start: usize, end: usize) -> bool {
@@ -344,46 +356,91 @@ fn unique_indexed_value<T: Copy + PartialEq>(records: &[(usize, T)]) -> Option<T
     Some(*first)
 }
 
-fn compact_principal_reference_plane_record(
-    bytes: &[u8],
-) -> Option<crate::classification::PrincipalPlane> {
-    let source = View::u32_le_at(bytes, principal_component::SOURCE)?;
-    let selector = View::u32_le_at(bytes, principal_component::SELECTOR)?;
-    if source == 0
-        || !matches!(selector, 1 | 2)
+/// The principal-plane component record that starts at `start` (`sldprt.md`
+/// §2): a nonzero u32 at +0, the selector `2` (Top) or `1` (Right), the
+/// matrix-present byte `1`, a row-major orthonormal right-handed matrix whose
+/// normal column is the normal of the plane the selector names, a zero
+/// translation and the scale `1`, then the trailer or a second frame. The
+/// matrix's u-axis and v-axis columns are the sketch's axes: the principal
+/// frame's axes, or these axes turned about the normal.
+fn principal_record(payload: &[u8], start: usize) -> Option<PrincipalRecord> {
+    use crate::classification::PrincipalPlane;
+    let bytes = payload.get(start..)?;
+    let plane = match View::u32_le_at(bytes, principal_component::SELECTOR)? {
+        2 => PrincipalPlane::Top,
+        1 => PrincipalPlane::Right,
+        _ => return None,
+    };
+    if View::u32_le_at(bytes, principal_component::SOURCE)? == 0
         || bytes.get(principal_component::RESERVED..principal_component::SELECTOR) != Some(&[0; 2])
         || bytes.get(principal_component::MATRIX_PRESENT) != Some(&1)
-        || bytes.get(principal_component::TRAILER_RESERVED..principal_component::TRAILER_KIND)
-            != Some(&[0; 3])
-        || !matches!(
-            View::u32_le_at(bytes, principal_component::TRAILER_KIND),
-            Some(2..=4)
-        )
-        || View::u32_le_at(bytes, principal_component::TRAILER_SENTINEL) != Some(u32::MAX)
+        || read_vector(bytes, principal_component::TRANSLATION)? != [0.0; 3]
+        || View::f64_le_at(bytes, principal_component::SCALE) != Some(1.0)
     {
         return None;
     }
-    // The selector names the plane. The nonzero u32 at +0 is the plane's
-    // feature number, which differs between parts, or the time stamp of the
-    // padded form (`sldprt.md` §2).
-    let plane = if selector == 2 {
-        crate::classification::PrincipalPlane::Top
+    let (origin, normal, _) = principal_sketch_frame(plane);
+    let (_, stored_normal, u_axis) =
+        axes_frame(read_matrix(bytes, principal_component::BASIS)?, [0.0; 3])?;
+    if stored_normal != normal {
+        return None;
+    }
+    let len = if bytes.get(second_rotation::SECOND_MARKER..second_rotation::SECOND_FLAG)
+        == Some(&[0, 1, 0])
+    {
+        principal_second_frame_len(bytes)?
     } else {
-        crate::classification::PrincipalPlane::Right
+        let bytes = bytes.get(..principal_component::LEN)?;
+        principal_trailer(
+            bytes,
+            principal_component::TRAILER_RESERVED,
+            principal_component::TRAILER_KIND,
+            principal_component::TRAILER_SENTINEL,
+        )
+        .then_some(principal_component::LEN)?
     };
-    let (origin, normal, u_axis) = principal_sketch_frame(plane);
-    let v_axis = normal.cross(u_axis);
-    [
-        u_axis.x, v_axis.x, normal.x, u_axis.y, v_axis.y, normal.y, u_axis.z, v_axis.z, normal.z,
-        origin.x, origin.y, origin.z, 1.0,
-    ]
-    .into_iter()
-    .enumerate()
-    .all(|(index, expected)| {
-        View::f64_le_at(bytes, principal_component::BASIS + index * 8)
-            .is_some_and(|value| value == expected)
+    // A stored `-0.0` component becomes `0.0`, so that the principal matrix
+    // gives the principal frame bit for bit.
+    let u_axis = Vector3::new(u_axis.x + 0.0, u_axis.y + 0.0, u_axis.z + 0.0);
+    Some(PrincipalRecord {
+        plane,
+        frame: (origin, normal, u_axis),
+        end: start + len,
     })
-    .then_some(plane)
+}
+
+/// The length of a principal-plane component record whose first frame is
+/// followed by `00 01 00` and the second frame of
+/// `compact_component_plane_second_rotation`: the flag byte `1`, a rotation
+/// about the normal of the first frame, a zero translation and the scale `1`,
+/// then one zero byte and the trailer.
+fn principal_second_frame_len(bytes: &[u8]) -> Option<usize> {
+    if bytes.get(second_rotation::SECOND_FLAG) != Some(&1) {
+        return None;
+    }
+    let (_, normal, _) = axes_frame(read_matrix(bytes, second_rotation::SECOND_BASIS)?, [0.0; 3])?;
+    let bytes = bytes.get(..second_rotation::LEN)?;
+    (normal == Vector3::new(0.0, 0.0, 1.0)
+        && read_vector(bytes, second_rotation::SECOND_TRANSLATION)? == [0.0; 3]
+        && View::f64_le_at(bytes, second_rotation::SECOND_SCALE) == Some(1.0)
+        && principal_trailer(
+            bytes,
+            second_rotation::TRAILER_RESERVED,
+            second_rotation::TRAILER_KIND,
+            second_rotation::TRAILER_SENTINEL,
+        ))
+    .then_some(second_rotation::LEN)
+}
+
+/// Whether a principal-plane trailer holds zero bytes from `reserved` to
+/// `kind`, the trailer-kind word `2`, `3` or `4` at `kind` and the sentinel
+/// `0xffffffff` at `sentinel`.
+fn principal_trailer(bytes: &[u8], reserved: usize, kind: usize, sentinel: usize) -> bool {
+    bytes
+        .get(reserved..kind)
+        .is_some_and(|zeros| zeros.iter().all(|byte| *byte == 0))
+        && matches!(View::u32_le_at(bytes, kind), Some(2..=4))
+        && View::u32_le_at(bytes, sentinel) == Some(u32::MAX)
 }
 
 fn compact_declared_reference_plane_record(bytes: &[u8]) -> Option<u32> {
@@ -469,7 +526,10 @@ fn matrix_frame_record(bytes: &[u8]) -> Option<(usize, PlaneFrame, bool)> {
         let trailer = bytes.get(..component_frame::LEN)?;
         (trailer.get(component_frame::TRAILER_RESERVED..component_frame::TRAILER_KIND)
             == Some(&[0; 3])
-            && View::u32_le_at(trailer, component_frame::TRAILER_KIND) == Some(4)
+            && matches!(
+                View::u32_le_at(trailer, component_frame::TRAILER_KIND),
+                Some(3 | 4)
+            )
             && View::u32_le_at(trailer, component_frame::TRAILER_SENTINEL) == Some(u32::MAX))
         .then_some((component_frame::LEN, false))?
     };

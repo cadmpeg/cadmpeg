@@ -1365,13 +1365,13 @@ fn resolved_support_component_frame(
     coplanar_plane_frames(reference.as_tuple(), component).then_some(component)
 }
 
-/// The principal plane, and its frame, that the principal-plane component
-/// records of a profile name (`sldprt.md` §2): the profile's own plane record,
-/// which decides over the reference of the preceding object and the lane
-/// default. A profile whose own object holds a declared or component source
-/// record keeps that source, unless the source is the declared Front plane
-/// (feature number 2 or 3); a custom component frame from the preceding object
-/// on keeps its frame.
+/// The principal plane, and the sketch frame on it, that the principal-plane
+/// component records of a profile give (`sldprt.md` §2): the profile's own
+/// plane record, which decides over the reference of the preceding object and
+/// the lane default. A profile whose own object holds a declared or component
+/// source record keeps that source, unless the source is the declared Front
+/// plane (feature number 2 or 3); a custom component frame from the preceding
+/// object on keeps its frame.
 pub(super) fn principal_profile_frame(
     plane_frames: &HashMap<u32, SketchPlaneFrame>,
     plane_index: &CompactReferencePlaneIndex,
@@ -1382,7 +1382,7 @@ pub(super) fn principal_profile_frame(
     (Point3, Vector3, Vector3),
     crate::classification::PrincipalPlane,
 )> {
-    let plane = plane_index.principal_profile_plane(start, end)?;
+    let (plane, frame) = plane_index.principal_profile_plane(start, end)?;
     if plane_index.has_component_frame(context_start.min(start), end) {
         return None;
     }
@@ -1399,12 +1399,8 @@ pub(super) fn principal_profile_frame(
                         )
             })
     };
-    (plane_index.reference_source(start, end).is_none() || declared_front()).then(|| {
-        (
-            super::compact_reference_planes::principal_sketch_frame(plane),
-            plane,
-        )
-    })
+    (plane_index.reference_source(start, end).is_none() || declared_front())
+        .then_some((frame, plane))
 }
 
 #[cfg(test)]
