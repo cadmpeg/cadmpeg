@@ -22,7 +22,7 @@ use crate::layout::{
 };
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputLane, SketchInputEntity};
-use cadmpeg_core::decode::{index_from_u64, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
@@ -615,10 +615,11 @@ pub(super) fn unresolved_handle_reason(
     let Some(ListedRecord::Curve { sketch, .. }) = lists.record(offset) else {
         return "sketch-curve-record-not-listed";
     };
-    if offset
-        .checked_add(SELECTOR)
-        .and_then(|at| View::u16_le_at(payload, at))
-        .is_some_and(|selector| selector & SELECTOR_OPEN_BIT != 0)
+    if !external_record(payload, offset)
+        && offset
+            .checked_add(SELECTOR)
+            .and_then(|at| View::u16_le_at(payload, at))
+            .is_some_and(|selector| selector & SELECTOR_OPEN_BIT != 0)
     {
         return "curve-index-selector-bit-0-unresolved";
     }
@@ -684,17 +685,19 @@ pub(super) fn identifier_trailer_line(payload: &[u8], offset: usize) -> bool {
 /// Whether bit 3 of the selector of the record at `offset` is set: the
 /// record is construction geometry.
 pub(super) fn construction_record(payload: &[u8], offset: usize) -> bool {
-    offset
-        .checked_add(SELECTOR)
-        .and_then(|at| View::u16_le_at(payload, at))
-        .is_some_and(|selector| selector & SELECTOR_CONSTRUCTION_BIT != 0)
+    !external_record(payload, offset)
+        && offset
+            .checked_add(SELECTOR)
+            .and_then(|at| View::u16_le_at(payload, at))
+            .is_some_and(|selector| selector & SELECTOR_CONSTRUCTION_BIT != 0)
 }
 
 /// Why the record at `offset` is no entity of its sketch: a text's record;
-/// a listed point record, or a listed line record, whose selector has bit 0
-/// set; or a listed point record of type 2 or 19, or of type 6 or 8 under
-/// [`Helper::PointType`]. An external record (`sgExtEnt_c` at +35) is
-/// none. `classes` names the classes of the lane's archive by index.
+/// a listed point record whose selector has bit 0 set; or a listed point
+/// record of type 2 or 19, or of type 6 or 8 under [`Helper::PointType`]. A
+/// curve record is none: those with selector bit 0 set are open item EV-27.
+/// An external record (`sgExtEnt_c` at +35) is none. `classes` names the
+/// classes of the lane's archive by index.
 pub(super) fn helper_record(
     payload: &[u8],
     lists: &SketchRecordLists,
@@ -708,11 +711,10 @@ pub(super) fn helper_record(
         return Some(Helper::Stated);
     }
     lists.record(offset)?;
-    let open = View::u16_le_at(payload, offset.checked_add(SELECTOR)?)? & SELECTOR_OPEN_BIT != 0;
-    if let Some(fields) = curve_fields(payload, offset) {
-        let sense = View::i32_le_at(payload, fields.checked_add(SENSE)?)?;
-        return (open && sense & LINE_TYPE_MASK == 0).then_some(Helper::Stated);
+    if curve_fields(payload, offset).is_some() {
+        return None;
     }
+    let open = View::u16_le_at(payload, offset.checked_add(SELECTOR)?)? & SELECTOR_OPEN_BIT != 0;
     if open && point_fields(payload, offset).is_some() {
         return Some(Helper::Stated);
     }
@@ -905,9 +907,8 @@ fn spline_end(degree: u32, knots: &[f64], poles: &[[f64; 2]], end: bool) -> Opti
     points.get(p).copied()
 }
 
-/// One loss for each spline record of `lanes` on which no marker stands and
-/// whose spline does not read. A record a marker stands on charges its
-/// loss with its marker.
+/// One loss for each spline record of `lanes` that gives no sketch curve
+/// ([`spline_failure`]): the one place that charges such a record.
 pub(crate) fn report_unread_splines(
     lanes: &[FeatureInputLane],
     cache: &LaneScanCache<'_>,
@@ -917,16 +918,9 @@ pub(crate) fn report_unread_splines(
         let Some(cached) = cache.get(lane) else {
             continue;
         };
-        let markers = lane
-            .sketch_entities
-            .iter()
-            .filter_map(|marker| index_from_u64(marker.offset()))
-            .collect::<HashSet<_>>();
-        for offset in cached.record_lists().curves_in(0..usize::MAX) {
-            if markers.contains(&offset) {
-                continue;
-            }
-            if let Some(Err(reason)) = spline_record(&lane.native_payload, offset) {
+        let lists = cached.record_lists();
+        for offset in lists.curves_in(0..usize::MAX) {
+            if let Some(reason) = spline_failure(&lane.native_payload, lists, offset) {
                 losses.push(SldprtLossCode::SketchSplineRecordUnread.note(format!(
                     "Sketch curve record at {offset} of lane {} states a spline that gives no sketch curve: {reason}",
                     lane.id
@@ -936,9 +930,34 @@ pub(crate) fn report_unread_splines(
     }
 }
 
-/// Whether the record at `offset` states a spline whose record reads.
-pub(super) fn spline_reads(payload: &[u8], offset: usize) -> bool {
-    matches!(spline_record(payload, offset), Some(Ok(_)))
+/// Why the spline record at `offset` gives no sketch curve, read on its
+/// point records in metres: its record does not read, its knots and
+/// control points form no NURBS curve, or the curve misses its fit and
+/// endpoint point records. `None` for a record that states no spline and
+/// for a spline that reads.
+fn spline_failure(
+    payload: &[u8],
+    lists: &SketchRecordLists,
+    offset: usize,
+) -> Option<&'static str> {
+    let spline = spline_record(payload, offset)?;
+    let ListedRecord::Curve { sketch, .. } = lists.record(offset)? else {
+        return spline.err();
+    };
+    let selector = View::u16_le_at(payload, offset.checked_add(SELECTOR)?)?;
+    let metres = |[u, v]: [f64; 2]| Some(Point2::new(u, v));
+    match read_spline_entity(
+        payload,
+        offset,
+        sketch,
+        selector,
+        spline,
+        &|_| true,
+        &metres,
+    ) {
+        Err(ChordConflict::SplineUnread(reason)) => Some(reason),
+        _ => None,
+    }
 }
 
 /// The entity a listed record gives the marker that stands on it.
@@ -1115,7 +1134,7 @@ fn read_listed_entity(
         };
     }
     let (start, end, center, counterclockwise) = match curve_form(payload, offset) {
-        None => return unread_form_conflict(payload, offset).map(Err),
+        None => return unread_form_conflict(payload, lists, offset).map(Err),
         Some(CurveForm::Line { start, end }) => {
             let start = sketch.point(start).filter(|&at| owns(at))?;
             let end = sketch.point(end).filter(|&at| owns(at))?;
@@ -1291,23 +1310,28 @@ pub(crate) fn unchecked_record_conflict(
     match curve_form(payload, offset) {
         Some(CurveForm::Arc { .. }) => Some(ChordConflict::Unchecked),
         Some(CurveForm::Line { .. }) => None,
-        None => unread_form_conflict(payload, offset),
+        None => unread_form_conflict(payload, lists, offset),
     }
 }
 
 /// The conflict of a curve record that [`curve_form`] does not read: `None`
 /// when the low half of its sense word is `0`, [`ChordConflict::Unchecked`]
-/// for a spline that reads, and otherwise by its sense word and selector.
-fn unread_form_conflict(payload: &[u8], offset: usize) -> Option<ChordConflict> {
+/// for a spline that reads, [`ChordConflict::SplineUnread`] for one that does
+/// not ([`spline_failure`]), and otherwise by its sense word and selector.
+fn unread_form_conflict(
+    payload: &[u8],
+    lists: &SketchRecordLists,
+    offset: usize,
+) -> Option<ChordConflict> {
     let fields = curve_fields(payload, offset)?;
     let sense = View::i32_le_at(payload, fields.checked_add(SENSE)?)?;
     if sense & LINE_TYPE_MASK == 0 {
         return None;
     }
     if sense == SPLINE_SENSE {
-        return Some(match read_spline(payload, fields) {
-            Ok(_) => ChordConflict::Unchecked,
-            Err(reason) => ChordConflict::SplineUnread(reason),
+        return Some(match spline_failure(payload, lists, offset) {
+            None => ChordConflict::Unchecked,
+            Some(reason) => ChordConflict::SplineUnread(reason),
         });
     }
     if sense != COUNTERCLOCKWISE && sense != CLOCKWISE {

@@ -209,6 +209,9 @@ pub(in crate::design_v11) struct Helpers {
     /// The helper records that no profile curve and no relation but those
     /// of [`Self::relations`] names.
     pub(in crate::design_v11) records: Vec<SketchEntityId>,
+    /// Those of [`Self::records`] that are point records of type 6 or 8
+    /// ([`Helper::PointType`]).
+    pub(in crate::design_v11) point_types: Vec<SketchEntityId>,
     /// The points the decoder derived whose roles are all on those helper
     /// curves.
     pub(in crate::design_v11) derived: Vec<SketchEntityId>,
@@ -219,33 +222,16 @@ pub(in crate::design_v11) struct Helpers {
 /// The helpers of a sketch: its helper entities that no profile curve of
 /// `uses` and no relation of `constraints` names other than a native
 /// relation without a value, and the points of `derived` whose roles are all
-/// on those helper curves. A point record of [`Helper::PointType`] is a
-/// helper only where no curve record of the sketch that is no helper ends or
-/// centres on it.
+/// on those helper curves.
 pub(super) fn sketch_helpers<'a>(
     entities: &[&sketches::SketchEntity],
     derived: impl Iterator<Item = &'a SketchEntity<Planar>>,
     uses: &HashSet<&SketchEntityId>,
     constraints: &[SketchConstraint<Planar>],
 ) -> Helpers {
-    let held = entities
-        .iter()
-        .filter(|entity| entity.helper.is_none())
-        .flat_map(|entity| entity.endpoint_refs.iter().chain(&entity.center_ref))
-        .map(String::as_str)
-        .collect::<HashSet<_>>();
-    let helper = |entity: &&&sketches::SketchEntity| match entity.helper {
-        Some(Helper::Stated) => true,
-        Some(Helper::PointType) => entity
-            .native_ref
-            .as_deref()
-            .is_none_or(|record| !held.contains(record)),
-        None => false,
-    };
     let candidates = entities
         .iter()
-        .filter(helper)
-        .filter(|entity| !uses.contains(entity.id()))
+        .filter(|entity| entity.helper.is_some() && !uses.contains(entity.id()))
         .map(|entity| entity.id().as_str())
         .collect::<HashSet<_>>();
     if candidates.is_empty() {
@@ -270,12 +256,19 @@ pub(super) fn sketch_helpers<'a>(
         }
     }
     let free = |id: &SketchEntityId| !uses.contains(id) && !named.contains(id.as_str());
-    let records = entities
+    let helpers = entities
         .iter()
-        .filter(helper)
-        .filter(|entity| free(entity.id()))
+        .filter(|entity| entity.helper.is_some() && free(entity.id()))
+        .collect::<Vec<_>>();
+    let records = helpers
+        .iter()
         .map(|entity| entity.id().clone())
         .collect::<Vec<_>>();
+    let point_types = helpers
+        .iter()
+        .filter(|entity| entity.helper == Some(Helper::PointType))
+        .map(|entity| entity.id().clone())
+        .collect();
     let curves = records.iter().collect::<HashSet<_>>();
     let derived = derived
         .filter(|point| {
@@ -287,6 +280,7 @@ pub(super) fn sketch_helpers<'a>(
         .collect();
     Helpers {
         records,
+        point_types,
         derived,
         relations,
     }
@@ -299,9 +293,10 @@ fn bare(relation: &SketchRelation<Planar>) -> bool {
 
 /// Leave out of `design` the helpers of `helpers` that it holds and that
 /// nothing else in it names, the relations of `helpers.relations` that name
-/// only entities left out, and the roles on those entities. A helper that a
-/// relation still names stays, and so does a derived point with a role on a
-/// curve that stays. The entities and the relations left out.
+/// only entities left out, and the roles on those entities. A helper stays
+/// where a relation still names it, where it holds a role on a curve that
+/// stays, and, for a point record of type 6 or 8, where a hole, a pattern, a
+/// sweep or a sheet metal feature picks its sketch as a whole. The entities and the relations left out.
 pub(in crate::design_v11) fn leave_out(
     design: &mut Design,
     helpers: &Helpers,
@@ -334,22 +329,45 @@ pub(in crate::design_v11) fn leave_out(
     let mut named = HashSet::new();
     strings(&rest, &mut named);
     strings(&value, &mut named);
+    let mut whole = HashSet::new();
+    for feature in value
+        .get("features")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let operation = &feature["definition"]["operation"];
+        if operation["kind"]
+            .as_str()
+            .is_some_and(|kind| POINT_CONSUMERS.contains(&kind))
+        {
+            picked_sketches(operation, &mut whole);
+        }
+    }
+    let point_types = helpers
+        .point_types
+        .iter()
+        .map(SketchEntityId::as_str)
+        .collect::<HashSet<_>>();
     let ids = design
         .sketch_entities
         .iter()
         .map(|entity| entity.id.as_str())
         .collect::<HashSet<_>>();
-    let mut gone = helpers
+    let listed = helpers
         .records
         .iter()
         .chain(&helpers.derived)
         .map(SketchEntityId::as_str)
-        .filter(|id| ids.contains(id) && !named.contains(*id))
         .collect::<HashSet<_>>();
-    let derived = helpers
-        .derived
+    let mut gone = design
+        .sketch_entities
         .iter()
-        .map(SketchEntityId::as_str)
+        .filter(|entity| {
+            !(point_types.contains(entity.id.as_str()) && whole.contains(entity.sketch.as_str()))
+        })
+        .map(|entity| entity.id.as_str())
+        .filter(|id| listed.contains(id) && !named.contains(*id))
         .collect::<HashSet<_>>();
     let mut dropped = HashSet::new();
     loop {
@@ -367,10 +385,10 @@ pub(in crate::design_v11) fn leave_out(
                 kept.extend(operands);
             }
         }
-        for point in &design.sketch_entities {
-            let id = point.id.as_str();
-            if derived.contains(id)
-                && point
+        for entity in &design.sketch_entities {
+            let id = entity.id.as_str();
+            if gone.contains(id)
+                && entity
                     .roles
                     .iter()
                     .any(|role| !gone.contains(role.of.as_str()))
@@ -414,6 +432,37 @@ pub(in crate::design_v11) fn leave_out(
     )
 }
 
+/// The operations that take the points of a sketch they pick as a whole:
+/// a hole's positions, a pattern's sketch points, a sweep's path and a sheet
+/// metal flange's sketch.
+const POINT_CONSUMERS: [&str; 4] = ["hole", "pattern", "sweep", "sheet_metal"];
+
+/// The sketches that a pick of `value` targets as a whole: each `target`
+/// of kind `sketch`, into `into`.
+fn picked_sketches(value: &serde_json::Value, into: &mut HashSet<String>) {
+    match value {
+        serde_json::Value::Array(items) => {
+            for item in items {
+                picked_sketches(item, into);
+            }
+        }
+        serde_json::Value::Object(fields) => {
+            if let Some(serde_json::Value::Object(target)) = fields.get("target") {
+                if let (Some("sketch"), Some(serde_json::Value::String(sketch))) = (
+                    target.get("kind").and_then(serde_json::Value::as_str),
+                    target.get("value"),
+                ) {
+                    into.insert(sketch.clone());
+                }
+            }
+            for item in fields.values() {
+                picked_sketches(item, into);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Every string and object key of `value`, into `into`.
 fn strings(value: &serde_json::Value, into: &mut HashSet<String>) {
     match value {
@@ -433,7 +482,7 @@ fn strings(value: &serde_json::Value, into: &mut HashSet<String>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{built_lines, leave_out, repeats, sketch_helpers, Helpers};
+    use super::{built_lines, leave_out, picked_sketches, repeats, Helpers};
     use crate::design_read::sketches::{
         self as read, Helper, SketchGeometry, SketchGeometryDefinition as Geometry,
     };
@@ -516,6 +565,7 @@ mod tests {
         ];
         let helpers = Helpers {
             records: vec![entity_id("helper-a"), entity_id("helper-b")],
+            point_types: Vec::new(),
             derived: Vec::new(),
             relations: vec![relation_id("only-a"), relation_id("b-and-kept")],
         };
@@ -643,27 +693,41 @@ mod tests {
         assert!(repeats(&[&dropped, &kept], &outside, |_| false, &mut Vec::new()).is_empty());
     }
 
-    /// A point record of an unproven helper type is a helper only where no
-    /// curve record ends on it.
+    /// A helper point record that holds a role on a curve that stays stays
+    /// with it.
     #[test]
-    fn a_point_type_helper_on_the_end_of_a_curve_stays() {
-        let mut end = read::SketchEntity::new(
-            entity_id("end"),
-            sketch(),
-            SketchGeometry::try_from(Geometry::Point {
-                position: Point2::new(0.0, 0.0),
-            })
-            .unwrap(),
-        );
-        end.native_ref = Some("synthetic:test:point#1".to_owned());
-        end.helper = Some(Helper::PointType);
-        let mut curve = line("curve", [0.0, 0.0], [0.0, 30.0]);
-        curve.endpoint_refs = vec!["synthetic:test:point#1".to_owned()];
-        let uses = std::collections::HashSet::new();
-        let helpers = sketch_helpers(&[&end, &curve], std::iter::empty(), &uses, &[]);
-        assert!(helpers.records.is_empty());
-        let helpers = sketch_helpers(&[&end], std::iter::empty(), &uses, &[]);
-        assert_eq!(helpers.records, [entity_id("end")]);
+    fn a_helper_point_on_a_curve_that_stays_stays() {
+        let mut design = Design::default();
+        let end = EntityRole {
+            of: entity_id("curve"),
+            role: DefiningRole::End,
+        };
+        design.sketch_entities = vec![point("curve", Vec::new()), point("helper", vec![end])];
+        let helpers = Helpers {
+            records: vec![entity_id("helper")],
+            point_types: Vec::new(),
+            derived: Vec::new(),
+            relations: Vec::new(),
+        };
+        let (entities, _) = leave_out(&mut design, &helpers);
+        assert!(entities.is_empty());
+        assert_eq!(design.sketch_entities.len(), 2);
+    }
+
+    /// The targets of kind `sketch` are the sketches picked as a whole; a
+    /// sketch feature's own operation is no pick.
+    #[test]
+    fn picked_sketches_are_the_sketch_targets_of_picks() {
+        let value = cadmpeg_core::json!({
+            "features": [
+                {"operation": {"kind": "sketch", "value": "s1"}},
+                {"picks": [{"target": {"kind": "sketch", "value": "s2"}},
+                           {"target": {"kind": "sketch_entity", "value": "e1"}}]}
+            ]
+        });
+        let mut whole = std::collections::HashSet::new();
+        picked_sketches(&value, &mut whole);
+        assert_eq!(whole, std::collections::HashSet::from(["s2".to_owned()]));
     }
 
     /// A derived point on a helper curve that a relation keeps stays with
@@ -683,6 +747,7 @@ mod tests {
         design.sketch_constraints = vec![bare("curve-and-kept", &["helper-curve", "kept"])];
         let helpers = Helpers {
             records: vec![entity_id("helper-curve")],
+            point_types: Vec::new(),
             derived: vec![entity_id("derived")],
             relations: vec![relation_id("curve-and-kept")],
         };

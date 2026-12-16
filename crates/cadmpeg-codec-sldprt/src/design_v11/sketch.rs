@@ -171,6 +171,9 @@ pub(super) struct Sketches {
     /// the readers of features that name the left-out curve or count its
     /// record.
     pub(super) merged: Vec<(SketchEntity<Planar>, SketchEntityId)>,
+    /// The point records that state a helper ([`sketches::Helper::Stated`]),
+    /// which a feature that takes a sketch's points does not take.
+    pub(super) stated_points: HashSet<SketchEntityId>,
     /// What the decoder read of each planar sketch besides its records.
     pub(super) stored: HashMap<SketchId, Stored>,
     /// The spatial sketches, each the operation of its owner.
@@ -1324,6 +1327,16 @@ fn restate(
         &constraints,
     );
     out.helpers.records.extend(sketch_helpers.records);
+    out.helpers.point_types.extend(sketch_helpers.point_types);
+    out.stated_points.extend(
+        entities
+            .iter()
+            .filter(|entity| {
+                entity.helper == Some(sketches::Helper::Stated)
+                    && matches!(entity.geometry.definition(), Geometry::Point { .. })
+            })
+            .map(|entity| entity.id().clone()),
+    );
     out.helpers.derived.extend(sketch_helpers.derived);
     out.helpers.relations.extend(sketch_helpers.relations);
     out.repeated.extend(repeated);

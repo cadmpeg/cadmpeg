@@ -168,6 +168,7 @@ pub(super) fn project<'a>(
             .collect(),
         entities: &sketches.entities,
         merged: &sketches.merged,
+        stated_points: &sketches.stated_points,
         stored: &sketches.stored,
         surfaces: &scope.geometry.surfaces,
         faces: &scope.geometry.faces,
@@ -467,16 +468,6 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         .map(|constraint| constraint.as_str().to_owned())
         .collect::<Vec<_>>();
     let mut notes = Vec::new();
-    if !sketches.ambiguous.is_empty() {
-        notes.push(SldprtLossCode::DesignSketchLocusAmbiguous.note(format!(
-            "{} points of sketch curves hold two or more point entities that the curve \
-             record names alike: a center the record names by its position alone, or a \
-             point record that two point entities hold; no point entity holds the role \
-             there, and a relation on such a point names a point minted there: {}",
-            sketches.ambiguous.len(),
-            listed(sketches.ambiguous.iter().cloned()),
-        )));
-    }
     if !sketches.repeated.is_empty() {
         notes.push(SldprtLossCode::DesignSketchCurveRepeated.note(format!(
                 "{} sketch curves whose state 0 record repeats a state 1 curve record of their \
@@ -563,6 +554,7 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         unplaced,
         native_relations,
         single_point,
+        ambiguous: sketches.ambiguous.clone(),
         rest: notes,
     }
 }
@@ -577,6 +569,7 @@ pub(super) struct SketchNotes {
     unplaced: Vec<String>,
     native_relations: Vec<String>,
     single_point: Vec<String>,
+    ambiguous: Vec<String>,
     rest: Vec<LossNote>,
 }
 
@@ -591,7 +584,7 @@ impl SketchNotes {
     pub(super) fn finish(self, gone: &HashSet<&str>) -> Vec<LossNote> {
         let present = |list: Vec<String>| {
             list.into_iter()
-                .filter(|text| !text.split(' ').next().is_some_and(|id| gone.contains(id)))
+                .filter(|text| !names_any(text, gone))
                 .collect::<Vec<_>>()
         };
         let native_entities = present(self.native_entities);
@@ -599,6 +592,7 @@ impl SketchNotes {
         let unplaced = present(self.unplaced);
         let native_relations = present(self.native_relations);
         let single_point = present(self.single_point);
+        let ambiguous = present(self.ambiguous);
         let mut notes = Vec::new();
         if !native_entities.is_empty() {
             notes.push(SldprtLossCode::DesignSketchEntityNative.note(format!(
@@ -643,9 +637,26 @@ impl SketchNotes {
                 )),
             );
         }
+        if !ambiguous.is_empty() {
+            notes.push(SldprtLossCode::DesignSketchLocusAmbiguous.note(format!(
+                "{} points of sketch curves hold two or more point entities that the curve \
+                 record names alike: a center the record names by its position alone, or a \
+                 point record that two point entities hold; no point entity holds the role \
+                 there, and a relation on such a point names a point minted there: {}",
+                ambiguous.len(),
+                listed(ambiguous.into_iter()),
+            )));
+        }
         notes.extend(self.rest);
         notes
     }
+}
+
+/// Whether `text` names one of the ids of `gone`: a word of it, between
+/// spaces, parentheses and commas, is one.
+pub(super) fn names_any(text: &str, gone: &HashSet<&str>) -> bool {
+    text.split([' ', '(', ')', ','])
+        .any(|word| gone.contains(word.trim_end_matches(':')))
 }
 
 /// The text naming the first [`NAMED_INSTANCES_PER_NOTE`] of `named`, and

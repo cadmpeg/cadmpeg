@@ -894,11 +894,11 @@ pub(crate) fn project(
     let (left_out, relations) = sketch::leave_out(&mut design, &sketches.helpers);
     if !left_out.is_empty() {
         losses.push(SldprtLossCode::DesignSketchHelperLeftOut.note(format!(
-            "{} sketch points and curves whose record states a helper (a text's record, a \
-             point or line record with selector bit 0 set, or a point record of type 2, 6, 8 \
-             or 19), or that the decoder derived on such a curve, leave the design, as nothing \
-             in it names them, with the {} native relations without a value that name only \
-             them: {}",
+            "{} sketch points and text records that state a helper (a text's record, a \
+             point record with selector bit 0 set, or a point record of type 2, 6, 8 or 19), \
+             or that the decoder derived on such a record, leave the design, as nothing in it \
+             names them and no curve that stays ends or centres on them, with the {} native \
+             relations without a value that name only them: {}",
             left_out.len(),
             relations.len(),
             typed::listed(left_out.iter().map(|id| id.as_str().to_owned())),
@@ -909,6 +909,7 @@ pub(crate) fn project(
         .map(SketchEntityId::as_str)
         .chain(relations.iter().map(SketchConstraintId::as_str))
         .collect::<HashSet<_>>();
+    losses.retain(|note| !(note_names_entity(note) && typed::names_any(&note.message, &gone)));
     losses.extend(sketch_notes.finish(&gone));
     let mut annotations = AnnotationBuilder::resume(between.annotations);
     for (feature, path) in &inferred {
@@ -1219,4 +1220,15 @@ fn current_state(at: Position, bodies: Vec<BodyId>, stale: bool) -> CurrentState
         },
         native_ref: None,
     }
+}
+
+/// Whether `note` is one an earlier stage charges for one sketch entity by
+/// name, which goes with the entity when the entity leaves the design.
+fn note_names_entity(note: &LossNote) -> bool {
+    [
+        SldprtLossCode::SketchHandleUnresolved,
+        SldprtLossCode::SketchLineDegenerate,
+    ]
+    .iter()
+    .any(|code| note.code == code.kind())
 }
