@@ -243,7 +243,7 @@ fn align_rigid_constructor_rejects_malformed_fields_types_and_truncation() {
     let records = crate::design::test_support::indexed_record_offsets_for_test(&fixture.bytes);
     for (guid, version) in [
         ("11111111-2222-3333-4444-555555555555", 2),
-        ("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 3),
+        ("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 1),
     ] {
         let wrong = motion_type(guid, version);
         assert!(exact_align_operation(
@@ -298,4 +298,32 @@ fn align_omitted_matrix_rejects_hidden_payload_and_changed_tail_length() {
         let records = crate::design::test_support::indexed_record_offsets_for_test(&fixture.bytes);
         assert!(exact_align_operation(&fixture.bytes, &records, &envelope, &types).is_none());
     }
+}
+
+#[test]
+fn align_version_three_retains_operands_options_and_matrix() {
+    use crate::design::decode::scopes::direct_face::exact_align_operation;
+    use crate::test_support::align::{align_motion_fixture, ALIGN_MOTION_MATRIX};
+
+    let mut fixture = align_motion_fixture(
+        DesignAlignForm::Extended,
+        [false; 2],
+        [true; 4],
+        0.625,
+        [7, 9],
+        false,
+        false,
+    );
+    let paired = fixture.bytes.len() - crate::layout::indexed_design_record_header::LEN;
+    fixture.bytes.splice(paired..paired, [0; 3]);
+    let envelope = decode_align_envelope(&fixture.bytes, &fixture.scope).unwrap();
+    let records = crate::design::test_support::indexed_record_offsets_for_test(&fixture.bytes);
+    let row = motion_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 3);
+    let types = std::collections::HashMap::from([(500, &row)]);
+    let operation = exact_align_operation(&fixture.bytes, &records, &envelope, &types).unwrap();
+    assert_eq!(operation.transform.rows(), ALIGN_MOTION_MATRIX);
+    let prefix = operation.prefix.unwrap();
+    assert_eq!(prefix.codes, [7, 9]);
+    assert!(prefix.full_references());
+    assert_eq!(prefix.leading.unwrap().scalar.get(), 0.625);
 }

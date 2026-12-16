@@ -196,7 +196,10 @@ pub(super) fn exact_align_operation(
         .ok()?
         .checked_sub(operation.relative_form_offset()?)?;
     if operation.form != direct_face::DesignMoveForm::Form4
-        || !rigid_transform_type_matches(bytes, start, class_types)
+        || !matches!(
+            rigid_transform_type_version(bytes, start, class_types),
+            Some(RIGID_TRANSFORM_TYPE_VERSION | RIGID_TRANSFORM_TYPE_VERSION_3)
+        )
     {
         return None;
     }
@@ -572,9 +575,6 @@ fn move_transform_at(
         matrix_omitted: false,
         leading,
     };
-    if form == direct_face::DesignMoveForm::Form2 && !prefix.full_references() {
-        return None;
-    }
     cursor = cursor.checked_add(4)?;
     prefix.matrix_omitted = match bytes.get(cursor)? {
         0 => false,
@@ -657,13 +657,14 @@ pub(super) fn move_transform_prefix_losses(
     operation: &DesignMoveOperation,
 ) -> Vec<LossNote> {
     let prefix_assumed = operation.prefix.as_ref().is_some_and(|prefix| {
-        prefix.leading.as_ref().is_some_and(|leading| {
-            leading.scalar.get() != 0.0
-                || leading
-                    .references
-                    .iter()
-                    .any(|reference| !matches!(reference, direct_face::DesignMoveReference::Null))
-        }) || prefix.codes != [0; 2] && !translation_direction_flag(scope, operation)
+        operation.form == direct_face::DesignMoveForm::Form2 && !prefix.full_references()
+            || prefix.leading.as_ref().is_some_and(|leading| {
+                leading.scalar.get() != 0.0
+                    || leading.references.iter().any(|reference| {
+                        !matches!(reference, direct_face::DesignMoveReference::Null)
+                    })
+            })
+            || prefix.codes != [0; 2] && !translation_direction_flag(scope, operation)
             || prefix
                 .references
                 .iter()
@@ -905,43 +906,56 @@ pub(crate) fn move_operation_links_hold(
             .and_then(move_face_prologue_form)
             .and_then(|form| {
                 Some((
-                    scope.byte_offset().checked_add(u64_from_index(form.transform_reference))?,
-                    scope.byte_offset().checked_add(u64_from_index(form.group_reference))?.checked_add(1)?,
+                    scope
+                        .byte_offset()
+                        .checked_add(u64_from_index(form.transform_reference))?,
+                    scope
+                        .byte_offset()
+                        .checked_add(u64_from_index(form.group_reference))?
+                        .checked_add(1)?,
                 ))
             });
         let transform_offset_valid = operation.transform_reference_offset.is_none_or(|offset| {
             if face {
                 face_offsets.is_some_and(|(expected, _)| offset == expected)
             } else {
-                [marked_move::TRANSFORM_REFERENCE, extended_move::TRANSFORM_REFERENCE]
-                    .into_iter()
-                    .any(|at| scope.byte_offset().checked_add(u64_from_index(at)) == Some(offset))
+                [
+                    marked_move::TRANSFORM_REFERENCE,
+                    extended_move::TRANSFORM_REFERENCE,
+                ]
+                .into_iter()
+                .any(|at| scope.byte_offset().checked_add(u64_from_index(at)) == Some(offset))
             }
         });
-        let marked_face_link = face && operation.transform_reference_offset.is_some() && transform_offset_valid;
+        let marked_face_link =
+            face && operation.transform_reference_offset.is_some() && transform_offset_valid;
         header.is_some_and(|header| {
             transform_offset_valid
                 && operation.face_group.as_ref().is_none_or(|group| {
                     face && face_offsets.is_some_and(|(_, expected)| group.offset == expected)
                 })
-                && (scope.reference_members().values().any(|index| *index == operation.transform_record_index)
+                && (scope
+                    .reference_members()
+                    .values()
+                    .any(|index| *index == operation.transform_record_index)
                     || marked_face_link)
                 && header.record_index == operation.transform_record_index
                 && (operation.form != direct_face::DesignMoveForm::Form4
-                    || operation.prefix.as_ref().is_some_and(|prefix| prefix.leading.is_some()))
+                    || operation
+                        .prefix
+                        .as_ref()
+                        .is_some_and(|prefix| prefix.leading.is_some()))
                 && operation.prefix.as_ref().is_none_or(|prefix| {
-                    (operation.form != direct_face::DesignMoveForm::Form2
-                        || prefix.full_references())
-                        && (!prefix.matrix_omitted
-                            || (operation.form == direct_face::DesignMoveForm::Form4
-                                || operation.form == direct_face::DesignMoveForm::Form5
-                                    && prefix.codes == [0; 2]
-                                    && prefix.leading.is_none()
-                                    && prefix.references.iter().all(|reference| {
-                                        matches!(reference, direct_face::DesignMoveReference::Null)
-                                    }))
-                                && operation.transform
-                                    == crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY)
+                    !prefix.matrix_omitted
+                        || (operation.form == direct_face::DesignMoveForm::Form4
+                            || operation.form == direct_face::DesignMoveForm::Form5
+                                && prefix.codes == [0; 2]
+                                && prefix.leading.is_none()
+                                && prefix.references.iter().all(|reference| {
+                                    matches!(reference, direct_face::DesignMoveReference::Null)
+                                }))
+                            && operation.transform
+                                == crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY
                 })
                 && operation.relative_form_offset().is_some_and(|offset| {
                     header.byte_offset.checked_add(u64_from_index(offset))

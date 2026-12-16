@@ -564,3 +564,64 @@ fn named_scale_fixture(
     bytes.extend_from_slice(&105u32.to_le_bytes());
     (bytes, position_at)
 }
+
+#[test]
+fn rigid_motion_retains_partial_reference_slots_and_options() {
+    use crate::records::feature::align::DesignAlignForm;
+    use crate::records::feature::direct_face::{DesignMoveForm, DesignMoveReference};
+    use crate::test_support::align::{align_motion_fixture, ALIGN_MOTION_MATRIX};
+
+    for mask in 0_u8..64 {
+        for typed in [false, true] {
+            let present: [bool; 6] = std::array::from_fn(|at| mask & (1 << at) != 0);
+            for form in [DesignMoveForm::Form2, DesignMoveForm::Form4] {
+                let mut fixture = align_motion_fixture(
+                    DesignAlignForm::Compact,
+                    [present[0], present[1]],
+                    [present[2], present[3], present[4], present[5]],
+                    0.625,
+                    [7, 9],
+                    false,
+                    typed,
+                );
+                fixture.bytes[fixture.form_offset..fixture.form_offset + 4]
+                    .copy_from_slice(&u32::from(form).to_le_bytes());
+                let operation = super::move_transform_at(
+                    &fixture.bytes,
+                    fixture.constructor_offset,
+                    fixture.bytes.len() - crate::layout::indexed_design_record_header::LEN,
+                    806,
+                )
+                .unwrap();
+                assert_eq!(operation.transform.rows(), ALIGN_MOTION_MATRIX);
+                assert_eq!(operation.form, form);
+                let prefix = operation.prefix.unwrap();
+                assert_eq!(prefix.codes, [7, 9]);
+                let leading = prefix.leading.unwrap();
+                assert_eq!(leading.scalar.get(), 0.625);
+                for (ordinal, reference) in leading
+                    .references
+                    .iter()
+                    .chain(&prefix.references)
+                    .enumerate()
+                {
+                    match reference {
+                        DesignMoveReference::Null => assert!(!present[ordinal]),
+                        DesignMoveReference::Local { record_index } => {
+                            assert!(present[ordinal] && !typed);
+                            assert_eq!(*record_index, 810 + u32::try_from(ordinal).unwrap() * 2);
+                        }
+                        DesignMoveReference::Typed {
+                            record_index,
+                            type_guid,
+                        } => {
+                            assert!(present[ordinal] && typed);
+                            assert_eq!(*record_index, 810 + u32::try_from(ordinal).unwrap() * 2);
+                            assert_eq!(type_guid, "84E6245F-1CDC-4FB8-8048-163A85FAD3F0");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
