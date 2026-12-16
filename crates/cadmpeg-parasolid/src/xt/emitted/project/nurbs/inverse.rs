@@ -488,8 +488,29 @@ fn nurbs_pole_parameters(
         ),
         NURBS_ENDPOINT_TOLERANCE_MM,
     );
+    let nearest = |parameters: cadmpeg_ir::math::Point2| {
+        cadmpeg_ir::math::Point2::new(
+            parameter_nearest_seed(
+                parameters.u,
+                seed.u,
+                surface.u_knots(),
+                surface.u_degree(),
+                surface.u_count(),
+                surface.u_periodic(),
+            ),
+            parameter_nearest_seed(
+                parameters.v,
+                seed.v,
+                surface.v_knots(),
+                surface.v_degree(),
+                surface.v_count(),
+                surface.v_periodic(),
+            ),
+        )
+    };
     let seeded = evaluate::nurbs_surface_parameter_near_point(ctx, surface, point, Some(seed))?
-        .map(cadmpeg_ir::units::FinitePoint2::get);
+        .map(cadmpeg_ir::units::FinitePoint2::get)
+        .map(nearest);
     let seeded_miss = match seeded {
         Some(parameters) => miss(parameters)?,
         None => None,
@@ -505,24 +526,7 @@ fn nurbs_pole_parameters(
         (Some(_), None) => return Ok(seeded),
         _ => {}
     }
-    Ok(Some(cadmpeg_ir::math::Point2::new(
-        parameter_nearest_seed(
-            found.u,
-            seed.u,
-            surface.u_knots(),
-            surface.u_degree(),
-            surface.u_count(),
-            surface.u_periodic(),
-        ),
-        parameter_nearest_seed(
-            found.v,
-            seed.v,
-            surface.v_knots(),
-            surface.v_degree(),
-            surface.v_count(),
-            surface.v_periodic(),
-        ),
-    )))
+    Ok(Some(nearest(found)))
 }
 
 /// The degree-one pcurve lanes a cached projection states, and the fit
