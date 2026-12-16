@@ -22,6 +22,42 @@ pub(crate) mod hole_wizard_data_header {
     pub(crate) const ONE_VALUE: u32 = 0x0000_0001;
 }
 
+/// Byte offsets for the `hole_wizard_second_data_form` record.
+///
+/// Spec §Extrusion feature objects. Record length 56 B.
+pub(crate) mod hole_wizard_second_data_form {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 56;
+    /// Offset of `first_sign` (`f64`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FIRST_SIGN: usize = 0;
+    /// Stated value of `first_sign` (`f64`). Spec §Extrusion feature objects.
+    pub(crate) const FIRST_SIGN_VALUE: f64 = -1.0;
+    /// Offset of `first_unit` (`f64`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FIRST_UNIT: usize = 8;
+    /// Stated value of `first_unit` (`f64`). Spec §Extrusion feature objects.
+    pub(crate) const FIRST_UNIT_VALUE: f64 = 1.0;
+    /// Offset of `second_unit` (`f64`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const SECOND_UNIT: usize = 16;
+    /// Stated value of `second_unit` (`f64`). Spec §Extrusion feature objects.
+    pub(crate) const SECOND_UNIT_VALUE: f64 = 1.0;
+    /// Offset of `second_sign` (`f64`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const SECOND_SIGN: usize = 24;
+    /// Stated value of `second_sign` (`f64`). Spec §Extrusion feature objects.
+    pub(crate) const SECOND_SIGN_VALUE: f64 = -1.0;
+    /// Offset of `separator` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const SEPARATOR: usize = 32;
+    /// Stated value of `separator` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const SEPARATOR_VALUE: u32 = 0x0000_0000;
+    /// Offset of `depth` (`f64`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const DEPTH: usize = 44;
+    /// Stated value of `depth` (`f64`). Spec §Extrusion feature objects.
+    pub(crate) const DEPTH_VALUE: f64 = 0.0;
+    /// Offset of `one` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const ONE: usize = 52;
+    /// Stated value of `one` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const ONE_VALUE: u32 = 0x0000_0001;
+}
+
 /// Byte offsets for the `hole_wizard_catalog_tail` record.
 ///
 /// Spec §Extrusion feature objects. Record length 20 B.

@@ -47,6 +47,11 @@ pub(super) struct Context<'a> {
     /// What the decoder read of those sketches besides their records.
     pub(super) stored: &'a HashMap<SketchId, Stored>,
     pub(super) surfaces: &'a [Surface],
+    /// The faces of the stored solid.
+    pub(super) faces: &'a [cadmpeg_ir::topology::Face],
+    /// The last feature of the timeline that makes or changes a body: the
+    /// stored solid is its result.
+    pub(super) last_body: Option<FeatureId>,
     /// What the solid says of an extrude's travel.
     pub(super) solid: Evidence<'a>,
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
@@ -69,23 +74,34 @@ impl Context<'_> {
     }
 }
 
-/// Whether `feature` is an unsuppressed feature that makes or changes a body.
-pub(super) fn makes_body(feature: &Feature) -> bool {
-    let reference = match &feature.definition.operation {
+/// Whether `feature` is an unsuppressed feature that makes or changes a body:
+/// no reference geometry, cosmetic thread, sketch picture or timeline
+/// marker.
+pub(super) fn changes_body(feature: &Feature, read: &Read<'_>) -> bool {
+    let other = match &feature.definition.operation {
         FeatureOperation::Unresolved { family, .. } => matches!(
             family,
             OperationFamily::Curve
                 | OperationFamily::Datum
                 | OperationFamily::Sketch
                 | OperationFamily::SpatialSketch
+                | OperationFamily::Thread
         ),
         FeatureOperation::Curve(_)
         | FeatureOperation::Datum(_)
         | FeatureOperation::Sketch(_)
-        | FeatureOperation::SpatialSketch(_) => true,
+        | FeatureOperation::SpatialSketch(_)
+        | FeatureOperation::Thread(_)
+        | FeatureOperation::Native {
+            marker: Some(_), ..
+        } => true,
         _ => false,
     };
-    !reference && !suppressed(feature)
+    !other
+        && !suppressed(feature)
+        && read
+            .record(feature)
+            .is_none_or(|record| record.input_class.as_deref() != Some("moSketchBitmap_c"))
 }
 
 pub(super) fn suppressed(feature: &Feature) -> bool {

@@ -805,6 +805,9 @@ pub(crate) enum SldprtLossCode {
     DesignOperandNative,
     /// Hole starts read from the sole surface selection of the placement sketch.
     DesignHoleStartAssumed,
+    /// Hole positions at which the stored solid shows no face of the hole.
+    /// Every point of the position sketch stays a position.
+    DesignHolePositionsWitnessed,
     /// Pattern seeds named by the copy identities of their faces. The roster
     /// can lack seeds and can name features that are not seeds.
     DesignPatternSeedsFromCopies,
@@ -1241,6 +1244,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
+            Self::DesignHolePositionsWitnessed => "design.hole-positions-witnessed",
             Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
             Self::DesignPatternDirectionSenseAssumed => "design.pattern-direction-sense-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
@@ -1556,6 +1560,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
+            | Self::DesignHolePositionsWitnessed
             | Self::DesignPatternSeedsFromCopies
             | Self::DesignPatternDirectionSenseAssumed
             | Self::DesignFeatureUnresolved
@@ -1741,6 +1746,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
+            | Self::DesignHolePositionsWitnessed
             | Self::DesignPatternSeedsFromCopies
             | Self::DesignPatternDirectionSenseAssumed
             | Self::DesignExtrudeSketchEmpty
