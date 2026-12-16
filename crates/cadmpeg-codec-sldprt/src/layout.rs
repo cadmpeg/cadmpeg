@@ -2032,7 +2032,7 @@ pub(crate) mod reference_plane_data_head {
 /// Spec §2. Record length 121 B.
 ///
 /// ```text
-/// Offsets begin immediately after the `moConstraintCoincLineAtAnglePlaneRefplaneData_c`, `moConstraintCoincLinePerpPlaneRefplaneData_c`, `moFacePtRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name.
+/// Offsets begin immediately after the `moConstraintCoincLineAtAnglePlaneRefplaneData_c`, `moConstraintCoincLinePerpPlaneRefplaneData_c`, `moFacePtRefPlnData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name, or after the class token of a `moFaceRefPlnData_c` object.
 /// ```
 pub(crate) mod constructed_reference_plane_matrix_frame {
     /// Record length in bytes. Spec §2.
@@ -2052,7 +2052,7 @@ pub(crate) mod constructed_reference_plane_matrix_frame {
 /// Spec §2. Record length 81 B.
 ///
 /// ```text
-/// Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name.
+/// Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name, or after the class token of a `moFaceRefPlnData_c` object.
 /// ```
 pub(crate) mod constructed_reference_plane_minimal_frame {
     /// Record length in bytes. Spec §2.

@@ -9233,7 +9233,7 @@ section = "2"
 anchor = "store a 121-byte matrix reference-plane frame immediately after the class name"
 size = 121
 endianness = "little"
-note = "Offsets begin immediately after the `moConstraintCoincLineAtAnglePlaneRefplaneData_c`, `moConstraintCoincLinePerpPlaneRefplaneData_c`, `moFacePtRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name."
+note = "Offsets begin immediately after the `moConstraintCoincLineAtAnglePlaneRefplaneData_c`, `moConstraintCoincLinePerpPlaneRefplaneData_c`, `moFacePtRefPlnData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name, or after the class token of a `moFaceRefPlnData_c` object."
 
 [[record.field]]
 name = "origin"
@@ -9271,7 +9271,7 @@ section = "2"
 anchor = "The 81-byte frame has byte `0` at `+48`"
 size = 81
 endianness = "little"
-note = "Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name."
+note = "Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name, or after the class token of a `moFaceRefPlnData_c` object."
 
 [[record.field]]
 name = "origin"
@@ -15530,21 +15530,21 @@ name = "trailer_reserved"
 offset = 155
 type = "u8"
 source = "spec"
-anchor = "One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame"
+anchor = "One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame"
 
 [[record.field]]
 name = "trailer_kind"
 offset = 156
 type = "u32"
 source = "spec"
-anchor = "One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame"
+anchor = "One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame"
 
 [[record.field]]
 name = "trailer_sentinel"
 offset = 160
 type = "u32"
 source = "spec"
-anchor = "One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame"
+anchor = "One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame"
 
 [[record]]
 name = "compact_component_plane_second_rotation"
@@ -15659,21 +15659,21 @@ name = "trailer_reserved"
 offset = 227
 type = "u8"
 source = "spec"
-anchor = "One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame"
+anchor = "One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame"
 
 [[record.field]]
 name = "trailer_kind"
 offset = 228
 type = "u32"
 source = "spec"
-anchor = "One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame"
+anchor = "One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame"
 
 [[record.field]]
 name = "trailer_sentinel"
 offset = 232
 type = "u32"
 source = "spec"
-anchor = "One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame"
+anchor = "One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame"
 
 [[record]]
 name = "compact_offset_front_plane_component"

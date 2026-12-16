@@ -8,7 +8,8 @@ use crate::resolved_features::compact_reference_planes::{
     principal_sketch_frame, CompactReferencePlaneIndex, PlaneBinding,
 };
 use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
-use crate::resolved_features::holes::feature_input_support_frame_with_cache;
+use crate::resolved_features::holes::{feature_input_support_frame_with_cache, LaneWalk};
+use crate::resolved_features::reference_geometry::WalkedClasses;
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::HashMap;
 
@@ -83,7 +84,10 @@ fn bind(
         payload,
         frames,
         &index,
-        pointers,
+        LaneWalk {
+            pointers,
+            classes: WalkedClasses::default(),
+        },
         [context, start, end],
     )
     .map(|support| (support.frame, support.binding))
