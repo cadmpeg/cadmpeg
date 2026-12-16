@@ -1426,11 +1426,11 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         if fitted.is_some() || self.refusal.borrow().is_some() {
             return fitted;
         }
-        let station = match self.failure.get()? {
-            FitFailure::Foot { s, .. }
-            | FitFailure::Center { s }
-            | FitFailure::Contact { s, .. } => s,
-            _ => return None,
+        let (FitFailure::Foot { s: station, .. }
+        | FitFailure::Center { s: station }
+        | FitFailure::Contact { s: station, .. }) = self.failure.get()?
+        else {
+            return None;
         };
         if (low..=high).contains(&station) {
             return None;
