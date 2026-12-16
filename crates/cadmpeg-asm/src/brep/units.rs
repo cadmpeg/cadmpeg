@@ -300,25 +300,72 @@ fn order_error() -> CodecError {
 /// the units `clean` keep and those of the other units, each with the
 /// position of each row in the last graph and their runs.
 fn prune<T>(rows: Vec<T>, runs: &[Run], clean: &[bool]) -> Result<[Merged<T>; 2], CodecError> {
-    if runs.iter().map(|run| run.len).sum::<usize>() != rows.len() {
+    let mut counts = [0usize; 2];
+    let mut run_counts = [0usize; 2];
+    for run in runs {
+        let part = usize::from(!clean.get(run.unit).copied().unwrap_or(false));
+        counts[part] += run.len;
+        run_counts[part] += 1;
+    }
+    if counts[0] + counts[1] != rows.len() {
         return Err(order_error());
     }
     let too_long = || malformed("an ASM graph holds more rows than its origins count");
-    let mut parts: [Merged<T>; 2] = std::array::from_fn(|_| Merged {
-        rows: Vec::new(),
-        origins: Vec::new(),
-        runs: Vec::new(),
+    let total_u32 = u32::try_from(rows.len()).map_err(|_| too_long())?;
+    if counts[1] == 0 {
+        return Ok([
+            Merged {
+                rows,
+                origins: (0..total_u32).collect(),
+                runs: runs.to_vec(),
+            },
+            Merged {
+                rows: Vec::new(),
+                origins: Vec::new(),
+                runs: Vec::new(),
+            },
+        ]);
+    }
+    if counts[0] == 0 {
+        return Ok([
+            Merged {
+                rows: Vec::new(),
+                origins: Vec::new(),
+                runs: Vec::new(),
+            },
+            Merged {
+                rows,
+                origins: (0..total_u32).collect(),
+                runs: runs.to_vec(),
+            },
+        ]);
+    }
+    let mut parts: [Merged<T>; 2] = std::array::from_fn(|idx| Merged {
+        rows: Vec::with_capacity(counts[idx]),
+        origins: Vec::with_capacity(counts[idx]),
+        runs: Vec::with_capacity(run_counts[idx]),
     });
     let mut rows = rows.into_iter();
-    let mut position = 0;
-    for run in runs {
-        let part = &mut parts[usize::from(!clean.get(run.unit).copied().unwrap_or(false))];
-        let start = u32::try_from(position).map_err(|_| too_long())?;
-        position += run.len;
+    let mut position = 0usize;
+    let mut i = 0usize;
+    while i < runs.len() {
+        let idx = usize::from(!clean.get(runs[i].unit).copied().unwrap_or(false));
+        let span_start = position;
+        let mut span_len = 0usize;
+        let part = &mut parts[idx];
+        while i < runs.len()
+            && usize::from(!clean.get(runs[i].unit).copied().unwrap_or(false)) == idx
+        {
+            let run = runs[i];
+            span_len += run.len;
+            part.runs.push(run);
+            i += 1;
+        }
+        position += span_len;
+        let start = u32::try_from(span_start).map_err(|_| too_long())?;
         let end = u32::try_from(position).map_err(|_| too_long())?;
         part.origins.extend(start..end);
-        part.rows.extend(rows.by_ref().take(run.len));
-        part.runs.push(*run);
+        part.rows.extend(rows.by_ref().take(span_len));
     }
     Ok(parts)
 }
@@ -333,6 +380,9 @@ fn reclaim<T>(
     stale: &Merged<T>,
     mut same: impl FnMut(&T, &T) -> bool,
 ) {
+    if stale.runs.is_empty() || rows.is_empty() {
+        return;
+    }
     let mut stale_runs = stale.runs.iter().peekable();
     let mut stale_start = 0;
     let mut start = 0;
@@ -378,7 +428,8 @@ fn merge<T>(
     last: Merged<T>,
     decoded: Vec<(usize, Vec<T>, Vec<Run>)>,
 ) -> Result<Merged<T>, CodecError> {
-    let mut pending = Vec::new();
+    let pending_cap: usize = decoded.iter().map(|(_, _, runs)| runs.len()).sum();
+    let mut pending = Vec::with_capacity(pending_cap);
     let mut sources = Vec::with_capacity(decoded.len());
     for (source, (unit, rows, runs)) in decoded.into_iter().enumerate() {
         if runs.iter().map(|run| run.len).sum::<usize>() != rows.len()
@@ -411,18 +462,20 @@ fn merge<T>(
     let capacity = last_rows.len() + sources.iter().map(ExactSizeIterator::len).sum::<usize>();
     let mut rows = Vec::with_capacity(capacity);
     let mut origins = Vec::with_capacity(capacity);
-    let mut runs = Vec::new();
-    let mut last_rows = last_rows.into_iter().zip(last_origins);
+    let mut runs = Vec::with_capacity(last_runs.len() + pending.len());
+    let mut last_rows = last_rows.into_iter();
+    let mut last_origins = last_origins.into_iter();
     let mut pending = pending.into_iter().peekable();
     let mut emit = |rows: &mut Vec<T>,
                     origins: &mut Vec<u32>,
                     runs: &mut Vec<Run>,
                     (key, source, unit, len): (u64, usize, usize, usize)|
      -> Result<(), CodecError> {
-        for _ in 0..len {
-            rows.push(sources[source].next().ok_or_else(order_error)?);
-            origins.push(NEW);
+        if sources[source].len() < len {
+            return Err(order_error());
         }
+        rows.extend(sources[source].by_ref().take(len));
+        origins.resize(origins.len() + len, NEW);
         runs.push(Run { key, unit, len });
         Ok(())
     };
@@ -433,10 +486,8 @@ fn merge<T>(
         if pending.peek().is_some_and(|next| next.0 == run.key) {
             return Err(order_error());
         }
-        for (row, origin) in last_rows.by_ref().take(run.len) {
-            rows.push(row);
-            origins.push(origin);
-        }
+        rows.extend(last_rows.by_ref().take(run.len));
+        origins.extend(last_origins.by_ref().take(run.len));
         runs.push(run);
     }
     for next in pending {

@@ -95,9 +95,13 @@ fn group_body() -> Vec<u8> {
 }
 
 /// The document of `objects` plus the seed feature, the group `group` and the
-/// base planes, whose navigator lists the seed, the group and the features
-/// `more`.
-fn assemble(group: Vec<u8>, mut extra: Vec<Object>, more: &[u32]) -> Vec<u8> {
+/// base planes, whose navigator lists the seed and the group.
+fn assemble(group: Vec<u8>, extra: Vec<Object>) -> Vec<u8> {
+    assemble_listed(group, extra, &[SEED, GROUP])
+}
+
+/// As [`assemble`], with a navigator that lists `listed`.
+fn assemble_listed(group: Vec<u8>, mut extra: Vec<Object>, listed: &[u32]) -> Vec<u8> {
     let mut objects = Vec::new();
     for id in 1..=3 {
         objects.push(Object {
@@ -125,21 +129,19 @@ fn assemble(group: Vec<u8>, mut extra: Vec<Object>, more: &[u32]) -> Vec<u8> {
         flags: 0,
         body: vec![0; 8],
     });
-    let mut listed = vec![SEED, GROUP];
-    for &id in more {
+    if listed.contains(&SECOND_SEED) {
         objects.push(Object {
-            id,
+            id: SECOND_SEED,
             form: 1,
             flags: 0,
             body: part_body("JMProtrusionFunction"),
         });
-        listed.push(id);
     }
     objects.push(Object {
         id: 5000,
         form: 4,
         flags: 0,
-        body: navigator_body([1, 2, 3], &listed),
+        body: navigator_body([1, 2, 3], listed),
     });
     objects.append(&mut extra);
     objects.sort_by_key(|object| object.id);
@@ -176,7 +178,7 @@ pub(crate) fn pattern_document(spec: &PatternSpec<'_>) -> Vec<u8> {
         flags: 0,
         body: part_body_with_profile("JMFastPatternFunction", 68, PATTERN_SET + 1),
     });
-    assemble(group, extra, &[])
+    assemble(group, extra)
 }
 
 /// A mirror group.
@@ -193,6 +195,16 @@ pub(crate) struct MirrorSpec<'a> {
 
 /// A document with a mirror group over the seed feature.
 pub(crate) fn mirror_document(spec: &MirrorSpec<'_>) -> Vec<u8> {
+    let listed: &[u32] = if spec.seeds.contains(&SECOND_SEED) {
+        &[SEED, SECOND_SEED, GROUP]
+    } else {
+        &[SEED, GROUP]
+    };
+    mirror_document_listing(spec, listed)
+}
+
+/// As [`mirror_document`], with a navigator that lists `listed`.
+pub(crate) fn mirror_document_listing(spec: &MirrorSpec<'_>, listed: &[u32]) -> Vec<u8> {
     let mut group = group_body();
     put_words(&mut group, 92, &[spec.count]);
     put_words(&mut group, 96, spec.seeds);
@@ -210,10 +222,5 @@ pub(crate) fn mirror_document(spec: &MirrorSpec<'_>) -> Vec<u8> {
             body,
         });
     }
-    let more: &[u32] = if spec.seeds.contains(&SECOND_SEED) {
-        &[SECOND_SEED]
-    } else {
-        &[]
-    };
-    assemble(group, extra, more)
+    assemble_listed(group, extra, listed)
 }
