@@ -757,14 +757,16 @@ pub(in crate::decode) fn saved_section_missing_line_geometry(
         }
     }
     let mut ordered_ids = BTreeSet::new();
+    let mut ordered_pairs = BTreeSet::new();
     for row in &order.rows {
         ordered_ids.insert(row.internal_id);
+        ordered_pairs.insert((row.external_id, row.internal_id));
     }
     let mut geometry_ids = BTreeSet::new();
     for (internal_id, _, _) in &geometries {
         geometry_ids.insert(*internal_id);
     }
-    if ordered_ids.len() != order.rows.len()
+    if ordered_ids.len() != ordered_pairs.len()
         || geometry_ids.len() != geometries.len()
         || geometry_ids != ordered_ids
     {

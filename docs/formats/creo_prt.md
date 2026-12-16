@@ -4068,6 +4068,12 @@ dimension produces a diameter constraint whose parameter is twice its stored
 radius. An incomplete selector, incomplete dimension or relation table, or
 ambiguous arc identity remains a native relation.
 
+The `radius` field of an arc is a radius key. A type-five or type-six relation
+selects its dimension by that key. When the `var_arr` radius with that key, or a
+type-14 relation on it, states a different radius than the selected dimension
+stores, the relation remains native without a parameter and reports
+`section.dimension-binding-contradiction`.
+
 A type-14 relation with `a=[radius_id,0,0,0]`, `b=[0,0,0,0]`,
 `c=[15,0,0,0]`, and sign `1` binds the selected dimension value to the
 type-three `var_arr` radius with that key. An arc's `radius` field selects the
@@ -6102,7 +6108,7 @@ defines the section origin and axes. Coincident centers, nonparallel or
 oppositely directed cylinder axes, distance disagreement, or more than one
 rigid map leaves the frame unresolved.
 
-`order_table` entries are `ext_id`, `int_id`, and orientation-flag tuples. `ext_id` references a section entity and `int_id` is the section's internal ordering index. The declared count includes one structural prototype followed by exactly `count - 1` stored rows. Named tables encode the prototype as named `ext_id`, `int_id`, and `bitmask` fields; positional tables encode the same three fields positionally. An incomplete table retains its complete row prefix but establishes no semantic joins. A semantic join requires exactly one row for the selected `ext_id` and exactly one row for the selected `int_id`; duplicate keys do not select a first row. A class-200 feature-generated-table entry stores the same `ext_id` as its source identifier and stores the generated surface identifier as its leading entity identifier. This explicit equality joins line, arc, and spline section entities to their generated carriers; table position and family order do not define the join.
+`order_table` entries are `ext_id`, `int_id`, and orientation-flag tuples. `ext_id` references a section entity and `int_id` is the section's internal ordering index. The declared count includes one structural prototype followed by exactly `count - 1` stored rows. Named tables encode the prototype as named `ext_id`, `int_id`, and `bitmask` fields; positional tables encode the same three fields positionally. One `ext_id` and `int_id` pair can occur on two stored rows that differ in `bitmask`; both rows count toward the declared count. A table that pairs one identifier with two partners, or states one row twice, is incomplete at that row. An incomplete table retains its complete row prefix but establishes no semantic joins. A semantic join requires that every row for the selected `ext_id` names one `int_id` and that every row for that `int_id` names the selected `ext_id`; conflicting keys do not select a first row. A class-200 feature-generated-table entry stores the same `ext_id` as its source identifier and stores the generated surface identifier as its leading entity identifier. This explicit equality joins line, arc, and spline section entities to their generated carriers; table position and family order do not define the join.
 
 A saved entity with a unique internal identifier takes the corresponding unique
 `order_table.ext_id` as its section-entity identity even when no `segtab` row
@@ -6177,7 +6183,8 @@ The positional `order_table` opener is `f8 <count> f7 <table_class> fb e2 f7
 <entry_class>`. The first tuple is the entry prototype and closes with `f1 f7
 <table_class> e2`; the following `count - 1` tuples are stored entries.
 Stored tuples are separated by `e2`. The final tuple may end directly at the
-following named field without an `e2` separator.
+following named field or `f2 f7` table separator without an `e2` separator; the
+separator is not part of the tuple.
 
 An extended order-table prototype stores the additional field
 `e0 01 rg_ref_id\0 f6` immediately after `bitmask`. Its positional prototype
@@ -6340,7 +6347,7 @@ the row may carry six-byte `82..8f` state tokens and standalone `0f`, `18`, or
 stored XYZ endpoints. In this lane, `18 e0` stores a standalone zero followed
 by a named-record opener and is not dictionary index `e0`.
 
-A saved entity identifier is an `order_table.int_id`; joining through that row's `ext_id` binds its evaluated geometry to the corresponding `segtab` entity. A join requires a complete order table and a row whose internal and external identifiers each occur exactly once. The internal identifier must occur on exactly one saved entity before this join applies. Saved rows sharing an internal identifier remain independent construction entities identified by their row offsets. A saved line with two complete section-space XY endpoints supplies that entity's line geometry when its `var_arr` endpoints are relation-backed. The saved-entity and solved-`segtab` sets are one-to-one by entity family. After explicit `order_table` joins, exactly one unmatched saved entity and one unmatched solved entity of the same family bind as the unique remaining pair; multiple unmatched pairs remain unresolved.
+A saved entity identifier is an `order_table.int_id`; joining through that row's `ext_id` binds its evaluated geometry to the corresponding `segtab` entity. A join requires a complete order table whose rows pair the internal and external identifiers one to one. The internal identifier must occur on exactly one saved entity before this join applies. Saved rows sharing an internal identifier remain independent construction entities identified by their row offsets. A saved line with two complete section-space XY endpoints supplies that entity's line geometry when its `var_arr` endpoints are relation-backed. The saved-entity and solved-`segtab` sets are one-to-one by entity family. After explicit `order_table` joins, exactly one unmatched saved entity and one unmatched solved entity of the same family bind as the unique remaining pair; multiple unmatched pairs remain unresolved.
 
 When both `segtab` and `order_table` declare an elided prototype, the saved
 record at the saved-result table origin is that prototype if a later saved row

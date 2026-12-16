@@ -810,6 +810,16 @@ a fallback.
 
 **Note.** A tuple position or integer value alone does not establish a namespace. Identical tuple shapes under different relation types do not inherit each other's semantics.
 
+The dimension of a type-five or type-six radius relation is read by the arc's
+radius key as a `dimtab_ptr` ordinal. Section `3646` of
+`corpus/nist-pmi/creo` refutes that reading for radius key 6: ordinal 6 stores
+2.116, and the type-14 relation on key 6 and the solved trim arc state 6.852.
+The field that names the dimension of such a relation is not known.
+
+A type-zero relation with sign zero and dimension ordinal 0 repeats across many
+point pairs of one section. Stored coordinates refute that dimension for some
+pairs. Whether such a row names a dimension is not known.
+
 ### SP-12. Full-width non-coordinate variable roles
 
 **Question.** Which independently owned scalar roles assign numeric semantics to full-width `var_arr` images outside point-coordinate types `1` and `2`?
