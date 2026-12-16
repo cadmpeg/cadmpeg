@@ -356,6 +356,57 @@ fn a_blend_with_no_edge_outside_its_mark_record_blends_the_record_edges() {
     assert_eq!(operand_paths(&lane), ["1,4,2,3", "4,2,1,0"]);
 }
 
+fn record_edge_paths(lane: &FeatureInputLane) -> Option<Vec<String>> {
+    let selections = lane.edge_selections.iter().collect::<Vec<_>>();
+    let edges = super::super::chamfer_record_edges(&selections)?;
+    let path = crate::resolved_features::component_paths::compact_edge_path_value;
+    Some(edges.into_iter().map(path).collect())
+}
+
+#[test]
+fn a_chamfer_whose_one_edge_outside_its_mark_record_repeats_a_record_edge_takes_the_record_edges() {
+    // The record lists the four chamfered edges, the edge list after it holds
+    // no vectors, and the end block holds the last edge again.
+    let lane = blend_edge_fixture(vec![
+        blend_edge_vector(0, [2, 3, 1, 0], true),
+        blend_edge_vector(1, [3, 4, 1, 0], true),
+        blend_edge_vector(2, [4, 1, 1, 0], true),
+        blend_edge_vector(3, [1, 2, 1, 0], true),
+        blend_edge_vector(4, [1, 2, 1, 0], false),
+    ]);
+    assert_eq!(
+        record_edge_paths(&lane).unwrap(),
+        ["2,3,1,0", "3,4,1,0", "4,1,1,0", "1,2,1,0"]
+    );
+}
+
+#[test]
+fn a_chamfer_with_other_edges_outside_its_mark_record_keeps_them() {
+    let forms = [
+        // The edge list holds the edge, and the end block holds it again.
+        vec![
+            blend_edge_vector(0, [1, 4, 2, 3], true),
+            blend_edge_vector(1, [4, 2, 1, 0], true),
+            blend_edge_vector(2, [4, 2, 1, 0], false),
+            blend_edge_vector(3, [4, 2, 1, 0], false),
+        ],
+        // The edge outside the record is not one of its edges.
+        vec![
+            blend_edge_vector(0, [1, 4, 2, 3], true),
+            blend_edge_vector(1, [4, 2, 1, 0], true),
+            blend_edge_vector(2, [1, 2, 1, 4], false),
+        ],
+        // The record holds the one edge.
+        vec![
+            blend_edge_vector(0, [4, 2, 1, 0], true),
+            blend_edge_vector(1, [4, 2, 1, 0], false),
+        ],
+    ];
+    for vectors in forms {
+        assert_eq!(record_edge_paths(&blend_edge_fixture(vectors)), None);
+    }
+}
+
 #[test]
 fn a_blend_naming_edges_by_paths_charges_the_unstated_generator() {
     let noted = |fillet| {

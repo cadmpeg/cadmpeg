@@ -347,6 +347,10 @@ pub(crate) enum SldprtLossCode {
     /// A chamfer of two distances whose dimension names give no order takes
     /// their record order as the first and the second distance.
     FeatureChamferDistanceOrderAssumed,
+    /// A chamfer of a compound-file lane whose one edge vector outside its
+    /// mark records repeats a reference of the records takes the edge
+    /// references of the records as its edges.
+    FeatureChamferRecordEdgesAssumed,
     /// A loft keeps no guide curves: the loft record has no object identifier,
     /// its section or guide-curve records are unreadable, or its
     /// configurations disagree on them.
@@ -1072,6 +1076,7 @@ impl SldprtLossCode {
             Self::FeatureLoftSectionsUnresolved => "feature.loft-sections-unresolved",
             Self::FeatureLoftSectionOrderAssumed => "feature.loft-section-order-assumed",
             Self::FeatureChamferDistanceOrderAssumed => "feature.chamfer-distance-order-assumed",
+            Self::FeatureChamferRecordEdgesAssumed => "feature.chamfer-record-edges-assumed",
             Self::FeatureLoftGuidesUnresolved => "feature.loft-guides-unresolved",
             Self::FeatureExtrudeReversalContradicted => "feature.extrude-reversal-contradicted",
             Self::FeatureExtrudeReversalAssumed => "feature.extrude-reversal-assumed",
@@ -1481,6 +1486,7 @@ impl SldprtLossCode {
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
             | Self::FeatureChamferDistanceOrderAssumed
+            | Self::FeatureChamferRecordEdgesAssumed
             | Self::FeatureLoftGuidesUnresolved
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
@@ -1996,6 +2002,7 @@ impl SldprtLossCode {
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
             | Self::FeatureChamferDistanceOrderAssumed
+            | Self::FeatureChamferRecordEdgesAssumed
             | Self::FeatureLoftGuidesUnresolved
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
@@ -2293,6 +2300,7 @@ mod tests {
                 "feature.loft-sections-unresolved",
                 "feature.loft-section-order-assumed",
                 "feature.chamfer-distance-order-assumed",
+                "feature.chamfer-record-edges-assumed",
                 "feature.loft-guides-unresolved",
                 "feature.extrude-reversal-contradicted",
                 "feature.extrude-reversal-assumed",

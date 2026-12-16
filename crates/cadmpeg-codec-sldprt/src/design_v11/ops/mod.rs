@@ -39,6 +39,9 @@ pub(super) struct Out {
     draft_roles: Vec<FeatureId>,
     /// The chamfers whose two distances come from the record order.
     chamfer_orders: Vec<FeatureId>,
+    /// The chamfers whose edges are the edge references of their mark
+    /// records.
+    chamfer_record_edges: Vec<FeatureId>,
     /// Records whose lane disagrees with a history attribute.
     pub(super) configuration_conflicts: std::collections::HashSet<String>,
     /// The kind of each parameter that an operand binds.
@@ -128,6 +131,18 @@ impl Out {
                     "{} chamfers of two distances whose dimension names give no order take the \
                  record order as the first and the second distance: {}",
                     self.chamfer_orders.len(),
+                    listed(features.map(|feature| feature.as_str().to_owned()))
+                )),
+            );
+        }
+        if !self.chamfer_record_edges.is_empty() {
+            let features = self.chamfer_record_edges.iter();
+            notes.push(
+                SldprtLossCode::FeatureChamferRecordEdgesAssumed.note(format!(
+                    "{} chamfers in compound-file lanes hold one edge vector outside their mark \
+                 records, which repeats a reference of the records; the edge references of \
+                 the records are taken as the chamfered edges: {}",
+                    self.chamfer_record_edges.len(),
                     listed(features.map(|feature| feature.as_str().to_owned()))
                 )),
             );
