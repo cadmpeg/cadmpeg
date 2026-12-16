@@ -3703,7 +3703,8 @@ values. Every other code is a role whose meaning is not known,
 `Other("sldprt:<code>")`. A face can carry several `FACE_ID_2001` lists where
 faces merged, and the pieces of a split face carry equal lists. Each list of a
 merged face is a full identity of that face: a selection hop equal to any one
-of the lists names the face.
+of the lists names the face. When each list names a face, the name of the
+merged face merges those names; otherwise it has no structured name.
 
 A single-face component selection that supplies only the source and local
 identity selects a face only when that pair has one distinct current target.

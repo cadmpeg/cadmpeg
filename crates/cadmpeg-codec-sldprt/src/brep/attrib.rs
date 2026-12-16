@@ -181,10 +181,11 @@ fn face_payload<'a>(records: &'a Records, instance: &shared::Instance) -> Option
         })
 }
 
-/// Decode every `FACE_ID_2001` binding carried by one stream.
+/// Decode every `FACE_ID_2001` binding carried by one stream. A face of
+/// merged faces has one binding for each of its lists.
 pub(super) fn face_atoms(records: &Records) -> Vec<RawFaceAtom> {
     let supported = supported_definitions(records);
-    let mut found = HashMap::<u32, Option<RawFaceAtom>>::new();
+    let mut out = Vec::new();
     for instance in records.instances_of(&supported, FACE_ID) {
         let face_attr = instance.owner;
         if face_attr <= 1 {
@@ -208,26 +209,11 @@ pub(super) fn face_atoms(records: &Records) -> Vec<RawFaceAtom> {
         } else {
             None
         };
-        let atom = RawFaceAtom {
+        out.push(RawFaceAtom {
             face_attr,
             identity,
-        };
-        match found.entry(face_attr) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(atom));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                if entry
-                    .get()
-                    .as_ref()
-                    .is_some_and(|previous| previous.identity != atom.identity)
-                {
-                    *entry.get_mut() = None;
-                }
-            }
-        }
+        });
     }
-    let mut out: Vec<_> = found.into_values().flatten().collect();
     out.sort_by_key(|atom| atom.face_attr);
     out
 }
@@ -266,18 +252,8 @@ fn identity_payloads(
     out
 }
 
-/// Whether `values` is a `FACE_ID_2001` list: one identity hop.
-fn face_identity(values: &[u32]) -> bool {
-    NATIVE_FACE_ID_WIDTHS.contains(&values.len())
-        && values.get(FACE_ID_GUARD) == Some(&0)
-        && (values.len() != 4 || values[0] == 36)
-        && FeatureSourceId::try_from(values[FACE_ID_FEATURE]).is_ok()
-        && values[2] != 0
-        && values[2] != u32::MAX
-}
-
-/// The `FACE_ID_2001` lists of the faces, by face, in stream order. A face of
-/// merged faces carries one list for each of them.
+/// The `FACE_ID_2001` lists of the faces, each one identity hop, in stream
+/// order. A face of merged faces carries one list for each of them.
 pub(super) fn face_payloads(records: &Records) -> Vec<(u32, Vec<u32>)> {
     let supported = supported_definitions(records);
     let mut out = Vec::new();
@@ -286,14 +262,18 @@ pub(super) fn face_payloads(records: &Records) -> Vec<(u32, Vec<u32>)> {
         if owner <= 1 {
             continue;
         }
-        if let Some(values) = records
-            .payload(instance, FACE_FIELDS)
-            .filter(|values| face_identity(values))
-        {
+        if let Some(values) = records.payload(instance, FACE_FIELDS).filter(|values| {
+            NATIVE_FACE_ID_WIDTHS.contains(&values.len())
+                && values.get(FACE_ID_GUARD) == Some(&0)
+                && (values.len() != 4 || values[0] == 36)
+                && FeatureSourceId::try_from(values[FACE_ID_FEATURE]).is_ok()
+                && values[2] != 0
+                && values[2] != u32::MAX
+        }) {
             out.push((owner, values.to_vec()));
         }
     }
-    distinct_payloads(out)
+    out
 }
 
 pub(super) fn body_payloads(records: &Records) -> Vec<(u32, Vec<u32>)> {

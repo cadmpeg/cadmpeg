@@ -336,7 +336,7 @@ pub(crate) fn bind_face_facts(
         let Some(face) = emitted_faces.get(id_face(atom.face_attr).as_str()) else {
             continue;
         };
-        if bound_faces.insert(atom.face_attr) {
+        if bound_faces.insert((atom.face_attr, identity.clone())) {
             extras.face_atoms.push(attrib::FaceAtom {
                 face: (*face).clone(),
                 identity,

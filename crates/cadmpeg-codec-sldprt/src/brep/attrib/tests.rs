@@ -124,7 +124,7 @@ fn native_face_scope_rejects_unknown_four_word_forms_and_invalid_producer_identi
 }
 
 #[test]
-fn a_face_of_merged_faces_keeps_each_of_its_lists_in_stream_order() {
+fn both_readers_keep_each_list_of_a_face_of_merged_faces_in_stream_order() {
     let side = [74, 20, 0x4f3e_4201, 0, 29];
     let pattern_side = [83, 225, 0x5507_93fb, 0, 10, u32::MAX, 0];
     let mut bytes = stream_with_list_node(&side, 13, 300);
@@ -138,6 +138,16 @@ fn a_face_of_merged_faces_keeps_each_of_its_lists_in_stream_order() {
             (29, side.to_vec())
         ]
     );
+    let atoms = scan(&bytes)
+        .into_iter()
+        .map(|atom| {
+            (
+                atom.face_attr,
+                atom.identity.map(|identity| identity.local_id),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(atoms, [(13, Some(29)), (13, Some(10)), (29, Some(29))]);
 }
 
 #[test]
@@ -395,25 +405,23 @@ fn definition_table_retains_unsupported_families() {
 }
 
 #[test]
-fn conflicting_face_identity_is_withheld() {
-    let mut body = stream(&[74, 75, 1_390_698_820, 0, 3], 333);
-    body.extend(stream_with_list_node(
-        &[74, 76, 1_390_698_820, 0, 4],
-        333,
-        310,
-    ));
-    assert!(scan(&body).is_empty());
-}
-
-#[test]
-fn conflicting_persistent_tail_is_withheld() {
-    let mut body = stream(&[74, 75, 1_390_698_820, 0, 3, 10], 333);
-    body.extend(stream_with_list_node(
-        &[74, 75, 1_390_698_820, 0, 3, 11],
-        333,
-        310,
-    ));
-    assert!(scan(&body).is_empty());
+fn a_face_keeps_each_distinct_identity_and_tail() {
+    for [first, second] in [
+        [
+            &[74, 75, 1_390_698_820, 0, 3][..],
+            &[74, 76, 1_390_698_820, 0, 4],
+        ],
+        [
+            &[74, 75, 1_390_698_820, 0, 3, 10],
+            &[74, 75, 1_390_698_820, 0, 3, 11],
+        ],
+    ] {
+        let mut body = stream(first, 333);
+        body.extend(stream_with_list_node(second, 333, 310));
+        let atoms = scan(&body);
+        assert_eq!(atoms.len(), 2);
+        assert!(atoms.iter().all(|atom| atom.face_attr == 333));
+    }
 }
 
 #[test]

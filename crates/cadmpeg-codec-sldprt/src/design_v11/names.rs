@@ -11,7 +11,8 @@
 //! seven values, which are single hops, so a face of a pattern, mirror, copy
 //! or shell, whose list wraps a hop, has no name entry. A face of merged faces
 //! carries one list for each face it merged: its native name is all its lists
-//! end to end, in stored order, and it has no structured name. A face whose
+//! end to end, in stored order. Where each list names a face, its name merges
+//! those names; otherwise it has no structured name. A face whose
 //! producer is a feature of the timeline is named by that feature, its role
 //! and index read from the class: a side swept from a sketch entity, a start
 //! or end cap with its region as index, a fillet or chamfer face with its
@@ -29,7 +30,7 @@
 //! identity that names no feature, keep their native name and have no
 //! structured name.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -258,7 +259,7 @@ impl<'a> Names<'a> {
                     native: Some(native(values)),
                 },
                 Some(lists @ [_, _, ..]) => NameEntry {
-                    name: None,
+                    name: self.merged(lists, &depends),
                     native: Some(native(&lists.concat())),
                 },
                 _ => continue,
@@ -266,6 +267,23 @@ impl<'a> Names<'a> {
             table.insert(EntityRef::Face(face.clone()), entry);
         }
         table
+    }
+
+    /// The name of the face of merged faces whose `FACE_ID_2001` lists are
+    /// `lists`, where each list names a face. Lists that name one face give
+    /// that name.
+    fn merged(&self, lists: &[&[u32]], depends: impl Fn(&FeatureId) -> bool) -> Option<TopoName> {
+        let mut from = lists
+            .iter()
+            .map(|list| self.face(list, &depends))
+            .collect::<Option<BTreeSet<_>>>()?;
+        Some(match from.len() {
+            1 => from.pop_first()?,
+            _ => TopoName::Merged {
+                feature: None,
+                from,
+            },
+        })
     }
 
     /// The name of the face whose `FACE_ID_2001` list is `list`, where its
@@ -440,6 +458,44 @@ mod tests {
         let replayed = names(&feature, vec![("b", b.as_slice()), ("d", d.as_slice())]);
         assert_eq!(replayed.face(&b, |_| true).unwrap(), first);
         assert_eq!(replayed.face(&c, |_| true).unwrap(), first);
+    }
+
+    #[test]
+    fn a_face_of_merged_faces_merges_the_names_of_its_lists() {
+        const A: [u32; 5] = [74, 45, 0, 0, 5];
+        const B: [u32; 5] = [74, 45, 0, 0, 6];
+        const FOREIGN: [u32; 5] = [74, 99, 0, 0, 6];
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
+        let face = |lists: Vec<&'static [u32]>| {
+            let names = Names {
+                faces: HashMap::from([(ir.geometry.faces[0].id.as_str(), lists)]),
+                bodies: HashMap::new(),
+                producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
+                generators: HashMap::new(),
+            };
+            let table = names.entries(&ir.geometry, &[ir.geometry.bodies[0].id.clone()], |_| true);
+            table[&EntityRef::Face(ir.geometry.faces[0].id.clone())].clone()
+        };
+        let merged = face(vec![&A, &B]);
+        let Some(TopoName::Merged {
+            feature: None,
+            from,
+        }) = &merged.name
+        else {
+            panic!("expected a merged name: {:?}", merged.name)
+        };
+        let names = Names {
+            faces: HashMap::new(),
+            bodies: HashMap::new(),
+            producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
+            generators: HashMap::new(),
+        };
+        let expected = [A, B].map(|list| names.face(&list, |_| true).unwrap());
+        assert_eq!(from, &BTreeSet::from(expected));
+        assert_eq!(merged.native, Some(native(&[A, B].concat())));
+        assert_eq!(face(vec![&A, &FOREIGN]).name, None);
+        assert_eq!(face(vec![&A, &A]).name, names.face(&A, |_| true));
     }
 
     #[test]
