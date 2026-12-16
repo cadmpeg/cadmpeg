@@ -347,6 +347,7 @@ fn transfer(
     }
     let curves = views(cluster, types, &owners, models, projection, ir, losses);
     dimensions(cluster, types, &owners, &curves, ir, losses);
+    annotations(cluster, types, &owners, ir, losses);
     ir.model
         .drawings
         .push(Drawing::new(id(0), DrawingDefinition::Set(set)));
@@ -1733,4 +1734,122 @@ fn trim_polynomial(
         false,
     )
     .ok()
+}
+
+const TEXT_BOX_CLASS: &str = "CLSID_JTextBox";
+const BALLOON_CLASS: &str = "CLSID_JBalloon";
+
+/// The counted UTF-16 text of a text box or a balloon (§14.7).
+fn annotation_text(class: &str, bytes: &[u8]) -> Option<String> {
+    use crate::layout::{drawing_balloon_text as balloon, drawing_note_text as note};
+    let (start, count) = match class {
+        TEXT_BOX_CLASS => (note::LEN, View::u32_le_at(bytes, note::COUNT)?),
+        BALLOON_CLASS => (
+            balloon::LEN,
+            u32::from(View::u16_le_at(bytes, balloon::COUNT)?),
+        ),
+        _ => return None,
+    };
+    let count = bounded_len(u64::from(count), 2, bytes.get(start..)?.len())?;
+    let end = start.checked_add(count.checked_mul(2)?)?;
+    let units = bytes
+        .get(start..end)?
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect::<Vec<_>>();
+    let text = String::from_utf16(&units)
+        .ok()?
+        .trim_end_matches('\0')
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    (!text.trim().is_empty()).then_some(text)
+}
+
+/// The position of a text box in the frame of its sheet, in millimetres.
+fn text_box_position(bytes: &[u8]) -> Option<FiniteVector<2>> {
+    use crate::layout::drawing_note_text as note;
+    FiniteVector::new([
+        View::f64_le_at(bytes, note::X)? * 1000.0,
+        View::f64_le_at(bytes, note::Y)? * 1000.0,
+    ])
+}
+
+/// State the text boxes and balloons of the working sheets. Those that no
+/// working sheet lists are counted in one loss for each class.
+fn annotations(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    owners: &BTreeMap<u32, Vec<DrawingId>>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    use cadmpeg_ir::pmi::PresentationForm;
+    let mut unplaced = [0_usize; 2];
+    for object in cluster.objects() {
+        let (class, loss, form, at) = match types.class_name(object.form, object.flags) {
+            Some(TEXT_BOX_CLASS) => (
+                TEXT_BOX_CLASS,
+                Loss::DrawingNoteUnread,
+                PresentationForm::Note,
+                text_box_position(object.bytes),
+            ),
+            Some(BALLOON_CLASS) => (
+                BALLOON_CLASS,
+                Loss::DrawingBalloonUnread,
+                PresentationForm::Balloon { tip: None },
+                None,
+            ),
+            _ => continue,
+        };
+        let Some([owner]) = owners.get(&object.id).map(Vec::as_slice) else {
+            unplaced[usize::from(class == BALLOON_CLASS)] += 1;
+            continue;
+        };
+        let Some(text) = annotation_text(class, object.bytes) else {
+            losses.push(loss.note(format!(
+                "the text of object {:#x} is empty, truncated or invalid",
+                object.id
+            )));
+            continue;
+        };
+        losses.push(Loss::DrawingAnnotationAssumed.note(format!(
+            "object {:#x}: the counted text is read as the displayed text{}; the rotation, \
+             text height and leader are unread",
+            object.id,
+            if at.is_some() {
+                " and the stored point as its sheet position"
+            } else {
+                ", and its position is unread"
+            }
+        )));
+        let mut presentation = Presentation::new(
+            Some(text),
+            Some(Placement::Drawing {
+                on: owner.clone(),
+                at,
+                rotation: None,
+            }),
+            Vec::new(),
+        );
+        presentation.form = Some(form);
+        ir.model.pmi.push(PmiAnnotation::new(
+            PmiId::compose(
+                &cadmpeg_ir::identity_namespace!("solidedge", "drawing", "annotation"),
+                object.id,
+            ),
+            Vec::new(),
+            PmiDefinition::Presentation(presentation),
+        ));
+    }
+    let [boxes, balloons] = unplaced;
+    if boxes > 0 {
+        losses.push(Loss::DrawingNoteUnread.note(format!(
+            "{boxes} text box(es) that not exactly one working sheet lists are not stated"
+        )));
+    }
+    if balloons > 0 {
+        losses.push(Loss::DrawingBalloonUnread.note(format!(
+            "{balloons} balloon(s) that not exactly one working sheet lists are not stated"
+        )));
+    }
 }

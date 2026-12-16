@@ -259,3 +259,11 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 **Known.** The view-table layout has an unresolved region after the two orientation vectors and before the curve count. An extended prefix ends with an all-ones sentinel. The decoder uses this sentinel as an assumed boundary when the fixed count cannot fit the remaining bytes. The curve grammar includes lines, conics, arcs and polynomial splines. The secondary sequence adds two selector bytes to each curve record.
 
 **Need.** Keep the model and view orientation fixed. Change the view display mode and model reference separately. Compare the prefix fields and the boundaries of both curve sequences.
+
+### DR-3812. Drawing annotation placement and background text
+
+**Question.** Which point of a text box does its stored position name, which fields store the position and the leader of a balloon, and how does a working sheet show the text of its background sheet?
+
+**Known.** Section 14.7 states the position, size and text of a text box and the text of one balloon form. The position of each text box that a working sheet names lies inside that sheet. Text boxes on background sheets and in layers without a sheet are counted and not stated. Two `f64` at balloon offsets 30 and 38 do not lie inside the sheet. `CLSID_JPropText` holds a property expression; its displayed value is not known.
+
+**Need.** Save a drawing with one note. Save one variant per change: the text, the sheet x, the sheet y, the rotation, the text height and the anchor corner. Repeat for a callout with a leader and for a balloon, and move only the leader tip in x and in y. Save one drawing with its background hidden and shown. Change only the property that a title-block text shows. Export each save and compare the text position.

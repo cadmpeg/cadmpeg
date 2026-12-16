@@ -3691,3 +3691,57 @@ offset = 109
 type = "f64"
 source = "spec"
 anchor = "base plus 101 and 109"
+
+[[record]]
+name = "drawing_note_text"
+kind = "byte"
+size = 28
+section = "14.7"
+anchor = "Offsets in this section are object offsets."
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame."
+
+[[record.field]]
+name = "x"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "Two `f64` at object offsets 8 and 16 are the x and y of the text box"
+
+[[record.field]]
+name = "y"
+offset = 16
+type = "f64"
+source = "spec"
+anchor = "Two `f64` at object offsets 8 and 16 are the x and y of the text box"
+
+[[record.field]]
+name = "count"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "The `u32` at offset 24 is the count of UTF-16LE code units"
+
+[[record]]
+name = "drawing_balloon_text"
+kind = "byte"
+size = 67
+section = "14.7"
+anchor = "Offsets in this section are object offsets."
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.gap]]
+offset = 0
+size = 65
+note = "Annotation prefix is unresolved."
+
+[[record.field]]
+name = "count"
+offset = 65
+type = "u16"
+source = "spec"
+anchor = "The `u16` at offset 65 is its count of UTF-16LE code units"

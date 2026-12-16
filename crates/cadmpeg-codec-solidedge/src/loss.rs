@@ -23,6 +23,9 @@ pub(crate) enum SolidEdgeLossCode {
     DrawingCurveOwnerUnread,
     DrawingCurveOwnerAssumed,
 
+    DrawingNoteUnread,
+    DrawingBalloonUnread,
+    DrawingAnnotationAssumed,
     DrawingDimensionUnread,
     DrawingDimensionAssumed,
     DrawingDimensionOwnerUnread,
@@ -119,6 +122,16 @@ pub(crate) enum SolidEdgeLossCode {
 impl SolidEdgeLossCode {
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         let (code, taxonomy) = match self {
+            Self::DrawingNoteUnread => {
+                ("drawing.note-unread", LossTaxonomy::MetadataNotTransferred)
+            }
+            Self::DrawingBalloonUnread => (
+                "drawing.balloon-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DrawingAnnotationAssumed => {
+                ("drawing.annotation-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::DrawingDimensionUnread => (
                 "drawing.dimension-unread",
                 LossTaxonomy::MetadataNotTransferred,

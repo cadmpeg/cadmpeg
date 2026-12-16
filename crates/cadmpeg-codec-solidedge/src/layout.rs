@@ -1192,3 +1192,27 @@ pub(crate) mod drawing_dimension_legacy_end {
     /// Offset of `y` (`f64`, little-endian). Spec §14.5.
     pub(crate) const Y: usize = 109;
 }
+
+/// Byte offsets for the `drawing_note_text` record.
+///
+/// Spec §14.7. Record length 28 B.
+pub(crate) mod drawing_note_text {
+    /// Record length in bytes. Spec §14.7.
+    pub(crate) const LEN: usize = 28;
+    /// Offset of `x` (`f64`, little-endian). Spec §14.7.
+    pub(crate) const X: usize = 8;
+    /// Offset of `y` (`f64`, little-endian). Spec §14.7.
+    pub(crate) const Y: usize = 16;
+    /// Offset of `count` (`u32`, little-endian). Spec §14.7.
+    pub(crate) const COUNT: usize = 24;
+}
+
+/// Byte offsets for the `drawing_balloon_text` record.
+///
+/// Spec §14.7. Record length 67 B.
+pub(crate) mod drawing_balloon_text {
+    /// Record length in bytes. Spec §14.7.
+    pub(crate) const LEN: usize = 67;
+    /// Offset of `count` (`u16`, little-endian). Spec §14.7.
+    pub(crate) const COUNT: usize = 65;
+}

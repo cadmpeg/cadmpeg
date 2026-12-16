@@ -1499,3 +1499,31 @@ the first following sentinel as the assumed count boundary and charges
 When display segments are unread and the base curve record is readable,
 the decoder retains that geometry and record boundary. This fallback charges
 `drawing.curve-segments-unread`.
+
+### 14.7 Drawing annotation text
+
+Offsets in this section are object offsets.
+
+A `CLSID_JTextBox` object is a text box.
+Two `f64` at object offsets 8 and 16 are the x and y of the text box
+in the frame of its sheet, in metres.
+The `u32` at offset 24 is the count of UTF-16LE code units
+of the text, which starts at offset 28 with no terminal NUL. Let `E` be the
+end of the text. The `f64` at `E + 5` and `E + 13` are the width and the
+height of the box in metres.
+
+A `CLSID_JBalloon` object is a balloon.
+The `u16` at offset 65 is its count of UTF-16LE code units
+in the form that has one; the text starts at offset 67, and the count
+includes a terminal NUL. Other balloon forms are not read.
+
+A working sheet names its text boxes and balloons in its reference sequence
+(section 14.2). The decoder states each of them as a note or a balloon on that
+sheet, with the position of a text box. `drawing.annotation-assumed` marks the
+reading of the text and the position. The rotation, text height and leader are
+not read, nor is the position of a balloon.
+
+Most text boxes and balloons belong to background sheets, which hold the sheet
+template, or are named by a `JLayer Object` only. They are not stated.
+`drawing.note-unread` and `drawing.balloon-unread` count them, and also report
+a text that does not read.

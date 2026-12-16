@@ -1805,3 +1805,141 @@ fn unreadable_drawing_stream_keeps_the_decode() {
         }));
     }
 }
+
+fn synthetic_annotation(balloon: bool) -> Vec<u8> {
+    let object = crate::test_support::drawing_text(1, balloon, "Note α\r\nSecond line");
+    let (bytes, map) = cluster_and_map(&[object]);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    cluster.object(1).unwrap().bytes.to_vec()
+}
+
+#[test]
+fn note_counted_utf16_preserves_unicode_and_lines() {
+    assert_eq!(
+        annotation_text("CLSID_JTextBox", &synthetic_annotation(false)).as_deref(),
+        Some("Note α\nSecond line")
+    );
+}
+
+#[test]
+fn balloon_count_includes_terminal_nul() {
+    assert_eq!(
+        annotation_text("CLSID_JBalloon", &synthetic_annotation(true)).as_deref(),
+        Some("Note α\nSecond line")
+    );
+}
+
+#[test]
+fn truncated_annotation_count_cannot_read_past_object() {
+    for (class, balloon) in [("CLSID_JTextBox", false), ("CLSID_JBalloon", true)] {
+        let mut bytes = synthetic_annotation(balloon);
+        bytes.pop();
+        assert!(annotation_text(class, &bytes).is_none());
+    }
+}
+
+#[test]
+fn wrong_annotation_class_is_not_text() {
+    assert!(annotation_text("CLSID_JDim", &synthetic_annotation(false)).is_none());
+}
+
+fn transfer_text(lists: &[&[u32]], texts: Vec<Object>) -> (CadIr, Vec<LossNote>) {
+    let mut objects = Vec::new();
+    let mut sheets = Vec::new();
+    for (index, references) in lists.iter().enumerate() {
+        let sheet_id = u32::try_from(index + 1).unwrap();
+        sheets.push(sheet_id);
+        let mut sheet = drawing_sheet(sheet_id, 1, 0, "Sheet");
+        let prefix: Vec<u8> = references.iter().flat_map(|id| id.to_le_bytes()).collect();
+        sheet.body.splice(..4, prefix);
+        objects.push(sheet);
+    }
+    objects.push(drawing_group(&sheets));
+    for mut text in texts {
+        text.form = if text.id == 60 { 4 } else { 3 };
+        objects.push(text);
+    }
+    let (bytes, map) = cluster_and_map(&objects);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let table = type_table(
+        &[
+            "JSheets Object",
+            "JSheet Object",
+            "CLSID_JSheetGroup",
+            "CLSID_JTextBox",
+            "CLSID_JBalloon",
+        ],
+        &[],
+    );
+    let types = TypeTable::parse(&table).unwrap();
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    transfer(&cluster, &types, &BTreeMap::new(), &mut ir, &mut losses);
+    (ir, losses)
+}
+
+fn presentation(annotation: &PmiAnnotation) -> &Presentation {
+    let PmiDefinition::Presentation(presentation) = &annotation.definition else {
+        panic!("expected a presentation");
+    };
+    presentation
+}
+
+#[test]
+fn a_note_and_a_balloon_are_placed_on_their_sheet() {
+    use crate::test_support::drawing_text;
+    let (ir, losses) = transfer_text(
+        &[&[50, 60, 0]],
+        vec![
+            drawing_text(50, false, "Break edges"),
+            drawing_text(60, true, "7"),
+        ],
+    );
+    assert_eq!(ir.model.pmi.len(), 2);
+    let note = presentation(&ir.model.pmi[0]);
+    assert_eq!(note.text.as_deref(), Some("Break edges"));
+    let Some(Placement::Drawing { on, at, .. }) = &note.placement else {
+        panic!("expected a sheet placement");
+    };
+    assert_eq!(*on, id(1));
+    let at = at.unwrap().get();
+    assert!((at[0] - 30.0).abs() < 1.0e-9 && (at[1] - 70.0).abs() < 1.0e-9);
+    let balloon = presentation(&ir.model.pmi[1]);
+    assert_eq!(balloon.text.as_deref(), Some("7"));
+    assert!(matches!(
+        &balloon.placement,
+        Some(Placement::Drawing { at: None, .. })
+    ));
+    assert_eq!(charged(&losses, Loss::DrawingAnnotationAssumed), 2);
+    assert_eq!(charged(&losses, Loss::DrawingNoteUnread), 0);
+    assert_eq!(charged(&losses, Loss::DrawingBalloonUnread), 0);
+}
+
+#[test]
+fn text_boxes_outside_one_working_sheet_are_counted_once() {
+    use crate::test_support::drawing_text;
+    let (ir, losses) = transfer_text(
+        &[&[50, 0], &[50, 0]],
+        vec![
+            drawing_text(50, false, "On two sheets"),
+            drawing_text(51, false, "On no sheet"),
+            drawing_text(52, false, "On no sheet"),
+        ],
+    );
+    assert!(ir.model.pmi.is_empty());
+    assert_eq!(charged(&losses, Loss::DrawingNoteUnread), 1);
+    assert_eq!(charged(&losses, Loss::DrawingAnnotationAssumed), 0);
+}
+
+#[test]
+fn a_text_box_with_a_position_that_is_not_finite_keeps_its_text() {
+    let mut text = crate::test_support::drawing_text(50, false, "Note");
+    text.body[..8].copy_from_slice(&f64::NAN.to_le_bytes());
+    let (ir, _) = transfer_text(&[&[50, 0]], vec![text]);
+    assert!(matches!(
+        presentation(&ir.model.pmi[0]).placement,
+        Some(Placement::Drawing { at: None, .. })
+    ));
+}

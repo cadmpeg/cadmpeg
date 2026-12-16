@@ -1549,6 +1549,38 @@ Unstated regions:
 
 - `0..101` (101 B): The numeric base precedes the second definition point.
 
+## `drawing_note_text`
+
+Spec §14.7 · layout: byte offsets · size: 28 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 8 | `x` | `f64` | little | spec | Two `f64` at object offsets 8 and 16 are the x and y of the text box |
+| 16 | 8 | `y` | `f64` | little | spec | Two `f64` at object offsets 8 and 16 are the x and y of the text box |
+| 24 | 4 | `count` | `u32` | little | spec | The `u32` at offset 24 is the count of UTF-16LE code units |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame.
+
+## `drawing_balloon_text`
+
+Spec §14.7 · layout: byte offsets · size: 67 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 65 | 2 | `count` | `u16` | little | spec | The `u16` at offset 65 is its count of UTF-16LE code units |
+
+Unstated regions:
+
+- `0..65` (65 B): Annotation prefix is unresolved.
+
 ## Not tabulated
 
 | Area | Spec | Reason |
