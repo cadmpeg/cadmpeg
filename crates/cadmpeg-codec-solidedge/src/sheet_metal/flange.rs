@@ -223,6 +223,9 @@ fn unread_edges() -> OrderedSelection {
     }
 }
 
+/// The relief of a flange, and the names of its dimensions that store zero.
+/// The IR holds only positive dimensions, so a zero stays a native option and
+/// adds `sheet-metal.flange-field-unread`.
 fn relief(
     slots: &Slots<'_, '_>,
     shift: usize,
@@ -231,7 +234,7 @@ fn relief(
     bound: &BTreeSet<u32>,
     governed: bool,
     losses: &mut Vec<LossNote>,
-) -> Option<Relief> {
+) -> Option<(Relief, Vec<&'static str>)> {
     let after = RELIEF_TYPE_AFTER_NAME + shift;
     let code = match slots.double(after, "relief type") {
         Ok(code) => code,
@@ -254,6 +257,7 @@ fn relief(
         );
         None
     };
+    let mut zeros = Vec::new();
     let mut length = |after: usize, what: &str, name: &'static str| {
         // A value bound to a document variable follows the rule (§15.3).
         if governed && matches!(slots.bound(after, bound), Ok(true)) {
@@ -273,17 +277,28 @@ fn relief(
             unread(losses, object, &format!("the {what} {metres} is negative"));
             return None;
         }
-        // A zero length states no relief dimension.
+        if metres == 0.0 {
+            zeros.push(name);
+            unread(
+                losses,
+                object,
+                &format!(
+                    "the {what} is zero, which the relief cannot hold; it stays a native option"
+                ),
+            );
+            return None;
+        }
         positive(metres)
     };
     let width = length(RELIEF_WIDTH_AFTER_NAME, "relief width", "relief_width");
     let depth = length(RELIEF_LENGTH_AFTER_NAME, "relief length", "relief_length");
-    Some(Relief {
+    let relief = Relief {
         shape,
         width,
         width_ratio: None,
         depth,
-    })
+    };
+    Some((relief, zeros))
 }
 
 /// The bend method of the flange and the value it selects, as native options
@@ -546,7 +561,7 @@ fn flange(
         }
         None => None,
     };
-    let relief = if let Some(shift) = shift {
+    let (relief, zeros) = if let Some(shift) = shift {
         relief(
             slots,
             shift,
@@ -558,8 +573,14 @@ fn flange(
         )
     } else {
         None
-    };
+    }
+    .unzip();
     let mut native_options = NativeOptions::new();
+    for name in zeros.into_iter().flatten() {
+        if let (Some(key), Some(zero)) = (option_key(name), millimetres(0.0)) {
+            native_options.insert(key, NativeOption::Length(Dimension::Literal(zero)));
+        }
+    }
     if let Some(shift) = shift {
         bend_method(
             slots,
