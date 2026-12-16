@@ -48,10 +48,13 @@ mod removal;
 mod resolve;
 pub mod state_view;
 pub(crate) mod states;
+mod symmetric;
 mod wire;
 
 #[cfg(test)]
 mod tests;
+
+pub use symmetric::SymmetricStartPolicy;
 
 use crate::design::container::Container;
 use crate::design::dimension::ParameterRef;

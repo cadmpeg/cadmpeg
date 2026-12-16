@@ -305,3 +305,13 @@ fn emboss_empty_pair_run_has_no_invented_first_pair() {
         assert!(!construction.has_fixed_operands(&scope));
     }
 }
+
+#[test]
+fn emboss_construction_accepts_localized_scope_kind_name() {
+    for one_word in [true, false] {
+        let (bytes, mut scope) = counted_fixture(0, one_word, 0, 13);
+        scope.source_kind = Some("Prägen".to_owned());
+        let construction = exact_emboss_construction(&bytes, &scope).unwrap();
+        assert!(construction.links_match(&scope));
+    }
+}
