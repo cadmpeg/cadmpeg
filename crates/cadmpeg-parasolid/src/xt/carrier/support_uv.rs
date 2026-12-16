@@ -2169,7 +2169,13 @@ fn complete_lane_tasks(
                         .filter(|surface| is_blend_surface(wave.index, surface)),
                 ]
             },
-            |grids, surface| grids.contains_key(surface),
+            |grids, surface| {
+                grids.contains_key(surface)
+                    || parent
+                        .blend_frame_cache()
+                        .borrow()
+                        .has_surface_warm(surface)
+            },
         ),
         |ctx, (frozen, support_allowance), grids, task| {
             speculate_lane(wave, task, ctx, (*support_allowance, slice), frozen, grids)
@@ -2275,14 +2281,25 @@ enum PrefetchedSlot<R> {
     Ready(Forked<R>),
 }
 
+fn newly_warmed_surfaces<'t>(
+    surfaces: [Option<&'t SurfaceId>; 2],
+    was_warm: [bool; 2],
+    grids: &BlendGrids,
+    is_warm: &impl Fn(&BlendGrids, &SurfaceId) -> bool,
+) -> [Option<&'t SurfaceId>; 2] {
+    [
+        surfaces[0].filter(|surface| !was_warm[0] && is_warm(grids, surface)),
+        surfaces[1].filter(|surface| !was_warm[1] && is_warm(grids, surface)),
+    ]
+}
+
 fn invalidate_conflicting_prefetched<'t, T, R>(
     prefetched: &mut VecDeque<PrefetchedSlot<R>>,
     remaining_tasks: &'t [T],
-    replayed_task: &'t T,
+    newly_warmed: [Option<&'t SurfaceId>; 2],
     conflict_surfaces: &impl Fn(&'t T) -> [Option<&'t SurfaceId>; 2],
 ) {
-    let replayed = conflict_surfaces(replayed_task);
-    if !replayed.iter().any(Option::is_some) {
+    if !newly_warmed.iter().any(Option::is_some) {
         return;
     }
     for (off, slot) in prefetched.iter_mut().enumerate() {
@@ -2294,13 +2311,54 @@ fn invalidate_conflicting_prefetched<'t, T, R>(
         };
         let surfaces = conflict_surfaces(candidate);
         let conflicts = surfaces.iter().flatten().any(|surface| {
-            replayed
+            newly_warmed
                 .iter()
                 .flatten()
-                .any(|replayed| replayed == surface)
+                .any(|warmed| warmed == surface)
         });
         if conflicts {
             *slot = PrefetchedSlot::Pending;
+        }
+    }
+}
+
+/// Commit one conflict-aware step and invalidate already-prefetched forks
+/// only when a previously cold surface transitions to warm during replay.
+fn commit_conflict_aware_step<'t, T, R>(
+    grids: &mut BlendGrids,
+    (task, remaining): (&'t T, &'t [T]),
+    prefetched: &mut VecDeque<PrefetchedSlot<R>>,
+    fork_opt: Option<Forked<R>>,
+    (conflict_surfaces, is_warm): (
+        &impl Fn(&'t T) -> [Option<&'t SurfaceId>; 2],
+        &impl Fn(&BlendGrids, &SurfaceId) -> bool,
+    ),
+    take: &mut impl FnMut(
+        &mut BlendGrids,
+        &'t T,
+        Option<Forked<R>>,
+    ) -> Result<TakeOutcome, cadmpeg_core::CodecError>,
+) -> Result<bool, cadmpeg_core::CodecError> {
+    let surfaces = conflict_surfaces(task);
+    let was_warm = [
+        surfaces[0].is_some_and(|surface| is_warm(grids, surface)),
+        surfaces[1].is_some_and(|surface| is_warm(grids, surface)),
+    ];
+    match take(grids, task, fork_opt)? {
+        TakeOutcome::Break => Ok(false),
+        TakeOutcome::Committed => Ok(true),
+        TakeOutcome::ReplayedSerial => {
+            // Only invalidate queued forks for surfaces that transitioned
+            // from cold to warm; point-level frame collisions on already-warm
+            // surfaces keep remaining ready forks intact.
+            let newly_warmed = newly_warmed_surfaces(surfaces, was_warm, grids, is_warm);
+            invalidate_conflicting_prefetched(
+                prefetched,
+                remaining,
+                newly_warmed,
+                conflict_surfaces,
+            );
+            Ok(true)
         }
     }
 }
@@ -2373,16 +2431,15 @@ pub(super) fn attempt_in_order_conflict_aware_with_cap<'t, T: Sync, B: Sync, R: 
                 Some(PrefetchedSlot::Ready(fork)) => Some(fork),
                 _ => None,
             };
-            let task = &tasks[cursor];
-            match take(grids, task, fork_opt)? {
-                TakeOutcome::Break => return Ok(()),
-                TakeOutcome::Committed => {}
-                TakeOutcome::ReplayedSerial => invalidate_conflicting_prefetched(
-                    &mut prefetched,
-                    &tasks[cursor + 1..],
-                    task,
-                    &conflict_surfaces,
-                ),
+            if !commit_conflict_aware_step(
+                grids,
+                (&tasks[cursor], &tasks[cursor + 1..]),
+                &mut prefetched,
+                fork_opt,
+                (&conflict_surfaces, &is_warm),
+                &mut take,
+            )? {
+                return Ok(());
             }
             cursor += 1;
         }
@@ -2390,19 +2447,16 @@ pub(super) fn attempt_in_order_conflict_aware_with_cap<'t, T: Sync, B: Sync, R: 
             break;
         }
         let Some(inputs) = ahead() else {
-            let task = &tasks[cursor];
-            let outcome = take(grids, task, None)?;
-            if matches!(outcome, TakeOutcome::Break) {
+            let _ = prefetched.pop_front();
+            if !commit_conflict_aware_step(
+                grids,
+                (&tasks[cursor], &tasks[cursor + 1..]),
+                &mut prefetched,
+                None,
+                (&conflict_surfaces, &is_warm),
+                &mut take,
+            )? {
                 return Ok(());
-            }
-            prefetched.pop_front();
-            if matches!(outcome, TakeOutcome::ReplayedSerial) {
-                invalidate_conflicting_prefetched(
-                    &mut prefetched,
-                    &tasks[cursor + 1..],
-                    task,
-                    &conflict_surfaces,
-                );
             }
             cursor += 1;
             continue;
@@ -2445,19 +2499,16 @@ pub(super) fn attempt_in_order_conflict_aware_with_cap<'t, T: Sync, B: Sync, R: 
         }
 
         if launch.len() <= 1 {
-            let task = &tasks[cursor];
-            let outcome = take(grids, task, None)?;
-            if matches!(outcome, TakeOutcome::Break) {
+            let _ = prefetched.pop_front();
+            if !commit_conflict_aware_step(
+                grids,
+                (&tasks[cursor], &tasks[cursor + 1..]),
+                &mut prefetched,
+                None,
+                (&conflict_surfaces, &is_warm),
+                &mut take,
+            )? {
                 return Ok(());
-            }
-            prefetched.pop_front();
-            if matches!(outcome, TakeOutcome::ReplayedSerial) {
-                invalidate_conflicting_prefetched(
-                    &mut prefetched,
-                    &tasks[cursor + 1..],
-                    task,
-                    &conflict_surfaces,
-                );
             }
             cursor += 1;
             continue;
@@ -2470,19 +2521,16 @@ pub(super) fn attempt_in_order_conflict_aware_with_cap<'t, T: Sync, B: Sync, R: 
             })
         });
         if forks.is_empty() {
-            let task = &tasks[cursor];
-            let outcome = take(grids, task, None)?;
-            if matches!(outcome, TakeOutcome::Break) {
+            let _ = prefetched.pop_front();
+            if !commit_conflict_aware_step(
+                grids,
+                (&tasks[cursor], &tasks[cursor + 1..]),
+                &mut prefetched,
+                None,
+                (&conflict_surfaces, &is_warm),
+                &mut take,
+            )? {
                 return Ok(());
-            }
-            prefetched.pop_front();
-            if matches!(outcome, TakeOutcome::ReplayedSerial) {
-                invalidate_conflicting_prefetched(
-                    &mut prefetched,
-                    &tasks[cursor + 1..],
-                    task,
-                    &conflict_surfaces,
-                );
             }
             cursor += 1;
             continue;
@@ -3874,7 +3922,13 @@ fn complete_coupled_support_uv(
                     is_blend_surface(&model_index, task.surfaces[1]).then_some(task.surfaces[1]),
                 ]
             },
-            |grids, surface| grids.contains_key(surface),
+            |grids, surface| {
+                grids.contains_key(surface)
+                    || parent
+                        .blend_frame_cache()
+                        .borrow()
+                        .has_surface_warm(surface)
+            },
         ),
         |ctx, frozen, grids, task| {
             let lane = GeometryWorkBudget::forked(ctx, slice, frozen);

@@ -1879,7 +1879,13 @@ fn complete_transfer_tasks<'a>(
                         .filter(|surface| is_blend_surface(phase.index, surface)),
                 ]
             },
-            |grids, surface| grids.contains_key(surface),
+            |grids, surface| {
+                grids.contains_key(surface)
+                    || geometry_budget
+                        .blend_frame_cache()
+                        .borrow()
+                        .has_surface_warm(surface)
+            },
         ),
         |ctx, (frozen, transfer_allowance), grids, task| {
             let transfer = WorkBudget::new(*transfer_allowance);
@@ -2741,7 +2747,13 @@ pub(crate) fn complete_exact_boundary_intersection_pcurves_with_budget_and_worke
                     is_blend_surface(&model_index, task.supports[1]).then_some(task.supports[1]),
                 ]
             },
-            |grids, surface| grids.contains_key(surface),
+            |grids, surface| {
+                grids.contains_key(surface)
+                    || geometry_budget
+                        .blend_frame_cache()
+                        .borrow()
+                        .has_surface_warm(surface)
+            },
         ),
         |task, work, transfers, grids| {
             exact_boundary_pair(&model_index, task, work, transfers, grids)
