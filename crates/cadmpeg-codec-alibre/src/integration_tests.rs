@@ -312,8 +312,8 @@ fn a_sheet_metal_part_measures_its_extrusion() {
 /// `T04b` is 3 wide and stays clear of the edge.
 #[test]
 fn cutting_extrusions_remove_a_full_solid() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::options::BodyForm;
-    use cadmpeg_ir::design::FeatureOperation;
     let boss = PI * 3.0 * 3.0 * 5.0;
     let corner = (1.0 - PI / 4.0) * 2.0 * 2.0;
     for (bytes, cut_width, corner_height) in [(T04A, 4.0, 6.0), (T04B, 3.0, 10.0)] {
