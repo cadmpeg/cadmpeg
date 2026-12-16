@@ -26,7 +26,7 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Need.** A loft between two sections with a known profile, saved with each guide and tangency control changed in turn, with the leading integer, section flags, four doubles, vector, and law name compared against the controls.
 
-### ALB-21. Spring curve members after the parameter curves
+### ALB-23. Spring curve members after the parameter curves
 
 **Question.** What do the members of a `blndsprngcur` record after its two parameter curves state?
 
