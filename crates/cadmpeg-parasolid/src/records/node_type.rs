@@ -50,13 +50,15 @@ pub const SPHERE: u16 = 53;
 /// A torus, `TORUS`.
 pub const TORUS: u16 = 54;
 /// A rolling-ball blend surface, `BLEND_SURF`.
-pub(crate) const BLEND_SURF: u16 = 56;
+pub const BLEND_SURF: u16 = 56;
+/// A blend boundary support, `BLEND_BOUND`.
+pub const BLEND_BOUND: u16 = 59;
 /// An offset surface, `OFFSET_SURF`.
-pub(crate) const OFFSET_SURF: u16 = 60;
+pub const OFFSET_SURF: u16 = 60;
 /// A swept surface, `SWEPT_SURF`.
 pub const SWEPT_SURF: u16 = 67;
 /// A spun surface, `SPUN_SURF`.
-pub(crate) const SPUN_SURF: u16 = 68;
+pub const SPUN_SURF: u16 = 68;
 /// An attribute-definition key string, `ATT_DEF_ID`.
 pub const ATT_DEF_ID: u16 = 79;
 /// An attribute definition, `ATTRIB_DEF`.

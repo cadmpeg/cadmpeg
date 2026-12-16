@@ -1942,3 +1942,80 @@ pub(crate) fn drawing_group(targets: &[u32]) -> Object {
         body,
     }
 }
+
+pub(crate) fn edge_sp_partition(cylinder: bool, trimmed: bool) -> Vec<u8> {
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+    let mut nodes = XtNodes::default();
+    if cylinder {
+        nodes.cylinder(10, [0.0; 3], [0.0, 0.0, 1.0], 0.01, [1.0, 0.0, 0.0]);
+    } else {
+        nodes.plane(10, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    }
+    let end = if cylinder {
+        std::f64::consts::FRAC_PI_2
+    } else {
+        0.001
+    };
+    nodes
+        .planar_nurbs_curve(
+            20,
+            21,
+            1,
+            &[[0.0, 0.002], [end, 0.002]],
+            &[0.0, 1.0],
+            &[2, 2],
+        )
+        .sp_curve(30, 10, 20);
+    if trimmed {
+        nodes.trimmed_curve(31, 30, [[0.0; 3]; 2], [0.75, 0.25]);
+    }
+    nodes.edge(40, 1, if trimmed { 31 } else { 30 });
+    let description = b": TRANSMIT FILE (partition)";
+    let schema = b"SCH_999_999_13006";
+    let mut bytes = b"PS".to_vec();
+    bytes.extend_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
+    bytes.extend_from_slice(description);
+    bytes.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
+    bytes.extend_from_slice(schema);
+    bytes.extend(nodes.stream_body());
+    bytes
+}
+
+pub(crate) fn spun_partition(arc: bool, profile: u16) -> Vec<u8> {
+    let sphere = sphere_partition();
+    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
+        .unwrap()
+        .unwrap();
+    let mut bytes = sphere[..records.nodes().next().unwrap().range().start].to_vec();
+    node(&mut bytes, 68, 5);
+    integer(&mut bytes, 0);
+    pointers(&mut bytes, &[1, 2, 1, 1, 1]);
+    bytes.push(b'+');
+    pointer(&mut bytes, profile);
+    vector(&mut bytes, [0.001, 0.002, 0.003]);
+    vector(&mut bytes, [0.0, 0.0, 1.0]);
+    vector(&mut bytes, [-3.14158e13; 3]);
+    vector(&mut bytes, [-3.14158e13; 3]);
+    real(&mut bytes, -3.14158e13);
+    real(&mut bytes, -3.14158e13);
+    vector(&mut bytes, [1.0, 0.0, 0.0]);
+    real(&mut bytes, -3.14158e13);
+    node(&mut bytes, if arc { 31 } else { 30 }, 9);
+    integer(&mut bytes, 0);
+    pointers(&mut bytes, &[1, 2, 1, 1, 1]);
+    bytes.push(b'+');
+    vector(&mut bytes, [0.005, 0.002, 0.003]);
+    vector(
+        &mut bytes,
+        if arc {
+            [0.0, -1.0, 0.0]
+        } else {
+            [0.0, 0.0, 1.0]
+        },
+    );
+    if arc {
+        vector(&mut bytes, [1.0, 0.0, 0.0]);
+        real(&mut bytes, 0.002);
+    }
+    bytes
+}

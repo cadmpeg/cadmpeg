@@ -49,6 +49,29 @@ fn service_decode_context() -> cadmpeg_core::decode::DecodeContext<'static> {
     )
 }
 
+/// Map a stated support offset to the stored surface normal.
+pub fn stated_support_offset(range: f64, thumb_weight: f64, reversed_node: bool) -> Option<f64> {
+    if !range.is_finite() || !thumb_weight.is_finite() {
+        return None;
+    }
+    Some(if thumb_weight.is_sign_negative() ^ reversed_node {
+        -range
+    } else {
+        range
+    })
+}
+
+/// Bind the sign of a model offset to its support carrier.
+pub fn support_from_offset(
+    surface: SurfaceId,
+    offset: f64,
+) -> cadmpeg_ir::geometry::blends::BlendSupport {
+    cadmpeg_ir::geometry::blends::BlendSupport {
+        surface,
+        reversed: offset.is_sign_negative(),
+    }
+}
+
 const EPS_BLEND_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 const BLEND_SECTION_CANONICAL_DOMAIN: [f64; 2] = [0.0, 1.0];
@@ -1029,6 +1052,23 @@ fn refine_blend_surface_parameters_with_section_domain_and_budget(
         }
     }
     Ok(Some(parameters))
+}
+
+/// Evaluate a decoded carrier through the shared procedural evaluator.
+///
+/// # Errors
+/// Returns the decode policy's resource refusal.
+pub fn decoded_surface_point(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &cadmpeg_ir::CadIr,
+    surface: &SurfaceId,
+    u: f64,
+    v: f64,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let budget =
+        GeometryWorkBudget::from_context(ctx, super::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK);
+    decoded_surface_point_inner_with_budget(&index, surface, u, v, 0, &budget)
 }
 
 /// Evaluate the model-space point of one blend surface.

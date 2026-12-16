@@ -257,3 +257,18 @@ mod context;
 mod frame_forks;
 mod numerical_range;
 mod rail_order;
+
+#[test]
+fn stated_support_sides_compose_range_thumb_and_node_sense() {
+    for (range, thumb, reversed, expected) in [
+        (-2.0, 1.0, false, -2.0),
+        (2.0, -1.0, false, -2.0),
+        (2.0, 1.0, true, -2.0),
+        (2.0, -1.0, true, 2.0),
+    ] {
+        assert_eq!(
+            super::stated_support_offset(range, thumb, reversed),
+            Some(expected)
+        );
+    }
+}

@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Carriers of tolerant edges. A tolerant edge states no curve; each of its
-//! fins states a trimmed `SP_CURVE`, a parameter-space B-curve on the support
-//! surface of the fin's face. The edge's model-space carrier is that curve
-//! evaluated through the support.
+//! Model-space carriers sampled from edge-owned or fin-owned SP_CURVEs.
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -83,6 +80,35 @@ pub(crate) fn locate<'a>(
                 .filter(|[low, high]| low.is_finite() && high.is_finite() && low < high);
             Some((basis, stated.index(), range))
         })
+}
+
+/// Sample the carrier named by an EDGE, including its trim wrapper.
+pub(crate) fn edge_sample(
+    ctx: &DecodeContext<'_>,
+    nodes: &Nodes<'_>,
+    source: Node<'_>,
+    target: f64,
+) -> Result<Option<Sampled>, CodecError> {
+    let basis = geometry::trim_basis(nodes, source);
+    if basis.kind() != kind::SP_CURVE {
+        return Ok(None);
+    }
+    let range = if source.kind() == kind::TRIMMED_CURVE {
+        let Some([a, b]) = source
+            .real("parm_1")
+            .zip(source.real("parm_2"))
+            .map(|(a, b)| [a, b])
+        else {
+            return Ok(None);
+        };
+        if !a.is_finite() || !b.is_finite() || a == b {
+            return Ok(None);
+        }
+        Some([a.min(b), a.max(b)])
+    } else {
+        None
+    };
+    sample(ctx, nodes, basis, range, target)
 }
 
 /// A support's stored parameters as the IR's: planes state metres on both
@@ -355,6 +381,46 @@ mod tests {
             .try_map_control_points_in_place(|point| ir_parameters(surface, point.get()).ok_or(()))
             .expect("mapped");
         pcurve
+    }
+
+    #[test]
+    fn edge_owned_pcurves_sample_plane_and_cylinder_with_trim() {
+        use crate::geometry::Nodes;
+        use cadmpeg_parasolid::records::PrimaryRecords;
+        for cylinder in [false, true] {
+            for trimmed in [false, true] {
+                let bytes = crate::test_support::edge_sp_partition(cylinder, trimmed);
+                let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+                let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+                let source = nodes[&nodes[&40].pointer("curve").unwrap()];
+                let arena = DecodeArena::new();
+                let policy = DecodePolicy::default();
+                let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+                let sampled = super::edge_sample(&ctx, &nodes, source, FIT_TOLERANCE_MM)
+                    .unwrap()
+                    .expect("edge carrier");
+                let points = sampled.curve.control_points();
+                let bounds = if trimmed { [0.25, 0.75] } else { [0.0, 1.0] };
+                for (point, t) in [points[0], points[points.len() - 1]]
+                    .into_iter()
+                    .zip(bounds)
+                {
+                    let expected = if cylinder {
+                        let angle = t * std::f64::consts::FRAC_PI_2;
+                        Point3::new(10.0 * angle.cos(), 10.0 * angle.sin(), 2.0)
+                    } else {
+                        Point3::new(t, 2.0, 0.0)
+                    };
+                    assert!(point.get().distance(expected) < EPS_POINT);
+                }
+                assert!(sampled.departure <= FIT_TOLERANCE_MM);
+                assert_eq!(
+                    crate::intersection::support_kinds(&nodes, nodes[&30]),
+                    vec![if cylinder { 51 } else { 50 }]
+                );
+                ctx.finish_session().unwrap();
+            }
+        }
     }
 
     #[test]

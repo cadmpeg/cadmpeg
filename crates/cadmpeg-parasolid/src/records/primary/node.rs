@@ -461,7 +461,7 @@ impl<'r> Node<'r> {
 
     /// The values of a fixed real array of `N` elements.
     #[must_use]
-    pub(crate) fn real_array<const N: usize>(&self, name: &str) -> Option<[f64; N]> {
+    pub fn real_array<const N: usize>(&self, name: &str) -> Option<[f64; N]> {
         let mut view = self.fixed::<N>(name, DataType::Real)?;
         let mut out = [0.0; N];
         for value in &mut out {

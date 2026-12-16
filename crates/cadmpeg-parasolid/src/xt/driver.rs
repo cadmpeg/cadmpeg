@@ -17,11 +17,10 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::geometry::{
-    blends::BlendCrossSection, blends::BlendRadiusLaw, blends::BlendSupport,
-    intersection_curves::IntcurveSupportContext, pcurve::Pcurve,
-    procedural_curves::ProceduralCurveDefinition, procedural_surfaces::ProceduralSurfaceDefinition,
-    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    blends::BlendCrossSection, blends::BlendRadiusLaw, intersection_curves::IntcurveSupportContext,
+    pcurve::Pcurve, procedural_curves::ProceduralCurveDefinition,
+    procedural_surfaces::ProceduralSurfaceDefinition, Curve, CurveGeometry, ProceduralCurve,
+    ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
     BodyId, CurveId, Identity, PcurveId, PointId, ProceduralCurveId, ProceduralSurfaceId,
@@ -3508,13 +3507,12 @@ fn attach_blend_supports(
             let mut supports = definition_payload.supports().clone();
             for (side, support) in supports.iter_mut().enumerate() {
                 if support.is_none() {
-                    *support =
-                        surfaces_by_xmt
-                            .get(&support_xmts[side])
-                            .map(|surface| BlendSupport {
-                                surface: surface.clone(),
-                                reversed: offsets[side].is_sign_negative(),
-                            });
+                    *support = surfaces_by_xmt.get(&support_xmts[side]).map(|surface| {
+                        crate::xt::carrier::blend::support_from_offset(
+                            surface.clone(),
+                            offsets[side],
+                        )
+                    });
                 }
             }
             definition_payload.set_supports(supports);

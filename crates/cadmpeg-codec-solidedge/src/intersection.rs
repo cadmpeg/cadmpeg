@@ -23,6 +23,13 @@ const EPS_PARALLEL: f64 = 1.0e-9;
 const MM_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 
 pub(crate) fn support_kinds(nodes: &Nodes<'_>, node: Node<'_>) -> Vec<u16> {
+    if node.kind() == cadmpeg_parasolid::records::node_type::SP_CURVE {
+        return node
+            .pointer("surface")
+            .and_then(|index| nodes.get(&index))
+            .map(|support| vec![support.kind()])
+            .unwrap_or_default();
+    }
     node.pointer_array::<2>("surface")
         .into_iter()
         .flatten()

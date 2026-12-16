@@ -2858,7 +2858,8 @@ const MAX_OFFSET_SUPPORT_DEPTH: usize = 8;
 /// swept, or spun support states it only in the record header, which
 /// `reversed` carries. A spun support's model parameters transpose its
 /// serialized parameters, which reverses `∂u × ∂v`.
-pub(crate) fn offset_distance_factor(ir: &CadIr, support: &SurfaceId, reversed: bool) -> f64 {
+/// Convert a serialized offset sign to the neutral support normal.
+pub fn offset_distance_factor(ir: &CadIr, support: &SurfaceId, reversed: bool) -> f64 {
     let definition = |construction: &cadmpeg_ir::ids::ProceduralSurfaceId| {
         ir.geometry
             .procedural_surfaces

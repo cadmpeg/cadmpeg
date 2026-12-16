@@ -556,6 +556,11 @@ impl XtNodes {
         self.push(&record)
     }
 
+    /// A blend boundary that names its blend carrier.
+    pub fn blend_bound(&mut self, xmt: u16, blend: u16) -> &mut Self {
+        self.push(&Record::geometry(59, 23, xmt, true).reference(21, blend))
+    }
+
     /// A `SWEPT_SURF` that translates the curve `section` along the unit
     /// `sweep` direction, with a null scale.
     pub fn swept_surface(&mut self, xmt: u16, section: u16, sweep: [f64; 3]) -> &mut Self {
