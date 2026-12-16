@@ -63,6 +63,9 @@ fn a_chamfer_end_with_another_zero_run_or_tail_stops() {
         chamfer_end(62, 3, &zeros_then(5, NEXT)),
         chamfer_end(66, 1, &zeros_then(5, NEXT)),
         chamfer_end(62, 1, &zeros_then(4, NEXT)),
+        chamfer_end(62, 1, &zeros_then(6, NEXT)),
+        chamfer_end(62, 1, &[&[1, 0, 0, 0, 0, 1, 0, 0, 0, 0], NEXT].concat()),
+        zeros_then(62, &[&1_u32.to_le_bytes(), NEXT].concat()),
     ] {
         assert!(read_end(&bytes).is_err());
     }

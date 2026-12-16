@@ -8052,25 +8052,13 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     }
     reader.expect_zeros(52, "hole 52 zero")?;
     reader.cstring()?;
-    hole_data::read_controls(reader)?;
+    hole_data::read_catalog_flags(reader)?;
     let catalog_data = hole_data::read_catalog_tail(reader)?;
     reader.cstring()?;
     reader.cstring()?;
     reader.expect_zeros(4, "hole u32 0")?;
     reader.f64()?;
-    if (reader.eq(reader.p, &[1, 0, 0, 0]) || reader.zeros(reader.p, 4))
-        && reader.zeros(reader.p + 4, 12)
-    {
-        // 14000: the u32 before the zeros.
-        reader.skip(4);
-        reader.expect_zeros(12, "hole end 12 zero 14000")?;
-    } else if hole_data::short_end_at(reader, reader.p) {
-        reader.skip(hole_data::SHORT_END_LEN);
-    } else {
-        reader.expect_zeros(12, "hole end 12 zero")?;
-        reader.u32()?;
-    }
-    hole_data::finish(reader)?;
+    hole_data::read_record_end(reader)?;
     Ok(V::map([
         ("n", count_),
         ("standard", V::from(std)),

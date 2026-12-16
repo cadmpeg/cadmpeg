@@ -116,7 +116,7 @@ fn words(values: [u32; 3]) -> Vec<u8> {
 }
 
 #[test]
-fn control_words_hold_a_flag_and_two_words_of_any_value() {
+fn catalogue_flags_hold_a_flag_and_two_words() {
     for values in [
         [0, 0, 0],
         [1, 1, 1],
@@ -125,7 +125,7 @@ fn control_words_hold_a_flag_and_two_words_of_any_value() {
     ] {
         let bytes = words(values);
         assert_eq!(
-            with_reader(&bytes, |r| read_controls(r).map(|()| r.p)),
+            with_reader(&bytes, |r| read_catalog_flags(r).map(|()| r.p)),
             Ok(12),
             "{values:?}"
         );
@@ -133,38 +133,49 @@ fn control_words_hold_a_flag_and_two_words_of_any_value() {
 }
 
 #[test]
-fn control_words_with_a_flag_above_one_stop() {
+fn catalogue_flags_with_a_flag_above_one_stop() {
     let bytes = words([2, 0, 0]);
-    assert!(with_reader(&bytes, read_controls).is_err());
-    assert!(with_reader(&bytes[..8], read_controls).is_err());
+    assert!(with_reader(&bytes, read_catalog_flags).is_err());
+    assert!(with_reader(&bytes[..8], read_catalog_flags).is_err());
+}
+
+/// `word`, `zeros` zero bytes and `next` after a record's f64.
+fn record_end(word: u32, zeros: usize, next: &[u8]) -> Vec<u8> {
+    let mut bytes = word.to_le_bytes().to_vec();
+    bytes.resize(4 + zeros, 0);
+    bytes.extend_from_slice(next);
+    bytes
+}
+
+/// The reader position after `read_record_end` reads `bytes`.
+fn record_end_from(bytes: &[u8]) -> Res<usize> {
+    with_reader(bytes, |r| read_record_end(r).map(|()| r.p))
 }
 
 #[test]
-fn a_short_end_is_u32_one_and_eight_zero_bytes_before_an_object_or_the_stream_end() {
+fn a_record_ends_with_u32_one_and_eight_zero_bytes_before_an_object_or_the_stream_end() {
     let declaration = [&[255, 255, 1, 0, 12, 0][..], b"moNodeName_c"].concat();
     for next in [&[][..], &[1, 128][..], &declaration[..]] {
-        let mut bytes = 1_u32.to_le_bytes().to_vec();
-        bytes.extend_from_slice(&[0; 8]);
-        bytes.extend_from_slice(next);
-        assert!(with_reader(&bytes, |r| short_end_at(r, 0)), "{next:?}");
+        let bytes = record_end(1, 8, next);
+        assert_eq!(record_end_from(&bytes), Ok(12), "{next:?}");
     }
 }
 
 #[test]
-fn a_short_end_needs_u32_one_its_zero_bytes_and_an_object_after_them() {
-    let tagged = |word: u32, zeros: usize, next: &[u8]| {
-        let mut bytes = word.to_le_bytes().to_vec();
-        bytes.resize(4 + zeros, 0);
-        bytes.extend_from_slice(next);
-        bytes
-    };
+fn zero_bytes_after_a_record_end_reach_the_next_object_or_the_stream_end() {
+    assert_eq!(record_end_from(&record_end(1, 12, &[1, 128])), Ok(16));
+    assert_eq!(record_end_from(&record_end(1, 16, &[])), Ok(20));
+}
+
+#[test]
+fn a_record_end_needs_u32_one_its_zero_bytes_and_an_object_after_them() {
     for bytes in [
-        tagged(0, 8, &[1, 128]),
-        tagged(2, 8, &[1, 128]),
-        tagged(1, 7, &[1, 128]),
-        tagged(1, 12, &[1, 128]),
-        tagged(1, 8, &[0xab, 0x00, 0x00]),
+        record_end(0, 8, &[1, 128]),
+        record_end(2, 8, &[1, 128]),
+        record_end(1, 7, &[1, 128]),
+        record_end(0, 12, &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 128]),
+        record_end(1, 8, &[0xab, 0x00, 0x00]),
     ] {
-        assert!(!with_reader(&bytes, |r| short_end_at(r, 0)), "{bytes:?}");
+        assert!(record_end_from(&bytes).is_err(), "{bytes:?}");
     }
 }

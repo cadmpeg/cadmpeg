@@ -57,6 +57,8 @@ const FAV_ZERO_NAME_TAIL: usize = 12;
 /// The bytes after a zero flag word before a display object that follows the handle, in a file
 /// whose `swVersion` is below [`FAVOURITE_LAST_STRING_VERSION`].
 const FAV_OLD_DISPLAY_TAIL: usize = 42;
+/// The zero bytes that open the 42 bytes of [`FAV_OLD_DISPLAY_TAIL`].
+const FAV_OLD_DISPLAY_ZEROS: usize = 36;
 
 /// The flag bit of a favourite handle's word that announces the handle's view block.
 const FAV_VIEW_BLOCK: u32 = 0x1_0000;
@@ -241,6 +243,7 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
             .or_else(|| {
                 (fl == 0
                     && ver_or(r, 99999) < FAVOURITE_LAST_STRING_VERSION
+                    && r.zeros(r.p, FAV_OLD_DISPLAY_ZEROS)
                     && isclass(r, r.p + FAV_OLD_DISPLAY_TAIL, DISPLAY).unwrap_or(false))
                 .then_some(FAV_OLD_DISPLAY_TAIL)
             })

@@ -17,9 +17,9 @@ pub(super) fn read_header(reader: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
-/// Reads the control words before the catalogue tail: a little-endian u32 flag, `0` or `1`, and
-/// two little-endian u32 words of any value.
-pub(super) fn read_controls(reader: &mut Reader<'_>) -> Res<()> {
+/// Reads the flag words before the catalogue tail: a little-endian u32 flag, `0` or `1`, and two
+/// little-endian u32 words (EV-150).
+pub(super) fn read_catalog_flags(reader: &mut Reader<'_>) -> Res<()> {
     if reader.u32()? > 1 {
         return Err(bad(format!("hole flag at +{}", reader.p)));
     }
@@ -44,19 +44,17 @@ pub(super) fn read_catalog_tail(reader: &mut Reader<'_>) -> Res<[u8; CATALOG_CEL
     Ok(native)
 }
 
-/// The bytes of a short record end: little-endian u32 `1` and eight zero bytes.
-pub(super) const SHORT_END_LEN: usize = 12;
+/// The bytes that end a record after its f64: little-endian u32 `1` and eight zero bytes.
+const RECORD_END: [u8; 12] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
-/// Whether a short record end stands at `at`, with the next declared or class-tagged object or
-/// the end of the stream right after it.
-pub(super) fn short_end_at(reader: &Reader<'_>, at: usize) -> bool {
-    let end = at + SHORT_END_LEN;
-    reader.pu32(at).is_ok_and(|word| word == 1)
-        && reader.zeros(at + 4, SHORT_END_LEN - 4)
-        && (end == reader.len() || super::objat(reader, end))
+/// Reads the end of a record after its f64: [`RECORD_END`], then zero bytes up to the next
+/// declared or class-tagged object or the end of the stream.
+pub(super) fn read_record_end(reader: &mut Reader<'_>) -> Res<()> {
+    reader.expect_bytes(&RECORD_END, "hole record end")?;
+    finish(reader)
 }
 
-pub(super) fn finish(reader: &mut Reader<'_>) -> Res<()> {
+fn finish(reader: &mut Reader<'_>) -> Res<()> {
     while reader.p < reader.len() && !super::objat(reader, reader.p) {
         if reader.byte(reader.p)? != 0 {
             return Err(bad("hole suffix"));
