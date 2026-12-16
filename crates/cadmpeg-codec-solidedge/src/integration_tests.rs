@@ -2009,6 +2009,49 @@ fn tolerant_edges_sample_construction_supports_in_model_parameters() {
 }
 
 #[test]
+fn a_tolerant_edge_on_a_chart_blend_takes_the_spine_parameters_of_its_vertices() {
+    let mut first_supports = Vec::new();
+    for support in [3, 4] {
+        let result = decode_partition(test_support::construction_tolerant_partition(
+            support, false,
+        ));
+        assert!(charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::EdgeBlendParameterAssumed
+        ));
+        assert!(!result.report().losses.iter().any(|loss| loss
+            .message
+            .contains("does not sample to a model-space carrier")));
+        let blend = result
+            .ir()
+            .geometry
+            .procedural_surfaces
+            .iter()
+            .find_map(|surface| match surface.definition() {
+                cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Blend(
+                    blend,
+                ) => Some(blend),
+                _ => None,
+            })
+            .expect("blend construction");
+        first_supports.push(format!("{:?}", blend.supports()[0]));
+    }
+    assert_eq!(first_supports[0], first_supports[1]);
+}
+
+#[test]
+fn a_spine_parameter_outside_the_departure_bound_keeps_the_loss() {
+    let result = decode_partition(test_support::construction_tolerant_partition(3, true));
+    assert!(!charged(
+        &result,
+        crate::loss::SolidEdgeLossCode::EdgeBlendParameterAssumed
+    ));
+    assert!(result.report().losses.iter().any(|loss| loss
+        .message
+        .contains("does not sample to a model-space carrier")));
+}
+
+#[test]
 fn tolerant_construction_curve_that_misses_vertices_keeps_loss() {
     let result = decode_partition(test_support::construction_tolerant_partition(0, true));
     assert_geometry_valid(result.ir());

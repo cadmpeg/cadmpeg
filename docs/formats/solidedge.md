@@ -1021,9 +1021,20 @@ support: a sweep, a revolution, or an offset of one or of a solved surface. The 
 map converts serialized parameters to model parameters before evaluation.
 Both polyline ends must reach the edge vertices, in either direction, within
 the edge or vertex tolerance, sampled fit tolerance, or document linear
-precision. A blend support has no established parameter map. A blend or unknown
-support, a failed evaluation, or an endpoint mismatch keeps
-the existing unsampled-carrier loss. This path adds no coedge pcurve.
+precision. An unknown support, a failed evaluation, or an endpoint mismatch
+keeps the existing unsampled-carrier loss.
+
+On a blend, the SP_CURVE states the spine parameter and the section
+parameter. Where the spine is a chart, the stored spine parameter departs from
+the chart parameter by up to 3 % of the parameter travelled from
+`base_parameter`, and no field states that departure
+([`parasolid-open-items.md`](parasolid-open-items.md), "Native parameter of an
+`xyz3` chart point"). The decoder gives each end of a non-rational SP_CURVE the
+spine parameter whose blend point is nearest to its edge vertex within that
+bound, lets the departure vary linearly between the ends, and charges
+`curve.blend-parameter-assumed`. The section parameter runs from the support
+that the spine direction selects; the decoder reads the direction that reaches
+the vertices. A blend with another spine keeps the unsampled-carrier loss. This path adds no coedge pcurve.
 
 The reader transfers analytic planes, cylinders, cones, spheres and tori,
 and B-surfaces through the shared Parasolid geometry reader. It also transfers
@@ -1031,6 +1042,8 @@ constant-radius circular BLEND_SURF (56) and OFFSET_SURF (60) constructions
 when their dependencies resolve and their carriers evaluate. BLEND_BOUND (59)
 references resolve to the owning blend surface; they create no surface.
 Support sides compose the signed range, thumb weight and support node sense.
+The construction lists its supports in rail order, so that its normal points
+away from the ball centre ([`parasolid.md`](parasolid.md) §6.5).
 Subtype E uses the shared constant circular canal reading and charges
 `surface.blend-subtype-assumed`, as the shared Parasolid driver does
 ([`parasolid.md`](parasolid.md) §6.5). Other blend subtypes and support pairs

@@ -1237,22 +1237,45 @@ pub(crate) fn project(
             first.and_then(|first| crate::sp_curve::locate(&nodes, first))
         {
             let target = crate::sp_curve::FIT_TOLERANCE_MM.min(0.5 * document_linear);
-            if let Some(sampled) = {
-                let support = sp
-                    .pointer("surface")
-                    .map(|id| resolved_surface(&nodes, stream, id));
-                crate::sp_curve::sample(
+            let support = sp
+                .pointer("surface")
+                .map(|id| resolved_surface(&nodes, stream, id));
+            let reaches = |sampled: &crate::sp_curve::Sampled| {
+                sampled_reaches_vertices(&nodes, node, endpoints, sampled, document_linear)
+            };
+            let mut sampled = crate::sp_curve::sample(
+                ctx,
+                &nodes,
+                sp,
+                range,
+                target,
+                support.as_ref().map(|surface| (&ir, surface)),
+            )?
+            .filter(reaches);
+            let ends = endpoints.and_then(|[start, end]| {
+                Some([
+                    vertex_position(&nodes, start)?,
+                    vertex_position(&nodes, end)?,
+                ])
+            });
+            if let (None, Some(surface), Some(ends)) = (&sampled, &support, ends) {
+                sampled = crate::sp_curve::sample_on_chart_blend(
                     ctx,
                     &nodes,
                     sp,
                     range,
                     target,
-                    support.as_ref().map(|surface| (&ir, surface)),
+                    (&ir, surface),
+                    ends,
                 )?
-                .filter(|sampled| {
-                    sampled_reaches_vertices(&nodes, node, endpoints, sampled, document_linear)
-                })
-            } {
+                .filter(reaches);
+                if sampled.is_some() {
+                    losses.push(SolidEdgeLossCode::EdgeBlendParameterAssumed.note(
+                        "a tolerant edge states its curve on a blend by a spine parameter that departs from the parameter of the spine chart; the departure is assumed to vary linearly between the edge vertices",
+                    ));
+                }
+            }
+            if let Some(sampled) = sampled {
                 let owner = curve_id(stream, stated);
                 if !emitted.curves.contains_key(&owner) {
                     fit_tolerances.insert(owner.clone(), sampled.fit_tolerance);
@@ -1516,6 +1539,11 @@ pub(crate) fn project(
         });
     }
     trim_edges(ctx, &mut ir, &fit_tolerances, document_linear, losses)?;
+    cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
+        ctx,
+        &mut ir,
+        &cadmpeg_parasolid::xt::carrier::blend::CompletedRailOrders::default(),
+    )?;
     Ok((ir, stored_resolutions))
 }
 

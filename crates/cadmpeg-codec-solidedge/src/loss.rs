@@ -67,6 +67,7 @@ pub(crate) enum SolidEdgeLossCode {
     IntersectionChartReduced,
     IntersectionSupportDropped,
     EdgeCarrierSampled,
+    EdgeBlendParameterAssumed,
     IntersectionFrameFromSupportsAssumed,
     TopologyToleranceInvalid,
     BodyResolutionInvalid,
@@ -292,6 +293,10 @@ impl SolidEdgeLossCode {
             Self::EdgeToleranceWidened => (
                 "edge.tolerance-widened",
                 LossTaxonomy::GeometryAgreementSampled,
+            ),
+            Self::EdgeBlendParameterAssumed => (
+                "curve.blend-parameter-assumed",
+                LossTaxonomy::DecodeDiagnostic,
             ),
             Self::EdgeCarrierSampled => (
                 "curve.edge-carrier-sampled",

@@ -2059,9 +2059,28 @@ pub(crate) fn construction_tolerant_partition(support: u8, misses: bool) -> Vec<
                 .spun_surface(110, 111, [0.0; 3], [0.0, 0.0, 1.0]);
             [[0.0, 0.0], [0.002, 0.0]]
         }
-        _ => {
+        2 => {
             nodes.offset_surface(110, 10, 0.0);
             [[shift, 0.0], [shift, -0.002]]
+        }
+        _ => {
+            let supports = if support == 3 { [120, 121] } else { [121, 120] };
+            nodes
+                .plane(120, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+                .plane(121, [-0.001, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+                .offset_surface(122, 120, 0.001)
+                .offset_surface(123, 121, 0.001)
+                .chart(
+                    125,
+                    (0.0, 1.0),
+                    1e-9,
+                    &[[0.0, -0.01, 0.001], [0.0, 0.01, 0.001]],
+                )
+                .intersection(124, [122, 123], 125, (1, 1))
+                .blend_surface(110, supports, 124, 0.001);
+            let section = if support == 3 { 0.0 } else { 1.0 };
+            let factor = if misses { 1.2 } else { 1.01 };
+            [[0.01 * factor, section], [0.012 * factor, section]]
         }
     };
     nodes

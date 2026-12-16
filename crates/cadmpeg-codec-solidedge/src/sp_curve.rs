@@ -193,6 +193,189 @@ pub(crate) fn sample(
     })
 }
 
+/// The largest part of the spine parameter travelled by which the stored spine
+/// parameter of a blend departs from the chart-chord parameter
+/// (`docs/formats/solidedge.md` §12).
+const SPINE_PARAMETER_DEPARTURE: f64 = 0.03;
+
+/// Coarse stations of the search for the spine parameter of one edge end.
+const STATION_SEEDS: u32 = 16;
+
+/// Interval reductions of the search for the spine parameter of one edge end.
+const STATION_REDUCTIONS: u32 = 64;
+
+/// The model-space polyline of the `SP_CURVE` node `sp` on a blend whose spine
+/// is a chart, between the model-space `ends` of its edge. The stored spine
+/// parameter departs from the parameter of the chart. Each end takes the spine
+/// parameter whose blend point is nearest to it, and the departure varies
+/// linearly between the ends. The section parameter runs from either support,
+/// and the direction that reaches both ends closest is read. Absent when the
+/// support is not such a blend, the stored curve is rational, or an evaluation
+/// fails.
+pub(crate) fn sample_on_chart_blend(
+    ctx: &DecodeContext<'_>,
+    nodes: &Nodes<'_>,
+    sp: Node<'_>,
+    range: Option<[f64; 2]>,
+    target: f64,
+    (ir, surface): (&cadmpeg_ir::CadIr, &cadmpeg_ir::ids::SurfaceId),
+    ends: [Point3; 2],
+) -> Result<Option<Sampled>, CodecError> {
+    let base = sp
+        .pointer("surface")
+        .and_then(|index| nodes.get(&index).copied())
+        .filter(|blend| blend.kind() == kind::BLEND_SURF)
+        .and_then(|blend| blend.pointer("spine"))
+        .and_then(|index| nodes.get(&index).copied())
+        .map(|spine| geometry::trim_basis(nodes, spine))
+        .filter(|spine| spine.kind() == kind::INTERSECTION)
+        .and_then(|spine| spine.pointer("chart"))
+        .and_then(|index| nodes.get(&index).copied())
+        .and_then(|chart| chart.real("base_parameter"))
+        .filter(|base| base.is_finite());
+    let Some(base) = base else {
+        return Ok(None);
+    };
+    let Some(BCurve::Planar(stored)) = sp
+        .pointer("b_curve")
+        .and_then(|index| nodes.get(&index).copied())
+        .and_then(|node| geometry::b_curve(nodes, node))
+        .filter(|curve| !matches!(curve, BCurve::Planar(curve) if curve.weights().is_some()))
+    else {
+        return Ok(None);
+    };
+    let Some([low, high]) = active_range(&stored, range) else {
+        return Ok(None);
+    };
+    let carrier = PcurveGeometry::Nurbs {
+        nurbs: stored.clone(),
+    };
+    let mut stated = [Point2::new(0.0, 0.0); 2];
+    for (end, parameter) in stated.iter_mut().zip([low, high]) {
+        let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
+            ctx, &carrier, parameter,
+        ))?
+        else {
+            return Ok(None);
+        };
+        *end = uv.get();
+    }
+    let index = &cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let surface_point = |uv: Point2| -> Result<Option<Point3>, CodecError> {
+        let point =
+            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::model_surface_point_by_id(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+                index,
+                surface,
+                uv.u,
+                uv.v,
+            ))?;
+        Ok(point.map(FinitePoint3::get))
+    };
+    let mut best: Option<(f64, [f64; 2], bool)> = None;
+    for vertices in [ends, [ends[1], ends[0]]] {
+        for reversed in [false, true] {
+            let mut departures = [0.0; 2];
+            let mut miss = 0.0_f64;
+            for ((departure, uv), vertex) in departures.iter_mut().zip(stated).zip(vertices) {
+                let v = if reversed { 1.0 - uv.v } else { uv.v };
+                let reach = SPINE_PARAMETER_DEPARTURE * (uv.u - base).abs();
+                let (u, distance) = nearest_station(uv.u, reach, |u| {
+                    Ok(surface_point(Point2::new(u, v))?
+                        .map_or(f64::INFINITY, |point| point.distance(vertex)))
+                })?;
+                *departure = u - uv.u;
+                miss = miss.max(distance);
+            }
+            if miss.is_finite() && best.is_none_or(|(known, _, _)| miss < known) {
+                best = Some((miss, departures, reversed));
+            }
+        }
+    }
+    let Some((_, departures, reversed)) = best else {
+        return Ok(None);
+    };
+    let Some(pcurve) = departed_lane(&stored, [low, high], departures, reversed) else {
+        return Ok(None);
+    };
+    sample_polyline(ctx, &pcurve, range, target, true, surface_point)
+}
+
+/// The parameter within `reach` of `centre` where `distance` is least, with
+/// that distance.
+fn nearest_station(
+    centre: f64,
+    reach: f64,
+    distance: impl Fn(f64) -> Result<f64, CodecError>,
+) -> Result<(f64, f64), CodecError> {
+    let mut best = (centre, distance(centre)?);
+    if reach.is_nan() || reach <= 0.0 {
+        return Ok(best);
+    }
+    let step = 2.0 * reach / f64::from(STATION_SEEDS);
+    for seed in 0..=STATION_SEEDS {
+        let at = centre - reach + step * f64::from(seed);
+        let found = distance(at)?;
+        if found < best.1 {
+            best = (at, found);
+        }
+    }
+    let [mut low, mut high] = [best.0 - step, best.0 + step];
+    for _ in 0..STATION_REDUCTIONS {
+        let third = (high - low) / 3.0;
+        let [left, right] = [low + third, high - third];
+        let [at_left, at_right] = [distance(left)?, distance(right)?];
+        for found in [(left, at_left), (right, at_right)] {
+            if found.1 < best.1 {
+                best = found;
+            }
+        }
+        if at_left <= at_right {
+            high = right;
+        } else {
+            low = left;
+        }
+    }
+    Ok(best)
+}
+
+/// The polynomial `curve` with its first coordinate moved by a departure that
+/// varies linearly over `range`, and its second coordinate `v` read as `1 - v`
+/// when `reversed`. A spline reproduces a linear function from its values at
+/// the knot averages of its poles.
+fn departed_lane(
+    curve: &PcurveNurbs,
+    [low, high]: [f64; 2],
+    [first, last]: [f64; 2],
+    reversed: bool,
+) -> Option<PcurveNurbs> {
+    let degree = usize::try_from(curve.degree()).ok()?;
+    let divisor = f64::from(curve.degree());
+    let knots: Vec<f64> = curve.knots().iter().copied().collect();
+    let mut departed = curve.clone();
+    departed
+        .try_map_control_points(|index, point| {
+            let lanes = knots.get(index + 1..index + 1 + degree).ok_or(())?;
+            let average = lanes.iter().sum::<f64>() / divisor;
+            let departure = first + (last - first) * (average - low) / (high - low);
+            let uv = point.get();
+            let v = if reversed { 1.0 - uv.v } else { uv.v };
+            FinitePoint2::new(Point2::new(uv.u + departure, v)).ok_or(())
+        })
+        .ok()?;
+    Some(departed)
+}
+
+/// The knot domain of `pcurve` restricted to `range`.
+fn active_range(pcurve: &PcurveNurbs, range: Option<[f64; 2]>) -> Option<[f64; 2]> {
+    let knots = pcurve.knots();
+    let degree = usize::try_from(pcurve.degree()).ok()?;
+    let low = *knots.get(degree)?;
+    let high = *knots.get(knots.len().checked_sub(degree + 1)?)?;
+    let [low, high] = range.map_or([low, high], |[start, end]| [start.max(low), end.min(high)]);
+    (low.is_finite() && high.is_finite() && low < high).then_some([low, high])
+}
+
 /// Samples `pcurve`, in the IR's parameters of `support`, over `range` (its
 /// knot domain when absent) and bisects every segment whose midpoint departs
 /// from its chord by more than `target`.
@@ -220,26 +403,9 @@ fn sample_polyline(
     surface_point: impl Fn(Point2) -> Result<Option<Point3>, CodecError>,
 ) -> Result<Option<Sampled>, CodecError> {
     let knots = pcurve.knots();
-    let Ok(degree) = usize::try_from(pcurve.degree()) else {
+    let Some([low, high]) = active_range(pcurve, range) else {
         return Ok(None);
     };
-    let domain = knots
-        .get(degree)
-        .zip(
-            knots
-                .len()
-                .checked_sub(degree + 1)
-                .and_then(|index| knots.get(index)),
-        )
-        .map(|(low, high)| [*low, *high]);
-    let Some([low, high]) = domain.map(|[low, high]| {
-        range.map_or([low, high], |[start, end]| [start.max(low), end.min(high)])
-    }) else {
-        return Ok(None);
-    };
-    if !(low.is_finite() && high.is_finite() && low < high) {
-        return Ok(None);
-    }
     let spans = knots
         .windows(2)
         .filter(|pair| pair[0] < pair[1] && pair[0] < high && pair[1] > low)
