@@ -50,7 +50,12 @@ fn outer_and_inner_spindle_faces_select_their_sheet() {
 #[test]
 fn faces_on_different_sheets_keep_the_plain_torus_and_report_the_reason() {
     let result = torus(0.003, &[[0.008, 0.0, 0.0], [0.002, 0.0, 0.0]]);
-    assert_eq!(result.ir().geometry.faces.len(), 2);
+    assert_eq!(
+        result.ir().geometry.faces.len(),
+        2,
+        "{:?}",
+        result.report().losses
+    );
     assert!(result.ir().geometry.procedural_surfaces.is_empty());
     assert!(charged(
         &result,
