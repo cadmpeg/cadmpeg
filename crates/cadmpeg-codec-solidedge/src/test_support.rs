@@ -1,134 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_container::compound::CompoundClassId;
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
-
-/// Root class of a part document.
-pub(crate) const PART: CompoundClassId = CompoundClassId::from_guid(
-    0x23c5_2e80,
-    0x4698,
-    0x11ce,
-    [0xb3, 0x07, 0x08, 0x00, 0x36, 0x3a, 0x1e, 0x02],
-);
-/// Root class of a sheet-metal document.
-pub(crate) const SHEET_METAL: CompoundClassId = CompoundClassId::from_guid(
-    0xdd85_22e0,
-    0x2375,
-    0x11d0,
-    [0xac, 0x05, 0x08, 0x00, 0x36, 0xfd, 0x18, 0x02],
-);
-/// Root class of an assembly document.
-pub(crate) const ASSEMBLY: CompoundClassId = CompoundClassId::from_guid(
-    0x00c6_bf00,
-    0x483b,
-    0x11ce,
-    [0x95, 0x1a, 0x08, 0x00, 0x36, 0x01, 0xbe, 0x52],
-);
-/// Root class of a family-of-assemblies document.
-pub(crate) const FAMILY: CompoundClassId = CompoundClassId::from_guid(
-    0x04d6_13a0,
-    0xa322,
-    0x40b5,
-    [0xa2, 0xa4, 0x36, 0xca, 0x0d, 0xe6, 0xf5, 0xd9],
-);
-/// A root class that no Solid Edge document kind uses.
-pub(crate) const OTHER: CompoundClassId =
-    CompoundClassId::from_guid(0x0000_0001, 0x0002, 0x0003, [4, 5, 6, 7, 8, 9, 10, 11]);
-
-/// Compound document whose root holds the two named stream entries and the given class.
-pub(crate) fn compound_with(first: &str, second: &str, class: CompoundClassId) -> Vec<u8> {
-    let mut file = cadmpeg_test_support::compound::compound_fixture();
-    let directory = &mut file[512..1024];
-    directory[80..96].copy_from_slice(&class.to_bytes());
-    directory[128..192].fill(0);
-    name(&mut directory[128..256], first);
-    put_u32(directory, 128 + 72, 2);
-    let entry = &mut directory[256..384];
-    name(entry, second);
-    entry[66] = 2;
-    entry[67] = 0;
-    entry[68..80].fill(0xff);
-    put_u32(entry, 116, 0xffff_fffe);
-    file
-}
-
-pub(crate) fn compound() -> Vec<u8> {
-    compound_with("PSMroots", "JSitesList", PART)
-}
-
-fn name(entry: &mut [u8], value: &str) {
-    for (i, unit) in value.encode_utf16().enumerate() {
-        put_u16(entry, i * 2, unit);
-    }
-    put_u16(entry, 64, u16::try_from((value.len() + 1) * 2).unwrap());
-}
-
-/// A Solid Edge directory whose `PSMcluster0` stream holds `cluster`,
-/// zero-padded to the 4096-byte regular-stream cutoff.
-pub(crate) fn with_cluster(cluster: &[u8]) -> Vec<u8> {
-    assert!(cluster.len() <= 4096);
-    let mut file = compound();
-    let directory = &mut file[512..1024];
-    // JGlobal becomes empty so the cluster owns the data chain.
-    put_u32(directory, 128 + 116, 0xffff_fffe);
-    put_u32(directory, 128 + 120, 0);
-    put_u32(directory, 256 + 72, 3);
-    let entry = &mut directory[384..512];
-    entry.fill(0);
-    name(entry, "PSMcluster0");
-    entry[66] = 2;
-    entry[67] = 1;
-    entry[68..80].fill(0xff);
-    put_u32(entry, 116, 1);
-    put_u32(entry, 120, 4096);
-    let data = &mut file[1024..1024 + 4096];
-    data.fill(0);
-    data[..cluster.len()].copy_from_slice(cluster);
-    file
-}
-
-/// One property record value.
-pub(crate) enum RecordValue {
-    Word(u32, u32),
-    Real(f64),
-}
-
-/// A property set with index `index` holding `records` in order.
-pub(crate) fn property_set(index: u32, records: &[(&str, RecordValue)]) -> Vec<u8> {
-    property_set_of_form(1, index, records)
-}
-
-/// A property set with set form `form`.
-pub(crate) fn property_set_of_form(
-    form: u16,
-    index: u32,
-    records: &[(&str, RecordValue)],
-) -> Vec<u8> {
-    let mut out = vec![0, 0, 0, 0, 0x51, 0x51];
-    out.extend_from_slice(&form.to_le_bytes());
-    out.extend_from_slice(&index.to_le_bytes());
-    out.extend_from_slice(&u32::try_from(records.len()).unwrap().to_le_bytes());
-    for (record, (name, value)) in records.iter().enumerate() {
-        let units = name.encode_utf16().chain([0]).collect::<Vec<_>>();
-        out.extend_from_slice(&u32::try_from(units.len() * 2).unwrap().to_le_bytes());
-        for unit in units {
-            out.extend_from_slice(&unit.to_le_bytes());
-        }
-        out.extend_from_slice(&u32::try_from(record).unwrap().to_le_bytes());
-        out.extend_from_slice(&1_u32.to_le_bytes());
-        match value {
-            RecordValue::Word(kind, word) => {
-                out.extend_from_slice(&kind.to_le_bytes());
-                out.extend_from_slice(&word.to_le_bytes());
-            }
-            RecordValue::Real(real) => {
-                out.extend_from_slice(&4_u32.to_le_bytes());
-                out.extend_from_slice(&real.to_le_bytes());
-            }
-        }
-    }
-    out
-}
 
 const SECTOR: usize = 512;
 const MINI_SECTOR: usize = 64;
@@ -471,78 +343,6 @@ pub(crate) fn type_table(names: &[&str], links: &[u16]) -> Vec<u8> {
     table
 }
 
-/// The navigator GUID in stored byte order.
-pub(crate) const NAVIGATOR_GUID: [u8; 16] = [
-    0x50, 0x6D, 0xF6, 0x44, 0xD1, 0x4D, 0xCE, 0x11, 0xBF, 0x4E, 0x08, 0x00, 0x36, 0x01, 0xC7, 0x2A,
-];
-
-/// The bytes after the frame of a navigator object that lists the three base
-/// planes `planes` and then `features`.
-pub(crate) fn navigator_body(planes: [u32; 3], features: &[u32]) -> Vec<u8> {
-    navigator_body_last(planes, features, features.last().copied().unwrap_or(0))
-}
-
-/// As [`navigator_body`], with the last-feature identifier `last`.
-pub(crate) fn navigator_body_last(planes: [u32; 3], features: &[u32], last: u32) -> Vec<u8> {
-    let mut body = 0_u32.to_le_bytes().to_vec();
-    body.extend_from_slice(&NAVIGATOR_GUID);
-    let word = |body: &mut Vec<u8>, value: u32| body.extend_from_slice(&value.to_le_bytes());
-    word(&mut body, 2);
-    word(&mut body, 100);
-    word(&mut body, 101);
-    word(&mut body, 1);
-    word(&mut body, 102);
-    body.extend_from_slice(&[0; 147]);
-    word(&mut body, 31);
-    body.extend_from_slice(b"JMFeatureNavigatorPartModified\0");
-    body.extend_from_slice(&[0; 68]);
-    for value in [0, 0, 1, 1] {
-        word(&mut body, value);
-    }
-    word(&mut body, 7);
-    word(&mut body, last);
-    word(
-        &mut body,
-        u32::try_from(planes.len() + features.len()).unwrap(),
-    );
-    for id in planes.iter().chain(features) {
-        word(&mut body, 0);
-        word(&mut body, *id);
-    }
-    word(&mut body, 0);
-    body
-}
-
-/// The bytes after the frame of a `CLSID_JMPart` object with function name
-/// `function`.
-pub(crate) fn part_body(function: &str) -> Vec<u8> {
-    part_body_state(function, 0)
-}
-
-/// As [`part_body`], with the state word `state` at object offset 8.
-pub(crate) fn part_body_state(function: &str, state: u32) -> Vec<u8> {
-    // The frame is 8 bytes; the counted block starts at object offset 132.
-    let mut body = vec![0_u8; 132 - 8];
-    body[..4].copy_from_slice(&state.to_le_bytes());
-    body.extend_from_slice(&6_u32.to_le_bytes());
-    body.extend_from_slice(&[0xee; 6]);
-    body.extend_from_slice(&u32::try_from(function.len() + 1).unwrap().to_le_bytes());
-    body.extend_from_slice(function.as_bytes());
-    body.push(0);
-    body
-}
-
-/// The bytes after the frame of a `CLSID_JMFeatureGroup` object that lists
-/// `members`, each pair led by `marker`.
-fn folder_body(members: &[u32], marker: u32) -> Vec<u8> {
-    let mut body = u32::try_from(members.len()).unwrap().to_le_bytes().to_vec();
-    for member in members {
-        body.extend_from_slice(&marker.to_le_bytes());
-        body.extend_from_slice(&member.to_le_bytes());
-    }
-    body
-}
-
 /// One feature of [`feature_document`].
 pub(crate) enum Feature<'a> {
     /// A `CLSID_JMPart` with this function name.
@@ -572,23 +372,6 @@ pub(crate) fn feature_document(features: &[Feature<'_>]) -> Vec<u8> {
 /// `last` when given.
 pub(crate) fn feature_document_last(features: &[Feature<'_>], last: Option<u32>) -> Vec<u8> {
     feature_document_named(features, last, &[])
-}
-
-/// A `PartsLiteData` stream of `names`, each a name record of the object
-/// identifier and its name (§4.3). The records follow a leading word and an
-/// unrelated record, as the stream stores other data around them.
-pub(crate) fn names_stream(names: &[(u32, &str)]) -> Vec<u8> {
-    let mut bytes = vec![7, 0, 0, 0, 0xAA, 0xBB, 0xCC];
-    for (id, name) in names {
-        let units: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-        bytes.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
-        for unit in units {
-            bytes.extend_from_slice(&unit.to_le_bytes());
-        }
-        bytes.extend_from_slice(&id.to_le_bytes());
-        bytes.extend_from_slice(&[0x1A, 0, 0, 0, 0, 0, 0, 0]);
-    }
-    bytes
 }
 
 /// As [`feature_document_last`], with a `PartsLiteData` stream of `names`
@@ -685,59 +468,6 @@ pub(crate) enum Member2d {
     Repeat(usize),
     /// A hole position by x and y.
     Hole([f64; 2]),
-}
-
-/// The frame of a synthetic profile: origin, normal `A` and x axis `B`.
-pub(crate) struct ProfileFrame {
-    pub(crate) origin: [f64; 3],
-    pub(crate) normal: [f64; 3],
-    pub(crate) x_axis: [f64; 3],
-}
-
-fn put_reals(body: &mut [u8], at: usize, values: &[f64]) {
-    // `at` is an object offset and `body` starts after the 8-byte frame.
-    for (index, value) in values.iter().enumerate() {
-        let start = at - 8 + index * 8;
-        body[start..start + 8].copy_from_slice(&value.to_le_bytes());
-    }
-}
-
-fn put_words(body: &mut [u8], at: usize, values: &[u32]) {
-    for (index, value) in values.iter().enumerate() {
-        let start = at - 8 + index * 4;
-        body[start..start + 4].copy_from_slice(&value.to_le_bytes());
-    }
-}
-
-/// The bytes after the frame of a `CLSID_JProfile` object.
-pub(crate) fn profile_body(frame: &ProfileFrame, members: u32, plane: u32) -> Vec<u8> {
-    let mut body = vec![0_u8; 304 - 8];
-    put_reals(&mut body, 26, &frame.origin);
-    put_reals(&mut body, 50, &frame.normal);
-    put_reals(&mut body, 74, &frame.x_axis);
-    put_words(&mut body, 127, &[members]);
-    put_words(&mut body, 292, &[0x10, 0x8000_0000, plane]);
-    body
-}
-
-/// The bytes after the frame of a `CLSID_JProfile2d` object.
-pub(crate) fn profile_2d_body(members: &[u32]) -> Vec<u8> {
-    let mut body = Vec::new();
-    body.extend_from_slice(&u32::try_from(members.len()).unwrap().to_le_bytes());
-    for id in members {
-        body.extend_from_slice(&id.to_le_bytes());
-    }
-    body
-}
-
-/// The bytes after the frame of a `CLSID_JMPart` object whose function block
-/// stores `profile` at the offset after the function name that `after` gives.
-pub(crate) fn part_body_with_profile(function: &str, after: usize, profile: u32) -> Vec<u8> {
-    let mut body = part_body(function);
-    // The stored profile identifier is `after` bytes past the name's end.
-    body.resize(body.len() + after, 0);
-    body.extend_from_slice(&profile.to_le_bytes());
-    body
 }
 
 /// The cluster objects of a profile group `set`, `set + 1`, `set + 2`, with the
@@ -1348,6 +1078,23 @@ pub(crate) fn dressup_document(
     }
     feature_with_groups(body, extra, &DRESSUP_CLASSES)
 }
+
+mod container;
+use container::name;
+pub(crate) use container::{
+    compound, compound_with, property_set, property_set_of_form, with_cluster, RecordValue,
+    ASSEMBLY, FAMILY, OTHER, PART, SHEET_METAL,
+};
+
+mod navigator;
+use navigator::folder_body;
+pub(crate) use navigator::{
+    names_stream, navigator_body, navigator_body_last, part_body, part_body_state,
+};
+
+mod profiles;
+pub(crate) use profiles::{part_body_with_profile, profile_2d_body, profile_body, ProfileFrame};
+use profiles::{put_reals, put_words};
 
 mod patterns;
 pub(crate) use patterns::{
