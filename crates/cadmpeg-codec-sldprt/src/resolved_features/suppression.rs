@@ -23,15 +23,6 @@ pub(crate) enum Flag {
     Unread,
 }
 
-/// Where a lane's block of an object holds the object's flag.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Field {
-    /// The offset of the flag in the lane's payload.
-    At(usize),
-    /// The flag is not read.
-    Unread,
-}
-
 /// The u16 that a string length byte `ff` announces.
 const LONG_STRING: u8 = 0xff;
 /// A class tag with bit 15 clear is a reference of two bytes; `ff 7f` opens a
@@ -52,11 +43,7 @@ pub(crate) fn flags(lane: &FeatureInputLane) -> BTreeMap<u32, Flag> {
     fields(lane)
         .into_iter()
         .map(|(id, field)| {
-            let value = match field {
-                Field::At(at) => View::u16_le_at(payload, at),
-                Field::Unread => None,
-            };
-            let flag = match value {
+            let flag = match field.and_then(|at| View::u16_le_at(payload, at)) {
                 Some(0) => Flag::Built,
                 Some(1) => Flag::Suppressed,
                 _ => Flag::Unread,
@@ -66,23 +53,25 @@ pub(crate) fn flags(lane: &FeatureInputLane) -> BTreeMap<u32, Flag> {
         .collect()
 }
 
-/// The flag field of every named object of `lane` whose header holds an
-/// object identifier, by that identifier. An identifier the lane writes more
-/// than once keeps its first read field.
-pub(crate) fn fields(lane: &FeatureInputLane) -> BTreeMap<u32, Field> {
+/// The offset in the payload of `lane` of the flag of every named object
+/// whose header holds an object identifier, by that identifier; `None` where
+/// the flag is not read. An identifier the lane writes more than once keeps
+/// its first read field.
+pub(crate) fn fields(lane: &FeatureInputLane) -> BTreeMap<u32, Option<usize>> {
     let payload: &[u8] = &lane.native_payload;
     let mut fields = BTreeMap::new();
     for name in &lane.names {
         let Some(id) = name.object_id.and_then(ObjectId::value) else {
             continue;
         };
-        let Some(field) = object_field(payload, name, id) else {
+        let Some(end) = header_end(payload, name, id) else {
             continue;
         };
+        let field = flag_field(payload, end);
         fields
             .entry(id)
-            .and_modify(|held: &mut Field| {
-                if *held == Field::Unread {
+            .and_modify(|held: &mut Option<usize>| {
+                if held.is_none() {
                     *held = field;
                 }
             })
@@ -91,9 +80,9 @@ pub(crate) fn fields(lane: &FeatureInputLane) -> BTreeMap<u32, Field> {
     fields
 }
 
-/// The flag field of the object whose name is `name`, or `None` where the
-/// bytes after the name hold no feature-object header for `id`.
-fn object_field(payload: &[u8], name: &FeatureInputName, id: u32) -> Option<Field> {
+/// The end of the name string `name`, where a named-object header for `id`
+/// follows it.
+fn header_end(payload: &[u8], name: &FeatureInputName, id: u32) -> Option<usize> {
     let marker = usize::try_from(name.offset).ok()?;
     let units = usize::from(*payload.get(marker.checked_add(NAME_MARKER.len())?)?);
     let end = marker
@@ -105,20 +94,25 @@ fn object_field(payload: &[u8], name: &FeatureInputName, id: u32) -> Option<Fiel
     {
         return None;
     }
+    Some(end)
+}
+
+/// The offset of the flag of the block after the header that opens at `end`,
+/// or `None` where the flag is not read.
+fn flag_field(payload: &[u8], end: usize) -> Option<usize> {
     let after = end + header::LEN;
     let starts = match string_end(payload, after) {
         Some(string) => vec![string],
         // A header without its string: the block opens after the header, or
-        // at the header's u32 at +12, which is then the block's u32 `0`.
+        // at the header's u32 at +12, which is then the block's u32 `0`. The
+        // form after which the block's +55 string and tail marker follow is
+        // the one read.
         None => vec![after, end + header::WORD_12],
     };
-    Some(
-        starts
-            .into_iter()
-            .filter(|&start| View::u32_le_at(payload, start + block::INPUT_ZERO) == Some(0))
-            .find_map(|start| block_field(payload, start))
-            .map_or(Field::Unread, Field::At),
-    )
+    starts
+        .into_iter()
+        .filter(|&start| View::u32_le_at(payload, start + block::INPUT_ZERO) == Some(0))
+        .find_map(|start| block_field(payload, start))
 }
 
 /// The offset of the flag field of the block that opens at `start`, where its

@@ -280,13 +280,9 @@ pub(crate) fn project(
     let definition = root_definition();
     let mut configurations =
         configurations::configurations(histories, ir.source.as_ref(), &definition, losses)?;
-    let mut suppression = configurations::suppression::Suppression::read(
-        histories,
-        lanes,
-        &read.configurations,
-        configurations.active.as_ref(),
-    );
-    suppression.base(&mut timeline.features);
+    let mut suppression =
+        configurations::suppression::Suppression::read(histories, lanes, &read.configurations);
+    suppression.base(&configurations, &mut timeline.features);
     let sources = scan
         .filter(|_| listed && ctx.wants(Product::StoredStates))
         .map(|scan| states::between::Sources {
@@ -532,7 +528,7 @@ pub(crate) fn project(
     let inferred = typed.inferred;
     let mut group = group(std::mem::take(&mut sketches.outside));
     if let Some((_, members)) = &mut group {
-        suppression.base(members);
+        suppression.base(&configurations, members);
     }
     if !listed && !global_parameters && group.is_none() && configurations.records.is_empty() {
         losses.extend(equations::without_design(&managers, active));

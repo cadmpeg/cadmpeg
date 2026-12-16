@@ -37,7 +37,6 @@ struct Record {
 /// The suppression flags of each configuration's lane and the features they
 /// do not give.
 pub(in crate::design_v11) struct Suppression {
-    active: Option<ConfigurationId>,
     lanes: BTreeMap<ConfigurationId, BTreeMap<u32, Flag>>,
     records: HashMap<String, Record>,
     /// Features in a configuration whose flag is not read.
@@ -50,13 +49,11 @@ pub(in crate::design_v11) struct Suppression {
 }
 
 impl Suppression {
-    /// The flags of the lane of each of `configurations`, whose active one is
-    /// `active`.
+    /// The flags of the lane of each of `configurations`.
     pub(in crate::design_v11) fn read(
         histories: &[FeatureHistory],
         lanes: &[FeatureInputLane],
         configurations: &[Configuration],
-        active: Option<&ConfigurationId>,
     ) -> Self {
         let lanes =
             configuration_lane_assignments(configurations.iter().map(Configuration::slot), lanes)
@@ -82,7 +79,6 @@ impl Suppression {
             })
             .collect();
         Self {
-            active: active.cloned(),
             lanes,
             records,
             unread: NamedCount::default(),
@@ -91,17 +87,22 @@ impl Suppression {
         }
     }
 
-    /// States in `features` the base suppression: the active configuration's
-    /// flag, where the feature tree does not state the feature suppressed.
-    pub(in crate::design_v11) fn base(&mut self, features: &mut [Feature]) {
-        let Some(active) = self.active.clone() else {
+    /// States in `features` the base suppression: the flag of the active
+    /// configuration of `configurations`, where the feature tree does not
+    /// state the feature suppressed.
+    pub(in crate::design_v11) fn base(
+        &mut self,
+        configurations: &Configurations,
+        features: &mut [Feature],
+    ) {
+        let Some(active) = &configurations.active else {
             return;
         };
         for feature in features {
             if feature.suppressed.is_none() {
                 continue;
             }
-            if self.state(&active, feature) == Some(true) {
+            if self.state(active, feature) == Some(true) {
                 feature.suppressed = Some(Dimension::Literal(true));
             }
         }
@@ -197,14 +198,15 @@ impl Suppression {
             ),
             (
                 unread,
-                "features have no suppression flag read in a configuration's lane; they keep \
-                 there the suppression of the base",
+                "pairs of a feature and a configuration whose lane gives no suppression flag \
+                 of the feature; the feature keeps the base suppression there",
                 self.unread,
             ),
             (
                 disagreement,
-                "features that the feature tree states suppressed have the flag of a built \
-                 feature in a configuration's lane; they keep the feature tree's suppression",
+                "pairs of a feature that the feature tree states suppressed and a \
+                 configuration whose lane gives the flag of a built feature; the feature keeps \
+                 the feature tree's suppression",
                 self.disagreeing,
             ),
         ]

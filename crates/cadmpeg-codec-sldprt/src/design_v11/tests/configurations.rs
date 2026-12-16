@@ -945,7 +945,7 @@ fn a_lane_that_builds_a_feature_the_tree_suppresses_is_named() {
         .unwrap();
     let default = &named(&ir, "Default").id;
     assert!(
-        note.message.starts_with("1 features")
+        note.message.starts_with("1 pairs")
             && note
                 .message
                 .ends_with(&format!("{} in {}", boss.id.as_str(), default.as_str())),
