@@ -419,3 +419,35 @@ pub(crate) fn counted_profile_chains(count: u32, actual: usize) -> Vec<u8> {
     bytes.extend([0; 2 + 2 + 2]);
     bytes
 }
+
+pub(crate) fn macro_feature_depth_stream() -> Vec<u8> {
+    let mut bytes = CONFIGURATION_MAP_COUNT.to_le_bytes().to_vec();
+    bytes.extend([0, 0]);
+    bytes.extend(tag(7));
+    let mut head = named_feature_object(false, true);
+    head.truncate(head.len() - AFTER_NAMED_OBJECT.len());
+    head[..2].copy_from_slice(&tag(4));
+    bytes.extend(head);
+    bytes.extend([0; 4]);
+    bytes.extend([0; 60]);
+    for _ in 0..12 {
+        put_empty_cstring(&mut bytes);
+    }
+    bytes.extend([0; 4 + 9 * 8 + 4 + 4 + 3 * 8 + 8]);
+    for stride in [24, 12] {
+        put_u32(&mut bytes, 1);
+        put_u32(&mut bytes, 1);
+        put_u32(&mut bytes, 3);
+        bytes.extend(vec![0; stride]);
+    }
+    put_u32(&mut bytes, 1);
+    bytes.extend(cstring("icon"));
+    bytes.extend([0; 6]);
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(inline_declaration("moFavoriteFolder_c"));
+    bytes.extend(tag(4));
+    bytes.extend(name_body());
+    bytes.extend(tag(4));
+    bytes.extend(name_body());
+    bytes
+}

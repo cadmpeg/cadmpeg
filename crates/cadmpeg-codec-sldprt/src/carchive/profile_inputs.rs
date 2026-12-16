@@ -9,13 +9,13 @@ pub(super) fn recover_profile_inputs(
     names: &[FeatureInputName],
 ) -> Res<()> {
     for name in names {
-        let snapshot = reader.snapshot();
-        let count = reader.profile_inputs.len();
+        let mut recovery = reader.profile_recovery_reader();
+        let count = recovery.profile_inputs.len();
         let result = (|| {
-            reader.p = usize::try_from(name.offset).map_err(|_| bad("feature name offset"))?;
-            reader.open.clear();
-            reader.open.push(("moRevolution_c".into(), reader.p));
-            let fields = named(reader)?;
+            recovery.p = usize::try_from(name.offset).map_err(|_| bad("feature name offset"))?;
+            recovery.open.clear();
+            recovery.open.push(("moRevolution_c".into(), recovery.p));
+            let fields = named(&mut recovery)?;
             if fields.get("name").as_str() != Some(name.value.as_str()) {
                 return Err(bad("feature name differs"));
             }
@@ -23,10 +23,9 @@ pub(super) fn recover_profile_inputs(
             {
                 return Err(bad("feature object identifier differs"));
             }
-            block_inputs(reader, "moRevolution_c")?;
-            Ok(reader.profile_inputs[count..].to_vec())
+            block_inputs(&mut recovery, "moRevolution_c")?;
+            Ok(recovery.profile_inputs[count..].to_vec())
         })();
-        reader.restore(snapshot);
         match result {
             Ok(inputs) => {
                 for input in inputs {

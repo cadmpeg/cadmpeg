@@ -148,3 +148,41 @@ fn a_stopped_archive_walk_charges_a_loss_and_keeps_the_identifiers_it_read() {
         .iter()
         .any(|note| note.code == SldprtLossCode::FeatureInputArchiveWalkStopped.kind()));
 }
+
+#[test]
+fn a_macro_part_depth_stop_charges_the_archive_walk_loss() {
+    use crate::test_support::carchive::{
+        config_object_stream_declaring, macro_feature_depth_stream,
+    };
+    use crate::test_support::container::{make_block, outer_header};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
+
+    let mut bytes = outer_header();
+    bytes.extend(make_block(
+        0x20,
+        "Contents/Config-0",
+        &config_object_stream_declaring("moMacroFeature_c"),
+    ));
+    bytes.extend(make_block(
+        0x21,
+        "Contents/Config-0-ResolvedFeatures",
+        &macro_feature_depth_stream(),
+    ));
+    let scan = scan(&bytes);
+    let policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_recursion_depth: 2,
+            ..ResourceLimits::desktop()
+        },
+    };
+    let arena = DecodeArena::new();
+    let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let mut annotations = Annotations::default();
+    let mut losses = Vec::new();
+    super::lanes(&ctx, &scan, &mut annotations, &mut losses, &mut []).unwrap();
+    assert!(losses.iter().any(|note| {
+        note.code == SldprtLossCode::FeatureInputArchiveWalkStopped.kind()
+            && note.message.contains("nesting limit")
+    }));
+    assert!(ctx.resource_refusal().is_none());
+}

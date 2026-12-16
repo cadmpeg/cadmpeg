@@ -1323,3 +1323,38 @@ fn an_archive_depth_stop_leaves_the_context_available() {
     assert!(ctx.resource_refusal().is_none());
     ctx.charge_entities(1, "read another archive").unwrap();
 }
+
+#[test]
+fn a_macro_part_depth_stop_survives_restore_and_allows_another_stream() {
+    let bytes = crate::test_support::carchive::macro_feature_depth_stream();
+    let policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_recursion_depth: 2,
+            ..ResourceLimits::desktop()
+        },
+    };
+    let arena = DecodeArena::new();
+    let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let classes = BTreeMap::from([
+        (4, NODE_NAME.to_owned()),
+        (7, "moMacroFeature_c".to_owned()),
+    ]);
+    let walk = super::super::walk(&ctx, &classes, &bytes, Some(17000), &[]).unwrap();
+    assert_eq!(walk.status, Status::Stop(Stop::DepthLimit));
+    assert_eq!(walk.tops, 0);
+    assert_eq!(walk.macro_meshes, [(1, 1)]);
+    assert_eq!(
+        walk.trace
+            .iter()
+            .map(|entry| &*entry.class)
+            .collect::<Vec<_>>(),
+        ["moMacroFeature_c", NODE_NAME]
+    );
+    assert!(ctx.resource_refusal().is_none());
+    let mut other = vec![0x01, 0x80];
+    other.extend(name_body());
+    let other = stream(2, &other);
+    let walk = super::super::walk(&ctx, &known(), &other, Some(17000), &[]).unwrap();
+    assert_eq!(walk.status, Status::End);
+    assert_eq!(walk.tops, 1);
+}

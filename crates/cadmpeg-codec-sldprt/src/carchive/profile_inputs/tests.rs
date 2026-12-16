@@ -64,3 +64,48 @@ fn a_stopped_walk_keeps_proven_profile_references_and_its_reader_state() {
         assert_eq!(reader.names.len(), 1);
     }
 }
+
+#[test]
+fn profile_recovery_uses_a_separate_reader_after_a_depth_stop() {
+    use crate::carchive::reader::Stop;
+    use cadmpeg_core::decode::ResourceLimits;
+
+    let bytes = feature_input(7);
+    let policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_recursion_depth: 1,
+            ..ResourceLimits::desktop()
+        },
+    };
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let mut reader = Reader::new(
+        &ctx,
+        &bytes,
+        0,
+        HashMap::from([(1, "moNodeName_c".into())]),
+        10,
+        Some(16000),
+    );
+    reader.objs.insert(7, "moProfileFeature_c".into());
+    reader.positions.insert(7, 1000);
+    reader.names.insert(1000, "Sketch1".into());
+    let guard = ctx.enter_nested_limit("test archive nesting").unwrap();
+    assert_eq!(reader.ptr(None), Err(Stop::DepthLimit));
+    drop(guard);
+    let name = FeatureInputName {
+        id: "name".into(),
+        parent: "lane".into(),
+        ordinal: 0,
+        offset: 0,
+        value: "Revolve1".into(),
+        object_id: ObjectId::from_value(34),
+    };
+    recover_profile_inputs(&mut reader, &[name]).unwrap();
+    assert_eq!(
+        reader.profile_inputs,
+        [("Revolve1".into(), "Sketch1".into())]
+    );
+    assert_eq!(reader.ptr(None), Err(Stop::DepthLimit));
+    assert!(ctx.resource_refusal().is_none());
+}

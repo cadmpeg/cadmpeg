@@ -241,3 +241,50 @@ fn pattern_mirror_plane_pointers_resolve_inline_and_back_ref_planes() {
     reader.restore(snapshot);
     assert_eq!(reader.pattern_seeds[0].mirror_plane, None);
 }
+
+#[test]
+fn a_swallowed_depth_stop_cannot_register_objects_or_resolve_later_tags() {
+    use crate::test_support::carchive::inline_declaration;
+    use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceLimits};
+
+    for tag in [vec![1, 0x80], inline_declaration("moNodeName_c")] {
+        let mut bytes = tag;
+        bytes.extend([2, 0]);
+        let policy = DecodePolicy {
+            limits: ResourceLimits {
+                max_recursion_depth: 0,
+                ..ResourceLimits::desktop()
+            },
+        };
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+        let known = HashMap::from([(1, Arc::from("moNodeName_c"))]);
+        let mut reader = Reader::new(&ctx, &bytes, 0, known.clone(), 2, None);
+        let snapshot = reader.snapshot();
+        let Ok(_) = reader.ptr(None) else {
+            assert_eq!(reader.counter, 2);
+            assert!(reader.objs.is_empty());
+            assert!(reader.positions.is_empty());
+            assert_eq!(reader.known, known);
+            reader.p = bytes.len() - 2;
+            assert_eq!(reader.ptr(None), Err(Stop::DepthLimit));
+            reader.restore(snapshot);
+            let at = reader.p;
+            assert_eq!(reader.u8(), Err(Stop::DepthLimit));
+            assert_eq!(reader.u16(), Err(Stop::DepthLimit));
+            assert_eq!(reader.u32(), Err(Stop::DepthLimit));
+            assert_eq!(reader.u64(), Err(Stop::DepthLimit));
+            assert_eq!(reader.f64(), Err(Stop::DepthLimit));
+            assert_eq!(reader.cstring(), Err(Stop::DepthLimit));
+            assert_eq!(reader.read_bytes(0), Err(Stop::DepthLimit));
+            assert_eq!(
+                reader.open_object(Arc::from("moNodeName_c"), 0, None),
+                Err(Stop::DepthLimit)
+            );
+            assert_eq!(reader.p, at);
+            assert_eq!(reader.counter, 2);
+            continue;
+        };
+        panic!("the object must exceed the depth limit");
+    }
+}

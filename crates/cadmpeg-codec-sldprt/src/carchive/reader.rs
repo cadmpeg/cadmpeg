@@ -446,6 +446,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) b: &'b [u8],
     /// The decode context that charges the walk and caps its nesting.
     ctx: &'b DecodeContext<'b>,
+    depth_stopped: bool,
     /// The read position (`r.p`).
     pub(crate) p: usize,
     /// Map index to class name (`r.known`).
@@ -647,6 +648,7 @@ impl<'b> Reader<'b> {
         Self {
             b,
             ctx,
+            depth_stopped: false,
             p: pos,
             known,
             counter,
@@ -789,7 +791,15 @@ impl<'b> Reader<'b> {
         self.stop_site = None;
     }
 
+    pub(crate) fn profile_recovery_reader(&self) -> Self {
+        let mut reader = Self::new(self.ctx, self.b, self.p, HashMap::new(), 0, self.ver);
+        reader.restore(self.snapshot());
+        reader.positions.clone_from(&self.positions);
+        reader
+    }
+
     pub(crate) fn copy_bytes(&self, at: usize, count: usize) -> Res<Vec<u8>> {
+        self.check_depth_stop()?;
         let mut view = View::over_retained(self.b);
         view.seek(at).ok_or(Stop::End(at))?;
         let count = view
@@ -1003,7 +1013,25 @@ impl<'b> Reader<'b> {
         }
     }
 
+    fn check_depth_stop(&self) -> Res<()> {
+        if self.depth_stopped {
+            Err(Stop::DepthLimit)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn check_object_depth(&mut self) -> Res<()> {
+        self.check_depth_stop()?;
+        if self.ctx.nesting_headroom() == 0 {
+            self.depth_stopped = true;
+            return Err(Stop::DepthLimit);
+        }
+        Ok(())
+    }
+
     fn take<const N: usize>(&mut self) -> Res<[u8; N]> {
+        self.check_depth_stop()?;
         let bytes = self
             .p
             .checked_add(N)
@@ -1020,24 +1048,28 @@ impl<'b> Reader<'b> {
     }
 
     pub(crate) fn u16(&mut self) -> Res<u16> {
+        self.check_depth_stop()?;
         let value = View::u16_le_at(self.b, self.p).ok_or(Stop::End(self.p))?;
         self.p += 2;
         Ok(value)
     }
 
     pub(crate) fn u32(&mut self) -> Res<u32> {
+        self.check_depth_stop()?;
         let value = View::u32_le_at(self.b, self.p).ok_or(Stop::End(self.p))?;
         self.p += 4;
         Ok(value)
     }
 
     pub(crate) fn u64(&mut self) -> Res<u64> {
+        self.check_depth_stop()?;
         let value = View::u64_le_at(self.b, self.p).ok_or(Stop::End(self.p))?;
         self.p += 8;
         Ok(value)
     }
 
     pub(crate) fn f64(&mut self) -> Res<f64> {
+        self.check_depth_stop()?;
         let value = View::f64_le_at(self.b, self.p).ok_or(Stop::End(self.p))?;
         self.p += 8;
         Ok(value)
@@ -1053,6 +1085,7 @@ impl<'b> Reader<'b> {
     /// declarations and objects in them their map indices ([`Reader::count_skipped`]). A position at or before the
     /// current one only moves the reader.
     pub(crate) fn jump(&mut self, to: usize) -> Res<()> {
+        self.check_depth_stop()?;
         let from = self.p;
         self.p = to;
         if to > from {
@@ -1066,6 +1099,7 @@ impl<'b> Reader<'b> {
     /// object, and takes one index, when the word after it can start the object's body ([`Reader::opens_object`]):
     /// the decision that `crate::archive` makes where a body has no length.
     fn count_skipped(&mut self, from: usize, to: usize) -> Res<()> {
+        self.check_depth_stop()?;
         let bytes = self.b;
         let mut at = from;
         while at + TAG_LEN <= to {
@@ -1128,6 +1162,7 @@ impl<'b> Reader<'b> {
     /// whatever word follows it. The caller has shown that the tag opens an object. Stops where the word at the read
     /// position is not the tag of a class that the map holds.
     pub(crate) fn take_tagged_object(&mut self) -> Res<()> {
+        self.check_depth_stop()?;
         let at = self.p;
         let word = self.pu16(at)?;
         let class = self
@@ -1143,6 +1178,7 @@ impl<'b> Reader<'b> {
 
     /// Takes the next map index for an object of `class` whose tag starts at `at`.
     fn count_skipped_object(&mut self, class: Arc<str>, at: usize) -> Res<()> {
+        self.check_depth_stop()?;
         self.ctx
             .charge_entities(1, "count SLDPRT CArchive skipped object")
             .map_err(stopped)?;
@@ -1173,6 +1209,7 @@ impl<'b> Reader<'b> {
 
     /// Advances the map counter, refusing the wrap.
     pub(crate) fn bump_counter(&mut self) -> Res<()> {
+        self.check_depth_stop()?;
         self.counter = self
             .counter
             .checked_add(1)
@@ -1182,6 +1219,7 @@ impl<'b> Reader<'b> {
 
     /// Compares `bytes` and consumes them, or stops with `what`.
     pub(crate) fn expect_bytes(&mut self, bytes: &[u8], what: &str) -> Res<()> {
+        self.check_depth_stop()?;
         if !self.eq(self.p, bytes) {
             return Err(bad(format!(
                 "expected {} {what} at +{}",
@@ -1195,6 +1233,7 @@ impl<'b> Reader<'b> {
 
     /// Compares `n` zero bytes and consumes them, or stops with `what`.
     pub(crate) fn expect_zeros(&mut self, n: usize, what: &str) -> Res<()> {
+        self.check_depth_stop()?;
         if !self.zeros(self.p, n) {
             return Err(bad(format!(
                 "expected {n} zero bytes {what} at +{}",
@@ -1208,6 +1247,7 @@ impl<'b> Reader<'b> {
     /// `r.cstring()`: an MFC `CString` (`ff fe ff`, a u8 or `ff` and a u16
     /// length, UTF-16LE).
     pub(crate) fn cstring(&mut self) -> Res<String> {
+        self.check_depth_stop()?;
         if !self.eq(self.p, &[0xff, 0xfe, 0xff]) {
             return Err(match self.last_class() {
                 Some(class) => bad(format!("no CString at {} in {class}", self.p)),
@@ -1239,6 +1279,7 @@ impl<'b> Reader<'b> {
     /// A `CObject*`. An object's body is read by its class's
     /// rule; `want` names the classes an object here may have.
     pub(crate) fn ptr(&mut self, want: Option<&[&str]>) -> Res<Ptr> {
+        self.check_depth_stop()?;
         let w = self.u16()?;
         if w == 0 {
             return Ok(Ptr::Null);
@@ -1253,6 +1294,14 @@ impl<'b> Reader<'b> {
             return Ok(Ptr::Null);
         }
         self.last_tag = Some((at, w));
+        let opens_object = if w == 0x7fff {
+            self.pu32(self.p)? & 0x8000_0000 != 0
+        } else {
+            w & 0x8000 != 0
+        };
+        if opens_object {
+            self.check_object_depth()?;
+        }
         let class: Arc<str> = if w == 0xffff {
             self.u16()?;
             let n = usize::from(self.u16()?);
@@ -1327,6 +1376,7 @@ impl<'b> Reader<'b> {
     /// Reads the body of an object of `class` whose tag was read: checks the
     /// wanted classes and runs the class's rule.
     fn open_object(&mut self, class: Arc<str>, at: usize, want: Option<&[&str]>) -> Res<Ptr> {
+        self.check_object_depth()?;
         if let Some(want) = want {
             if !want.contains(&&*class) {
                 return Err(bad(format!("{class} where {} expected", want.join("/"))));
@@ -1343,9 +1393,6 @@ impl<'b> Reader<'b> {
         self.ctx
             .charge_entities(1, "walk SLDPRT CArchive object")
             .map_err(stopped)?;
-        if self.ctx.nesting_headroom() == 0 {
-            return Err(Stop::DepthLimit);
-        }
         let guard = self
             .ctx
             .enter_nested_limit("walk SLDPRT CArchive object")
@@ -1359,6 +1406,7 @@ impl<'b> Reader<'b> {
         self.open.pop();
         drop(guard);
         self.depth -= 1;
+        self.check_depth_stop()?;
         let value = value?;
         if PROFILE_FAMILY.contains(&&*class) {
             self.ends.insert(at, self.p);
@@ -1604,16 +1652,19 @@ impl<'b> Reader<'b> {
 
     /// The byte at `at`.
     pub(crate) fn byte(&self, at: usize) -> Res<u8> {
+        self.check_depth_stop()?;
         self.b.get(at).copied().ok_or(Stop::End(at))
     }
 
     /// The little-endian u16 at `at`.
     pub(crate) fn pu16(&self, at: usize) -> Res<u16> {
+        self.check_depth_stop()?;
         View::u16_le_at(self.b, at).ok_or(Stop::End(at))
     }
 
     /// The little-endian u32 at `at`.
     pub(crate) fn pu32(&self, at: usize) -> Res<u32> {
+        self.check_depth_stop()?;
         View::u32_le_at(self.b, at).ok_or(Stop::End(at))
     }
 
@@ -1637,6 +1688,7 @@ impl<'b> Reader<'b> {
 
     /// The little-endian f64 at `at`.
     pub(crate) fn pf64(&self, at: usize) -> Res<f64> {
+        self.check_depth_stop()?;
         View::f64_le_at(self.b, at).ok_or(Stop::End(at))
     }
 
