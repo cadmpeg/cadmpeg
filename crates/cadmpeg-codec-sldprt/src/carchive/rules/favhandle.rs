@@ -42,6 +42,13 @@ const FAV_STRING_REACH: usize = 160;
 /// The fewest zero bytes after that string before the next object.
 const FAV_TAIL_SHORTEST: usize = 8;
 
+/// The first `swVersion` whose favourite handle writes twelve bytes, a third `CString` and its
+/// flag word after its second group of strings.
+const FAV_THIRD_GROUP_VERSION: u32 = 9000;
+/// The bytes after the second group of strings of a favourite handle of an earlier file, up to the
+/// next object.
+const FAV_EARLY_TAIL: usize = 54;
+
 /// The first `swVersion` whose favourite handle writes a `CString` after its last 40 bytes.
 const FAVOURITE_LAST_STRING_VERSION: u32 = 11000;
 
@@ -103,6 +110,17 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     r.skip(92);
     s.push(V::from(r.cstring()?));
     s.push(V::from(r.cstring()?));
+    if ver_or(r, 99999) < FAV_THIRD_GROUP_VERSION
+        && r.ffs(r.p, 4)
+        && r.zeros(r.p + 8, FAV_EARLY_TAIL - 8)
+        && objat(r, r.p + FAV_EARLY_TAIL)
+    {
+        // i32 `-1`, a u32 and zero bytes, then the next object.
+        r.skip(4);
+        s.push(V::from(r.u32()?));
+        r.skip(FAV_EARLY_TAIL - 8);
+        return Ok(list(s));
+    }
     r.skip(12);
     s.push(V::from(r.cstring()?));
     let short_form = short_favourite(r);

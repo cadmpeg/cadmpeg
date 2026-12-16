@@ -3,7 +3,7 @@
 
 use super::super::reader::{Reader, Stop};
 use super::super::Status;
-use super::{known, stream, walk_with, walk_with_known};
+use super::{known, stream, walk_at, walk_with, walk_with_known};
 use crate::test_support::carchive::{
     config_object_stream, inline_declaration, integer_parameter_body, name_body,
     named_feature_object, put_u32, reader_over, real_parameter_body, resolved_features_stream,
@@ -1307,4 +1307,50 @@ fn pattern_seeds_name_map_indices_through_positions() {
     let unnamed = super::super::pattern_seeds(&lists, &positions, &HashMap::new());
     assert_eq!(unnamed[0].pattern, None);
     assert_eq!(unnamed[0].seeds, vec![None; 4]);
+}
+
+/// A stream of a declared `moFavoriteHandle_c` whose second group of strings is followed by
+/// `tail`, then a named object.
+fn favourite_handle_stream(tail: &[u8]) -> Vec<u8> {
+    let empty = [0xff, 0xfe, 0xff, 0x00];
+    let mut object = inline_declaration("moFavoriteHandle_c");
+    let mut head = vec![0_u8; 206];
+    head[4..8].copy_from_slice(&[0xff; 4]);
+    object.extend(head);
+    for _ in 0..4 {
+        object.extend(empty);
+    }
+    object.extend([0; 92]);
+    object.extend(empty);
+    object.extend(empty);
+    object.extend_from_slice(tail);
+    object.extend([0x01, 0x80]);
+    object.extend(name_body());
+    stream(3, &object)
+}
+
+/// The 54 bytes after the second group of strings of a favourite handle of an earlier file.
+fn early_favourite_tail() -> Vec<u8> {
+    let mut tail = vec![0xff; 4];
+    tail.extend(0x200_u32.to_le_bytes());
+    tail.extend([0; 46]);
+    tail
+}
+
+#[test]
+fn a_favourite_handle_before_9000_ends_54_bytes_after_its_second_strings() {
+    let walk = walk_at(&favourite_handle_stream(&early_favourite_tail()), 8000);
+    assert_eq!(walk.status, Status::End);
+    let classes: Vec<&str> = walk.trace.iter().map(|t| &*t.class).collect();
+    assert_eq!(classes, ["moFavoriteHandle_c", NODE_NAME]);
+}
+
+#[test]
+fn a_favourite_handle_54_byte_tail_needs_an_earlier_file_and_its_zero_bytes() {
+    let walk = walk_at(&favourite_handle_stream(&early_favourite_tail()), 9000);
+    assert!(matches!(walk.status, Status::Stop(_)));
+    let mut tail = early_favourite_tail();
+    tail[30] = 1;
+    let walk = walk_at(&favourite_handle_stream(&tail), 8000);
+    assert!(matches!(walk.status, Status::Stop(_)));
 }
