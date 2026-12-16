@@ -68,6 +68,13 @@ fn stream(payload: &[u32], face_attr: u16) -> Vec<u8> {
 fn stream_with_list_node(payload: &[u32], face_attr: u16, list_node: u16) -> Vec<u8> {
     let mut out = Vec::new();
     append_definition(&mut out, FACE_ID, 15, 16);
+    append_list_instance(&mut out, payload, face_attr, list_node);
+    out
+}
+
+/// Serialize one payload list at `list_node` and its instance on `face_attr`
+/// at the node after it.
+fn append_list_instance(out: &mut Vec<u8>, payload: &[u32], face_attr: u16, list_node: u16) {
     out.extend([0x00, 0x52]);
     out.extend(
         u32::try_from(payload.len())
@@ -80,15 +87,14 @@ fn stream_with_list_node(payload: &[u32], face_attr: u16, list_node: u16) -> Vec
     }
     out.extend([0x00, 0x51]);
     out.extend(4_u32.to_be_bytes());
-    out.extend(301_u16.to_be_bytes());
+    out.extend((list_node + 1).to_be_bytes());
     out.extend(0_u16.to_be_bytes());
-    out.extend(302_u16.to_be_bytes());
+    out.extend((list_node + 2).to_be_bytes());
     out.extend(16_u16.to_be_bytes());
     out.extend(face_attr.to_be_bytes());
     for value in [1_u16, 1, 1, 1, 1, 1, list_node, 1] {
         out.extend(value.to_be_bytes());
     }
-    out
 }
 
 #[test]
@@ -118,18 +124,44 @@ fn native_face_scope_rejects_unknown_four_word_forms_and_invalid_producer_identi
 }
 
 #[test]
-fn merged_identity_payloads_withhold_conflicting_owners_and_keep_distinct_owners() {
+fn both_readers_keep_each_list_of_a_face_of_merged_faces_in_stream_order() {
+    let side = [74, 20, 0x4f3e_4201, 0, 29];
+    let pattern_side = [83, 225, 0x5507_93fb, 0, 10, u32::MAX, 0];
+    let mut bytes = stream_with_list_node(&side, 13, 300);
+    append_list_instance(&mut bytes, &pattern_side, 13, 310);
+    append_list_instance(&mut bytes, &side, 29, 320);
+    assert_eq!(
+        scan_face_payloads(&bytes),
+        vec![
+            (13, side.to_vec()),
+            (13, pattern_side.to_vec()),
+            (29, side.to_vec())
+        ]
+    );
+    let atoms = scan(&bytes)
+        .into_iter()
+        .map(|atom| {
+            (
+                atom.face_attr,
+                atom.identity.map(|identity| identity.local_id),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(atoms, [(13, Some(29)), (13, Some(10)), (29, Some(29))]);
+}
+
+#[test]
+fn distinct_payloads_keep_each_list_of_an_owner_once() {
     let first = vec![36, 47, 0x6523_4178, 0];
     let second = vec![72, 53, 0x6523_4180, 0, 9];
     assert_eq!(
-        super::unique_payloads(vec![
+        super::distinct_payloads(vec![
+            (29, first.clone()),
+            (13, second.clone()),
             (13, first.clone()),
             (13, second.clone()),
-            (29, first.clone()),
-            (29, first.clone()),
-            (31, second.clone()),
         ]),
-        vec![(29, first), (31, second)]
+        vec![(13, second), (13, first.clone()), (29, first)]
     );
 }
 
@@ -373,25 +405,23 @@ fn definition_table_retains_unsupported_families() {
 }
 
 #[test]
-fn conflicting_face_identity_is_withheld() {
-    let mut body = stream(&[74, 75, 1_390_698_820, 0, 3], 333);
-    body.extend(stream_with_list_node(
-        &[74, 76, 1_390_698_820, 0, 4],
-        333,
-        310,
-    ));
-    assert!(scan(&body).is_empty());
-}
-
-#[test]
-fn conflicting_persistent_tail_is_withheld() {
-    let mut body = stream(&[74, 75, 1_390_698_820, 0, 3, 10], 333);
-    body.extend(stream_with_list_node(
-        &[74, 75, 1_390_698_820, 0, 3, 11],
-        333,
-        310,
-    ));
-    assert!(scan(&body).is_empty());
+fn a_face_keeps_each_distinct_identity_and_tail() {
+    for [first, second] in [
+        [
+            &[74, 75, 1_390_698_820, 0, 3][..],
+            &[74, 76, 1_390_698_820, 0, 4],
+        ],
+        [
+            &[74, 75, 1_390_698_820, 0, 3, 10],
+            &[74, 75, 1_390_698_820, 0, 3, 11],
+        ],
+    ] {
+        let mut body = stream(first, 333);
+        body.extend(stream_with_list_node(second, 333, 310));
+        let atoms = scan(&body);
+        assert_eq!(atoms.len(), 2);
+        assert!(atoms.iter().all(|atom| atom.face_attr == 333));
+    }
 }
 
 #[test]

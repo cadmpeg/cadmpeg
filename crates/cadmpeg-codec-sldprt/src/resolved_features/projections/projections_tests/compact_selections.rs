@@ -349,41 +349,12 @@ fn a_blend_selects_the_edges_outside_its_mark_record() {
 }
 
 #[test]
-fn a_blend_with_no_edge_outside_its_mark_record_keeps_the_record_edges() {
+fn a_blend_with_no_edge_outside_its_mark_record_blends_the_record_edges() {
     let lane = blend_edge_fixture(vec![
         blend_edge_vector(0, [1, 4, 2, 3], true),
         blend_edge_vector(1, [4, 2, 1, 0], true),
     ]);
     assert_eq!(operand_paths(&lane), ["1,4,2,3", "4,2,1,0"]);
-    let mut losses = Vec::new();
-    super::super::note_blend_edge_generators(
-        &[design_fillet(true)],
-        std::slice::from_ref(&lane),
-        &mut losses,
-    );
-    assert!(
-        losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "feature.blend-mark-references-assumed"),
-        "the substitution of the record's references is charged"
-    );
-}
-
-#[test]
-fn a_blend_with_an_edge_outside_its_mark_record_assumes_no_references() {
-    let lane = blend_edge_fixture(vec![
-        blend_edge_vector(0, [1, 4, 2, 3], true),
-        blend_edge_vector(1, [4, 2, 1, 0], false),
-    ]);
-    let mut losses = Vec::new();
-    super::super::note_blend_edge_generators(
-        &[design_fillet(true)],
-        std::slice::from_ref(&lane),
-        &mut losses,
-    );
-    assert!(losses
-        .iter()
-        .all(|loss| loss.code.local_code() != "feature.blend-mark-references-assumed"));
 }
 
 #[test]

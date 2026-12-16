@@ -9,13 +9,15 @@
 //! made the face, and a wrapping class is followed by the hop it wraps
 //! (`docs/formats/sldprt.md` §5). The partition reader keeps lists of four to
 //! seven values, which are single hops, so a face of a pattern, mirror, copy
-//! or shell, whose list wraps a hop, has no name entry; nor has a face of
-//! merged faces whose lists disagree. A face whose producer is a feature of
-//! the timeline is named by that feature, its role and index read from the
-//! class: a side swept from a sketch entity, a start or end cap with its
-//! region as index, a fillet or chamfer face with its ordinal as index, a
-//! feature-scoped set that names no role; every other class is a role whose
-//! meaning is not established, `Other("sldprt:<class>")`. The producer id and
+//! or shell, whose list wraps a hop, has no name entry. A face of merged faces
+//! carries one list for each face it merged: its native name is all its lists
+//! end to end, in stored order. Where each list names a face, its name merges
+//! those names; otherwise it has no structured name. A face whose
+//! producer is a feature of the timeline is named by that feature, its role
+//! and index read from the class: a side swept from a sketch entity, a start
+//! or end cap with its region as index, a fillet or chamfer face with its
+//! ordinal as index, a feature-scoped set that names no role; every other
+//! class is a role whose meaning is not established, `Other("sldprt:<class>")`. The producer id and
 //! time stamp are allocations and stay in the native name. The sketch-entity
 //! id supplies the side index when no sketch generator resolves, as stored.
 //! Class 83 faces with equal local identifiers and different remaining fields
@@ -28,7 +30,7 @@
 //! identity that names no feature, keep their native name and have no
 //! structured name.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -65,7 +67,7 @@ mod class {
 /// bodies.
 #[derive(Clone, Copy)]
 pub(crate) struct Persistent<'a> {
-    /// Each face's whole `FACE_ID_2001` list.
+    /// Each face's whole `FACE_ID_2001` lists, one entry for each list.
     pub(crate) faces: &'a [NativeIdentity<FaceId>],
     /// Each body's whole `ATOM_ID_2001` list.
     pub(crate) bodies: &'a [NativeIdentity<BodyId>],
@@ -74,14 +76,21 @@ pub(crate) struct Persistent<'a> {
 /// Persistent id values by record id.
 type IdValues<'a> = HashMap<&'a str, &'a [u32]>;
 
+/// The persistent id lists of each face, in stored order, by record id.
+type FaceLists<'a> = HashMap<&'a str, Vec<&'a [u32]>>;
+
 impl<'a> Persistent<'a> {
     /// The persistent ids of the faces and of the bodies, by record id.
-    fn maps(self) -> (IdValues<'a>, IdValues<'a>) {
+    fn maps(self) -> (FaceLists<'a>, IdValues<'a>) {
+        let mut faces = FaceLists::new();
+        for identity in self.faces {
+            faces
+                .entry(identity.target.as_str())
+                .or_default()
+                .push(identity.values.as_slice());
+        }
         (
-            self.faces
-                .iter()
-                .map(|identity| (identity.target.as_str(), identity.values.as_slice()))
-                .collect(),
+            faces,
             self.bodies
                 .iter()
                 .map(|identity| (identity.target.as_str(), identity.values.as_slice()))
@@ -104,7 +113,7 @@ enum Producer {
 /// The persistent ids of a part's entities and the timeline features their
 /// producers join.
 pub(super) struct Names<'a> {
-    faces: IdValues<'a>,
+    faces: FaceLists<'a>,
     bodies: IdValues<'a>,
     producers: HashMap<u32, Producer>,
     /// The sketch entity that generates a side face, by the producer's source
@@ -225,7 +234,7 @@ impl<'a> Names<'a> {
 
     fn table(
         &self,
-        faces: &IdValues<'_>,
+        faces: &FaceLists<'_>,
         persistent_bodies: &IdValues<'_>,
         topology: &Topology,
         bodies: &[BodyId],
@@ -244,21 +253,37 @@ impl<'a> Names<'a> {
             }
         }
         for face in faces_of(topology, bodies) {
-            let Some(values) = faces.get(face.as_str()) else {
-                continue;
-            };
-            if !matches!(values, [_, _, _, 0, ..]) {
-                continue;
-            }
-            table.insert(
-                EntityRef::Face(face.clone()),
-                NameEntry {
+            let entry = match faces.get(face.as_str()).map(Vec::as_slice) {
+                Some([values @ [_, _, _, 0, ..]]) => NameEntry {
                     name: self.face(values, &depends),
                     native: Some(native(values)),
                 },
-            );
+                Some(lists @ [_, _, ..]) => NameEntry {
+                    name: self.merged(lists, &depends),
+                    native: Some(native(&lists.concat())),
+                },
+                _ => continue,
+            };
+            table.insert(EntityRef::Face(face.clone()), entry);
         }
         table
+    }
+
+    /// The name of the face of merged faces whose `FACE_ID_2001` lists are
+    /// `lists`, where each list names a face. Lists that name one face give
+    /// that name.
+    fn merged(&self, lists: &[&[u32]], depends: impl Fn(&FeatureId) -> bool) -> Option<TopoName> {
+        let mut from = lists
+            .iter()
+            .map(|list| self.face(list, &depends))
+            .collect::<Option<BTreeSet<_>>>()?;
+        Some(match from.len() {
+            1 => from.pop_first()?,
+            _ => TopoName::Merged {
+                feature: None,
+                from,
+            },
+        })
     }
 
     /// The name of the face whose `FACE_ID_2001` list is `list`, where its
@@ -379,7 +404,10 @@ mod tests {
 
     fn names<'a>(feature: &FeatureId, faces: Vec<(&'a str, &'a [u32])>) -> Names<'a> {
         Names {
-            faces: faces.into_iter().collect(),
+            faces: faces
+                .into_iter()
+                .map(|(face, values)| (face, vec![values]))
+                .collect(),
             bodies: HashMap::new(),
             producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
             generators: HashMap::new(),
@@ -433,6 +461,44 @@ mod tests {
     }
 
     #[test]
+    fn a_face_of_merged_faces_merges_the_names_of_its_lists() {
+        const A: [u32; 5] = [74, 45, 0, 0, 5];
+        const B: [u32; 5] = [74, 45, 0, 0, 6];
+        const FOREIGN: [u32; 5] = [74, 99, 0, 0, 6];
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
+        let face = |lists: Vec<&'static [u32]>| {
+            let names = Names {
+                faces: HashMap::from([(ir.geometry.faces[0].id.as_str(), lists)]),
+                bodies: HashMap::new(),
+                producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
+                generators: HashMap::new(),
+            };
+            let table = names.entries(&ir.geometry, &[ir.geometry.bodies[0].id.clone()], |_| true);
+            table[&EntityRef::Face(ir.geometry.faces[0].id.clone())].clone()
+        };
+        let merged = face(vec![&A, &B]);
+        let Some(TopoName::Merged {
+            feature: None,
+            from,
+        }) = &merged.name
+        else {
+            panic!("expected a merged name: {:?}", merged.name)
+        };
+        let names = Names {
+            faces: HashMap::new(),
+            bodies: HashMap::new(),
+            producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
+            generators: HashMap::new(),
+        };
+        let expected = [A, B].map(|list| names.face(&list, |_| true).unwrap());
+        assert_eq!(from, &BTreeSet::from(expected));
+        assert_eq!(merged.native, Some(native(&[A, B].concat())));
+        assert_eq!(face(vec![&A, &FOREIGN]).name, None);
+        assert_eq!(face(vec![&A, &A]).name, names.face(&A, |_| true));
+    }
+
+    #[test]
     fn one_body_keeps_resolved_and_unresolved_side_names() {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
         let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
@@ -441,8 +507,8 @@ mod tests {
         let b = [74, 45, 0, 0, 6];
         let names = Names {
             faces: HashMap::from([
-                (ir.geometry.faces[0].id.as_str(), a.as_slice()),
-                (ir.geometry.faces[1].id.as_str(), b.as_slice()),
+                (ir.geometry.faces[0].id.as_str(), vec![a.as_slice()]),
+                (ir.geometry.faces[1].id.as_str(), vec![b.as_slice()]),
             ]),
             bodies: HashMap::new(),
             producers: HashMap::from([(45, Producer::Feature(feature))]),

@@ -35,16 +35,27 @@ fn list(local: u32) -> Vec<u32> {
 
 /// A cube whose faces `faces` carry the lists of their locals.
 fn cube(faces: &[(&str, u32)]) -> HeldState {
+    let faces = faces
+        .iter()
+        .map(|(face, local)| (*face, std::slice::from_ref(local)))
+        .collect::<Vec<_>>();
+    merged_cube(&faces)
+}
+
+/// A cube whose faces `faces` carry the lists of their locals end to end, as
+/// a face of merged faces does.
+fn merged_cube(faces: &[(&str, &[u32])]) -> HeldState {
     let records = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
     let names = records
         .faces
         .iter()
         .filter_map(|face| {
             let name = face.id.as_str().rsplit('#').next()?;
-            let (_, local) = faces.iter().find(|(face, _)| *face == name)?;
+            let (_, locals) = faces.iter().find(|(face, _)| *face == name)?;
+            let lists = locals.iter().copied().flat_map(list).collect::<Vec<_>>();
             let entry = NameEntry {
                 name: None,
-                native: Some(native(&list(*local))),
+                native: Some(native(&lists)),
             };
             Some((EntityRef::Face(face.id.clone()), entry))
         })
@@ -147,6 +158,39 @@ fn a_thread_face_resolves_only_in_a_matching_input_state() {
     assert_eq!(face["kind"], "face");
     assert!(face["value"].as_str().unwrap().ends_with("#top"));
     assert!(resolved(&thread, &cube(&[])).is_none());
+}
+
+/// The top of the cube merged the faces of lists 2 and 8.
+#[test]
+fn each_list_of_a_face_of_merged_faces_names_it() {
+    let mut faces = FACES.map(|(face, local)| (face, vec![local]));
+    faces[1].1.push(8);
+    let faces = faces
+        .each_ref()
+        .map(|(face, locals)| (*face, locals.as_slice()));
+    let state = merged_cube(&faces);
+    for local in [2, 8] {
+        assert_eq!(
+            one(&dome(&[local]), &state)
+                .map(|(face, _)| face)
+                .as_deref(),
+            Some("face top")
+        );
+    }
+    let edge = |locals: &[u32]| one(&chamfer(locals), &state).map(|(edge, _)| edge);
+    assert_eq!(edge(&[3, 8, 4, 6]).as_deref(), Some("edge 4"));
+}
+
+/// The front is a piece of a split face that carries list 3; the back merged
+/// that face with the face of list 5.
+#[test]
+fn a_list_that_a_piece_and_a_face_of_merged_faces_carry_names_neither() {
+    let state = merged_cube(&[("front", &[3]), ("back", &[3, 5])]);
+    assert_eq!(one(&dome(&[3]), &state), None);
+    assert_eq!(
+        one(&dome(&[5]), &state).map(|(face, _)| face).as_deref(),
+        Some("face back")
+    );
 }
 
 #[test]

@@ -55,7 +55,9 @@ impl<'a> Records<'a> {
                 continue;
             };
             if let NativeNameValue::Integers(list) = &native.value {
-                faces.entry(list.as_slice()).or_default().push(face);
+                for identity in face_lists(list).unwrap_or_else(|| vec![list.as_slice()]) {
+                    faces.entry(identity).or_default().push(face);
+                }
             }
         }
         let loops = state
