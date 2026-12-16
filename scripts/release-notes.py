@@ -12,7 +12,8 @@ The notes have these sections, each only when it has content:
 * Changes: one collapsed list per area, from the commit subject scope.
 * Contributors: the GitHub logins of the change authors, without bots.
 
-The changes are the first-parent commits after the previous release tag.
+The changes are the first-parent commits after the previous release tag (the
+release tag with the next lower version) that are not in that release.
 The fragments are the ``changelog.d/*.md`` files that the release adds
 (``changelog.d/README.md`` states their form).
 Pull-request data comes from the GitHub GraphQL API through ``gh``, so ``gh``
@@ -37,6 +38,7 @@ IR_VERSION = re.compile(r'pub const IR_VERSION: &str = "(\d+)";')
 SUPPORT_FILE = "crates/cadmpeg-registry/docs/dialect-support.toml"
 DEPENDENCY_BOT = "dependabot[bot]"
 SCOPE = re.compile(r"^([A-Za-z0-9][\w+-]*(?:, ?[A-Za-z0-9][\w+-]*)*): +(.+)$")
+TAG_VERSION = re.compile(r"^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
 PR_SUFFIX = re.compile(r"\s*\(#(\d+)\)$")
 BREAKING_HEADING = re.compile(r"^#{2,3}\s*Breaking changes?\s*$", re.IGNORECASE)
 HEADING = re.compile(r"^#{1,6}\s")
@@ -136,8 +138,36 @@ def git_file(rev: str, path: str) -> str | None:
     return result.stdout if result.returncode == 0 else None
 
 
+def version_key(tag: str) -> tuple | None:
+    """A sort key for a `vMAJOR.MINOR.PATCH[-PRE]` tag; a pre-release sorts first."""
+    match = TAG_VERSION.match(tag)
+    if not match:
+        return None
+    major, minor, patch, pre = match.groups()
+    pre_key: tuple = (1,) if pre is None else (0, *(
+        (0, int(part), "") if part.isdigit() else (1, 0, part) for part in pre.split(".")
+    ))
+    return (int(major), int(minor), int(patch), pre_key)
+
+
+def previous_release(tag: str, tags: list[str]) -> str:
+    """The release tag with the highest version below `tag`'s.
+
+    Chosen by version, not by ancestry: Cut release tags a bump commit that
+    is not on main, so a release tag is not an ancestor of the next one.
+    """
+    key = version_key(tag)
+    if key is None:
+        raise SystemExit(f"error: {tag} is not a release tag")
+    earlier = [(version_key(name), name) for name in tags if name != tag]
+    earlier = [(k, name) for k, name in earlier if k is not None and k < key]
+    if not earlier:
+        raise SystemExit(f"error: no release tag precedes {tag}")
+    return max(earlier)[1]
+
+
 def previous_tag(tag: str) -> str:
-    return git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", f"{tag}^").strip()
+    return previous_release(tag, git("tag", "--list", "v[0-9]*").split())
 
 
 def parse_commits(log: str) -> tuple[list[Change], int]:
@@ -463,7 +493,7 @@ def render(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("tag", help="release tag, e.g. v0.6.7")
-    parser.add_argument("--previous", help="previous release tag (default: the nearest earlier v* tag)")
+    parser.add_argument("--previous", help="previous release tag (default: the release tag with the next lower version)")
     parser.add_argument("--repo", required=True, help="GitHub repository as OWNER/NAME")
     args = parser.parse_args(argv)
 
