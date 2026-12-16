@@ -1096,7 +1096,7 @@ impl ReplaySolves {
         chart: &CurveGeometry,
         supports: [Support<'_, '_, '_>; 2],
     ) -> Result<Option<RefinedChart>, CodecError> {
-        let run = || chart_refine::refine(chart, supports);
+        let run = || chart_refine::refine(ctx, chart, supports);
         let Some(solves) = solves else {
             return run();
         };
@@ -1659,10 +1659,6 @@ impl InputKey {
                 Support::Analytic(surface) => {
                     self.add([0].into_iter())?;
                     self.surface_geometry(surface)?;
-                }
-                Support::Nurbs(_, surface) => {
-                    self.add([3].into_iter())?;
-                    self.nurbs_surface(surface)?;
                 }
                 Support::Pipe(blend) => {
                     self.add([1].into_iter())?;

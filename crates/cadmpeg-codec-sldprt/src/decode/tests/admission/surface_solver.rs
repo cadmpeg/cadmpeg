@@ -112,10 +112,7 @@ fn intersection_chart_losses(decoded: &cadmpeg_test_support::EditableDecodeResul
         .filter(|loss| {
             loss.code == crate::loss::SldprtLossCode::GeometryCarrierApproximated.kind()
                 && loss.message.contains("intersection chart")
-                && (loss.message.contains("fit tolerance")
-                    || loss
-                        .message
-                        .contains("refined onto the intersection of their supports"))
+                && loss.message.contains("fit tolerance")
         })
         .map(|loss| loss.message.clone())
         .collect()
@@ -178,7 +175,7 @@ fn exact_native_carriers_have_no_approximation_loss() {
     }));
 }
 #[test]
-fn refined_intersection_chart_edge_tolerance_is_the_modelling_resolution() {
+fn intersection_chart_edge_tolerance_is_the_chordal_error() {
     let source = intersection_surface_source();
     let options = DecodeOptions {
         policy: DecodePolicy::service(),
@@ -203,10 +200,13 @@ fn refined_intersection_chart_edge_tolerance_is_the_modelling_resolution() {
         .iter()
         .filter(|loss| loss.code == crate::loss::SldprtLossCode::GeometryCarrierApproximated.kind())
         .collect();
-    assert!(approximations.iter().any(|loss| loss.message
-        == "1 intersection chart curve(s) use approximate carriers; largest fit tolerance 0.00001 mm."));
+    assert_eq!(approximations.len(), 1);
+    assert_eq!(
+        approximations[0].message,
+        "1 intersection chart curve(s) use approximate carriers; largest fit tolerance 1 mm."
+    );
     assert_eq!(tolerances.len(), 1);
-    assert!((tolerances[0] - 1.0e-5).abs() <= EPS_VALUE);
+    assert!((tolerances[0] - 1.0).abs() <= EPS_VALUE);
 }
 
 #[test]
@@ -232,7 +232,7 @@ fn intersection_chart_vertex_gap_reaches_the_edge_tolerance_for_every_chordal_er
         (0.0, 1.0e-9, None, 1.0e-6),
         (null, 5.0e-7, Some(1.0e-6), 5.0e-4),
         (0.0, 5.0e-7, Some(1.0e-6), 5.0e-4),
-        (0.001, 5.0e-7, Some(1.0e-6), 5.0e-4),
+        (0.001, 5.0e-7, Some(1.0e-6), 1.0),
     ] {
         let decoded = decode_service(intersection_surface_source_with(
             &[error],
@@ -261,8 +261,7 @@ fn intersection_charts_with_numeric_and_null_errors_report_separately() {
     assert_eq!(
         intersection_chart_losses(&decoded),
         [
-            "1 surface-intersection chart(s) carry a cubic cache refined onto the intersection of their supports.",
-            "1 intersection chart curve(s) use approximate carriers; largest fit tolerance 0.00001 mm.",
+            "1 intersection chart curve(s) use approximate carriers; largest fit tolerance 1 mm.",
             "1 intersection chart curve(s) use approximate carriers with absent source tolerance; largest fit tolerance unavailable.",
         ]
     );
