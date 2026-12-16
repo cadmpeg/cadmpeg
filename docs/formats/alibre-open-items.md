@@ -157,11 +157,3 @@ This document uses ASD-STE100 Simplified Technical English.
 **Known.** The decoder leaves these body forms unset. `LOFTOPERATION` has solid output; the loft record has no thickness parameter.
 
 **Need.** Save each thin variant with a changed thickness and compare its operation and parameter records.
-
-### ALB-21. Tangent assembly mates
-
-**Question.** Which operands, orientation controls, and solution branch define a tangent assembly mate?
-
-**Known.** The reader maps coincident, distance, concentric, and angle mate operations. Other operation classes retain `assembly.record-unreadable` and `assembly.entities-unread` losses.
-
-**Need.** Save an assembly under `corpus/alibre/` with a tangent mate between a plane and a cylinder, then change the tangent side and cylinder radius. Compare the operation attributes, operand signatures, and solved placements. Repeat with two cylinders.
