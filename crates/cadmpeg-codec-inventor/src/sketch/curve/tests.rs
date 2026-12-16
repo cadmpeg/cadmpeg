@@ -264,14 +264,19 @@ fn midpoint_controls_require_a_null_parameter_and_zero_suffix() {
         })
         .collect();
     let curve_read = &reads[2].curve;
-    for (parameter, value, admitted) in [
-        (0, Some(0), true),
-        (4, Some(0), false),
-        (0, Some(1), false),
-        (0, None, false),
+    for (version, parameter, value, admitted) in [
+        (19, 0, None, true),
+        (19, 0, Some(0), false),
+        (23, 0, Some(0), true),
+        (29, 0, Some(0), true),
+        (31, 0, Some(0), true),
+        (31, 4, Some(0), false),
+        (31, 0, Some(1), false),
+        (31, 0, None, false),
     ] {
         let mut wire = json::to_value(crate::test_support::sketch_curves::spline_midpoint())
             .expect("constraint wire");
+        wire["save_version_major"] = cadmpeg_core::json!(version);
         wire["header"]["parameter"] = cadmpeg_core::json!(PmDcReference::from_packed(parameter));
         wire["kind"]["value"] = cadmpeg_core::json!(value);
         let constraint: super::super::PmDcSketchConstraint =
