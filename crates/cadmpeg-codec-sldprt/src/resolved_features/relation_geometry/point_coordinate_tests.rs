@@ -342,6 +342,7 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
             pmi_dimensions: &[],
             length_unit: None,
             nodes: &nodes,
+            walked_starts: &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
         },
     )
     .unwrap();

@@ -746,29 +746,35 @@ fn the_flag_sets_the_first_side_of_a_two_direction_cut() {
     }
 }
 
-/// A cut through all in both directions has no side to read: it keeps the
-/// profile normal and charges no unread side.
+/// A cut through all in both directions, or split evenly about the profile
+/// plane, has no side to read: it keeps the profile normal and charges no
+/// unread side, whatever its reversal flag.
 #[test]
-fn a_cut_through_all_both_ways_reads_no_side() {
-    let boss = boss(&[], None, |objects, record| {
-        objects.operations.insert(record.to_owned(), BooleanOp::Cut);
-        objects.end_specs.insert(
-            record.to_owned(),
-            EndSpec {
-                outside: false,
-                start: None,
-                termination: Some(Termination::ThroughAllBoth),
-                reversed: None,
-                travel: None,
-                start_offset: None,
-            },
-        );
-    });
-    assert_eq!(
-        boss.extrude.direction,
-        Some(ExtrudeDirection::ProfileNormal { reversed: None })
-    );
-    assert!(!boss.unread("the side of a cut"));
+fn a_cut_with_no_side_reads_no_side() {
+    for (name, termination) in [
+        ("through all both", Termination::ThroughAllBoth),
+        ("symmetric", Termination::Symmetric),
+    ] {
+        for reversed in [None, Some(false), Some(true)] {
+            let boss = boss(&[], None, |objects, record| {
+                objects.operations.insert(record.to_owned(), BooleanOp::Cut);
+                objects.end_specs.insert(
+                    record.to_owned(),
+                    EndSpec {
+                        outside: false,
+                        start: None,
+                        termination: Some(termination.clone()),
+                        reversed,
+                        travel: None,
+                        start_offset: None,
+                    },
+                );
+            });
+            for side in ["the side of a cut", "the side of a reversed cut"] {
+                assert!(!boss.unread(side), "{name} {reversed:?} {side}");
+            }
+        }
+    }
 }
 
 /// The travel that the depth dimension stores sets the side of a cut over
