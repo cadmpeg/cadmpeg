@@ -18,7 +18,8 @@ use cadmpeg_ir::unknown::UnknownRecord;
 use crate::geometry_admission::Note;
 use crate::history::stored_states::patch::{Candidates, DirtyArenas};
 use crate::history::stored_states::{
-    CompactStep, Revisions, Sink, Slots, StateRecords, StepCompactor as WalkStepCompactor, Want,
+    CompactStep, Revisions, Sink, Slots, StateRecords, StepCompactor as WalkStepCompactor,
+    StepRevisions, Want,
 };
 
 /// What the evaluations use of one state of a history.
@@ -67,9 +68,7 @@ impl WalkStepCompactor for StepCompactor<'_> {
         restored_prev: Option<&StateRecords>,
         prev_sequence: u64,
         curr: &mut StateRecords,
-        before_revs: Option<&Revisions>,
-        after_revs: Option<&Revisions>,
-        head_revs: Option<&Revisions>,
+        revisions: StepRevisions<'_>,
     ) -> CompactStep {
         let prior = match (curr.prior.take(), &mut curr.dirty) {
             (Some(prior), Some(dirty)) if dirty.prior == prev_sequence => {
@@ -94,8 +93,17 @@ impl WalkStepCompactor for StepCompactor<'_> {
                 after_here: true,
             })
         });
-        let revision_charge = after_revs.map_or(0, Revisions::len);
-        let revisions = RevisionDiff::from_revisions(before_revs, after_revs, head_revs);
+        let (revision_charge, revisions) = match revisions {
+            StepRevisions::Delta {
+                changed,
+                after,
+                active_count,
+                revision_charge,
+            } => (
+                revision_charge,
+                RevisionDiff::from_delta(changed, after, active_count),
+            ),
+        };
         let mut delta = StateDelta::default();
         let stepped = step_with_revisions(
             before,
@@ -865,9 +873,9 @@ fn version<'t, R: ArenaRecord + PartialEq>(
     positions: &FastMap<&str, (usize, usize)>,
     head: &[R],
     current: &'t [R],
-    revisions: &RevisionDiff,
+    revisions: &RevisionDiff<'_>,
 ) -> &'t R {
-    if RevisionDiff::contains(&revisions.historical, record.record_identity()) {
+    if revisions.is_historical(record.record_identity()) {
         return record;
     }
     match positions.get(record.record_identity()) {
@@ -960,7 +968,7 @@ pub(super) fn step_with_revisions(
     after: &Topology,
     geometry: Geometry<'_>,
     versions: &Versions<'_>,
-    revisions: &RevisionDiff,
+    revisions: &RevisionDiff<'_>,
     dirty: Option<Dirty<'_>>,
     delta: &mut StateDelta,
 ) -> Result<(), String> {
@@ -972,7 +980,7 @@ pub(super) fn step_with_revisions(
                     let (from, into) = sides(&dirty.arenas.$field, dirty.after_here);
                     (
                         Some(Cow::Borrowed(from)),
-                        Some(revised(&after.$field, into, &revisions.changed)),
+                        Some(revised(&after.$field, into, revisions.changed())),
                     )
                 }
                 None => (None, None),
@@ -986,7 +994,7 @@ pub(super) fn step_with_revisions(
             for record in after_records {
                 let id = record.record_identity();
                 kept.insert(id);
-                if earlier.get(id) == Some(&record) && !RevisionDiff::contains(&revisions.changed, id) {
+                if earlier.get(id) == Some(&record) && !RevisionDiff::contains(revisions.changed(), id) {
                     continue;
                 }
                 let value = version(record, &versions.$field, &head.$field, &current.$field, revisions);
@@ -1010,7 +1018,7 @@ fn carry_owners(
     after: &Topology,
     geometry: Geometry<'_>,
     versions: &Versions<'_>,
-    revisions: &RevisionDiff,
+    revisions: &RevisionDiff<'_>,
     delta: &mut StateDelta,
 ) -> Result<(), String> {
     let Geometry { head, current } = geometry;
@@ -1131,13 +1139,29 @@ fn owners_of<'t, P: ArenaRecord, R: ArenaRecord>(
     Ok(out)
 }
 
-#[derive(Default)]
-pub(super) struct RevisionDiff {
-    changed: Slots,
-    historical: Slots,
+enum HistoricalDiff<'a> {
+    Slots(Slots),
+    IdentityHead {
+        active_count: i64,
+        versions: &'a cadmpeg_asm::history::SlotVersions,
+    },
 }
 
-impl RevisionDiff {
+pub(super) struct RevisionDiff<'a> {
+    changed: Cow<'a, Slots>,
+    historical: HistoricalDiff<'a>,
+}
+
+impl Default for RevisionDiff<'_> {
+    fn default() -> Self {
+        Self {
+            changed: Cow::Owned(Slots::default()),
+            historical: HistoricalDiff::Slots(Slots::default()),
+        }
+    }
+}
+
+impl<'a> RevisionDiff<'a> {
     pub(super) fn between(
         before: Option<&Revisions>,
         after: Option<&Revisions>,
@@ -1163,8 +1187,40 @@ impl RevisionDiff {
         };
         let (changed, historical) = after.changes(before, head);
         Self {
-            changed,
-            historical,
+            changed: Cow::Owned(changed),
+            historical: HistoricalDiff::Slots(historical),
+        }
+    }
+
+    pub(super) fn from_delta(
+        changed: &'a Slots,
+        after: &'a cadmpeg_asm::history::SlotVersions,
+        active_count: i64,
+    ) -> Self {
+        Self {
+            changed: Cow::Borrowed(changed),
+            historical: HistoricalDiff::IdentityHead {
+                active_count,
+                versions: after,
+            },
+        }
+    }
+
+    fn changed(&self) -> &Slots {
+        self.changed.as_ref()
+    }
+
+    fn is_historical(&self, id: &str) -> bool {
+        match &self.historical {
+            HistoricalDiff::Slots(slots) => Self::contains(slots, id),
+            HistoricalDiff::IdentityHead {
+                active_count,
+                versions,
+            } => crate::history::body_closures::stable_ref(id).is_some_and(|slot| {
+                versions
+                    .get(slot)
+                    .is_some_and(|rev| rev != slot || slot < 0 || slot >= *active_count)
+            }),
         }
     }
 

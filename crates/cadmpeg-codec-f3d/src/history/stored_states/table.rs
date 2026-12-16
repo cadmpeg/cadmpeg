@@ -5,11 +5,69 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_asm::sab::{Record, Token};
+use cadmpeg_asm::sab::{Record, Token, TokenSlice};
 
 use crate::history_records::archive::HistoricalRecordArchive;
 use crate::history_records::fast_map::FastMap;
-use cadmpeg_asm::history::DeltaStateView;
+use cadmpeg_asm::history::{DeltaStateView, SlotVersions};
+
+pub(super) trait VersionMap {
+    fn len(&self) -> usize;
+    fn is_empty(&self) -> bool;
+    fn contains_slot(&self, slot: i64) -> bool;
+    fn get_revision(&self, slot: i64) -> Option<i64>;
+    fn sorted_slots(&self) -> Vec<i64>;
+}
+
+impl VersionMap for FastMap<i64, i64> {
+    fn len(&self) -> usize {
+        Self::len(self)
+    }
+
+    fn is_empty(&self) -> bool {
+        Self::is_empty(self)
+    }
+
+    fn contains_slot(&self, slot: i64) -> bool {
+        self.contains_key(&slot)
+    }
+
+    fn get_revision(&self, slot: i64) -> Option<i64> {
+        self.get(&slot).copied()
+    }
+
+    fn sorted_slots(&self) -> Vec<i64> {
+        let mut slots = self.keys().copied().collect::<Vec<_>>();
+        slots.sort_unstable();
+        slots
+    }
+}
+
+impl VersionMap for SlotVersions {
+    fn len(&self) -> usize {
+        Self::len(self)
+    }
+
+    fn is_empty(&self) -> bool {
+        Self::is_empty(self)
+    }
+
+    fn contains_slot(&self, slot: i64) -> bool {
+        self.contains_key(slot)
+    }
+
+    fn get_revision(&self, slot: i64) -> Option<i64> {
+        self.get(slot)
+    }
+
+    fn sorted_slots(&self) -> Vec<i64> {
+        let mut slots = self.keys().collect::<Vec<_>>();
+        if self.has_overflow() {
+            slots.sort_unstable();
+        }
+        slots
+    }
+}
 
 /// The record table of the last state a read decoded, in slot order, and
 /// what makes it incomplete.
@@ -48,16 +106,15 @@ impl<'a> RecordTable<'a> {
     /// of, in slot order, or `None` where the table is empty, the archive
     /// does not hold a slot's revision as a record of that slot, or a record
     /// refers to a slot the table does not hold.
-    pub(super) fn records(
+    pub(super) fn records<V: VersionMap>(
         &mut self,
-        versions: &FastMap<i64, i64>,
+        versions: &V,
         archive: &'a HistoricalRecordArchive,
     ) -> Option<&[&'a Record]> {
         match self.changed.replace(BTreeSet::new()) {
             None => {
                 self.referrers.reserve(versions.len());
-                let mut slots = versions.keys().copied().collect::<Vec<_>>();
-                slots.sort_unstable();
+                let slots = versions.sorted_slots();
                 self.patch(&slots, versions, archive);
             }
             Some(changed) => {
@@ -71,10 +128,10 @@ impl<'a> RecordTable<'a> {
 
     /// Sets each of the sorted `slots` to the record of its revision in
     /// `versions`, where each other slot of the table keeps its revision.
-    fn patch(
+    fn patch<V: VersionMap>(
         &mut self,
         slots: &[i64],
-        versions: &FastMap<i64, i64>,
+        versions: &V,
         archive: &'a HistoricalRecordArchive,
     ) {
         let held = slots
@@ -94,7 +151,7 @@ impl<'a> RecordTable<'a> {
         // A slot outside `slots` holds the same revision before and after.
         let live_before = |target: i64| match slots.binary_search(&target) {
             Ok(at) => was_live[at],
-            Err(_) => versions.contains_key(&target),
+            Err(_) => versions.contains_slot(target),
         };
         for position in held.iter().filter_map(|held| held.ok()) {
             for target in references(&self.records[position].tokens) {
@@ -106,7 +163,7 @@ impl<'a> RecordTable<'a> {
         }
         for (slot, was_live) in slots.iter().zip(&was_live) {
             let referrers = self.referrers.get(slot).copied().unwrap_or(0);
-            match (*was_live, versions.contains_key(slot)) {
+            match (*was_live, versions.contains_slot(*slot)) {
                 (true, false) => self.dangling += referrers,
                 (false, true) => self.dangling -= referrers,
                 _ => {}
@@ -116,15 +173,15 @@ impl<'a> RecordTable<'a> {
         let mut placed = Vec::new();
         for (slot, held) in slots.iter().zip(held) {
             self.unread.remove(slot);
-            let record = versions.get(slot).map(|revision| {
+            let record = versions.get_revision(*slot).map(|revision| {
                 archive
-                    .get(*revision)
+                    .get(revision)
                     .filter(|record| i64::try_from(record.index).ok() == Some(*slot))
             });
             if let Some(Some(record)) = record {
                 for target in references(&record.tokens) {
                     *self.referrers.entry(target).or_default() += 1;
-                    if !versions.contains_key(&target) {
+                    if !versions.contains_slot(target) {
                         self.dangling += 1;
                     }
                 }
@@ -182,8 +239,13 @@ impl<'a> RecordTable<'a> {
 }
 
 /// The slots that `tokens` refer to.
-fn references(tokens: &[Token]) -> impl Iterator<Item = i64> + '_ {
-    tokens.iter().filter_map(|token| match *token {
+fn references(tokens: &TokenSlice) -> impl Iterator<Item = i64> + '_ {
+    let slice = if tokens.has_ref() {
+        tokens.as_slice()
+    } else {
+        &[]
+    };
+    slice.iter().filter_map(|token| match *token {
         Token::Ref(target) if target >= 0 => Some(target),
         _ => None,
     })
