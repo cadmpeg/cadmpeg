@@ -44,9 +44,10 @@ pub(super) struct Typed<'a> {
     /// The tree parameters a reference dimension binds.
     pub(super) references: HashSet<ParameterId>,
     pub(super) loss: Option<LossNote>,
-    /// The note of the sketch curves stated construction for the state of
-    /// their curve record.
-    pub(super) state_construction: Option<LossNote>,
+    /// The sketch curves stated construction for the state of their curve
+    /// record ([`state_construction`]), noted once the helpers that leave
+    /// the design are known.
+    pub(super) state_construction: Vec<SketchEntityId>,
     /// The note of the circles built from a dimension record that the
     /// design leaves out or states construction.
     pub(super) dimension_circles: Option<LossNote>,
@@ -169,6 +170,7 @@ pub(super) fn project<'a>(
         entities: &sketches.entities,
         merged: &sketches.merged,
         helper_points: &sketches.helper_points,
+        helper_curves: &sketches.helpers.curves,
         stored: &sketches.stored,
         surfaces: &scope.geometry.surfaces,
         faces: &scope.geometry.faces,
@@ -272,7 +274,7 @@ pub(super) fn project<'a>(
         bound.entry(parameter).or_insert(Some(kind));
     }
     let loss = loss(&sketches.unprojected);
-    let state_construction = state_construction(&sketches.outside_profile);
+    let state_construction = sketches.outside_profile.clone();
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
     let mut notes = operations.notes();
     crate::resolved_features::projections::note_blend_edge_generators(
@@ -681,7 +683,7 @@ pub(super) fn listed(named: impl Iterator<Item = String>) -> String {
 /// One note naming each sketch curve the design states construction because
 /// its curve record has state `0`, which the decoder reads as a curve outside
 /// the profile (open item EV-32), with its record's construction bit clear.
-fn state_construction(entities: &[SketchEntityId]) -> Option<LossNote> {
+pub(super) fn state_construction(entities: &[SketchEntityId]) -> Option<LossNote> {
     if entities.is_empty() {
         return None;
     }
