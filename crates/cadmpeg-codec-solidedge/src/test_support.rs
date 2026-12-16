@@ -533,6 +533,11 @@ fn folder_body(members: &[u32], marker: u32) -> Vec<u8> {
 pub(crate) enum Feature<'a> {
     /// A `CLSID_JMPart` with this function name.
     Part(&'a str),
+    PartCopy {
+        plane: bool,
+        valid_source: bool,
+        linked: bool,
+    },
     /// A `CLSID_JMPart` with this function name and state word.
     PartState(&'a str, u32),
     /// A `CLSID_JMGroup` whose object ends before its suppressed state.
@@ -607,6 +612,71 @@ pub(crate) fn feature_document_named(
         listed.push(id);
         let (form, body) = match feature {
             Feature::Part(function) => (1, part_body(function)),
+            Feature::PartCopy {
+                plane,
+                valid_source,
+                linked,
+            } => {
+                let mut body = part_body("JMPartCopyFunction");
+                let end = body.len();
+                body.resize(end + crate::layout::part_copy::SECOND_SOURCE + 4, 0);
+                let source_id = 1000 + id * 10;
+                classes.push(if *valid_source {
+                    "CLSID_JMPartReference"
+                } else {
+                    "OtherObject"
+                });
+                objects.push(Object {
+                    id: source_id,
+                    form: u16::try_from(classes.len() - 1).unwrap(),
+                    flags: 0,
+                    body: vec![0; 16],
+                });
+                for offset in [
+                    crate::layout::part_copy::SOURCE,
+                    crate::layout::part_copy::SECOND_SOURCE,
+                ] {
+                    body[end + offset..end + offset + 4].copy_from_slice(&source_id.to_le_bytes());
+                }
+                if *linked {
+                    let source = objects.last_mut().unwrap();
+                    source.body.resize(24, 0);
+                    source.body[20..24].copy_from_slice(&4000_u32.to_le_bytes());
+                    classes.push("CLSID_JSite");
+                    objects.push(Object {
+                        id: 4000,
+                        form: u16::try_from(classes.len() - 1).unwrap(),
+                        flags: 0,
+                        body: vec![0; 4],
+                    });
+                }
+                classes.push("Double Value Object");
+                let form = u16::try_from(classes.len() - 1).unwrap();
+                for (index, offset) in [
+                    crate::layout::part_copy::DOUBLE_1,
+                    crate::layout::part_copy::DOUBLE_2,
+                    crate::layout::part_copy::DOUBLE_3,
+                    crate::layout::part_copy::DOUBLE_4,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let value_id = source_id + 1 + u32::try_from(index).unwrap();
+                    objects.push(Object {
+                        id: value_id,
+                        form,
+                        flags: 0,
+                        body: 1.0_f64.to_le_bytes().to_vec(),
+                    });
+                    body[end + offset..end + offset + 4].copy_from_slice(&value_id.to_le_bytes());
+                }
+                if *plane {
+                    let at = end + crate::layout::part_copy::OPTIONAL_PLANE;
+                    body[at..at + 4].copy_from_slice(&1_u32.to_le_bytes());
+                }
+                (1, body)
+            }
+
             Feature::PartState(function, state) => (1, part_body_state(function, *state)),
             Feature::Group => (2, vec![0; 4]),
             Feature::GroupState(state) => (2, [1_u32.to_le_bytes(), state.to_le_bytes()].concat()),
@@ -647,6 +717,15 @@ pub(crate) fn feature_document_named(
         ("PSMspacemap/0x00000000", map),
         ("PSMtypetable", type_table(&classes, &[])),
     ];
+    if features
+        .iter()
+        .any(|f| matches!(f, Feature::PartCopy { linked: true, .. }))
+    {
+        streams.push((
+            "JSite4000/\u{1}Ole",
+            assembly::link_stream(["source.par", "source.par"], [None, None]),
+        ));
+    }
     if !names.is_empty() {
         streams.push(("PartsLiteData", names_stream(names)));
     }

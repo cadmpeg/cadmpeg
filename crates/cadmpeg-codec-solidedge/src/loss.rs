@@ -27,6 +27,8 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureNavigatorAbsent,
     FeatureOperandsPending,
     FeatureKindUnknown,
+    FeaturePartCopyAssumed,
+    FeaturePartCopyUnread,
     FeatureRollbackUnread,
     FeatureFolderUnread,
     FeatureFolderNameUnread,
@@ -140,6 +142,12 @@ impl SolidEdgeLossCode {
             }
             Self::FeatureOperandsPending => {
                 ("feature.operands-pending", LossTaxonomy::RecordNotTyped)
+            }
+            Self::FeaturePartCopyAssumed => {
+                ("feature.part-copy-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::FeaturePartCopyUnread => {
+                ("feature.part-copy-unread", LossTaxonomy::RecordNotTyped)
             }
             Self::FeatureKindUnknown => ("feature.kind-unknown", LossTaxonomy::RecordNotTyped),
             Self::FeatureFolderUnread => (

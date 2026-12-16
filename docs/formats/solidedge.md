@@ -281,6 +281,8 @@ items in order. A feature is an object of class `CLSID_JMPart` or
 
 ### 4.2 Feature kind
 
+A `JMPartCopyFunction` reads as a linked stored body under the assumption in §6.5. Unread operands mark the feature unstated. See DR-1017.
+
 The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word.
 Bit `0x10` set states that the feature is suppressed.
 
@@ -496,6 +498,27 @@ The axis of a revolved feature is a `CLSID_JMRefAxis` object. Its byte at
 object offset 12 is `3`. The three `f64` at offset 13 are a point on the
 axis in model space, and the three `f64` at offset 37 are the unit axis
 direction. The sweep angle is a `Double Value Object` or a `CLSID_JDim`.
+
+### 6.5 Part copy
+
+Let `p` be the offset after the counted function name, including its zero byte (§4.2). Each slot below is a little-endian `u32` object identifier at `p` plus the stated offset.
+
+| Offset from `p` | Referenced class | Reading |
+| ---: | --- | --- |
+| 68 | `CLSID_JMPartReference` | Source reference; required class gate |
+| 96 | `Double Value Object` | Assumed x scale |
+| 124 | `Double Value Object` | Assumed y scale |
+| 152 | `Double Value Object` | Assumed z scale |
+| 180 | `ReferencePlaneObject` | Optional plane |
+| 208 | `Double Value Object` | Native numeric option |
+| 264 | `ReferencePlaneObject` | Plane |
+| 516 | `CLSID_JMPartReference` | Second source reference |
+
+A `CLSID_JMPartReference` names a `CLSID_JSite` with the `u32` at object offset 28. The site's `JSite<N>/\x01Ole` stream uses the document-link reader of §9.3. A readable document path states an external product definition, and `Link.document` names that definition. Do not print this path in diagnostics.
+
+Read the double objects as in §6.1. Read the first three as x, y and z scale factors under `feature.part-copy-assumed`. Keep each readable factor as a native option. Equal positive factors also state `Link.scale`; unequal factors have no uniform scale. Keep the fourth double as `copy_double_4`, with no semantic assumption.
+
+If the first slot names a `CLSID_JMPartReference`, state `FeatureOperation::Stored` with `StoredOrigin::Linked`. Otherwise keep the native operation. The linked source picks, placement, associativity, mirror controls and separate result body are unread. Set `bodies` to `None` and mark the feature `unstated`. Never assign the final part body to this feature. Charge `feature.part-copy-unread` for the absent operands, including an unread document path or numeric slot. Omit a value that does not read. DR-1017 lists the saves needed to resolve these operands.
 
 ## 7. Holes, rounds, chamfers and thin walls
 

@@ -2616,3 +2616,128 @@ offset = 75
 type = "u32"
 source = "spec"
 anchor = "puts the name count at `D + 75`"
+
+[[record]]
+name = "part_copy"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features/part_copy.rs"
+section = "6.5"
+anchor = "Each slot below is a little-endian `u32` object identifier"
+size = 520
+note = "Offsets start after the counted function name and its zero byte."
+
+[[record.gap]]
+offset = 0
+size = 68
+note = "Unstated bytes."
+
+[[record.field]]
+name = "source"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "Each slot below is a little-endian `u32` object identifier"
+
+[[record.gap]]
+offset = 72
+size = 24
+note = "Unstated bytes."
+
+[[record.field]]
+name = "double_1"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "Each slot below is a little-endian `u32` object identifier"
+
+[[record.gap]]
+offset = 100
+size = 24
+note = "Unstated bytes."
+
+[[record.field]]
+name = "double_2"
+offset = 124
+type = "u32"
+source = "spec"
+anchor = "Each slot below is a little-endian `u32` object identifier"
+
+[[record.gap]]
+offset = 128
+size = 24
+note = "Unstated bytes."
+
+[[record.field]]
+name = "double_3"
+offset = 152
+type = "u32"
+source = "spec"
+anchor = "Each slot below is a little-endian `u32` object identifier"
+
+[[record.gap]]
+offset = 156
+size = 24
+note = "Unstated bytes."
+
+[[record.field]]
+name = "optional_plane"
+offset = 180
+type = "u32"
+source = "spec"
+anchor = "Each slot below is a little-endian `u32` object identifier"
+
+[[record.gap]]
+offset = 184
+size = 24
+note = "Unstated bytes."
+
+[[record.field]]
+name = "double_4"
+offset = 208
+type = "u32"
+source = "spec"
+anchor = "Each slot below is a little-endian `u32` object identifier"
+
+[[record.gap]]
+offset = 212
+size = 52
+note = "Unstated bytes."
+
+[[record.field]]
+name = "plane"
+offset = 264
+type = "u32"
+source = "spec"
+anchor = "Each slot below is a little-endian `u32` object identifier"
+
+[[record.gap]]
+offset = 268
+size = 248
+note = "Unstated bytes."
+
+[[record.field]]
+name = "second_source"
+offset = 516
+type = "u32"
+source = "spec"
+anchor = "Each slot below is a little-endian `u32` object identifier"
+
+[[record]]
+name = "part_reference"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features/part_copy.rs"
+section = "6.5"
+anchor = "A `CLSID_JMPartReference` names a `CLSID_JSite`"
+size = 32
+
+[[record.gap]]
+offset = 0
+size = 28
+note = "Unstated prefix."
+
+[[record.field]]
+name = "site"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "with the `u32` at object offset 28."

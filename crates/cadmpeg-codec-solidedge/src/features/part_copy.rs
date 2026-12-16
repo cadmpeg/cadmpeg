@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use cadmpeg_ir::design::feature::{Link, StoredOrigin};
+use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::design::selection::DefinitionRef;
+use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::scalar::FiniteReal;
+
+pub(super) fn project(
+    ctx: &DecodeContext<'_>,
+    snapshot: &CompoundSnapshot<'_>,
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    for entry in listed {
+        if entry.kind != Kind::Function(Some("JMPartCopyFunction".to_owned())) {
+            continue;
+        }
+        let Some(object) = cluster.object(entry.object) else {
+            continue;
+        };
+        let Some((_, end)) = function_span(&object) else {
+            continue;
+        };
+        let reference = |offset: usize| {
+            let id = View::u32_le_at(object.bytes, end.checked_add(offset)?)?;
+            cluster.object(id)
+        };
+        let Some(source) = reference(crate::layout::part_copy::SOURCE) else {
+            continue;
+        };
+        if types.class_name(source.form, source.flags) != Some("CLSID_JMPartReference") {
+            continue;
+        }
+        let Some(feature) = ir
+            .design
+            .features
+            .iter_mut()
+            .find(|f| f.id == feature_id(entry.object))
+        else {
+            continue;
+        };
+        let mut native_options = BTreeMap::new();
+        let mut scales = Vec::new();
+        let site = View::u32_le_at(source.bytes, crate::layout::part_reference::SITE)
+            .and_then(|id| cluster.object(id))
+            .filter(|o| types.class_name(o.form, o.flags) == Some("CLSID_JSite"));
+        let path = site
+            .and_then(|o| snapshot.stream(&crate::assembly::site_stream(o.id)))
+            .and_then(|entry| snapshot.open(ctx, entry).ok())
+            .and_then(|view| crate::assembly::link_path(view.window()));
+        let document = if let (Some(site), Some(path)) = (site, path) {
+            let definition = crate::assembly::site_definition(site.id);
+            if !ir
+                .model
+                .product_definitions
+                .iter()
+                .any(|d| d.id == definition)
+            {
+                ctx.charge_entities(1, "project Solid Edge referenced document")?;
+                ir.model.product_definitions.push(ProductDefinition::new(
+                    definition.clone(),
+                    Storage::External(ExternalDocument {
+                        path: Some(path),
+                        ..ExternalDocument::default()
+                    }),
+                ));
+            }
+            Some(DefinitionRef {
+                definition,
+                configuration: None,
+            })
+        } else {
+            None
+        };
+        let mut unread = vec![
+            "source selection",
+            "placement",
+            "associativity",
+            "link health",
+            "mirror controls",
+            "separate result body",
+        ];
+        if document.is_none() {
+            unread.push("external document");
+        }
+        for (offset, name) in [
+            (crate::layout::part_copy::DOUBLE_1, "copy_scale_x"),
+            (crate::layout::part_copy::DOUBLE_2, "copy_scale_y"),
+            (crate::layout::part_copy::DOUBLE_3, "copy_scale_z"),
+            (crate::layout::part_copy::DOUBLE_4, "copy_double_4"),
+        ] {
+            let value = reference(offset)
+                .filter(|o| types.class_name(o.form, o.flags) == Some("Double Value Object"))
+                .and_then(|o| View::f64_le_at(o.bytes, crate::layout::double_value::VALUE))
+                .and_then(FiniteReal::new);
+            if value.is_none() {
+                unread.push(name);
+            }
+            if let (Some(key), Some(value)) = (
+                CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name),
+                value,
+            ) {
+                if offset != crate::layout::part_copy::DOUBLE_4 {
+                    scales.push(value);
+                }
+                native_options.insert(key, NativeOption::Real(Dimension::Literal(value)));
+            }
+        }
+        let scale = if scales.len() == 3 && scales[0] == scales[1] && scales[1] == scales[2] {
+            cadmpeg_ir::scalar::PositiveReal::new(scales[0].get())
+        } else {
+            None
+        };
+        feature.definition.operation = FeatureOperation::Stored {
+            bodies: None,
+            tessellations: Vec::new(),
+            origin: StoredOrigin::Linked(Box::new(Link {
+                source: None,
+                document,
+                transform: None,
+                scale,
+                associative: None,
+                state: None,
+                native_ref: None,
+            })),
+            native_options,
+            source_settings: BTreeMap::new(),
+        };
+        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+        losses.push(SolidEdgeLossCode::FeaturePartCopyAssumed.note("part copy is read as a linked stored body; the first three double slots are assumed to be x, y and z scale factors; equal positive factors state uniform scale"));
+        losses.push(SolidEdgeLossCode::FeaturePartCopyUnread.note(format!(
+            "part-copy operands unread: {}; the feature has no separate result body",
+            unread.join(", ")
+        )));
+    }
+    for entry in listed {
+        if entry.kind == Kind::Function(Some("JMPartCopyFunction".to_owned()))
+            && ir.design.features.iter().any(|f| {
+                f.id == feature_id(entry.object)
+                    && matches!(f.definition.operation, FeatureOperation::Native { .. })
+            })
+        {
+            losses.push(SolidEdgeLossCode::FeatureKindUnknown.note("part-copy first source slot does not name a readable CLSID_JMPartReference; the operation stays native"));
+        }
+    }
+    Ok(())
+}

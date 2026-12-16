@@ -850,3 +850,37 @@ pub(crate) mod sheet_long_name_prefix {
     /// Offset of `name_count` (`u32`, little-endian). Spec §14.2.
     pub(crate) const NAME_COUNT: usize = 75;
 }
+
+/// Byte offsets for the `part_copy` record.
+///
+/// Spec §6.5. Record length 520 B.
+///
+/// ```text
+/// Offsets start after the counted function name and its zero byte.
+/// ```
+pub(crate) mod part_copy {
+    /// Offset of `source` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const SOURCE: usize = 68;
+    /// Offset of `double_1` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const DOUBLE_1: usize = 96;
+    /// Offset of `double_2` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const DOUBLE_2: usize = 124;
+    /// Offset of `double_3` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const DOUBLE_3: usize = 152;
+    /// Offset of `optional_plane` (`u32`, little-endian). Spec §6.5.
+    #[cfg(test)]
+    pub(crate) const OPTIONAL_PLANE: usize = 180;
+    /// Offset of `double_4` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const DOUBLE_4: usize = 208;
+    /// Offset of `second_source` (`u32`, little-endian). Spec §6.5.
+    #[cfg(test)]
+    pub(crate) const SECOND_SOURCE: usize = 516;
+}
+
+/// Byte offsets for the `part_reference` record.
+///
+/// Spec §6.5. Record length 32 B.
+pub(crate) mod part_reference {
+    /// Offset of `site` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const SITE: usize = 28;
+}

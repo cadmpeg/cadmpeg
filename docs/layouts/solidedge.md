@@ -1121,6 +1121,52 @@ Unstated regions:
 
 - `0..75` (75 B): Dimension pair, name-prefix selector, 18-byte extension, and unresolved properties. Relative to D.
 
+## `part_copy`
+
+Spec §6.5 · layout: byte offsets · size: 520 B
+
+Offsets start after the counted function name and its zero byte.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features/part_copy.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `source` | `u32` | little | spec | Each slot below is a little-endian `u32` object identifier |
+| 96 | 4 | `double_1` | `u32` | little | spec | Each slot below is a little-endian `u32` object identifier |
+| 124 | 4 | `double_2` | `u32` | little | spec | Each slot below is a little-endian `u32` object identifier |
+| 152 | 4 | `double_3` | `u32` | little | spec | Each slot below is a little-endian `u32` object identifier |
+| 180 | 4 | `optional_plane` | `u32` | little | spec | Each slot below is a little-endian `u32` object identifier |
+| 208 | 4 | `double_4` | `u32` | little | spec | Each slot below is a little-endian `u32` object identifier |
+| 264 | 4 | `plane` | `u32` | little | spec | Each slot below is a little-endian `u32` object identifier |
+| 516 | 4 | `second_source` | `u32` | little | spec | Each slot below is a little-endian `u32` object identifier |
+
+Unstated regions:
+
+- `0..68` (68 B): Unstated bytes.
+- `72..96` (24 B): Unstated bytes.
+- `100..124` (24 B): Unstated bytes.
+- `128..152` (24 B): Unstated bytes.
+- `156..180` (24 B): Unstated bytes.
+- `184..208` (24 B): Unstated bytes.
+- `212..264` (52 B): Unstated bytes.
+- `268..516` (248 B): Unstated bytes.
+
+## `part_reference`
+
+Spec §6.5 · layout: byte offsets · size: 32 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features/part_copy.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 28 | 4 | `site` | `u32` | little | spec | with the `u32` at object offset 28. |
+
+Unstated regions:
+
+- `0..28` (28 B): Unstated prefix.
+
 ## Not tabulated
 
 | Area | Spec | Reason |
