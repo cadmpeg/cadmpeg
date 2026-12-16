@@ -220,12 +220,8 @@ fn subtype_e_uses_shared_canal_and_unknown_subtype_is_refused() {
         let mut bytes = carrier_partition(builder.stream_body());
         let field = {
             let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
-            records
-                .nodes()
-                .find(|node| node.index() == 23)
-                .unwrap()
-                .field_range("blend_type")
-                .unwrap()
+            let blend = records.nodes().find(|node| node.index() == 23).unwrap();
+            blend.field_range("blend_type").unwrap()
         };
         bytes[field.start] = subtype;
         let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
