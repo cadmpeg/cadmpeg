@@ -5219,18 +5219,31 @@ Parsed by:
 | 22 | 4 | `flag` | `u32` | little | spec | a little-endian u32 flag `1` · value `1` |
 | 26 | 4 | `trailing_zeros` | `bytes[4]` | little | spec | and four zero bytes. A `moFromEndSpec_c` object follows this tail. |
 
-## `extrusion_drafted_block_tail`
+## `extrusion_start_block`
 
-Spec §Extrusion feature objects · layout: byte offsets · size: 34 B
+Spec §Extrusion feature objects · layout: byte offsets · size: 76 B
+
+The 72-byte block ends after four of the trailing zero bytes; the 74-byte block lacks the first two bytes.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/extrusion_start.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 22 | `leading_zeros` | `bytes[22]` | little | spec | 22 zero bytes, u32 `1`, eight zero bytes |
-| 22 | 4 | `flag` | `u32` | little | spec | 22 zero bytes, u32 `1`, eight zero bytes · value `1` |
-| 26 | 8 | `trailing_zeros` | `bytes[8]` | little | spec | 22 zero bytes, u32 `1`, eight zero bytes |
+| 2 | 6 | `anchor` | `bytes[6]` | little | spec | the bytes at +2 are `01 00 00 01 00 00` |
+| 8 | 8 | `surface_offset` | `f64` | little | spec | the f64 at +8 is the offset of an up-to-surface end |
+| 16 | 8 | `head_zeros` | `bytes[8]` | little | spec | the bytes from +16 to +24 are zero |
+| 24 | 4 | `first_flag` | `u32` | little | spec | the little-endian u32 words at +24 and +28 are `0` or `1` |
+| 28 | 4 | `second_flag` | `u32` | little | spec | the little-endian u32 words at +24 and +28 are `0` or `1` |
+| 32 | 8 | `middle_zeros` | `bytes[8]` | little | spec | the bytes from +32 to +40 are zero |
+| 40 | 2 | `pointer_slot` | `u16` | little | spec | the u16 at +40 is the pointer slot |
+| 42 | 22 | `slot_zeros` | `bytes[22]` | little | spec | the bytes from +42 to +64 are zero |
+| 64 | 4 | `word` | `u32` | little | spec | the little-endian u32 at +64 is `0` or `1`, and eight zero bytes end the block |
+| 68 | 8 | `trailing_zeros` | `bytes[8]` | little | spec | eight zero bytes end the block |
+
+Unstated regions:
+
+- `0..2` (2 B): Zero in the plain block; an up-to-surface end writes a nonzero byte at +1. The 74-byte block lacks these bytes.
 
 ## `extrusion_vertex_block_head`
 

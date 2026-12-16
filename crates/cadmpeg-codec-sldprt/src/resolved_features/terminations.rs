@@ -190,16 +190,15 @@ impl Termination {
                     reference: b,
                     point: b_point,
                 },
-            ) => {
-                a == b
-                    && match (a_point, b_point) {
-                        (Some(a), Some(b)) => a
-                            .iter()
-                            .zip(b)
-                            .all(|(a, b)| (a - b).abs() <= EPS_DEPTH_DIMENSION_TRAVEL),
-                        _ => true,
-                    }
-            }
+            ) => match (a_point, b_point) {
+                // Lanes write their point references at offsets of their own;
+                // the stored positions name the vertex in every lane.
+                (Some(a_point), Some(b_point)) => a_point
+                    .iter()
+                    .zip(b_point)
+                    .all(|(a, b)| (a - b).abs() <= EPS_DEPTH_DIMENSION_TRAVEL),
+                _ => a == b,
+            },
             (
                 Self::Face {
                     condition: a,
@@ -937,21 +936,7 @@ fn consensus_termination_vote(votes: &[Option<Termination>]) -> Option<Terminati
             return None;
         }
     }
-    // A vertex position that one lane stores stands for every lane; two
-    // stored positions must agree with each other as well as with the first.
-    let positioned = votes
-        .iter()
-        .flatten()
-        .find(|vote| matches!(vote, Termination::ToVertex { point: Some(_), .. }));
-    if positioned.is_some_and(|positioned| {
-        !votes
-            .iter()
-            .flatten()
-            .all(|vote| vote.agrees_with(positioned))
-    }) {
-        return None;
-    }
-    let mut consensus = positioned.unwrap_or(first).clone();
+    let mut consensus = first.clone();
     if let Termination::Face { reference, .. } = &mut consensus {
         if !votes
             .iter()
@@ -1962,37 +1947,37 @@ pub(super) fn compact_extrusion_to_vertex_at(
 
 /// The model position, in metres, that the point reference of an up-to-vertex
 /// end spec stores between its start at `child` and `end`. The vertex block of
-/// the extrusion, followed by its 74-byte block, gives it. Otherwise the first
-/// run of two or more i32 `-12345` words, on four-byte steps from `child`,
-/// whose tail is a zero u32, a nonzero schema version, as many zero u32 words
-/// as the run holds and three finite f64 gives it.
+/// the extrusion, followed by its 74-byte block and an object, gives it.
+/// Otherwise the first run of two or three i32 `-12345` words at any offset
+/// after `child` whose tail is a zero u32, a nonzero schema version, as many
+/// zero u32 words as the run holds and three finite f64 gives it.
 fn stored_vertex_point(payload: &[u8], child: usize, end: usize) -> Option<[f64; 3]> {
-    use super::extrusion_start::{block74_at, handle_run_len, handle_run_point, vertex_block};
+    use super::extrusion_start::{
+        handle_run_len, handle_run_point, object_pointer_at, vertex_block,
+    };
     use crate::layout::extrusion_vertex_point_tail as tail;
     let end = end.min(payload.len());
     let bounded = payload.get(..end)?;
     let block = (child..end).find_map(|block| {
         vertex_block(bounded, block)
-            .filter(|&(_, point_end)| block74_at(payload, point_end))
+            .filter(|&(_, block_end)| object_pointer_at(bounded, block_end))
             .map(|(point, _)| point)
     });
     if block.is_some() {
         return block;
     }
-    let mut word = child;
-    while word + 4 <= end {
-        let words = handle_run_len(bounded, word);
-        if words >= 2 {
-            let run_end = word + 4 * words;
-            let versioned = View::u32_le_at(bounded, run_end + tail::VERSION)
-                .is_some_and(|version| version != 0);
-            if let Some((point, _)) = handle_run_point(bounded, word).filter(|_| versioned) {
-                return Some(point);
-            }
-        }
-        word += 4 * words.max(1);
-    }
-    None
+    (child..end)
+        .filter(|&run| {
+            run.checked_sub(4)
+                .filter(|&before| before >= child)
+                .is_none_or(|before| handle_run_len(bounded, before) == 0)
+        })
+        .filter(|&run| {
+            let words = handle_run_len(bounded, run);
+            View::u32_le_at(bounded, run + 4 * words + tail::VERSION)
+                .is_some_and(|version| version != 0)
+        })
+        .find_map(|run| handle_run_point(bounded, run).map(|(point, _)| point))
 }
 
 pub(super) fn compact_extrusion_offset_from_face_at(

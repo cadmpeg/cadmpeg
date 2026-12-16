@@ -4,7 +4,7 @@
 use super::super::stored_vertex_point;
 
 #[test]
-fn a_vertex_position_follows_the_first_run_of_two_or_more_sentinel_words() {
+fn a_vertex_position_follows_the_first_run_of_two_or_three_sentinel_words() {
     let sentinel = (-12_345_i32).to_le_bytes();
     let mut payload = vec![0; 4];
     payload.extend_from_slice(&sentinel);
@@ -24,6 +24,10 @@ fn a_vertex_position_follows_the_first_run_of_two_or_more_sentinel_words() {
     );
     let single = payload[..8].to_vec();
     assert_eq!(stored_vertex_point(&single, 0, single.len()), None);
+    let mut four = payload[..12].to_vec();
+    four.extend_from_slice(&sentinel);
+    four.extend_from_slice(&payload[12..]);
+    assert_eq!(stored_vertex_point(&four, 0, four.len()), None);
 }
 
 /// The block of an up-to-vertex extrusion holding `point`, then the 74-byte
@@ -100,37 +104,33 @@ fn a_run_whose_tail_is_not_a_position_is_passed_over() {
         stored_vertex_point(&payload, 0, payload.len()),
         Some([-0.1545, -0.068, 0.032])
     );
-    // A run off the four-byte steps from the child start is not read.
-    let mut shifted = vec![0; 1];
+    // A run two bytes off the four-byte steps from the child start is read.
+    let mut shifted = vec![0; 2];
     shifted.extend_from_slice(&payload[16..]);
-    assert_eq!(stored_vertex_point(&shifted, 0, shifted.len()), None);
+    assert_eq!(
+        stored_vertex_point(&shifted, 0, shifted.len()),
+        Some([-0.1545, -0.068, 0.032])
+    );
 }
 
 #[test]
-fn lanes_agree_on_one_stored_vertex_position() {
-    let vertex = |point: Option<[f64; 3]>| super::super::Termination::ToVertex {
-        reference: "point-ref".into(),
-        point,
+fn lanes_agree_on_a_vertex_by_its_reference_or_by_their_stored_positions() {
+    use super::super::{consensus_termination_vote as vote, Termination};
+    let vertex = |lane: &str, point: Option<[f64; 3]>| {
+        Some(Termination::ToVertex {
+            reference: format!("sldprt:feature-input:point-ref:{lane}:30"),
+            point,
+        })
     };
     let point = Some([0.01, 0.01, 0.022]);
-    let kept = super::super::consensus_termination_vote(&[Some(vertex(None)), Some(vertex(point))]);
-    assert!(
-        matches!(kept, Some(super::super::Termination::ToVertex { point: kept, .. }) if kept == point)
-    );
     let near = Some([0.01, 0.01, 0.022 + 1.0e-12]);
-    assert!(
-        super::super::consensus_termination_vote(&[Some(vertex(point)), Some(vertex(near))])
-            .is_some()
-    );
     let other = Some([0.01, 0.01, 0.01]);
-    assert!(
-        super::super::consensus_termination_vote(&[Some(vertex(point)), Some(vertex(other))])
-            .is_none()
-    );
-    assert!(super::super::consensus_termination_vote(&[
-        Some(vertex(None)),
-        Some(vertex(point)),
-        Some(vertex(other)),
-    ])
-    .is_none());
+    assert!(matches!(
+        vote(&[vertex("a", point), vertex("b", near)]),
+        Some(Termination::ToVertex { point: kept, .. }) if kept == point
+    ));
+    assert!(vote(&[vertex("a", None), vertex("a", None)]).is_some());
+    assert!(vote(&[vertex("a", None), vertex("b", point)]).is_none());
+    assert!(vote(&[vertex("a", None), vertex("b", None)]).is_none());
+    assert!(vote(&[vertex("a", point), vertex("b", other)]).is_none());
 }

@@ -21,22 +21,17 @@ const START_PROFILE_PLANE: u32 = 0;
 const START_OFFSET: u32 = 5;
 /// The largest start type word; a larger word is not a start type.
 const MAX_START_TYPE: u32 = 0xff;
-/// The bytes from +2 of the extrusion's block. The 74-byte block opens with
+/// The bytes at +2 of the extrusion's block. The 74-byte block opens with
 /// them, and the 72-byte and 76-byte blocks write them after two bytes.
 const BLOCK_ANCHOR: [u8; 6] = [1, 0, 0, 1, 0, 0];
-/// Where [`BLOCK_ANCHOR`] stands in the 72-byte and 76-byte blocks.
-const BLOCK_ANCHOR_AT: usize = 2;
-/// The length of the block whose u32 word is followed by four zero bytes.
-const SHORT_BLOCK_LEN: usize = 72;
 /// The length of the block whose u32 word is followed by eight zero bytes.
-const WORD_BLOCK_LEN: usize = 76;
-/// Where the u32 word of the block starts, from the block start.
-const BLOCK_WORD_AT: usize = 64;
-/// Where the block's pointer slot starts: zero, or the draft dimension of a
-/// drafted extrusion.
-const DRAFT_SLOT_AT: usize = 40;
-/// How far after its pointer slot the tail of a drafted block can end.
-const DRAFTED_TAIL_REACH: usize = 1024;
+const WORD_BLOCK_LEN: usize = crate::layout::extrusion_start_block::LEN;
+/// The length of the block whose u32 word is followed by four zero bytes.
+const SHORT_BLOCK_LEN: usize = WORD_BLOCK_LEN - 4;
+/// The length of the block without its first two bytes.
+const BLOCK74_LEN: usize = WORD_BLOCK_LEN - crate::layout::extrusion_start_block::ANCHOR;
+/// The number of i32 `-12345` words a handle run before a stored position holds.
+const HANDLE_RUN_WORDS: std::ops::RangeInclusive<usize> = 2..=3;
 /// The direct class declaration of a `moFromEndSpec_c` object.
 const DECLARATION: &[u8] = b"\xff\xff\x01\x00\x0f\x00moFromEndSpec_c";
 
@@ -83,7 +78,7 @@ pub(crate) fn common_condition(conditions: &[StartCondition]) -> StartCondition 
 }
 
 /// Whether `offset` holds a class token or the marker of a class declaration.
-fn object_pointer_at(payload: &[u8], offset: usize) -> bool {
+pub(crate) fn object_pointer_at(payload: &[u8], offset: usize) -> bool {
     payload
         .get(offset..offset + 2)
         .and_then(|bytes| View::u16_le_at(bytes, 0))
@@ -120,10 +115,9 @@ fn start_at(payload: &[u8], object: usize) -> Option<(usize, u32)> {
     (kind == START_PROFILE_PLANE || object_pointer_at(payload, body + 4)).then_some((body, kind))
 }
 
-/// Whether a drafted tail ends at `end`: the last 34 bytes of the 76-byte
-/// block, the 30-byte tail or the 32-byte compact tail.
+/// Whether a drafted tail ends at `end`: the 30-byte tail or the 32-byte
+/// compact tail, which also ends the 34-byte tail of a drafted 76-byte block.
 fn drafted_tail_ends_at(payload: &[u8], end: usize) -> bool {
-    use crate::layout::extrusion_drafted_block_tail as block_tail;
     use crate::layout::extrusion_drafted_compact_tail as compact_tail;
     use crate::layout::extrusion_drafted_short_tail as short_tail;
     let tail = |len: usize, flag: usize, flag_value: u32| {
@@ -133,8 +127,7 @@ fn drafted_tail_ends_at(payload: &[u8], end: usize) -> bool {
                 && zeros_at(payload, start + flag + 4, len - flag - 4)
         })
     };
-    tail(block_tail::LEN, block_tail::FLAG, block_tail::FLAG_VALUE)
-        || tail(short_tail::LEN, short_tail::FLAG, short_tail::FLAG_VALUE)
+    tail(short_tail::LEN, short_tail::FLAG, short_tail::FLAG_VALUE)
         || tail(
             compact_tail::LEN,
             compact_tail::FLAG,
@@ -142,31 +135,55 @@ fn drafted_tail_ends_at(payload: &[u8], end: usize) -> bool {
         )
 }
 
+/// Whether the extrusion block whose [`BLOCK_ANCHOR`] stands at `anchor` has
+/// its written fields up to and with its u32 word, with a zero pointer slot:
+/// zero bytes, the two u32 flags `0` or `1`, and the word `0` or `1`.
+fn plain_block_at(payload: &[u8], anchor: usize) -> bool {
+    use crate::layout::extrusion_start_block as block;
+    let at = |field: usize| anchor + field - block::ANCHOR;
+    let flag = |field: usize| View::u32_le_at(payload, at(field)).is_some_and(|word| word <= 1);
+    payload.get(anchor..anchor + BLOCK_ANCHOR.len()) == Some(&BLOCK_ANCHOR)
+        && zeros_at(
+            payload,
+            at(block::HEAD_ZEROS),
+            block::FIRST_FLAG - block::HEAD_ZEROS,
+        )
+        && flag(block::FIRST_FLAG)
+        && flag(block::SECOND_FLAG)
+        && zeros_at(
+            payload,
+            at(block::MIDDLE_ZEROS),
+            block::POINTER_SLOT - block::MIDDLE_ZEROS,
+        )
+        && View::u16_le_at(payload, at(block::POINTER_SLOT)) == Some(0)
+        && zeros_at(
+            payload,
+            at(block::SLOT_ZEROS),
+            block::WORD - block::SLOT_ZEROS,
+        )
+        && flag(block::WORD)
+}
+
 /// The start object after the block whose [`BLOCK_ANCHOR`] stands at
-/// `anchor`, and where its type word starts, with its type. A block with a
-/// zero pointer slot ends with its u32 word `0` or `1` and four zero bytes
-/// (72 bytes) or eight (74 or 76 bytes). A drafted block holds the draft
-/// dimension in its pointer slot, and the start object follows the first
-/// drafted tail after it.
+/// `anchor`, and where its type word starts, with its type. The block has a
+/// zero pointer slot and ends with its u32 word and four zero bytes (72 bytes)
+/// or eight (74 or 76 bytes).
 fn start_after_block(payload: &[u8], anchor: usize) -> Option<(usize, u32)> {
-    let at = |offset: usize| anchor + offset - BLOCK_ANCHOR_AT;
-    let slot = at(DRAFT_SLOT_AT);
-    if View::u16_le_at(payload, slot)? == 0 {
-        if View::u32_le_at(payload, at(BLOCK_WORD_AT)).is_none_or(|word| word > 1) {
-            return None;
-        }
-        return [WORD_BLOCK_LEN, SHORT_BLOCK_LEN]
-            .into_iter()
-            .filter(|&len| zeros_at(payload, at(BLOCK_WORD_AT) + 4, len - BLOCK_WORD_AT - 4))
-            .find_map(|len| start_at(payload, at(len)));
-    }
-    if !object_pointer_at(payload, slot) {
+    use crate::layout::extrusion_start_block as block;
+    if !plain_block_at(payload, anchor) {
         return None;
     }
-    let end = (slot + DRAFTED_TAIL_REACH).min(payload.len());
-    (slot + 2..end)
-        .filter(|&object| drafted_tail_ends_at(payload, object))
-        .find_map(|object| start_at(payload, object))
+    let at = |field: usize| anchor + field - block::ANCHOR;
+    [WORD_BLOCK_LEN, SHORT_BLOCK_LEN]
+        .into_iter()
+        .filter(|&len| {
+            zeros_at(
+                payload,
+                at(block::TRAILING_ZEROS),
+                len - block::TRAILING_ZEROS,
+            )
+        })
+        .find_map(|len| start_at(payload, at(len)))
 }
 
 /// The start objects that an extrusion block or the direct declaration
@@ -188,8 +205,8 @@ fn identified_starts(payload: &[u8], span: std::ops::Range<usize>) -> Vec<(usize
     starts
 }
 
-/// The class tokens of the start objects that an extrusion block identifies
-/// anywhere in the lane payload.
+/// The class tokens of the start objects that follow an extrusion block with a
+/// zero pointer slot anywhere in the lane payload.
 pub(crate) fn start_tokens(payload: &[u8]) -> Vec<u16> {
     let mut tokens = identified_starts(payload, 0..payload.len())
         .into_iter()
@@ -203,9 +220,9 @@ pub(crate) fn start_tokens(payload: &[u8]) -> Vec<u16> {
 
 /// The start objects written inside `span` of the lane payload: where each
 /// type word starts, and the type. A start object follows an extrusion block,
-/// or names its class by the direct declaration. A drafted tail at the end of
-/// another block also precedes a start object when the class token after it is
-/// one of `tokens`, the lane's [`start_tokens`].
+/// or names its class by the direct declaration. A drafted tail also precedes
+/// a start object when the class token after it is one of `tokens`, the
+/// lane's [`start_tokens`].
 pub(crate) fn object_starts(
     payload: &[u8],
     span: std::ops::Range<usize>,
@@ -242,7 +259,7 @@ pub(crate) fn handle_run_len(payload: &[u8], offset: usize) -> usize {
         .count()
 }
 
-/// The vertex position, in metres, that a run of two or more i32 `-12345`
+/// The vertex position, in metres, that a run of two or three i32 `-12345`
 /// words at `run` stores: after the run, a zero u32, the schema version, as
 /// many zero u32 words as the run holds and three finite f64. Also where the
 /// position ends.
@@ -251,7 +268,7 @@ pub(crate) fn handle_run_point(payload: &[u8], run: usize) -> Option<([f64; 3], 
     let words = handle_run_len(payload, run);
     let run_end = run + HANDLE_RUN_WORD.len() * words;
     let point = run_end + tail::LEN + HANDLE_RUN_WORD.len() * words;
-    if words < 2
+    if !HANDLE_RUN_WORDS.contains(&words)
         || View::u32_le_at(payload, run_end + tail::ZERO_WORD) != Some(tail::ZERO_WORD_VALUE)
         || !zeros_at(payload, run_end + tail::LEN, point - run_end - tail::LEN)
     {
@@ -266,8 +283,8 @@ pub(crate) fn handle_run_point(payload: &[u8], run: usize) -> Option<([f64; 3], 
 }
 
 /// The vertex, in metres, that the block of an up-to-vertex extrusion at
-/// `block` stores, and where the 74-byte block after the vertex starts: the
-/// block head, the handle run and its vertex.
+/// `block` stores, and where the 74-byte block after the vertex ends: the
+/// block head, the handle run, its vertex and the 74-byte block.
 pub(crate) fn vertex_block(payload: &[u8], block: usize) -> Option<([f64; 3], usize)> {
     use crate::layout::extrusion_vertex_block_head as head;
     if payload.get(block + head::LEAD..block + head::LEAD + VERTEX_BLOCK_LEAD.len())
@@ -281,19 +298,19 @@ pub(crate) fn vertex_block(payload: &[u8], block: usize) -> Option<([f64; 3], us
     {
         return None;
     }
-    handle_run_point(payload, block + head::LEN)
+    let (point, point_end) = handle_run_point(payload, block + head::LEN)?;
+    block74_at(payload, point_end).then_some((point, point_end + BLOCK74_LEN))
 }
 
-/// Whether the 74-byte block starts at `offset`.
+/// Whether the 74-byte block starts at `offset`: the 76-byte block without
+/// its first two bytes, with a zero pointer slot.
 pub(crate) fn block74_at(payload: &[u8], offset: usize) -> bool {
-    let at = |field: usize| offset + field - BLOCK_ANCHOR_AT;
-    payload.get(offset..offset + BLOCK_ANCHOR.len()) == Some(&BLOCK_ANCHOR)
-        && View::u16_le_at(payload, at(DRAFT_SLOT_AT)) == Some(0)
-        && View::u32_le_at(payload, at(BLOCK_WORD_AT)).is_some_and(|word| word <= 1)
+    use crate::layout::extrusion_start_block as block;
+    plain_block_at(payload, offset)
         && zeros_at(
             payload,
-            at(BLOCK_WORD_AT) + 4,
-            WORD_BLOCK_LEN - BLOCK_WORD_AT - 4,
+            offset + block::TRAILING_ZEROS - block::ANCHOR,
+            WORD_BLOCK_LEN - block::TRAILING_ZEROS,
         )
 }
 

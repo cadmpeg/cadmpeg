@@ -218,23 +218,46 @@ fn the_74_byte_block_and_the_72_byte_block_with_its_word_precede_a_start() {
     assert_eq!(condition_of(&block72), Some(StartCondition::ProfilePlane));
 }
 
+/// A drafted block: its head with u32 `1` at +16 and the draft dimension in
+/// its pointer slot, a compact-tail look-alike inside the dimension that ends
+/// at the high half of f64 `-1.0`, then `tail` and a start object of type 5.
+/// Also where that start object starts.
+fn drafted_block(mut payload: Vec<u8>, tail: &[u8]) -> (Vec<u8>, usize) {
+    payload.extend_from_slice(&BLOCK_HEADER);
+    payload.extend_from_slice(&[0; 8]);
+    payload.extend_from_slice(&1u32.to_le_bytes());
+    payload.extend_from_slice(&[0; 20]);
+    payload.extend(dimension_child());
+    payload.extend_from_slice(&[0; 20]);
+    payload.extend_from_slice(&1u32.to_le_bytes());
+    payload.extend_from_slice(&[0; 2]);
+    payload.extend_from_slice(&(-1.0f64).to_le_bytes());
+    payload.extend_from_slice(&[0; 8]);
+    payload.extend_from_slice(tail);
+    let start = payload.len();
+    payload.extend(start_object(5));
+    (payload, start)
+}
+
 #[test]
-fn a_drafted_block_precedes_its_start_by_the_drafted_tail() {
+fn a_drafted_tail_precedes_a_start_whose_token_a_plain_block_gives() {
     for tail in [
         [&[0; 22][..], &1u32.to_le_bytes(), &[0; 8]].concat(),
         [&[0; 22][..], &1u32.to_le_bytes(), &[0; 4]].concat(),
         [&[0; 20][..], &1u32.to_le_bytes(), &[0; 8]].concat(),
     ] {
-        let mut payload = vec![0; BLOCK_AT];
-        let mut head = BLOCK_HEADER.to_vec();
-        head.extend_from_slice(&[0; 8]);
-        head.extend_from_slice(&1u32.to_le_bytes());
-        head.extend_from_slice(&[0; 20]);
-        payload.extend(head);
-        payload.extend(dimension_child());
-        payload.extend(&tail);
-        payload.extend(start_object(5));
-        assert_eq!(condition_of(&payload), Some(StartCondition::Offset));
+        let (payload, drafted) = drafted_block(payload(0, false, true), &tail);
+        assert_eq!(
+            start_tokens(&payload),
+            vec![u16::from_le_bytes(START_TOKEN)]
+        );
+        assert_eq!(
+            object_starts(&payload, 0..payload.len(), &start_tokens(&payload)),
+            vec![(BLOCK_AT + WORD_BLOCK_LEN + 2, 0), (drafted + 2, 5)]
+        );
+        let (alone, _) = drafted_block(vec![0; BLOCK_AT], &tail);
+        assert_eq!(start_tokens(&alone), Vec::<u16>::new());
+        assert_eq!(condition_of(&alone), None);
     }
 }
 
@@ -277,18 +300,6 @@ fn a_drafted_tail_after_another_block_precedes_a_start_of_a_known_token() {
             starts == 2
         );
     }
-}
-
-#[test]
-fn a_drafted_tail_after_another_block_needs_a_token_a_block_identifies() {
-    let mut payload = vec![0; BLOCK_AT];
-    payload.extend_from_slice(&[0x5a; 40]);
-    payload.extend_from_slice(&[0; 22]);
-    payload.extend_from_slice(&1u32.to_le_bytes());
-    payload.extend_from_slice(&[0; 8]);
-    payload.extend(start_object(0));
-    assert_eq!(start_tokens(&payload), Vec::<u16>::new());
-    assert_eq!(condition_of(&payload), None);
 }
 
 #[test]
@@ -378,4 +389,17 @@ fn the_profile_plane_leaves_the_properties_empty() {
         properties.get(START_CONDITION).map(String::as_str),
         Some("Unresolved")
     );
+}
+
+#[test]
+fn a_block_holds_two_flags_and_zero_bytes_around_its_pointer_slot() {
+    let mut flagged = payload(0, false, true);
+    flagged[BLOCK_AT + 24] = 1;
+    flagged[BLOCK_AT + 28] = 1;
+    assert_eq!(condition_of(&flagged), Some(StartCondition::ProfilePlane));
+    for field in [16, 24, 32, 50] {
+        let mut payload = payload(0, false, true);
+        payload[BLOCK_AT + field] = 2;
+        assert_eq!(condition_of(&payload), None, "+{field}");
+    }
 }

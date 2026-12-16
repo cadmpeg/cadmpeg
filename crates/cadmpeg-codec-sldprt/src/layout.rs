@@ -4840,16 +4840,34 @@ pub(crate) mod extrusion_drafted_short_tail {
     pub(crate) const TRAILING_ZEROS: usize = 26;
 }
 
-/// Byte offsets for the `extrusion_drafted_block_tail` record.
+/// Byte offsets for the `extrusion_start_block` record.
 ///
-/// Spec §Extrusion feature objects. Record length 34 B.
-pub(crate) mod extrusion_drafted_block_tail {
+/// Spec §Extrusion feature objects. Record length 76 B.
+///
+/// ```text
+/// The 72-byte block ends after four of the trailing zero bytes; the 74-byte block lacks the first two bytes.
+/// ```
+pub(crate) mod extrusion_start_block {
     /// Record length in bytes. Spec §Extrusion feature objects.
-    pub(crate) const LEN: usize = 34;
-    /// Offset of `flag` (`u32`, little-endian). Spec §Extrusion feature objects.
-    pub(crate) const FLAG: usize = 22;
-    /// Stated value of `flag` (`u32`). Spec §Extrusion feature objects.
-    pub(crate) const FLAG_VALUE: u32 = 0x0000_0001;
+    pub(crate) const LEN: usize = 76;
+    /// Offset of `anchor` (`bytes[6]`). Spec §Extrusion feature objects.
+    pub(crate) const ANCHOR: usize = 2;
+    /// Offset of `head_zeros` (`bytes[8]`). Spec §Extrusion feature objects.
+    pub(crate) const HEAD_ZEROS: usize = 16;
+    /// Offset of `first_flag` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FIRST_FLAG: usize = 24;
+    /// Offset of `second_flag` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const SECOND_FLAG: usize = 28;
+    /// Offset of `middle_zeros` (`bytes[8]`). Spec §Extrusion feature objects.
+    pub(crate) const MIDDLE_ZEROS: usize = 32;
+    /// Offset of `pointer_slot` (`u16`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const POINTER_SLOT: usize = 40;
+    /// Offset of `slot_zeros` (`bytes[22]`). Spec §Extrusion feature objects.
+    pub(crate) const SLOT_ZEROS: usize = 42;
+    /// Offset of `word` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const WORD: usize = 64;
+    /// Offset of `trailing_zeros` (`bytes[8]`). Spec §Extrusion feature objects.
+    pub(crate) const TRAILING_ZEROS: usize = 68;
 }
 
 /// Byte offsets for the `extrusion_vertex_block_head` record.
