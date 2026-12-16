@@ -170,10 +170,10 @@ pub(crate) fn state_member_poses(
 
         let Some(group_frame) = agreed_group_frame(&resolved)? else {
             let foreign = |id: &OccurrenceId| {
-                let idx = *occ_index.get(id)?;
-                (places_linked_design(&ir.model.occurrences[idx])
-                    && (scope_member.is_none() || instance_scopes.get(id) != scope_member.as_ref()))
-                .then_some(idx)
+                occ_index
+                    .get(id)
+                    .is_some_and(|&idx| places_linked_design(&ir.model.occurrences[idx]))
+                    && (scope_member.is_none() || instance_scopes.get(id) != scope_member.as_ref())
             };
             for (idx, local) in majority_targets(ir, &resolved, &connectors, &parents, foreign)? {
                 moved.entry(idx).or_default().push((scope_id, local));
@@ -286,7 +286,7 @@ fn majority_targets(
     resolved: &[ResolvedMember],
     connectors: &[&Connector],
     parents: &BTreeMap<OccurrenceId, OccurrenceId>,
-    foreign: impl Fn(&OccurrenceId) -> Option<usize>,
+    foreign: impl Fn(&OccurrenceId) -> bool,
 ) -> Result<Vec<(usize, Transform)>, CodecError> {
     let overflow = |_| CodecError::malformed("F3D rigid-group majority frame overflow");
     let direct = resolved
@@ -316,21 +316,27 @@ fn majority_targets(
                 continue;
             }
             let mut carrier = &occ.id;
-            if let Some(holder) = parents.get(&occ.id).and_then(&foreign) {
-                let holder = &ir.model.occurrences[holder];
-                let Ok(inv_pose) = holder.transform.unwrap_or_default().try_inverse_affine() else {
-                    continue;
+            let mut inner = occ.transform.unwrap_or_default();
+            for id in ancestors(&occ.id, parents) {
+                let Some(at) = ir.model.occurrences.iter().position(|occ| &occ.id == id) else {
+                    break;
                 };
-                carrier = &holder.id;
-                vote.carrier = foreign(carrier);
-                vote.locator = occ
-                    .transform
-                    .unwrap_or_default()
-                    .compose(member.locator)
-                    .map_err(overflow)?;
-                vote.parent_world = member.parent_world.compose(inv_pose).map_err(overflow)?;
+                let local = ir.model.occurrences[at].transform.unwrap_or_default();
+                if !foreign(id) {
+                    inner = local.compose(inner).map_err(overflow)?;
+                    continue;
+                }
+                let Ok(inv_pose) = local.compose(inner).map_err(overflow)?.try_inverse_affine()
+                else {
+                    break;
+                };
+                carrier = id;
+                vote.carrier = Some(at);
+                vote.locator = inner.compose(member.locator).map_err(overflow)?;
+                vote.parent_world = member.member_world.compose(inv_pose).map_err(overflow)?;
+                break;
             }
-            if ancestors(carrier, parents).any(|id| direct.contains(id) || foreign(id).is_some()) {
+            if ancestors(carrier, parents).any(|id| direct.contains(id) || foreign(id)) {
                 continue;
             }
         }

@@ -573,11 +573,28 @@ fn state(ir: &mut CadIr, joints: &[ScopeJoint], losses: &mut Vec<LossNote>) -> u
 
 #[test]
 fn a_contained_occurrence_outside_the_shared_frame_carries_its_linked_holder_into_it() {
-    for linked in [
+    let documents = [
         crate::xref::document_definition_id("linked.f3d"),
         ProductDefinitionId::mint("f3d:xref:product-definition#linked.f3d").unwrap(),
-    ] {
+    ];
+    for (linked, nested) in documents
+        .into_iter()
+        .flat_map(|linked| [(linked.clone(), false), (linked, true)])
+    {
         let (mut ir, scope_id) = linked_group(linked, translate(500.0, 0.0, 0.0));
+        let mut between = Transform::identity();
+        if nested {
+            between = translate(0.0, 0.0, 5.0);
+            let mut shell = ProductDefinition::new(def_id("shell"), Storage::Embedded);
+            shell.occurrences = vec![occ_id("child")];
+            ir.model.product_definitions[1].occurrences = vec![occ_id("shell")];
+            ir.model.product_definitions.push(shell);
+            ir.model.occurrences.push(Occurrence::new(
+                occ_id("shell"),
+                def_id("shell"),
+                Some(between),
+            ));
+        }
         let joints = group(
             &scope_id,
             &member("holder", Transform::identity()),
@@ -591,7 +608,10 @@ fn a_contained_occurrence_outside_the_shared_frame_carries_its_linked_holder_int
         assert_eq!(state(&mut ir, &joints, &mut losses), 1);
         let holder = ir.model.occurrences[2].transform.unwrap();
         let child = ir.model.occurrences[3].transform.unwrap();
-        assert_transform_close(holder.compose(child).unwrap(), translate(30.0, 0.0, -2.0));
+        assert_transform_close(
+            holder.compose(between).unwrap().compose(child).unwrap(),
+            translate(30.0, 0.0, -2.0),
+        );
         assert_transform_close(child, translate(0.0, 7.0, 0.0));
         assert_eq!(
             losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
