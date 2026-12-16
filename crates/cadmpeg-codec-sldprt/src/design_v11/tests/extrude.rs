@@ -597,8 +597,10 @@ fn a_draft_whose_text_is_no_angle_is_unread_unless_it_holds_the_depth() {
     assert!(boss.unread("the draft of an extrude"));
 }
 
-/// The solid takes a reversal back where it contradicts it, adds one where
-/// it confirms it, and otherwise the reversal of a join is stated.
+/// The solid takes a reversal back where it contradicts it, the end caps of
+/// a two-direction join add one where they show it, and otherwise the
+/// reversal of a join, with one direction or two, is stated. A solid that
+/// overrules the record is charged.
 #[test]
 fn an_extrude_travels_as_its_record_and_its_solid_state() {
     let reversed = Some(Dimension::Literal(true));
@@ -621,7 +623,14 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
             normal(reversed.clone()),
         ),
         (BooleanOp::Cut, true, &one, &blind, None, normal(None)),
-        (BooleanOp::Join, true, &two, &both, None, normal(None)),
+        (
+            BooleanOp::Join,
+            true,
+            &two,
+            &both,
+            None,
+            normal(Some(Dimension::Literal(true))),
+        ),
         (
             BooleanOp::Join,
             true,
@@ -631,6 +640,14 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
             normal(reversed),
         ),
         (BooleanOp::Join, true, &two, &both, Some(6.0), normal(None)),
+        (
+            BooleanOp::Join,
+            false,
+            &two,
+            &both,
+            Some(4.0),
+            normal(Some(Dimension::Literal(true))),
+        ),
         (BooleanOp::Join, true, &one, &blind, Some(0.0), normal(None)),
         (
             BooleanOp::Join,
@@ -674,15 +691,89 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
             expected.is_none()
         );
         assert_eq!(boss.extrude.direction, expected, "{start:?}");
-        let flagged = joins && reversal && matches!(termination, Termination::Blind { .. });
+        let flagged = joins && reversal;
         assert_eq!(
             boss.noted(SldprtLossCode::FeatureExtrudeReversalAssumed),
             flagged && start.is_none()
         );
         assert_eq!(
             boss.noted(SldprtLossCode::FeatureExtrudeReversalContradicted),
-            flagged && start == Some(0.0)
+            joins
+                && start.is_some()
+                && expected.is_some()
+                && (expected == normal(None)) == reversal
         );
+    }
+}
+
+/// A two-direction cut without a stored travel or a solid takes the side of
+/// its first depth from its reversal flag, as a one-direction cut does: flag
+/// `0` travels against the profile normal, as an assumed reversal, and flag
+/// `1` along it, with the side of the reversed cut unread.
+#[test]
+fn the_flag_sets_the_first_side_of_a_two_direction_cut() {
+    let two = Termination::BlindTwoDirections {
+        depth_m: None,
+        second: SecondDirection::Blind { depth_m: None },
+    };
+    for (reversal, expected) in [(false, Some(Dimension::Literal(true))), (true, None)] {
+        let boss = boss(&[("D1", "4"), ("D2", "6")], None, |objects, record| {
+            objects.operations.insert(record.to_owned(), BooleanOp::Cut);
+            objects.end_specs.insert(
+                record.to_owned(),
+                EndSpec {
+                    outside: false,
+                    start: None,
+                    termination: Some(two.clone()),
+                    reversed: Some(reversal),
+                    travel: None,
+                    start_offset: None,
+                },
+            );
+        });
+        assert_eq!(
+            boss.extrude.direction,
+            Some(ExtrudeDirection::ProfileNormal { reversed: expected }),
+            "{reversal}"
+        );
+        assert_eq!(boss.unread("the side of a reversed cut"), reversal);
+        assert_eq!(
+            boss.noted(SldprtLossCode::FeatureExtrudeReversalAssumed),
+            !reversal
+        );
+        let (start, end) = ends(&boss);
+        assert!(boss.holds(end, "D1") && boss.holds(start, "D2"));
+    }
+}
+
+/// A cut through all in both directions, or split evenly about the profile
+/// plane, has no side to read: it keeps the profile normal and charges no
+/// unread side, whatever its reversal flag.
+#[test]
+fn a_cut_with_no_side_reads_no_side() {
+    for (name, termination) in [
+        ("through all both", Termination::ThroughAllBoth),
+        ("symmetric", Termination::Symmetric),
+    ] {
+        for reversed in [None, Some(false), Some(true)] {
+            let boss = boss(&[], None, |objects, record| {
+                objects.operations.insert(record.to_owned(), BooleanOp::Cut);
+                objects.end_specs.insert(
+                    record.to_owned(),
+                    EndSpec {
+                        outside: false,
+                        start: None,
+                        termination: Some(termination.clone()),
+                        reversed,
+                        travel: None,
+                        start_offset: None,
+                    },
+                );
+            });
+            for side in ["the side of a cut", "the side of a reversed cut"] {
+                assert!(!boss.unread(side), "{name} {reversed:?} {side}");
+            }
+        }
     }
 }
 

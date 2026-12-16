@@ -551,6 +551,9 @@ pub(crate) struct Reader<'b> {
     /// The object the latest refused read was in; cleared when a later
     /// object reads or a speculative read is undone.
     pub(crate) stop_site: Option<StopSite>,
+    /// The tag positions of the objects open when [`Self::stop_site`] was recorded, outermost first,
+    /// with the refused object last.
+    pub(crate) stop_open: Vec<usize>,
     /// The position and tag word of the latest non-null pointer.
     pub(crate) last_tag: Option<(usize, u16)>,
 }
@@ -578,6 +581,9 @@ pub(crate) struct PatternSeedList {
     pub(crate) parameters: Vec<ParameterRecord>,
     /// A circular pattern's axis tail: its seven f64 and the byte after them.
     pub(crate) axis: Option<([f64; 7], u8)>,
+    /// Whether the circular pattern's axis reference is an `moLineRef_w`,
+    /// whose tail states a segment of its line.
+    pub(crate) axis_line: bool,
     /// Whether the pattern's object holds a seed identity record or a
     /// temporary-axis carrier.
     pub(crate) other_sources: bool,
@@ -621,6 +627,8 @@ pub(crate) struct MarkOwner {
     pub(crate) end: usize,
     /// The name of the innermost open named object around the record.
     pub(crate) owner: Option<String>,
+    /// The tag position of the object that holds the record.
+    pub(crate) holder: Option<usize>,
 }
 
 /// The most exact positions a reader keeps.
@@ -729,6 +737,7 @@ impl<'b> Reader<'b> {
             pattern_seeds: Vec::new(),
             base_bodies: Vec::new(),
             stop_site: None,
+            stop_open: Vec::new(),
             last_tag: None,
             checkpoints: Vec::new(),
         }
@@ -943,6 +952,7 @@ impl<'b> Reader<'b> {
             parameters: Vec::new(),
             axis: None,
             body_sources: None,
+            axis_line: false,
             axis_reference: None,
             body_carrier: None,
             other_sources: false,
@@ -986,8 +996,9 @@ impl<'b> Reader<'b> {
         }
     }
 
-    /// Give the seed list of the pattern being read its axis tail.
-    pub(crate) fn note_pattern_axis(&mut self, tail: &V, flag: u8) {
+    /// Give the seed list of the pattern being read its axis tail, and
+    /// whether its axis reference is an `moLineRef_w`.
+    pub(crate) fn note_pattern_axis(&mut self, tail: &V, flag: u8, line: bool) {
         let (V::List(values), Some(&(_, at))) = (tail, self.open.last()) else {
             return;
         };
@@ -1008,6 +1019,7 @@ impl<'b> Reader<'b> {
             .find(|list| list.at == at)
         {
             list.axis = Some((axis, flag));
+            list.axis_line = line;
         }
     }
 
@@ -1397,6 +1409,12 @@ impl<'b> Reader<'b> {
                     at,
                     tag: w,
                 });
+                self.stop_open = self
+                    .open
+                    .iter()
+                    .map(|&(_, open)| open)
+                    .chain(std::iter::once(at))
+                    .collect();
             }
             Err(_) => {}
         }

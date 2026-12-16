@@ -5456,7 +5456,7 @@ const PLACEHOLDER_HANDLE_BODY: usize = 14;
 const ENT_HANDLE_BODY: usize = 12;
 /// The bytes of an `sgEntHandle` object after its class below [`HANDLE_WORD_VERSION`], which writes no u16 `0` after
 /// its u32 values.
-const ENT_HANDLE_BODY_BEFORE_7000: usize = 10;
+const ENT_HANDLE_BODY_BEFORE_7000: usize = crate::layout::ent_handle_body_before_7000::LEN;
 /// The bytes of an `sgSlotHandle` cell after its handle's body and selector: a u16 point index,
 /// i32 `-1` and u32 `0`.
 const SLOT_HANDLE_CELL: usize = 10;
@@ -6412,6 +6412,11 @@ fn planetrailer(reader: &mut Reader<'_>, short: bool) -> Res<()> {
             && reader.zeros(reader.p, PLANE_TRAILER_BLOCK_ZEROS)
         {
             // The trailer ends at its u32 `3` before the owner block's zero bytes.
+            return Ok(());
+        }
+        if reader.zeros(reader.p, 4) && objat(reader, reader.p + 4) {
+            // u32 `0` and the next object, with no u32 `1`.
+            reader.skip(4);
             return Ok(());
         }
         reader.expect_bytes(&[0, 0, 0, 0, 1, 0, 0, 0], "plane trailer 0 1")?;

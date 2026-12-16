@@ -78,8 +78,9 @@ pub(crate) struct Walk {
     pub(crate) stop_site: Option<reader::StopSite>,
     /// The read position at the stop.
     pub(crate) stop_at: usize,
-    /// Where the last top-level object the walk opened starts: at a stop, the object the walk stopped in.
-    pub(crate) top_at: usize,
+    /// The tag positions of the objects open at the stop, outermost first; empty for a walk that
+    /// reached the end.
+    pub(crate) open_at_stop: Vec<usize>,
 }
 
 impl Walk {
@@ -124,6 +125,9 @@ pub(crate) struct PatternSeeds {
     pub(crate) parameters: Vec<reader::ParameterRecord>,
     /// A circular pattern's axis tail: its seven f64 and the byte after them.
     pub(crate) axis: Option<([f64; 7], u8)>,
+    /// Whether the circular pattern's axis reference is an `moLineRef_w`,
+    /// whose tail states a segment of its line.
+    pub(crate) axis_line: bool,
     /// Whether the pattern's object holds a seed identity record or a
     /// temporary-axis carrier.
     pub(crate) other_sources: bool,
@@ -163,6 +167,7 @@ fn pattern_seeds(
             axis: list.axis,
             other_sources: list.other_sources,
             body_sources: list.body_sources,
+            axis_line: list.axis_line,
             axis_reference: list.axis_reference,
             body_carrier: list.body_carrier.clone(),
             mirror_plane: list.mirror_plane.and_then(|plane| plane.feature),
@@ -273,12 +278,10 @@ fn read<'b>(
     let mut r = reader::Reader::new(ctx, resolved, opening.at, known, opening.counter, ver);
     #[cfg(test)]
     let mut tops = 0;
-    let mut top_at = r.p;
     let mut status = loop {
         if r.p + 1 >= resolved.len() {
             break Status::End;
         }
-        top_at = r.p;
         match r.ptr(None) {
             Ok(_) => {
                 #[cfg(test)]
@@ -313,7 +316,11 @@ fn read<'b>(
     let walk = Walk {
         stop_site,
         stop_at: r.p,
-        top_at,
+        open_at_stop: if matches!(status, Status::Stop(_)) && r.stop_site.is_some() {
+            r.stop_open
+        } else {
+            Vec::new()
+        },
         sketch_profiles: sketch_profiles(&r.profile_bodies, &r.ends),
         sketch_planes: r.sketch_planes,
         texts: r.texts,

@@ -191,6 +191,8 @@ fn a_dimension_handle_below_5000_writes_two_zero_bytes_after_its_i32_minus_one()
     assert_eq!(end, bytes.len());
     let (later, _) = read_object(&bytes, Some(5000), featdimhandle);
     assert!(later.is_err());
+    let (six_zeros, _) = read_object(&feature_dimension_handle(9000), Some(4700), featdimhandle);
+    assert!(six_zeros.is_err());
 }
 
 #[test]

@@ -9,6 +9,7 @@ use super::{
 use super::{DISPLAY_LEAD_MARKS, DISPLAY_PROBE};
 use crate::carchive::reader::{bad, Ptr, Reader, Res, Stop, V};
 use crate::carchive::rules::favhandle::view_block_end;
+use crate::layout::dimension_handle_end_before_5000 as end_before_5000;
 use crate::layout::display_object_lead as display_lead;
 use crate::layout::reference_dimension_prefix as ref_dim_prefix;
 use crate::layout::spatial_dim_handle_head as spatial_head;
@@ -37,7 +38,8 @@ const DISPLAY_GAP_7000: usize = 101;
 
 /// The bytes a display dimension writes between its identifiers and its `CString` below
 /// [`DISPLAY_GAP_7000_VERSION`].
-const DISPLAY_GAP_BEFORE_7000: usize = 79;
+const DISPLAY_GAP_BEFORE_7000: usize =
+    crate::layout::display_object_string_before_7000::STRING_MARK;
 
 /// The bytes a display dimension writes between its identifiers and its string, in a file whose `swVersion` is
 /// [`DISPLAY_GAP_VERSION`] or above and below [`DISPLAY_GAP_LATE_VERSION`].
@@ -180,14 +182,15 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
         DISPLAY_GAP_BEFORE_7000
     } else if version < super::FIRST_BLOCK_CONTAINER_VERSION {
         // No layout is stated between 7000 and 8000: the gap of 7000 or of 8000 after which a `CString` stands.
-        let gap = [DISPLAY_GAP_7000, DISPLAY_GAP_BEFORE_11000]
+        let found = [DISPLAY_GAP_7000, DISPLAY_GAP_BEFORE_11000]
             .into_iter()
-            .find(|&gap| r.eq(r.p + gap, &FFFEFF))
-            .unwrap_or(DISPLAY_GAP_7000);
-        r.layout_assumptions.push(format!(
-            "display dimension of swVersion {version}: assume a {gap}-byte gap before its string"
-        ));
-        gap
+            .find(|&gap| r.eq(r.p + gap, &FFFEFF));
+        if let Some(gap) = found {
+            r.layout_assumptions.push(format!(
+                "display dimension of swVersion {version}: assume a {gap}-byte gap before its string"
+            ));
+        }
+        found.unwrap_or(DISPLAY_GAP_7000)
     } else if version < DISPLAY_GAP_VERSION {
         DISPLAY_GAP_BEFORE_11000
     } else if version < DISPLAY_GAP_LATE_VERSION {
@@ -328,12 +331,21 @@ fn dimhandle_tail(r: &mut Reader<'_>) -> Res<()> {
 /// The zero byte, i32 `-1` and zero bytes that end a dimension handle.
 fn dimhandle_sentinel(r: &mut Reader<'_>) -> Res<()> {
     r.expect_bytes(&[0x00, 0xff, 0xff, 0xff, 0xff], "dim handle -1")?;
-    let zeros = if ver_or(r, u32::MAX) < DIM_HANDLE_ZEROS_VERSION {
-        DIM_HANDLE_END_ZEROS_BEFORE_5000
-    } else {
-        DIM_HANDLE_END_ZEROS
-    };
-    r.expect_zeros(zeros, "dim handle 6 zero")?;
+    if ver_or(r, u32::MAX) >= DIM_HANDLE_ZEROS_VERSION {
+        r.expect_zeros(DIM_HANDLE_END_ZEROS, "dim handle 6 zero")?;
+        return Ok(());
+    }
+    r.expect_bytes(&end_before_5000::ZEROS_VALUE, "dim handle 2 zero")?;
+    if r.zeros(
+        r.p,
+        DIM_HANDLE_END_ZEROS - end_before_5000::ZEROS_VALUE.len(),
+    ) {
+        // The rest of the six zero bytes of a later file stands where the handle's next field does.
+        return Err(bad(format!(
+            "dim handle zero bytes of a later file at +{}",
+            r.p
+        )));
+    }
     Ok(())
 }
 
@@ -342,9 +354,6 @@ const DIM_HANDLE_END_ZEROS: usize = 6;
 
 /// The first `swVersion` whose dimension handle writes [`DIM_HANDLE_END_ZEROS`] zero bytes after its i32 `-1`.
 const DIM_HANDLE_ZEROS_VERSION: u32 = 5000;
-
-/// The zero bytes after a dimension handle's i32 `-1` below [`DIM_HANDLE_ZEROS_VERSION`].
-const DIM_HANDLE_END_ZEROS_BEFORE_5000: usize = 2;
 
 /// The zero bytes a dimension handle with no component writes before its
 /// i32 `-1`.

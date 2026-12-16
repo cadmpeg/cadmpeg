@@ -4,6 +4,7 @@ use super::component_paths::{
     component_feature_precedes, component_path_features, component_path_terminal_feature,
     is_dissected_profile_feature, is_profile_feature_object,
 };
+use super::extrusion_start::WalkedStartTags;
 use super::is_class_token;
 use super::parameters::value_only_scalar_offset;
 use super::scalars::FeatureObjectNames;
@@ -252,18 +253,20 @@ pub(crate) fn reversed_end_specs(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
 ) -> Result<HashMap<String, Vec<EndSpecAnchor>>, cadmpeg_core::CodecError> {
-    Ok(end_specs(ctx, histories, lanes)?
-        .anchors
-        .into_iter()
-        .map(|(record, anchors)| {
-            let reversed = anchors
-                .into_iter()
-                .flatten()
-                .filter(|anchor| anchor.reversed)
-                .collect();
-            (record, reversed)
-        })
-        .collect())
+    Ok(
+        end_specs(ctx, histories, lanes, &WalkedStartTags::default())?
+            .anchors
+            .into_iter()
+            .map(|(record, anchors)| {
+                let reversed = anchors
+                    .into_iter()
+                    .flatten()
+                    .filter(|anchor| anchor.reversed)
+                    .collect();
+                (record, reversed)
+            })
+            .collect(),
+    )
 }
 
 /// What the end specs of an extrusion state in every lane that holds it.
@@ -307,11 +310,13 @@ impl EndSpec {
     }
 }
 
-/// The end spec of each extrusion that a lane holds, by record id.
+/// The end spec of each extrusion that a lane holds, by record id. `walked`
+/// gives the start class tags of the lane walks.
 pub(crate) fn extrusion_end_specs(
     ctx: &DecodeContext<'_>,
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    walked: &WalkedStartTags,
 ) -> Result<HashMap<String, EndSpec>, cadmpeg_core::CodecError> {
     let EndSpecs {
         terminations,
@@ -319,7 +324,7 @@ pub(crate) fn extrusion_end_specs(
         travels,
         start_conditions,
         mut start_offsets,
-    } = end_specs(ctx, histories, lanes)?;
+    } = end_specs(ctx, histories, lanes, walked)?;
     Ok(terminations
         .into_iter()
         .map(|(record, votes)| {
@@ -374,6 +379,7 @@ fn end_specs(
     ctx: &DecodeContext<'_>,
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    walked: &WalkedStartTags,
 ) -> Result<EndSpecs, cadmpeg_core::CodecError> {
     let mut features_by_id = HashMap::<&str, &crate::records::Feature>::new();
     for feature in histories.iter().flat_map(|history| &history.features) {
@@ -448,7 +454,8 @@ fn end_specs(
             *grouped_blind.entry(owner.id.clone()).or_insert(0_usize) += 1;
         }
         let objects = history_object_offsets(histories, lane);
-        let start_tokens = super::extrusion_start::start_tokens(&lane.native_payload);
+        let start_tokens =
+            super::extrusion_start::start_tokens(&lane.native_payload, walked.lane(&lane.id));
         for (index, (start, feature_id)) in objects.iter().enumerate() {
             let Some(&feature) = features_by_id.get(feature_id.as_str()) else {
                 continue;
@@ -837,8 +844,9 @@ pub(crate) fn enrich_history_extrusion_terminations(
     ctx: &DecodeContext<'_>,
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    walked: &WalkedStartTags,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let specs = extrusion_end_specs(ctx, histories, lanes)?;
+    let specs = extrusion_end_specs(ctx, histories, lanes, walked)?;
     for feature in histories
         .iter_mut()
         .flat_map(|history| &mut history.features)

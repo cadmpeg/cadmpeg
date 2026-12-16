@@ -9997,28 +9997,28 @@ section = "2"
 anchor = "The record ends with its tail"
 size = 57
 endianness = "little"
-note = "Offsets begin at the tail, the last seven values of an moLineRef_w scalar record and the zero byte after them."
+note = "Offsets begin at the tail, the last seven values of an moLineRef_w scalar record and the zero byte after them. The tail states a segment of the line: its length, its start and its direction."
 
 [[record.field]]
-name = "scalar"
+name = "length"
 offset = 0
 type = "f64"
 source = "spec"
-anchor = "one positive scalar at tail offset `+0`"
+anchor = "the length of a segment of the line in metres, a positive value, at tail offset `+0`"
 
 [[record.field]]
 name = "point"
 offset = 8
 type = "f64[3]"
 source = "spec"
-anchor = "a point on the axis in metres at tail offset `+8`"
+anchor = "the start of the segment, a point on the axis in metres, at tail offset `+8`"
 
 [[record.field]]
 name = "direction"
 offset = 32
 type = "f64[3]"
 source = "spec"
-anchor = "the unit axis direction at tail offset `+32`"
+anchor = "the unit axis direction, from the start of the segment to its end, at tail offset `+32`"
 
 [[record.field]]
 name = "zero"
@@ -12370,6 +12370,50 @@ offset = 12
 type = "u32"
 source = "spec"
 anchor = "| +12 | little-endian u32 |"
+
+[[record]]
+name = "named_object_header_before_6000"
+kind = "byte"
+section = "2.3"
+anchor = "the header has no u32 at +12 and ends at +12"
+size = 12
+endianness = "little"
+note = "Offsets from the end of the name object's string in a file whose `swVersion` is below 6000: the header without its u32 at +12. The fields of the object's class follow at +12."
+
+[[record.field]]
+name = "word_0"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "| +0 | little-endian u32 |"
+
+[[record.field]]
+name = "family_word"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "little-endian u16 family word, one Boolean-operation byte and one schema byte"
+
+[[record.field]]
+name = "boolean_operation"
+offset = 6
+type = "u8"
+source = "spec"
+anchor = "one Boolean-operation byte"
+
+[[record.field]]
+name = "schema"
+offset = 7
+type = "u8"
+source = "spec"
+anchor = "one schema byte (§2)"
+
+[[record.field]]
+name = "object_id"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "little-endian u32 object identifier; `ff ff ff ff` when the object has none"
 
 [[record]]
 name = "model_header_log_tail"
@@ -18779,15 +18823,23 @@ name = "favourite_flag_lead_before_5000"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/favhandle.rs"
 kind = "byte"
 section = "Dimension display objects"
-anchor = "the run is 38 bytes below `swVersion` 5000"
+anchor = "38 bytes below `swVersion` 5000"
 size = 42
 endianness = "little"
 note = "Offsets from the end of a favourite handle's four `CString` values in a file whose `swVersion` is below 5000."
 
-[[record.gap]]
+[[record.field]]
+name = "head"
 offset = 0
-size = 38
-note = "The rule reads no field of the run."
+type = "bytes[8]"
+source = "spec"
+anchor = "The run opens with u32 `0` and i32 `-1`"
+value = [0x0, 0x0, 0x0, 0x0, 0xff, 0xff, 0xff, 0xff]
+
+[[record.gap]]
+offset = 8
+size = 30
+note = "The rule reads no field of the run after its head."
 
 [[record.field]]
 name = "flag"
@@ -18806,10 +18858,18 @@ size = 44
 endianness = "little"
 note = "Offsets from the end of a favourite handle's four `CString` values in a file whose `swVersion` is 5000 or above and below 6000."
 
-[[record.gap]]
+[[record.field]]
+name = "head"
 offset = 0
-size = 40
-note = "The rule reads no field of the run."
+type = "bytes[8]"
+source = "spec"
+anchor = "The run opens with u32 `0` and i32 `-1`"
+value = [0x0, 0x0, 0x0, 0x0, 0xff, 0xff, 0xff, 0xff]
+
+[[record.gap]]
+offset = 8
+size = 32
+note = "The rule reads no field of the run after its head."
 
 [[record.field]]
 name = "flag"
@@ -18828,10 +18888,18 @@ size = 72
 endianness = "little"
 note = "Offsets from the end of a favourite handle's four `CString` values in a file whose `swVersion` is 6000 or above and below 7000."
 
-[[record.gap]]
+[[record.field]]
+name = "head"
 offset = 0
-size = 68
-note = "The rule reads no field of the run."
+type = "bytes[8]"
+source = "spec"
+anchor = "The run opens with u32 `0` and i32 `-1`"
+value = [0x0, 0x0, 0x0, 0x0, 0xff, 0xff, 0xff, 0xff]
+
+[[record.gap]]
+offset = 8
+size = 60
+note = "The rule reads no field of the run after its head."
 
 [[record.field]]
 name = "flag"
@@ -18841,29 +18909,92 @@ source = "spec"
 anchor = "a run of bytes and the flag word"
 
 [[record]]
-name = "favourite_flag_lead_7000"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/favhandle.rs"
+name = "display_object_string_before_7000"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/dimension.rs"
 kind = "byte"
 section = "Dimension display objects"
-anchor = "two `CString` values, little-endian i32 `-1` and the flag word"
-size = 8
+anchor = "below 7000 after 79 bytes"
+size = 82
 endianness = "little"
-note = "Offsets from the end of a favourite handle's sixth `CString` in a file whose `swVersion` is 7000 or above and below 8000."
+note = "Offsets from the end of a display-dimension object's identifiers in a file whose `swVersion` is below 7000, up to the marker of its `CString`."
+
+[[record.gap]]
+offset = 0
+size = 79
+note = "The rule reads no field of the gap."
+
+[[record.field]]
+name = "string_mark"
+offset = 79
+type = "bytes[3]"
+source = "spec"
+anchor = "below 7000 after 79 bytes"
+value = [0xff, 0xfe, 0xff]
+
+[[record]]
+name = "dimension_handle_end_before_5000"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/dimension.rs"
+kind = "byte"
+section = "Dimension display objects"
+anchor = "writes two zero bytes after the i32 `-1` in place of the six"
+size = 7
+endianness = "little"
+note = "The zero byte, i32 `-1` and zero bytes that end a dimension handle in a file whose `swVersion` is below 5000."
+
+[[record.field]]
+name = "zero"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "a zero byte, little-endian i32 `-1` and six zero bytes"
+value = 0
 
 [[record.field]]
 name = "minus_one"
-offset = 0
+offset = 1
 type = "bytes[4]"
 source = "spec"
-anchor = "little-endian i32 `-1` and the flag word"
+anchor = "a zero byte, little-endian i32 `-1` and six zero bytes"
 value = [0xff, 0xff, 0xff, 0xff]
 
 [[record.field]]
-name = "flag"
-offset = 4
+name = "zeros"
+offset = 5
+type = "bytes[2]"
+source = "spec"
+anchor = "writes two zero bytes after the i32 `-1` in place of the six"
+value = [0x0, 0x0]
+
+[[record]]
+name = "ent_handle_body_before_7000"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+kind = "byte"
+section = "Sketch objects"
+anchor = "it writes no u16 `0`: ten bytes"
+size = 10
+endianness = "little"
+note = "The body of an `sgEntHandle` after its class in a file whose `swVersion` is below 7000."
+
+[[record.field]]
+name = "slot"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "An `sgEntHandle` writes a little-endian u16, two little-endian u32"
+
+[[record.field]]
+name = "first_word"
+offset = 2
 type = "u32"
 source = "spec"
-anchor = "little-endian i32 `-1` and the flag word"
+anchor = "two little-endian u32"
+
+[[record.field]]
+name = "second_word"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "two little-endian u32"
 
 [[record]]
 name = "bbox_component_body_continuation"

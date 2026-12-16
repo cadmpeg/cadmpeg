@@ -48,7 +48,7 @@ fn a_mark_record_is_noted_with_the_feature_that_holds_it() {
     rest.extend_from_slice(&[0; 16]);
     let bytes = stream(3, &rest);
     let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
-    let walk = walk_with_known(&bytes, &known);
+    let walk = walk_with_known(&bytes, &known, 17000);
     assert_eq!(walk.status, Status::End);
     assert_eq!(
         walk.marks,
@@ -56,6 +56,7 @@ fn a_mark_record_is_noted_with_the_feature_that_holds_it() {
             at,
             end: at + 4 + 4 + 4 + 8 + 12 + 16,
             owner: Some("Base-Extrude1".to_owned()),
+            holder: Some(6),
         }]
     );
 }
@@ -68,6 +69,7 @@ fn a_pattern_seed_is_named_by_the_object_its_map_index_opened() {
         parameters: Vec::new(),
         axis: None,
         body_sources: None,
+        axis_line: false,
         axis_reference: None,
         body_carrier: None,
         mirror_plane: None,
@@ -88,6 +90,7 @@ fn a_pattern_seed_is_named_by_the_object_its_map_index_opened() {
             parameters: Vec::new(),
             axis: None,
             body_sources: None,
+            axis_line: false,
             axis_reference: None,
             body_carrier: None,
             mirror_plane: None,

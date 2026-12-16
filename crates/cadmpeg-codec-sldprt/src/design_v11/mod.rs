@@ -49,7 +49,9 @@ use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedK
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::Feature;
-use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId, SketchEntityId};
+use cadmpeg_ir::design::ids::{
+    ConfigurationId, ContainerId, FeatureId, SketchConstraintId, SketchEntityId,
+};
 use cadmpeg_ir::design::names::NameTable;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
@@ -495,7 +497,7 @@ pub(crate) fn project(
     losses.extend(typed.loss);
     losses.extend(typed.state_construction);
     losses.extend(typed.dimension_circles);
-    losses.extend(typed.sketch_notes);
+    let sketch_notes = typed.sketch_notes;
     losses.extend(typed.operations);
     for feature in &read.nodes {
         if typed.sketches.block_instances.contains_key(&feature.id) {
@@ -889,6 +891,26 @@ pub(crate) fn project(
     design.evaluations.extend(states.evaluations);
     design.evaluations.extend(between.evaluations);
     design.names = NameTable::from(table);
+    let (left_out, relations) = sketch::leave_out(&mut design, &sketches.helpers);
+    if !left_out.is_empty() {
+        losses.push(SldprtLossCode::DesignSketchHelperLeftOut.note(format!(
+            "{} sketch points and text records that state a helper (a text's record, a \
+             point record with selector bit 0 set, or a point record of type 2, 6, 8 or 19), \
+             or that the decoder derived on such a record, leave the design, as nothing in it \
+             names them and no curve that stays ends or centres on them, with the {} native \
+             relations without a value that name only them: {}",
+            left_out.len(),
+            relations.len(),
+            typed::listed(left_out.iter().map(|id| id.as_str().to_owned())),
+        )));
+    }
+    let gone = left_out
+        .iter()
+        .map(SketchEntityId::as_str)
+        .chain(relations.iter().map(SketchConstraintId::as_str))
+        .collect::<HashSet<_>>();
+    losses.retain(|note| !(note_names_entity(note) && typed::names_any(&note.message, &gone)));
+    losses.extend(sketch_notes.finish(&gone));
     let mut annotations = AnnotationBuilder::resume(between.annotations);
     for (feature, path) in &inferred {
         annotations.field_exactness(feature, *path, Exactness::Inferred)?;
@@ -1198,4 +1220,15 @@ fn current_state(at: Position, bodies: Vec<BodyId>, stale: bool) -> CurrentState
         },
         native_ref: None,
     }
+}
+
+/// Whether `note` is one an earlier stage charges for one sketch entity by
+/// name, which goes with the entity when the entity leaves the design.
+fn note_names_entity(note: &LossNote) -> bool {
+    [
+        SldprtLossCode::SketchHandleUnresolved,
+        SldprtLossCode::SketchLineDegenerate,
+    ]
+    .iter()
+    .any(|code| note.code == code.kind())
 }

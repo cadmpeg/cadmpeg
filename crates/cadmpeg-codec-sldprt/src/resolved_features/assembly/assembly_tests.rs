@@ -1,8 +1,10 @@
 //! Tests for the `assembly` module.
 
 use super::super::CLASS_MARKER;
-use super::{configuration_name, legacy_feature_input_section, scalar_archive_classes};
-use crate::carchive::reader::{ParameterRecord, V};
+use super::{
+    configuration_name, keep_settled_marks, legacy_feature_input_section, scalar_archive_classes,
+};
+use crate::carchive::reader::{MarkOwner, ParameterRecord, V};
 use crate::carchive::{Status, Walk};
 use crate::loss::SldprtLossCode;
 use crate::records::ArchiveParameterClass;
@@ -67,9 +69,9 @@ fn configuration_names_strip_the_resolved_features_suffix() {
     assert_eq!(configuration_name("Contents/Config-3-Other"), None);
 }
 
-#[test]
-fn scalar_archive_classes_map_each_value_offset() {
-    let walk = Walk {
+/// A walk that read `parameters` and `marks` and ended.
+fn walk_of(parameters: Vec<ParameterRecord>, marks: Vec<MarkOwner>) -> Walk {
+    Walk {
         status: Status::End,
         sketch_profiles: Vec::new(),
         sketch_planes: Vec::new(),
@@ -77,7 +79,7 @@ fn scalar_archive_classes_map_each_value_offset() {
         face_refs: Vec::new(),
         plane_face_refs: std::collections::HashMap::new(),
         known_tags: std::collections::HashMap::new(),
-        marks: Vec::new(),
+        marks,
         native_body_lists: Vec::new(),
         cabinet_tails: Vec::new(),
         scale_tails: Vec::new(),
@@ -88,16 +90,24 @@ fn scalar_archive_classes_map_each_value_offset() {
         base_bodies: Vec::new(),
         sheet_allowances: Vec::new(),
         trace: Vec::new(),
-        parameters: vec![
+        parameters,
+        tops: 1,
+        stop_site: None,
+        stop_at: 0,
+        open_at_stop: Vec::new(),
+    }
+}
+
+#[test]
+fn scalar_archive_classes_map_each_value_offset() {
+    let walk = walk_of(
+        vec![
             parameter("moLengthParameter_c", 42),
             parameter("moAngleParameter_c", 43),
             parameter("moNodeName_c", 44),
         ],
-        tops: 1,
-        stop_site: None,
-        stop_at: 0,
-        top_at: 0,
-    };
+        Vec::new(),
+    );
     let classes = scalar_archive_classes(&walk);
     assert_eq!(classes.get(&42), Some(&ArchiveParameterClass::Length));
     assert_eq!(classes.get(&43), Some(&ArchiveParameterClass::Angle));
@@ -357,4 +367,28 @@ fn a_walk_whose_last_object_moves_past_the_end_of_the_stream_stops() {
         note.code == SldprtLossCode::FeatureInputArchiveWalkStopped.kind()
             && note.message.contains("past the end of the stream")
     }));
+}
+
+/// A mark record at `at` held by the object whose tag stands at `holder`.
+fn mark(at: usize, holder: Option<usize>) -> MarkOwner {
+    MarkOwner {
+        at,
+        end: at + 50,
+        owner: None,
+        holder,
+    }
+}
+
+#[test]
+fn a_stopped_walk_keeps_the_mark_records_of_the_objects_it_finished() {
+    let mut walk = walk_of(
+        Vec::new(),
+        vec![mark(110, Some(100)), mark(310, Some(300)), mark(410, None)],
+    );
+    // The walk stopped inside the object at 300, which the object at 200 holds.
+    walk.open_at_stop = vec![200, 300];
+    keep_settled_marks(&mut walk);
+    let kept: Vec<usize> = walk.marks.iter().map(|mark| mark.at).collect();
+    assert_eq!(kept, [110, 410]);
+    assert!(walk.open_at_stop.is_empty());
 }

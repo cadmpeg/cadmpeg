@@ -60,7 +60,7 @@ fn an_inline_declaration_names_its_class() {
 }
 
 #[test]
-fn a_stopped_walk_names_the_top_level_object_it_stopped_in() {
+fn a_stopped_walk_lists_the_objects_open_at_the_stop() {
     let mut object = vec![0x01, 0x80];
     put_cstring(&mut object, "A");
     let unknown_at = 6 + object.len();
@@ -70,7 +70,7 @@ fn a_stopped_walk_names_the_top_level_object_it_stopped_in() {
     let bytes = stream(2, &object);
     let walk = walk_with(&bytes, &DecodePolicy::desktop());
     assert!(matches!(walk.status, Status::Stop(Stop::Unknown(_))));
-    assert_eq!(walk.top_at, unknown_at);
+    assert_eq!(walk.open_at_stop, [unknown_at]);
 }
 
 #[test]
@@ -196,7 +196,7 @@ fn every_parameter_class_reports_the_class_and_value_offset() {
         let mut object = vec![0x07, 0x80];
         object.extend(real_parameter_body(value));
         let bytes = stream(7, &object);
-        let walk = walk_with_known(&bytes, &known);
+        let walk = walk_with_known(&bytes, &known, 17000);
         assert_eq!(walk.status, Status::End, "{class}");
         assert_eq!(walk.parameters.len(), 1, "{class}");
         let parameter = &walk.parameters[0];
@@ -211,7 +211,7 @@ fn every_parameter_class_reports_the_class_and_value_offset() {
     let mut object = vec![0x07, 0x80];
     object.extend(integer_parameter_body(42));
     let bytes = stream(7, &object);
-    let walk = walk_with_known(&bytes, &known);
+    let walk = walk_with_known(&bytes, &known, 17000);
     assert_eq!(walk.status, Status::End);
     assert_eq!(&*walk.parameters[0].class, "moIntegerParameter_c");
     assert_eq!(walk.parameters[0].value_at, 38);
@@ -276,12 +276,12 @@ fn a_truncated_counted_string_stops_the_parameter_walk() {
 
     let mut complete = object.clone();
     complete.extend_from_slice(&name_body());
-    let walk = walk_with_known(&stream(7, &complete), &known);
+    let walk = walk_with_known(&stream(7, &complete), &known, 17000);
     assert_eq!(walk.status, Status::End);
     assert_eq!(walk.parameters.len(), 1);
 
     object.extend_from_slice(&[0xff, 0xfe, 0xff, 0x02, b'A', 0x00]);
-    let walk = walk_with_known(&stream(7, &object), &known);
+    let walk = walk_with_known(&stream(7, &object), &known, 17000);
     assert!(matches!(walk.status, Status::Stop(Stop::End(_))));
     assert!(walk.parameters.is_empty());
 }
@@ -298,7 +298,7 @@ fn a_walk_that_meets_an_unknown_class_stops() {
     object.extend_from_slice(&3_u16.to_le_bytes());
     object.extend_from_slice(b"xyz");
     let bytes = stream(7, &object);
-    let walk = walk_with_known(&bytes, &known);
+    let walk = walk_with_known(&bytes, &known, 17000);
     assert!(matches!(
         walk.status,
         Status::Stop(Stop::Unknown(ref class)) if &**class == "xyz"
@@ -1372,6 +1372,7 @@ fn pattern_seeds_name_map_indices_through_positions() {
         parameters: Vec::new(),
         axis: Some(([0.0; 7], 1)),
         body_sources: None,
+        axis_line: false,
         axis_reference: None,
         body_carrier: None,
         mirror_plane: None,
@@ -1391,4 +1392,64 @@ fn pattern_seeds_name_map_indices_through_positions() {
     let unnamed = super::super::pattern_seeds(&lists, &positions, &HashMap::new());
     assert_eq!(unnamed[0].pattern, None);
     assert_eq!(unnamed[0].seeds, vec![None; 4]);
+}
+
+/// A stream of a declared `moFavoriteHandle_c` whose second group of strings is followed by
+/// `tail`, then a named object.
+fn favourite_handle_stream(tail: &[u8]) -> Vec<u8> {
+    let empty = [0xff, 0xfe, 0xff, 0x00];
+    let mut object = inline_declaration("moFavoriteHandle_c");
+    let mut head = vec![0_u8; 206];
+    head[4..8].copy_from_slice(&[0xff; 4]);
+    object.extend(head);
+    for _ in 0..4 {
+        object.extend(empty);
+    }
+    object.extend([0; 92]);
+    object.extend(empty);
+    object.extend(empty);
+    object.extend_from_slice(tail);
+    object.extend([0x01, 0x80]);
+    object.extend(name_body());
+    stream(3, &object)
+}
+
+/// The bytes after the second group of strings of a favourite handle of an earlier file: i32 `-1`,
+/// the flag word and its 46-byte tail.
+fn early_favourite_tail() -> Vec<u8> {
+    let mut tail = vec![0xff; 4];
+    tail.extend(0x200_u32.to_le_bytes());
+    tail.extend([0; 46]);
+    tail
+}
+
+#[test]
+fn a_favourite_handle_before_9000_writes_its_flag_word_after_i32_minus_one() {
+    let walk = walk_with_known(
+        &favourite_handle_stream(&early_favourite_tail()),
+        &known(),
+        8000,
+    );
+    assert_eq!(walk.status, Status::End);
+    let classes: Vec<&str> = walk.trace.iter().map(|t| &*t.class).collect();
+    assert_eq!(classes, ["moFavoriteHandle_c", NODE_NAME]);
+}
+
+#[test]
+fn a_favourite_handle_flag_word_after_its_second_strings_needs_an_earlier_file_and_minus_one() {
+    let walk = walk_with_known(
+        &favourite_handle_stream(&early_favourite_tail()),
+        &known(),
+        9000,
+    );
+    assert!(matches!(walk.status, Status::Stop(_)));
+}
+
+#[test]
+fn a_favourite_handle_before_9000_without_minus_one_stops() {
+    let mut tail = early_favourite_tail();
+    tail[..4].fill(0);
+    let walk = walk_with_known(&favourite_handle_stream(&tail), &known(), 8000);
+    let description = walk.stop_description().expect("the walk stops");
+    assert!(description.contains("favourite handle -1"), "{description}");
 }

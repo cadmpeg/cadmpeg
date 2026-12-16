@@ -2556,7 +2556,7 @@ Parsed by:
 
 Spec §2 · layout: byte offsets · size: 57 B
 
-Offsets begin at the tail, the last seven values of an moLineRef_w scalar record and the zero byte after them.
+Offsets begin at the tail, the last seven values of an moLineRef_w scalar record and the zero byte after them. The tail states a segment of the line: its length, its start and its direction.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs`
@@ -2564,9 +2564,9 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 8 | `scalar` | `f64` | little | spec | one positive scalar at tail offset `+0` |
-| 8 | 24 | `point` | `f64[3]` | little | spec | a point on the axis in metres at tail offset `+8` |
-| 32 | 24 | `direction` | `f64[3]` | little | spec | the unit axis direction at tail offset `+32` |
+| 0 | 8 | `length` | `f64` | little | spec | the length of a segment of the line in metres, a positive value, at tail offset `+0` |
+| 8 | 24 | `point` | `f64[3]` | little | spec | the start of the segment, a point on the axis in metres, at tail offset `+8` |
+| 32 | 24 | `direction` | `f64[3]` | little | spec | the unit axis direction, from the start of the segment to its end, at tail offset `+32` |
 | 56 | 1 | `zero` | `bytes[1]` | little | spec | one zero byte at tail offset `+56` · value `[0]` |
 
 ## `revolution_line_reference_source_cell`
@@ -3360,6 +3360,20 @@ Offsets from the end of the name object's string. A Unicode CString follows at +
 | 7 | 1 | `schema` | `u8` | little | spec | one schema byte (§2) |
 | 8 | 4 | `object_id` | `u32` | little | spec | little-endian u32 object identifier; `ff ff ff ff` when the object has none |
 | 12 | 4 | `word_12` | `u32` | little | spec | \| +12 \| little-endian u32 \| |
+
+## `named_object_header_before_6000`
+
+Spec §2.3 · layout: byte offsets · size: 12 B
+
+Offsets from the end of the name object's string in a file whose `swVersion` is below 6000: the header without its u32 at +12. The fields of the object's class follow at +12.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `word_0` | `u32` | little | spec | \| +0 \| little-endian u32 \| |
+| 4 | 2 | `family_word` | `u16` | little | spec | little-endian u16 family word, one Boolean-operation byte and one schema byte |
+| 6 | 1 | `boolean_operation` | `u8` | little | spec | one Boolean-operation byte |
+| 7 | 1 | `schema` | `u8` | little | spec | one schema byte (§2) |
+| 8 | 4 | `object_id` | `u32` | little | spec | little-endian u32 object identifier; `ff ff ff ff` when the object has none |
 
 ## `model_header_log_tail`
 
@@ -5555,11 +5569,12 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `head` | `bytes[8]` | little | spec | The run opens with u32 `0` and i32 `-1` · value `[0, 0, 0, 0, 255, 255, 255, 255]` |
 | 38 | 4 | `flag` | `u32` | little | spec | a run of bytes and the flag word |
 
 Unstated regions:
 
-- `0..38` (38 B): The rule reads no field of the run.
+- `8..38` (30 B): The rule reads no field of the run after its head.
 
 ## `favourite_flag_lead_before_6000`
 
@@ -5572,11 +5587,12 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `head` | `bytes[8]` | little | spec | The run opens with u32 `0` and i32 `-1` · value `[0, 0, 0, 0, 255, 255, 255, 255]` |
 | 40 | 4 | `flag` | `u32` | little | spec | a run of bytes and the flag word |
 
 Unstated regions:
 
-- `0..40` (40 B): The rule reads no field of the run.
+- `8..40` (32 B): The rule reads no field of the run after its head.
 
 ## `favourite_flag_lead_before_7000`
 
@@ -5589,25 +5605,59 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `head` | `bytes[8]` | little | spec | The run opens with u32 `0` and i32 `-1` · value `[0, 0, 0, 0, 255, 255, 255, 255]` |
 | 68 | 4 | `flag` | `u32` | little | spec | a run of bytes and the flag word |
 
 Unstated regions:
 
-- `0..68` (68 B): The rule reads no field of the run.
+- `8..68` (60 B): The rule reads no field of the run after its head.
 
-## `favourite_flag_lead_7000`
+## `display_object_string_before_7000`
 
-Spec §Dimension display objects · layout: byte offsets · size: 8 B
+Spec §Dimension display objects · layout: byte offsets · size: 82 B
 
-Offsets from the end of a favourite handle's sixth `CString` in a file whose `swVersion` is 7000 or above and below 8000.
+Offsets from the end of a display-dimension object's identifiers in a file whose `swVersion` is below 7000, up to the marker of its `CString`.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/carchive/rules/favhandle.rs`
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/dimension.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `minus_one` | `bytes[4]` | little | spec | little-endian i32 `-1` and the flag word · value `[255, 255, 255, 255]` |
-| 4 | 4 | `flag` | `u32` | little | spec | little-endian i32 `-1` and the flag word |
+| 79 | 3 | `string_mark` | `bytes[3]` | little | spec | below 7000 after 79 bytes · value `[255, 254, 255]` |
+
+Unstated regions:
+
+- `0..79` (79 B): The rule reads no field of the gap.
+
+## `dimension_handle_end_before_5000`
+
+Spec §Dimension display objects · layout: byte offsets · size: 7 B
+
+The zero byte, i32 `-1` and zero bytes that end a dimension handle in a file whose `swVersion` is below 5000.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `zero` | `u8` | little | spec | a zero byte, little-endian i32 `-1` and six zero bytes · value `0` |
+| 1 | 4 | `minus_one` | `bytes[4]` | little | spec | a zero byte, little-endian i32 `-1` and six zero bytes · value `[255, 255, 255, 255]` |
+| 5 | 2 | `zeros` | `bytes[2]` | little | spec | writes two zero bytes after the i32 `-1` in place of the six · value `[0, 0]` |
+
+## `ent_handle_body_before_7000`
+
+Spec §Sketch objects · layout: byte offsets · size: 10 B
+
+The body of an `sgEntHandle` after its class in a file whose `swVersion` is below 7000.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `slot` | `u16` | little | spec | An `sgEntHandle` writes a little-endian u16, two little-endian u32 |
+| 2 | 4 | `first_word` | `u32` | little | spec | two little-endian u32 |
+| 6 | 4 | `second_word` | `u32` | little | spec | two little-endian u32 |
 
 ## `bbox_component_body_continuation`
 

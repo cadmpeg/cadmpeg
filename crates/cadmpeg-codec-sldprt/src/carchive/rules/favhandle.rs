@@ -7,28 +7,6 @@ use super::feature::{
     before_named_string, f64s, fill_rings_at, is76, isclass, list, objat, ver_or, FFFEFF,
     FIRST_BLOCK_CONTAINER_VERSION,
 };
-use crate::layout::favourite_flag_lead_7000 as lead_7000;
-use crate::layout::favourite_flag_lead_before_5000 as lead_before_5000;
-use crate::layout::favourite_flag_lead_before_6000 as lead_before_6000;
-use crate::layout::favourite_flag_lead_before_7000 as lead_before_7000;
-
-/// The bytes between a favourite handle's four `CString` values and its flag word in a file whose `swVersion` is
-/// below 7000, as the first `swVersion` above each band and the length of the band's run.
-const FAV_FLAG_LEADS_BEFORE_7000: [(u32, usize); 3] = [
-    (5000, lead_before_5000::FLAG),
-    (6000, lead_before_6000::FLAG),
-    (7000, lead_before_7000::FLAG),
-];
-
-/// The run between a favourite handle's four `CString` values and its flag word in a file of `version`, when the
-/// handle writes no further `CString` before its flag word.
-fn flag_lead_before_7000(version: u32) -> Option<usize> {
-    FAV_FLAG_LEADS_BEFORE_7000
-        .iter()
-        .find(|&&(below, _)| version < below)
-        .map(|&(_, lead)| lead)
-}
-
 /// `favblock`: the length of a dimension's view block at `p`.
 pub(crate) fn favblock(reader: &Reader<'_>, pos: usize) -> Option<usize> {
     let second = reader.b;
@@ -64,6 +42,10 @@ const FAV_STRING_REACH: usize = 160;
 /// The fewest zero bytes after that string before the next object.
 const FAV_TAIL_SHORTEST: usize = 8;
 
+/// The first `swVersion` whose favourite handle writes twelve bytes, a third `CString` and a
+/// block after its second group of strings.
+const FAV_THIRD_GROUP_VERSION: u32 = 9000;
+
 /// The first `swVersion` whose favourite handle writes a `CString` after its last 40 bytes.
 const FAVOURITE_LAST_STRING_VERSION: u32 = 11000;
 
@@ -75,6 +57,12 @@ const FAV_ZERO_NAME_LEAD: usize = 96;
 const FAV_ZERO_NAME_REACH: usize = 128;
 /// The zero bytes after that name before the next object.
 const FAV_ZERO_NAME_TAIL: usize = 12;
+
+/// The bytes after a zero flag word before a display object that follows the handle, in a file
+/// whose `swVersion` is below [`FAVOURITE_LAST_STRING_VERSION`].
+const FAV_OLD_DISPLAY_TAIL: usize = 42;
+/// The zero bytes that open the 42 bytes of [`FAV_OLD_DISPLAY_TAIL`].
+const FAV_OLD_DISPLAY_ZEROS: usize = 36;
 
 /// The flag bit of a favourite handle's word that announces the handle's view block.
 const FAV_VIEW_BLOCK: u32 = 0x1_0000;
@@ -101,9 +89,14 @@ const FAV_VIEW_STRING_GAP: usize = crate::layout::favourite_view_string_tail::LE
 /// when the u32 that stands where the long form's block ends is not zero (that u32 is the flag word, or the class tag
 /// of an object that follows the handle at once).
 fn short_favourite(r: &Reader<'_>) -> bool {
-    before_named_string(r)
-        && (r.open.iter().any(|(class, _)| &**class == "sgSketch")
-            || r.pu32(r.p + FAV_SHORT_BLOCK).is_ok_and(|word| word != 0))
+    sketch_favourite(r)
+        || (before_named_string(r) && r.pu32(r.p + FAV_SHORT_BLOCK).is_ok_and(|word| word != 0))
+}
+
+/// Whether the favourite handle being read is a sketch dimension's handle in a file whose
+/// `swVersion` is below [`NAMED_STRING_VERSION`]: it has the short form.
+fn sketch_favourite(r: &Reader<'_>) -> bool {
+    before_named_string(r) && r.open.iter().any(|(class, _)| &**class == "sgSketch")
 }
 
 /// `moFavoriteHandle_c`.
@@ -117,16 +110,40 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         s.push(V::from(r.cstring()?));
     }
     let version = ver_or(r, 99999);
-    let short_string_gap = if let Some(lead) = flag_lead_before_7000(version) {
-        r.skip(lead);
+    let run = match version {
+        0..5000 => Some((
+            crate::layout::favourite_flag_lead_before_5000::HEAD_VALUE,
+            crate::layout::favourite_flag_lead_before_5000::FLAG,
+        )),
+        5000..6000 => Some((
+            crate::layout::favourite_flag_lead_before_6000::HEAD_VALUE,
+            crate::layout::favourite_flag_lead_before_6000::FLAG,
+        )),
+        6000..7000 => Some((
+            crate::layout::favourite_flag_lead_before_7000::HEAD_VALUE,
+            crate::layout::favourite_flag_lead_before_7000::FLAG,
+        )),
+        _ => None,
+    };
+    let short_form = if let Some((head, flag)) = run {
+        // A run of bytes and the flag word follow the four strings.
+        if !r.eq(r.p, &head) {
+            return Err(bad(format!("favourite handle run at +{}", r.p)));
+        }
+        r.skip(flag);
         true
     } else {
         r.skip(92);
         s.push(V::from(r.cstring()?));
         s.push(V::from(r.cstring()?));
-        if version < FIRST_BLOCK_CONTAINER_VERSION {
-            r.expect_bytes(&lead_7000::MINUS_ONE_VALUE, "favourite handle i32 -1")?;
-            true
+        if version < FAV_THIRD_GROUP_VERSION {
+            // i32 `-1` in place of the twelve bytes, the third `CString` and the block; the flag
+            // word follows.
+            if !r.ffs(r.p, 4) {
+                return Err(bad(format!("favourite handle -1 at +{}", r.p)));
+            }
+            r.skip(4);
+            version < FIRST_BLOCK_CONTAINER_VERSION || sketch_favourite(r)
         } else {
             r.skip(12);
             s.push(V::from(r.cstring()?));
@@ -268,6 +285,13 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
             .into_iter()
             .find(|&k| objat(r, r.p + k))
             .or_else(|| (fl == 0 && r.zeros(r.p, l + 1) && objat(r, r.p + l + 1)).then_some(l + 1))
+            .or_else(|| {
+                (fl == 0
+                    && ver_or(r, 99999) < FAVOURITE_LAST_STRING_VERSION
+                    && r.zeros(r.p, FAV_OLD_DISPLAY_ZEROS)
+                    && isclass(r, r.p + FAV_OLD_DISPLAY_TAIL, DISPLAY).unwrap_or(false))
+                .then_some(FAV_OLD_DISPLAY_TAIL)
+            })
     } else {
         None
     };
@@ -313,7 +337,7 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         } else {
             14
         };
-        if short_string_gap {
+        if short_form {
             l = FAV_SHORT_STRING_GAP;
         } else if ver_or(r, 99999) < 12000 {
             for l2 in [12_usize, 13, 14] {

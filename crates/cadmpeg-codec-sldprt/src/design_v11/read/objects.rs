@@ -159,7 +159,14 @@ impl<'a> Objects<'a> {
             hole_profiles,
             helix_fits: crate::resolved_features::helix::fitted(ctx, histories, lanes)?,
             patterns: pattern_operands(histories, lanes)?,
-            end_specs: extrusion_end_specs(ctx, histories, lanes)?,
+            end_specs: extrusion_end_specs(
+                ctx,
+                histories,
+                lanes,
+                &crate::resolved_features::extrusion_start::WalkedStartTags::of(
+                    witnessed.exact_profiles,
+                ),
+            )?,
             operations,
             lane_operations,
             assumed_operations,

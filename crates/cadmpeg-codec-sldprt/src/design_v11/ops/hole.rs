@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Holes and cosmetic threads.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -204,7 +204,17 @@ impl<'a> Reader<'a> {
                 )
             });
         let mut points = HashMap::new();
+        let mut helpers = HashSet::new();
         for entity in self.context.entities {
+            if self.context.stated_points.contains(&entity.id) {
+                helpers.extend(
+                    entity
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str),
+                );
+                continue;
+            }
             if entity.sketch != sketch
                 || entity.construction == Some(true)
                 || !matches!(
@@ -223,7 +233,7 @@ impl<'a> Reader<'a> {
             }
         }
         for marker in markers {
-            if marker.object_index().is_none() {
+            if marker.object_index().is_none() || helpers.contains(marker.id()) {
                 continue;
             }
             if points.get(marker.id()) != Some(&1) {
@@ -276,7 +286,10 @@ impl<'a> Reader<'a> {
             .collect::<Vec<_>>();
         let (mut points, mut drilled) = (0usize, 0usize);
         for entity in context.entities {
-            if entity.sketch != sketch || entity.construction == Some(true) {
+            if entity.sketch != sketch
+                || entity.construction == Some(true)
+                || context.stated_points.contains(&entity.id)
+            {
                 continue;
             }
             let (EntityDefinition::Free(PlanarCurve::Point(point))

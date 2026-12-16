@@ -35,6 +35,9 @@ const HANDLE_RUN_WORDS: std::ops::RangeInclusive<usize> = 2..=3;
 /// The direct class declaration of a `moFromEndSpec_c` object.
 const DECLARATION: &[u8] = b"\xff\xff\x01\x00\x0f\x00moFromEndSpec_c";
 
+/// The class of a start object.
+const CLASS: &str = "moFromEndSpec_c";
+
 /// History property naming a start that is not the profile plane.
 pub(crate) const START_CONDITION: &str = "StartCondition";
 /// The value of [`START_CONDITION`] for a start with no supported reading.
@@ -205,12 +208,33 @@ fn identified_starts(payload: &[u8], span: std::ops::Range<usize>) -> Vec<(usize
     starts
 }
 
-/// The class tokens of the start objects that follow an extrusion block with a
-/// zero pointer slot anywhere in the lane payload.
-pub(crate) fn start_tokens(payload: &[u8]) -> Vec<u16> {
+/// The class tags that the walk of each lane gives the start class, by lane
+/// id. The walk numbers the classes of the lane exactly up to where it stops,
+/// so a lane whose walk stops before it declares the start class has none.
+#[derive(Debug, Default)]
+pub(crate) struct WalkedStartTags(std::collections::HashMap<String, Vec<u16>>);
+
+impl WalkedStartTags {
+    /// The tags that the lane walks of `exact` give the start class.
+    pub(crate) fn of(exact: &super::profiles::ExactProfiles) -> Self {
+        Self(exact.class_tags(CLASS))
+    }
+
+    /// The tags that the walk of the lane `lane` gives the start class.
+    pub(crate) fn lane(&self, lane: &str) -> &[u16] {
+        self.0.get(lane).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// The class tokens of the start objects of a lane: those of the start
+/// objects that follow an extrusion block with a zero pointer slot anywhere in
+/// the lane payload, and `walked`, the tags that the walk of the lane gives
+/// the start class.
+pub(crate) fn start_tokens(payload: &[u8], walked: &[u16]) -> Vec<u16> {
     let mut tokens = identified_starts(payload, 0..payload.len())
         .into_iter()
         .filter_map(|(body, _)| View::u16_le_at(payload, body.checked_sub(2)?))
+        .chain(walked.iter().copied())
         .filter(|&token| is_class_token(token))
         .collect::<Vec<_>>();
     tokens.sort_unstable();

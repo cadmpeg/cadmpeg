@@ -38,8 +38,10 @@
 //! the equation manager stores beside the dimension at that precision takes
 //! that length where the line that drives the dimension, evaluated over the
 //! values stored beside its names, gives it, unless the decoder bound it to a
-//! PMI record. A bare length or angle display that none of these values takes
-//! the real of a scalar its feature holds under its name whose record states
+//! PMI record. A bare display of a dimension whose kind one of these sources
+//! gives as a length or an angle, that none of these values takes and that
+//! is bound to no PMI record and confirmed by no manager line, takes the
+//! real of a scalar its feature holds under its name whose record states
 //! no class, read in metres or radians, where that real shows the display
 //! and every scalar under the name that shows the display, of that class or
 //! of no class, stores one number; an angle display without decimals shows
@@ -1717,20 +1719,23 @@ fn read(
         }
         (kind, value, _) => (kind, value),
     };
-    let unclassed = value
-        .is_none()
-        .then_some(shown.filter(|_| !user && !references))
-        .flatten()
-        .and_then(|shown| {
-            decoded.unclassed(
-                &feature.id,
-                name,
-                &kind,
-                shown,
-                readings.length_unit,
-                readings.length_places,
-            )
-        });
+    // A PMI record or a line of the equation manager that confirms the
+    // dimension gives its value, so no unclassed scalar does.
+    let unclassed = (value.is_none()
+        && !decoded.pmi_bound(&entry.id, name)
+        && !readings.confirmed.contains(&entry.id))
+    .then_some(shown.filter(|_| !user && !references))
+    .flatten()
+    .and_then(|shown| {
+        decoded.unclassed(
+            &feature.id,
+            name,
+            &kind,
+            shown,
+            readings.length_unit,
+            readings.length_places,
+        )
+    });
     let origin = match unclassed {
         Some((_, true)) => Origin::ClassUnread,
         _ => Origin::Records,

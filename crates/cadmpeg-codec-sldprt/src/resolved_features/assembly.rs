@@ -381,14 +381,13 @@ fn type_scalars_from_archive(
         configuration = Some(ConfigurationMap::reconciled(count, &map));
     }
     if matches!(compound, Some(CompoundBasis::Reconciled { .. })) && !ended(&walk) {
-        let top_at = walk.top_at;
-        walk.marks.retain(|mark| mark.at < top_at);
+        keep_settled_marks(&mut walk);
         losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(format!(
             "the walk of {section} opens at count {count}, which a tag of a class it declares \
              pins and the class-index scan of {config_name} reconciles; the walk stops, so no \
              walk to the end of the stream confirms the count, and only what it read before \
-             the stop is kept, without the mark records of the object at offset {top_at} that \
-             it stopped in"
+             the stop is kept, without the mark records that the objects open at the stop \
+             hold"
         )));
     }
     let bodies = std::mem::take(&mut walk.base_bodies);
@@ -448,6 +447,14 @@ fn type_scalars_from_archive(
         scalar.archive_class = classes.get(&scalar.offset).copied();
     }
     Ok((marks, configuration, patterns, bodies, allowances, tails))
+}
+
+/// Drop the `moPMarkRecord_c` records of a stopped walk whose holding object was still open at
+/// the stop: the stop leaves that object's read unconfirmed (§2.2).
+fn keep_settled_marks(walk: &mut crate::carchive::Walk) {
+    let open = std::mem::take(&mut walk.open_at_stop);
+    walk.marks
+        .retain(|mark| mark.holder.is_none_or(|holder| !open.contains(&holder)));
 }
 
 /// What confirms the opening count of a compound-file lane (§2.2).

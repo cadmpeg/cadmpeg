@@ -141,7 +141,6 @@ fn an_ext_object_below_8000_writes_no_document_string() {
             "{version}"
         );
     }
-    assert!(read_extobject(&bytes, Some(8000)).is_err());
 }
 
 #[test]

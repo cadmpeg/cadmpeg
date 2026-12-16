@@ -31,3 +31,9 @@ fn a_zero_form_mark_record_below_7000_closes_with_ten_zero_bytes() {
     assert!(result.is_ok());
     assert_eq!(at, bytes.len() - LIST.len());
 }
+
+#[test]
+fn a_zero_form_mark_record_below_7000_with_the_later_close_stops() {
+    let (result, _) = read_object(&empty_zero_pmark(14), Some(6000), super::super::pmark);
+    assert!(result.is_err());
+}

@@ -527,8 +527,13 @@ fn extrusion_termination_stops_before_the_following_profile_object() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    enrich_history_extrusion_terminations(&ctx, &mut histories, std::slice::from_ref(&lane))
-        .unwrap();
+    enrich_history_extrusion_terminations(
+        &ctx,
+        &mut histories,
+        std::slice::from_ref(&lane),
+        &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+    )
+    .unwrap();
 
     assert_eq!(
         histories[0].features[0].properties.get("EndCondition"),
@@ -631,8 +636,13 @@ fn extrusion_termination_includes_cosmetic_children_before_the_end_spec() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    enrich_history_extrusion_terminations(&ctx, &mut histories, std::slice::from_ref(&lane))
-        .unwrap();
+    enrich_history_extrusion_terminations(
+        &ctx,
+        &mut histories,
+        std::slice::from_ref(&lane),
+        &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+    )
+    .unwrap();
 
     assert_eq!(
         histories[0].features[0].properties.get("EndCondition"),
@@ -717,8 +727,13 @@ fn extrusion_termination_admits_retained_dimension_with_an_existing_depth() {
             &cadmpeg_core::decode::DecodePolicy::service(),
         )
         .unwrap();
-        enrich_history_extrusion_terminations(&ctx, &mut histories, std::slice::from_ref(&lane))
-            .unwrap();
+        enrich_history_extrusion_terminations(
+            &ctx,
+            &mut histories,
+            std::slice::from_ref(&lane),
+            &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+        )
+        .unwrap();
         (
             histories[0].features[0]
                 .properties
@@ -1220,8 +1235,13 @@ fn two_direction_blind_end_spec_sets_the_second_termination() {
             &cadmpeg_core::decode::DecodePolicy::service(),
         )
         .unwrap();
-        enrich_history_extrusion_terminations(&ctx, &mut histories, std::slice::from_ref(&lane))
-            .unwrap();
+        enrich_history_extrusion_terminations(
+            &ctx,
+            &mut histories,
+            std::slice::from_ref(&lane),
+            &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+        )
+        .unwrap();
         assert_eq!(histories[0].features[0].parameters["D1"], "5mm");
         let properties = &histories[0].features[0].properties;
         (
@@ -1276,8 +1296,13 @@ fn the_boolean_word_states_a_cut_of_the_outside() {
             &cadmpeg_core::decode::DecodePolicy::service(),
         )
         .unwrap();
-        let specs =
-            super::extrusion_end_specs(&ctx, &histories, std::slice::from_ref(&lane)).unwrap();
+        let specs = super::extrusion_end_specs(
+            &ctx,
+            &histories,
+            std::slice::from_ref(&lane),
+            &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+        )
+        .unwrap();
         let spec = &specs["extrusion"];
         assert!(matches!(
             spec.termination,

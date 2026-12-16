@@ -241,6 +241,7 @@ fn decode_does_not_globalize_configuration_local_extrusion_termination() {
             &ctx,
             &native.feature_histories,
             std::slice::from_ref(lane),
+            &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
         )
         .unwrap();
         let end = ends

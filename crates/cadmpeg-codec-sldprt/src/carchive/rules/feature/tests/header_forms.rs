@@ -66,7 +66,7 @@ fn a_named_object_header_below_6000_ends_at_12() {
 }
 
 #[test]
-fn a_parameter_below_6000_writes_its_value_after_the_compact_scalar_header() {
+fn a_parameter_below_6000_writes_its_value_after_a_14_byte_scalar_header() {
     for (version, word) in [(4700, false), (5000, false), (6000, true), (7000, true)] {
         let bytes = parameter_object(word, 0.025);
         let (result, end) = read_object(&bytes, Some(version), |r| parameter(r, false));
