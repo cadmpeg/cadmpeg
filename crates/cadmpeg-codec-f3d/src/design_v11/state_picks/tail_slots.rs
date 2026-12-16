@@ -9,12 +9,8 @@ use cadmpeg_ir::design::ids::FeatureId;
 use super::{entity_matches_slot, OperandKey};
 use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::design_v11::read::takes_body_tails;
-use crate::design_v11::records::Records;
+use crate::design_v11::records::{BodySlotIndex, IndexedHistoryBodySlots, Records};
 use crate::history::face_resolution::historical_brep_source;
-use crate::history_records::states::{
-    effective_scope_previous_history_state_id, history_state_pair, unique_history_state_pair,
-};
-use crate::history_records::{AsmDeltaState, AsmHistory};
 use crate::ids::native_stream;
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::feature::combine::DesignCombineBodyNode;
@@ -53,6 +49,18 @@ impl<'a> TailBodies<'a> {
         prefix: &str,
         tails: &[TailBodyNodes],
     ) -> Self {
+        let fallback;
+        let body_slots = if records.body_slots.is_populated() || records.histories.is_empty() {
+            &records.body_slots
+        } else {
+            fallback = BodySlotIndex::build(
+                &records.histories,
+                &records.design_parameter_scopes,
+                &records.design_construction_operand_groups,
+                Some(tails),
+            );
+            &fallback
+        };
         let mut bound = Self::default();
         for scope in &records.design_parameter_scopes {
             let Some(stream) = native_stream(&scope.id) else {
@@ -80,8 +88,15 @@ impl<'a> TailBodies<'a> {
                 let slots = nodes
                     .iter()
                     .map(|node| {
-                        node_slot(records, scope_histories, prefix, (scope, stream), node)
-                            .map(|slot| (node.record_index, slot))
+                        node_slot(
+                            records,
+                            body_slots,
+                            scope_histories,
+                            prefix,
+                            (scope, stream),
+                            node,
+                        )
+                        .map(|slot| (node.record_index, slot))
                     })
                     .collect::<Vec<_>>();
                 for node in &nodes {
@@ -103,9 +118,14 @@ impl<'a> TailBodies<'a> {
                 continue;
             }
             for (record, node) in operand_tail_nodes(records, scope, stream, tails) {
-                if let Some(slot) =
-                    node_slot(records, scope_histories, prefix, (scope, stream), &node)
-                {
+                if let Some(slot) = node_slot(
+                    records,
+                    body_slots,
+                    scope_histories,
+                    prefix,
+                    (scope, stream),
+                    &node,
+                ) {
                     bound
                         .slots
                         .insert((stream, scope.record_index, record), slot);
@@ -177,15 +197,15 @@ fn operand_tail_nodes(
 /// Disambiguate a state pair shared by several histories using scope history
 /// bindings and the solved body-binding blob when available.
 fn disambiguated_history_state_pair<'a>(
-    records: &'a Records,
+    body_slots: &'a BodySlotIndex,
     scope_histories: &HashMap<String, String>,
     scope: &DesignParameterScope,
     creator_bound: Option<&String>,
     pair: Option<&DesignBodyBinding>,
     state: i64,
     previous: i64,
-) -> Option<(&'a AsmHistory, &'a AsmDeltaState, &'a AsmDeltaState)> {
-    if let Some(unique) = unique_history_state_pair(&records.histories, state, previous) {
+) -> Option<(&'a IndexedHistoryBodySlots, usize, usize)> {
+    if let Some(unique) = body_slots.unique_history_state_pair(state, previous) {
         return Some(unique);
     }
     let consumer_bound = scope_histories.get(&scope.id);
@@ -199,7 +219,7 @@ fn disambiguated_history_state_pair<'a>(
     if consumer_bound.is_none() && creator_bound.is_none() && pair_blob.is_none() {
         return None;
     }
-    let mut matches = records.histories.iter().filter_map(|history| {
+    let mut matches = body_slots.histories.iter().filter_map(|history| {
         if consumer_bound.is_some_and(|held| *held != history.id) {
             return None;
         }
@@ -209,8 +229,10 @@ fn disambiguated_history_state_pair<'a>(
         if pair_blob.is_some_and(|expected| historical_brep_source(&history.id) != Some(expected)) {
             return None;
         }
-        history_state_pair(history, state, previous, true)
-            .or_else(|| history_state_pair(history, state, previous, false))
+        history
+            .state_pair(state, previous, true)
+            .or_else(|| history.state_pair(state, previous, false))
+            .map(|(state_idx, prev_idx)| (history, state_idx, prev_idx))
     });
     matches.next().filter(|_| matches.next().is_none())
 }
@@ -225,6 +247,7 @@ fn disambiguated_history_state_pair<'a>(
 /// either is history-only or names a solved body.
 fn node_slot(
     records: &Records,
+    body_slots: &BodySlotIndex,
     scope_histories: &HashMap<String, String>,
     prefix: &str,
     (scope, stream): (&DesignParameterScope, &str),
@@ -248,11 +271,11 @@ fn node_slot(
         (None, _) => None,
         (Some(_), Some(_)) => return None,
     };
-    let (history, previous, after) = match scope.history_state_id() {
+    let (history, previous_idx, after) = match scope.history_state_id() {
         Some(state) => {
-            let previous = effective_scope_previous_history_state_id(scope, &records.histories)?;
-            let (history, _, previous) = disambiguated_history_state_pair(
-                records,
+            let previous = body_slots.effective_scope_previous_history_state_id(scope)?;
+            let (history, _, prev_idx) = disambiguated_history_state_pair(
+                body_slots,
                 scope_histories,
                 scope,
                 bound,
@@ -263,28 +286,19 @@ fn node_slot(
             if bound.is_some_and(|held| *held != history.id) {
                 return None;
             }
-            (history, Some(previous), None)
+            (history, Some(prev_idx), None)
         }
         None => {
             let pair = pair?;
             if !pair.history_only && pair.body.is_none() {
                 return None;
             }
-            let held = records
-                .histories
-                .iter()
-                .find(|history| Some(&history.id) == bound)
-                .or_else(|| {
-                    if pair.history_only || pair.body.is_none() {
-                        return None;
-                    }
-                    let blob = pair.blob_name();
-                    let mut matching = records.histories.iter().filter(|history| {
-                        historical_brep_source(&history.id)
-                            .is_some_and(|source| blob.strip_prefix("BREP.") == Some(source))
-                    });
-                    matching.next().filter(|_| matching.next().is_none())
-                })?;
+            let held = bound.and_then(|id| body_slots.find_by_id(id)).or_else(|| {
+                if pair.history_only || pair.body.is_none() {
+                    return None;
+                }
+                body_slots.unique_by_source(pair.blob_name())
+            })?;
             (
                 held,
                 None,
@@ -292,16 +306,8 @@ fn node_slot(
             )
         }
     };
-    let mut states = history
-        .states()
-        .iter()
-        .filter(|state| state.state_id == creator_state);
-    let (Some(state), None) = (states.next(), states.next()) else {
-        return None;
-    };
-    let inserted = state.transition.as_ref().map_or(&[][..], |transition| {
-        transition.topology.bodies.inserted.as_slice()
-    });
+    let state_idx = history.unique_state(creator_state)?;
+    let inserted = history.states[state_idx].inserted.as_slice();
     let source = historical_brep_source(&history.id);
     let match_body = |candidates: &[i64]| {
         pair.and_then(|pair| pair.body.as_ref())
@@ -319,16 +325,17 @@ fn node_slot(
         ([slot], None) => (*slot, true),
         ([slot], Some(Some(named))) if named == *slot => (*slot, false),
         (_, Some(Some(named))) if inserted.len() > 1 => (named, false),
-        ([], _) if previous.is_some() => {
-            let prev = previous?;
-            let prev_bodies = &history.topology(prev)?.bodies;
+        ([], _) if previous_idx.is_some() => {
+            let prev_idx = previous_idx?;
+            let prev_bodies = history.states[prev_idx].bodies.as_deref()?;
             let named = match_body(prev_bodies)??;
             (named, false)
         }
         _ => return None,
     };
-    if let Some(previous) = previous {
-        if !history.topology(previous)?.bodies.contains(&slot) {
+    if let Some(prev_idx) = previous_idx {
+        let prev_bodies = history.states[prev_idx].bodies.as_deref()?;
+        if !prev_bodies.contains(&slot) {
             return None;
         }
     }
