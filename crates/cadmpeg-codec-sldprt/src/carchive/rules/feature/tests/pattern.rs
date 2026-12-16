@@ -73,6 +73,7 @@ fn stopped_circular_patterns_remove_only_their_seed_list() {
                     axis_reference: None,
                     body_carrier: None,
                     mirror_plane: None,
+                    reverse: None,
                     other_sources: false,
                 });
             assert!(super::super::pattern::featpattern(reader).is_err());
@@ -84,6 +85,22 @@ fn stopped_circular_patterns_remove_only_their_seed_list() {
                 assert_eq!(reader.pattern_seeds.len(), 2);
                 assert_eq!(reader.pattern_seeds[1].seeds, vec![Some(7), None]);
             }
+        });
+    }
+}
+
+#[test]
+fn a_stopped_linear_pattern_keeps_no_reverse_flags() {
+    // A reverse-flag word that no u16 `0` follows, and one that u16 `0` and
+    // no reference follow.
+    let tails: [&[u8]; 2] = [&[1, 0, 0, 0, 7, 7], &[1, 0, 0, 0, 0, 0, 0x55, 0x55]];
+    for tail in tails {
+        let mut bytes = pattern_head("moLPattern_c");
+        bytes.extend(tail);
+        read_pattern(&bytes, "moLPattern_c", |reader| {
+            assert!(super::super::pattern::featpattern(reader).is_err());
+            assert_eq!(reader.pattern_seeds.len(), 1);
+            assert_eq!(reader.pattern_seeds[0].reverse, None);
         });
     }
 }

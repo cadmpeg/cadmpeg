@@ -10,8 +10,12 @@
 pub(crate) mod hole_wizard_data_header {
     /// Record length in bytes. Spec §Extrusion feature objects.
     pub(crate) const LEN: usize = 18;
-    /// Offset of `diameter` (`f64`, little-endian). Spec §Extrusion feature objects.
-    pub(crate) const DIAMETER: usize = 6;
+    /// Offset of `end_condition` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const END_CONDITION: usize = 0;
+    /// Offset of `zero` (`u16`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const ZERO: usize = 4;
+    /// Stated value of `zero` (`u16`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_VALUE: u16 = 0x0000;
     /// Offset of `one` (`u32`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const ONE: usize = 14;
     /// Stated value of `one` (`u32`). Spec §Extrusion feature objects.
@@ -1567,8 +1571,10 @@ pub(crate) mod extrusion_sparse_operation_trailer {
     pub(crate) const FIRST_TOKEN: usize = 24;
     /// Offset of `optional_identity` (`u32`, little-endian). Spec §2.
     pub(crate) const OPTIONAL_IDENTITY: usize = 26;
-    /// Offset of `zero_before_final_token` (`bytes[8]`). Spec §2.
-    pub(crate) const ZERO_BEFORE_FINAL_TOKEN: usize = 30;
+    /// Offset of `suppressed` (`u16`, little-endian). Spec §2.
+    pub(crate) const SUPPRESSED: usize = 30;
+    /// Offset of `zero_after_flag` (`bytes[6]`). Spec §2.
+    pub(crate) const ZERO_AFTER_FLAG: usize = 32;
     /// Offset of `final_token` (`u16`, little-endian). Spec §2.
     pub(crate) const FINAL_TOKEN: usize = 38;
 }
@@ -2313,22 +2319,22 @@ pub(crate) mod revolution_line_reference_record_tail {
     pub(crate) const ZERO_VALUE: [u8; 1] = [0x00];
 }
 
-/// Byte offsets for the `revolution_line_reference_addressed_prefix` record.
+/// Byte offsets for the `revolution_line_reference_versioned_prefix` record.
 ///
 /// Spec §2. Record length 32 B.
 ///
 /// ```text
 /// Offsets begin at the end of the three handles; the axis tail follows at +32.
 /// ```
-pub(crate) mod revolution_line_reference_addressed_prefix {
+pub(crate) mod revolution_line_reference_versioned_prefix {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 32;
     /// Offset of `zero_word` (`bytes[4]`). Spec §2.
     pub(crate) const ZERO_WORD: usize = 0;
     /// Stated value of `zero_word` (`bytes[4]`). Spec §2.
     pub(crate) const ZERO_WORD_VALUE: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
-    /// Offset of `address` (`u32`, little-endian). Spec §2.
-    pub(crate) const ADDRESS: usize = 4;
+    /// Offset of `version` (`u32`, little-endian). Spec §2.
+    pub(crate) const VERSION: usize = 4;
     /// Offset of `zero_run` (`bytes[12]`). Spec §2.
     pub(crate) const ZERO_RUN: usize = 8;
     /// Stated value of `zero_run` (`bytes[12]`). Spec §2.
@@ -2343,6 +2349,28 @@ pub(crate) mod revolution_line_reference_addressed_prefix {
     pub(crate) const ZERO_SCALAR: usize = 24;
     /// Stated value of `zero_scalar` (`bytes[8]`). Spec §2.
     pub(crate) const ZERO_SCALAR_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+}
+
+/// Byte offsets for the `linear_pattern_reverse_flags` record.
+///
+/// Spec §2. Record length 6 B.
+///
+/// ```text
+/// Offsets begin at the reverse-flag u32; the first direction's reference follows at +6.
+/// ```
+pub(crate) mod linear_pattern_reverse_flags {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 6;
+    /// Offset of `first` (`u8`). Spec §2.
+    pub(crate) const FIRST: usize = 0;
+    /// Offset of `second` (`u8`). Spec §2.
+    pub(crate) const SECOND: usize = 1;
+    /// Offset of `zero` (`bytes[2]`). Spec §2.
+    pub(crate) const ZERO: usize = 2;
+    /// Stated value of `zero` (`bytes[2]`). Spec §2.
+    pub(crate) const ZERO_VALUE: [u8; 2] = [0x00, 0x00];
+    /// Stated value of `separator` (`bytes[2]`). Spec §2.
+    pub(crate) const SEPARATOR_VALUE: [u8; 2] = [0x00, 0x00];
 }
 
 /// Byte offsets for the `blend_options_block` record.
@@ -3128,8 +3156,34 @@ pub(crate) mod three_int_identity_own {
 /// Offsets from the end of the name object's string. A Unicode CString follows at +16.
 /// ```
 pub(crate) mod named_object_header {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 16;
     /// Offset of `object_id` (`u32`, little-endian). Spec §2.3.
     pub(crate) const OBJECT_ID: usize = 8;
+    /// Offset of `word_12` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const WORD_12: usize = 12;
+}
+
+/// Byte offsets for the `feature_object_block_head` record.
+///
+/// Spec §2.3. Record length 55 B.
+///
+/// ```text
+/// Offsets from the end of the named-object header's string, with an empty input list (n = 0); n inputs insert n object pointers at +8. An extrusion feature class writes two more bytes before +20. A Unicode CString follows at +55.
+/// ```
+pub(crate) mod feature_object_block_head {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 55;
+    /// Offset of `input_zero` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const INPUT_ZERO: usize = 0;
+    /// Offset of `input_count` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const INPUT_COUNT: usize = 6;
+    /// Offset of `input_word` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const INPUT_WORD: usize = 8;
+    /// Offset of `suppressed` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const SUPPRESSED: usize = 12;
+    /// Offset of `zero_14` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const ZERO_14: usize = 14;
 }
 
 /// Byte offsets for the `profile_block_after_instance_prefix` record.
@@ -3918,6 +3972,24 @@ pub(crate) mod extrusion_depth_dimension_travel {
     pub(crate) const DIRECTION_MARKER_VALUE: u16 = 0x0001;
     /// Offset of `direction` (`f64[3]`, little-endian). Spec §2.
     pub(crate) const DIRECTION: usize = 105;
+}
+
+/// Byte offsets for the `extrusion_vertex_point_tail` record.
+///
+/// Spec §2. Record length 8 B.
+///
+/// ```text
+/// Offsets from the end of the run of i32 -12345 words. As many zero u32 words as the run holds follow, then the position as three f64 values in metres.
+/// ```
+pub(crate) mod extrusion_vertex_point_tail {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 8;
+    /// Offset of `zero_word` (`u32`, little-endian). Spec §2.
+    pub(crate) const ZERO_WORD: usize = 0;
+    /// Stated value of `zero_word` (`u32`). Spec §2.
+    pub(crate) const ZERO_WORD_VALUE: u32 = 0x0000_0000;
+    /// Offset of `version` (`u32`, little-endian). Spec §2.
+    pub(crate) const VERSION: usize = 4;
 }
 
 /// Byte offsets for the `pmark_record_head` record.

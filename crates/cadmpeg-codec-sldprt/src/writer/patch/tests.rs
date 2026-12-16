@@ -33,7 +33,7 @@ use serde_json::Value;
 
 use crate::test_support::cadir::round_trip;
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
-use crate::test_support::history::resolved_feature_classes_with_ids;
+use crate::test_support::history::{resolved_feature_classes_with_ids, resolved_feature_objects};
 use crate::test_support::is_edit_dropped;
 use crate::test_support::nist::{ftc_06, ftc_08};
 use crate::test_support::parasolid::triangle_body;
@@ -275,6 +275,130 @@ fn a_feature_rename_of_a_nist_part_is_written_and_nothing_else_changes() {
             report.losses
         );
     }
+}
+
+/// A part whose extrusion `Boss` has the lane flags `flags` in the
+/// configurations `Default` (active), `Long` and `Odd`.
+fn with_lane_suppression(flags: [u16; 3]) -> DecodeResult {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords><Configuration Name="Default" SourceIndex="0"/><Configuration Name="Long" SourceIndex="1"/><Configuration Name="Odd" SourceIndex="2"/><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">8mm</Dimension></Extrusion></Keywords>"#,
+    ));
+    for (lane, flag) in flags.into_iter().enumerate() {
+        source.extend(make_block(
+            0x45,
+            &format!("Contents/Config-{lane}-ResolvedFeatures"),
+            &resolved_feature_objects(&[("moExtrusion_c", "Boss", 7, flag)]),
+        ));
+    }
+    source.extend(make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<swSolidWorks><swModel swConfigurationName="Default"/></swSolidWorks>"#,
+    ));
+    decode(native_envelope_fixture(&source))
+}
+
+/// The lanes of `ir` in configuration order.
+fn lanes_of(ir: &CadIr) -> Vec<crate::records::FeatureInputLane> {
+    let mut lanes = crate::test_support::native::sldprt_native(ir).feature_input_lanes;
+    lanes.sort_by_key(|lane| lane.configuration.clone());
+    lanes
+}
+
+/// Writes the base suppression `flag` of `Boss` in `source`, and returns the
+/// read-back of the written part, the flag of `Boss` that each lane gives in
+/// configuration order, and whether its feature tree states `Boss`
+/// suppressed. The unread lane is the same as in `source`.
+fn suppressed_as(source: &DecodeResult, flag: bool) -> (DecodeResult, Vec<Option<u16>>, bool) {
+    let mut ir = source.ir().clone();
+    ir.design
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Boss"))
+        .unwrap()
+        .suppressed = Some(Dimension::Literal(flag));
+    let (report, bytes) = write(&ir, source.source_fidelity());
+    assert!(
+        matches!(report.write_path(), WritePath::Patched { .. }),
+        "{report:?}"
+    );
+    assert_eq!(dropped(&report), Vec::<&str>::new());
+    let written = decode(bytes);
+    let lanes = lanes_of(written.ir());
+    assert_eq!(
+        *lanes[2].native_payload,
+        *lanes_of(source.ir())[2].native_payload
+    );
+    let flags = lanes
+        .iter()
+        .map(|lane| {
+            crate::resolved_features::suppression::fields(lane)[&7].map(|at| {
+                u16::from_le_bytes([lane.native_payload[at], lane.native_payload[at + 1]])
+            })
+        })
+        .collect();
+    let native = crate::test_support::native::sldprt_native(written.ir());
+    let tree = native.feature_histories[0]
+        .features
+        .iter()
+        .any(|feature| feature.name == "Boss" && feature.suppressed);
+    (written, flags, tree)
+}
+
+/// The suppression that the configuration `name` of `ir` states of `Boss`.
+fn own_suppression(ir: &CadIr, name: &str) -> Option<bool> {
+    let boss = &feature(ir, "Boss").id;
+    ir.design
+        .configurations
+        .iter()
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|stated| stated == name)
+        })
+        .unwrap()
+        .overrides
+        .features
+        .get(boss)
+        .and_then(|own| own.suppressed)
+}
+
+/// Suppressing the base writes the active lane's flag and not the feature
+/// tree. A lane that already suppresses the feature and an unread lane keep
+/// their flags, and the configuration that suppressed it states no override.
+#[test]
+fn a_suppression_writes_the_lanes_that_follow_the_base() {
+    let source = with_lane_suppression([0, 1, 2]);
+    assert_eq!(own_suppression(source.ir(), "Long"), Some(true));
+    let (written, flags, tree) = suppressed_as(&source, true);
+    assert_eq!((flags, tree), (vec![Some(1), Some(1), None], false));
+    assert_eq!(
+        feature(written.ir(), "Boss").suppressed,
+        Some(Dimension::Literal(true))
+    );
+    assert_eq!(own_suppression(written.ir(), "Long"), None);
+    assert_eq!(own_suppression(written.ir(), "Odd"), None);
+}
+
+/// Unsuppressing the base writes the active lane's flag. A lane that already
+/// builds the feature and an unread lane keep their flags, and the
+/// configuration that built it states no override.
+#[test]
+fn an_unsuppression_writes_the_lanes_that_follow_the_base() {
+    let source = with_lane_suppression([1, 0, 2]);
+    assert_eq!(own_suppression(source.ir(), "Long"), Some(false));
+    let (written, flags, tree) = suppressed_as(&source, false);
+    assert_eq!((flags, tree), (vec![Some(0), Some(0), None], false));
+    assert_eq!(
+        feature(written.ir(), "Boss").suppressed,
+        Some(Dimension::Literal(false))
+    );
+    assert_eq!(own_suppression(written.ir(), "Long"), None);
+    assert_eq!(own_suppression(written.ir(), "Odd"), None);
 }
 
 #[test]

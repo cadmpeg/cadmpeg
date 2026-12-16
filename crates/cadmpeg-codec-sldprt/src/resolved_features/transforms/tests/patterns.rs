@@ -526,10 +526,9 @@ fn pattern_inputs_keep_curve_bindings_and_directions_without_guessed_seeds() {
     .unwrap();
     let linear = &operands["pattern-native"];
     assert!(linear.seeds.is_empty());
-    assert!(linear
-        .directions
-        .iter()
-        .any(|direction| *direction.as_raw() == Vector3::new(-1.0, 0.0, 0.0)));
+    assert!(linear.directions.iter().any(|direction| {
+        *direction.line.as_raw() == Vector3::new(-1.0, 0.0, 0.0) && direction.reversed.is_none()
+    }));
 }
 
 #[test]

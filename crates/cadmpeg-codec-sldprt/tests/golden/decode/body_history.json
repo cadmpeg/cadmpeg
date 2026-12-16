@@ -600,6 +600,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "design.configuration-suppression-unread",
+            "kind": "parametric_record_omitted",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "1 configurations have no lane whose suppression flags are read; their features keep the base suppression: sldprt:model:configuration#247:0",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "history.rollback-unread",
             "kind": "feature_history_retained",
             "namespace": "sldprt"

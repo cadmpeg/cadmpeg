@@ -27,19 +27,26 @@ size = 18
 endianness = "little"
 
 [[record.field]]
-name = "native_cell"
+name = "end_condition"
 offset = 0
-type = "bytes[6]"
+type = "u32"
 source = "spec"
-anchor = "six native bytes"
-endianness = "n/a"
+anchor = "a little-endian u32 end condition"
 
 [[record.field]]
-name = "diameter"
+name = "zero"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "u16 `0`, a little-endian f64 depth"
+value = 0
+
+[[record.field]]
+name = "depth"
 offset = 6
 type = "f64"
 source = "spec"
-anchor = "a little-endian f64 diameter slot"
+anchor = "a little-endian f64 depth"
 
 [[record.field]]
 name = "one"
@@ -7774,11 +7781,18 @@ source = "spec"
 anchor = "an optional u32 identity at +26"
 
 [[record.field]]
-name = "zero_before_final_token"
+name = "suppressed"
 offset = 30
-type = "bytes[8]"
+type = "u16"
 source = "spec"
-anchor = "eight zero bytes at +30"
+anchor = "the u16 suppression flag of the lane's configuration at +30"
+
+[[record.field]]
+name = "zero_after_flag"
+offset = 32
+type = "bytes[6]"
+source = "spec"
+anchor = "six zero bytes at +32"
 
 [[record.field]]
 name = "final_token"
@@ -9844,11 +9858,11 @@ anchor = "one zero byte at tail offset `+56`"
 value = [0x0]
 
 [[record]]
-name = "revolution_line_reference_addressed_prefix"
+name = "revolution_line_reference_versioned_prefix"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs"
 kind = "byte"
 section = "2"
-anchor = "A three-handle addressed prefix stores"
+anchor = "A three-handle versioned prefix stores"
 size = 32
 endianness = "little"
 note = "Offsets begin at the end of the three handles; the axis tail follows at +32."
@@ -9862,11 +9876,11 @@ anchor = "a zero u32 at +0"
 value = [0x0, 0x0, 0x0, 0x0]
 
 [[record.field]]
-name = "address"
+name = "version"
 offset = 4
 type = "u32"
 source = "spec"
-anchor = "a nonzero stream address at +4"
+anchor = "a nonzero version number at +4"
 
 [[record.field]]
 name = "zero_run"
@@ -9891,6 +9905,46 @@ type = "bytes[8]"
 source = "spec"
 anchor = "a zero f64 at +24"
 value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record]]
+name = "linear_pattern_reverse_flags"
+parsed_by = ["crates/cadmpeg-codec-sldprt/src/resolved_features/patterns.rs", "crates/cadmpeg-codec-sldprt/src/carchive/reader.rs"]
+kind = "byte"
+section = "2"
+anchor = "holds the reverse flags"
+size = 6
+endianness = "little"
+note = "Offsets begin at the reverse-flag u32; the first direction's reference follows at +6."
+
+[[record.field]]
+name = "first"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "Its byte 0 is the flag of the first direction"
+
+[[record.field]]
+name = "second"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "its byte 1 is the flag of the second direction"
+
+[[record.field]]
+name = "zero"
+offset = 2
+type = "bytes[2]"
+source = "spec"
+anchor = "bytes 2 and 3 are zero"
+value = [0x0, 0x0]
+
+[[record.field]]
+name = "separator"
+offset = 4
+type = "bytes[2]"
+source = "spec"
+anchor = "The u32 before u16 `0` and the first direction's reference"
+value = [0x0, 0x0]
 
 [[record]]
 name = "blend_options_block"
@@ -12069,6 +12123,7 @@ anchor = "the part's next object identifier"
 
 [[record]]
 name = "feature_object_block_head"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/suppression.rs"
 kind = "byte"
 section = "2.3"
 anchor = "The head of the block opens with a list of the block's *inputs*"
@@ -12098,11 +12153,32 @@ source = "spec"
 anchor = "| +6 | little-endian u16 count *n*, then *n* object pointers |"
 
 [[record.field]]
-name = "zero_inputs"
+name = "input_word"
 offset = 8
-type = "bytes[12]"
+type = "u32"
 source = "spec"
-anchor = "| +8 | twelve zero bytes (after the *n* pointers) |"
+anchor = "| +8 | little-endian u32 (after the *n* inputs) |"
+
+[[record.field]]
+name = "suppressed"
+offset = 12
+type = "u16"
+source = "spec"
+anchor = "| +12 | little-endian u16 suppression flag: `0` built, `1` suppressed |"
+
+[[record.field]]
+name = "zero_14"
+offset = 14
+type = "u16"
+source = "spec"
+anchor = "| +14 | little-endian u16 `0` |"
+
+[[record.field]]
+name = "word_16"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "| +16 | little-endian u32 |"
 
 [[record.field]]
 name = "word_20"
@@ -14403,11 +14479,11 @@ source = "spec"
 anchor = "zero u32 at +8"
 
 [[record.field]]
-name = "address"
+name = "version"
 offset = 12
 type = "u32"
 source = "spec"
-anchor = "nonzero stream address at +12"
+anchor = "nonzero version number at +12"
 
 [[record.field]]
 name = "prefix_zero"
@@ -15246,6 +15322,31 @@ offset = 105
 type = "f64[3]"
 source = "spec"
 anchor = "the unit direction at +105"
+
+[[record]]
+name = "extrusion_vertex_point_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/terminations.rs"
+kind = "byte"
+section = "2"
+anchor = "An extrusion with a point form can store the model position of the vertex"
+size = 8
+endianness = "little"
+note = "Offsets from the end of the run of i32 -12345 words. As many zero u32 words as the run holds follow, then the position as three f64 values in metres."
+
+[[record.field]]
+name = "zero_word"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "a zero u32 at run +0"
+value = 0
+
+[[record.field]]
+name = "version"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "a nonzero u32 schema version at run +4"
 
 [[record]]
 name = "pmark_record_head"

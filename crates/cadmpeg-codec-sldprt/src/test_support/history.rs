@@ -102,6 +102,29 @@ pub(crate) fn resolved_feature_classes_with_ids(entries: &[(&str, &str, u32)]) -
     payload
 }
 
+/// Named feature objects, each a class declaration, a name object, a
+/// named-object header with its empty string, and a feature-object block with
+/// no inputs whose suppression flag is the entry's last field (`sldprt.md`
+/// §2.3).
+pub(crate) fn resolved_feature_objects(entries: &[(&str, &str, u32, u16)]) -> Vec<u8> {
+    let mut payload = Vec::new();
+    for &(class, name, object_id, flag) in entries {
+        payload.extend(resolved_feature_classes_with_ids(&[(
+            class, name, object_id,
+        )]));
+        payload.extend_from_slice(&[0; 4]);
+        payload.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
+        payload.extend_from_slice(&[0; 12]);
+        payload.extend_from_slice(&flag.to_le_bytes());
+        payload.extend_from_slice(&[0; 6]);
+        payload.extend_from_slice(&[0; 35]);
+        payload.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
+        payload.extend_from_slice(&[0x00, 0xff, 0xff, 0x00, 0x00]);
+        payload.extend_from_slice(&[0; 64]);
+    }
+    payload
+}
+
 fn resolved_features_payload_with_names_and_relation(
     codes: &[u32],
     names: &[&str],

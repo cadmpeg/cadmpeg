@@ -145,15 +145,15 @@ fn a_profile_plane_start_is_type_zero() {
 }
 
 #[test]
-fn an_offset_plane_start_is_unresolved() {
+fn type_five_starts_on_an_offset_plane() {
     for declared in [false, true] {
         for with_word in [false, true] {
             let payload = payload(5, declared, with_word);
-            assert_eq!(condition_of(&payload), Some(StartCondition::Unresolved));
+            assert_eq!(condition_of(&payload), Some(StartCondition::Offset));
             let properties = enriched(payload);
             assert_eq!(
                 properties.get(START_CONDITION).map(String::as_str),
-                Some("Unresolved")
+                Some("Offset")
             );
         }
     }
@@ -206,19 +206,33 @@ fn a_nonzero_type_without_an_object_pointer_is_not_a_start() {
 #[test]
 fn a_type_zero_start_needs_its_twenty_zero_bytes() {
     let mut payload = payload(0, false, true);
-    assert_eq!(start_type_at(&payload, BLOCK_AT), Some(0));
+    assert_eq!(
+        start_type_at(&payload, BLOCK_AT).map(|(_, kind)| kind),
+        Some(0)
+    );
     payload[BLOCK_AT + WORD_BLOCK_LEN + 2 + 10] = 1;
     assert_eq!(start_type_at(&payload, BLOCK_AT), None);
 }
 
 #[test]
-fn an_unresolved_start_outweighs_a_profile_plane_reading_of_the_same_object() {
+fn a_start_off_the_profile_plane_outweighs_a_profile_plane_reading_of_the_same_object() {
     let mut payload = payload(0, false, true);
     payload.extend(self::payload(5, false, false));
+    assert_eq!(condition_of(&payload), Some(StartCondition::Offset));
+    let mut payload = self::payload(0, false, true);
+    payload.extend(self::payload(1, false, false));
     assert_eq!(condition_of(&payload), Some(StartCondition::Unresolved));
     assert_eq!(
         common_condition(&[StartCondition::ProfilePlane, StartCondition::Unresolved]),
         StartCondition::Unresolved
+    );
+    assert_eq!(
+        common_condition(&[StartCondition::Offset, StartCondition::Unresolved]),
+        StartCondition::Unresolved
+    );
+    assert_eq!(
+        common_condition(&[StartCondition::ProfilePlane, StartCondition::Offset]),
+        StartCondition::Offset
     );
     assert_eq!(
         common_condition(&[StartCondition::ProfilePlane]),
@@ -229,7 +243,8 @@ fn an_unresolved_start_outweighs_a_profile_plane_reading_of_the_same_object() {
 #[test]
 fn the_condition_of_each_type() {
     assert_eq!(condition(0), StartCondition::ProfilePlane);
-    for kind in [1, 2, 3, 4, 5, 6, 99] {
+    assert_eq!(condition(5), StartCondition::Offset);
+    for kind in [1, 2, 3, 4, 6, 99] {
         assert_eq!(condition(kind), StartCondition::Unresolved);
     }
 }
@@ -239,6 +254,11 @@ fn the_profile_plane_leaves_the_properties_empty() {
     let mut properties = BTreeMap::new();
     insert_condition(&mut properties, StartCondition::ProfilePlane).unwrap();
     assert!(properties.is_empty());
+    insert_condition(&mut properties, StartCondition::Offset).unwrap();
+    assert_eq!(
+        properties.get(START_CONDITION).map(String::as_str),
+        Some("Offset")
+    );
     insert_condition(&mut properties, StartCondition::Unresolved).unwrap();
     assert_eq!(
         properties.get(START_CONDITION).map(String::as_str),

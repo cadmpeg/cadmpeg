@@ -285,6 +285,11 @@ pub(crate) fn featpattern(reader: &mut Reader<'_>) -> Res<V> {
         }
         Err(stop) => {
             let owner = reader.open.last().map(|(_, at)| *at);
+            for list in &mut reader.pattern_seeds {
+                if Some(list.at) == owner {
+                    list.reverse = None;
+                }
+            }
             let body = reader
                 .pattern_seeds
                 .iter()
@@ -331,6 +336,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
                 body_carrier: None,
                 other_sources: false,
                 mirror_plane: None,
+                reverse: None,
             });
         }
     }
@@ -430,8 +436,9 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     }
     display_objects(reader)?;
     if class == "moLPattern_c" {
-        reader.u32()?;
+        let flags = reader.u32()?;
         reader.expect_bytes(&[0, 0], "lpattern u16 0")?;
+        reader.note_pattern_reverse(flags);
         let d1 = reader.ptr(None)?;
         item1(reader, &d1)?;
         axistail(reader)?;

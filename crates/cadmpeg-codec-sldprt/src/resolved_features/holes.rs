@@ -1319,61 +1319,35 @@ pub(crate) fn feature_object_byte_ranges<'a>(
     ranges
 }
 
-/// The bytes of `feature`'s object block: from its object through the objects
-/// of its own descendant features (a hole's profile sketches, §2) to the next
-/// object of a feature that does not descend from it.
-pub(crate) fn feature_object_block(
+/// The bytes that hold `feature`'s Hole Wizard data record: from its object to
+/// the object of the next Hole Wizard feature (§2). Objects of other
+/// features, such as a cosmetic thread, can stand before the record.
+pub(crate) fn hole_data_block(
     histories: &[crate::records::FeatureHistory],
     lane: &FeatureInputLane,
     feature: &crate::records::Feature,
 ) -> Option<(usize, usize)> {
     let ranges = feature_object_byte_ranges(histories, lane);
-    feature_block_in(&ranges, histories, feature, lane.native_payload.len())
+    data_block_in(&ranges, histories, feature, lane.native_payload.len())
 }
 
-pub(super) fn feature_block_in<'h>(
+pub(super) fn data_block_in(
     ranges: &HashMap<&str, (usize, usize, usize)>,
-    histories: &'h [crate::records::FeatureHistory],
+    histories: &[crate::records::FeatureHistory],
     feature: &crate::records::Feature,
     payload_len: usize,
 ) -> Option<(usize, usize)> {
     let &(_, start, _) = ranges.get(feature.id.as_str())?;
-    let features = histories
+    let end = histories
         .iter()
         .flat_map(|history| &history.features)
-        .map(|candidate| (candidate.id.as_str(), candidate))
-        .collect::<HashMap<_, _>>();
-    let child_of = |candidate: &crate::records::Feature| {
-        candidate.tree_parent_record_id() == Some(feature.id.as_str())
-            || feature.source_value().is_some_and(|source| {
-                candidate
-                    .parent_source_id()
-                    .and_then(crate::records::FeatureSource::value)
-                    == Some(source)
-            })
-    };
-    let descends = |start: &'h crate::records::Feature| {
-        let mut candidate = start;
-        for _ in 0..features.len() {
-            if child_of(candidate) {
-                return true;
-            }
-            match candidate
-                .tree_parent_record_id()
-                .and_then(|parent| features.get(parent))
-            {
-                Some(parent) => candidate = parent,
-                None => return false,
-            }
-        }
-        false
-    };
-    let end = ranges
-        .iter()
-        .filter(|(id, &(_, other, _))| {
-            other > start && !features.get(*id).is_some_and(|other| descends(other))
+        .filter(|other| {
+            crate::classification::classify(other)
+                == Some(crate::classification::FeatureClass::Hole)
         })
-        .map(|(_, &(_, other, _))| other)
+        .filter_map(|other| ranges.get(other.id.as_str()))
+        .map(|&(_, other, _)| other)
+        .filter(|&other| other > start)
         .min()
         .unwrap_or(payload_len);
     Some((start, end))

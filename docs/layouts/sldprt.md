@@ -28,8 +28,9 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 6 | `native_cell` | `bytes[6]` | n/a | spec | six native bytes |
-| 6 | 8 | `diameter` | `f64` | little | spec | a little-endian f64 diameter slot |
+| 0 | 4 | `end_condition` | `u32` | little | spec | a little-endian u32 end condition |
+| 4 | 2 | `zero` | `u16` | little | spec | u16 `0`, a little-endian f64 depth · value `0` |
+| 6 | 8 | `depth` | `f64` | little | spec | a little-endian f64 depth |
 | 14 | 4 | `one` | `u32` | little | spec | and little-endian u32 `1` · value `1` |
 
 ## `hole_wizard_catalog_tail`
@@ -1832,7 +1833,8 @@ Parsed by:
 | 22 | 2 | `sparse_marker` | `u16` | little | spec | u16 `1` at +22 |
 | 24 | 2 | `first_token` | `u16` | little | spec | a nonzero u16 token at +24 |
 | 26 | 4 | `optional_identity` | `u32` | little | spec | an optional u32 identity at +26 |
-| 30 | 8 | `zero_before_final_token` | `bytes[8]` | little | spec | eight zero bytes at +30 |
+| 30 | 2 | `suppressed` | `u16` | little | spec | the u16 suppression flag of the lane's configuration at +30 |
+| 32 | 6 | `zero_after_flag` | `bytes[6]` | little | spec | six zero bytes at +32 |
 | 38 | 2 | `final_token` | `u16` | little | spec | a second nonzero u16 token at +38 |
 
 ## `extrusion_sparse_long_zero_operation_trailer`
@@ -2514,7 +2516,7 @@ Parsed by:
 | 32 | 24 | `direction` | `f64[3]` | little | spec | the unit axis direction at tail offset `+32` |
 | 56 | 1 | `zero` | `bytes[1]` | little | spec | one zero byte at tail offset `+56` · value `[0]` |
 
-## `revolution_line_reference_addressed_prefix`
+## `revolution_line_reference_versioned_prefix`
 
 Spec §2 · layout: byte offsets · size: 32 B
 
@@ -2526,10 +2528,27 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `zero_word` | `bytes[4]` | little | spec | a zero u32 at +0 · value `[0, 0, 0, 0]` |
-| 4 | 4 | `address` | `u32` | little | spec | a nonzero stream address at +4 |
+| 4 | 4 | `version` | `u32` | little | spec | a nonzero version number at +4 |
 | 8 | 12 | `zero_run` | `bytes[12]` | little | spec | twelve zero bytes at +8 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 20 | 4 | `marker` | `bytes[4]` | little | spec | four `ff` bytes at +20 · value `[255, 255, 255, 255]` |
 | 24 | 8 | `zero_scalar` | `bytes[8]` | little | spec | a zero f64 at +24 · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+
+## `linear_pattern_reverse_flags`
+
+Spec §2 · layout: byte offsets · size: 6 B
+
+Offsets begin at the reverse-flag u32; the first direction's reference follows at +6.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/patterns.rs`
+- `crates/cadmpeg-codec-sldprt/src/carchive/reader.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `first` | `u8` | little | spec | Its byte 0 is the flag of the first direction |
+| 1 | 1 | `second` | `u8` | little | spec | its byte 1 is the flag of the second direction |
+| 2 | 2 | `zero` | `bytes[2]` | little | spec | bytes 2 and 3 are zero · value `[0, 0]` |
+| 4 | 2 | `separator` | `bytes[2]` | little | spec | The u32 before u16 `0` and the first direction's reference · value `[0, 0]` |
 
 ## `blend_options_block`
 
@@ -3271,12 +3290,18 @@ Spec §2.3 · layout: byte offsets · size: 55 B
 
 Offsets from the end of the named-object header's string, with an empty input list (n = 0); n inputs insert n object pointers at +8. An extrusion feature class writes two more bytes before +20. A Unicode CString follows at +55.
 
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/suppression.rs`
+
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `input_zero` | `u32` | little | spec | \| +0 \| little-endian u32 `0` \| |
 | 4 | 2 | `type_word` | `u16` | little | spec | \| +4 \| little-endian u16 \| |
 | 6 | 2 | `input_count` | `u16` | little | spec | \| +6 \| little-endian u16 count *n*, then *n* object pointers \| |
-| 8 | 12 | `zero_inputs` | `bytes[12]` | little | spec | \| +8 \| twelve zero bytes (after the *n* pointers) \| |
+| 8 | 4 | `input_word` | `u32` | little | spec | \| +8 \| little-endian u32 (after the *n* inputs) \| |
+| 12 | 2 | `suppressed` | `u16` | little | spec | \| +12 \| little-endian u16 suppression flag: `0` built, `1` suppressed \| |
+| 14 | 2 | `zero_14` | `u16` | little | spec | \| +14 \| little-endian u16 `0` \| |
+| 16 | 4 | `word_16` | `u32` | little | spec | \| +16 \| little-endian u32 \| |
 | 20 | 4 | `word_20` | `u32` | little | spec | \| +20 \| little-endian u32 \| |
 | 24 | 4 | `word_24` | `u32` | little | spec | \| +24 \| little-endian u32 \| |
 | 28 | 1 | `byte_28` | `u8` | little | spec | \| +28 \| one byte \| |
@@ -4040,7 +4065,7 @@ Spec §2 · layout: byte offsets · size: 136 B
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 8 | `handles` | `bytes[8]` | little | spec | Its handle pair is at +0 |
 | 8 | 4 | `zero_at_8` | `u32` | little | spec | zero u32 at +8 |
-| 12 | 4 | `address` | `u32` | little | spec | nonzero stream address at +12 |
+| 12 | 4 | `version` | `u32` | little | spec | nonzero version number at +12 |
 | 16 | 8 | `prefix_zero` | `bytes[8]` | little | spec | eight zero bytes at +16 |
 | 24 | 40 | `leading_scalars` | `f64[5]` | little | spec | Five leading scalar values start at +24 |
 | 64 | 24 | `direction` | `f64[3]` | little | spec | the unit xyz direction starts at +64 |
@@ -4290,6 +4315,20 @@ Parsed by:
 | 79 | 24 | `zero_after_points` | `bytes[24]` | little | spec | twenty-four zero bytes at +79 |
 | 103 | 2 | `direction_marker` | `u16` | little | spec | the u16 `1` at +103 · value `1` |
 | 105 | 24 | `direction` | `f64[3]` | little | spec | the unit direction at +105 |
+
+## `extrusion_vertex_point_tail`
+
+Spec §2 · layout: byte offsets · size: 8 B
+
+Offsets from the end of the run of i32 -12345 words. As many zero u32 words as the run holds follow, then the position as three f64 values in metres.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/terminations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `zero_word` | `u32` | little | spec | a zero u32 at run +0 · value `0` |
+| 4 | 4 | `version` | `u32` | little | spec | a nonzero u32 schema version at run +4 |
 
 ## `pmark_record_head`
 

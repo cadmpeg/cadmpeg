@@ -140,6 +140,7 @@ fn compact_join_requires_a_declared_ordinary_class_for_a_nonzero_continuation() 
         }
         let names = FeatureObjectNames::new(&lane.names);
         super::super::lane_operation(&native, &[(&lane, names)], None, default_join)
+            .map(|(operation, _)| operation)
             .or(default_join.then_some(Stated::Join))
     };
     let mut bytes = continuation(0x0140, 0);
