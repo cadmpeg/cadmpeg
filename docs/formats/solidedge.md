@@ -438,7 +438,8 @@ curve of the sweep. A sweep with a single trace curve and a single section has
 the section identifier 104 bytes after the end of the function name. The
 decoder states each listed profile as a sketch of the feature. It states the
 sweep of the first section along the first trace curve with the further
-trace curves as guides. A list that does not fit in the feature block adds
+trace curves as guides. Further sections add `feature.extent-unread` and mark
+the feature as incomplete. A list that does not fit in the feature block adds
 `sketch.unread`; a profile that is not a stated sketch adds
 `feature.extent-unread`.
 

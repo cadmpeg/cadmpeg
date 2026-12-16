@@ -240,3 +240,16 @@ fn unit_scale_pair_has_no_scale_law() {
     assert!(!codes(&result).contains(&"feature.sweep-scale-unread".to_owned()));
     assert_eq!(marks(&result), [None]);
 }
+
+#[test]
+fn a_sweep_with_a_second_section_is_marked_as_incomplete() {
+    let result = decode(sweep_document(
+        &[(&PATH_FRAME, &path())],
+        &[(&SECTION_FRAME, &square()), (&SECTION_FRAME, &square())],
+    ));
+    assert_eq!(
+        marks(&result),
+        [Some(cadmpeg_ir::topology::Unstated::Members)]
+    );
+    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+}
