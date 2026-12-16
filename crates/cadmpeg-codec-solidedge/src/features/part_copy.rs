@@ -1,11 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
+//! Part-copy features (`docs/formats/solidedge.md` §6.5), projected as stored
+//! bodies that link to an external document.
 
-use super::*;
-use cadmpeg_ir::design::feature::{Link, StoredOrigin};
+use std::collections::BTreeMap;
+
+use cadmpeg_container::compound::CompoundSnapshot;
+use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::{FeatureOperation, Link, StoredOrigin};
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::DefinitionRef;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+
+use super::{feature_id, function_span, Kind, Listed};
+use crate::loss::SolidEdgeLossCode;
+use crate::psm::{Cluster, TypeTable};
 
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
