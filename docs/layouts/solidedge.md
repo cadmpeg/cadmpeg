@@ -1121,6 +1121,20 @@ Unstated regions:
 
 - `0..75` (75 B): Dimension pair, name-prefix selector, 18-byte extension, and unresolved properties. Relative to D.
 
+## `key_point_extent`
+
+Spec §6.2 · layout: byte offsets · size: 360 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 200 | 4 | `vertex` | `u32` | little | spec | \| 200 \| `u32` identifier of the limiting `CLSID_JMTopologyProxy` \| |
+| 228 | 4 | `plane` | `u32` | little | spec | \| 228 \| `u32` identifier of a `ReferencePlaneObject` \| |
+| 280 | 8 | `depth` | `f64` | little | spec | \| 280 \| `f64` finite depth in metres \| |
+| 288 | 24 | `direction` | `f64[3]` | little | spec | \| 288 \| three `f64` direction components \| |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

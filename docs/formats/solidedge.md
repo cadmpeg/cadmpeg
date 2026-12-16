@@ -482,6 +482,27 @@ is the left side of the profile and value `2` is the right side. The slot
 names no object in the first feature of a document. The profile side does
 not change the extent, the side or the geometry of the feature.
 
+Extent kind `72` ends at a key point. Its slot at name-end + 184 names a
+`CLSID_JMKeyPointExtent` object of 360 or 368 bytes. The object stores:
+
+| Offset | Field |
+| ---: | --- |
+| 200 | `u32` identifier of the limiting `CLSID_JMTopologyProxy` |
+| 228 | `u32` identifier of a `ReferencePlaneObject` |
+| 280 | `f64` finite depth in metres |
+| 288 | three `f64` direction components |
+
+The topology proxy has the vertex geometry class of §7.6. Its geometry
+record stores the model point in metres. The key-point object does not
+store a second model point. The feature keeps its side value at name-end
++ 128. The decoder uses `Limit::ToPoint`, with the stored model position
+and a native vertex pick that names the proxy object. It charges
+`feature.key-point-pick-assumed` because the proxy identifier is used as
+the pick name and its portable persistent topology reference is unresolved.
+The retained finite depth does not replace the point limit. A wrong extent
+or proxy class, a wrong geometry class, or a non-finite point leaves the
+feature unresolved with `feature.extent-unread`.
+
 ### 6.3 Depth
 
 The depth of a finite extruded feature is a `CLSID_JDim` or a

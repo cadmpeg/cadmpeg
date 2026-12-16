@@ -103,6 +103,16 @@ pub(crate) fn vertex_point(bytes: &[u8]) -> Option<Vector3> {
     ))
 }
 
+/// A limiting vertex with the full vertex geometry class identifier.
+pub(crate) fn key_point(bytes: &[u8]) -> Option<Vector3> {
+    let at = geometry_at(bytes)?;
+    if bytes.get(at.checked_sub(16)?..at.checked_sub(10)?)? != [0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a]
+    {
+        return None;
+    }
+    vertex_point(bytes)
+}
+
 fn point(at: Vector3) -> Option<FinitePoint3> {
     FinitePoint3::new(Point3::new(at.x, at.y, at.z))
 }

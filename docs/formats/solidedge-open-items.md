@@ -43,7 +43,12 @@
 **Need.** Save mirror and pattern documents with one parameter changed. Save features with functions outside §5.3 with only the profile changed. Save documents of each other feature kind that differ in one parameter. Compare the feature operands. Save a profile on a moved or rotated plane and compare the profile frame with the referenced plane record.
 
 A protrusion or cutout of extent kind `72` names a `CLSID_JMKeyPointExtent` object
-at name-end + 184, so it ends at a key point. The limiting point is not read.
+at name-end + 184. The object names a vertex topology proxy at offset 200
+and a reference plane at offset 228; its finite depth is at offset 280 and
+its direction is at offset 288. The decoder reads the vertex position and
+keeps a point limit with a native proxy pick (§6.2). Need the persistent
+reference from that proxy to the upstream vertex under parameter edits
+and feature suppression, and the role of the plane reference.
 Hole extent kind `14` uses the §6.2 next-face reading with
 `feature.hole-extent-assumed`. Other unlisted kinds require their limiting
 operands. To locate them, save a base part with one finite hole and copies

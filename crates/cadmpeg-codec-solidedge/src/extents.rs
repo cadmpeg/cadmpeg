@@ -10,7 +10,10 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue};
+use cadmpeg_ir::design::construction::{
+    kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference, InputRole,
+    Relation, Subject,
+};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, SketchId};
@@ -21,7 +24,7 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, SolidOutput, SymmetricMeasure, Targets,
 };
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Selection,
+    Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Selection, Witness,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -31,7 +34,7 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::construction;
 use crate::features::{feature_id, function_span, Kind, Listed};
-use crate::layout::{double_value, ref_axis};
+use crate::layout::{double_value, key_point_extent, ref_axis};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 
@@ -59,6 +62,7 @@ const ANGLE_AFTER_NAME: usize = 212;
 pub(crate) const KIND_FINITE: f64 = 13.0;
 pub(crate) const KIND_THROUGH_NEXT: f64 = 14.0;
 const KIND_FROM_TO: f64 = 15.0;
+const KIND_KEY_POINT: f64 = 72.0;
 pub(crate) const KIND_THROUGH_ALL: f64 = 16.0;
 /// The side values (§6.2).
 pub(crate) const SIDE_AGAINST: f64 = 1.0;
@@ -244,6 +248,71 @@ fn length(metres: f64) -> Result<Dimension<Length>, String> {
         .ok_or_else(|| "a stored length is not finite".to_owned())
 }
 
+fn key_point_limit(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> Result<Limit<Length>, String> {
+    let (extent, class) = named(
+        cluster,
+        types,
+        slot(object, end, DEPTH_AFTER_NAME)?,
+        "key point extent",
+    )?;
+    if class != "CLSID_JMKeyPointExtent" {
+        return Err(format!("the key point extent object is of class {class}"));
+    }
+    let proxy_id = slot(&extent, 0, key_point_extent::VERTEX)?;
+    let (proxy, class) = named(cluster, types, proxy_id, "limiting vertex")?;
+    if class != "CLSID_JMTopologyProxy" {
+        return Err(format!("the limiting vertex object is of class {class}"));
+    }
+    let point = crate::proxy::key_point(proxy.bytes)
+        .and_then(|p| FinitePoint3::new(Point3::new(p.x, p.y, p.z)))
+        .ok_or("the limiting vertex has no finite point of the vertex class")?;
+    let pick = Picked {
+        target: PickTarget::Native { within: None },
+        context: None,
+        native: Some(cadmpeg_ir::design::names::NativeName {
+            codec: cadmpeg_ir::codec_id!("solidedge"),
+            value: cadmpeg_ir::design::names::NativeNameValue::Integers(vec![i64::from(proxy_id)]),
+        }),
+        domain: None,
+        witness: Some(Witness {
+            point: Some(point),
+            direction: None,
+            endpoints: None,
+            frame: None,
+            curves: Vec::new(),
+            surface: None,
+            body: None,
+        }),
+        resolved: None,
+        resolution: None,
+    };
+    Ok(Limit::ToPoint(Construction::<kinds::Point> {
+        inputs: vec![ConstructionInput {
+            role: Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Coincident,
+            }),
+            reference: Some(InputReference::Picks(Selection {
+                at: Anchor::Input,
+                picks: Picks::Named(
+                    Members::new(vec![pick])
+                        .map_err(|_| "the limiting vertex selection is invalid")?,
+                ),
+                native: None,
+            })),
+            value: None,
+            reversed: None,
+        }],
+        resolved: Some(point),
+        ..construction::empty()
+    }))
+}
+
 fn extrude(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -300,6 +369,14 @@ fn extrude(
                 end: Box::new(Limit::Amount(amount)),
             }
         }
+    } else if is(kind, KIND_KEY_POINT) {
+        if both {
+            return Err("a key point extent has two sides".to_owned());
+        }
+        Span::Between {
+            start: Box::new(Limit::AtOrigin),
+            end: Box::new(key_point_limit(cluster, types, object, end)?),
+        }
     } else if through {
         let limit = || {
             if is(kind, KIND_THROUGH_ALL) {
@@ -313,7 +390,7 @@ fn extrude(
             end: Box::new(limit()),
         }
     } else {
-        return Err(format!("the extent kind {kind} is not 13, 14 or 16"));
+        return Err(format!("the extent kind {kind} is not 13, 14, 16 or 72"));
     };
     Ok(FeatureOperation::Extrude(Box::new(Extrude {
         profile: profiles_selection(profiles)?,
@@ -637,6 +714,14 @@ pub(crate) fn project(
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 let operation = extrude(cluster, types, &object, end, cut, &sketches)?;
+                if matches!(&operation, FeatureOperation::Extrude(extrude)
+                    if matches!(&extrude.span, Some(Span::Between { end, .. })
+                        if matches!(end.as_ref(), Limit::ToPoint(_))))
+                {
+                    losses.push(SolidEdgeLossCode::FeatureKeyPointPickAssumed.note(
+                        format!("feature object {:#x}: the key point limit uses the topology proxy identifier as a native vertex pick; its portable persistent topology reference is not resolved", entry.object)
+                    ));
+                }
                 if sketches.len() > 1 {
                     losses.push(SolidEdgeLossCode::FeatureProfileCombinationAssumed.note(
                         format!("feature object {:#x}: consecutive profiles are assumed to form one combined region set", entry.object)

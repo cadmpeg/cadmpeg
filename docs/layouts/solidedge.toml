@@ -2616,3 +2616,39 @@ offset = 75
 type = "u32"
 source = "spec"
 anchor = "puts the name count at `D + 75`"
+
+[[record]]
+name = "key_point_extent"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/extents.rs"
+section = "6.2"
+anchor = "`CLSID_JMKeyPointExtent` object of 360 or 368 bytes."
+size = 360
+
+[[record.field]]
+name = "vertex"
+offset = 200
+type = "u32"
+source = "spec"
+anchor = "| 200 | `u32` identifier of the limiting `CLSID_JMTopologyProxy` |"
+
+[[record.field]]
+name = "plane"
+offset = 228
+type = "u32"
+source = "spec"
+anchor = "| 228 | `u32` identifier of a `ReferencePlaneObject` |"
+
+[[record.field]]
+name = "depth"
+offset = 280
+type = "f64"
+source = "spec"
+anchor = "| 280 | `f64` finite depth in metres |"
+
+[[record.field]]
+name = "direction"
+offset = 288
+type = "f64[3]"
+source = "spec"
+anchor = "| 288 | three `f64` direction components |"

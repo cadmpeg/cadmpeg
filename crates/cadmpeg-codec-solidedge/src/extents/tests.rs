@@ -513,3 +513,45 @@ fn duplicate_profile_or_missing_shifted_depth_stays_unresolved() {
         }
     }
 }
+
+#[test]
+fn key_point_protrusion_and_cutout_keep_the_vertex_pick() {
+    for function in [EXTRUDE, CUTOUT] {
+        let result = extrusion(function, 72.0, 2.0, Slot::KeyPoint([0.003, 0.004, 0.02]));
+        let Limit::ToPoint(point) = one_sided(extrude_of(&result)) else {
+            panic!("expected point limit")
+        };
+        let p = point.resolved.as_ref().unwrap().get();
+        assert!((p.x - 3.0).abs() < EPS_VALUE);
+        assert!((p.y - 4.0).abs() < EPS_VALUE);
+        assert!((p.z - 20.0).abs() < EPS_VALUE);
+        let reference = point.inputs[0].reference.as_ref().unwrap();
+        let cadmpeg_ir::design::construction::InputReference::Picks(selection) = reference else {
+            panic!("expected vertex pick")
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("expected named vertex")
+        };
+        assert_eq!(picks.as_slice().len(), 1);
+        let pick = &picks.as_slice()[0];
+        assert!(pick.native.is_some());
+        assert_eq!(pick.witness.as_ref().unwrap().point, point.resolved);
+        assert_eq!(design_errors(&result), Vec::<String>::new());
+        assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+        assert!(codes(&result).contains(&"feature.key-point-pick-assumed".to_owned()));
+    }
+}
+
+#[test]
+fn key_point_wrong_extent_class_stays_unresolved() {
+    let result = extrusion(EXTRUDE, 72.0, 2.0, Slot::Double(0.02));
+    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+    assert!(!codes(&result).contains(&"feature.key-point-pick-assumed".to_owned()));
+}
+
+#[test]
+fn key_point_nonfinite_vertex_stays_unresolved() {
+    let result = extrusion(CUTOUT, 72.0, 2.0, Slot::KeyPoint([0.0, f64::NAN, 0.02]));
+    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+    assert_eq!(design_errors(&result), Vec::<String>::new());
+}

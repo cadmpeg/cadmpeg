@@ -850,3 +850,11 @@ pub(crate) mod sheet_long_name_prefix {
     /// Offset of `name_count` (`u32`, little-endian). Spec §14.2.
     pub(crate) const NAME_COUNT: usize = 75;
 }
+
+/// Byte offsets for the `key_point_extent` record.
+///
+/// Spec §6.2. Record length 360 B.
+pub(crate) mod key_point_extent {
+    /// Offset of `vertex` (`u32`, little-endian). Spec §6.2.
+    pub(crate) const VERTEX: usize = 200;
+}

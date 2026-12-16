@@ -34,6 +34,7 @@ pub(crate) enum SolidEdgeLossCode {
     SketchUnread,
     SketchRelationsUnread,
     FeatureExtentUnread,
+    FeatureKeyPointPickAssumed,
     FeatureProfileCombinationAssumed,
     FeaturePatternUnread,
     FeaturePatternSenseUnread,
@@ -157,6 +158,10 @@ impl SolidEdgeLossCode {
             ),
             Self::FeatureProfileCombinationAssumed => (
                 "feature.profile-combination-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureKeyPointPickAssumed => (
+                "feature.key-point-pick-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::FeatureExtentUnread => ("feature.extent-unread", LossTaxonomy::RecordNotTyped),
