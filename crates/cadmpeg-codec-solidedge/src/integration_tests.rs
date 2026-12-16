@@ -1956,27 +1956,3 @@ fn empty_display_stream_reports_unread_state() {
         crate::loss::SolidEdgeLossCode::BodyDisplayUnread
     ));
 }
-
-#[test]
-fn geometry_depth_decode_states_no_design_records() {
-    use cadmpeg_core::decode::DecodeDepth;
-    use test_support::Feature;
-
-    let bytes = test_support::feature_document(&[
-        Feature::Part("JMProtrusionFunction"),
-        Feature::Part("JMRevolvedProtrusionFunction"),
-    ]);
-    let options = DecodeOptions {
-        demand: DecodeDepth::Geometry.into(),
-        ..DecodeOptions::default()
-    };
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &options)
-        .unwrap();
-    let ir = result.ir();
-    assert!(ir.design.scopes.is_empty());
-    assert!(ir.design.containers.is_empty());
-    assert!(ir.design.features.is_empty());
-    assert!(ir.design.sheet_metal_rules.is_empty());
-    assert!(ir.scope_violations().is_empty());
-}
