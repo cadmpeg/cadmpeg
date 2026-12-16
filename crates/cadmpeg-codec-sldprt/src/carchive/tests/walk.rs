@@ -1329,7 +1329,8 @@ fn favourite_handle_stream(tail: &[u8]) -> Vec<u8> {
     stream(3, &object)
 }
 
-/// The 54 bytes after the second group of strings of a favourite handle of an earlier file.
+/// The bytes after the second group of strings of a favourite handle of an earlier file: i32 `-1`,
+/// the flag word and its 46-byte tail.
 fn early_favourite_tail() -> Vec<u8> {
     let mut tail = vec![0xff; 4];
     tail.extend(0x200_u32.to_le_bytes());
@@ -1338,7 +1339,7 @@ fn early_favourite_tail() -> Vec<u8> {
 }
 
 #[test]
-fn a_favourite_handle_before_9000_ends_54_bytes_after_its_second_strings() {
+fn a_favourite_handle_before_9000_writes_its_flag_word_after_i32_minus_one() {
     let walk = walk_at(&favourite_handle_stream(&early_favourite_tail()), 8000);
     assert_eq!(walk.status, Status::End);
     let classes: Vec<&str> = walk.trace.iter().map(|t| &*t.class).collect();
@@ -1346,11 +1347,11 @@ fn a_favourite_handle_before_9000_ends_54_bytes_after_its_second_strings() {
 }
 
 #[test]
-fn a_favourite_handle_54_byte_tail_needs_an_earlier_file_and_its_zero_bytes() {
+fn a_favourite_handle_flag_word_after_its_second_strings_needs_an_earlier_file_and_minus_one() {
     let walk = walk_at(&favourite_handle_stream(&early_favourite_tail()), 9000);
     assert!(matches!(walk.status, Status::Stop(_)));
     let mut tail = early_favourite_tail();
-    tail[30] = 1;
+    tail[..4].fill(0);
     let walk = walk_at(&favourite_handle_stream(&tail), 8000);
     assert!(matches!(walk.status, Status::Stop(_)));
 }
