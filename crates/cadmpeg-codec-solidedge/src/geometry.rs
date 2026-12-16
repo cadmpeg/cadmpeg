@@ -78,6 +78,22 @@ pub(crate) fn trim_basis<'a>(nodes: &Nodes<'a>, node: Node<'a>) -> Node<'a> {
     current
 }
 
+/// Whether a curve runs against its carrier. A trimmed curve runs along its
+/// basis, so each sense `-` of the chain reverses the direction once.
+pub(crate) fn runs_against_carrier(nodes: &Nodes<'_>, node: Node<'_>) -> bool {
+    let mut current = node;
+    let mut reversed = current.char("sense") == Some(b'-');
+    let mut seen = std::collections::BTreeSet::new();
+    while current.kind() == kind::TRIMMED_CURVE && seen.insert(current.index()) {
+        let Some(basis) = referenced(nodes, current, "basis_curve") else {
+            break;
+        };
+        reversed ^= basis.char("sense") == Some(b'-');
+        current = basis;
+    }
+    reversed
+}
+
 pub(crate) fn curve(nodes: &Nodes<'_>, node: Node<'_>) -> Option<CurveGeometry> {
     if let Some(Analytic::Curve(curve)) = analytic(node) {
         return Some(curve);
@@ -170,7 +186,7 @@ pub(crate) fn surface(nodes: &Nodes<'_>, node: Node<'_>) -> Option<SurfaceGeomet
 
 #[cfg(test)]
 mod tests {
-    use super::{trim_basis, Nodes};
+    use super::{runs_against_carrier, trim_basis, Nodes};
     use cadmpeg_parasolid::records::{node_type as kind, PrimaryRecords};
 
     #[test]
@@ -197,5 +213,41 @@ mod tests {
         let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
         assert_eq!(trim_basis(&nodes, nodes[&10]).kind(), kind::TRIMMED_CURVE);
         assert_eq!(trim_basis(&nodes, nodes[&11]).kind(), kind::TRIMMED_CURVE);
+    }
+
+    #[test]
+    fn each_negative_sense_of_a_trimmed_chain_reverses_the_direction_once() {
+        // Node 9 trims node 8, which trims the intersection node 2.
+        for (negative, expected) in [
+            (vec![], [false, false, false]),
+            (vec![2], [true, true, true]),
+            (vec![8], [false, true, true]),
+            (vec![2, 8], [true, false, false]),
+            (vec![2, 8, 9], [true, false, true]),
+        ] {
+            let mut bytes = crate::test_support::trimmed_chart_partition();
+            let at: Vec<usize> = {
+                let records = PrimaryRecords::read(&bytes)
+                    .expect("header")
+                    .expect("partition");
+                records
+                    .nodes()
+                    .filter(|node| negative.contains(&node.index()))
+                    .map(|node| node.field_range("sense").expect("sense field").start)
+                    .collect()
+            };
+            assert_eq!(at.len(), negative.len());
+            for at in at {
+                bytes[at] = b'-';
+            }
+            let records = PrimaryRecords::read(&bytes)
+                .expect("header")
+                .expect("partition");
+            let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+            assert_eq!(
+                [2, 8, 9].map(|index| runs_against_carrier(&nodes, nodes[&index])),
+                expected
+            );
+        }
     }
 }
