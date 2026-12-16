@@ -2348,6 +2348,7 @@ anchor = "the count is at offset 0 and the text starts"
 
 [[record]]
 name = "working_sheet_reference_prefix"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
 kind = "byte"
 section = "14.2"
 anchor = "offset 8. It includes the background wrapper and drawing content."
@@ -2616,3 +2617,241 @@ offset = 75
 type = "u32"
 source = "spec"
 anchor = "puts the name count at `D + 75`"
+
+[[record]]
+name = "drawing_view_623_prefix"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+section = "14.4"
+anchor = "The unshifted view body stores"
+size = 291
+
+[[record.gap]]
+offset = 0
+size = 50
+note = "Unresolved view prefix."
+
+[[record.field]]
+name = "diagonal_x"
+offset = 50
+type = "f64"
+source = "spec"
+anchor = "50, 82 and 114."
+
+[[record.gap]]
+offset = 58
+size = 24
+note = "Unresolved matrix entries."
+
+[[record.field]]
+name = "diagonal_y"
+offset = 82
+type = "f64"
+source = "spec"
+anchor = "50, 82 and 114."
+
+[[record.gap]]
+offset = 90
+size = 24
+note = "Unresolved matrix entries."
+
+[[record.field]]
+name = "diagonal_z"
+offset = 114
+type = "f64"
+source = "spec"
+anchor = "50, 82 and 114."
+
+[[record.field]]
+name = "x"
+offset = 122
+type = "f64"
+source = "spec"
+anchor = "in metres at body offsets 122 and 130."
+
+[[record.field]]
+name = "y"
+offset = 130
+type = "f64"
+source = "spec"
+anchor = "in metres at body offsets 122 and 130."
+
+[[record.gap]]
+offset = 138
+size = 8
+note = "Unresolved coordinate."
+
+[[record.field]]
+name = "scale"
+offset = 146
+type = "f64"
+source = "spec"
+anchor = "The scale factor at body offset 146"
+
+[[record.gap]]
+offset = 154
+size = 113
+note = "Unresolved view properties."
+
+[[record.field]]
+name = "later_numeric_1"
+offset = 267
+type = "f64"
+source = "spec"
+anchor = "offsets 267, 275 and 283 have unresolved meanings"
+
+[[record.field]]
+name = "later_numeric_2"
+offset = 275
+type = "f64"
+source = "spec"
+anchor = "offsets 267, 275 and 283 have unresolved meanings"
+
+[[record.field]]
+name = "later_numeric_3"
+offset = 283
+type = "f64"
+source = "spec"
+anchor = "offsets 267, 275 and 283 have unresolved meanings"
+
+[[record]]
+name = "drawing_view_header"
+kind = "byte"
+size = 34
+section = "14.4"
+anchor = "The view header stores"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.gap]]
+offset = 0
+size = 1
+note = "Unresolved view properties."
+
+[[record.gap]]
+offset = 2
+size = 7
+note = "Unresolved view properties."
+
+[[record.gap]]
+offset = 13
+size = 17
+note = "Unresolved view properties."
+
+[[record.field]]
+name = "kind"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "The view header stores"
+
+[[record.field]]
+name = "related_kind"
+offset = 9
+type = "u32"
+source = "spec"
+anchor = "The view header stores"
+
+[[record.field]]
+name = "label_bytes"
+offset = 30
+type = "u32"
+source = "spec"
+anchor = "The view header stores"
+
+[[record]]
+name = "drawing_view_numeric"
+kind = "byte"
+size = 104
+section = "14.4"
+anchor = "The numeric base follows"
+note = "Offsets are relative to the numeric base after the two counted UTF-16LE strings and four unresolved bytes."
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.gap]]
+offset = 8
+size = 24
+note = "Unresolved numeric fields."
+
+[[record.gap]]
+offset = 40
+size = 24
+note = "Unresolved numeric fields."
+
+[[record.gap]]
+offset = 88
+size = 8
+note = "Unresolved numeric fields."
+
+[[record.field]]
+name = "diagonal_x"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "The numeric base follows"
+
+[[record.field]]
+name = "diagonal_y"
+offset = 32
+type = "f64"
+source = "spec"
+anchor = "The numeric base follows"
+
+[[record.field]]
+name = "diagonal_z"
+offset = 64
+type = "f64"
+source = "spec"
+anchor = "The numeric base follows"
+
+[[record.field]]
+name = "x"
+offset = 72
+type = "f64"
+source = "spec"
+anchor = "The numeric base follows"
+
+[[record.field]]
+name = "y"
+offset = 80
+type = "f64"
+source = "spec"
+anchor = "The numeric base follows"
+
+[[record.field]]
+name = "scale"
+offset = 96
+type = "f64"
+source = "spec"
+anchor = "The numeric base follows"
+
+[[record]]
+name = "drawing_view_orientation"
+kind = "byte"
+size = 373
+section = "14.4"
+anchor = "The unshifted view stores its sheet rotation"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.gap]]
+offset = 0
+size = 50
+note = "View prefix."
+
+[[record.field]]
+name = "numeric_base"
+offset = 50
+type = "f64"
+source = "spec"
+anchor = "the numeric base is at body offset 50"
+
+[[record.gap]]
+offset = 58
+size = 307
+note = "Numeric prefix and unresolved view fields."
+
+[[record.field]]
+name = "rotation"
+offset = 365
+type = "f64"
+source = "spec"
+anchor = "body offset 365, in radians"
