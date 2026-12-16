@@ -261,7 +261,9 @@ fn attribute_value(
         Token::SubtypeClose => AttributeValue::String("subtype_close".into()),
         Token::Position(value) | Token::Vector3(value) => AttributeValue::vector(*value)?,
         Token::Vector2(value) => AttributeValue::vector(*value)?,
-        Token::Ident(value) | Token::SubIdent(value) => AttributeValue::String(value.to_owned()),
+        Token::Ident(value) | Token::SubIdent(value) => {
+            AttributeValue::String(value.as_str().to_owned())
+        }
     })
 }
 
@@ -552,13 +554,14 @@ mod tests {
         Record {
             index: 0,
             name: "transform".into(),
-            tokens: std::sync::Arc::from([
+            tokens: vec![
                 Token::Vector3(x),
                 Token::Vector3([0.0, 1.0, 0.0]),
                 Token::Vector3([0.0, 0.0, 1.0]),
                 Token::Position([0.0, 0.0, 0.0]),
                 Token::Double(scale),
-            ]),
+            ]
+            .into(),
             offset: 0,
             len: 0,
         }
@@ -582,7 +585,7 @@ mod tests {
         let mut record = transform_record(10.0, [1.0, 0.0, 0.0]);
         let mut tokens = record.tokens.to_vec();
         tokens[3] = Token::Position([3.0, -2.0, 1.0]);
-        record.tokens = std::sync::Arc::from(tokens);
+        record.tokens = tokens.into();
         let rows = decode_transform(&record).unwrap().affine_rows();
         assert_eq!(
             rows,

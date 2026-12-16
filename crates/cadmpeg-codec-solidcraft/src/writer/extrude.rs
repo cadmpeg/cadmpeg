@@ -375,8 +375,9 @@ fn profile_selection(
         Err(error) => return Err(refuse(error)),
     };
     let faces = arrangement.faces().map_err(refuse)?;
-    if whole.is_some_and(|pick| pick.native.is_none())
-        && !faces.faces().is_empty()
+    if whole.is_some_and(|pick| {
+        pick.native.is_none() || is_single_closed_non_analytic_sketch(ir, &sketch.id)
+    }) && !faces.faces().is_empty()
         && taken.iter().flatten().count() == faces.faces().len()
     {
         return Ok(json!({"type": "all"}));

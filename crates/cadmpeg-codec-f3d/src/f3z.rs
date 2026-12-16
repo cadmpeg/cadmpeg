@@ -125,6 +125,15 @@ fn compose(
     session: &F3zSession<'_>,
     members: &mut std::collections::BTreeMap<String, F3zDecodedMember>,
 ) -> Result<Decoded, CodecError> {
+    compose_with_workers(ctx, session, members, cadmpeg_core::parallelism())
+}
+
+fn compose_with_workers(
+    ctx: &DecodeContext<'_>,
+    session: &F3zSession<'_>,
+    members: &mut std::collections::BTreeMap<String, F3zDecodedMember>,
+    workers: usize,
+) -> Result<Decoded, CodecError> {
     let scan = &session.scan;
     let model_root = session.model_root.clone();
     let mut outer_losses = session.archive.losses.clone();
@@ -201,6 +210,7 @@ fn compose(
             FinalizeReads {
                 followed: &derives::Followed::default(),
                 root: None,
+                workers,
             },
         );
     }
@@ -243,6 +253,7 @@ fn compose(
         FinalizeReads {
             followed: &followed,
             root: Some((session, &walk)),
+            workers,
         },
     )
 }
@@ -301,6 +312,7 @@ fn inline_given_up_parts(
 struct FinalizeReads<'a, 's> {
     followed: &'a derives::Followed,
     root: Option<(&'a F3zSession<'s>, &'a session::RootWalk)>,
+    workers: usize,
 }
 
 fn finalize_result(
@@ -312,7 +324,11 @@ fn finalize_result(
     stated: merge::Stated,
     reads: FinalizeReads<'_, '_>,
 ) -> Result<Decoded, CodecError> {
-    let FinalizeReads { followed, root } = reads;
+    let FinalizeReads {
+        followed,
+        root,
+        workers,
+    } = reads;
     let merge::Stated {
         instance_scopes,
         histories,
@@ -499,24 +515,34 @@ fn finalize_result(
                 }
             }
         }
-        let run_job =
-            |run_ctx: &DecodeContext<'_>, ir_ref: &cadmpeg_ir::CadIr, job: &MemberHistoryJob| {
-                let (_, scope) = &projected.member_scopes[job.scope_index];
-                session
-                    .archive
-                    .with_member_scan(&session.scan, &job.path, |scan| {
-                        let walk = crate::design_v11::Walk {
-                            histories: crate::design_v11::states::HistorySource::Member(scan),
-                            scope_histories: &job.scopes,
-                            history_owners: &job.owners,
-                            fidelity: &source_fidelity,
-                        };
-                        let tails = crate::design_v11::state_tails(&records, Some(&job.scopes));
-                        crate::design_v11::states::prepare_projection(
-                            run_ctx, ir_ref, &records, &walk, scope, &tails,
-                        )
-                    })
-            };
+        let run_job = |run_ctx: &DecodeContext<'_>,
+                       ir_ref: &cadmpeg_ir::CadIr,
+                       job: &MemberHistoryJob,
+                       inner_workers: usize| {
+            let (_, scope) = &projected.member_scopes[job.scope_index];
+            session
+                .archive
+                .with_member_scan(&session.scan, &job.path, |scan| {
+                    let walk = crate::design_v11::Walk {
+                        histories: crate::design_v11::states::HistorySource::Member(scan),
+                        scope_histories: &job.scopes,
+                        history_owners: &job.owners,
+                        fidelity: &source_fidelity,
+                    };
+                    let tails = crate::design_v11::state_tails(&records, Some(&job.scopes));
+                    crate::design_v11::states::prepare_projection_with_workers(
+                        run_ctx,
+                        ir_ref,
+                        &records,
+                        &walk,
+                        scope,
+                        &tails,
+                        inner_workers,
+                    )
+                })
+        };
+        let shared_picks_base = (!jobs.is_empty())
+            .then(|| crate::design_v11::state_picks::SharedBaseGeometry::new(&ir.geometry));
         let mut commit_job = |ir_mut: &mut cadmpeg_ir::CadIr,
                               job: &MemberHistoryJob,
                               result: Result<crate::design_v11::states::PreparedScope, String>|
@@ -534,18 +560,31 @@ fn finalize_result(
                     projected.carried.extend(projection.carried);
                     projected.line_endpoints += projection.projected_ends;
                     projected.marks.extend(projection.marks);
-                    crate::design_v11::state_picks::resolve(
-                        ir_mut,
-                        &records,
-                        &scope.definition,
-                        &crate::design_v11::state_picks::Inputs {
-                            scope_histories: &job.scopes,
-                            body_tails: &[],
-                            bound_move_faces: &projected.bound_move_faces,
-                        },
-                        &mut projected.marks,
-                        &mut body.losses,
-                    )?;
+                    let pick_inputs = crate::design_v11::state_picks::Inputs {
+                        scope_histories: &job.scopes,
+                        body_tails: &[],
+                        bound_move_faces: &projected.bound_move_faces,
+                    };
+                    if let Some(base) = shared_picks_base.as_ref() {
+                        crate::design_v11::state_picks::resolve_with_base(
+                            ir_mut,
+                            base,
+                            &records,
+                            &scope.definition,
+                            &pick_inputs,
+                            &mut projected.marks,
+                            &mut body.losses,
+                        )?;
+                    } else {
+                        crate::design_v11::state_picks::resolve(
+                            ir_mut,
+                            &records,
+                            &scope.definition,
+                            &pick_inputs,
+                            &mut projected.marks,
+                            &mut body.losses,
+                        )?;
+                    }
                 }
                 Err(error) => body
                     .losses
@@ -556,28 +595,35 @@ fn finalize_result(
             }
             Ok(())
         };
-        let workers = cadmpeg_core::parallelism();
         let mut committed = 0;
         if workers > 1 && jobs.len() > 1 {
-            let forks = ctx.fork_each(workers, &jobs, |local, job| {
-                let result = run_job(local, &ir, job);
-                if local.resource_refusal().is_some()
-                    || matches!(result, Err(CodecError::ResourceLimit(_)))
-                {
-                    return None;
+            let outer_workers = (workers / 2).clamp(2, 8).min(jobs.len());
+            let inner_workers = (workers / outer_workers).max(1);
+            for wave in jobs.chunks(outer_workers) {
+                let wave_start = committed;
+                let forks = ctx.fork_each(outer_workers, wave, |local, job| {
+                    let result = run_job(local, &ir, job, inner_workers);
+                    if local.resource_refusal().is_some()
+                        || matches!(result, Err(CodecError::ResourceLimit(_)))
+                    {
+                        return None;
+                    }
+                    Some(result.map_err(|error| error.to_string()))
+                });
+                for (job, fork) in wave.iter().zip(forks) {
+                    if !ctx.commit_fork(&fork) {
+                        break;
+                    }
+                    commit_job(&mut ir, job, fork.value)?;
+                    committed += 1;
                 }
-                Some(result.map_err(|error| error.to_string()))
-            });
-            for (job, fork) in jobs.iter().zip(forks) {
-                if !ctx.commit_fork(&fork) {
+                if committed != wave_start + wave.len() {
                     break;
                 }
-                commit_job(&mut ir, job, fork.value)?;
-                committed += 1;
             }
         }
         for job in &jobs[committed..] {
-            let result = run_job(ctx, &ir, job).map_err(|error| error.to_string());
+            let result = run_job(ctx, &ir, job, workers).map_err(|error| error.to_string());
             commit_job(&mut ir, job, result)?;
         }
     }

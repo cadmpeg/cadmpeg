@@ -1061,6 +1061,132 @@ mod tail_bodies {
         assert_eq!(outcome.resolved, [None]);
         assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
     }
+
+    #[test]
+    fn a_solved_pair_of_a_stateless_scope_binds_the_body_its_creator_generates() {
+        let mut case = Case::new(history(&[], &[5, 6]));
+        case.consumer_state = None;
+        case.pairs = vec![pair(0, 7, Some("f3d:brep:entity#6"), false)];
+        let outcome = case.run();
+        assert_eq!(outcome.resolved, [Some(body(6))]);
+        assert!(outcome.losses.is_empty(), "{:?}", outcome.losses);
+        assert!(outcome.pick_errors.is_empty(), "{:?}", outcome.pick_errors);
+        assert!(outcome
+            .marks
+            .iter()
+            .any(|mark| mark.field.ends_with(".resolved") && mark.exactness == Exactness::Derived));
+    }
+
+    #[test]
+    fn a_combine_operand_with_body_node_binds_in_ambiguous_multi_history_document() {
+        use crate::records::feature::combine::{
+            BooleanKind, DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
+            DesignCombineOperation, DesignCombineTools,
+        };
+        use crate::records::feature::scope::DesignScopePayloadMut;
+
+        let history_b = "f3d:asset/Breps.BlobParts/BREP.b.smbh:asm-history#2";
+        let first_history = history(&[], &[5, 6]);
+        let mut second_history = history(&[], &[5, 6]);
+        second_history.id = history_b.to_owned();
+        let histories = [first_history, second_history];
+        let creator = with_states(scope_at(DesignFeatureKind::Split, CREATOR), 1, 0);
+        let mut consumer = with_states(scope_at(DesignFeatureKind::Combine, SCOPE), 2, 1);
+        let DesignScopePayloadMut::Combine(combine_slot) = consumer.payload_mut() else {
+            panic!("Combine payload");
+        };
+        combine_slot.operation = Some(DesignCombineOperation {
+            form: DesignCombineForm::OperandLists,
+            target_record_index: 120,
+            target_body_node: None,
+            operation: BooleanKind::Join,
+            operation_offset: 8,
+            keep_tools: false,
+            keep_tools_offset: 12,
+            destination: DesignCombineDestination::TargetComponent,
+            tools: DesignCombineTools {
+                first: DesignCombineBodySelection {
+                    record_index: 121,
+                    external_identity: None,
+                    legacy_external_identity: None,
+                    body_node: Some(DesignCombineBodyNode {
+                        record_index: 30,
+                        body_entity_suffix: 7,
+                        creating_scope_record_index: CREATOR,
+                    }),
+                },
+                additional: Vec::new(),
+            },
+            created_body_nodes: Vec::new(),
+            consumed_body_nodes: Vec::new(),
+        });
+        let mut document = Document::new([consumer.clone(), creator.clone()]);
+        let mut binding_b = pair(0, 7, Some("f3d:brep/b.smbh/brep:entity#6"), false);
+        let mut wire_b = DesignBodyBindingWire::from(binding_b.clone());
+        wire_b.blob_name = "BREP.b.smbh".into();
+        binding_b = DesignBodyBinding::try_from(wire_b).unwrap();
+        document.records.design_body_bindings = vec![binding_b];
+        let operation = document.stated().operation;
+        let creator_id = crate::record_ids::neutral_feature_id(&creator);
+        let mut held = Topology::default();
+        for id in [
+            "f3d:brep/a.smbh/brep:entity#6",
+            "f3d:brep/b.smbh/brep:entity#6",
+        ] {
+            let mut b = cadmpeg_ir::examples::unit_cube()
+                .unwrap()
+                .geometry
+                .bodies
+                .remove(0);
+            b.id = BodyId::mint(id).unwrap();
+            held.bodies.push(b);
+        }
+        let features = vec![
+            feature(
+                creator_id.as_str(),
+                Some(&creator.id),
+                FeatureOperation::unresolved(OperationFamily::Extrude),
+            ),
+            feature(
+                crate::record_ids::neutral_feature_id(&consumer).as_str(),
+                Some(&consumer.id),
+                operation,
+            ),
+        ];
+        let (mut ir, scope_def) = base_ir(features, Some((&creator_id, held)));
+        let mut records = document.records;
+        records.histories.extend(histories);
+        let mut scope_histories = HashMap::new();
+        scope_histories.insert(creator.id.clone(), history_b.to_owned());
+        let mut marks = Vec::new();
+        let mut losses = Vec::new();
+        resolve(
+            &mut ir,
+            &records,
+            &scope_def,
+            &Inputs {
+                scope_histories: &scope_histories,
+                body_tails: &[],
+                bound_move_faces: &BTreeSet::new(),
+            },
+            &mut marks,
+            &mut losses,
+        )
+        .unwrap();
+        let FeatureOperation::Combine(combine) =
+            &ir.design.features.last().unwrap().definition.operation
+        else {
+            panic!("expected Combine");
+        };
+        assert_eq!(
+            picks(&combine.tools)[0].resolved,
+            Some(vec![EntityRef::Body(
+                BodyId::mint("f3d:brep/b.smbh/brep:entity#6").unwrap()
+            )])
+        );
+        assert!(losses.is_empty(), "{losses:?}");
+        assert!(unstored::pick_errors(&ir).is_empty());
+    }
 }
 
 mod loft_sections;
@@ -1352,377 +1478,307 @@ mod extrude_extents {
             .all(|message| message
                 .ends_with("the decoded design holds no input state for the feature.")));
     }
-}
 
-mod shell_removed_face_picks;
+    #[test]
+    fn shared_base_topo_index_matches_fresh_per_scope() {
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let face_id = ir.geometry.faces[0].id.clone();
+        let body_id = ir.geometry.bodies[0].id.clone();
 
-#[test]
-fn resolves_fillet_alias_propagation_and_structured_unresolved_evidence_with_round_trip() {
-    use crate::records::topology::construction::{
-        DesignMemberEvidence, DesignUnresolvedMember, DesignUnresolvedMemberReason,
-    };
-    use cadmpeg_ir::design::selection::{
-        Continuity, PickResolution, Propagation, SelectionRule, UnresolvedPick,
-        UnresolvedPickReason,
-    };
-
-    let cube_with_edges = |renames: &[(usize, &str)]| {
-        let mut topo = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
-        for &(index, new_id) in renames {
-            let new_edge = EdgeId::mint(new_id).unwrap();
-            let old_edge = topo.edges[index].id.clone();
-            topo.edges[index].id = new_edge.clone();
-            for coedge in &mut topo.coedges {
-                if coedge.edge == old_edge {
-                    coedge.edge = new_edge.clone();
-                }
-            }
-        }
-        topo
-    };
-
-    let make_fillet_ir = |seed_records: &[u32],
-                          chain: Option<bool>,
-                          selected: DesignGroupSelection,
-                          topology: Topology,
-                          extra_eval: Option<(&FeatureId, Topology)>| {
-        let extrude_id = FeatureId::mint("f3d:model:feature#extrude-1").unwrap();
-        let extrude = feature(
-            extrude_id.as_str(),
-            None,
-            FeatureOperation::unresolved(OperationFamily::Extrude),
-        );
-        let other_id = FeatureId::mint("f3d:model:feature#extrude-2").unwrap();
-        let other = feature(
-            other_id.as_str(),
-            None,
-            FeatureOperation::unresolved(OperationFamily::Extrude),
-        );
-        let mut fillet_scope = scope_at(DesignFeatureKind::Fillet, SCOPE);
-        fillet_scope
-            .try_edit(|draft| {
-                draft.previous_history_state_id = Some(1);
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-        let picks_json: Vec<_> = seed_records
-            .iter()
-            .map(|rec| {
-                cadmpeg_core::json!({
-                    "target": {"kind": "native", "value": {}},
-                    "native": {"codec": "f3d", "value": {"kind": "integers", "value": [rec]}}
-                })
-            })
-            .collect();
-        let edges_selection = if chain == Some(true)
-            && !selected.slots.is_empty()
-            && selected.slots.len() > selected.member_slots.len()
-        {
-            let together: Vec<_> = selected
-                .slots
-                .iter()
-                .enumerate()
-                .map(|(i, _)| {
-                    cadmpeg_core::json!({
-                        "target": {"kind": "native", "value": {}},
-                        "witness": {"point": {"x": f64::from(u32::try_from(i).unwrap()), "y": 0.0, "z": 0.0}, "curves": []}
-                    })
-                })
-                .collect();
-            cadmpeg_core::json!({
-                "at": {"kind": "input"},
-                "picks": {
-                    "kind": "rule",
-                    "value": {
-                        "terms": [{
-                            "rule": {"kind": "explicit"},
-                            "seeds": picks_json,
-                            "propagation": {"kind": "connected", "value": {"continuity": {"kind": "g1"}}}
-                        }],
-                        "excluded": [],
-                        "resolved": together
-                    }
-                }
-            })
-        } else {
-            cadmpeg_core::json!({
-                "at": {"kind": "input"},
-                "picks": {"kind": "named", "value": picks_json}
-            })
-        };
-        let fillet = feature(
-            "f3d:model:feature#fillet-1",
-            Some(&fillet_scope.id),
-            json::from_value(cadmpeg_core::json!({
-                "kind": "fillet",
+        let mut scope_defs = Vec::new();
+        let mut records = Records::default();
+        for idx in 0..2_u32 {
+            let scope_idx = 200 + idx * 20;
+            let scope = scope_at(DesignFeatureKind::Extrude, scope_idx);
+            let scope_def =
+                ProductDefinitionId::mint(format!("f3d:doc:product-def#{idx}")).unwrap();
+            let base_id = FeatureId::mint(format!("f3d:model:feature#base-{idx}")).unwrap();
+            let ext_id = FeatureId::mint(format!("f3d:model:feature#ext-{idx}")).unwrap();
+            let cont_id = ContainerId::mint(format!("f3d:model:timeline#t-{idx}")).unwrap();
+            let base_feat = feature(
+                base_id.as_str(),
+                None,
+                FeatureOperation::unresolved(OperationFamily::Extrude),
+            );
+            let op: FeatureOperation = json::from_value(cadmpeg_core::json!({
+                "kind": "extrude",
                 "value": {
-                    "sets": [{
-                        "kind": "edges",
-                        "edges": edges_selection,
-                        "section": {},
-                        "hold": [null, null]
-                    }],
-                    "controls": {"corners": [], "limits": [], "transitions": []},
+                    "profile": {"at": {"kind": "input"}, "picks": {"kind": "unread"}},
+                    "direction": {"kind": "profile_normal"},
+                    "origin": {"kind": "faces", "value": {"faces": faces(&[scope_idx + 1])}},
+                    "span": {
+                        "kind": "between",
+                        "start": {"kind": "to_geometry", "value": {"target": faces(&[scope_idx + 4])}},
+                        "end": {"kind": "to_geometry", "value": {"target": faces(&[scope_idx + 2])}}
+                    },
+                    "output": {"body": {"kind": "solid"}},
                     "native_options": {},
                     "source_settings": {}
                 }
             }))
-            .unwrap(),
-        );
-        let (mut ir, scope_def) = base_ir(
-            if extra_eval.is_some() {
-                vec![other, extrude, fillet]
-            } else {
-                vec![extrude, fillet]
-            },
-            Some((&extrude_id, topology)),
-        );
-        if let Some((eval_feat, extra_topo)) = extra_eval {
+            .unwrap();
+            let ext_feat = feature(ext_id.as_str(), Some(&scope.id), op);
+            ir.design.features.push(base_feat);
+            ir.design.features.push(ext_feat);
+            let container: Container = json::from_value(cadmpeg_core::json!({
+                "kind": "ordered",
+                "value": {
+                    "id": cont_id.as_str(),
+                    "kind": "timeline",
+                    "members": [
+                        Member::Feature(base_id.clone()),
+                        Member::Feature(ext_id.clone()),
+                    ],
+                    "folders": [],
+                    "rollback": {"kind": "end"}
+                }
+            }))
+            .unwrap();
+            ir.design.containers.push(container);
+            let current_state: cadmpeg_ir::design::evaluation::CurrentState =
+                json::from_value(cadmpeg_core::json!({
+                    "at": Position::After(Member::Feature(base_id.clone())),
+                    "bodies": [body_id.clone()],
+                    "poses": [],
+                    "status": "current"
+                }))
+                .unwrap();
+            ir.design.scopes.push(DesignScope {
+                definition: scope_def.clone(),
+                roots: vec![cont_id],
+                active_configuration: None,
+                active_arrangements: BTreeSet::new(),
+                occurrences: BTreeMap::new(),
+                current: vec![current_state],
+                unproduced: BTreeSet::new(),
+                unstated: None,
+            });
+            let mut eval_topo = Topology::default();
+            let mut face = bare_face("f3d:brep:entity#7");
+            face.surface = ir.geometry.surfaces[0].id.clone();
+            face.loops = cadmpeg_ir::topology::FaceLoops::Unspecified {
+                loops: vec![ir.geometry.loops[0].id.clone()],
+            };
+            eval_topo.faces.push(face);
+            let mut edge = ir.geometry.edges[0].clone();
+            edge.id = EdgeId::mint("f3d:brep:entity#17").unwrap();
+            eval_topo.edges.push(edge);
             ir.design.evaluations.push(Evaluation {
-                id: EvaluationId::mint("f3d:design:evaluation#other").unwrap(),
+                id: EvaluationId::mint(format!("f3d:eval:evaluation#{idx}")).unwrap(),
                 scope: scope_def.clone(),
+                of: Evaluated::State(Position::After(Member::Feature(base_id))),
                 configuration: None,
-                of: Evaluated::State(Position::After(Member::Feature(eval_feat.clone()))),
                 status: EvaluationStatus::Current,
                 content: Some(StateContent {
-                    base: StateBase::Empty {},
+                    base: StateBase::Empty,
                     delta: StateDelta {
-                        records: extra_topo,
+                        records: eval_topo,
                         ..StateDelta::default()
                     },
                 }),
                 native_ref: None,
             });
+            records.design_parameter_scopes.push(scope);
+            let f_slot = face_id
+                .as_str()
+                .rsplit_once('#')
+                .and_then(|(_, s)| s.parse::<i64>().ok())
+                .unwrap_or(7);
+            records
+                .design_face_operands
+                .push(face_operand(scope_idx + 1, 0, vec![7, f_slot]));
+            let mut f2 = face_operand(scope_idx + 2, 1, Vec::new());
+            f2.scope_record_index = scope_idx;
+            records.design_face_operands.push(f2);
+            let mut b1 = body_recipe(scope_idx + 4, 3, Some(1));
+            b1.scope_record_index = scope_idx;
+            records.design_body_recipe_operands.push(b1);
+            scope_defs.push(scope_def);
         }
-        let mut grp = group(0, 200, seed_records, DesignOperandRole::BODIES_B);
-        grp.selected = Some(selected);
-        let mut records = Records::default();
-        records.design_parameter_scopes.push(fillet_scope);
-        records.design_construction_operand_groups.push(grp);
 
-        let mut marks = Vec::new();
-        let mut losses = Vec::new();
-        resolve(
-            &mut ir,
-            &records,
+        let inputs = Inputs {
+            scope_histories: &HashMap::new(),
+            body_tails: &[],
+            bound_move_faces: &BTreeSet::new(),
+        };
+
+        let mut fresh_ir = ir.clone();
+        let mut fresh_marks = Vec::new();
+        let mut fresh_losses = Vec::new();
+        for scope_def in &scope_defs {
+            resolve(
+                &mut fresh_ir,
+                &records,
+                scope_def,
+                &inputs,
+                &mut fresh_marks,
+                &mut fresh_losses,
+            )
+            .unwrap();
+        }
+
+        let mut shared_ir = ir;
+        let shared_base = super::super::SharedBaseGeometry::new(&shared_ir.geometry);
+        let mut shared_marks = Vec::new();
+        let mut shared_losses = Vec::new();
+        for scope_def in &scope_defs {
+            super::super::resolve_with_base(
+                &mut shared_ir,
+                &shared_base,
+                &records,
+                scope_def,
+                &inputs,
+                &mut shared_marks,
+                &mut shared_losses,
+            )
+            .unwrap();
+        }
+
+        assert_eq!(fresh_ir.design, shared_ir.design);
+        assert_eq!(fresh_marks, shared_marks);
+        assert_eq!(fresh_losses, shared_losses);
+    }
+
+    #[test]
+    fn scope_states_build_demand_driven_moves_single_use_intermediates_and_skips_empty() {
+        use super::super::{PosKey, ScopeMeta, ScopeStates};
+
+        let scope_def = ProductDefinitionId::mint("f3d:doc:product-def#root").unwrap();
+        let empty_scope_def = ProductDefinitionId::mint("f3d:doc:product-def#empty").unwrap();
+        let container_id = ContainerId::mint("f3d:model:timeline#t-root").unwrap();
+        let f0 = FeatureId::mint("f3d:model:feature#f0").unwrap();
+        let f1 = FeatureId::mint("f3d:model:feature#f1").unwrap();
+        let mut ir = CadIr::empty();
+        let container: Container = json::from_value(cadmpeg_core::json!({
+            "kind": "ordered",
+            "value": {
+                "id": container_id.as_str(),
+                "kind": "timeline",
+                "members": [
+                    Member::Feature(f0.clone()),
+                    Member::Feature(f1.clone()),
+                ],
+                "folders": [],
+                "rollback": {"kind": "end"}
+            }
+        }))
+        .unwrap();
+        ir.design.containers.push(container);
+        ir.design.scopes.push(DesignScope {
+            definition: scope_def.clone(),
+            roots: vec![container_id],
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        });
+        ir.design.scopes.push(DesignScope {
+            definition: empty_scope_def.clone(),
+            roots: Vec::new(),
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        });
+
+        let eval_0_id = EvaluationId::mint("f3d:eval:evaluation#0").unwrap();
+        let eval_1_id = EvaluationId::mint("f3d:eval:evaluation#1").unwrap();
+        let eval_2_id = EvaluationId::mint("f3d:eval:evaluation#2").unwrap();
+        let eval_orphan_id = EvaluationId::mint("f3d:eval:evaluation#99").unwrap();
+        let face_0 = FaceId::mint("f3d:brep:entity#10").unwrap();
+        let face_1 = FaceId::mint("f3d:brep:entity#11").unwrap();
+        let face_2 = FaceId::mint("f3d:brep:entity#12").unwrap();
+        let face_orphan = FaceId::mint("f3d:brep:entity#99").unwrap();
+
+        let make_eval =
+            |id: EvaluationId, of: Evaluated, base: StateBase, face: FaceId| Evaluation {
+                id,
+                scope: scope_def.clone(),
+                of,
+                configuration: None,
+                status: EvaluationStatus::Current,
+                content: Some(StateContent {
+                    base,
+                    delta: StateDelta {
+                        records: Topology {
+                            faces: vec![bare_face(face.as_str())],
+                            ..Topology::default()
+                        },
+                        ..StateDelta::default()
+                    },
+                }),
+                native_ref: None,
+            };
+
+        let target_pos = Position::After(Member::Feature(f1.clone()));
+        ir.design.evaluations = vec![
+            make_eval(
+                eval_0_id.clone(),
+                Evaluated::Tool(f0.clone()),
+                StateBase::Empty,
+                face_0.clone(),
+            ),
+            make_eval(
+                eval_1_id.clone(),
+                Evaluated::Tool(f1.clone()),
+                StateBase::Evaluation(eval_0_id),
+                face_1.clone(),
+            ),
+            make_eval(
+                eval_2_id,
+                Evaluated::State(target_pos.clone()),
+                StateBase::Evaluation(eval_1_id),
+                face_2.clone(),
+            ),
+            make_eval(
+                eval_orphan_id,
+                Evaluated::Tool(f0),
+                StateBase::Empty,
+                face_orphan.clone(),
+            ),
+        ];
+
+        let meta_empty = ScopeMeta::collect(&ir, &empty_scope_def).unwrap();
+        assert!(ScopeStates::build(
+            &ir.geometry,
+            &ir.design.scopes,
+            &ir.design.evaluations,
+            &empty_scope_def,
+            meta_empty,
+            None,
+        )
+        .is_none());
+
+        let meta = ScopeMeta::collect(&ir, &scope_def).unwrap();
+        let states = ScopeStates::build(
+            &ir.geometry,
+            &ir.design.scopes,
+            &ir.design.evaluations,
             &scope_def,
-            &Inputs {
-                scope_histories: &HashMap::new(),
-                body_tails: &[],
-                bound_move_faces: &BTreeSet::new(),
-            },
-            &mut marks,
-            &mut losses,
+            meta,
+            None,
         )
         .unwrap();
-        for feat in &mut ir.design.features {
-            feat.native_ref = None;
-        }
-        cadmpeg_ir::examples::add_document_root(&mut ir);
-        let written = json::to_string(&ir).unwrap();
-        let round_tripped: CadIr = cadmpeg_core::serde_erase::from_json_str(&written).unwrap();
-        let report = validate_neutral(&round_tripped).unwrap();
-        let errors: Vec<_> = report
-            .findings
+        assert_eq!(states.evaluations.len(), 1);
+        let key = (PosKey::of(&target_pos), None);
+        let live_list = states.evaluations.get(&key).unwrap();
+        assert_eq!(live_list.len(), 1);
+        let live_faces: BTreeSet<&str> = live_list[0]
+            .faces
             .iter()
-            .filter(|finding| finding.severity == Severity::Error)
+            .map(|id| states.pool.faces[*id].as_str())
             .collect();
-        assert!(errors.is_empty(), "expected clean IR, got: {errors:#?}");
-        round_tripped
-    };
-
-    // 1. Alias case: two operands selecting edge 20 -> single unique edge with PickResolution::Alias on member 1.
-    let alias_topo = cube_with_edges(&[(0, "f3d:brep:entity#20")]);
-    let alias_ir = make_fillet_ir(
-        &[201, 202],
-        None,
-        DesignGroupSelection {
-            entity: DesignGroupEntity::Edge,
-            state_id: 1,
-            member_slots: vec![Some(20), Some(20)],
-            slots: vec![20],
-            inferred: false,
-            member_evidence: vec![None, Some(DesignMemberEvidence::Alias)],
-        },
-        alias_topo,
-        None,
-    );
-    let FeatureOperation::Fillet(f) = &alias_ir.design.features[1].definition.operation else {
-        panic!("fillet");
-    };
-    let FilletSet::Edges { edges, .. } = &f.sets[0] else {
-        panic!("edges");
-    };
-    let Picks::Named(alias_picks) = &edges.picks else {
-        panic!("named");
-    };
-    let e20 = EntityRef::Edge(EdgeId::mint("f3d:brep:entity#20").unwrap());
-    assert_eq!(
-        alias_picks.as_slice()[0].resolved.as_deref(),
-        Some(&[e20.clone()][..])
-    );
-    assert_eq!(alias_picks.as_slice()[0].resolution, None);
-    assert_eq!(
-        alias_picks.as_slice()[1].resolved.as_deref(),
-        Some(&[e20.clone()][..])
-    );
-    assert_eq!(
-        alias_picks.as_slice()[1].resolution,
-        Some(PickResolution::Alias)
-    );
-
-    // 2. Propagation case: explicit seed [20] -> tangent continuation [20, 21].
-    let chain_topo = cube_with_edges(&[(0, "f3d:brep:entity#20"), (1, "f3d:brep:entity#21")]);
-    let chain_ir = make_fillet_ir(
-        &[201],
-        Some(true),
-        DesignGroupSelection {
-            entity: DesignGroupEntity::Edge,
-            state_id: 1,
-            member_slots: vec![Some(20)],
-            slots: vec![20, 21],
-            inferred: false,
-            member_evidence: Vec::new(),
-        },
-        chain_topo,
-        None,
-    );
-    let FeatureOperation::Fillet(f) = &chain_ir.design.features[1].definition.operation else {
-        panic!("fillet");
-    };
-    let FilletSet::Edges { edges, .. } = &f.sets[0] else {
-        panic!("edges");
-    };
-    let Picks::Rule {
-        terms,
-        resolved: Some(resolved),
-        ..
-    } = &edges.picks
-    else {
-        panic!("rule");
-    };
-    assert_eq!(terms[0].rule, SelectionRule::Explicit);
-    assert_eq!(
-        terms[0].propagation,
-        Some(Propagation::Connected {
-            continuity: Some(Continuity::G1),
-            angle: None,
-            gap: None,
-        })
-    );
-    let e21 = EntityRef::Edge(EdgeId::mint("f3d:brep:entity#21").unwrap());
-    assert_eq!(
-        terms[0].seeds.as_slice()[0].resolved.as_deref(),
-        Some(&[e20.clone()][..])
-    );
-    assert_eq!(
-        resolved.as_slice()[0].resolved.as_deref(),
-        Some(&[e20.clone()][..])
-    );
-    assert_eq!(
-        resolved.as_slice()[1].resolved.as_deref(),
-        Some(&[e21.clone()][..])
-    );
-
-    // 3. Structured unresolved cases: Missing (NotFound), ConflictingIdentities, MultipleCandidates (group & B-rep), DifferentEvaluation (group & B-rep).
-    let mixed_topo = cube_with_edges(&[
-        (0, "f3d:brep:entity#20"),
-        (1, "f3d:brep:entity#21"),
-        (2, "f3d:brep:entity#22"),
-        (3, "f3d:brep/a.smbh/brep:entity#30"),
-        (4, "f3d:brep/b.smbh/brep:entity#30"),
-    ]);
-    let other_topo = cube_with_edges(&[(0, "f3d:brep:entity#40")]);
-    let other_feat = FeatureId::mint("f3d:model:feature#extrude-2").unwrap();
-    let mixed_ir = make_fillet_ir(
-        &[201, 202, 203, 204, 205, 206],
-        None,
-        DesignGroupSelection {
-            entity: DesignGroupEntity::Edge,
-            state_id: 1,
-            member_slots: vec![None, None, None, None, Some(30), Some(40)],
-            slots: Vec::new(),
-            inferred: false,
-            member_evidence: vec![
-                Some(DesignMemberEvidence::Unresolved(DesignUnresolvedMember {
-                    reason: DesignUnresolvedMemberReason::NotFound,
-                    candidate_slots: Vec::new(),
-                })),
-                Some(DesignMemberEvidence::Unresolved(DesignUnresolvedMember {
-                    reason: DesignUnresolvedMemberReason::ConflictingIdentities,
-                    candidate_slots: vec![20, 21],
-                })),
-                Some(DesignMemberEvidence::Unresolved(DesignUnresolvedMember {
-                    reason: DesignUnresolvedMemberReason::MultipleCandidates,
-                    candidate_slots: vec![21, 22],
-                })),
-                Some(DesignMemberEvidence::Unresolved(DesignUnresolvedMember {
-                    reason: DesignUnresolvedMemberReason::DifferentEvaluation,
-                    candidate_slots: Vec::new(),
-                })),
-                None,
-                None,
-            ],
-        },
-        mixed_topo,
-        Some((&other_feat, other_topo)),
-    );
-    let FeatureOperation::Fillet(f) = &mixed_ir.design.features[2].definition.operation else {
-        panic!("fillet");
-    };
-    let FilletSet::Edges { edges, .. } = &f.sets[0] else {
-        panic!("edges");
-    };
-    let Picks::Named(mixed_picks) = &edges.picks else {
-        panic!("named");
-    };
-    let e22 = EntityRef::Edge(EdgeId::mint("f3d:brep:entity#22").unwrap());
-    let e30a = EntityRef::Edge(EdgeId::mint("f3d:brep/a.smbh/brep:entity#30").unwrap());
-    let e30b = EntityRef::Edge(EdgeId::mint("f3d:brep/b.smbh/brep:entity#30").unwrap());
-    assert_eq!(
-        mixed_picks.as_slice()[0].resolution,
-        Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::NotFound,
-            candidates: None,
-        }))
-    );
-    assert_eq!(
-        mixed_picks.as_slice()[1].resolution,
-        Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::ConflictingIdentities,
-            candidates: Some(vec![e20, e21.clone()]),
-        }))
-    );
-    assert_eq!(
-        mixed_picks.as_slice()[2].resolution,
-        Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::MultipleCandidates,
-            candidates: Some(vec![e21, e22]),
-        }))
-    );
-    assert_eq!(
-        mixed_picks.as_slice()[3].resolution,
-        Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::DifferentEvaluation,
-            candidates: None,
-        }))
-    );
-    assert_eq!(
-        mixed_picks.as_slice()[4].resolution,
-        Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::MultipleCandidates,
-            candidates: Some(vec![e30a, e30b]),
-        }))
-    );
-    assert_eq!(
-        mixed_picks.as_slice()[5].resolution,
-        Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::DifferentEvaluation,
-            candidates: None,
-        }))
-    );
-    assert!(mixed_picks
-        .as_slice()
-        .iter()
-        .all(|pick| pick.resolved.is_none()));
+        assert_eq!(
+            live_faces,
+            BTreeSet::from([face_0.as_str(), face_1.as_str(), face_2.as_str()])
+        );
+        assert!(!live_faces.contains(face_orphan.as_str()));
+    }
 }
+
+mod fillet_evidence;
+mod shell_removed_face_picks;

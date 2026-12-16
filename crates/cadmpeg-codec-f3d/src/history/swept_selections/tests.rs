@@ -461,3 +461,51 @@ fn trimmed_nurbs_region_resolves_via_fallback() {
         vec![vec![BoundaryUse::whole(curve(2))]]
     );
 }
+
+#[test]
+fn leaf_loop_sketch_profiles_resolve_without_exterior_flags_while_enclosing_loops_stay_unresolved()
+{
+    let mut left = circle(0);
+    left.geometry = SketchGeometry::circle(
+        Point2::new(0.0, 0.0),
+        cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
+    )
+    .unwrap();
+    let mut inner = circle(1);
+    inner.geometry = SketchGeometry::circle(
+        Point2::new(0.0, 0.0),
+        cadmpeg_ir::scalar::Length::new(0.5).unwrap(),
+    )
+    .unwrap();
+    let mut disjoint = circle(2);
+    disjoint.geometry = SketchGeometry::circle(
+        Point2::new(10.0, 0.0),
+        cadmpeg_ir::scalar::Length::new(1.0).unwrap(),
+    )
+    .unwrap();
+    let sk = sketch(3);
+    let entities = [left, inner, disjoint];
+
+    // Loops 1 and 2 contain zero inner loops: both resolve cleanly with holes: [].
+    let leaf_pair = PlanarProfileRef::SketchProfiles {
+        sketch: sk.id.clone(),
+        profiles: vec![1, 2].try_into().unwrap(),
+    };
+    let Some(DesignSelectedProfile::Regions(resolved)) =
+        bound(leaf_pair, None, sk.clone(), &entities).profile
+    else {
+        panic!("expected leaf SketchProfiles [1, 2] to resolve");
+    };
+    assert_eq!(resolved.regions.len(), 2);
+    assert!(resolved
+        .regions
+        .iter()
+        .all(|region| region.holes.is_empty()));
+
+    // Loop 0 encloses loop 1 with no exterior flags: MUST remain unresolved.
+    let enclosing = PlanarProfileRef::SketchProfiles {
+        sketch: sk.id.clone(),
+        profiles: vec![0].try_into().unwrap(),
+    };
+    assert_eq!(bound(enclosing, None, sk, &entities).profile, None);
+}

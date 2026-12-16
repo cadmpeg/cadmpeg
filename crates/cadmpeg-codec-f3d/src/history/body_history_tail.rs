@@ -244,10 +244,16 @@ fn collect_with_work(
         });
         if results.iter().all(Option::is_some) && work.charge_by(limit - pool.remaining()) {
             let tails = results.into_iter().flatten().flatten().collect::<Vec<_>>();
+            for history in histories {
+                history.clear_topologies();
+            }
             return BodyHistoryTails { tails, unread };
         }
     }
     let tails = collect_group(changes, histories, &jobs, work);
+    for history in histories {
+        history.clear_topologies();
+    }
     BodyHistoryTails { tails, unread }
 }
 

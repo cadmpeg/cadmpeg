@@ -430,7 +430,11 @@ impl Projection<'_> {
         let all_read = self.history.first_unread.is_none_or(|first| first > at);
         let new_body = all_read && initial_solid(&self.history.features[..at]);
         let output = || SolidOutput {
-            body: None,
+            body: self
+                .history
+                .solid_outputs
+                .contains(&feature.record)
+                .then_some(BodyForm::Solid),
             boolean: new_body.then_some(Boolean::NewBody),
         };
         Ok(match &feature.operation {
@@ -1141,15 +1145,6 @@ pub(crate) fn project(
                 )));
             }
         }
-    }
-    if history
-        .features
-        .iter()
-        .any(|feature| matches!(feature.operation, Operation::Extrude { .. }))
-    {
-        notes.push(AlibreLossCode::HistoryDirectionFlagAssumed.note(
-            "the logical of a blind end condition is read as the reversal of the sketch normal",
-        ));
     }
     notes.push(AlibreLossCode::HistoryPresentationUnmapped.note(
         "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
