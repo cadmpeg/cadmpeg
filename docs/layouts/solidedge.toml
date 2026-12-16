@@ -2618,6 +2618,80 @@ source = "spec"
 anchor = "puts the name count at `D + 75`"
 
 [[record]]
+name = "sweep_profile_lists"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
+section = "5.3"
+anchor = "stores two lists of profiles"
+size = 64
+
+[[record.gap]]
+offset = 0
+size = 60
+note = "Unstated fields after the function name."
+
+[[record.field]]
+name = "first_header"
+offset = 60
+type = "u32"
+value = 0x80000010
+source = "spec"
+anchor = "The header of the first list starts 60 bytes after the end of the function name."
+
+[[record]]
+name = "sweep_list_header"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
+section = "5.3"
+anchor = "A list starts with a 12-byte header"
+size = 12
+
+[[record.field]]
+name = "opening"
+offset = 0
+type = "u32"
+value = 0x80000010
+source = "spec"
+anchor = "the `u32` `0x80000010`, the `u32` entry count `n`"
+
+[[record.field]]
+name = "count"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the `u32` entry count `n`"
+
+[[record.field]]
+name = "closing"
+offset = 8
+type = "u32"
+value = 0x80000000
+source = "spec"
+anchor = "and the `u32` `0x80000000`"
+
+[[record]]
+name = "sweep_list_entry"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
+section = "5.3"
+anchor = "An entry has 20 bytes"
+size = 20
+
+[[record.field]]
+name = "profile"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the `u32` identifier of a `CLSID_JProfile` object"
+
+[[record.field]]
+name = "class_guid"
+offset = 4
+type = "bytes[16]"
+source = "spec"
+anchor = "the 16-byte class identifier of that object"
+
+[[record]]
 name = "sweep_scale"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sweeps.rs"

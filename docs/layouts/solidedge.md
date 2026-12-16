@@ -1121,6 +1121,46 @@ Unstated regions:
 
 - `0..75` (75 B): Dimension pair, name-prefix selector, 18-byte extension, and unresolved properties. Relative to D.
 
+## `sweep_profile_lists`
+
+Spec §5.3 · layout: byte offsets · size: 64 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 60 | 4 | `first_header` | `u32` | little | spec | The header of the first list starts 60 bytes after the end of the function name. · value `2147483664` |
+
+Unstated regions:
+
+- `0..60` (60 B): Unstated fields after the function name.
+
+## `sweep_list_header`
+
+Spec §5.3 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `opening` | `u32` | little | spec | the `u32` `0x80000010`, the `u32` entry count `n` · value `2147483664` |
+| 4 | 4 | `count` | `u32` | little | spec | the `u32` entry count `n` |
+| 8 | 4 | `closing` | `u32` | little | spec | and the `u32` `0x80000000` · value `2147483648` |
+
+## `sweep_list_entry`
+
+Spec §5.3 · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `profile` | `u32` | little | spec | the `u32` identifier of a `CLSID_JProfile` object |
+| 4 | 16 | `class_guid` | `bytes[16]` | little | spec | the 16-byte class identifier of that object |
+
 ## `sweep_scale`
 
 Spec §5.3 · layout: byte offsets · size: 632 B

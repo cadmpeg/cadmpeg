@@ -851,6 +851,34 @@ pub(crate) mod sheet_long_name_prefix {
     pub(crate) const NAME_COUNT: usize = 75;
 }
 
+/// Byte offsets for the `sweep_profile_lists` record.
+///
+/// Spec §5.3. Record length 64 B.
+pub(crate) mod sweep_profile_lists {
+    /// Offset of `first_header` (`u32`, little-endian). Spec §5.3.
+    pub(crate) const FIRST_HEADER: usize = 60;
+}
+
+/// Byte offsets for the `sweep_list_header` record.
+///
+/// Spec §5.3. Record length 12 B.
+pub(crate) mod sweep_list_header {
+    /// Record length in bytes. Spec §5.3.
+    pub(crate) const LEN: usize = 12;
+    /// Offset of `count` (`u32`, little-endian). Spec §5.3.
+    pub(crate) const COUNT: usize = 4;
+}
+
+/// Byte offsets for the `sweep_list_entry` record.
+///
+/// Spec §5.3. Record length 20 B.
+pub(crate) mod sweep_list_entry {
+    /// Record length in bytes. Spec §5.3.
+    pub(crate) const LEN: usize = 20;
+    /// Offset of `profile` (`u32`, little-endian). Spec §5.3.
+    pub(crate) const PROFILE: usize = 0;
+}
+
 /// Byte offsets for the `sweep_scale` record.
 ///
 /// Spec §5.3. Record length 632 B.
