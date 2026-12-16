@@ -6794,6 +6794,13 @@ const TEMP_AXIS_PAIR_LEN: usize = 8;
 /// The zero bytes between a temporary axis's stream address and its point.
 const TEMP_AXIS_ADDRESS_ZEROS: usize = 16;
 
+/// Those zero bytes in a file whose `swVersion` is below [`TEMP_AXIS_LONG_ADDRESS_VERSION`].
+const TEMP_AXIS_ADDRESS_ZEROS_BEFORE_9000: usize = 8;
+
+/// The first `swVersion` whose temporary axis writes [`TEMP_AXIS_ADDRESS_ZEROS`] zero bytes after
+/// its stream address.
+const TEMP_AXIS_LONG_ADDRESS_VERSION: u32 = 9000;
+
 /// `moTempAxisRef_w` (`tempaxis`).
 pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
     let e = r.ptr(None)?;
@@ -6855,15 +6862,20 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
             r.expect_zeros(12, "temp axis zero bytes")?;
         }
         let pair_end = r.p + TEMP_AXIS_PAIR_LEN + 8;
+        let address_zeros = if ver_or(r, 99999) < TEMP_AXIS_LONG_ADDRESS_VERSION {
+            TEMP_AXIS_ADDRESS_ZEROS_BEFORE_9000
+        } else {
+            TEMP_AXIS_ADDRESS_ZEROS
+        };
         if r.eq(r.p, &M12345[..TEMP_AXIS_PAIR_LEN])
             && r.zeros(r.p + TEMP_AXIS_PAIR_LEN, 4)
-            && r.zeros(pair_end, TEMP_AXIS_ADDRESS_ZEROS)
+            && r.zeros(pair_end, address_zeros)
         {
-            // Two handle words, a zero u32, a stream address and sixteen
-            // zero bytes stand where the three-word form has its block.
+            // Two handle words, a zero u32, a stream address and zero bytes
+            // stand where the three-word form has its block.
             r.skip(TEMP_AXIS_PAIR_LEN + 4);
             r.u32()?;
-            r.expect_zeros(TEMP_AXIS_ADDRESS_ZEROS, "temp axis address zero")?;
+            r.expect_zeros(address_zeros, "temp axis address zero")?;
         } else {
             if r.eq(r.p, &m3()) || (r.zeros(r.p + 12, 4) && isver(r, r.p + 16)) {
                 r.skip(12);
