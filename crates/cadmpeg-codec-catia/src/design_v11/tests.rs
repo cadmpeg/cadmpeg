@@ -1463,6 +1463,7 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         }]
     );
     let text = |key: &str| {

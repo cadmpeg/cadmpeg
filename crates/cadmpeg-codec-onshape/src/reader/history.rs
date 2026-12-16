@@ -39,7 +39,7 @@ impl History {
     pub(super) fn variables(&self) -> impl Iterator<Item = &Parameter> {
         self.parameters
             .iter()
-            .filter(|parameter| parameter.owner.is_none())
+            .filter(|parameter| parameter.is_active_variable())
     }
 
     /// Leaves every variable in force without a read binding.

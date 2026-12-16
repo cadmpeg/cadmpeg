@@ -1182,8 +1182,11 @@ pub(crate) use patterns::{mirror_document, pattern_document, MirrorSpec, Pattern
 
 mod assembly;
 pub(crate) use assembly::{
-    assembly_document, assembly_document_with_table, assembly_document_with_visibility,
-    visibility_stream, OccurrenceSpec, SiteSpec,
+    assembly_document, assembly_document_unprefixed, assembly_document_with_list,
+    assembly_document_with_relations, assembly_document_with_structure,
+    assembly_document_with_table, assembly_document_with_visibility, link_stream, plane_pick_bytes,
+    relation_list_body, structure_stream, visibility_stream, OccurrenceSpec, RelationSpec,
+    SiteSpec,
 };
 
 pub(crate) fn with_partitions(streams: &[Vec<u8>]) -> Vec<u8> {
@@ -1262,6 +1265,19 @@ fn entry(
         sector.map_or(0xffff_fffe, |value| u32::try_from(value).unwrap()),
     );
     bytes[120..128].copy_from_slice(&(if sector.is_some() { 4096u64 } else { 0 }).to_le_bytes());
+}
+
+/// Point the directory entry `value` at a sector that no chain holds, so the
+/// stream does not open.
+pub(crate) fn break_stream(mut file: Vec<u8>, value: &str) -> Vec<u8> {
+    let mut key: Vec<u8> = value.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    key.extend_from_slice(&[0, 0]);
+    let at = file
+        .windows(key.len())
+        .position(|window| window == key)
+        .unwrap();
+    put_u32(&mut file[at..at + 128], 116, 0xffff_fff0);
+    file
 }
 
 pub(crate) fn sphere_partition() -> Vec<u8> {
@@ -1882,4 +1898,40 @@ pub(crate) fn trimmed_chart_partition() -> Vec<u8> {
     }
     bytes.extend_from_slice(&[0, 1, 0, 1]);
     bytes
+}
+
+pub(crate) fn drawing_sheet(id: u32, dimension_form: u32, name_form: u8, text: &str) -> Object {
+    let d = 12 + if dimension_form == 0 { 20 } else { 110 };
+    let n = d + if name_form == 0 { 57 } else { 75 };
+    let units: Vec<_> = text.encode_utf16().collect();
+    let mut bytes = vec![0; n + 4 + units.len() * 2];
+    put_u32(&mut bytes, 8, u32::MAX);
+    put_u32(&mut bytes, 16, dimension_form);
+    bytes[d..d + 8].copy_from_slice(&0.297_f64.to_le_bytes());
+    bytes[d + 8..d + 16].copy_from_slice(&0.420_f64.to_le_bytes());
+    bytes[d + 48] = name_form;
+    put_u32(&mut bytes, n, u32::try_from(units.len()).unwrap());
+    for (i, unit) in units.iter().enumerate() {
+        put_u16(&mut bytes, n + 4 + i * 2, *unit);
+    }
+    Object {
+        id,
+        form: 1,
+        flags: 0,
+        body: bytes[8..].to_vec(),
+    }
+}
+
+pub(crate) fn drawing_group(targets: &[u32]) -> Object {
+    let mut body = Vec::new();
+    body.extend_from_slice(&u32::try_from(targets.len()).unwrap().to_le_bytes());
+    for target in targets {
+        body.extend_from_slice(&target.to_le_bytes());
+    }
+    Object {
+        id: 3,
+        form: 2,
+        flags: 0,
+        body,
+    }
 }

@@ -1337,10 +1337,11 @@ impl ArrangementFragment {
         reversed: bool,
     ) -> Option<[f64; 2]> {
         let ([first_low, first_high], [second_low, second_high]) = (first?, second?);
+        let span = (first_high - first_low) + (second_high - second_low);
         Some(if reversed {
-            [second_low, first_high]
+            [first_high - span, first_high]
         } else {
-            [first_low, second_high]
+            [first_low, first_low + span]
         })
     }
 }
@@ -5527,7 +5528,7 @@ pub(super) fn profile_loops_are_independent(
     Ok(true)
 }
 
-pub(super) fn profile_nesting(
+pub(crate) fn profile_nesting(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,

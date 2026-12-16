@@ -113,7 +113,11 @@ impl Placement {
     }
 
     /// Map a point.
+    #[inline]
     pub(crate) fn point(self, point: Point3) -> Point3 {
+        if self.class == PlacementClass::Identity && point.is_finite() {
+            return Point3::new(point.x + 0.0, point.y + 0.0, point.z + 0.0);
+        }
         let rows = self.transform.affine_rows();
         let [x, y, z] = std::array::from_fn(|row| {
             let r = rows[row];
@@ -123,7 +127,11 @@ impl Placement {
     }
 
     /// Map a vector by the linear part.
+    #[inline]
     pub(crate) fn vector(self, vector: Vector3) -> Vector3 {
+        if self.class == PlacementClass::Identity && vector.is_finite() {
+            return Vector3::new(vector.x + 0.0, vector.y + 0.0, vector.z + 0.0);
+        }
         let rows = self.transform.affine_rows();
         let [x, y, z] = std::array::from_fn(|row| {
             let r = rows[row];

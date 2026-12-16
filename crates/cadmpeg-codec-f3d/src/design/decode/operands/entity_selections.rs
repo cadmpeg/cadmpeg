@@ -4,7 +4,6 @@
 use super::face_sources::indexed_operand_headers;
 use crate::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
 use crate::container::ContainerScan;
-use crate::design::decode::sketch::next_indexed_record_offset;
 use crate::design::decode::text::design_record_id;
 use crate::ids::native_stream;
 use crate::layout::{
@@ -16,6 +15,7 @@ use crate::layout::{
     work_point_sketch_point_compact_identity as compact_identity,
     work_point_sketch_point_identity as sketch_point_identity,
 };
+use crate::metastream::next_indexed_record_offset;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::work_geometry::DesignWorkPointSketchPointIdentityForm;

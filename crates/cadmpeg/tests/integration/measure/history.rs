@@ -454,7 +454,10 @@ fn an_earlier_evaluation_measures_that_state() {
     assert_eq!(text.code, 0, "{}", text.stderr);
     assert_eq!(
         text.stdout.lines().next(),
-        Some(format!("state: evaluation {STEP1} (current)")).as_deref()
+        Some(format!(
+            "state: evaluation {STEP1} at after:test:measure:feature#extrude (current)"
+        ))
+        .as_deref()
     );
 
     let tsv = run(&[&path, "--evaluation", "step1", "--tsv"]);
@@ -558,7 +561,7 @@ fn selectors_reject_empty_unknown_and_ambiguous_ids() {
     let empty = run(&[&path, "--evaluation", ""]);
     assert_eq!(empty.code, 2, "{}", empty.stderr);
     assert!(
-        empty.stderr.contains("no evaluation matches \"\""),
+        empty.stderr.contains("--evaluation is empty"),
         "{}",
         empty.stderr
     );
@@ -637,16 +640,14 @@ fn scope_selects_one_configuration_among_two_scopes() {
     let empty_scope = run(&[&path, "--config", "Wide", "--scope", ""]);
     assert_eq!(empty_scope.code, 2, "{}", empty_scope.stderr);
     assert!(
-        empty_scope.stderr.contains("no scope matches \"\""),
+        empty_scope.stderr.contains("--scope is empty"),
         "{}",
         empty_scope.stderr
     );
     let empty_config = run(&[&path, "--config", ""]);
     assert_eq!(empty_config.code, 2, "{}", empty_config.stderr);
     assert!(
-        empty_config
-            .stderr
-            .contains("no configuration matches \"\""),
+        empty_config.stderr.contains("--config is empty"),
         "{}",
         empty_config.stderr
     );
@@ -1386,5 +1387,82 @@ fn a_configuration_suppressing_the_tail_feature_measures_its_terminal_evaluation
     assert_eq!(
         edges["measure"]["edges"].as_array().expect("edges").len(),
         12
+    );
+}
+
+#[test]
+fn a_stale_current_state_warns_when_measured_as_loaded() {
+    let (_current_dir, current) = file("current.cadir.json", scoped(EvaluationStatus::Current));
+    let quiet = run(&[&current, "--json"]);
+    assert_eq!(quiet.code, 0, "{}", quiet.stderr);
+    assert!(!quiet.stderr.contains("warning:"), "{}", quiet.stderr);
+
+    let (_stale_dir, stale) = file("stale.cadir.json", scoped(EvaluationStatus::Stale));
+    let warned = run(&[&stale, "--json"]);
+    assert_eq!(warned.code, 0, "{}", warned.stderr);
+    assert!(
+        warned.stderr.contains(&format!(
+            "warning: the current state of {SCOPE} has status stale; the measured geometry may \
+             not reflect the design; pass --reject-stale to refuse it"
+        )),
+        "{}",
+        warned.stderr
+    );
+    assert_volume(&json_at(&warned), 1000.0);
+}
+
+#[test]
+fn reject_stale_refuses_a_document_without_design_records() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    ir.set_scope(cadmpeg_core::decode::ContentScope::geometry());
+    let (_dir, path) = file("geometry-only.cadir.json", ir);
+    let refused = run(&[&path, "--reject-stale", "--json"]);
+    assert_eq!(refused.code, 1, "{}", refused.stderr);
+    let report = json_at(&refused);
+    assert_eq!(report["status"], "refused", "{report}");
+    assert_eq!(report["refusal"]["code"], "insufficient_depth");
+    assert_eq!(
+        report["refusal"]["message"],
+        format!("measurement needs a design-depth decode, but {path} records geometry depth")
+    );
+}
+
+#[cfg(feature = "fcstd")]
+#[test]
+fn an_evaluation_with_fewer_bodies_than_the_document_is_noted() {
+    let path = crate::support::corpus("freecad_fcstd/fixtures/core_operations.FCStd");
+    let path = path.to_str().expect("utf-8 path");
+    let document = run(&[path, "--json"]);
+    assert_eq!(document.code, 0, "{}", document.stderr);
+    let document_bodies = json_at(&document)["measure"]["bodies"]
+        .as_array()
+        .expect("bodies")
+        .len();
+
+    let state = run(&[path, "--evaluation", "HoleBase.Shape.brp", "--json"]);
+    assert_eq!(state.code, 0, "{}", state.stderr);
+    let report = json_at(&state);
+    let state_bodies = report["measure"]["bodies"]
+        .as_array()
+        .expect("bodies")
+        .len();
+    assert!(
+        state_bodies < document_bodies,
+        "{state_bodies} of {document_bodies}"
+    );
+    let id = report["measure"]["state"]["id"].as_str().expect("state id");
+    assert!(
+        report["measure"]["state"]["position"]
+            .as_str()
+            .is_some_and(|position| position.starts_with("after:")),
+        "{report}"
+    );
+    assert!(
+        state.stderr.contains(&format!(
+            "note: evaluation {id} holds {state_bodies} of the {document_bodies} bodies of the \
+             document; the measurement covers only that state"
+        )),
+        "{}",
+        state.stderr
     );
 }
