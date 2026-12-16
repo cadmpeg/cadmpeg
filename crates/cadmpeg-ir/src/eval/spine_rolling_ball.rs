@@ -1520,11 +1520,11 @@ mod tests {
         use crate::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
         let mut ir = crate::CadIr::empty();
         let mut ids = [
-            SurfaceId::mint("test:sweep:left").unwrap(),
-            SurfaceId::mint("test:sweep:right").unwrap(),
+            SurfaceId::mint("test:sweep:left#0").unwrap(),
+            SurfaceId::mint("test:sweep:right#0").unwrap(),
         ];
         for (side, x) in [-3.0, 3.0].into_iter().enumerate() {
-            let curve = CurveId::mint(format!("test:sweep:curve{side}")).unwrap();
+            let curve = CurveId::mint(format!("test:sweep:curve#{side}")).unwrap();
             let geometry = if rational {
                 let poles = [
                     (1.0, 0.0),
@@ -1576,9 +1576,9 @@ mod tests {
                 parameter_range: None,
                 geometry: CurveGeometry::Solved(geometry),
             });
-            let base = crate::ids::SurfaceId::mint(format!("test:sweep:base{side}")).unwrap();
+            let base = crate::ids::SurfaceId::mint(format!("test:sweep:base#{side}")).unwrap();
             let construction =
-                ProceduralSurfaceId::mint(format!("test:sweep:construction{side}")).unwrap();
+                ProceduralSurfaceId::mint(format!("test:sweep:construction#{side}")).unwrap();
             ir.geometry.surfaces.push(Surface {
                 id: base.clone(),
                 source_object: None,
@@ -1600,7 +1600,7 @@ mod tests {
                 continue;
             }
             let construction =
-                ProceduralSurfaceId::mint(format!("test:sweep:offset{side}")).unwrap();
+                ProceduralSurfaceId::mint(format!("test:sweep:offset#{side}")).unwrap();
             ir.geometry.surfaces.push(Surface {
                 id: ids[side].clone(),
                 source_object: None,
@@ -1626,7 +1626,7 @@ mod tests {
         use crate::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
         use crate::geometry::{Curve, CurveGeometry};
         let (mut ir, ids) = swept_circle_model(2.0, 0.0, true);
-        let spine = crate::ids::CurveId::mint("test:sweep:spine").unwrap();
+        let spine = crate::ids::CurveId::mint("test:sweep:spine#0").unwrap();
         let chart = NurbsCurve::from_lanes(
             1,
             vec![0.0, 0.0, 1.0, 2.0, 2.0],
