@@ -837,6 +837,9 @@ pub(crate) fn project(
             Ok(read) => {
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
                     feature.definition.operation = read.operation;
+                    if read.thread_unread {
+                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                    }
                     selections += usize::from(read.selection_unread);
                     threads += usize::from(read.thread_unread);
                     depths += usize::from(read.thread_depth_assumed);

@@ -16,7 +16,7 @@ use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, SectionFor
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::extents::{double_slot, is, output, profile_selection, PART_CLASS};
+use crate::extents::{double_slot, is, output, profile_selection, slot, PART_CLASS};
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -33,6 +33,17 @@ const SECOND_EXTENT_AFTER_NAME_BASE: usize = 224;
 /// The extent values of an open and of a closed loft (§5.3).
 const EXTENT_OPEN: f64 = 44.0;
 const EXTENT_CLOSED: f64 = 47.0;
+
+/// Whether an extent slot of a loft with `sections` sections names an object.
+fn names_extent(object: &Object<'_>, end: usize, sections: usize) -> bool {
+    let Some(span) = sections.checked_mul(LOFT_SECTION_STRIDE) else {
+        return false;
+    };
+    [FIRST_EXTENT_AFTER_NAME_BASE, SECOND_EXTENT_AFTER_NAME_BASE]
+        .into_iter()
+        .filter_map(|base| base.checked_add(span))
+        .any(|after| slot(object, end, after).is_ok_and(|id| id != 0))
+}
 
 /// Whether the two extent slots of a loft with `sections` sections state a
 /// closed loft; `None` where a slot is empty or the slots disagree.
@@ -158,8 +169,21 @@ pub(crate) fn project(
         let id = feature_id(entry.object);
         match loft(cluster, types, ir, &id, &object, end) {
             Ok(operation) => {
+                let extent_unread = matches!(&operation, FeatureOperation::Loft(loft)
+                    if loft.shape.closed.is_none()
+                        && names_extent(&object, end, loft.sections.len()));
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                    if extent_unread {
+                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                    }
                     feature.definition.operation = operation;
+                }
+                if extent_unread {
+                    losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                        "the extent objects of loft feature object {:#x} state neither an open \
+                         nor a closed loft",
+                        entry.object
+                    )));
                 }
             }
             Err(reason) => losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
