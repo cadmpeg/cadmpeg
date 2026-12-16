@@ -848,6 +848,9 @@ pub(crate) enum SldprtLossCode {
     /// whose curve the decoder does not resolve, or their position does not
     /// project.
     DesignSketchTextUnplaced,
+    /// Sketch texts store a position off the sketch plane: their anchor is
+    /// its first two coordinates.
+    DesignSketchTextOffPlane,
     /// Sketch texts state no font or no cap height: their character format
     /// is the document's, one written earlier, or a point size.
     DesignSketchTextStyleUnread,
@@ -1260,6 +1263,7 @@ impl SldprtLossCode {
             Self::DesignSketchBlockInstanceNative => "design.sketch-block-instance-native",
             Self::DesignSketchTextOutlineDropped => "design.sketch-text-outline-dropped",
             Self::DesignSketchTextUnplaced => "design.sketch-text-unplaced",
+            Self::DesignSketchTextOffPlane => "design.sketch-text-off-plane",
             Self::DesignSketchTextStyleUnread => "design.sketch-text-style-unread",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
         }
@@ -1566,6 +1570,7 @@ impl SldprtLossCode {
             | Self::DesignSketchBlockInstanceNative
             | Self::DesignSketchTextOutlineDropped
             | Self::DesignSketchTextUnplaced
+            | Self::DesignSketchTextOffPlane
             | Self::DesignSketchTextStyleUnread
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
@@ -1748,6 +1753,7 @@ impl SldprtLossCode {
             | Self::DesignSketchBlockInstanceNative
             | Self::DesignSketchTextOutlineDropped
             | Self::DesignSketchTextUnplaced
+            | Self::DesignSketchTextOffPlane
             | Self::DesignSketchTextStyleUnread
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
@@ -2412,6 +2418,7 @@ mod tests {
                 "design.sketch-block-instance-native",
                 "design.sketch-text-outline-dropped",
                 "design.sketch-text-unplaced",
+                "design.sketch-text-off-plane",
                 "design.sketch-text-style-unread",
                 "design.sketch-dimension-unbound",
                 "design.revolve-axis-line-inferred",
