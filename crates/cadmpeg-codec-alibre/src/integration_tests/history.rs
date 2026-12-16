@@ -398,6 +398,10 @@ fn cone_history_revolves_a_triangle_a_full_turn() {
     let FeatureOperation::Revolve(revolve) = operation(ir, "R1") else {
         panic!("revolve");
     };
+    assert_eq!(
+        revolve.output.body,
+        Some(cadmpeg_ir::design::options::BodyForm::Solid)
+    );
     let Some(Span::Between { end, .. }) = &revolve.span else {
         panic!("between span");
     };
@@ -588,6 +592,10 @@ fn assert_swept_circle(bytes: &[u8], diameter: f64) {
         panic!("named path");
     };
     assert_eq!(members.as_slice().len(), 1);
+    assert_eq!(
+        sweep.output.body,
+        Some(cadmpeg_ir::design::options::BodyForm::Solid)
+    );
     assert!(sweep.guides.is_empty());
     assert!(sweep.controls.orientation.is_none());
     close(sketch_origin(ir, "Sketch1")[2], 0.0);
@@ -963,6 +971,7 @@ mod synthetic {
                     },
                 ),
             ],
+            solid_outputs: std::collections::BTreeSet::new(),
             indexed: std::collections::BTreeMap::new(),
             first_unread: None,
             losses: Vec::new(),

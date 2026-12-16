@@ -141,3 +141,11 @@ This document uses ASD-STE100 Simplified Technical English.
 **Known.** Attribute 10 of the inclusion states a flexible subassembly, and attribute 27 of the configuration lists the flexible inclusions. A hidden nested member stores true at attribute 3 and is named by the hidden list of the configuration (`alibre.md` §5.2.2). The decoder states both. The API could not suppress a nested component, and it could not move a child of a flexible instance.
 
 **Need.** A subassembly with one suppressed component, and a flexible subassembly with a moved component, with the members, the configuration lists, and the placement compared.
+
+### ALB-15. Thin extrusion, revolution, and sweep output body form
+
+**Question.** Which attributes store wall thickness and side for thin extrusion, revolution, and sweep?
+
+**Known.** Full-solid extrusion records have ten attributes: unread attributes 1, 4, 5, 6, 7, 8 and 9 hold 0, null, null, null, 2, null and false. Full-solid revolution records have ten attributes: unread attributes 1, 4, 5, 6 and 9 hold 0, null, null, 2 and false. Full-solid sweep records have eleven attributes: unread attributes 0, 1, 4, 5, 6, 7, 8, 9 and 10 hold an empty list, 0, null, null, null, false, 2, an empty sweep-entire-path condition and false. A thin form must store wall thickness. No thin specimen has been read.
+
+**Need.** Save a thin extrude, thin revolve, and thin sweep. Change wall thickness and wall side separately in each. Compare the operation attributes and parameter references.

@@ -292,6 +292,7 @@ pub(crate) struct Feature {
 pub(crate) struct History {
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) features: Vec<Feature>,
+    pub(crate) solid_outputs: std::collections::BTreeSet<u32>,
     /// The position in `features` of the state that holds each positive index
     /// of the list, which is the state number the face records of
     /// `AUTOGRAPH_DATA` give.
@@ -301,6 +302,64 @@ pub(crate) struct History {
     /// an operation the history does not hold.
     pub(crate) first_unread: Option<usize>,
     pub(crate) losses: Vec<LossNote>,
+}
+
+fn solid_output_shape(operation: &Instance, part: &Part21) -> bool {
+    let (arity, settings): (usize, Vec<(usize, Value)>) = match operation.name.as_str() {
+        "EXTRUDESKETCHOPERATION" => (
+            10,
+            vec![
+                (1, Value::Int(0)),
+                (4, Value::Null),
+                (5, Value::Null),
+                (6, Value::Null),
+                (7, Value::Int(2)),
+                (8, Value::Null),
+                (9, Value::Enum("F".into())),
+            ],
+        ),
+        "REVOLVESKETCHOPERATION" => (
+            10,
+            vec![
+                (1, Value::Int(0)),
+                (4, Value::Null),
+                (5, Value::Null),
+                (6, Value::Int(2)),
+                (9, Value::Enum("F".into())),
+            ],
+        ),
+        "SWEEPSKETCHOPERATION" => {
+            let condition = operation
+                .arg(9)
+                .and_then(Value::as_ref)
+                .and_then(|id| part.get(id));
+            if !condition.is_some_and(|record| {
+                record.name == "SWEEPENTIREPATHCONDITION"
+                    && record.args.is_empty()
+                    && record.parts.is_empty()
+            }) {
+                return false;
+            }
+            (
+                11,
+                vec![
+                    (0, Value::List(Vec::new())),
+                    (1, Value::Int(0)),
+                    (4, Value::Null),
+                    (5, Value::Null),
+                    (6, Value::Null),
+                    (7, Value::Enum("F".into())),
+                    (8, Value::Int(2)),
+                    (10, Value::Enum("F".into())),
+                ],
+            )
+        }
+        _ => return false,
+    };
+    operation.args.len() == arity
+        && settings
+            .iter()
+            .all(|(index, value)| operation.arg(*index) == Some(value))
 }
 
 struct Reader<'a> {
@@ -1561,6 +1620,20 @@ impl<'a> Reader<'a> {
             }
             other => self.unmapped(other, &name),
         };
+        if matches!(
+            kind,
+            Operation::Extrude { .. } | Operation::Revolve { .. } | Operation::Sweep { .. }
+        ) {
+            if solid_output_shape(operation, self.part) {
+                self.history.solid_outputs.insert(state.id);
+            } else {
+                self.history
+                    .losses
+                    .push(AlibreLossCode::HistoryBodyFormUnresolved.note(format!(
+                        "state {name} has operation settings outside the proven solid form"
+                    )));
+            }
+        }
         Ok(Feature {
             record: state.id,
             name,
@@ -2042,5 +2115,87 @@ ENDSEC;";
             reader.constraint(5, &sketch, &owners, &axes).unwrap(),
             Read::Unmapped(_)
         ));
+    }
+}
+
+#[cfg(test)]
+mod body_form_tests {
+    use super::*;
+
+    #[test]
+    fn an_unread_thickness_parameter_prevents_solid_output() {
+        for (name, args) in [
+            (
+                "EXTRUDESKETCHOPERATION",
+                vec![
+                    Value::List(vec![]),
+                    Value::Int(0),
+                    Value::Ref(2),
+                    Value::Ref(3),
+                    Value::Null,
+                    Value::Null,
+                    Value::Null,
+                    Value::Int(2),
+                    Value::Null,
+                    Value::Enum("F".into()),
+                ],
+            ),
+            (
+                "REVOLVESKETCHOPERATION",
+                vec![
+                    Value::List(vec![]),
+                    Value::Int(0),
+                    Value::Ref(2),
+                    Value::Ref(3),
+                    Value::Null,
+                    Value::Null,
+                    Value::Int(2),
+                    Value::Ref(7),
+                    Value::Ref(8),
+                    Value::Enum("F".into()),
+                ],
+            ),
+            (
+                "SWEEPSKETCHOPERATION",
+                vec![
+                    Value::List(vec![]),
+                    Value::Int(0),
+                    Value::Ref(2),
+                    Value::List(vec![Value::Ref(3)]),
+                    Value::Null,
+                    Value::Null,
+                    Value::Null,
+                    Value::Enum("F".into()),
+                    Value::Int(2),
+                    Value::Ref(9),
+                    Value::Enum("F".into()),
+                ],
+            ),
+        ] {
+            let mut part = Part21::default();
+            for (id, class) in [(9, "SWEEPENTIREPATHCONDITION"), (10, "DOUBLEPARAMETER")] {
+                part.instances.insert(
+                    id,
+                    Instance {
+                        id,
+                        name: class.into(),
+                        args: vec![],
+                        parts: vec![],
+                    },
+                );
+            }
+            let mut operation = Instance {
+                id: 1,
+                name: name.into(),
+                args,
+                parts: vec![],
+            };
+            assert!(solid_output_shape(&operation, &part));
+            operation.args[4] = Value::Ref(10);
+            assert!(!solid_output_shape(&operation, &part));
+            operation.args[4] = Value::Null;
+            operation.args.push(Value::Null);
+            assert!(!solid_output_shape(&operation, &part));
+        }
     }
 }

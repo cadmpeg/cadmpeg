@@ -38,7 +38,7 @@ use cadmpeg_ir::design::ops::swept::{
     Extrude, ExtrudeDirection, ExtrudeOrigin, Loft, LoftShape, Revolve, Section, SectionForm,
     SpineLimits, Sweep, SweepControls, SweepSection,
 };
-use cadmpeg_ir::design::options::{Boolean, NativeOption, NativeOptions, SolidOutput};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, NativeOption, NativeOptions, SolidOutput};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
 };
@@ -423,7 +423,11 @@ impl Projection<'_> {
         let all_read = self.history.first_unread.is_none_or(|first| first > at);
         let new_body = all_read && initial_solid(&self.history.features[..at]);
         let output = || SolidOutput {
-            body: None,
+            body: self
+                .history
+                .solid_outputs
+                .contains(&feature.record)
+                .then_some(BodyForm::Solid),
             boolean: new_body.then_some(Boolean::NewBody),
         };
         Ok(match &feature.operation {

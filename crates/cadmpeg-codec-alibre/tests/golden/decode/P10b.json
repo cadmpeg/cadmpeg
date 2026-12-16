@@ -331,6 +331,9 @@
                 "limits": {},
                 "native_options": {},
                 "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
                   "boolean": {
                     "kind": "new_body"
                   }
@@ -3354,7 +3357,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "76f0922686b93301fd2df6c1c025c3e8d723fbbfa767f0c1aa9998d0ea9ef3ba",
+    "content_digest": "e676c89d0a3fb8ac355eb856b802c4cc871c89a13187733d74678a9c3a0ce9b4",
     "decode_digest": "2601c128d7c1ce4c9e98125766216f27a1301960bb8f235d1831b92769ed246d",
     "file_digests": {},
     "retained_records": {},
