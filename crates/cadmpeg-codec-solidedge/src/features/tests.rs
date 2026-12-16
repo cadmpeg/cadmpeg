@@ -58,7 +58,8 @@ fn navigator_with_no_feature_lists_none() {
         read(&[]),
         Navigator::Features {
             last: 0,
-            listed: Vec::new()
+            listed: Vec::new(),
+            opaque_tail: false,
         }
     );
 }
@@ -73,7 +74,8 @@ fn navigator_with_one_feature_reads_its_function() {
                 object: 10,
                 kind: Kind::Function(Some("JMProtrusionFunction".into())),
                 suppressed: Some(false),
-            }]
+            }],
+            opaque_tail: false,
         }
     );
 }
@@ -670,6 +672,7 @@ fn navigator_with_extended_tail_keeps_entry_order() {
     bytes.extend_from_slice(&[0x5a; 32]);
     let extended = super::entries(&bytes).unwrap();
     assert_eq!(extended.last, original.last);
+    assert!(extended.opaque_tail && !original.opaque_tail);
     assert_eq!(extended.objects, vec![5, 4]);
     bytes.push(0);
     assert!(super::entries(&bytes).is_none());

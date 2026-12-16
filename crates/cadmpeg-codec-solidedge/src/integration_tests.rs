@@ -1573,6 +1573,51 @@ fn full_decode_reports_a_psm_stream_that_does_not_parse() {
 }
 
 #[test]
+fn full_decode_reports_the_opaque_navigator_tail() {
+    let classes = [
+        "ReferencePlaneObject",
+        "CLSID_JMPart",
+        "FeatureNavigatorObject",
+    ];
+    for tail in [0, 32] {
+        let mut objects: Vec<_> = (1..=3)
+            .map(|id| test_support::Object {
+                id,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            })
+            .collect();
+        objects.push(test_support::Object {
+            id: 10,
+            form: 1,
+            flags: 0,
+            body: test_support::part_body("JMHoleFunction"),
+        });
+        let mut body = test_support::navigator_body([1, 2, 3], &[10]);
+        body.extend(&[0x5a; 32][..tail]);
+        objects.push(test_support::Object {
+            id: 5000,
+            form: 2,
+            flags: 0,
+            body,
+        });
+        let (cluster, map) = test_support::cluster_and_map(&objects);
+        let streams = [
+            ("PSMcluster0", cluster),
+            ("PSMspacemap/0x00000000", map),
+            ("PSMtypetable", test_support::type_table(&classes, &[])),
+        ];
+        let result = decode(test_support::document(&streams));
+        assert_eq!(result.ir().design.features.len(), 1);
+        assert_eq!(
+            loss_codes(&result).contains(&"feature.navigator-tail-unread".to_owned()),
+            tail == 32
+        );
+    }
+}
+
+#[test]
 fn full_decode_reports_features_without_a_navigator() {
     let classes = ["ReferencePlaneObject", "CLSID_JMPart"];
     let objects = [

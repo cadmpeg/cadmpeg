@@ -61,7 +61,12 @@ pub(crate) enum Navigator {
     Unread,
     /// The navigator's last-feature identifier and the features in
     /// feature-tree order.
-    Features { last: u32, listed: Vec<Listed> },
+    Features {
+        last: u32,
+        listed: Vec<Listed>,
+        /// Whether an opaque block follows the final state word (§4.1).
+        opaque_tail: bool,
+    },
 }
 
 /// One listed feature: its object and what its class states of its kind.
@@ -81,10 +86,15 @@ const NAMES_STREAM: &str = "PartsLiteData";
 /// The most name code units a name record can state, with its zero.
 const NAME_UNITS_MAX: usize = 256;
 
+/// The length of the opaque block after the final state word (§4.1).
+const OPAQUE_TAIL: usize = 32;
+
 /// The navigator's last-feature identifier and its listed object identifiers.
 struct Entries {
     last: u32,
     objects: Vec<u32>,
+    /// Whether an opaque block follows the final state word (§4.1).
+    opaque_tail: bool,
 }
 
 /// What a feature object states of its kind.
@@ -121,9 +131,15 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
         }
         candidates = true;
         if let Some(entries) = entries(object.bytes) {
-            let last = entries.last;
+            let Entries {
+                last, opaque_tail, ..
+            } = entries;
             return listed(cluster, types, &entries.objects).map_or(Navigator::Unread, |listed| {
-                Navigator::Features { last, listed }
+                Navigator::Features {
+                    last,
+                    listed,
+                    opaque_tail,
+                }
             });
         }
     }
@@ -222,9 +238,11 @@ fn entries(bytes: &[u8]) -> Option<Entries> {
         }
     }
     word(bytes, &mut at)?;
-    matches!(bytes.len().checked_sub(at)?, 0 | 4 | 32).then_some(Entries {
+    let tail = bytes.len().checked_sub(at)?;
+    matches!(tail, 0 | 4 | OPAQUE_TAIL).then_some(Entries {
         last,
         objects: features,
+        opaque_tail: tail == OPAQUE_TAIL,
     })
 }
 
@@ -739,7 +757,19 @@ pub(crate) fn project<'a>(
         return Ok(());
     };
     let (last, listed) = match navigator(&cluster, &types) {
-        Navigator::Features { last, listed } => (last, listed),
+        Navigator::Features {
+            last,
+            listed,
+            opaque_tail,
+        } => {
+            if opaque_tail {
+                losses.push(SolidEdgeLossCode::FeatureNavigatorTailUnread.note(format!(
+                    "the feature navigator ends with a {OPAQUE_TAIL}-byte block that is not read; \
+                     the feature order is transferred"
+                )));
+            }
+            (last, listed)
+        }
         Navigator::Absent => {
             if has_feature_objects(&cluster, &types) {
                 losses.push(SolidEdgeLossCode::FeatureNavigatorAbsent.note(
