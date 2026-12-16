@@ -1353,6 +1353,12 @@ torus:    Y = A×X;  P = C_mm + (R + r·cos v)·(cos u · X + sin u · Y) + r·s
 
 **Type-59 BLEND_BOUND (`0x003b`)** contains the XMT, five common-header references, sense, `boundary_index` (0/1), and `blend_surface_ref` to a BLEND_SURF construction surface. The optional `0xff` after the tag is an envelope escape. The typed source record retains every field, the escape form, and the inflated-stream offset. For participating support `A`, `B.support_refs[1 - boundary_index] == A`. `B.support_refs[boundary_index]` identifies the support that closes the blend rolling-ball law at the cap.
 
+The curve of a BLEND_BOUND is the boundary of its blend surface at
+`v = boundary_index`. For a solved NURBS cache clamped at `v = 0` and `v = 1`,
+the first or last control column, with its weights, is the exact boundary
+curve of that cache. The boundary curve has the cache's u degree, knots,
+and periodicity.
+
 ### 6.4 TRIMMED_CURVE (133) and SP_CURVE (137)
 
 **TRIMMED_CURVE (133):** basis_curve ref `+19` (large-index capable → shifts later fields +2), `point_1 +21`, `point_2 +45`, `parm_1:f64 +69`, `parm_2:f64 +77`. The curve is `basis(t)` restricted to the unordered interval bounded by `parm_1` and `parm_2`. `point_1` and `point_2` are the basis evaluated at `parm_1` and `parm_2` within the linear resolution `1e-8` m; for an SP_CURVE basis, that evaluation maps the `b_curve` point through the support surface. Parameters are in the basis's native units: LINE uses meters of arc length from the stored point (×1000 for mm), CIRCLE uses radians, and B_CURVE uses knot units. When the basis is a surface pcurve, the interval belongs to the coedge's pcurve occurrence; the shared pcurve carrier retains its intrinsic parameter domain. A FIN whose `curve` is a TRIMMED_CURVE runs from `parm_1` to `parm_2`: `parm_1` is the parameter at the start of the FIN, and the coedge's pcurve use is the directed interval from `parm_1` to `parm_2`. An SP_CURVE basis with sense `-` runs against its `b_curve` parameter, so a FIN trim on it has `parm_1 > parm_2`. On a periodic pcurve basis, the interval spans at most one period and can cross the seam.

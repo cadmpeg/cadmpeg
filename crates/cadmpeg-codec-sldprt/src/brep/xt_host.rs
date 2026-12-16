@@ -463,6 +463,7 @@ fn empty_decode() -> cadmpeg_parasolid::xt::XtDecode {
         given_up: Vec::new(),
         parts: None,
         chart_edges: std::collections::BTreeMap::new(),
+        blend_boundaries: Default::default(),
         completed_rail_orders: cadmpeg_parasolid::xt::carrier::blend::CompletedRailOrders::default(
         ),
     }

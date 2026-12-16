@@ -173,6 +173,8 @@ pub struct XtDecode {
     /// blends, which the host passes to
     /// [`carrier::blend::state_blend_supports_in_rail_order`].
     pub completed_rail_orders: carrier::blend::CompletedRailOrders,
+    /// Boundaries whose curves become available after blend-cache completion.
+    pub blend_boundaries: driver::BlendBoundaries,
 }
 
 impl XtDecode {

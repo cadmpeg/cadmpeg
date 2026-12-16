@@ -979,6 +979,13 @@ impl std::fmt::Display for XtLoss {
                         "; {links} {role} link(s) to {} have no emitted carrier",
                         node_family_name(*target)
                     )?;
+                    if *target == 59 {
+                        write!(
+                            f,
+                            "; BLEND_BOUND transfer requires boundary_index 0 or 1 and a solved NURBS \
+                             blend cache clamped at v = 0 and v = 1"
+                        )?;
+                    }
                 }
                 Ok(())
             }
