@@ -238,3 +238,13 @@ fn a_side_outside_its_values_is_unread_and_unstated() {
         assert_eq!(codes(&result).len(), 2);
     }
 }
+
+#[test]
+fn unread_operands_mark_the_feature_incomplete() {
+    let result = decode(&open_profile(), &[]);
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert!(!result.report().losses.is_empty());
+}

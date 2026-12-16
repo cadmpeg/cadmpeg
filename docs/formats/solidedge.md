@@ -1680,6 +1680,13 @@ A `JMBendTable` object stores 362 bytes and one 93-byte record per bend. In
 record `k`, the `f64` at object offset 374 + 93`k` is the inside bend radius
 and the `f64` at object offset 382 + 93`k` is the bend angle pi - `a`.
 
+Unread stored operands of hems, contour flanges, unfolds, refolds and close
+corners mark the feature incomplete (`Unstated::Members`) and charge the
+operation-specific unread-field or unread-operand loss. Readable sibling
+operands remain stated. A hem side code that does not read charges
+`sheet-metal.hem-field-unread`; an unread form does not discard the readable
+inner radius, straight length or side code.
+
 ### 15.4 Hem
 
 A `CLSID_JMPart` feature with function `JMHemAssocFunction` stores these

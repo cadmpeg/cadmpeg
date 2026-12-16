@@ -93,7 +93,8 @@ fn single_hem_states_its_edge_and_stored_lengths() {
         option(options, "hem_form_code"),
         Some(NativeOption::Integer(Dimension::Literal(208)))
     ));
-    assert_eq!(codes(&result), ["sheet-metal.hem-field-unread"]);
+    // The side slot is absent; the second note states the native form.
+    assert_eq!(codes(&result), ["sheet-metal.hem-field-unread"; 2]);
 }
 
 #[test]
@@ -120,13 +121,13 @@ fn an_unreadable_edge_is_unread_and_the_hem_is_still_stated() {
     let result = decode(&Operand::BlankEdge, &[(96, Slot::Double(208.0))]);
     let (hem, _) = hem(&result);
     assert!(matches!(hem.edges.picks, Picks::Unread));
-    // The edge, the radius, the straight length and the native form.
+    // The edge, radius, straight length, side and native form.
     assert_eq!(
         codes(&result)
             .iter()
             .filter(|code| *code == "sheet-metal.hem-field-unread")
             .count(),
-        4
+        5
     );
 }
 
@@ -139,6 +140,9 @@ fn a_missing_form_slot_gives_a_form_without_a_code() {
     assert_eq!(
         codes(&result),
         [
+            "sheet-metal.hem-field-unread",
+            "sheet-metal.hem-field-unread",
+            "sheet-metal.hem-field-unread",
             "sheet-metal.hem-field-unread",
             "sheet-metal.hem-field-unread"
         ]
@@ -158,7 +162,7 @@ fn a_non_positive_stored_length_is_unread() {
     let (_, options) = hem(&result);
     assert!(option(options, "hem_inner_radius").is_none());
     assert!(option(options, "hem_straight_length").is_some());
-    assert_eq!(codes(&result).len(), 2);
+    assert_eq!(codes(&result).len(), 3);
 }
 
 #[test]
@@ -233,4 +237,45 @@ fn loop_forms_keep_both_bends_and_the_sweep() {
         };
         assert!((value.get() - 2.7).abs() <= EPS_VALUE);
     }
+}
+
+#[test]
+fn a_missing_form_keeps_readable_lengths_and_side() {
+    let result = decode(
+        &Operand::Edge(EdgeSpec::default()),
+        &[
+            (124, Slot::Double(1.0)),
+            (208, Slot::Double(0.003)),
+            (236, Slot::Double(0.008)),
+        ],
+    );
+    let (_, options) = hem(&result);
+    assert!(option(options, "hem_inner_radius").is_some());
+    assert!(option(options, "hem_straight_length").is_some());
+    assert!(option(options, "hem_side_code").is_some());
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+}
+
+#[test]
+fn a_missing_side_marks_the_hem_incomplete_and_reports_the_slot() {
+    let result = decode(
+        &Operand::Edge(EdgeSpec::default()),
+        &[
+            (96, Slot::Double(208.0)),
+            (208, Slot::Double(0.003)),
+            (236, Slot::Double(0.008)),
+        ],
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("side code does not read")));
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
 }

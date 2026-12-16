@@ -5,10 +5,10 @@
 //! stated.
 //!
 //! The inner radius, the straight length and the side code are native options
-//! of every form. A side slot that does not read is left out.
+//! of every form.
 //!
 //! A slot that does not read adds `sheet-metal.hem-field-unread` and leaves its
-//! field unstated; the hem is still stated. Stored lengths are metres; the
+//! field unstated and marks the feature incomplete. Stored lengths are metres; the
 //! design states millimetres.
 
 use cadmpeg_core::text::NonBlankString;
@@ -93,6 +93,7 @@ pub(crate) fn project(
     losses: &mut Vec<LossNote>,
 ) {
     for (entry, object, end) in features_of(cluster, types, listed, FUNCTION) {
+        let loss_start = losses.len();
         let edges = match edges(cluster, types, &object, end) {
             Ok(edges) => edges,
             Err(reason) => {
@@ -105,26 +106,40 @@ pub(crate) fn project(
             }
         };
         let mut native_options = NativeOptions::new();
+        for (name, after, what) in [
+            ("hem_inner_radius", hem_slots::RADIUS, "inner radius"),
+            (
+                "hem_straight_length",
+                hem_slots::STRAIGHT,
+                "straight length",
+            ),
+        ] {
+            match double_slot(cluster, types, &object, end, after, what) {
+                Ok(metres) => {
+                    length_option(&mut native_options, name, metres, losses, entry);
+                }
+                Err(reason) => unread(losses, entry, &reason),
+            }
+        }
+        if let Some(side) = double_slot(cluster, types, &object, end, hem_slots::SIDE, "side")
+            .ok()
+            .and_then(code_of)
+        {
+            if let Some(key) = option_key("hem_side_code") {
+                native_options.insert(key, NativeOption::Integer(Dimension::Literal(side)));
+            }
+        } else {
+            unread(
+                losses,
+                entry,
+                "the side code does not read as a whole number",
+            );
+        }
         let form = match double_slot(cluster, types, &object, end, hem_slots::FORM, "form") {
             Ok(code) => match code_of(code) {
                 Some(n) => {
                     if let Some(key) = option_key("hem_form_code") {
                         native_options.insert(key, NativeOption::Integer(Dimension::Literal(n)));
-                    }
-                    for (name, after, what) in [
-                        ("hem_inner_radius", hem_slots::RADIUS, "inner radius"),
-                        (
-                            "hem_straight_length",
-                            hem_slots::STRAIGHT,
-                            "straight length",
-                        ),
-                    ] {
-                        match double_slot(cluster, types, &object, end, after, what) {
-                            Ok(metres) => {
-                                length_option(&mut native_options, name, metres, losses, entry);
-                            }
-                            Err(reason) => unread(losses, entry, &reason),
-                        }
                     }
                     if matches!(n, 211 | 213) {
                         for (name, after) in [
@@ -153,16 +168,6 @@ pub(crate) fn project(
                             None => unread(losses, entry, "the sweep angle does not read"),
                         }
                     }
-                    if let Some(side) =
-                        double_slot(cluster, types, &object, end, hem_slots::SIDE, "side")
-                            .ok()
-                            .and_then(code_of)
-                    {
-                        if let Some(key) = option_key("hem_side_code") {
-                            native_options
-                                .insert(key, NativeOption::Integer(Dimension::Literal(side)));
-                        }
-                    }
                     if is(code, FORM_SINGLE) {
                         "solidedge:hem-single".to_owned()
                     } else {
@@ -186,6 +191,7 @@ pub(crate) fn project(
         let Some(form) = NonBlankString::new(form) else {
             continue;
         };
+        let incomplete = losses.len() != loss_start;
         losses.push(SolidEdgeLossCode::SheetMetalHemFieldUnread.note(format!(
             "the hem of feature object {entry:#x} states its form natively; its length, gap, \
              side and position are not stated"
@@ -207,6 +213,9 @@ pub(crate) fn project(
         }));
         let id = feature_id(entry);
         if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+            if incomplete {
+                feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+            }
             feature.definition.operation = operation;
         }
     }

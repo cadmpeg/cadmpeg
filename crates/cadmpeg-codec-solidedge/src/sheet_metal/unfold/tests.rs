@@ -288,3 +288,13 @@ fn proxy_with_frame(body: &[u8]) -> Vec<u8> {
     bytes.extend_from_slice(body);
     bytes
 }
+
+#[test]
+fn unread_operands_mark_the_feature_incomplete() {
+    let result = decode("JMUnfoldFunction");
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert!(!result.report().losses.is_empty());
+}

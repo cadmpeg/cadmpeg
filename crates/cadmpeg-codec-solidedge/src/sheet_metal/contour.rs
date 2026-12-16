@@ -51,6 +51,7 @@ pub(crate) fn project(
     losses: &mut Vec<LossNote>,
 ) {
     for (entry, object, end) in features_of(cluster, types, listed, FUNCTION) {
+        let loss_start = losses.len();
         let id = feature_id(entry);
         let profile = match profile_of(ir, &id)
             .ok_or_else(|| "the profile is not a stated sketch".to_owned())
@@ -170,6 +171,12 @@ pub(crate) fn project(
             }
             Ok(kind) => unread(losses, entry, &format!("the extent kind {kind} is not 13")),
             Err(reason) => unread(losses, entry, &reason),
+        }
+        let incomplete = losses.len() != loss_start;
+        if incomplete {
+            if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+            }
         }
         if !has_profile {
             if let Some(FeatureOperation::Unresolved {

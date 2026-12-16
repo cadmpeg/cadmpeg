@@ -106,6 +106,7 @@ pub(crate) fn project(
             };
             let id = feature_id(entry);
             if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                 feature.definition.operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
                     kind,
                     native_options,

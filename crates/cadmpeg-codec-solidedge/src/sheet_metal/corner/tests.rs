@@ -200,3 +200,13 @@ fn corner_parameters_are_independent_of_selection_direction() {
         assert_eq!(native_options, expected);
     }
 }
+
+#[test]
+fn unread_operands_mark_the_feature_incomplete() {
+    let result = decode(&[(180, Slot::Double(0.004))]);
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert!(!result.report().losses.is_empty());
+}

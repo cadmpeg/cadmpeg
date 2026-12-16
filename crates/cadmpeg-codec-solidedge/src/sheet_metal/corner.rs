@@ -34,6 +34,7 @@ pub(crate) fn project(
     losses: &mut Vec<LossNote>,
 ) {
     for (entry, object, end) in features_of(cluster, types, listed, FUNCTION) {
+        let loss_start = losses.len();
         let code = |after: usize, what: &str| {
             let stored = double_slot(cluster, types, &object, end, after, what)?;
             code_of(stored)
@@ -83,12 +84,13 @@ pub(crate) fn project(
             }
         }
         let id = feature_id(entry);
-        let Some(FeatureOperation::Native { native_options, .. }) = ir
-            .design
-            .features
-            .iter_mut()
-            .find(|f| f.id == id)
-            .map(|feature| &mut feature.definition.operation)
+        let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) else {
+            continue;
+        };
+        if losses.len() != loss_start {
+            feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+        }
+        let FeatureOperation::Native { native_options, .. } = &mut feature.definition.operation
         else {
             continue;
         };
