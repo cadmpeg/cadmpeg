@@ -220,12 +220,13 @@ pub(crate) struct SketchEntityUse {
 pub(crate) enum Helper {
     /// A text's record; a point record whose selector has bit 0 set; or a
     /// point record of type 2 or 19. Such a point stays a point of the sketch
-    /// where a curve that stays ends or centres on it.
+    /// where a curve that stays ends or centres on it, and is no position of
+    /// a hole.
     Stated,
     /// A point record of type 6 or 8 (open item EV-253): no point of the
     /// sketch where no curve that stays ends or centres on it, nothing names
-    /// it, and no hole, pattern, sweep or sheet metal feature picks the
-    /// whole sketch.
+    /// it, and no pattern, sweep or sheet metal feature picks the whole
+    /// sketch. It is no position of a hole.
     PointType,
 }
 

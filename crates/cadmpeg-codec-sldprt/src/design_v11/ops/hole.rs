@@ -206,7 +206,7 @@ impl<'a> Reader<'a> {
         let mut points = HashMap::new();
         let mut helpers = HashSet::new();
         for entity in self.context.entities {
-            if self.context.stated_points.contains(&entity.id) {
+            if self.context.helper_points.contains(&entity.id) {
                 helpers.extend(
                     entity
                         .native_ref
@@ -288,7 +288,7 @@ impl<'a> Reader<'a> {
         for entity in context.entities {
             if entity.sketch != sketch
                 || entity.construction == Some(true)
-                || context.stated_points.contains(&entity.id)
+                || context.helper_points.contains(&entity.id)
             {
                 continue;
             }
@@ -322,13 +322,15 @@ impl<'a> Reader<'a> {
         )
     }
 
-    /// The explicitly owned points of a spatial position sketch.
+    /// The explicitly owned points of a spatial position sketch, other than
+    /// its helper point records.
     fn spatial_hole_points(
         &self,
         position: &records::Feature,
     ) -> Option<cadmpeg_ir::design::selection::OrderedSelection> {
         use crate::design_v11::sketch::pick;
         use crate::records::SketchInputKind;
+        use crate::resolved_features::sketch_lists::{helper_record, SketchRecordLists};
         use cadmpeg_ir::design::ops::sketch::SpatialCurve;
 
         let feature = self.context.features.get(&position.id)?;
@@ -345,14 +347,25 @@ impl<'a> Reader<'a> {
             return None;
         }
         let spatial = first;
+        let owner = position.id.as_str();
         let markers = self
             .context
             .read
             .lanes
             .iter()
             .filter(|lane| lane.configuration == spatial.configuration)
-            .flat_map(|lane| &lane.sketch_entities)
-            .filter(|marker| marker.feature_ref.as_deref() == Some(position.id.as_str()));
+            .flat_map(|lane| {
+                let lists = SketchRecordLists::new(&lane.native_payload);
+                lane.sketch_entities.iter().filter(move |marker| {
+                    marker.feature_ref.as_deref() == Some(owner)
+                        && usize::try_from(marker.offset())
+                            .ok()
+                            .and_then(|offset| {
+                                helper_record(&lane.native_payload, &lists, offset, None)
+                            })
+                            .is_none()
+                })
+            });
         let mut points = HashMap::new();
         for entity in &spatial.entities {
             if entity.construction == Some(true)

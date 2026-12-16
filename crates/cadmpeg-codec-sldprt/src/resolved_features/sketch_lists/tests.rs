@@ -908,16 +908,32 @@ fn a_projected_record_leading_the_curve_run_keeps_the_list() {
     );
 }
 
+/// A sketch of points alone, with projected records after them, frames its
+/// point records: each reads as a point whatever its u32 at +17, and one
+/// whose selector has bit 0 set is a helper.
 #[test]
-fn projected_records_alone_frame_no_list() {
+fn a_sketch_of_points_alone_frames_its_point_records() {
     let mut payload = vec![0; 7];
-    header(&mut payload, 1);
+    header(&mut payload, 2);
     let first = point(&mut payload, 0.0, 0.0);
+    let open = point(&mut payload, 0.01, 0.0);
+    payload[first + 17] = 2;
+    payload[open + SELECTOR] = 5;
     payload.extend_from_slice(&0u32.to_le_bytes());
-    projected(&mut payload);
+    let outside = projected(&mut payload);
     projected(&mut payload);
     let lists = SketchRecordLists::new(&payload);
-    assert_eq!(lists.record(first), None);
+    assert_eq!(lists.record(first), Some(ListedRecord::Point));
+    assert_eq!(lists.record(open), Some(ListedRecord::Point));
+    assert_eq!(lists.record(outside), None);
+    assert_eq!(
+        listed_geometry(&payload, first, &millimetres),
+        expected(SketchGeometryDefinition::Point {
+            position: Point2::new(0.0, 0.0)
+        })
+    );
+    assert_eq!(helper(&payload, first), None);
+    assert_eq!(helper(&payload, open), Some(Helper::Stated));
 }
 
 #[test]

@@ -39,6 +39,8 @@ struct Case<'a> {
     /// The configuration of the sketch.
     configuration: Option<&'a str>,
     selected: Option<Selected>,
+    /// The helper kind of the point record at sketch (0, 0).
+    helper: Option<crate::design_read::sketches::Helper>,
 }
 
 /// What the decoder reads of the hole of a case.
@@ -220,14 +222,18 @@ fn seen(case: &Case<'_>) -> Seen {
         .into_iter()
         .enumerate()
     {
-        read.sketch_entities.push(SketchEntity::new(
+        let mut entity = SketchEntity::new(
             SketchEntityId::mint(format!("synthetic:test:sketch-entity#{key}")).unwrap(),
             id.clone(),
             SketchGeometry::try_from(SketchGeometryDefinition::Point {
                 position: Point2::new(u, v),
             })
             .unwrap(),
-        ));
+        );
+        if [u, v] == [0.0, 0.0] {
+            entity.helper = case.helper;
+        }
+        read.sketch_entities.push(entity);
     }
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects
@@ -278,6 +284,24 @@ fn points_with_no_face_of_the_last_hole_stay_positions_and_are_noted() {
     assert!(whole_sketch(&seen.hole.positions));
     assert!(seen.witnessed);
     assert!(!seen.unread.contains(UNSURE));
+}
+
+/// A helper point record is no position of the hole, so the solid drills
+/// every position.
+#[test]
+fn a_helper_point_with_no_face_of_the_hole_is_no_position() {
+    use crate::design_read::sketches::Helper;
+    for helper in [Helper::Stated, Helper::PointType] {
+        let seen = seen(&Case {
+            drilled: TWO_OF_THREE,
+            own: true,
+            helper: Some(helper),
+            ..Case::default()
+        });
+        assert!(whole_sketch(&seen.hole.positions), "{helper:?}");
+        assert!(!seen.witnessed, "{helper:?}");
+        assert!(!seen.unread.contains(UNSURE), "{helper:?}");
+    }
 }
 
 #[test]

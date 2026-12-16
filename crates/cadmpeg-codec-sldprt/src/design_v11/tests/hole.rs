@@ -880,8 +880,39 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
     use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
     use cadmpeg_ir::math::Point3;
 
+    /// A framed sketch of two spatial point records, the second of point
+    /// type `8`: the payload and the offsets of the two records.
+    fn spatial_points() -> (Vec<u8>, [usize; 2]) {
+        let mut payload = vec![0; 7];
+        payload.extend_from_slice(&2u32.to_le_bytes());
+        payload.extend_from_slice(&[0; 6]);
+        payload.extend_from_slice(&1u32.to_le_bytes());
+        let mut offsets = [0; 2];
+        for (offset, point_type) in offsets.iter_mut().zip([1u16, 8]) {
+            *offset = payload.len();
+            payload.extend_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
+            payload.extend_from_slice(&[0xff; 8]);
+            payload.extend_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+            payload.extend_from_slice(&[0; 14]);
+            payload.extend_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+            payload.extend_from_slice(&[0, 0]);
+            payload.extend_from_slice(&4u16.to_le_bytes());
+            payload.extend_from_slice(&[0; 9]);
+            payload.extend_from_slice(&1.0f64.to_le_bytes());
+            payload.extend_from_slice(&[0; 8]);
+            payload.extend_from_slice(&0x0eu16.to_le_bytes());
+            for value in [0.001f64, 0.002, 0.003] {
+                payload.extend_from_slice(&value.to_le_bytes());
+            }
+            payload.extend_from_slice(&point_type.to_le_bytes());
+            payload.extend_from_slice(&[0; 80]);
+        }
+        (payload, offsets)
+    }
+
     fn positions(
         (missing, duplicate, other_configuration, indexed): (bool, bool, bool, bool),
+        helper: bool,
     ) -> Picks<cadmpeg_ir::design::selection::Ordered> {
         let ir = part_with_history(
             br#"<Keywords Name="Part"><Sketch Name="Position" id="7"/><Feature Name="Hole1" id="9"/></Keywords>"#,
@@ -921,6 +952,23 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         .with_test_identity(indexed.then_some(1), None);
         marker.feature_ref = Some(position_id.clone());
         let marker_id = marker.id().to_owned();
+        let mut helper_marker = None;
+        if helper {
+            let (payload, [point, helper_point]) = spatial_points();
+            lane.native_payload = payload.into();
+            marker = marker.with_test_position(0, u64::try_from(point).unwrap());
+            let mut extra = SketchInputEntity::new(
+                "synthetic:test:marker#helper",
+                "lane",
+                2,
+                u64::try_from(helper_point).unwrap(),
+                SketchInputKind::Point,
+            )
+            .with_test_identity(Some(2), None);
+            extra.feature_ref = Some(position_id.clone());
+            helper_marker = Some(extra.id().to_owned());
+            lane.sketch_entities.push(extra);
+        }
         lane.sketch_entities.push(marker);
         let mut anchor = SketchInputEntity::new(
             "synthetic:test:marker#anchor",
@@ -974,6 +1022,16 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
                 .with_native_ref(Some(marker_id.clone())),
             );
         }
+        if let Some(helper_marker) = helper_marker {
+            read.spatial_sketch_entities.push(
+                SpatialSketchEntity::new(
+                    SpatialSketchEntityId::mint("synthetic:test:spatial-entity#helper").unwrap(),
+                    spatial.clone(),
+                    geometry.clone(),
+                )
+                .with_native_ref(Some(helper_marker)),
+            );
+        }
         if duplicate {
             read.spatial_sketch_entities.push(
                 SpatialSketchEntity::new(
@@ -1014,19 +1072,27 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         points.picks.clone()
     }
 
-    let Picks::Named(points) = positions((false, false, false, true)) else {
+    let Picks::Named(points) = positions((false, false, false, true), false) else {
         panic!("named point")
     };
     assert!(
         matches!(&points.as_slice()[0].target, PickTarget::SpatialSketchEntity(id) if id.as_str() == "synthetic:test:spatial-entity#point")
     );
-    assert_eq!(positions((true, false, false, true)), Picks::Unread);
-    assert_eq!(positions((false, true, false, true)), Picks::Unread);
+    assert_eq!(positions((true, false, false, true), false), Picks::Unread);
+    assert_eq!(positions((false, true, false, true), false), Picks::Unread);
     assert_eq!(
-        positions((false, false, true, true)),
+        positions((false, false, true, true), false),
         Picks::Named(points.clone())
     );
-    assert_eq!(positions((false, false, false, false)), Picks::Unread);
+    assert_eq!(
+        positions((false, false, false, false), false),
+        Picks::Unread
+    );
+    assert_eq!(
+        positions((false, false, false, true), true),
+        Picks::Named(points.clone()),
+        "a point record of type 8 is no position"
+    );
 }
 
 #[test]

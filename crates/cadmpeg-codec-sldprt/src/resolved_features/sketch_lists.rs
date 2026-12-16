@@ -391,11 +391,10 @@ pub(crate) fn curve_record_markers(lane: &FeatureInputLane) -> HashSet<&str> {
 }
 
 /// The sketch whose first point record is `heads[first]`: the 14-byte header
-/// before it states *N*, the *N* heads from there are point records (or
-/// records projected from outside the sketch), and the next head is a curve
-/// record or a record projected from outside the sketch. The curve list is
-/// the run of curve records and projected records from there, up to its last
-/// curve record.
+/// before it states *N*, and the *N* heads from there are point records (or
+/// records projected from outside the sketch). The curve list is the run of
+/// curve records and projected records after them, up to its last curve
+/// record; a sketch of points alone has none.
 fn sketch_at(payload: &[u8], heads: &[usize], first: usize) -> Option<SketchRecordList> {
     let head = *heads.get(first)?;
     let header = head.checked_sub(SKETCH_HEADER_LEN)?;
@@ -424,10 +423,11 @@ fn sketch_at(payload: &[u8], heads: &[usize], first: usize) -> Option<SketchReco
         .collect::<Vec<_>>();
     // Projected records stand among the curve records; the list ends at its
     // last curve record.
-    let last = run
+    let len = run
         .iter()
-        .rposition(|&curve| curve_record(payload, curve))?;
-    let curves = run.get(..=last)?.to_vec();
+        .rposition(|&curve| curve_record(payload, curve))
+        .map_or(0, |last| last + 1);
+    let curves = run.get(..len)?.to_vec();
     Some(SketchRecordList {
         points: points.to_vec(),
         curves,
@@ -698,7 +698,7 @@ pub(super) fn construction_record(payload: &[u8], offset: usize) -> bool {
 /// curve record is none: those with selector bit 0 set are open item EV-27.
 /// An external record (`sgExtEnt_c` at +35) is none. `classes` names the
 /// classes of the lane's archive by index.
-pub(super) fn helper_record(
+pub(crate) fn helper_record(
     payload: &[u8],
     lists: &SketchRecordLists,
     offset: usize,

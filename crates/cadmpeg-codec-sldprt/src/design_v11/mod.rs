@@ -892,6 +892,7 @@ pub(crate) fn project(
     design.evaluations.extend(between.evaluations);
     design.names = NameTable::from(table);
     let (left_out, relations) = sketch::leave_out(&mut design, &sketches.helpers);
+    sketch::name_hole_positions(&mut design, &sketches.helper_points);
     if !left_out.is_empty() {
         losses.push(SldprtLossCode::DesignSketchHelperLeftOut.note(format!(
             "{} sketch points and text records that state a helper (a text's record, a \
