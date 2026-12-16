@@ -242,10 +242,6 @@ fn a_fixed_line_tail_states_fixed_only_after_a_unit_auxiliary_normal() {
     for value in [1.0f64, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 0.0, 0.0] {
         compact.extend_from_slice(&value.to_le_bytes());
     }
-    compact.push(1);
-    compact.extend_from_slice(&12u32.to_le_bytes());
-    compact.extend_from_slice(&[0; 6]);
-    compact.extend_from_slice(&[0; 13]);
     fixed_tail(&mut compact);
     bytes.extend_from_slice(&compact);
     let (curves, losses, _) = decode_two_curves(&bytes, sibling_start, [41, 42]);
@@ -1184,4 +1180,34 @@ fn an_ellipse_tail_follows_the_payload_in_each_record_form() {
         assert_eq!(curve.construction, Some(true));
         assert!(codes.is_empty());
     }
+}
+
+#[test]
+fn a_compact_planar_centerline_line_decodes_construction_at_the_72_byte_tail() {
+    let build = |record_index: u32, centerline: u8| {
+        let mut bytes = curve_record(record_index);
+        bytes.truncate(133);
+        for value in [0.0f64, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for reference in [10u32, 11] {
+            bytes.push(1);
+            bytes.extend_from_slice(&reference.to_le_bytes());
+            bytes.extend_from_slice(&[0; 6]);
+        }
+        bytes.extend_from_slice(&[centerline, 0, 0, 0, 1, 0, 0]);
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.push(0);
+        bytes
+    };
+    let mut bytes = build(41, 1);
+    let sibling_start = bytes.len();
+    bytes.extend_from_slice(&build(42, 0));
+    let (curves, _, _) = decode_two_curves(&bytes, sibling_start, [41, 42]);
+    assert!(matches!(
+        curves[0].geometry,
+        Some(SketchCurveGeometry::Line { .. })
+    ));
+    assert_eq!(curves[0].construction, Some(true));
+    assert_eq!(curves[1].construction, Some(false));
 }
