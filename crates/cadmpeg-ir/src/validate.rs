@@ -157,9 +157,8 @@ impl Scope<'_> {
     }
 }
 
-/// The work of one validation pass. It may run more than once: a pass that
-/// ran on a worker thread runs again on the caller's context when its
-/// charges cannot be replayed there.
+/// The work of one validation pass.
+#[cfg(test)]
 type PassFn<'p> = Box<dyn Fn(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError> + 'p>;
 
 /// The work of a pass that may run on a worker thread.
@@ -171,6 +170,7 @@ enum Work<'p> {
     /// On any thread.
     Shared(SharedPassFn<'p>),
     /// On the calling thread only.
+    #[cfg(test)]
     Local(PassFn<'p>),
 }
 
@@ -209,6 +209,7 @@ impl<'p> Pass<'p> {
     }
 
     /// A pass that runs on the calling thread.
+    #[cfg(test)]
     fn local(
         families: &'static [&'static str],
         run: impl Fn(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError> + 'p,
@@ -248,6 +249,7 @@ impl<'p> Pass<'p> {
     fn run(&self, ctx: &DecodeContext<'_>, findings: &mut Vec<Finding>) -> Result<(), CodecError> {
         match &self.work {
             Work::Shared(run) => run(ctx, findings),
+            #[cfg(test)]
             Work::Local(run) => run(ctx, findings),
         }
     }
@@ -383,12 +385,22 @@ fn run_passes_on(
     }
     let rest = &passes[next..];
     let checkpoint = ctx.checkpoint();
+    #[cfg(test)]
     let mut shared: Vec<(usize, bool, &SharedPassFn<'_>)> = rest
         .iter()
         .enumerate()
         .filter_map(|(at, pass)| match &pass.work {
             Work::Shared(run) => Some((at, pass.reads.is_some(), run)),
             Work::Local(_) => None,
+        })
+        .collect();
+    #[cfg(not(test))]
+    let mut shared: Vec<(usize, bool, &SharedPassFn<'_>)> = rest
+        .iter()
+        .enumerate()
+        .map(|(at, pass)| {
+            let Work::Shared(run) = &pass.work;
+            (at, pass.reads.is_some(), run)
         })
         .collect();
     // A verdict run skips the passes not yet started once one decides it,
@@ -433,8 +445,10 @@ fn run_passes_on(
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .append(&mut ran);
     };
+    #[cfg(test)]
     let run_local_in_join = matches!(scope, Scope::Verdict(_));
     cadmpeg_core::parallelism::join_pool(schedule.workers.min(shared.len()), &worker_fn, || {
+        #[cfg(test)]
         if run_local_in_join {
             for (at, pass) in rest.iter().enumerate() {
                 if let Work::Local(run) = &pass.work {
@@ -456,6 +470,7 @@ fn run_passes_on(
     }
     for (at, result) in results.into_iter().enumerate() {
         match result {
+            #[cfg(test)]
             None if matches!(rest[at].work, Work::Local(_)) && !run_local_in_join => {
                 if run_serial(ctx, scope, &rest[at], findings)? {
                     return Ok(());
@@ -522,7 +537,7 @@ fn validate_model_with_index<'ir>(
     let _depth = ctx.enter_nested("IR neutral validation")?;
 
     let mut findings = Vec::new();
-    let design_records = std::rc::Rc::new(design::records::DesignRecords::new(ir));
+    let design_records = std::sync::Arc::new(design::records::DesignRecords::new(ir));
     // Built by the first pass that reads stored states.
     let state_records = std::sync::OnceLock::new();
     let states = || -> &std::sync::Arc<design::states::States<'_>> {
@@ -576,7 +591,7 @@ fn validate_model_with_index<'ir>(
         Pass::plain(&["geometry_payloads"], |findings| {
             geometry_payloads::check_tessellations_with(ids, states(), findings);
         }),
-        Pass::local(&["products"], |ctx, findings| {
+        Pass::new(&["products"], |ctx, findings| {
             products::check_products_with(ctx, ir, &design_records, findings)
         }),
         Pass::plain(&["physics"], |findings| {
@@ -615,11 +630,11 @@ fn validate_model_with_index<'ir>(
         })
         .reading(|finding| finding.check == Check::ReferentialIntegrity)
         .first(),
-        Pass::local(&["products"], |ctx, findings| {
+        Pass::new(&["products"], |ctx, findings| {
             let matchers = design::matching::Matchers::shared(std::sync::Arc::clone(states()));
             process::check_design_and_process_with(
                 ctx,
-                std::rc::Rc::clone(&design_records),
+                std::sync::Arc::clone(&design_records),
                 ids,
                 &matchers,
                 findings,
@@ -628,7 +643,8 @@ fn validate_model_with_index<'ir>(
         // A dangling design reference that an earlier design Error of its
         // record names, and a design finding equal to an earlier one, are not
         // reported again.
-        .reading(|finding| finding.check == Check::Design),
+        .reading(|finding| finding.check == Check::Design)
+        .first(),
     ];
     run_passes(ctx, scope, passes, record_count(ir), &mut findings)?;
 
@@ -796,8 +812,55 @@ fn validate_with_annotations<'a>(
     additional: impl IntoIterator<Item = &'a str>,
     model: impl FnOnce(&DecodeContext<'_>) -> Result<ValidationReport, CodecError>,
 ) -> Result<ValidationReport, CodecError> {
+    let mut staged: Vec<&str> = additional.into_iter().collect();
+    staged.sort_unstable();
+    let all_ids = IndexWithStaged { index: ids, staged };
+    if record_count(ids.ir()) >= EAGER_RECORDS && cadmpeg_core::parallelism() > 1 {
+        let checkpoint = ctx.checkpoint();
+        let ann_out = std::sync::Mutex::new(None);
+        let ann_task = || {
+            let arena = DecodeArena::new();
+            let ann_ctx = checkpoint.resume(&arena);
+            let mut findings = Vec::new();
+            let result = check_annotations(
+                &ann_ctx,
+                ids.native_view(),
+                annotations,
+                &all_ids,
+                &mut findings,
+            );
+            *ann_out
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some((result, findings, ann_ctx.take_trace()));
+        };
+        let mut report = cadmpeg_core::parallelism::join_pool(1, &ann_task, || model(ctx))?;
+        if let Some((Ok(()), mut ann_findings, trace)) = ann_out
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            if ctx.accept_trace(&trace) {
+                report.findings.append(&mut ann_findings);
+                return Ok(report);
+            }
+        }
+        check_annotations(
+            ctx,
+            ids.native_view(),
+            annotations,
+            &all_ids,
+            &mut report.findings,
+        )?;
+        return Ok(report);
+    }
     let mut report = model(ctx)?;
-    validate_annotations(ctx, ids, annotations, additional, &mut report.findings)?;
+    check_annotations(
+        ctx,
+        ids.native_view(),
+        annotations,
+        &all_ids,
+        &mut report.findings,
+    )?;
     Ok(report)
 }
 
