@@ -2635,6 +2635,8 @@ mod support_pair {
     pub(super) const ZEROS_AT: usize = 32;
     pub(super) const VERSION_AT: usize = 36;
     pub(super) const TAIL_AT: usize = 40;
+    /// How much nearer the fields after the lead stand below 10000.
+    pub(super) const NEAR: usize = 4;
 }
 
 /// Zero bytes before the four f64 of a face-support block: twelve, or eight in
@@ -2657,21 +2659,40 @@ fn support_tail(r: &Reader<'_>, at: usize) -> Option<usize> {
     }
 }
 
-/// The length of the zero bytes before the four f64, when the block at the
-/// read position holds two i32 -12345 after the frame of its lead: eight zero
-/// bytes and a u32 word, then zero bytes or the frame zero bytes, i32 -1 and
-/// zero bytes.
-fn support_pair_tail(r: &Reader<'_>) -> Option<usize> {
+/// The bytes up to the four f64, when the block at the read position holds two
+/// i32 -12345 after the frame of its lead: eight zero bytes and a u32 word, then
+/// zero bytes or the frame zero bytes, i32 -1 and zero bytes. Below 10000 the
+/// lead holds four zero bytes, and the version can be a handle-block version.
+fn support_pair_len(r: &Reader<'_>) -> Option<usize> {
+    if let Some(len) = support_pair_len_at(r, 0, false) {
+        return Some(len);
+    }
+    if before_named_string(r) {
+        support_pair_len_at(r, support_pair::NEAR, true)
+    } else {
+        None
+    }
+}
+
+/// [`support_pair_len`] for a block whose fields after the lead stand `near` bytes nearer; a
+/// handle-block version stands in place of the version number when `handle_version` is set.
+fn support_pair_len_at(r: &Reader<'_>, near: usize, handle_version: bool) -> Option<usize> {
     let p = r.p;
-    let frame = r.zeros(p + support_pair::FRAME_AT, support_pair::FRAME.len())
-        || r.eq(p + support_pair::FRAME_AT, &support_pair::FRAME);
-    if r.zeros(p, support_pair::LEAD_ZEROS)
+    let frame = r.zeros(p + support_pair::FRAME_AT - near, support_pair::FRAME.len())
+        || r.eq(p + support_pair::FRAME_AT - near, &support_pair::FRAME);
+    let version = p + support_pair::VERSION_AT - near;
+    let versioned = isver(r, version) || (handle_version && is_handle_block_version(r, version));
+    if r.zeros(p, support_pair::LEAD_ZEROS - near)
         && frame
-        && r.eq(p + support_pair::PAIR_AT, &M12345[..support_pair::PAIR_LEN])
-        && r.zeros(p + support_pair::ZEROS_AT, 4)
-        && isver(r, p + support_pair::VERSION_AT)
+        && r.eq(
+            p + support_pair::PAIR_AT - near,
+            &M12345[..support_pair::PAIR_LEN],
+        )
+        && r.zeros(p + support_pair::ZEROS_AT - near, 4)
+        && versioned
     {
-        support_tail(r, p + support_pair::TAIL_AT)
+        support_tail(r, p + support_pair::TAIL_AT - near)
+            .map(|tail| support_pair::TAIL_AT - near + tail)
     } else {
         None
     }
@@ -2739,8 +2760,8 @@ pub(crate) fn support(r: &mut Reader<'_>, st: i64) -> Res<V> {
             r.expect_bytes(&zeros12_then(&[0xff; 4]), "support -1")?;
         }
     } else {
-        if let Some(tail) = support_pair_tail(r) {
-            r.p += support_pair::TAIL_AT + tail;
+        if let Some(len) = support_pair_len(r) {
+            r.p += len;
             if st == 1 {
                 for _ in 0..4 {
                     r.f64()?;

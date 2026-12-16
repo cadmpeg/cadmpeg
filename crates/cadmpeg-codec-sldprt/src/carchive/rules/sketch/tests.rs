@@ -1074,6 +1074,8 @@ mod named_edge_tail;
 
 mod external_names;
 
+mod face_support;
+
 mod linear_pattern_tail;
 
 mod compact_mirror_plane;
