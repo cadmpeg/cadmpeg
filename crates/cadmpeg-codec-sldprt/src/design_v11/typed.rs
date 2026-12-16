@@ -483,6 +483,24 @@ fn sketch_notes(sketches: &Sketches) -> Vec<LossNote> {
             listed(sketches.ambiguous.iter().cloned()),
         )));
     }
+    if !sketches.repeated.is_empty() {
+        notes.push(SldprtLossCode::DesignSketchCurveRepeated.note(format!(
+                "{} sketch curves whose state 0 record repeats a state 1 curve record of their \
+             sketch leave the design for that curve, with the {} relations that tie the two \
+             records: {}",
+                sketches.repeated.len(),
+                sketches
+                    .repeated
+                    .iter()
+                    .map(|repeat| repeat.relations.len())
+                    .sum::<usize>(),
+                listed(sketches.repeated.iter().map(|repeat| format!(
+                    "{} for {}",
+                    repeat.dropped.as_str(),
+                    repeat.kept.as_str()
+                ))),
+            )));
+    }
     if !single_point.is_empty() {
         notes.push(
             SldprtLossCode::DesignSketchRelationSinglePoint.note(format!(

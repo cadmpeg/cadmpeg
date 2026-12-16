@@ -880,6 +880,18 @@ pub(crate) fn project(
     design.evaluations.extend(states.evaluations);
     design.evaluations.extend(between.evaluations);
     design.names = NameTable::from(table);
+    let (left_out, relations) = sketch::leave_out(&mut design, &sketches.helpers);
+    if !left_out.is_empty() {
+        losses.push(SldprtLossCode::DesignSketchHelperLeftOut.note(format!(
+            "{} sketch points and curves whose record states a helper, a curve record with \
+             selector bit 0 set or a point record of type 2, 6, 8 or 19, that nothing in the \
+             design names leave the design, with the {} native relations without a value \
+             that name only them: {}",
+            left_out.len(),
+            relations.len(),
+            typed::listed(left_out.iter().map(|id| id.as_str().to_owned())),
+        )));
+    }
     let mut annotations = AnnotationBuilder::resume(between.annotations);
     for (feature, path) in &inferred {
         annotations.field_exactness(feature, *path, Exactness::Inferred)?;

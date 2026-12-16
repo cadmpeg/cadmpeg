@@ -224,6 +224,9 @@ pub(crate) enum SldprtLossCode {
     SketchBitmapOwnershipAssumed,
     /// A framed list curve drops a constraint-owning reading of +17 (DI-77).
     SketchListedCurveRelationDropped,
+    /// A curve record of curve type `2` states a spline whose fit-point
+    /// list, knot vector or control points do not read as a NURBS curve.
+    SketchSplineRecordUnread,
     /// Native sketch relation has no projected neutral constraint.
     SketchRelationUnprojected,
     /// Native sketch relation is claimed by multiple neutral objects.
@@ -809,6 +812,14 @@ pub(crate) enum SldprtLossCode {
     /// coincidence: the point states the coincidence, and the design holds
     /// no relation record for it.
     DesignSketchRelationSinglePoint,
+    /// Sketch points and curves whose record states a helper, a curve record
+    /// with selector bit 0 set or a point record of type 2, 6, 8 or 19, that
+    /// no relation, profile, feature or name names: the design leaves them out.
+    DesignSketchHelperLeftOut,
+    /// Sketch curves whose state `0` record repeats a state `1` curve record
+    /// of the same sketch: the design keeps the state `1` curve, and the
+    /// relations that tie the two records state nothing.
+    DesignSketchCurveRepeated,
     /// Sketch relations with no typed relation of their operands and value:
     /// they state their native kind.
     DesignSketchRelationNative,
@@ -922,6 +933,7 @@ impl SldprtLossCode {
             Self::SketchListedLineConstructionAssumed => "sketch.listed-line-construction-assumed",
             Self::SketchBitmapOwnershipAssumed => "sketch.bitmap-ownership-assumed",
             Self::SketchListedCurveRelationDropped => "sketch.listed-curve-relation-dropped",
+            Self::SketchSplineRecordUnread => "sketch.spline-record-unread",
             Self::SketchHandleUnresolved => "sketch.handle-unresolved",
             Self::SketchPlacementUnread => "sketch.placement-unread",
             Self::SketchLineDegenerate => "sketch.line-degenerate",
@@ -1209,6 +1221,8 @@ impl SldprtLossCode {
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
             Self::DesignSketchLocusAmbiguous => "design.sketch-locus-ambiguous",
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
+            Self::DesignSketchHelperLeftOut => "design.sketch-helper-left-out",
+            Self::DesignSketchCurveRepeated => "design.sketch-curve-repeated",
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
             Self::DesignSketchBlockInstanceNative => "design.sketch-block-instance-native",
@@ -1328,6 +1342,7 @@ impl SldprtLossCode {
             | Self::SketchListedLineConstructionAssumed
             | Self::SketchBitmapOwnershipAssumed
             | Self::SketchListedCurveRelationDropped
+            | Self::SketchSplineRecordUnread
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchRelationMultiplyProjected
@@ -1506,6 +1521,8 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusUnplaced
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
+            | Self::DesignSketchHelperLeftOut
+            | Self::DesignSketchCurveRepeated
             | Self::DesignSketchRelationNative
             | Self::DesignSketchBlockInstanceNative
             | Self::DesignSketchEntityNative
@@ -1679,6 +1696,8 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusUnplaced
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
+            | Self::DesignSketchHelperLeftOut
+            | Self::DesignSketchCurveRepeated
             | Self::DesignSketchRelationNative
             | Self::DesignSketchBlockInstanceNative
             | Self::DesignSketchEntityNative
@@ -1808,6 +1827,7 @@ impl SldprtLossCode {
             | Self::SketchListedLineConstructionAssumed
             | Self::SketchBitmapOwnershipAssumed
             | Self::SketchListedCurveRelationDropped
+            | Self::SketchSplineRecordUnread
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchDimensionRepeated
@@ -2101,6 +2121,7 @@ mod tests {
                 "sketch.listed-line-construction-assumed",
                 "sketch.bitmap-ownership-assumed",
                 "sketch.listed-curve-relation-dropped",
+                "sketch.spline-record-unread",
                 "sketch.relation-unprojected",
                 "sketch.relation-multiply-projected",
                 "sketch.dimension-class-unknown",
@@ -2329,6 +2350,8 @@ mod tests {
                 "design.sketch-locus-unplaced",
                 "design.sketch-locus-ambiguous",
                 "design.sketch-relation-single-point",
+                "design.sketch-helper-left-out",
+                "design.sketch-curve-repeated",
                 "design.sketch-relation-native",
                 "design.sketch-entity-native",
                 "design.sketch-block-instance-native",

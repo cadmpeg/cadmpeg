@@ -46,8 +46,8 @@ use super::relation_geometry::{declared_entity_handle_circular_marker, owned_rel
 use super::relation_loci::same_dimension_length;
 use super::scalars::FeatureObjectNames;
 use super::sketch_lists::{
-    construction_record, listed_entity, off_chord_arc, unchecked_record_conflict, ChordConflict,
-    FramedCurve, ListedEntity, SketchRecordLists,
+    construction_record, helper_record, listed_entity, off_chord_arc, unchecked_record_conflict,
+    ChordConflict, FramedCurve, ListedEntity, SketchRecordLists,
 };
 use super::sketch_projection::is_profile_stream_sketch;
 use super::stream_readings::{
@@ -2897,6 +2897,9 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     if read {
                         entity.read_construction(construction);
                     }
+                    entity.helper = index_from_u64(marker.offset()).is_some_and(|offset| {
+                        helper_record(&lane.native_payload, record_lists, offset)
+                    });
                     if let Some(loss) = listed
                         .as_ref()
                         .and_then(|listed| listed.index_basis_loss.clone())

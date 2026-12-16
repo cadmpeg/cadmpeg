@@ -182,6 +182,10 @@ pub(crate) struct SketchEntity {
     pub(crate) endpoint_refs: Vec<String>,
     /// The id of the center record of an arc or a circle.
     pub(crate) center_ref: Option<String>,
+    /// The record states a helper that is no sketch entity of its own: a
+    /// curve record whose selector has bit 0 set, or a point record of type
+    /// 2, 6, 8 or 19.
+    pub(crate) helper: bool,
     pub(crate) geometry: SketchGeometry,
 }
 
@@ -197,6 +201,7 @@ impl SketchEntity {
             geometry_ref: None,
             endpoint_refs: Vec::new(),
             center_ref: None,
+            helper: false,
             geometry,
         }
     }

@@ -10,8 +10,10 @@
 //! clockwise arc. A curve record of state `0` stands outside the sketch's
 //! profile. A marker whose record is one of these records takes its geometry
 //! from the record (`docs/formats/sldprt.md` §2, "A marker whose record is a
-//! point record or a curve record").
+//! point record or a curve record"). A curve record of curve type `2` states a
+//! spline by its knot vector and control points.
 
+use super::lane_cache::LaneScanCache;
 use super::SKETCH_ANGLE_TOLERANCE;
 use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::layout::{
@@ -21,6 +23,7 @@ use crate::layout::{
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputLane, SketchInputEntity};
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -97,6 +100,33 @@ const LINE_TYPE_MASK: i32 = 0xffff;
 const PLANAR_POINT_MASKS: [u16; 6] = [0x12, 0x13, 0x16, 0x1a, 0x1e, 0x1f];
 /// A point record's coordinate masks that write three coordinates.
 const SPATIAL_POINT_MASKS: [u16; 2] = [0x0e, 0x0f];
+/// Where the u16 point type follows the two coordinates of a point record.
+const PLANAR_POINT_TYPE: usize = 18;
+/// Where the u16 point type follows the three coordinates of a point record.
+const SPATIAL_POINT_TYPE: usize = 26;
+/// The point types of the point records that state no sketch point: `2` the
+/// point a full circle runs through, `6` and `8` helper points, and `19` an
+/// end of an infinite line.
+const HELPER_POINT_TYPES: [u16; 4] = [2, 6, 8, 19];
+/// The sense word of a spline: curve type `2` in its low half.
+const SPLINE_SENSE: i32 = 2;
+/// Where a spline record's fit-point list object starts after its fields
+/// start: past the sense word and a u16 `4`.
+const SPLINE_POINT_LIST: usize = SENSE + 6;
+/// The class declaration mark before a fit-point list's class name.
+const CLASS_DECLARATION: [u8; 2] = [0xff, 0xff];
+/// The bit of a u16 that marks a class reference or a handle reference.
+const REFERENCE_BIT: u16 = 0x8000;
+/// The length of one handle reference of a fit-point list.
+const FIT_POINT_HANDLE_LEN: usize = 12;
+/// The two u16 flags and the u32 after a fit-point list.
+const FIT_POINT_LIST_TAIL: usize = 8;
+/// The two f64 `-1000` after a fit-point list.
+const F64_MINUS_THOUSAND: [u8; 8] = [0, 0, 0, 0, 0, 0x40, 0x8f, 0xc0];
+/// Where a spline's u32 knot count stands after its second f64 `-1000`.
+const SPLINE_KNOT_COUNT: usize = 62;
+/// The length of one control point: f64 x, y and z in metres.
+const CONTROL_POINT_LEN: usize = 24;
 
 /// A curve record's sense word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,6 +243,11 @@ impl SketchRecordLists {
             .range(range)
             .filter(|(_, (_, place))| *place != RecordPlace::Point)
             .map(|(&offset, _)| offset)
+    }
+
+    /// The offsets of every curve record of every list.
+    fn curves(&self) -> impl Iterator<Item = usize> + '_ {
+        self.curves_in(0..usize::MAX)
     }
 
     /// Whether a curve record starts at `offset`.
@@ -662,6 +697,152 @@ pub(super) fn construction_record(payload: &[u8], offset: usize) -> bool {
         .is_some_and(|selector| selector & SELECTOR_CONSTRUCTION_BIT != 0)
 }
 
+/// Whether the listed record at `offset` states a helper that is no sketch
+/// entity of its own: a record whose selector has bit 0 set, or a point
+/// record of type 2, 6, 8 or 19.
+pub(super) fn helper_record(payload: &[u8], lists: &SketchRecordLists, offset: usize) -> bool {
+    if lists.record(offset).is_none() {
+        return false;
+    }
+    if offset
+        .checked_add(SELECTOR)
+        .and_then(|at| View::u16_le_at(payload, at))
+        .is_some_and(|selector| selector & SELECTOR_OPEN_BIT != 0)
+    {
+        return true;
+    }
+    point_type(payload, offset).is_some_and(|kind| HELPER_POINT_TYPES.contains(&kind))
+}
+
+/// The u16 point type of the point record at `offset`, after its coordinates.
+fn point_type(payload: &[u8], offset: usize) -> Option<u16> {
+    if curve_fields(payload, offset).is_some() {
+        return None;
+    }
+    let (fields, mask) = point_fields(payload, offset)?;
+    let after = if SPATIAL_POINT_MASKS.contains(&mask) {
+        SPATIAL_POINT_TYPE
+    } else {
+        PLANAR_POINT_TYPE
+    };
+    View::u16_le_at(payload, fields.checked_add(after)?)
+}
+
+/// The knot vector and control points of a spline record, in metres.
+#[derive(Debug, Clone, PartialEq)]
+struct SplineRecord {
+    degree: u32,
+    knots: Vec<f64>,
+    poles: Vec<[f64; 2]>,
+}
+
+/// The spline of the curve record at `offset` when its sense word is `2`:
+/// the fit-point list object (a class declaration or a class reference, a u16
+/// count and that many 12-byte handle references), two u16 flags and a u32,
+/// two f64 `-1000`, and 62 bytes later a u32 knot count, the knots, a u32
+/// control point count and the control points. The degree is the knot count
+/// less the control point count less one. `None` when the record states no
+/// spline; the reason when its spline does not read.
+fn spline_record(payload: &[u8], offset: usize) -> Option<Result<SplineRecord, &'static str>> {
+    let fields = curve_fields(payload, offset)?;
+    if View::i32_le_at(payload, fields.checked_add(SENSE)?)? != SPLINE_SENSE {
+        return None;
+    }
+    Some(read_spline(payload, fields))
+}
+
+fn read_spline(payload: &[u8], fields: usize) -> Result<SplineRecord, &'static str> {
+    const TRUNCATED: &str = "the record ends inside its spline";
+    let u16_at = |at: usize| View::u16_le_at(payload, at).ok_or(TRUNCATED);
+    let u32_at = |at: usize| {
+        View::u32_le_at(payload, at)
+            .and_then(|count| usize::try_from(count).ok())
+            .ok_or(TRUNCATED)
+    };
+    let f64_at = |at: usize| View::f64_le_at(payload, at).ok_or(TRUNCATED);
+    let add = |at: usize, len: usize| at.checked_add(len).ok_or(TRUNCATED);
+    let mut at = add(fields, SPLINE_POINT_LIST)?;
+    if payload.get(at..add(at, 2)?) == Some(&CLASS_DECLARATION[..]) {
+        let name = usize::from(u16_at(add(at, 4)?)?);
+        at = add(at, 6 + name)?;
+    } else if u16_at(at)? & REFERENCE_BIT != 0 {
+        at = add(at, 2)?;
+    } else {
+        return Err("no fit-point list object follows the curve type");
+    }
+    let fit_points = usize::from(u16_at(at)?);
+    at = add(at, 2)?;
+    for _ in 0..fit_points {
+        if u16_at(at)? & REFERENCE_BIT == 0 || View::i32_le_at(payload, add(at, 4)?) != Some(-1) {
+            return Err("a fit point is no handle reference");
+        }
+        at = add(at, FIT_POINT_HANDLE_LEN)?;
+    }
+    at = add(at, FIT_POINT_LIST_TAIL)?;
+    for _ in 0..2 {
+        if payload.get(at..add(at, 8)?) != Some(&F64_MINUS_THOUSAND[..]) {
+            return Err("no two f64 -1000 follow the fit-point list");
+        }
+        at = add(at, 8)?;
+    }
+    at = add(at, SPLINE_KNOT_COUNT)?;
+    let knot_count = u32_at(at)?;
+    at = add(at, 4)?;
+    let mut knots = Vec::new();
+    for _ in 0..knot_count {
+        knots.push(f64_at(at)?);
+        at = add(at, 8)?;
+    }
+    if knots.iter().any(|knot| !knot.is_finite()) || knots.windows(2).any(|pair| pair[1] < pair[0])
+    {
+        return Err("the knot vector is not finite and non-decreasing");
+    }
+    let pole_count = u32_at(at)?;
+    at = add(at, 4)?;
+    let mut poles = Vec::new();
+    for _ in 0..pole_count {
+        let [x, y, z] = [0, 8, 16].map(|field| add(at, field).and_then(f64_at));
+        let (x, y, z) = (x?, y?, z?);
+        if !(x.is_finite() && y.is_finite() && z.abs() <= EPS_PLANE_OFFSET_M) {
+            return Err("a control point lies off the sketch plane");
+        }
+        poles.push([x, y]);
+        at = add(at, CONTROL_POINT_LEN)?;
+    }
+    let degree = knot_count
+        .checked_sub(pole_count)
+        .and_then(|rest| rest.checked_sub(1))
+        .filter(|&degree| degree >= 1)
+        .and_then(|degree| u32::try_from(degree).ok())
+        .ok_or("the knot and control point counts give no degree of at least 1")?;
+    Ok(SplineRecord {
+        degree,
+        knots,
+        poles,
+    })
+}
+
+/// One loss for each spline record of `lanes` whose spline does not read.
+pub(crate) fn report_unread_splines(
+    lanes: &[FeatureInputLane],
+    cache: &LaneScanCache<'_>,
+    losses: &mut Vec<LossNote>,
+) {
+    for lane in lanes {
+        let Some(cached) = cache.get(lane) else {
+            continue;
+        };
+        for offset in cached.record_lists().curves() {
+            if let Some(Err(reason)) = spline_record(&lane.native_payload, offset) {
+                losses.push(SldprtLossCode::SketchSplineRecordUnread.note(format!(
+                    "Sketch curve record at {offset} of lane {} states a spline that gives no sketch curve: {reason}",
+                    lane.id
+                )));
+            }
+        }
+    }
+}
+
 /// The entity a listed record gives the marker that stands on it.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ListedEntity {
@@ -701,9 +882,11 @@ pub(crate) enum ChordConflict {
     /// centre index: an ellipse.
     Ellipse,
     /// The record's sense word has a curve type other than `0` and is not
-    /// `1` or `-1`.
+    /// `1`, `-1` or `2`.
     OtherSense(i32),
-    /// The record is an arc, and the line comes from a reading that does not
+    /// The record's sense word is `2`, and its spline does not read.
+    SplineUnread(&'static str),
+    /// The record is an arc or a spline, and the line comes from a reading that does not
     /// compare the two.
     Unchecked,
 }
@@ -727,8 +910,9 @@ impl std::fmt::Display for ChordConflict {
                 f,
                 "has sense word {sense}, which reads as neither a line nor an arc"
             ),
+            Self::SplineUnread(reason) => write!(f, "states a spline that does not read: {reason}"),
             Self::Unchecked => f.write_str(
-                "states an arc, and the line comes from a reading that does not compare the record with it",
+                "states an arc or a spline, and the line comes from a reading that does not compare the record with it",
             ),
         }
     }
@@ -826,6 +1010,38 @@ fn read_listed_entity(
             index_basis_loss: point_record_index_basis_loss(payload, offset),
         }))
     };
+    if let Some(spline) = spline_record(payload, offset) {
+        let spline = match spline {
+            Ok(spline) => spline,
+            Err(reason) => return Some(Err(ChordConflict::SplineUnread(reason))),
+        };
+        let endpoints = if selector & SELECTOR_OPEN_BIT == 0 {
+            let fields = curve_fields(payload, offset)?;
+            let index = |at: usize| {
+                let index = usize::from(View::u16_le_at(payload, fields.checked_add(at)?)?);
+                sketch.point(index).filter(|&point| owns(point))
+            };
+            Some([index(0)?, index(2)?])
+        } else {
+            None
+        };
+        let points = spline
+            .poles
+            .into_iter()
+            .map(project)
+            .collect::<Option<Vec<_>>>()?;
+        let Ok(curve) = PcurveNurbs::new(
+            spline.degree,
+            spline.knots,
+            PcurveNurbsPoles::Polynomial { points },
+            false,
+        ) else {
+            return Some(Err(ChordConflict::SplineUnread(
+                "the knots and control points form no NURBS curve",
+            )));
+        };
+        return entity(SketchGeometry::nurbs(curve), endpoints, None);
+    }
     let (start, end, center, counterclockwise) = match curve_form(payload, offset) {
         None => return unread_form_conflict(payload, offset).map(Err),
         Some(CurveForm::Line { start, end }) => {
@@ -911,7 +1127,7 @@ fn read_listed_entity(
 
 /// The conflict of the listed curve record at `offset` with a line that a
 /// reading other than [`listed_entity`] gave its marker: [`ChordConflict::Unchecked`]
-/// for an arc record and the form conflict for a record whose form
+/// for an arc or a spline record and the form conflict for a record whose form
 /// [`curve_form`] does not read. `None` when the offset starts no listed
 /// curve record or the record states a line.
 pub(crate) fn unchecked_record_conflict(
@@ -930,13 +1146,19 @@ pub(crate) fn unchecked_record_conflict(
 }
 
 /// The conflict of a curve record that [`curve_form`] does not read: `None`
-/// when the low half of its sense word is `0`, and otherwise by its sense
-/// word and selector.
+/// when the low half of its sense word is `0`, [`ChordConflict::Unchecked`]
+/// for a spline that reads, and otherwise by its sense word and selector.
 fn unread_form_conflict(payload: &[u8], offset: usize) -> Option<ChordConflict> {
     let fields = curve_fields(payload, offset)?;
     let sense = View::i32_le_at(payload, fields.checked_add(SENSE)?)?;
     if sense & LINE_TYPE_MASK == 0 {
         return None;
+    }
+    if sense == SPLINE_SENSE {
+        return Some(match read_spline(payload, fields) {
+            Ok(_) => ChordConflict::Unchecked,
+            Err(reason) => ChordConflict::SplineUnread(reason),
+        });
     }
     if sense != COUNTERCLOCKWISE && sense != CLOCKWISE {
         return Some(ChordConflict::OtherSense(sense));
