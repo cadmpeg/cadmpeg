@@ -4172,11 +4172,25 @@
         "inclusions": [
           {
             "guid": "5D0E9423-DD53-4DC1-A153-05891E5704BF",
-            "id": "alibre:model:inclusion#5D0E9423-DD53-4DC1-A153-05891E5704BF"
+            "id": "alibre:model:inclusion#5D0E9423-DD53-4DC1-A153-05891E5704BF",
+            "members": [
+              {
+                "guid": "2ED3443E-1FED-4E76-9A5F-EDE315570D05",
+                "record": 100,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "615DEADA-B1A9-4459-9ACB-07C2D227EEEC",
-            "id": "alibre:model:inclusion#615DEADA-B1A9-4459-9ACB-07C2D227EEEC"
+            "id": "alibre:model:inclusion#615DEADA-B1A9-4459-9ACB-07C2D227EEEC",
+            "members": [
+              {
+                "guid": "D0FB3E3D-4A76-4BC2-9D12-7FBAF31D6E26",
+                "record": 101,
+                "target": null
+              }
+            ]
           }
         ],
         "mesh_surface_sentinels": [],
@@ -4267,18 +4281,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "assembly.member-guid-unmapped",
-            "kind": "object_records_untransferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "2 inclusion(s) list 2 member(s) that state 2 GUID(s) (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of a subassembly); the occurrence carries the GUID of its inclusion only",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "source.record-extensions-unprojected",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
@@ -4296,7 +4298,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component asm_box: streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "component asm_box: streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -4380,7 +4382,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component asm_cylinder: streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "component asm_cylinder: streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -5457,7 +5459,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "136f200f2c7e5d7cbc0756c01da00240aea22dce14271cd9af81b917be00eb1d",
+    "content_digest": "a5a880e1b040b1e7b639fa2de28840b10038e3830985144911b2965b12642a14",
     "decode_digest": "30c1986989047bfb06a16990a47ebcc6add85ae072d668e9955567e65c7be860",
     "file_digests": {},
     "retained_records": {},

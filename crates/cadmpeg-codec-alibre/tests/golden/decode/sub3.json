@@ -4206,15 +4206,36 @@
         "inclusions": [
           {
             "guid": "90437689-1321-4D72-808E-BBA8FDCF945A",
-            "id": "alibre:model:inclusion#90437689-1321-4D72-808E-BBA8FDCF945A"
+            "id": "alibre:model:inclusion#90437689-1321-4D72-808E-BBA8FDCF945A",
+            "members": [
+              {
+                "guid": "C441B953-E343-49AE-B0A8-CF95C40DEE97",
+                "record": 102,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "CF5629DF-5543-44AA-A1F5-BA196D3BC4D1",
-            "id": "alibre:model:inclusion#CF5629DF-5543-44AA-A1F5-BA196D3BC4D1"
+            "id": "alibre:model:inclusion#CF5629DF-5543-44AA-A1F5-BA196D3BC4D1",
+            "members": [
+              {
+                "guid": "9900A340-590E-48C3-A1F3-5267C729AE71",
+                "record": 101,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "F2F4FEA6-87A2-4381-994D-CD88EAF5A9DB",
-            "id": "alibre:model:inclusion#F2F4FEA6-87A2-4381-994D-CD88EAF5A9DB"
+            "id": "alibre:model:inclusion#F2F4FEA6-87A2-4381-994D-CD88EAF5A9DB",
+            "members": [
+              {
+                "guid": "2B71B8A1-6C5D-47DE-95C1-78BC0764F30B",
+                "record": 100,
+                "target": null
+              }
+            ]
           }
         ],
         "mesh_surface_sentinels": [],
@@ -4305,18 +4326,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "assembly.member-guid-unmapped",
-            "kind": "object_records_untransferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "3 inclusion(s) list 3 member(s) that state 3 GUID(s) (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of a subassembly); the occurrence carries the GUID of its inclusion only",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "source.record-extensions-unprojected",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
@@ -4334,7 +4343,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component asm_box: streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "component asm_box: streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -4418,7 +4427,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component asm_cylinder: streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "component asm_cylinder: streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -5495,7 +5504,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "f8f1453b6071240180bd93881b0a499582a0451ebda8aad75d80c640ae7ead51",
+    "content_digest": "3ab613bd2d2bf6a0853d3577e30e4c648b56a737bc50b1ae1b736e7c3dcf3822",
     "decode_digest": "00ce2719cd98942ccd85a72a548125189f93c01d44edd24f3d88e1b212e33ef3",
     "file_digests": {},
     "retained_records": {},
