@@ -33,7 +33,7 @@ const EPS_REVOLVE_ANGLE_RAD: f64 = 1e-9;
 
 /// A revolve, its name, the line its axis picks, and how many of its
 /// sketch's lines lie on the axis.
-type AxisPick = (FeatureId, Option<String>, SketchEntityId, usize);
+type AxisPick = (FeatureId, Option<String>, Option<SketchEntityId>, usize);
 
 /// What the revolves of a part state with a loss.
 #[derive(Default)]
@@ -41,6 +41,9 @@ pub(super) struct Losses {
     profiles: Profiles,
     /// The revolves whose stored axis picks a line of their profile sketch.
     inferred: Vec<AxisPick>,
+    /// The revolves whose stored axis picks a line of their profile sketch
+    /// other than the line their axis reference names.
+    disagrees: Vec<AxisPick>,
     /// The revolves whose axis no record stores and which lies on a line of
     /// their profile sketch.
     derived: Vec<AxisPick>,
@@ -60,6 +63,13 @@ impl Losses {
              record stores; the decoder does not read which entity the record's axis reference \
              names",
             &self.inferred,
+        );
+        let disagrees = axis_lines(
+            SldprtLossCode::DesignRevolveAxisLineIndexDisagrees,
+            "pick, as their axis, the line of their profile sketch that lies on the axis their \
+             record stores; the line that the axis reference names by its position among the \
+             sketch's line records does not lie on that axis",
+            &self.disagrees,
         );
         let derived = axis_lines(
             SldprtLossCode::DesignRevolveAxisDerived,
@@ -102,10 +112,12 @@ impl Losses {
                 ),
             ))
         });
-        [inferred, derived, differs, unchecked, sense, off_plane]
-            .into_iter()
-            .flatten()
-            .collect()
+        [
+            inferred, disagrees, derived, differs, unchecked, sense, off_plane,
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 }
 
@@ -128,7 +140,8 @@ fn axis_lines(code: SldprtLossCode, what: &str, revolves: &[AxisPick]) -> Option
             format!(
                 "{} ({}{among})",
                 named(feature, name.as_deref()),
-                line.as_str()
+                line.as_ref()
+                    .map_or("no line on the axis", SketchEntityId::as_str)
             )
         })),
     )))
@@ -141,6 +154,9 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
     let input = objects.revolutions.inputs.get(&record.id);
     let stored = input.and_then(RevolutionInput::turned_axis);
     let sensed = stored.is_some() && input.is_some_and(|input| input.sense.is_some());
+    let named = input
+        .and_then(|input| input.line)
+        .filter(|_| stored.is_some());
     let profile = reader.profile_record();
     let sketch = reader.profile_sketch();
     let derived = match (&stored, profile, &sketch) {
@@ -155,6 +171,7 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
     let axis = reader.axis(
         stored.as_ref().or(derived.as_ref()),
         stored.is_some(),
+        named,
         sketch.as_ref(),
     );
     let two_sided = record
@@ -287,14 +304,16 @@ impl<'a> Reader<'a> {
     }
 
     /// The axis `axis`, which a record stores where `stored`: its value, and a
-    /// `Coincident` pick of the line of `sketch` that lies on it, a
-    /// construction line before a profile line. A derived axis is stated
-    /// only where such a line lies on it, and no axis is stated outside the
-    /// plane of `sketch`.
+    /// `Coincident` pick of the line of `sketch` that lies on it. The pick is
+    /// the line at position `named` among the line records of `sketch` where
+    /// that line lies on the axis, else a construction line before a profile
+    /// line. A derived axis is stated only where such a line lies on it, and
+    /// no axis is stated outside the plane of `sketch`.
     fn axis(
         &mut self,
         axis: Option<&AxisValue>,
         stored: bool,
+        named: Option<u16>,
         sketch: Option<&SketchId>,
     ) -> Option<Construction<kinds::Axis>> {
         let context = self.context;
@@ -307,22 +326,40 @@ impl<'a> Reader<'a> {
             }
             return None;
         };
-        let mut construction = match lines.first() {
+        let record = named
+            .zip(sketch)
+            .and_then(|(position, sketch)| line_record(sketch, position, context));
+        let read = record.and_then(|record| lines.iter().find(|(line, _)| line.id == record.id));
+        let picked = read.or(lines.first());
+        let pick = (
+            self.feature.id.clone(),
+            self.feature.name.clone(),
+            picked.map(|(line, _)| line.id.clone()),
+            lines.len(),
+        );
+        let revolves = &mut self.out.revolves;
+        let noted = match (read, record, picked) {
+            (Some(_), _, _) | (None, _, None) => None,
+            (None, Some(_), Some(_)) => Some(&mut revolves.disagrees),
+            (None, None, Some(_)) if stored => Some(&mut revolves.inferred),
+            (None, None, Some(_)) => Some(&mut revolves.derived),
+        };
+        if let Some(noted) = noted {
+            noted.push(pick);
+        }
+        if read.is_none() && picked.is_some() {
+            self.inferred(if stored {
+                "definition.operation.value.axis.inputs"
+            } else {
+                "definition.operation.value.axis"
+            });
+        }
+        let mut construction = match picked {
             Some((line, along)) => {
                 let mut construction =
                     coincident(Self::picked(PickTarget::SketchEntity(line.id.clone())));
                 if let [input] = construction.inputs.as_mut_slice() {
                     input.reversed = (!along).then_some(true);
-                }
-                let id = self.feature.id.clone();
-                let pick = (id, self.feature.name.clone(), line.id.clone(), lines.len());
-                let revolves = &mut self.out.revolves;
-                if stored {
-                    revolves.inferred.push(pick);
-                    self.inferred("definition.operation.value.axis.inputs");
-                } else {
-                    revolves.derived.push(pick);
-                    self.inferred("definition.operation.value.axis");
                 }
                 construction
             }
@@ -376,6 +413,62 @@ fn on_axis<'a>(
         .collect::<Vec<_>>();
     lines.sort_by_key(|(entity, _)| entity.construction != Some(true));
     Some(lines)
+}
+
+/// The line of `sketch` at `position` among its line records in stored
+/// order. Every line of the sketch has a stored record in one lane. A line
+/// without a stored record, or an entity whose curve is unsolved, leaves the
+/// positions unknown.
+fn line_record<'a>(
+    sketch: &SketchId,
+    position: u16,
+    context: &'a Context<'_>,
+) -> Option<&'a SketchEntity<Planar>> {
+    let mut lines = Vec::new();
+    for entity in context
+        .entities
+        .iter()
+        .filter(|entity| &entity.sketch == sketch)
+    {
+        if is_line(entity)? {
+            lines.push((stored_record(entity)?, entity));
+        }
+    }
+    let (lane, _) = lines.first()?.0;
+    if lines.iter().any(|((other, _), _)| *other != lane) {
+        return None;
+    }
+    lines.sort_by_key(|((_, offset), _)| *offset);
+    lines.get(usize::from(position)).map(|(_, entity)| *entity)
+}
+
+/// Whether `entity` is a line, where its curve is known.
+fn is_line(entity: &SketchEntity<Planar>) -> Option<bool> {
+    let curve = match &entity.definition {
+        EntityDefinition::Free(curve) => Some(curve),
+        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
+    };
+    Some(matches!(curve?, PlanarCurve::Line { .. }))
+}
+
+/// The lane key and the lane offset of the stored record of the sketch
+/// entity `entity`: its marker record, or the curve-list record its id names.
+fn stored_record(entity: &SketchEntity<Planar>) -> Option<(&str, u64)> {
+    let (lane, offset) = match entity.native_ref.as_ref() {
+        Some(marker) => marker
+            .as_str()
+            .strip_prefix("sldprt:feature-input:sketch-entity#")?
+            .rsplit_once(':')?,
+        None => {
+            let rest = entity
+                .id
+                .as_str()
+                .strip_prefix("sldprt:model:sketch-entity#markers:")?;
+            let (feature, offset) = rest.rsplit_once(":record:")?;
+            (feature.split_once(':')?.0, offset)
+        }
+    };
+    Some((lane, offset.parse().ok()?))
 }
 
 /// A sketch's plane in model space.

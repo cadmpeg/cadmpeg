@@ -20,12 +20,15 @@ const COMPACT_COMPONENT_PLANE_RECORD_LEN: usize = 138;
 type PlaneFrame = (Point3, Vector3, Vector3);
 
 /// A component frame record: the feature number at +0, zero where it names
-/// none, the end of the record and the sketch frame it stores.
+/// none, the end of the record, the sketch frame it stores, and whether its
+/// second frame turns the first by a half turn about the u-axis or the
+/// v-axis, which marks a sketch whose normal points into the face it lies on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ComponentFrame {
     source: u32,
     end: usize,
     frame: PlaneFrame,
+    inward: bool,
 }
 
 pub(crate) struct CompactReferencePlaneIndex {
@@ -287,6 +290,21 @@ impl CompactReferencePlaneIndex {
         }
         unique(context_start)
     }
+
+    /// Whether the component frame records of the lane that store `frame`
+    /// turn it by a half turn about its u-axis or its v-axis: the normal of
+    /// such a sketch points into the face it lies on (`sldprt.md` §2).
+    /// Records of the frame that disagree give `false`.
+    pub(super) fn inward_normal(&self, frame: PlaneFrame) -> bool {
+        let mut records = self
+            .component_frames
+            .iter()
+            .map(|(_, record)| record)
+            .filter(|record| record.frame == frame);
+        records
+            .next()
+            .is_some_and(|first| first.inward && records.all(|record| record.inward))
+    }
 }
 
 /// Index entries are in byte order. Both ends include only complete records.
@@ -405,15 +423,16 @@ fn compact_reference_plane_source(payload: &[u8]) -> Option<u32> {
 fn component_frame_record(payload: &[u8], start: usize) -> Option<ComponentFrame> {
     let bytes = payload.get(start..)?;
     let source = View::u32_le_at(bytes, component_frame::SOURCE)?;
-    let (len, frame) = if bytes.get(component_frame::MATRIX_PRESENT)? == &1 {
+    let (len, frame, inward) = if bytes.get(component_frame::MATRIX_PRESENT)? == &1 {
         matrix_frame_record(bytes)?
     } else {
-        (offset_front::LEN, offset_front_frame(bytes)?)
+        (offset_front::LEN, offset_front_frame(bytes)?, false)
     };
     Some(ComponentFrame {
         source,
         end: start + len,
         frame,
+        inward,
     })
 }
 
@@ -421,8 +440,9 @@ fn component_frame_record(payload: &[u8], start: usize) -> Option<ComponentFrame
 /// the reserved fields and the selector zero, a row-major orthonormal
 /// right-handed matrix `M` whose columns are the u-axis, v-axis and normal, a
 /// translation `t` and the scale `1`, then the trailer or a second frame. The
-/// origin is `-M * t`.
-fn matrix_frame_record(bytes: &[u8]) -> Option<(usize, PlaneFrame)> {
+/// origin is `-M * t`. The flag is whether the second frame is a half turn
+/// about the u-axis or the v-axis.
+fn matrix_frame_record(bytes: &[u8]) -> Option<(usize, PlaneFrame, bool)> {
     if bytes.get(component_frame::RESERVED..component_frame::MATRIX_PRESENT) != Some(&[0; 6])
         || View::f64_le_at(bytes, component_frame::SCALE) != Some(1.0)
     {
@@ -432,7 +452,8 @@ fn matrix_frame_record(bytes: &[u8]) -> Option<(usize, PlaneFrame)> {
         read_matrix(bytes, component_frame::BASIS)?,
         read_vector(bytes, component_frame::TRANSLATION)?,
     )?;
-    let len = if bytes.get(second_translation::SECOND_MARKER..second_translation::SECOND_FLAG)
+    let (len, inward) = if bytes
+        .get(second_translation::SECOND_MARKER..second_translation::SECOND_FLAG)
         == Some(&[0, 1, 0])
     {
         second_frame_len(bytes)?
@@ -442,20 +463,23 @@ fn matrix_frame_record(bytes: &[u8]) -> Option<(usize, PlaneFrame)> {
             == Some(&[0; 3])
             && View::u32_le_at(trailer, component_frame::TRAILER_KIND) == Some(4)
             && View::u32_le_at(trailer, component_frame::TRAILER_SENTINEL) == Some(u32::MAX))
-        .then_some(component_frame::LEN)?
+        .then_some((component_frame::LEN, false))?
     };
-    Some((len, frame))
+    Some((len, frame, inward))
 }
 
 /// The length of a component frame record whose first frame is followed by
 /// `00 01 00` and a second frame: flag `0` with no rotation, or flag `1` with
 /// a rotation that is the identity or a half turn about one axis of the first
-/// frame; then a zero translation, the scale `1` and the trailer.
-fn second_frame_len(bytes: &[u8]) -> Option<usize> {
-    let (len, translation, scale, reserved, kind, sentinel) =
+/// frame; then a zero translation, the scale `1` and the trailer. The flag is
+/// whether the rotation is a half turn about the u-axis or the v-axis: one
+/// that negates the normal.
+fn second_frame_len(bytes: &[u8]) -> Option<(usize, bool)> {
+    let (len, inward, translation, scale, reserved, kind, sentinel) =
         match bytes.get(second_translation::SECOND_FLAG)? {
             0 => (
                 second_translation::LEN,
+                false,
                 second_translation::SECOND_TRANSLATION,
                 second_translation::SECOND_SCALE,
                 second_translation::TRAILER_RESERVED,
@@ -469,6 +493,7 @@ fn second_frame_len(bytes: &[u8]) -> Option<usize> {
                 }
                 (
                     second_rotation::LEN,
+                    rotation[8] < 0.0,
                     second_rotation::SECOND_TRANSLATION,
                     second_rotation::SECOND_SCALE,
                     second_rotation::TRAILER_RESERVED,
@@ -484,7 +509,7 @@ fn second_frame_len(bytes: &[u8]) -> Option<usize> {
         && bytes.get(reserved) == Some(&0)
         && View::u32_le_at(bytes, kind) == Some(4)
         && View::u32_le_at(bytes, sentinel) == Some(u32::MAX))
-    .then_some(len)
+    .then_some((len, inward))
 }
 
 /// Whether the row-major rotation is the identity or a half turn about one

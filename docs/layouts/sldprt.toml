@@ -9535,19 +9535,19 @@ anchor = "two `c7 cf ff ff` handle words at declaration offsets `+223` and `+227
 value = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]
 
 [[record.field]]
-name = "zero_before_address"
+name = "zero_before_version"
 offset = 231
 type = "bytes[4]"
 source = "spec"
-anchor = "followed by a zero u32 and a stream-address word"
+anchor = "followed by a zero u32 and a version-number word"
 value = [0x00, 0x00, 0x00, 0x00]
 
 [[record.field]]
-name = "stream_address"
+name = "version"
 offset = 235
 type = "u32"
 source = "spec"
-anchor = "followed by a zero u32 and a stream-address word"
+anchor = "followed by a zero u32 and a version-number word"
 
 [[record.field]]
 name = "axis_frame"
@@ -9937,6 +9937,52 @@ anchor = "one zero byte at tail offset `+56`"
 value = [0x0]
 
 [[record]]
+name = "revolution_line_reference_source_cell"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs"
+kind = "byte"
+section = "2"
+anchor = "one source cell contains the u32 source identifier"
+size = 16
+endianness = "little"
+note = "Offsets begin at the source cell; the handle words follow at +44 or +48 in the declared and addressed variants."
+
+[[record.field]]
+name = "source"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the u32 source identifier of one profile object"
+
+[[record.field]]
+name = "identity"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "a nonzero opaque u32 identity"
+
+[[record.field]]
+name = "token"
+offset = 8
+type = "u16"
+source = "spec"
+anchor = "a non-null high-bit u16 class token of the line handle"
+
+[[record.field]]
+name = "line"
+offset = 10
+type = "u16"
+source = "spec"
+anchor = "the u16 position of the axis line"
+
+[[record.field]]
+name = "marker"
+offset = 12
+type = "bytes[4]"
+source = "spec"
+anchor = "and `ff ff ff ff`"
+value = [0xff, 0xff, 0xff, 0xff]
+
+[[record]]
 name = "revolution_line_reference_versioned_prefix"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs"
 kind = "byte"
@@ -9983,6 +10029,62 @@ offset = 24
 type = "bytes[8]"
 source = "spec"
 anchor = "a zero f64 at +24"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record]]
+name = "revolution_end_spec"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "A `moRevEndSpec_c` body writes"
+size = 52
+endianness = "little"
+note = "Offsets begin after the class declaration or class token. An end at a face replaces the bytes from +16 with four zero bytes and the face reference."
+
+[[record.field]]
+name = "lead"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "A `moRevEndSpec_c` body writes a little-endian u32 `1`"
+value = 1
+
+[[record.field]]
+name = "zero_run"
+offset = 4
+type = "bytes[8]"
+source = "spec"
+anchor = "eight zero bytes"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record.field]]
+name = "condition"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "the little-endian u32 end condition at body +12"
+
+[[record.field]]
+name = "zero_gap"
+offset = 16
+type = "bytes[12]"
+source = "spec"
+anchor = "twelve zero bytes"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record.field]]
+name = "values"
+offset = 28
+type = "f64[2]"
+source = "spec"
+anchor = "two f64 (`0.01`)"
+
+[[record.field]]
+name = "zero_tail"
+offset = 44
+type = "bytes[8]"
+source = "spec"
+anchor = "eight zero bytes"
 value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
 
 [[record]]

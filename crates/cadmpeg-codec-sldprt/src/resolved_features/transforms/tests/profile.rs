@@ -469,6 +469,7 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         MarkerSketchEntities {
             projected: &mut entities,
             held: &mut HeldMarkerGeometry::default(),
+            texts: &mut Vec::new(),
         },
         crate::resolved_features::profiles::MarkerSources {
             histories: &histories,
@@ -517,6 +518,7 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         MarkerSketchEntities {
             projected: &mut entities,
             held: &mut HeldMarkerGeometry::default(),
+            texts: &mut Vec::new(),
         },
         crate::resolved_features::profiles::MarkerSources {
             histories: &histories,
@@ -558,6 +560,7 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         MarkerSketchEntities {
             projected: &mut replacement_entities,
             held: &mut HeldMarkerGeometry::default(),
+            texts: &mut Vec::new(),
         },
         crate::resolved_features::profiles::MarkerSources {
             histories: &histories,
@@ -644,6 +647,7 @@ fn marker_backed_sketch_preserves_geometry_when_placement_is_unresolved() {
         MarkerSketchEntities {
             projected: &mut entities,
             held: &mut HeldMarkerGeometry::default(),
+            texts: &mut Vec::new(),
         },
         crate::resolved_features::profiles::MarkerSources {
             histories: &histories,

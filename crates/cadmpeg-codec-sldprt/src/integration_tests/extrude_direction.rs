@@ -189,8 +189,9 @@ fn caps_along_the_normal_override_a_decoded_reversal() {
     }
 }
 
-/// A cut leaves its reversal flag unread. A stored solid contradicting the
-/// default direction leaves the direction unread, without a reversal loss.
+/// A cut whose record states its reversal only by a `Reverse` attribute has
+/// no end-spec flag: it travels along the normal, and a stored solid that
+/// contradicts that leaves the direction unread, without a reversal loss.
 #[test]
 fn a_cut_keeps_the_normal_under_the_reversal_flag() {
     for side in [-1.0, 1.0] {
@@ -209,6 +210,76 @@ fn a_cut_keeps_the_normal_under_the_reversal_flag() {
             SldprtLossCode::FeatureExtrudeReversalContradicted
         ));
     }
+}
+
+/// The committed cuts on the front plane travel as their flag states: the
+/// default cut against the profile normal, the flipped cut along it, and the
+/// two-direction cut takes its first depth against it. No witness overrules
+/// another.
+#[test]
+fn committed_cuts_travel_by_their_flag() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/sldprt/");
+    for (part, reversed) in [
+        ("cut_blind_default", true),
+        ("cut_blind_flip", false),
+        ("cut_two_dir_unequal", true),
+    ] {
+        let decoded = decode(std::fs::read(format!("{root}{part}.SLDPRT")).unwrap());
+        let feature = design_feature(decoded.ir(), "Cut-Extrude1");
+        let DesignOperation::Extrude(extrude) = &feature.definition.operation else {
+            panic!("extrusion");
+        };
+        assert_eq!(extrude.direction, Some(normal(reversed)), "{part}");
+        assert!(
+            !has(
+                &losses(&decoded),
+                SldprtLossCode::FeatureExtrudeReversalContradicted
+            ),
+            "{part}"
+        );
+    }
+}
+
+/// An edit that clears the reversal of a cut is dropped: the written part
+/// keeps the stored flag, face, and travel, and reads the cut back reversed.
+#[test]
+fn a_cleared_cut_reversal_is_dropped_and_reads_back_reversed() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/sldprt/");
+    let decoded = decode(std::fs::read(format!("{root}cut_blind_default.SLDPRT")).unwrap());
+    assert_eq!(cut_direction(decoded.ir()), Some(normal(true)));
+    let (bytes, losses) = edit_and_write(decoded, |ir| {
+        let feature = ir
+            .design
+            .features
+            .iter_mut()
+            .find(|feature| feature.name.as_deref() == Some("Cut-Extrude1"))
+            .expect("the cut");
+        let DesignOperation::Extrude(extrude) = &mut feature.definition.operation else {
+            panic!("a design extrusion");
+        };
+        extrude.direction = Some(DesignDirection::ProfileNormal { reversed: None });
+    })
+    .expect("the part writes");
+    let dropped: Vec<_> = losses
+        .iter()
+        .filter(|(kind, _)| crate::test_support::is_edit_dropped(kind))
+        .collect();
+    assert!(
+        dropped
+            .iter()
+            .any(|(_, message)| message.contains("definition.operation.value.direction")),
+        "{losses:?}"
+    );
+    assert_eq!(cut_direction(decode(bytes).ir()), Some(normal(true)));
+}
+
+fn cut_direction(ir: &cadmpeg_ir::CadIr) -> Option<DesignDirection> {
+    let DesignOperation::Extrude(extrude) =
+        &design_feature(ir, "Cut-Extrude1").definition.operation
+    else {
+        panic!("extrusion");
+    };
+    extrude.direction.clone()
 }
 
 /// A one-face solid on the plane `base + 100` at `z` with normal `(0, 0,

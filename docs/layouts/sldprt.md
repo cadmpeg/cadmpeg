@@ -2353,8 +2353,8 @@ Parsed by:
 | 4 | 2 | `name_length` | `u16` | little | spec | name length `15` at `+4` · value `15` |
 | 6 | 15 | `name` | `bytes[15]` | little | spec | class name `moTempAxisRef_w` at `+6` · value `[109, 111, 84, 101, 109, 112, 65, 120, 105, 115, 82, 101, 102, 95, 119]` |
 | 223 | 8 | `handles` | `bytes[8]` | little | spec | two `c7 cf ff ff` handle words at declaration offsets `+223` and `+227` · value `[199, 207, 255, 255, 199, 207, 255, 255]` |
-| 231 | 4 | `zero_before_address` | `bytes[4]` | little | spec | followed by a zero u32 and a stream-address word · value `[0, 0, 0, 0]` |
-| 235 | 4 | `stream_address` | `u32` | little | spec | followed by a zero u32 and a stream-address word |
+| 231 | 4 | `zero_before_version` | `bytes[4]` | little | spec | followed by a zero u32 and a version-number word · value `[0, 0, 0, 0]` |
+| 235 | 4 | `version` | `u32` | little | spec | followed by a zero u32 and a version-number word |
 | 239 | 72 | `axis_frame` | `f64[9]` | little | spec | Nine little-endian f64 values begin at declaration offset `+239`. |
 
 Unstated regions:
@@ -2535,6 +2535,23 @@ Parsed by:
 | 32 | 24 | `direction` | `f64[3]` | little | spec | the unit axis direction at tail offset `+32` |
 | 56 | 1 | `zero` | `bytes[1]` | little | spec | one zero byte at tail offset `+56` · value `[0]` |
 
+## `revolution_line_reference_source_cell`
+
+Spec §2 · layout: byte offsets · size: 16 B
+
+Offsets begin at the source cell; the handle words follow at +44 or +48 in the declared and addressed variants.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `source` | `u32` | little | spec | the u32 source identifier of one profile object |
+| 4 | 4 | `identity` | `u32` | little | spec | a nonzero opaque u32 identity |
+| 8 | 2 | `token` | `u16` | little | spec | a non-null high-bit u16 class token of the line handle |
+| 10 | 2 | `line` | `u16` | little | spec | the u16 position of the axis line |
+| 12 | 4 | `marker` | `bytes[4]` | little | spec | and `ff ff ff ff` · value `[255, 255, 255, 255]` |
+
 ## `revolution_line_reference_versioned_prefix`
 
 Spec §2 · layout: byte offsets · size: 32 B
@@ -2551,6 +2568,24 @@ Parsed by:
 | 8 | 12 | `zero_run` | `bytes[12]` | little | spec | twelve zero bytes at +8 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 20 | 4 | `marker` | `bytes[4]` | little | spec | four `ff` bytes at +20 · value `[255, 255, 255, 255]` |
 | 24 | 8 | `zero_scalar` | `bytes[8]` | little | spec | a zero f64 at +24 · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+
+## `revolution_end_spec`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 52 B
+
+Offsets begin after the class declaration or class token. An end at a face replaces the bytes from +16 with four zero bytes and the face reference.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `lead` | `u32` | little | spec | A `moRevEndSpec_c` body writes a little-endian u32 `1` · value `1` |
+| 4 | 8 | `zero_run` | `bytes[8]` | little | spec | eight zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+| 12 | 4 | `condition` | `u32` | little | spec | the little-endian u32 end condition at body +12 |
+| 16 | 12 | `zero_gap` | `bytes[12]` | little | spec | twelve zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 28 | 16 | `values` | `f64[2]` | little | spec | two f64 (`0.01`) |
+| 44 | 8 | `zero_tail` | `bytes[8]` | little | spec | eight zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
 
 ## `linear_pattern_reverse_flags`
 

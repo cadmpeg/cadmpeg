@@ -233,6 +233,7 @@ fn project_marker_sketches(
         MarkerSketchEntities {
             projected: &mut entities,
             held: &mut HeldMarkerGeometry::default(),
+            texts: &mut Vec::new(),
         },
         MarkerSources {
             histories: std::slice::from_ref(history),
