@@ -309,21 +309,16 @@ pub(crate) fn linear_knots(parameters: &[f64]) -> Vec<f64> {
     knots
 }
 
-/// The parameter periods of an analytic surface: the angular `u` of a
-/// cylinder, cone, or sphere, and both angles of a torus.
+/// The parameter periods of a solved surface or cached procedural surface.
 fn surface_periods(geometry: &SurfaceGeometry) -> [Option<f64>; 2] {
-    fn solved_periods(geometry: &SolvedSurfaceGeometry) -> [Option<f64>; 2] {
-        let turn = Some(std::f64::consts::TAU);
-        match geometry {
-            SolvedSurfaceGeometry::Cylinder(_)
-            | SolvedSurfaceGeometry::Cone(_)
-            | SolvedSurfaceGeometry::Sphere(_) => [turn, None],
-            SolvedSurfaceGeometry::Torus(_) => [turn, turn],
-            SolvedSurfaceGeometry::Transformed(placed) => solved_periods(placed.basis()),
-            _ => [None, None],
-        }
+    match geometry {
+        SurfaceGeometry::Solved(solved)
+        | SurfaceGeometry::Procedural {
+            cache: Some(solved),
+            ..
+        } => super::offset::solved_surface_periods(solved),
+        SurfaceGeometry::Procedural { cache: None, .. } => [None, None],
     }
-    geometry.solved().map_or([None, None], solved_periods)
 }
 
 /// One support side's inverted UV lane and its parameter periods.
