@@ -2403,7 +2403,7 @@ mod tests {
                     (0.0, Point3::new(1.0, u, 0.0)),
                     (1.0, Point3::new(0.0, u, 1.0)),
                 ] {
-                    let v = if std::ptr::eq(supports[0], &floor) {
+                    let v = if std::ptr::eq(supports[0], std::ptr::from_ref(&floor)) {
                         v
                     } else {
                         1.0 - v
