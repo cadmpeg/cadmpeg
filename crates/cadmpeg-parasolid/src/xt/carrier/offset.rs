@@ -2038,7 +2038,7 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
     Ok(Some(lanes))
 }
 
-pub(super) fn lift_periodic_parameter(value: f64, reference: f64, period: f64) -> f64 {
+pub(crate) fn lift_periodic_parameter(value: f64, reference: f64, period: f64) -> f64 {
     let direct = value + ((reference - value) / period).round() * period;
     if direct.is_finite()
         || !value.is_finite()
@@ -2115,48 +2115,59 @@ fn period_step<'a>(
     ) -> Option<&'a ProceduralSurfaceDefinition>,
 ) -> PeriodStep<'a> {
     match geometry {
-        SurfaceGeometry::Solved(
-            SolvedSurfaceGeometry::Cylinder(_)
-            | SolvedSurfaceGeometry::Cone(_)
-            | SolvedSurfaceGeometry::Sphere(_),
-        ) => PeriodStep::Periods([Some(std::f64::consts::TAU), None]),
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => {
-            PeriodStep::Periods([Some(std::f64::consts::TAU), Some(std::f64::consts::TAU)])
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-            let period = |periodic: bool, knots: &[f64], degree: u32, count: usize| {
-                periodic.then(|| {
-                    let degree = usize::try_from(degree).ok()?;
-                    let period = knots.get(count)? - knots.get(degree)?;
-                    (period.is_finite() && period > 0.0).then_some(period)
-                })?
-            };
-            PeriodStep::Periods([
-                period(
-                    nurbs.u_periodic(),
-                    nurbs.u_knots(),
-                    nurbs.u_degree(),
-                    nurbs.u_count(),
-                ),
-                period(
-                    nurbs.v_periodic(),
-                    nurbs.v_knots(),
-                    nurbs.v_degree(),
-                    nurbs.v_count(),
-                ),
-            ])
-        }
-        SurfaceGeometry::Procedural { construction, .. } => match definition(construction) {
+        SurfaceGeometry::Solved(solved) => PeriodStep::Periods(solved_surface_periods(solved)),
+        SurfaceGeometry::Procedural {
+            construction,
+            cache,
+        } => match definition(construction) {
             Some(ProceduralSurfaceDefinition::Offset(definition)) => {
                 PeriodStep::Support(definition.support())
             }
             Some(ProceduralSurfaceDefinition::AxisRevolution(_)) => {
                 PeriodStep::Periods([Some(std::f64::consts::TAU), None])
             }
-            _ => PeriodStep::Periods([None, None]),
+            _ => PeriodStep::Periods(cache.as_ref().map_or([None, None], solved_surface_periods)),
         },
-        SurfaceGeometry::Solved(_) => PeriodStep::Periods([None, None]),
     }
+}
+
+pub(crate) fn solved_surface_periods(geometry: &SolvedSurfaceGeometry) -> [Option<f64>; 2] {
+    let turn = Some(std::f64::consts::TAU);
+    match geometry {
+        SolvedSurfaceGeometry::Cylinder(_)
+        | SolvedSurfaceGeometry::Cone(_)
+        | SolvedSurfaceGeometry::Sphere(_) => [turn, None],
+        SolvedSurfaceGeometry::Torus(_) => [turn, turn],
+        SolvedSurfaceGeometry::Nurbs(nurbs) => nurbs_surface_periods(nurbs),
+        SolvedSurfaceGeometry::Transformed(placed) => solved_surface_periods(placed.basis()),
+        _ => [None, None],
+    }
+}
+
+pub(crate) fn nurbs_surface_periods(
+    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+) -> [Option<f64>; 2] {
+    let period = |periodic: bool, knots: &[f64], degree: u32, count: usize| {
+        periodic.then(|| {
+            let degree = usize::try_from(degree).ok()?;
+            let period = knots.get(count)? - knots.get(degree)?;
+            (period.is_finite() && period > 0.0).then_some(period)
+        })?
+    };
+    [
+        period(
+            nurbs.u_periodic(),
+            nurbs.u_knots(),
+            nurbs.u_degree(),
+            nurbs.u_count(),
+        ),
+        period(
+            nurbs.v_periodic(),
+            nurbs.v_knots(),
+            nurbs.v_degree(),
+            nurbs.v_count(),
+        ),
+    ]
 }
 
 // Newton correction carries its chart, scale, and shared work slice together
