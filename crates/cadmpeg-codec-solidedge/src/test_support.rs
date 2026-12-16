@@ -887,6 +887,122 @@ fn feature_with_groups(body: Vec<u8>, extra: Vec<Object>, classes: &[&str]) -> V
     ])
 }
 
+/// The profile sets of [`sweep_document`]: the path and the section.
+pub(crate) const SWEEP_PATH_SET: u32 = 100;
+pub(crate) const SWEEP_SECTION_SET: u32 = 110;
+
+/// A document with one `JMMultiSweepProtrusionFunction` feature, object 10,
+/// whose path profile (72 bytes after the name) and section profile (104
+/// bytes after the name) are the groups given; a `None` leaves the slot `0`.
+pub(crate) fn sweep_document(
+    path: Option<(&ProfileFrame, &[Member2d])>,
+    section: Option<(&ProfileFrame, &[Member2d])>,
+) -> Vec<u8> {
+    let mut body = part_body("JMMultiSweepProtrusionFunction");
+    let end = body.len();
+    body.resize(end + 104 + 4, 0);
+    let mut extra = Vec::new();
+    if let Some((frame, members)) = path {
+        body[end + 72..end + 76].copy_from_slice(&(SWEEP_PATH_SET + 1).to_le_bytes());
+        extra.extend(profile_group(SWEEP_PATH_SET, frame, 1, 200, members));
+    }
+    if let Some((frame, members)) = section {
+        body[end + 104..end + 108].copy_from_slice(&(SWEEP_SECTION_SET + 1).to_le_bytes());
+        extra.extend(profile_group(SWEEP_SECTION_SET, frame, 1, 500, members));
+    }
+    feature_with_groups(body, extra, &SKETCH_CLASSES)
+}
+
+/// The first profile set of [`loft_document`]: section `k` is the group
+/// `LOFT_SET + 10 * k`.
+pub(crate) const LOFT_SET: u32 = 100;
+
+/// A document with one `JMLoftedProtrusionFunction` feature, object 10, whose
+/// section profiles are the groups given, in loft order. Section `k` is
+/// stored 72 + 20 `k` bytes after the name; the list ends with a word that
+/// names no profile.
+pub(crate) fn loft_document(sections: &[(ProfileFrame, Vec<Member2d>)]) -> Vec<u8> {
+    loft_document_with(sections, &[], None)
+}
+
+/// The class names of [`loft_document_with`], by form.
+const LOFT_CLASSES: [&str; 15] = [
+    "ReferencePlaneObject",
+    "CLSID_JMPart",
+    "CLSID_JMGroup",
+    "CLSID_JMPartOwner",
+    "FeatureNavigatorObject",
+    "CLSID_JProfileSet",
+    "CLSID_JProfile",
+    "CLSID_JProfile2d",
+    "CLSID_JLine2d",
+    "CLSID_JCircle2d",
+    "CLSID_JArc2d",
+    "CLSID_JKeyPoint2d",
+    "CLSID_JConstraint2d",
+    "CLSID_JPatternProfile",
+    "Double Value Object",
+];
+
+/// Bytes after the function name to the guide count of a loft with `n`
+/// sections, and to its two extent slots (§5.3).
+fn loft_guide_count_after(n: usize) -> usize {
+    440 + 20 * n
+}
+fn loft_extent_after(n: usize) -> [usize; 2] {
+    [140 + 20 * n, 224 + 20 * n]
+}
+
+/// The first extent slot object of [`loft_document_with`].
+const LOFT_EXTENT_OBJECT: u32 = 400;
+
+/// As [`loft_document`], with the guide profiles `guides` (stored as the
+/// guide list of §5.3) and, when `extent` is `Some`, both extent slots
+/// holding that value.
+pub(crate) fn loft_document_with(
+    sections: &[(ProfileFrame, Vec<Member2d>)],
+    guides: &[(ProfileFrame, Vec<Member2d>)],
+    extent: Option<f64>,
+) -> Vec<u8> {
+    let n = sections.len();
+    let mut body = part_body("JMLoftedProtrusionFunction");
+    let end = body.len();
+    let size = 72 + 20 * n + 4;
+    let size = size.max(loft_guide_count_after(n) + 8 + 20 * guides.len() + 4);
+    body.resize(end + size.max(loft_extent_after(n)[1] + 4), 0);
+    let mut extra = Vec::new();
+    for (index, (frame, members)) in sections.iter().enumerate() {
+        let step = u32::try_from(index).unwrap();
+        let set = LOFT_SET + 10 * step;
+        let at = end + 72 + 20 * index;
+        body[at..at + 4].copy_from_slice(&(set + 1).to_le_bytes());
+        extra.extend(profile_group(set, frame, 1, 500 + 10 * step, members));
+    }
+    let after = end + 72 + 20 * n;
+    body[after..after + 4].copy_from_slice(&0x8000_0010_u32.to_le_bytes());
+    if !guides.is_empty() {
+        let count = end + loft_guide_count_after(n);
+        body[count..count + 4].copy_from_slice(&u32::try_from(guides.len()).unwrap().to_le_bytes());
+        body[count + 4..count + 8].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
+    }
+    for (index, (frame, members)) in guides.iter().enumerate() {
+        let step = u32::try_from(n + index).unwrap();
+        let set = LOFT_SET + 10 * step;
+        let at = end + loft_guide_count_after(n) + 8 + 20 * index;
+        body[at..at + 4].copy_from_slice(&(set + 1).to_le_bytes());
+        extra.extend(profile_group(set, frame, 1, 500 + 10 * step, members));
+    }
+    if let Some(value) = extent {
+        for (index, after) in loft_extent_after(n).into_iter().enumerate() {
+            let id = LOFT_EXTENT_OBJECT + u32::try_from(index).unwrap();
+            let at = end + after;
+            body[at..at + 4].copy_from_slice(&id.to_le_bytes());
+            extra.push(slot_object(id, Slot::Double(value)).unwrap());
+        }
+    }
+    feature_with_groups(body, extra, &LOFT_CLASSES)
+}
+
 /// The class names of [`extent_document`], by form.
 pub(crate) const EXTENT_CLASSES: [&str; 17] = [
     "ReferencePlaneObject",
@@ -1039,6 +1155,12 @@ pub(crate) struct HoleProps {
     pub(crate) head_depth: f64,
     pub(crate) sink_degrees: f64,
     pub(crate) depth: f64,
+    /// The thread depth at object offset 92, in millimetres; `0` leaves the
+    /// bytes zero and the object at its other length.
+    pub(crate) thread_depth: f64,
+    /// The thread block at object offset 1053: minor and major diameter in
+    /// millimetres and the designation. `None` leaves the object 80 bytes.
+    pub(crate) thread: Option<(f64, f64, &'static str)>,
 }
 
 /// An object a hole, round or chamfer slot names.
@@ -1046,7 +1168,7 @@ pub(crate) struct HoleProps {
 pub(crate) enum Dress {
     /// A slot object of [`Slot`].
     Value(Slot),
-    /// A `CLSID_JMTopologyProxy` without geometry.
+    /// A `CLSID_JMTopologyProxy` without a geometry record.
     Proxy,
     /// A `CLSID_JMTopologyProxy` that holds a straight edge, in metres.
     Edge {
@@ -1137,6 +1259,20 @@ pub(crate) fn dressup_document(
                 put_reals(&mut bytes, 12, &[props.diameter, props.head_diameter]);
                 put_reals(&mut bytes, 28, &[props.head_depth, props.sink_degrees]);
                 put_reals(&mut bytes, 72, &[props.depth]);
+                if props.thread_depth != 0.0 {
+                    bytes.resize(bytes.len().max(100 - 8), 0);
+                    put_reals(&mut bytes, 92, &[props.thread_depth]);
+                }
+                if let Some((minor, major, designation)) = props.thread {
+                    let units: Vec<u16> = designation.encode_utf16().collect();
+                    bytes.resize(1073 - 8 + units.len() * 2, 0);
+                    put_reals(&mut bytes, 1053, &[minor, major]);
+                    put_words(&mut bytes, 1069, &[u32::try_from(units.len()).unwrap()]);
+                    for (index, unit) in units.iter().enumerate() {
+                        let at = 1073 - 8 + index * 2;
+                        bytes[at..at + 2].copy_from_slice(&unit.to_le_bytes());
+                    }
+                }
                 Some(Object {
                     id,
                     form: 18,
@@ -1152,6 +1288,23 @@ pub(crate) fn dressup_document(
     }
     feature_with_groups(body, extra, &DRESSUP_CLASSES)
 }
+
+mod patterns;
+pub(crate) use patterns::{
+    mirror_document, mirror_document_listing, pattern_document, MirrorSpec, PatternSpec,
+};
+
+mod assembly;
+pub(crate) use assembly::{
+    assembly_document, assembly_document_unprefixed, assembly_document_with_list,
+    assembly_document_with_relations, assembly_document_with_structure,
+    assembly_document_with_table, assembly_document_with_visibility, link_stream, plane_pick_bytes,
+    relation_list_body, structure_stream, visibility_stream, OccurrenceSpec, RelationSpec,
+    SiteSpec,
+};
+
+mod charts;
+pub(crate) use charts::{chart_partition, drawing_group, drawing_sheet, trimmed_chart_partition};
 
 pub(crate) fn with_partitions(streams: &[Vec<u8>]) -> Vec<u8> {
     let fat = 2 + 8 * streams.len();
@@ -1229,6 +1382,19 @@ fn entry(
         sector.map_or(0xffff_fffe, |value| u32::try_from(value).unwrap()),
     );
     bytes[120..128].copy_from_slice(&(if sector.is_some() { 4096u64 } else { 0 }).to_le_bytes());
+}
+
+/// Point the directory entry `value` at a sector that no chain holds, so the
+/// stream does not open.
+pub(crate) fn break_stream(mut file: Vec<u8>, value: &str) -> Vec<u8> {
+    let mut key: Vec<u8> = value.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    key.extend_from_slice(&[0, 0]);
+    let at = file
+        .windows(key.len())
+        .position(|window| window == key)
+        .unwrap();
+    put_u32(&mut file[at..at + 128], 116, 0xffff_fff0);
+    file
 }
 
 pub(crate) fn sphere_partition() -> Vec<u8> {
@@ -1355,7 +1521,7 @@ pub(crate) fn role_partition_with_identifier(
     bytes
 }
 
-/// A `PartsLiteData` body entry (`solidedge.md` §10.2) with the given flag
+/// A `PartsLiteData` body entry (`solidedge.md` §12.2) with the given flag
 /// word, entry kind, body identifier and body name.
 pub(crate) fn body_entry(flags: u32, kind: u32, identifier: u32, name: &str) -> Vec<u8> {
     let feature: Vec<u16> = "Feature_1".encode_utf16().chain([0]).collect();
@@ -1776,77 +1942,4 @@ fn vector(bytes: &mut Vec<u8>, values: [f64; 3]) {
     for value in values {
         real(bytes, value);
     }
-}
-
-pub(crate) fn chart_partition(scale: f64) -> Vec<u8> {
-    let sphere = sphere_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
-        .unwrap()
-        .unwrap();
-    let start = records.nodes().next().unwrap().range().start;
-    let mut bytes = sphere[..start].to_vec();
-    node(&mut bytes, 38, 2);
-    integer(&mut bytes, 0);
-    for _ in 0..5 {
-        pointer(&mut bytes, 1);
-    }
-    bytes.push(b'+');
-    for reference in [3, 4, 5, 6, 7] {
-        pointer(&mut bytes, reference);
-    }
-    let points = [
-        [0.0, 0.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [1.0, 1.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0],
-    ];
-    bytes.extend_from_slice(&40u16.to_be_bytes());
-    integer(&mut bytes, u32::try_from(points.len()).unwrap());
-    pointer(&mut bytes, 5);
-    real(&mut bytes, 0.0);
-    real(&mut bytes, scale);
-    integer(&mut bytes, u32::try_from(points.len()).unwrap());
-    real(&mut bytes, 1.0e-6);
-    real(&mut bytes, 0.0);
-    real(&mut bytes, -3.14158e13);
-    real(&mut bytes, -3.14158e13);
-    for value in points.into_iter().flatten() {
-        real(&mut bytes, value);
-    }
-    for index in [6, 7] {
-        bytes.extend_from_slice(&41u16.to_be_bytes());
-        integer(&mut bytes, 1);
-        pointer(&mut bytes, index);
-        bytes.push(b'H');
-        for _ in 0..3 {
-            real(&mut bytes, 0.0);
-        }
-    }
-    bytes.extend_from_slice(&[0, 1, 0, 1]);
-    bytes
-}
-
-/// The chart partition plus trimmed curves: node 8 restricts the
-/// intersection, node 9 restricts node 8, node 10 restricts itself and node 11
-/// restricts a node that is absent.
-pub(crate) fn trimmed_chart_partition() -> Vec<u8> {
-    let mut bytes = chart_partition(1.0);
-    bytes.truncate(bytes.len() - 4);
-    for (index, basis) in [(8, 2), (9, 8), (10, 10), (11, 99)] {
-        node(&mut bytes, 133, index);
-        integer(&mut bytes, 0);
-        for _ in 0..5 {
-            pointer(&mut bytes, 1);
-        }
-        bytes.push(b'+');
-        pointer(&mut bytes, basis);
-        for _ in 0..6 {
-            real(&mut bytes, 0.0);
-        }
-        real(&mut bytes, 0.0);
-        real(&mut bytes, 1.0);
-    }
-    bytes.extend_from_slice(&[0, 1, 0, 1]);
-    bytes
 }
