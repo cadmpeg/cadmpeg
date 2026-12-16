@@ -31,7 +31,7 @@ use crate::extents::{
     SIDE_AGAINST, SIDE_ALONG,
 };
 use crate::features::{feature_id, function_span, Kind, Listed};
-use crate::layout::{variable_record as record, variable_table_header as header};
+use crate::layout::{base_tab_slots, variable_record as record, variable_table_header as header};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
@@ -39,8 +39,6 @@ use crate::psm::{Cluster, TypeTable};
 const STREAM: &str = "CustomPropertyVariableInfo";
 /// The function of a sheet-metal base tab.
 const BASE_TAB_FUNCTION: &str = "JMBaseTabFunction";
-/// Bytes from the end of a function name to the thickness variable object.
-const THICKNESS_AFTER_NAME: usize = 100;
 
 /// The variable indices of §15.1.
 const THICKNESS: usize = 4;
@@ -346,7 +344,7 @@ fn wall(
         types,
         object,
         end,
-        THICKNESS_AFTER_NAME,
+        base_tab_slots::THICKNESS,
         "thickness",
     )?;
     let thickness =

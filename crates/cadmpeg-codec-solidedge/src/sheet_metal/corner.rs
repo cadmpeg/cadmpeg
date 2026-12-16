@@ -16,18 +16,12 @@ use cadmpeg_ir::scalar::FiniteReal;
 use super::{code_of, features_of, millimetres, option_key};
 use crate::extents::{double_slot, measure_slot};
 use crate::features::{feature_id, Listed};
+use crate::layout::corner_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
 /// The function of a close corner.
 const FUNCTION: &str = "JMCloseCornerAssocFunction";
-
-/// Bytes after the function name of each slot (§15.7).
-const CLOSURE_AFTER_NAME: usize = 124;
-const RELIEF_AFTER_NAME: usize = 152;
-const SIZE_AFTER_NAME: usize = 180;
-const GAP_AFTER_NAME: usize = 244;
-const OVERLAP_AFTER_NAME: usize = 272;
 
 /// Add the stored close-corner fields to the native options of each close
 /// corner. A field that does not read is left out and adds
@@ -63,17 +57,20 @@ pub(crate) fn project(
         for (name, value) in [
             (
                 "corner_closure_code",
-                code(CLOSURE_AFTER_NAME, "closure code"),
+                code(corner_slots::CLOSURE, "closure code"),
             ),
             (
                 "corner_relief_code",
-                code(RELIEF_AFTER_NAME, "treatment code"),
+                code(corner_slots::RELIEF, "treatment code"),
             ),
-            ("corner_relief_size", length(SIZE_AFTER_NAME, "relief size")),
-            ("corner_gap", length(GAP_AFTER_NAME, "corner gap")),
+            (
+                "corner_relief_size",
+                length(corner_slots::SIZE, "relief size"),
+            ),
+            ("corner_gap", length(corner_slots::GAP, "corner gap")),
             (
                 "corner_overlap_ratio",
-                ratio(OVERLAP_AFTER_NAME, "overlap ratio"),
+                ratio(corner_slots::OVERLAP, "overlap ratio"),
             ),
         ] {
             match value {

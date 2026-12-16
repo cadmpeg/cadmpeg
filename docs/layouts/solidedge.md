@@ -1167,72 +1167,283 @@ Unstated regions:
 
 - `0..75` (75 B): Dimension pair, name-prefix selector, 18-byte extension, and unresolved properties. Relative to D.
 
-## `hem_loop_slots`
+## `base_tab_slots`
 
-Spec §15.4 · layout: byte offsets · size: 324 B
+Spec §15.2 · layout: byte offsets · size: 104 B
 
-Offsets start after the function name. Fields name Double Value Objects.
+Offsets are relative to the end of the function name.
 
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 264 | 4 | `second_radius` | `u32` | little | spec | \| 264 \| |
-| 292 | 4 | `second_length` | `u32` | little | spec | \| 292 \| |
-| 320 | 4 | `sweep_angle` | `u32` | little | spec | \| 320 \| |
-
-Unstated regions:
-
-- `0..264` (264 B): Other feature fields.
-- `268..292` (24 B): Other feature fields.
-- `296..320` (24 B): Other feature fields.
-
-## `close_corner_overlap_slot`
-
-Spec §15.7 · layout: byte offsets · size: 276 B
-
-Offsets start after the function name. Fields name Double Value Objects.
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 272 | 4 | `overlap_ratio` | `u32` | little | spec | \| 272 \| |
+| 100 | 4 | `thickness` | `u32` | little | spec | variable object (§15.1) 100 bytes after the end of its function name |
 
 Unstated regions:
 
-- `0..272` (272 B): Other feature fields.
+- `0..100` (100 B): Other feature fields.
 
-## `flange_dimension_side_slot`
+## `flange_slots`
 
-Spec §15.3 · layout: byte offsets · size: 272 B
+Spec §15.3 · layout: byte offsets · size: 892 B
 
-Offsets start after the function name.
+Offsets are relative to the end of the function name.
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sheet_metal/flange.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 72 | 4 | `edge` | `u32` | little | spec | \| 72 \| the `CLSID_JMTopologyProxy` edge selection (§7.6) \| |
+| 100 | 4 | `length` | `u32` | little | spec | \| 100 \| `CLSID_JDim` flange length \| |
+| 128 | 4 | `angle` | `u32` | little | spec | \| 128 \| `CLSID_JDim` entered angle \| |
+| 184 | 4 | `extent` | `u32` | little | spec | \| 184 \| `Double Value Object` extent kind \| |
+| 212 | 4 | `material_side` | `u32` | little | spec | \| 212 \| `Double Value Object` material side \| |
+| 240 | 4 | `side` | `u32` | little | spec | \| 240 \| `Double Value Object` side \| |
 | 268 | 4 | `dimension_side` | `u32` | little | spec | \| 268 \| `Double Value Object` dimension side \| |
+| 296 | 4 | `radius` | `u32` | little | spec | \| 296 \| `Double Value Object` inside bend radius \| |
+| 324 | 4 | `neutral_factor` | `u32` | little | spec | \| 324 \| `Double Value Object` neutral factor \| |
+| 380 | 4 | `relief_width` | `u32` | little | spec | \| 380 \| `Double Value Object` relief width \| |
+| 408 | 4 | `relief_length` | `u32` | little | spec | \| 408 \| `Double Value Object` relief length \| |
+| 440 | 4 | `relief_extension` | `u32` | little | spec | \| 440 \| `Double Value Object` relief-extension kind \| |
+| 460 | 4 | `option_mask` | `u32` | little | spec | \| 460 \| `Double Value Object` option mask \| |
+| 492 | 4 | `partial_width` | `u32` | little | spec | \| 492 \| `CLSID_JDim` partial width where the extent kind is `135`; offset where the extent kind is `138` or `139`; setback from the start of the edge where the extent kind is `140` \| |
+| 496 | 4 | `relief_type` | `u32` | little | spec | \| 496 \| `Double Value Object` relief type, where the extent kind is `134` \| |
+| 512 | 4 | `width` | `u32` | little | spec | \| 512 \| `CLSID_JDim` width where the extent kind is `138` or `139`; setback from the end of the edge where the extent kind is `140` \| |
+| 524 | 4 | `corner_relief` | `u32` | little | spec | \| 524 \| `Double Value Object` corner-relief kind, where the extent kind is `134` \| |
+| 832 | 4 | `bend_method` | `u32` | little | spec | \| 832 \| `Double Value Object` bend method, the document variable of §15.1 index 13 \| |
+| 860 | 4 | `bend_deduction` | `u32` | little | spec | \| 860 \| `Double Value Object` bend deduction, the document variable of §15.1 index 11 \| |
+| 888 | 4 | `bend_allowance` | `u32` | little | spec | \| 888 \| `Double Value Object` bend allowance, the document variable of §15.1 index 12 \| |
 
 Unstated regions:
 
-- `0..268` (268 B): Other feature fields.
+- `0..72` (72 B): Other feature fields.
+- `76..100` (24 B): Other feature fields.
+- `104..128` (24 B): Other feature fields.
+- `132..184` (52 B): Other feature fields.
+- `188..212` (24 B): Other feature fields.
+- `216..240` (24 B): Other feature fields.
+- `244..268` (24 B): Other feature fields.
+- `272..296` (24 B): Other feature fields.
+- `300..324` (24 B): Other feature fields.
+- `328..380` (52 B): Other feature fields.
+- `384..408` (24 B): Other feature fields.
+- `412..440` (28 B): Other feature fields.
+- `444..460` (16 B): Other feature fields.
+- `464..492` (28 B): Other feature fields.
+- `500..512` (12 B): Other feature fields.
+- `516..524` (8 B): Other feature fields.
+- `528..832` (304 B): Other feature fields.
+- `836..860` (24 B): Other feature fields.
+- `864..888` (24 B): Other feature fields.
 
-## `flange_option_slots`
+## `flange_centred_extension`
 
-Spec §15.3 · layout: byte offsets · size: 528 B
+Spec §15.3 · layout: byte offsets · size: 24 B
 
-Offsets start after the function name; extent kind 134.
+Bytes that a centred partial width inserts before the slot at offset 492.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/flange.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 440 | 4 | `relief_extension` | `u32` | little | spec | \| 440 \| `Double Value Object` |
-| 460 | 4 | `option_mask` | `u32` | little | spec | \| 460 \| `Double Value Object` |
-| 524 | 4 | `corner_relief` | `u32` | little | spec | \| 524 \| `Double Value Object` |
 
 Unstated regions:
 
-- `0..440` (440 B): Other feature fields.
-- `444..460` (16 B): Other feature fields.
-- `464..524` (60 B): Other feature fields.
+- `0..24` (24 B): Inserted fields.
+
+## `flange_offset_extension`
+
+Spec §15.3 · layout: byte offsets · size: 44 B
+
+Bytes that an offset and a width insert before the slots from offset 492 on.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/flange.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+
+Unstated regions:
+
+- `0..44` (44 B): Inserted fields.
+
+## `hem_slots`
+
+Spec §15.4 · layout: byte offsets · size: 324 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/hem.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `edge` | `u32` | little | spec | \| 68 \| the `CLSID_JMTopologyProxy` edge selection (§7.6) \| |
+| 96 | 4 | `form` | `u32` | little | spec | \| 96 \| `Double Value Object` form code \| |
+| 124 | 4 | `side` | `u32` | little | spec | \| 124 \| `Double Value Object` bend side code \| |
+| 208 | 4 | `radius` | `u32` | little | spec | \| 208 \| `Double Value Object` inner bend radius \| |
+| 236 | 4 | `straight` | `u32` | little | spec | \| 236 \| `Double Value Object` length of the straight part \| |
+| 264 | 4 | `second_radius` | `u32` | little | spec | \| 264 \| `Double Value Object`, second bend radius; half the sheet thickness for forms `207` to `210` and `212` \| |
+| 292 | 4 | `second_length` | `u32` | little | spec | \| 292 \| `Double Value Object`, second flange length; four times the sheet thickness for forms `207` to `210` and `212` \| |
+| 320 | 4 | `sweep` | `u32` | little | spec | \| 320 \| `Double Value Object` sweep angle for forms `211` and `213` \| |
+
+Unstated regions:
+
+- `0..68` (68 B): Other feature fields.
+- `72..96` (24 B): Other feature fields.
+- `100..124` (24 B): Other feature fields.
+- `128..208` (80 B): Other feature fields.
+- `212..236` (24 B): Other feature fields.
+- `240..264` (24 B): Other feature fields.
+- `268..292` (24 B): Other feature fields.
+- `296..320` (24 B): Other feature fields.
+
+## `contour_slots`
+
+Spec §15.5 · layout: byte offsets · size: 268 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/contour.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 124 | 4 | `thickness_side` | `u32` | little | spec | \| 124 \| `Double Value Object` thickness side \| |
+| 152 | 4 | `kind` | `u32` | little | spec | \| 152 \| `Double Value Object` extent kind, `13` for a finite extent (§6.2) \| |
+| 180 | 4 | `projection_side` | `u32` | little | spec | \| 180 \| `Double Value Object` projection side \| |
+| 208 | 4 | `width` | `u32` | little | spec | \| 208 \| `CLSID_JDim` extent distance along the profile normal \| |
+| 236 | 4 | `radius` | `u32` | little | spec | \| 236 \| `Double Value Object` inside bend radius \| |
+| 264 | 4 | `neutral_factor` | `u32` | little | spec | \| 264 \| `Double Value Object` neutral factor \| |
+
+Unstated regions:
+
+- `0..124` (124 B): Other feature fields.
+- `128..152` (24 B): Other feature fields.
+- `156..180` (24 B): Other feature fields.
+- `184..208` (24 B): Other feature fields.
+- `212..236` (24 B): Other feature fields.
+- `240..264` (24 B): Other feature fields.
+
+## `unfold_slots`
+
+Spec §15.6 · layout: byte offsets · size: 100 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/unfold.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 96 | 4 | `bends` | `u32` | little | spec | \| unfold \| 96 \| `JMGetSMBendLayerFaces` \| the bends \| |
+
+Unstated regions:
+
+- `0..96` (96 B): Other feature fields.
+
+## `bend_proxy`
+
+Spec §15.6 · layout: byte offsets · size: 1410 B
+
+The proxy of one selected bend.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/unfold/bends.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 66 | 16 | `document` | `bytes[16]` | little | spec | proxy offset 66, 16 bytes |
+| 90 | 4 | `number` | `u32` | little | spec | the `u32` at offset 90 is the number of the selected bend |
+| 237 | 334 | `first_group` | `bytes[334]` | little | spec | group starts at proxy offset 237 |
+| 695 | 334 | `second_group` | `bytes[334]` | little | spec | the second group at offset 695 |
+
+Unstated regions:
+
+- `0..66` (66 B): Other proxy fields.
+- `82..90` (8 B): Other proxy fields.
+- `94..237` (143 B): Other proxy fields.
+- `571..695` (124 B): Other proxy fields.
+- `1029..1410` (381 B): Other proxy fields.
+
+## `bend_group_marker`
+
+Spec §15.6 · layout: byte offsets · size: 10 B
+
+The edge records follow the marker.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/unfold/bends.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `opening` | `u32` | little | spec | A group starts with `u32` `1`, `u32` `k` and `u16` `2` · value `1` |
+| 4 | 4 | `count` | `u32` | little | spec | A group starts with `u32` `1`, `u32` `k` and `u16` `2` |
+| 8 | 2 | `closing` | `u16` | little | spec | A group starts with `u32` `1`, `u32` `k` and `u16` `2` · value `2` |
+
+## `bend_line`
+
+Spec §15.6 · layout: byte offsets · size: 65 B
+
+Offsets are relative to the kind byte.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/unfold/bends.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `kind` | `u8` | little | spec | \| `3` \| straight edge \| 65 \| · value `3` |
+| 1 | 24 | `start` | `f64[3]` | little | spec | \| `3` \| straight edge \| 65 \| |
+| 25 | 24 | `direction` | `f64[3]` | little | spec | \| `3` \| straight edge \| 65 \| |
+| 49 | 8 | `zero` | `f64` | little | spec | \| `3` \| straight edge \| 65 \| |
+| 57 | 8 | `length` | `f64` | little | spec | \| `3` \| straight edge \| 65 \| |
+
+## `bend_arc`
+
+Spec §15.6 · layout: byte offsets · size: 97 B
+
+Offsets are relative to the kind byte.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/unfold/bends.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `kind` | `u8` | little | spec | \| `16` \| circular arc \| 97 \| · value `16` |
+| 1 | 24 | `center` | `f64[3]` | little | spec | \| `16` \| circular arc \| 97 \| |
+| 25 | 24 | `normal` | `f64[3]` | little | spec | \| `16` \| circular arc \| 97 \| |
+| 49 | 24 | `radius_vector` | `f64[3]` | little | spec | \| `16` \| circular arc \| 97 \| |
+| 73 | 8 | `one` | `f64` | little | spec | \| `16` \| circular arc \| 97 \| |
+| 81 | 8 | `start_angle` | `f64` | little | spec | \| `16` \| circular arc \| 97 \| |
+| 89 | 8 | `end_angle` | `f64` | little | spec | \| `16` \| circular arc \| 97 \| |
+
+## `corner_slots`
+
+Spec §15.7 · layout: byte offsets · size: 276 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/corner.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 124 | 4 | `closure` | `u32` | little | spec | \| 124 \| `Double Value Object` closure code \| |
+| 152 | 4 | `relief` | `u32` | little | spec | \| 152 \| `Double Value Object` treatment code \| |
+| 180 | 4 | `size` | `u32` | little | spec | \| 180 \| `Double Value Object` relief size \| |
+| 244 | 4 | `gap` | `u32` | little | spec | \| 244 \| `CLSID_JDim` corner gap \| |
+| 272 | 4 | `overlap` | `u32` | little | spec | \| 272 \| `Double Value Object` overlap ratio \| |
+
+Unstated regions:
+
+- `0..124` (124 B): Other feature fields.
+- `128..152` (24 B): Other feature fields.
+- `156..180` (24 B): Other feature fields.
+- `184..244` (60 B): Other feature fields.
+- `248..272` (24 B): Other feature fields.
 
 ## Not tabulated
 

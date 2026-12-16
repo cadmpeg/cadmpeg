@@ -23,6 +23,7 @@ use self::bends::bend_faces;
 use super::{features_of, millimetres, option_key};
 use crate::extents::{named, slot};
 use crate::features::{feature_id, Listed};
+use crate::layout::unfold_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 
@@ -33,8 +34,6 @@ const REFOLD_FUNCTION: &str = "JMRefoldFunction";
 
 /// The class of a topology proxy.
 const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
-/// Bytes after the function name of the bends proxy of an unfold (§15.6).
-const UNFOLD_BENDS_AFTER_NAME: usize = 96;
 
 /// The native options the bends proxy of an unfold states. Empty where the
 /// slot does not hold a readable bends proxy.
@@ -45,7 +44,7 @@ fn bend_options(
     end: usize,
 ) -> NativeOptions {
     let mut options = NativeOptions::new();
-    let Ok(id) = slot(object, end, UNFOLD_BENDS_AFTER_NAME) else {
+    let Ok(id) = slot(object, end, unfold_slots::BENDS) else {
         return options;
     };
     let Ok((proxy, class)) = named(cluster, types, id, "bends") else {

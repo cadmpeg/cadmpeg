@@ -24,6 +24,7 @@ use cadmpeg_ir::scalar::Angle;
 use super::{code_of, features_of, millimetres, option_key};
 use crate::extents::{double_slot, is, named, slot};
 use crate::features::{feature_id, Listed};
+use crate::layout::hem_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::edge_selection;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -32,16 +33,6 @@ use crate::psm::{Cluster, Object, TypeTable};
 const FUNCTION: &str = "JMHemAssocFunction";
 /// The class of an edge selection.
 const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
-
-/// Bytes after the function name of each slot (§15.4).
-const EDGE_AFTER_NAME: usize = 68;
-const FORM_AFTER_NAME: usize = 96;
-const RADIUS_AFTER_NAME: usize = 208;
-const STRAIGHT_AFTER_NAME: usize = 236;
-const SIDE_AFTER_NAME: usize = 124;
-const SECOND_RADIUS_AFTER_NAME: usize = 264;
-const SECOND_LENGTH_AFTER_NAME: usize = 292;
-const SWEEP_AFTER_NAME: usize = 320;
 
 /// The form code of a single hem.
 const FORM_SINGLE: f64 = 208.0;
@@ -58,7 +49,7 @@ fn edges(
     object: &Object<'_>,
     end: usize,
 ) -> Result<OrderedSelection, String> {
-    let id = slot(object, end, EDGE_AFTER_NAME)?;
+    let id = slot(object, end, hem_slots::EDGE)?;
     let (proxy, class) = named(cluster, types, id, "edge")?;
     if class != PROXY_CLASS {
         return Err(format!("the edge object is of class {class}"));
@@ -114,17 +105,17 @@ pub(crate) fn project(
             }
         };
         let mut native_options = NativeOptions::new();
-        let form = match double_slot(cluster, types, &object, end, FORM_AFTER_NAME, "form") {
+        let form = match double_slot(cluster, types, &object, end, hem_slots::FORM, "form") {
             Ok(code) => match code_of(code) {
                 Some(n) => {
                     if let Some(key) = option_key("hem_form_code") {
                         native_options.insert(key, NativeOption::Integer(Dimension::Literal(n)));
                     }
                     for (name, after, what) in [
-                        ("hem_inner_radius", RADIUS_AFTER_NAME, "inner radius"),
+                        ("hem_inner_radius", hem_slots::RADIUS, "inner radius"),
                         (
                             "hem_straight_length",
-                            STRAIGHT_AFTER_NAME,
+                            hem_slots::STRAIGHT,
                             "straight length",
                         ),
                     ] {
@@ -137,8 +128,8 @@ pub(crate) fn project(
                     }
                     if matches!(n, 211 | 213) {
                         for (name, after) in [
-                            ("hem_second_radius", SECOND_RADIUS_AFTER_NAME),
-                            ("hem_second_length", SECOND_LENGTH_AFTER_NAME),
+                            ("hem_second_radius", hem_slots::SECOND_RADIUS),
+                            ("hem_second_length", hem_slots::SECOND_LENGTH),
                         ] {
                             match double_slot(cluster, types, &object, end, after, name) {
                                 Ok(value) => {
@@ -147,7 +138,7 @@ pub(crate) fn project(
                                 Err(reason) => unread(losses, entry, &reason),
                             }
                         }
-                        match double_slot(cluster, types, &object, end, SWEEP_AFTER_NAME, "sweep")
+                        match double_slot(cluster, types, &object, end, hem_slots::SWEEP, "sweep")
                             .ok()
                             .and_then(Angle::new)
                         {
@@ -163,7 +154,7 @@ pub(crate) fn project(
                         }
                     }
                     if let Some(side) =
-                        double_slot(cluster, types, &object, end, SIDE_AFTER_NAME, "side")
+                        double_slot(cluster, types, &object, end, hem_slots::SIDE, "side")
                             .ok()
                             .and_then(code_of)
                     {

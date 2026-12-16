@@ -43,6 +43,7 @@ const RELATION_OFFSET: u32 = 10_000;
 /// One flange of [`flange_document`], in metres and radians.
 #[derive(Clone)]
 pub(crate) struct FlangeSpec {
+    pub(crate) unread_slot: Option<usize>,
     /// The extent kind: 134 full edge, 135 centred partial width, 138 offset
     /// from the start and width, 139 offset from the end and width, 140
     /// setbacks from both ends.
@@ -89,6 +90,7 @@ pub(crate) struct FlangeSpec {
 impl Default for FlangeSpec {
     fn default() -> Self {
         Self {
+            unread_slot: None,
             extent: 134.0,
             partial_width: 0.02,
             offset: 0.005,
@@ -354,6 +356,9 @@ pub(crate) fn flange_document(specs: &[FlangeSpec], streams: &[(&str, Vec<u8>)])
                 flags: 0,
                 body: relation_body(own, 2000 + variable),
             });
+        }
+        if let Some(after) = spec.unread_slot {
+            body[end + after..end + after + 4].copy_from_slice(&u32::MAX.to_le_bytes());
         }
         objects.push(Object {
             id,

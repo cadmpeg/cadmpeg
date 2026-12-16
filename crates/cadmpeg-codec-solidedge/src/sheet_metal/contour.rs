@@ -19,19 +19,12 @@ use cadmpeg_ir::scalar::FiniteReal;
 use super::{features_of, millimetres, option_key};
 use crate::extents::{double_slot, is, measure_slot, profile_of, profile_selection};
 use crate::features::{feature_id, Listed};
+use crate::layout::contour_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
 /// The function of a base contour flange.
 const FUNCTION: &str = "JMBaseContourFlangeFunction";
-
-/// Bytes after the function name of each slot (§15.5).
-const THICKNESS_SIDE_AFTER_NAME: usize = 124;
-const KIND_AFTER_NAME: usize = 152;
-const PROJECTION_SIDE_AFTER_NAME: usize = 180;
-const WIDTH_AFTER_NAME: usize = 208;
-const RADIUS_AFTER_NAME: usize = 236;
-const NEUTRAL_FACTOR_AFTER_NAME: usize = 264;
 
 /// The extent kind of a finite extent.
 const KIND_FINITE: f64 = 13.0;
@@ -79,7 +72,14 @@ pub(crate) fn project(
         if let (Some(key), Some(profile)) = (option_key("profile"), profile) {
             native_options.insert(key, NativeOption::OrderedSelection(profile));
         }
-        match double_slot(cluster, types, &object, end, RADIUS_AFTER_NAME, "radius") {
+        match double_slot(
+            cluster,
+            types,
+            &object,
+            end,
+            contour_slots::RADIUS,
+            "radius",
+        ) {
             Ok(metres) => match millimetres(metres).filter(|_| metres > 0.0) {
                 Some(radius) => {
                     if let Some(key) = option_key("inside_bend_radius") {
@@ -100,7 +100,7 @@ pub(crate) fn project(
             types,
             &object,
             end,
-            NEUTRAL_FACTOR_AFTER_NAME,
+            contour_slots::NEUTRAL_FACTOR,
             "neutral factor",
         ) {
             Ok(stored) => match FiniteReal::new(stored) {
@@ -116,13 +116,13 @@ pub(crate) fn project(
         for (name, after, what, allowed) in [
             (
                 "thickness_side",
-                THICKNESS_SIDE_AFTER_NAME,
+                contour_slots::THICKNESS_SIDE,
                 "thickness side",
                 &THICKNESS_SIDES[..],
             ),
             (
                 "projection_side",
-                PROJECTION_SIDE_AFTER_NAME,
+                contour_slots::PROJECTION_SIDE,
                 "projection side",
                 &PROJECTION_SIDES[..],
             ),
@@ -140,9 +140,16 @@ pub(crate) fn project(
                 Err(reason) => unread(losses, entry, &reason),
             }
         }
-        match double_slot(cluster, types, &object, end, KIND_AFTER_NAME, "extent kind") {
+        match double_slot(
+            cluster,
+            types,
+            &object,
+            end,
+            contour_slots::KIND,
+            "extent kind",
+        ) {
             Ok(kind) if is(kind, KIND_FINITE) => {
-                match measure_slot(cluster, types, &object, end, WIDTH_AFTER_NAME, "extent")
+                match measure_slot(cluster, types, &object, end, contour_slots::WIDTH, "extent")
                     .map(|metres| (metres, millimetres(metres)))
                 {
                     Ok((metres, Some(length))) if metres > 0.0 => {
