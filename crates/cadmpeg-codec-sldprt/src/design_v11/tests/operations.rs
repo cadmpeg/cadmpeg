@@ -865,7 +865,7 @@ fn the_new_body_of_a_first_feature_is_inferred() {
 }
 
 /// The decoder does not resolve the body paths of a combine, which the loss
-/// names once.
+/// names once, and its compact object states no Boolean operation.
 #[test]
 fn the_bodies_of_a_combine_are_named_natively() {
     let ir = part_with_history(
@@ -883,7 +883,6 @@ fn the_bodies_of_a_combine_are_named_natively() {
     let stored = CombineSelection {
         target: "body:1".into(),
         tools: "body:2".into(),
-        operation: Some(BooleanOp::Join),
     };
     objects.combines.insert(record, stored);
     let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
@@ -892,7 +891,11 @@ fn the_bodies_of_a_combine_are_named_natively() {
         panic!("expected combine")
     };
     assert!(matches!(&combine.tools.picks, Picks::Named(_)));
-    assert_eq!(feature.unstated, None);
+    assert_eq!(combine.op, None);
+    assert_eq!(
+        feature.unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
     assert_eq!(named_natively(feature, &typed), 1);
 }
 
@@ -951,7 +954,6 @@ fn combine_body_paths_keep_their_producers_and_local_identifiers() {
         CombineSelection {
             target: "sldprt:feature-input:body-path:7:12".into(),
             tools: "sldprt:feature-input:body-path:7:112".into(),
-            operation: Some(BooleanOp::Join),
         },
     );
     let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
