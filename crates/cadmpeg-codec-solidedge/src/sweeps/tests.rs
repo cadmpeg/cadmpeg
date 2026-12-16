@@ -172,3 +172,16 @@ fn a_sweep_without_a_section_stays_unresolved() {
     ));
     assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
 }
+
+#[test]
+fn a_sweep_with_a_second_section_is_marked_as_incomplete() {
+    let result = decode(sweep_document(
+        &[(&PATH_FRAME, &path())],
+        &[(&SECTION_FRAME, &square()), (&SECTION_FRAME, &square())],
+    ));
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+}

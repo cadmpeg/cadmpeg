@@ -98,7 +98,19 @@ pub(crate) fn project(
         let id = feature_id(entry.object);
         match sweep(ir, &id, &object, end) {
             Ok(operation) => {
+                let further =
+                    sweep_profiles(&object, end).is_some_and(|lists| lists.sections.len() > 1);
+                if further {
+                    losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                        "the sweep of feature object {:#x} states its first section; the further \
+                         section profiles stay sketches",
+                        entry.object
+                    )));
+                }
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                    if further {
+                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                    }
                     feature.definition.operation = operation;
                 }
             }
