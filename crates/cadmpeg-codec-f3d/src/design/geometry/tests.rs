@@ -1713,3 +1713,70 @@ fn profile_bounds_keep_the_tolerance_band_of_rational_curves() {
     assert!(bounds.excludes(Point2::new(1.0 + tolerance + 1.0e-12, 0.0)));
     assert!(super::Bounds::entity(&curve(-1.0), tolerance).is_none());
 }
+
+#[test]
+fn boundary_and_outside_witness_points_leave_region_selection_unresolved() {
+    let sketch_id = SketchId::mint("synthetic:test:id#witness-negatives").unwrap();
+    let line = |name: &str, a: (f64, f64), b: (f64, f64)| {
+        SketchEntity::new(
+            SketchEntityId::mint(name).unwrap(),
+            sketch_id.clone(),
+            SketchGeometry::line(Point2::new(a.0, a.1), Point2::new(b.0, b.1)).unwrap(),
+        )
+    };
+    let entities = vec![
+        line("synthetic:test:id#l0", (0.0, 0.0), (2.0, 0.0)),
+        line("synthetic:test:id#l1", (2.0, 0.0), (2.0, 2.0)),
+        line("synthetic:test:id#l2", (2.0, 2.0), (0.0, 2.0)),
+        line("synthetic:test:id#l3", (0.0, 2.0), (0.0, 0.0)),
+        line("synthetic:test:id#l4", (2.0, 0.0), (4.0, 0.0)),
+        line("synthetic:test:id#l5", (4.0, 0.0), (4.0, 2.0)),
+        line("synthetic:test:id#l6", (4.0, 2.0), (2.0, 2.0)),
+    ];
+    let sketch = Sketch {
+        id: sketch_id,
+        name: None,
+        visible: None,
+        frame: crate::design::sketches::SketchFrame::new(
+            Point3::new(0.0, 0.0, 10.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        profiles: Vec::new(),
+        native_ref: None,
+    };
+    let work = local_profile_work();
+    crate::test_support::with_decode_context(|ctx| {
+        let inside = arrangement_region_containing_points(
+            &sketch,
+            &entities,
+            &[Point2::new(1.0, 1.0)],
+            1.0e-7,
+            &work,
+            ctx,
+        )
+        .unwrap();
+        assert!(inside.is_some());
+        let boundary = arrangement_region_containing_points(
+            &sketch,
+            &entities,
+            &[Point2::new(2.0, 1.0)],
+            1.0e-7,
+            &work,
+            ctx,
+        )
+        .unwrap();
+        assert!(boundary.is_none());
+        let outside = arrangement_region_containing_points(
+            &sketch,
+            &entities,
+            &[Point2::new(10.0, 10.0)],
+            1.0e-7,
+            &work,
+            ctx,
+        )
+        .unwrap();
+        assert!(outside.is_none());
+    });
+}
