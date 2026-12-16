@@ -5,6 +5,10 @@ use crate::loss::SolidEdgeLossCode;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 
+const POLE: u16 = 100;
+
+/// A shell of one face per point on one torus, each bounded by its point.
+/// Two or more faces meet at a pole of the torus of major radius 3 mm.
 fn torus(major: f64, points: &[[f64; 3]]) -> cadmpeg_ir::codec::DecodeResult {
     let mut nodes = XtNodes::new();
     nodes.body(2, 3, 3, 1).shell(3, 2, 1, 10);
@@ -14,11 +18,23 @@ fn torus(major: f64, points: &[[f64; 3]]) -> cadmpeg_ir::codec::DecodeResult {
         let next = if i + 1 == points.len() { 1 } else { id + 10 };
         let previous = if i == 0 { 1 } else { id - 10 };
         nodes.face(id, 3, id + 1, 4, true, (next, previous), 1);
-        nodes.loop_(id + 1, id + 2, id, 1);
+        let pole_loop = if points.len() > 1 { id + 5 } else { 1 };
+        nodes.loop_(id + 1, id + 2, id, pole_loop);
         nodes
             .fin(id + 2, id + 1, id + 2, id + 2, id + 3, 1, 1, true)
             .byte_at(22, b'?');
         nodes.vertex(id + 3, id + 2, id + 4).point(id + 4, *point);
+        if points.len() > 1 {
+            nodes.loop_(id + 5, id + 6, id, 1);
+            nodes
+                .fin(id + 6, id + 5, id + 6, id + 6, POLE, 1, 1, true)
+                .byte_at(22, b'?');
+        }
+    }
+    if points.len() > 1 {
+        nodes
+            .vertex(POLE, 16, POLE + 1)
+            .point(POLE + 1, [0.0, 0.0, 0.004]);
     }
     let description = b": TRANSMIT FILE (partition)";
     let schema = b"SCH_999_999_13006";
