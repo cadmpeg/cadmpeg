@@ -113,7 +113,7 @@ fn complete_document(
         Ok(Ptr::Obj { .. }) => Ok(true),
         Ok(Ptr::Null | Ptr::Ref { .. }) => Ok(false),
         Err(Stop::Refused(limit)) => Err(CodecError::ResourceLimit(limit)),
-        Err(Stop::Bad(_) | Stop::End(_) | Stop::Unknown(_)) => Ok(false),
+        Err(Stop::Bad(_) | Stop::End(_) | Stop::Unknown(_) | Stop::DepthLimit) => Ok(false),
     }
 }
 
@@ -170,7 +170,7 @@ fn cstring_at(
     match reader.cstring() {
         Ok(path) => Ok(Some(path)),
         Err(Stop::Refused(limit)) => Err(CodecError::ResourceLimit(limit)),
-        Err(Stop::Bad(_) | Stop::End(_) | Stop::Unknown(_)) => Ok(None),
+        Err(Stop::Bad(_) | Stop::End(_) | Stop::Unknown(_) | Stop::DepthLimit) => Ok(None),
     }
 }
 
