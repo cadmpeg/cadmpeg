@@ -441,13 +441,35 @@ macro_rules! define_model_index {
                 let built: Vec<_> = if count == 1 || cadmpeg_core::parallelism::parallelism() == 1 {
                     (0..count).map(build).collect()
                 } else {
-                    std::thread::scope(|threads| {
-                        let rest: Vec<_> = (1..count).map(|shard| threads.spawn(move || build(shard))).collect();
+                    let next = std::sync::atomic::AtomicUsize::new(1);
+                    let ran = std::sync::Mutex::new(Vec::new());
+                    let worker = || {
+                        let mut local = Vec::new();
+                        loop {
+                            let shard = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if shard >= count {
+                                break;
+                            }
+                            local.push((shard, build(shard)));
+                        }
+                        ran.lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .append(&mut local);
+                    };
+                    let first = cadmpeg_core::parallelism::join_pool(count - 1, &worker, || {
                         let first = build(0);
-                        std::iter::once(first)
-                            .chain(rest.into_iter().map(|thread| thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))))
-                            .collect()
-                    })
+                        worker();
+                        first
+                    });
+                    let mut slots: Vec<Option<_>> = std::iter::repeat_with(|| None).take(count).collect();
+                    slots[0] = Some(first);
+                    for (shard, result) in ran
+                        .into_inner()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    {
+                        slots[shard] = Some(result);
+                    }
+                    slots.into_iter().flatten().collect()
                 };
                 let recorded: usize = built.iter().map(|(_, recorded)| recorded).sum();
                 // Each model entity and native record holds its own identity
