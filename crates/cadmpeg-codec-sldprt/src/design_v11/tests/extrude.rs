@@ -881,6 +881,45 @@ fn a_cut_travels_by_its_face_its_caps_its_travel_and_its_flag() {
     }
 }
 
+/// On a sketch whose record marks its normal as pointing into the face it
+/// lies on, the reversal flag of a cut states the side the other way.
+#[test]
+fn the_flag_of_a_cut_on_an_inward_sketch_states_the_other_side() {
+    for (reversed, expected) in [(false, None), (true, Some(Dimension::Literal(true)))] {
+        let boss = boss_with_read(
+            &[("D1", "10")],
+            Some(Solid {
+                start: 0.0,
+                faces: Faces::Whole,
+            }),
+            |objects, record, stated| {
+                objects.operations.insert(record.to_owned(), BooleanOp::Cut);
+                objects.end_specs.insert(
+                    record.to_owned(),
+                    EndSpec {
+                        outside: false,
+                        start: None,
+                        termination: Some(Termination::ThroughAll),
+                        reversed: Some(reversed),
+                        travel: None,
+                        start_offset: None,
+                    },
+                );
+                assert!(!stated.sketches.is_empty());
+                for sketch in &mut stated.sketches {
+                    sketch.placement = sketch.placement.with_inward_normal(true);
+                }
+            },
+        );
+        assert_eq!(
+            boss.extrude.direction,
+            Some(ExtrudeDirection::ProfileNormal { reversed: expected }),
+            "{reversed}"
+        );
+        assert!(!boss.unread("the side of a cut"), "{reversed}");
+    }
+}
+
 /// A cut whose end spec states the outside removes the material outside its
 /// profile; an extrude that adds material does not take the word.
 #[test]

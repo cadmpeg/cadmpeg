@@ -155,17 +155,18 @@ fn compact_component_right_matrix_places_an_offset_sketch_plane() {
 /// A first frame followed by `00 01 00` and a second frame keeps the first
 /// frame as the sketch frame and its feature number as the plane source. The
 /// second rotation is the identity or a half turn about one axis; a record
-/// with another second rotation places nothing.
+/// with another second rotation places nothing. A half turn about the u-axis
+/// or the v-axis marks a normal that points into the face.
 #[test]
 fn compact_component_second_frame_keeps_the_first_frame() {
     let first = component_record([
         1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, -0.005,
     ]);
-    let expected = Some((
+    let expected = (
         Point3::new(0.0, 5.0, 0.0),
         Vector3::new(0.0, 1.0, 0.0),
         Vector3::new(1.0, 0.0, 0.0),
-    ));
+    );
     let trailer = |payload: &mut Vec<u8>| {
         payload.push(0);
         payload.extend(4u32.to_le_bytes());
@@ -173,17 +174,29 @@ fn compact_component_second_frame_keeps_the_first_frame() {
         payload.extend([0; 8]);
     };
     let quarter_turn = vec![0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
-    for (second, placed) in [
-        (vec![0.0, 0.0, 0.0], true),
+    for (second, placed, inward) in [
+        (vec![0.0, 0.0, 0.0], true, false),
         (
             vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
             true,
+            false,
         ),
         (
             vec![-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0],
             true,
+            true,
         ),
-        (quarter_turn, false),
+        (
+            vec![1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0],
+            true,
+            true,
+        ),
+        (
+            vec![-1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+            true,
+            false,
+        ),
+        (quarter_turn, false, false),
     ] {
         let mut payload = first[..119].to_vec();
         payload.extend([0, 1, 0, u8::from(second.len() == 12)]);
@@ -195,9 +208,10 @@ fn compact_component_second_frame_keeps_the_first_frame() {
         let end = payload.len();
         assert_eq!(
             index.profile_component_frame(0, 0, end),
-            expected.filter(|_| placed)
+            placed.then_some(expected)
         );
         assert_eq!(index.profile_source(0, 0, end), placed.then_some(89));
+        assert_eq!(index.inward_normal(expected), inward);
     }
 }
 
@@ -246,6 +260,7 @@ fn indexed_profile_frames_resolve_each_record_interval() {
                         source: 7,
                         end: i * width + width,
                         frame,
+                        inward: false,
                     },
                 )
             })
@@ -281,6 +296,7 @@ fn indexed_component_frames_keep_complete_boundaries_and_ambiguity() {
                         source,
                         end: start + width,
                         frame,
+                        inward: false,
                     },
                 )
             })

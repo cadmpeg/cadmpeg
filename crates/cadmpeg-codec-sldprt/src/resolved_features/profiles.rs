@@ -820,7 +820,8 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 placement: match crate::design_read::sketches::SketchPlacement::try_resolved(
                     origin, normal, u_axis,
                 ) {
-                    Ok(placement) => placement,
+                    Ok(placement) => placement
+                        .with_inward_normal(plane_index.inward_normal((origin, normal, u_axis))),
                     Err(_) => continue,
                 },
                 profiles: crate::design_read::sketches::SketchProfiles::default(),
@@ -1871,6 +1872,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             }
             .or_else(|| feature_frames.get(native_feature.id.as_str()).copied());
             let binding = support.map_or(PlaneBinding::Stored, |support| support.binding);
+            let inward = support.is_some_and(|support| plane_index.inward_normal(support.frame));
             let frame = support.map(|support| support.frame).or_else(|| {
                 block_definition.then_some((
                     Point3::new(0.0, 0.0, 0.0),
@@ -1930,7 +1932,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                     match crate::design_read::sketches::SketchPlacement::try_resolved(
                                         origin, normal, u_axis,
                                     ) {
-                                        Ok(placement) => placement,
+                                        Ok(placement) => placement.with_inward_normal(inward),
                                         Err(_) => continue,
                                     }
                                 }
@@ -1996,7 +1998,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                         match crate::design_read::sketches::SketchPlacement::try_resolved(
                             origin, normal, u_axis,
                         ) {
-                            Ok(placement) => placement,
+                            Ok(placement) => placement.with_inward_normal(inward),
                             Err(_) => continue,
                         }
                     }

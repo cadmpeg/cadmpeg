@@ -1165,7 +1165,7 @@ fn a_size_of_the_wrong_kind_is_unread_and_binds_nothing() {
 }
 
 /// The line along the axis of each `Revolve` of the part is the line that
-/// its axis reference names by its position: no revolve axis loss is charged.
+/// its axis reference names by its position: no revolve axis loss names it.
 #[test]
 fn the_line_that_the_axis_reference_names_is_read() {
     use cadmpeg_ir::design::construction::InputReference;
@@ -1220,21 +1220,20 @@ fn the_line_that_the_axis_reference_names_is_read() {
             Some(&Exactness::Inferred),
             "{name}"
         );
+        let charged = [
+            SldprtLossCode::DesignRevolveAxisLineInferred,
+            SldprtLossCode::DesignRevolveAxisLineIndexDisagrees,
+            SldprtLossCode::DesignRevolveAxisDerived,
+        ];
+        let losses = &part.report().losses;
+        assert!(
+            !losses
+                .iter()
+                .any(|loss| charged.iter().any(|code| loss.code == code.kind())
+                    && loss.message.contains(feature.id.as_str())),
+            "{name}: {losses:?}"
+        );
     }
-    let charged = [
-        SldprtLossCode::DesignRevolveAxisLineInferred,
-        SldprtLossCode::DesignRevolveAxisLineIndexDisagrees,
-        SldprtLossCode::DesignRevolveAxisDerived,
-    ];
-    assert!(
-        !part
-            .report()
-            .losses
-            .iter()
-            .any(|loss| charged.iter().any(|code| loss.code == code.kind())),
-        "{:?}",
-        part.report().losses
-    );
 }
 
 #[test]

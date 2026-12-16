@@ -496,7 +496,8 @@ impl Reader<'_> {
     /// outside of its profile; the solid's end caps, which hold or contradict
     /// the side of the next witness; the travel that its depth dimension
     /// stores; and its end spec's reversal flag, where flag `0` travels
-    /// against the normal and flag `1` along it. A solid that overrules the
+    /// against the normal and flag `1` along it, the other way on a sketch
+    /// whose normal points into the face it lies on. A solid that overrules the
     /// stored travel or the flag is charged. A cut with an end spec and no
     /// witness leaves its side unread.
     fn cut_side(
@@ -506,9 +507,16 @@ impl Reader<'_> {
         stored: Option<bool>,
         span: &Span<Length>,
     ) -> Option<bool> {
+        // The flag states the side against the outward normal of the face
+        // the sketch lies on, which is the opposite of the sketch normal on a
+        // sketch whose record marks its normal as pointing into that face:
+        // flag `0` travels against the sketch normal unless it is inward.
+        let inward = sketch
+            .and_then(|sketch| self.context.stored.get(sketch))
+            .is_some_and(|stored| stored.inward);
         let flag = spec
             .and_then(|spec| spec.reversed)
-            .map(|reversed| !reversed);
+            .map(|reversed| reversed == inward);
         let (witness, record) = match (stored, flag) {
             (Some(stored), _) => ("stored travel", Some(stored)),
             (None, flag) => ("reversal flag", flag),

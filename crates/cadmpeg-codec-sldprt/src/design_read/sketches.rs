@@ -48,6 +48,9 @@ pub(crate) struct SketchPlaneFrame {
     origin: FinitePoint3,
     normal: FiniteVector3,
     u_axis: FiniteVector3,
+    /// Whether the record of the frame marks a normal that points into the
+    /// face the sketch lies on (`sldprt.md` §2).
+    inward: bool,
 }
 
 impl SketchPlacement {
@@ -74,8 +77,27 @@ impl SketchPlacement {
                 origin,
                 normal,
                 u_axis,
+                inward: false,
             },
         })
+    }
+
+    /// The same frame, whose record marks a normal that points into the face
+    /// the sketch lies on where `inward` holds.
+    #[must_use]
+    pub(crate) fn with_inward_normal(self, inward: bool) -> Self {
+        match self {
+            Self::Unresolved {} => self,
+            Self::Resolved { frame } => Self::Resolved {
+                frame: SketchPlaneFrame { inward, ..frame },
+            },
+        }
+    }
+
+    /// Whether the record of the frame marks a normal that points into the
+    /// face the sketch lies on.
+    pub(crate) fn inward_normal(self) -> bool {
+        matches!(self, Self::Resolved { frame } if frame.inward)
     }
 
     /// The same axes at `origin`.
