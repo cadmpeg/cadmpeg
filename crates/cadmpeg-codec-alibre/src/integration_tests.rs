@@ -24,6 +24,7 @@ mod history;
 mod selections;
 
 pub(crate) mod assembly;
+mod corpus;
 mod mates;
 mod synthetic;
 
