@@ -697,10 +697,13 @@ pub(super) fn construction_record(payload: &[u8], offset: usize) -> bool {
         .is_some_and(|selector| selector & SELECTOR_CONSTRUCTION_BIT != 0)
 }
 
-/// Whether the listed record at `offset` states a helper that is no sketch
-/// entity of its own: a record whose selector has bit 0 set, or a point
-/// record of type 2, 6, 8 or 19.
+/// Whether the record at `offset` states a helper that is no sketch entity
+/// of its own: a text's record, or a listed record whose selector has bit 0
+/// set or a point record of type 2, 6, 8 or 19.
 pub(super) fn helper_record(payload: &[u8], lists: &SketchRecordLists, offset: usize) -> bool {
+    if text_record(payload, offset) {
+        return true;
+    }
     if lists.record(offset).is_none() {
         return false;
     }
@@ -713,6 +716,27 @@ pub(super) fn helper_record(payload: &[u8], lists: &SketchRecordLists, offset: u
     }
     point_type(payload, offset).is_some_and(|kind| HELPER_POINT_TYPES.contains(&kind))
 }
+
+/// Whether the curve record at `offset` is a text's record: a class
+/// declaration of `moDimText_c` stands in place of its curve type, and the
+/// text object follows.
+fn text_record(payload: &[u8], offset: usize) -> bool {
+    let text = || -> Option<bool> {
+        let at = curve_fields(payload, offset)?.checked_add(SENSE)?;
+        let declared = payload.get(at..at.checked_add(2)?)? == CLASS_DECLARATION;
+        let length = usize::from(View::u16_le_at(payload, at.checked_add(4)?)?);
+        let name = at.checked_add(6)?;
+        Some(
+            declared
+                && length == TEXT_CLASS.len()
+                && payload.get(name..name.checked_add(length)?)? == TEXT_CLASS,
+        )
+    };
+    text().unwrap_or(false)
+}
+
+/// The class name of a sketch text object.
+const TEXT_CLASS: &[u8] = b"moDimText_c";
 
 /// The u16 point type of the point record at `offset`, after its coordinates.
 fn point_type(payload: &[u8], offset: usize) -> Option<u16> {

@@ -1,13 +1,15 @@
 //! The sketch records that the design leaves out (`docs/formats/sldprt.md`,
 //! "Sketch objects"): helper records that no relation, profile, feature or
-//! name needs, and state `0` curve records that repeat a state `1` curve
-//! record of the same sketch.
+//! name needs, state `0` curve records that repeat a state `1` curve
+//! record of the same sketch, and lines the decoder builds for a relation
+//! where a line record of the sketch runs between the same points.
 
 use std::collections::HashSet;
 
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchConstraint, SketchEntity, SketchRelation};
 use cadmpeg_ir::document::Design;
+use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 use crate::design_read::sketches::{self, SketchGeometryDefinition as Geometry};
 
@@ -76,6 +78,114 @@ pub(super) fn repeats(
     }
     constraints.retain(|constraint| !tied.contains(&constraint.id));
     repeated
+}
+
+/// The lines that the decoder builds for a relation between two points of
+/// a sketch where a line record of the sketch runs between the same two
+/// points. Each such line that `keep` does not admit leaves the design for
+/// the line record, and the relations of `constraints` that name it move to
+/// the line record. A built line stays where a relation names it and the
+/// line record both.
+pub(super) fn built_lines(
+    entities: &[&sketches::SketchEntity],
+    keep: impl Fn(&SketchEntityId) -> bool,
+    constraints: &mut [SketchConstraint<Planar>],
+) -> Vec<Repeated> {
+    let mut built = Vec::new();
+    for dropped in entities {
+        let id = dropped.id();
+        let Geometry::Line { start, end } = dropped.geometry.definition() else {
+            continue;
+        };
+        if dropped.native_ref.is_some()
+            || !dropped
+                .geometry_ref
+                .as_deref()
+                .is_some_and(|reference| reference.contains(SOLVER_LINE))
+            || keep(id)
+        {
+            continue;
+        }
+        let ends = [start, end].map(|point| [point.get().u, point.get().v]);
+        let mut stored = entities.iter().filter(|kept| {
+            kept.native_ref.is_some()
+                && !kept.helper
+                && matches!(kept.geometry.definition(), Geometry::Line { start, end }
+                    if same_ends(ends, [start, end].map(|point| [point.get().u, point.get().v])))
+        });
+        let (Some(kept), None) = (stored.next(), stored.next()) else {
+            continue;
+        };
+        let naming = constraints
+            .iter()
+            .enumerate()
+            .filter(|(_, constraint)| super::names(&constraint.relation, id))
+            .map(|(at, _)| at)
+            .collect::<Vec<_>>();
+        let moved = naming
+            .iter()
+            .map(|&at| {
+                let relation = &constraints[at].relation;
+                if super::names(relation, kept.id()) {
+                    return None;
+                }
+                renamed(relation, id, kept.id())
+            })
+            .collect::<Option<Vec<_>>>();
+        let Some(moved) = moved else {
+            continue;
+        };
+        let mut relations = Vec::with_capacity(naming.len());
+        for (at, relation) in naming.into_iter().zip(moved) {
+            constraints[at].relation = relation;
+            relations.push(constraints[at].id.clone());
+        }
+        built.push(Repeated {
+            kept: kept.id().clone(),
+            dropped: id.clone(),
+            relations,
+        });
+    }
+    built
+}
+
+/// `relation` with `to` in place of every operand `from`; `None` where the
+/// relation does not serialize and read back.
+fn renamed(
+    relation: &SketchRelation<Planar>,
+    from: &SketchEntityId,
+    to: &SketchEntityId,
+) -> Option<SketchRelation<Planar>> {
+    fn rename(value: &mut serde_json::Value, from: &str, to: &str) {
+        match value {
+            serde_json::Value::String(text) if text == from => to.clone_into(text),
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    rename(item, from, to);
+                }
+            }
+            serde_json::Value::Object(fields) => {
+                for item in fields.values_mut() {
+                    rename(item, from, to);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut value = cadmpeg_core::serde_erase::to_json_value(relation).ok()?;
+    rename(&mut value, from.as_str(), to.as_str());
+    cadmpeg_core::serde_erase::json::from_value(value).ok()
+}
+
+/// The part of a curve carrier id that marks a line the decoder builds for
+/// a relation between two points.
+const SOLVER_LINE: &str = ":solver-line:";
+
+/// Whether two lines run between the same two points, in either direction.
+fn same_ends(first: [[f64; 2]; 2], second: [[f64; 2]; 2]) -> bool {
+    let close = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) <= LINEAR_RESOLUTION_MM;
+    (close(first[0], second[0]) && close(first[1], second[1]))
+        || (close(first[0], second[1]) && close(first[1], second[0]))
 }
 
 /// Whether `relation`, which names a repeated curve, is a native relation
@@ -273,7 +383,11 @@ fn strings(value: &serde_json::Value, into: &mut HashSet<String>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{leave_out, Helpers};
+    use super::{built_lines, leave_out, Helpers};
+    use crate::design_read::sketches::{
+        self as read, SketchGeometry, SketchGeometryDefinition as Geometry,
+    };
+    use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
     use cadmpeg_ir::design::ops::sketch::{
         DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, SketchConstraint,
@@ -281,6 +395,8 @@ mod tests {
     };
     use cadmpeg_ir::design::options::NativeOptions;
     use cadmpeg_ir::document::Design;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::Length;
     use cadmpeg_ir::units::FinitePoint2;
 
     fn sketch() -> SketchId {
@@ -363,5 +479,57 @@ mod tests {
         assert_eq!(kept, [entity_id("kept"), entity_id("helper-b")]);
         assert!(design.sketch_entities[0].roles.is_empty());
         assert_eq!(design.sketch_constraints.len(), 1);
+    }
+
+    fn distance(a: &str, b: &str) -> SketchConstraint<Planar> {
+        SketchConstraint {
+            relation: SketchRelation::Distance {
+                a: Operand::Entity(entity_id(a)),
+                b: Operand::Entity(entity_id(b)),
+                along: None,
+                doubled: None,
+                value: Dimension::Literal(Length::new(100.0).unwrap()),
+            },
+            ..bare("distance", &[])
+        }
+    }
+
+    fn line(key: &str, start: [f64; 2], end: [f64; 2]) -> read::SketchEntity {
+        let [start, end] = [start, end].map(|[u, v]| Point2::new(u, v));
+        let geometry = SketchGeometry::try_from(Geometry::Line { start, end }).unwrap();
+        read::SketchEntity::new(entity_id(key), sketch(), geometry)
+    }
+
+    /// A line built for a relation leaves for the line record between the
+    /// same points, and its relations name the line record; a relation that
+    /// names both lines keeps the built line.
+    #[test]
+    fn a_built_line_leaves_for_the_line_record_between_its_points() {
+        let mut built = line("built", [0.0, 0.0], [0.0, 30.0]);
+        built.geometry_ref = Some("synthetic:test:relation#1:solver-line:2".to_owned());
+        let mut record = line("record", [0.0, 30.0], [0.0, 0.0]);
+        record.native_ref = Some("synthetic:test:record#1".to_owned());
+        let mut other = line("other", [10.0, 0.0], [10.0, 30.0]);
+        other.native_ref = Some("synthetic:test:record#2".to_owned());
+        let entities = [&built, &record, &other];
+        let mut constraints = vec![bare("distance", &["built", "other"])];
+        let moved = built_lines(&entities, |_| false, &mut constraints);
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].dropped, entity_id("built"));
+        assert_eq!(moved[0].kept, entity_id("record"));
+        assert_eq!(moved[0].relations, vec![relation_id("distance")]);
+        assert_eq!(constraints, vec![bare("distance", &["record", "other"])]);
+
+        let mut constraints = vec![distance("built", "other")];
+        assert_eq!(built_lines(&entities, |_| false, &mut constraints).len(), 1);
+        assert_eq!(constraints, vec![distance("record", "other")]);
+
+        let mut constraints = vec![bare("both", &["built", "record"])];
+        assert!(built_lines(&entities, |_| false, &mut constraints).is_empty());
+        assert_eq!(constraints, vec![bare("both", &["built", "record"])]);
+        let mut constraints = vec![bare("distance", &["built", "other"])];
+        assert!(
+            built_lines(&entities, |id| id == &entity_id("built"), &mut constraints).is_empty()
+        );
     }
 }

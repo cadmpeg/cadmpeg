@@ -501,6 +501,23 @@ fn sketch_notes(sketches: &Sketches) -> Vec<LossNote> {
                 ))),
             )));
     }
+    if !sketches.built_lines.is_empty() {
+        notes.push(SldprtLossCode::DesignSketchCurveRepeated.note(format!(
+            "{} lines built for sketch relations leave the design for the line record between \
+             the same points, and the {} relations that name them name the line record: {}",
+            sketches.built_lines.len(),
+            sketches
+                .built_lines
+                .iter()
+                .map(|built| built.relations.len())
+                .sum::<usize>(),
+            listed(sketches.built_lines.iter().map(|built| format!(
+                "{} for {}",
+                built.dropped.as_str(),
+                built.kept.as_str()
+            ))),
+        )));
+    }
     if !single_point.is_empty() {
         notes.push(
             SldprtLossCode::DesignSketchRelationSinglePoint.note(format!(

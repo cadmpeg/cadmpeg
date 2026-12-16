@@ -157,6 +157,9 @@ pub(super) struct Sketches {
     pub(super) helpers: Helpers,
     /// The state `0` curves left out for the state `1` curve they repeat.
     pub(super) repeated: Vec<Repeated>,
+    /// The lines built for relations left out for the line record between
+    /// the same points; their relations name the line record.
+    pub(super) built_lines: Vec<Repeated>,
     /// What the decoder read of each planar sketch besides its records.
     pub(super) stored: HashMap<SketchId, Stored>,
     /// The spatial sketches, each the operation of its owner.
@@ -1265,8 +1268,14 @@ fn restate(
         |id| needed.contains(&id) || uses.contains(&id),
         &mut constraints,
     );
+    let built = helpers::built_lines(
+        entities,
+        |id| needed.contains(&id) || uses.contains(&id),
+        &mut constraints,
+    );
     let gone = repeated
         .iter()
+        .chain(&built)
         .map(|repeat| &repeat.dropped)
         .collect::<HashSet<_>>();
     let tied = repeated
@@ -1296,6 +1305,7 @@ fn restate(
     out.helpers.entities.extend(sketch_helpers.entities);
     out.helpers.relations.extend(sketch_helpers.relations);
     out.repeated.extend(repeated);
+    out.built_lines.extend(built);
     out.records.push(Sketch {
         loops: Vec::new(),
         id: record.id.clone(),

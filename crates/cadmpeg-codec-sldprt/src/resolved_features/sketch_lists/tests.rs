@@ -1083,3 +1083,21 @@ fn helper_records_are_open_selectors_and_helper_point_types() {
     assert!(helper_record(&sample.payload, &lists, sample.line));
     assert!(!helper_record(&sample.payload, &lists, 0));
 }
+
+#[test]
+fn a_curve_record_that_holds_a_text_object_is_a_helper() {
+    let mut sample = sample();
+    let lists = SketchRecordLists::new(&sample.payload);
+    let at = sample.line + CURRENT_FIELDS + SENSE;
+    let mut text = CLASS_DECLARATION.to_vec();
+    text.extend_from_slice(&1u16.to_le_bytes());
+    text.extend_from_slice(&u16::try_from(TEXT_CLASS.len()).unwrap().to_le_bytes());
+    text.extend_from_slice(TEXT_CLASS);
+    if sample.payload.len() < at + text.len() {
+        sample.payload.resize(at + text.len(), 0);
+    }
+    sample.payload[at..at + text.len()].copy_from_slice(&text);
+    assert!(helper_record(&sample.payload, &lists, sample.line));
+    sample.payload[at + 6] = b'x';
+    assert!(!helper_record(&sample.payload, &lists, sample.line));
+}

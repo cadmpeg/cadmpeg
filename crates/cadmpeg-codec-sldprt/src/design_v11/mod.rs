@@ -890,8 +890,8 @@ pub(crate) fn project(
     let (left_out, relations) = sketch::leave_out(&mut design, &sketches.helpers);
     if !left_out.is_empty() {
         losses.push(SldprtLossCode::DesignSketchHelperLeftOut.note(format!(
-            "{} sketch points and curves whose record states a helper, a curve record with \
-             selector bit 0 set or a point record of type 2, 6, 8 or 19, that nothing in the \
+            "{} sketch points and curves whose record states a helper, a text's record, a \
+             curve record with selector bit 0 set or a point record of type 2, 6, 8 or 19, that nothing in the \
              design names leave the design, with the {} native relations without a value \
              that name only them: {}",
             left_out.len(),
