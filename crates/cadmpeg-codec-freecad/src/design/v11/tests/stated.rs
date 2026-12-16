@@ -1511,9 +1511,9 @@ fn body_with_tool_payload(kind: &str, controls: &str, joined: bool) -> CadIr {
         linked_list(
             "Group",
             if joined {
-                &["Sketch", "Seed", "Solid"]
+                &["Sketch", "Path", "Other", "Seed", "Solid"]
             } else {
-                &["Sketch", "Solid"]
+                &["Sketch", "Path", "Other", "Solid"]
             },
         ),
         link("Tip", "Solid"),
