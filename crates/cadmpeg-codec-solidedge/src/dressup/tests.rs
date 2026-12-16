@@ -316,6 +316,10 @@ fn tapped_hole_with_counterbore_states_bore_head_and_a_thread_loss() {
         other => panic!("expected a counterbore, found {other:?}"),
     }
     assert_eq!(hole.thread, None);
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
     let found = codes(&result);
     assert_eq!(
         found

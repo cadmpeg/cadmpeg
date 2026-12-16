@@ -558,6 +558,14 @@ pub(crate) fn project(
                 }
             };
             if profile.unread > 0 {
+                if let Some(feature) = ir
+                    .design
+                    .features
+                    .iter_mut()
+                    .find(|f| f.id == feature_id(entry.object))
+                {
+                    feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                }
                 losses.push(SolidEdgeLossCode::SketchUnread.note(format!(
                     "profile object {profile_id:#x} has {} curve member(s) that do not read; they \
                      are not stated",

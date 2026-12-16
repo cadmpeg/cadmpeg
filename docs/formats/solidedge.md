@@ -426,7 +426,8 @@ profile lies on its own frame (§5.1), and its curves are in that frame
 Two `Double Value Object` identifiers are 140 + 20·`n` and 224 + 20·`n` bytes
 after the end of the function name. Both store `44` for an open loft and both
 store `47` for a closed loft. A closed loft has one periodic face through the
-sections.
+sections. Extent objects that hold another value, or that disagree, add
+`feature.extent-unread` and mark the feature as incomplete.
 
 A feature with function `JMMultiSweepProtrusionFunction` stores two lists of
 profiles. The first list holds the trace curves and the second holds the
