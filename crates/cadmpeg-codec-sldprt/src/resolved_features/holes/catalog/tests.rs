@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{read, EndCondition, Family, Field, HoleData};
+use super::{read, EndCondition, Family, Field, HoleData, TypeEnd};
 use cadmpeg_core::text::NonBlankString;
 
 fn text(bytes: &mut Vec<u8>, value: &str) {
@@ -21,6 +21,11 @@ fn header(bytes: &mut Vec<u8>, end: u32, depth: f64) {
 fn data(names: [&str; 2], words: [u32; 2], end: u32, designation: [&str; 3]) -> Vec<u8> {
     let mut bytes = vec![0; 8];
     header(&mut bytes, end, 0.012);
+    body(bytes, names, words, designation)
+}
+
+/// The parameter names, control words and designation after a header.
+fn body(mut bytes: Vec<u8>, names: [&str; 2], words: [u32; 2], designation: [&str; 3]) -> Vec<u8> {
     for name in names {
         text(&mut bytes, name);
     }
@@ -53,6 +58,7 @@ fn catalogue_fields_keep_their_designations() {
     assert_eq!(designation.kind.unwrap().as_str(), "Drill sizes");
     assert_eq!(designation.size, Some(size("6.0")));
     assert_eq!(value.end, Field::Stated(EndCondition::Blind));
+    assert_eq!(value.type_end, Field::Stated(TypeEnd::Stops));
     assert_eq!(value.family, Field::Stated(Family::Drilled));
     for end in 0..bytes.len() {
         assert_eq!(read(&bytes[..end]), HoleData::UNSTATED);
@@ -69,6 +75,7 @@ fn any_parameter_names_frame_the_record() {
     );
     let value = read(&tapped);
     assert_eq!(value.end, Field::Stated(EndCondition::ThroughAll));
+    assert_eq!(value.type_end, Field::Stated(TypeEnd::Through));
     assert_eq!(value.family, Field::Stated(Family::Tapped));
     let unnamed_type = data(
         ["Étiquette A", "Étiquette B"],
@@ -78,6 +85,7 @@ fn any_parameter_names_frame_the_record() {
     );
     let value = read(&unnamed_type);
     assert_eq!(value.end, Field::Stated(EndCondition::UpToNext));
+    assert_eq!(value.type_end, Field::Unstated);
     assert_eq!(value.family, Field::Stated(Family::Counterbore));
     assert_eq!(value.designation.value().unwrap().size, Some(size("M8")));
 }
@@ -114,4 +122,72 @@ fn a_conflict_outlasts_a_later_agreeing_or_unstated_record() {
     assert_eq!(merged.family, Field::Stated(Family::Drilled));
     assert_eq!(HoleData::UNSTATED.merge(blind.clone()), blind);
     assert_eq!(merged.designation, blind.designation);
+}
+
+/// A record of the second data form whose identifier bytes read as end
+/// condition `end` where the data header stands.
+fn second_form(words: [u32; 2], end: u16, prefix: bool) -> Vec<u8> {
+    let mut bytes = vec![0; 8];
+    for value in [-1.0f64, 1.0, 1.0, -1.0] {
+        let value = if prefix { value } else { 0.0 };
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(0u32.to_le_bytes());
+    bytes.extend((u32::from(end) << 16).to_le_bytes());
+    bytes.extend(0u32.to_le_bytes());
+    bytes.extend(0.0f64.to_le_bytes());
+    bytes.extend(1u32.to_le_bytes());
+    body(bytes, ["Label A", "Label B"], words, ["ISO", "Drill", "6"])
+}
+
+#[test]
+fn the_second_data_form_states_no_end_condition_but_its_hole_type() {
+    let value = read(&second_form([220, 0], 1, true));
+    assert_eq!(value.end, Field::Unstated);
+    assert_eq!(value.type_end, Field::Stated(TypeEnd::Stops));
+    assert_eq!(value.family, Field::Stated(Family::Drilled));
+    let value = read(&second_form([230, 0], 2, true));
+    assert_eq!(value.end, Field::Unstated);
+    assert_eq!(value.type_end, Field::Stated(TypeEnd::Through));
+    let header = read(&second_form([220, 0], 1, false));
+    assert_eq!(header.end, Field::Stated(EndCondition::ThroughAll));
+}
+
+#[test]
+fn a_complete_record_states_what_its_leading_fields_state() {
+    let designation = ["ANSI Metric", "Drill sizes", "6.0"];
+    let mut bytes = data(["Label A", "Label B"], [243, 3], 0, designation);
+    let leading = read(&bytes);
+    for value in [0.006f64, 0.012, 0.0, 0.0, 0.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    text(&mut bytes, "Label C");
+    bytes.extend(1u32.to_le_bytes());
+    bytes.extend(1u32.to_le_bytes());
+    text(&mut bytes, "Description");
+    text(&mut bytes, "");
+    bytes.extend(1u32.to_le_bytes());
+    bytes.extend(1u32.to_le_bytes());
+    text(&mut bytes, "Label D");
+    bytes.extend(0u32.to_le_bytes());
+    bytes.extend(1u32.to_le_bytes());
+    bytes.extend(0u32.to_le_bytes());
+    bytes.extend(0.006f64.to_le_bytes());
+    bytes.extend([0; 52]);
+    text(&mut bytes, "Label E");
+    bytes.extend([0; 12]);
+    for value in [1u32, 1, u32::MAX, 0, 0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    text(&mut bytes, "");
+    text(&mut bytes, "");
+    bytes.extend([0; 32]);
+    assert_eq!(read(&bytes), leading);
+    assert_eq!(leading.end, Field::Stated(EndCondition::Blind));
+    assert_eq!(leading.type_end, Field::Stated(TypeEnd::Stops));
+    assert_eq!(leading.family, Field::Stated(Family::Tapped));
+    assert_eq!(
+        leading.designation.value().unwrap().standard.as_str(),
+        "ANSI Metric"
+    );
 }

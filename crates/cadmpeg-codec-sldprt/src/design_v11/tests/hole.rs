@@ -1638,3 +1638,180 @@ fn hole_start_resolves_post_stop_comp_ref_plane_face_marker() {
         })
     ));
 }
+
+/// The hole of a part whose Hole Wizard element has `attributes` and whose
+/// lane holds `data` after the hole's object, with the message of its unread
+/// operands and whether its extent is inferred.
+fn hole_with_data(attributes: &str, data: &[u8]) -> (Hole, String, bool) {
+    let keywords = format!(
+        r#"<Keywords Name="Part">
+        <Sketch Name="Sketch1" Type="ProfileFeature" id="10"/>
+        <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="10"{attributes}/>
+    </Keywords>"#
+    );
+    let classes = &[
+        ("moProfileFeature_c", "Sketch1", 10),
+        ("moHoleWzd_c", "Hole1", 11),
+    ];
+    let (ir, native) = hole_case_setup(&keywords, classes);
+    let mut payload = vec![0; 320];
+    payload.extend_from_slice(data);
+    payload.resize(payload.len() + 64, 0);
+    let mut lane = EdgeLane::new().lane();
+    lane.configuration = Some("0".into());
+    lane.native_payload = payload.into();
+    lane.names = vec![
+        hole_name_record(&lane.id, 0, 100, "Sketch1", 10),
+        hole_name_record(&lane.id, 1, 300, "Hole1", 11),
+    ];
+    let exact = crate::resolved_features::profiles::ExactProfiles::default();
+    let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
+    let witnessed = crate::design_v11::Witnessed {
+        patterns: &patterns,
+        exact_profiles: &exact,
+    };
+    let (timeline, typed) =
+        project_hole_with_witnessed(&ir, &native.feature_histories, lane, &[], witnessed);
+    let feature = timeline_feature(&timeline, "Hole1");
+    let FeatureOperation::Hole(hole) = &feature.definition.operation else {
+        panic!("hole");
+    };
+    let inferred = typed
+        .inferred
+        .contains(&(feature.id.clone(), "definition.operation.value.extent"));
+    ((**hole).clone(), unread(feature, &typed), inferred)
+}
+
+/// A UTF-16 `CString` of `value`.
+fn cstring(bytes: &mut Vec<u8>, value: &str) {
+    let units = u8::try_from(value.encode_utf16().count()).expect("short test string");
+    bytes.extend([0xff, 0xfe, 0xff, units]);
+    for unit in value.encode_utf16() {
+        bytes.extend(unit.to_le_bytes());
+    }
+}
+
+/// A data record: the 18 bytes before the parameter names, the names, the
+/// hole type and family, and the designation.
+fn hole_record(before_names: &[u8], hole_type: u32, family: u32) -> Vec<u8> {
+    let mut bytes = before_names.to_vec();
+    cstring(&mut bytes, "Label A");
+    cstring(&mut bytes, "Label B");
+    for value in [hole_type, family, 0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    for value in ["ISO", "Kind A", "M6x1.0"] {
+        cstring(&mut bytes, value);
+    }
+    bytes
+}
+
+/// The data header of end condition `end`.
+fn data_header(end: u32) -> Vec<u8> {
+    let mut bytes = end.to_le_bytes().to_vec();
+    bytes.extend(0u16.to_le_bytes());
+    bytes.extend(0.0f64.to_le_bytes());
+    bytes.extend(1u32.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn the_data_header_states_the_end_condition_of_a_hole() {
+    for (end, limit) in [(1, Limit::ThroughAll), (2, Limit::Next)] {
+        let (hole, unread, inferred) = hole_with_data("", &hole_record(&data_header(end), 210, 0));
+        assert_eq!(hole.extent, Some(limit));
+        assert!(!inferred);
+        assert!(!unread.contains("the end condition of a hole"));
+    }
+    let (hole, unread, _) = hole_with_data("", &hole_record(&data_header(0), 220, 0));
+    assert_eq!(hole.extent, None);
+    assert!(unread.contains("the depth of a hole"));
+}
+
+#[test]
+fn a_keywords_end_condition_precedes_the_data_header() {
+    let record = hole_record(&data_header(0), 210, 0);
+    let (hole, _, _) = hole_with_data(r#" EndCondition="ThroughNext""#, &record);
+    assert_eq!(hole.extent, Some(Limit::Next));
+    let record = hole_record(&data_header(2), 210, 0);
+    let (hole, unread, _) = hole_with_data(r#" EndCondition="UpToSurface""#, &record);
+    assert_eq!(hole.extent, None);
+    assert!(unread.contains("the end condition of a hole"));
+}
+
+#[test]
+fn the_hole_type_of_the_second_data_form_states_whether_a_hole_goes_through() {
+    let mut second = Vec::new();
+    for value in [-1.0f64, 1.0, 1.0, -1.0] {
+        second.extend(value.to_le_bytes());
+    }
+    // The identifier bytes where the data header stands read as Through All.
+    for value in [0u32, 1 << 16, 0] {
+        second.extend(value.to_le_bytes());
+    }
+    second.extend(0.0f64.to_le_bytes());
+    second.extend(1u32.to_le_bytes());
+    let (hole, unread, inferred) = hole_with_data("", &hole_record(&second, 230, 0));
+    assert_eq!(hole.extent, Some(Limit::ThroughAll));
+    assert!(inferred);
+    assert!(unread.contains("the end condition of a hole"));
+    let (hole, unread, _) = hole_with_data("", &hole_record(&second, 220, 0));
+    assert_eq!(hole.extent, None);
+    assert!(unread.contains("the end condition of a hole"));
+}
+
+#[test]
+fn the_data_family_types_the_recess_and_the_thread_of_an_unread_shape() {
+    let (hole, _, _) = hole_with_data("", &hole_record(&data_header(1), 210, 1));
+    assert_eq!(
+        bore(&hole).head,
+        Some(HoleHead::Counterbore {
+            diameter: None,
+            depth: None
+        })
+    );
+    assert!(hole.thread.is_none());
+    assert_eq!(hole.standard.as_ref().unwrap().standard.as_str(), "ISO");
+    let (hole, unread, _) = hole_with_data("", &hole_record(&data_header(0), 243, 3));
+    assert_eq!(bore(&hole).head, Some(HoleHead::Plain));
+    assert!(hole.standard.is_none());
+    let thread = hole.thread.as_ref().unwrap();
+    let standard = thread.standard.as_ref().unwrap();
+    assert_eq!(standard.standard.as_str(), "ISO");
+    assert!(thread.major_diameter.is_none());
+    assert!(unread.contains("the sizes of the thread of a hole"));
+}
+
+#[test]
+fn a_hole_object_past_its_lane_leaves_the_data_unread() {
+    let keywords = r#"<Keywords Name="Part">
+        <Sketch Name="Sketch1" Type="ProfileFeature" id="10"/>
+        <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="10"/>
+    </Keywords>"#;
+    let classes = &[
+        ("moProfileFeature_c", "Sketch1", 10),
+        ("moHoleWzd_c", "Hole1", 11),
+    ];
+    let (ir, native) = hole_case_setup(keywords, classes);
+    let mut lane = EdgeLane::new().lane();
+    lane.configuration = Some("0".into());
+    lane.native_payload = vec![0; 64].into();
+    lane.names = vec![
+        hole_name_record(&lane.id, 0, 10, "Sketch1", 10),
+        hole_name_record(&lane.id, 1, 300, "Hole1", 11),
+    ];
+    let exact = crate::resolved_features::profiles::ExactProfiles::default();
+    let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
+    let witnessed = crate::design_v11::Witnessed {
+        patterns: &patterns,
+        exact_profiles: &exact,
+    };
+    let (timeline, _) =
+        project_hole_with_witnessed(&ir, &native.feature_histories, lane, &[], witnessed);
+    let feature = timeline_feature(&timeline, "Hole1");
+    let FeatureOperation::Hole(hole) = &feature.definition.operation else {
+        panic!("hole");
+    };
+    assert!(hole.standard.is_none());
+    assert!(hole.extent.is_none());
+}

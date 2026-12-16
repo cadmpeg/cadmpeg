@@ -29,7 +29,7 @@ use crate::records;
 use crate::resolved_features::hole_profile::{
     drawn_hole, DrawnHole, HoleHead as Head, HoleTip, Shown,
 };
-use crate::resolved_features::holes::catalog::{self, EndCondition, Family, HoleData};
+use crate::resolved_features::holes::catalog::{self, EndCondition, Family, HoleData, TypeEnd};
 use crate::resolved_features::holes::{axial_hole_profile, ProfileGeometry};
 
 /// The sizes of a hole that the dimensions of the sketch of `owner` hold.
@@ -144,7 +144,7 @@ impl<'a> Reader<'a> {
                     lane,
                     self.record,
                 )?;
-                Some(catalog::read(&lane.native_payload[start..end]))
+                lane.native_payload.get(start..end).map(catalog::read)
             })
             .fold(HoleData::UNSTATED, HoleData::merge)
     }
@@ -427,10 +427,12 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     }
     let HoleData {
         end: stated_end,
+        type_end,
         family,
         designation,
     } = reader.hole_data();
     let family = family.value();
+    let type_end = type_end.value();
     let drawn = profile
         .and_then(|profile| hole_profile(reader.context, profile).map(ProfileEvidence::into_hole))
         .map(|hole| match family {
@@ -522,6 +524,7 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         .map(String::as_str);
     let end = match property {
         Some("ThroughAll") => Some(EndCondition::ThroughAll),
+        Some("ThroughNext") => Some(EndCondition::UpToNext),
         Some("Blind") => Some(EndCondition::Blind),
         Some(_) => None,
         None => stated_end.value(),
@@ -537,15 +540,24 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         }
         None if property.is_some() => extent = None,
         None => {
-            if drawn_through {
-                extent = Some(Limit::ThroughAll);
+            match type_end {
+                Some(TypeEnd::Through) => extent = Some(Limit::ThroughAll),
+                Some(TypeEnd::Stops) => {
+                    if let Some(depth) = named_depth(&mut reader) {
+                        extent = Some(Limit::Amount(depth));
+                    }
+                }
+                None if drawn_through => extent = Some(Limit::ThroughAll),
+                None => {}
             }
             if extent.is_some() {
                 reader.unread("the end condition of a hole");
                 reader.inferred("definition.operation.value.extent");
             }
-            if let Some(depth) = named_depth(&mut reader) {
-                extent = Some(Limit::Amount(depth));
+            if type_end.is_none() {
+                if let Some(depth) = named_depth(&mut reader) {
+                    extent = Some(Limit::Amount(depth));
+                }
             }
         }
     }
@@ -595,6 +607,10 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         });
     if start.is_none() {
         reader.unread("the start face of a hole");
+    }
+    if family == Some(Family::Tapped) && thread.is_none() {
+        reader.unread("the sizes of the thread of a hole");
+        thread = Some(UNREAD_THREAD);
     }
     let mut standard = designation.value();
     if standard.is_none() {
