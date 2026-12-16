@@ -769,6 +769,10 @@ pub(crate) enum SldprtLossCode {
     /// own declarations alone give their scalar's class token, which assumes
     /// the token is the lane's own.
     DesignParameterClassAssumed,
+    /// Length and angle dimensions whose value is the real of the scalar
+    /// under their name that shows their display, where no record states a
+    /// parameter class of that scalar that the decoder reads.
+    DesignParameterClassUnread,
     /// Declaration-order hop classes contradict the face-list join.
     DesignHopClassJoinContradicted,
     /// Dimensions whose scalars' parameter classes the decoder's class
@@ -1231,6 +1235,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeStartAssumed => "design.extrude-start-assumed",
             Self::DesignHopClassJoinContradicted => "design.hop-class-join-contradicted",
             Self::DesignParameterClassAssumed => "design.parameter-class-assumed",
+            Self::DesignParameterClassUnread => "design.parameter-class-unread",
             Self::DesignParameterClassesDisagree => "design.parameter-classes-disagree",
             Self::DesignEquationUnread => "design.equation-unread",
             Self::DesignEquationSource => "design.equation-source",
@@ -1605,6 +1610,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignRevolveAxisLineInferred
             | Self::DesignRevolveProfileUnchecked
+            | Self::DesignParameterClassUnread
             | Self::HistoryRollbackMarkClassInferred
             | Self::HistoryXmlNormalised
             | Self::HistorySummaryIgnored => Severity::Info,
@@ -1734,6 +1740,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeStartAssumed
             | Self::DesignHopClassJoinContradicted
             | Self::DesignParameterClassAssumed
+            | Self::DesignParameterClassUnread
             | Self::DesignParameterClassesDisagree
             | Self::DesignEquationSource
             | Self::DesignSketchConstructionAssumed
@@ -2397,6 +2404,7 @@ mod tests {
                 "design.extrude-operation-assumed",
                 "design.extrude-start-assumed",
                 "design.parameter-class-assumed",
+                "design.parameter-class-unread",
                 "design.hop-class-join-contradicted",
                 "design.parameter-classes-disagree",
                 "design.equation-unread",

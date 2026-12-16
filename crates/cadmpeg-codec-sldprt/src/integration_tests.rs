@@ -934,6 +934,8 @@ fn reused_tag_conflict_withholds_the_persistent_join() {
     );
 }
 
+mod parameter_display_values;
+
 mod principal_plane_frames;
 
 mod native_sketch_inventory;
