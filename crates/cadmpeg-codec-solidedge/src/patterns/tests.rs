@@ -493,3 +493,42 @@ fn fast_mirror_unlisted_seed_stays_unresolved() {
     assert!(unresolved(&result));
     assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
 }
+
+#[test]
+fn an_unlisted_seed_is_refused_with_its_class() {
+    use crate::features::{Kind, Listed};
+    use crate::psm::{Cluster, SpaceMap, TypeTable};
+    use crate::test_support::{cluster_and_map, type_table, Object};
+    let objects = [
+        Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            body: vec![],
+        },
+        Object {
+            id: 2,
+            form: 1,
+            flags: 0,
+            body: vec![],
+        },
+    ];
+    let (bytes, map) = cluster_and_map(&objects);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let types =
+        TypeTable::parse(&type_table(&["CLSID_JMPart", "ReferencePlaneObject"], &[])).unwrap();
+    let listed = [Listed {
+        object: 1,
+        kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+        suppressed: Some(false),
+    }];
+    assert_eq!(super::seed_of(&cluster, &types, &listed, 1).unwrap(), 1);
+    assert!(super::seed_of(&cluster, &types, &[], 1)
+        .unwrap_err()
+        .contains("CLSID_JMPart"));
+    assert!(super::seed_of(&cluster, &types, &listed, 2)
+        .unwrap_err()
+        .contains("ReferencePlaneObject"));
+    assert!(super::seed_of(&cluster, &types, &listed, 3).is_err());
+}

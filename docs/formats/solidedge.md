@@ -481,6 +481,15 @@ The profile side is a `Double Value Object` of an extruded feature. Value `1`
 is the left side of the profile and value `2` is the right side. The slot
 names no object in the first feature of a document. The profile side does
 not change the extent, the side or the geometry of the feature.
+For a feature with several profiles, a null profile-side reference is read
+as no profile-side selection with `feature.profile-side-assumed`. A nonzero
+reference must name a readable `Double Value Object`.
+
+For an exact full turn, either rotation direction sweeps the same points.
+When a profile has points on both sides of the axis, the decoder assumes
+positive rotation for side `2` and negative rotation for side `1`, and charges
+`feature.revolve-sense-assumed`. A partial turn with such a profile stays
+unresolved. An edit from a full turn to a partial turn requires a side choice.
 
 ### 6.3 Depth
 
@@ -716,6 +725,10 @@ stores the `ReferencePlaneObject` identifier 68 bytes after the end of its
 function name, including its zero byte. The reader assumes these operands
 state one mirror of the seed and reports `feature.mirror-layout-assumed`.
 An unread seed or plane slot leaves the group unresolved.
+
+A seed must name a listed feature. A seed outside the feature list leaves
+the mirror unresolved, and the loss names the class of the seed. Links to several parts
+do not establish which part result the mirror uses.
 
 The mirror plane is a `ReferencePlaneObject`, the plane about which the seed
 is mirrored. Its object stores three `f64` at offset 13, a point on the plane,

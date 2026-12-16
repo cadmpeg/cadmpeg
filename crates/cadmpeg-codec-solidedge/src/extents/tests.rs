@@ -513,3 +513,70 @@ fn duplicate_profile_or_missing_shifted_depth_stays_unresolved() {
         }
     }
 }
+
+#[test]
+fn full_turn_with_profile_across_axis_has_a_complete_sweep() {
+    let circle = [Member2d::Circle([0.009, 0.0, 0.01])];
+    for side in [1.0, 2.0] {
+        let result = revolution_of(&circle, side, Slot::Dim(TAU), [0.0; 3]);
+        assert!((sweep(revolve_of(&result)).abs() - TAU).abs() <= EPS_VALUE);
+        assert!(codes(&result).contains(&"feature.revolve-sense-assumed".to_owned()));
+        assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+        assert_eq!(design_errors(&result), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn nearly_full_turn_across_axis_stays_unresolved() {
+    let circle = [Member2d::Circle([0.009, 0.0, 0.01])];
+    let result = revolution_of(&circle, 2.0, Slot::Dim(TAU - 1e-6), [0.0; 3]);
+    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+}
+
+#[test]
+fn full_turn_on_axis_stays_unresolved() {
+    let result = revolution(2.0, Slot::Dim(TAU), [0.01, 0.0, 0.0]);
+    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+    assert!(!codes(&result).contains(&"feature.revolve-sense-assumed".to_owned()));
+}
+
+#[test]
+fn empty_combined_profile_side_keeps_the_stored_depth() {
+    let result = decode(crate::test_support::multi_profile_extent_with_side(
+        EXTRUDE,
+        2,
+        false,
+        Slot::Dim(0.007),
+        Slot::Empty,
+    ));
+    let Some(Span::Between { end, .. }) = &extrude_of(&result).span else {
+        panic!("expected finite extent");
+    };
+    assert!((mm(end) - 7.0).abs() < EPS_VALUE);
+    assert!(codes(&result).contains(&"feature.profile-side-assumed".to_owned()));
+    assert!(design_errors(&result).is_empty());
+}
+
+#[test]
+fn combined_profile_side_requires_a_double_object_when_present() {
+    for side in [
+        Slot::Dim(1.0),
+        Slot::Axis {
+            point: [0.0; 3],
+            direction: [1.0, 0.0, 0.0],
+        },
+    ] {
+        let result = decode(crate::test_support::multi_profile_extent_with_side(
+            EXTRUDE,
+            2,
+            false,
+            Slot::Dim(0.007),
+            side,
+        ));
+        assert!(matches!(
+            result.ir().design.features[0].definition.operation,
+            FeatureOperation::Unresolved { .. }
+        ));
+        assert!(!codes(&result).contains(&"feature.profile-side-assumed".to_owned()));
+    }
+}

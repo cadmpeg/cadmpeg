@@ -34,6 +34,8 @@ pub(crate) enum SolidEdgeLossCode {
     SketchUnread,
     SketchRelationsUnread,
     FeatureExtentUnread,
+    FeatureRevolveSenseAssumed,
+    FeatureProfileSideAssumed,
     FeatureProfileCombinationAssumed,
     FeaturePlaneConstructionAssumed,
     FeaturePlaneUnread,
@@ -160,6 +162,14 @@ impl SolidEdgeLossCode {
             Self::FeatureProfileCombinationAssumed => (
                 "feature.profile-combination-assumed",
                 LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureProfileSideAssumed => (
+                "feature.profile-side-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::FeatureRevolveSenseAssumed => (
+                "feature.revolve-sense-assumed",
+                LossTaxonomy::CarrierAxisInferred,
             ),
             Self::FeatureExtentUnread => ("feature.extent-unread", LossTaxonomy::RecordNotTyped),
             Self::FeatureDressupUnread => ("feature.dressup-unread", LossTaxonomy::RecordNotTyped),

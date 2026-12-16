@@ -1128,6 +1128,16 @@ pub(crate) fn multi_profile_extent_document(
     duplicate: bool,
     depth: Slot,
 ) -> Vec<u8> {
+    multi_profile_extent_with_side(function, count, duplicate, depth, Slot::Double(0.0))
+}
+
+pub(crate) fn multi_profile_extent_with_side(
+    function: &str,
+    count: usize,
+    duplicate: bool,
+    depth: Slot,
+    profile_side: Slot,
+) -> Vec<u8> {
     let frame = ProfileFrame {
         origin: [0.0, 0.0, 0.0],
         normal: [0.0, 0.0, 1.0],
@@ -1162,7 +1172,7 @@ pub(crate) fn multi_profile_extent_document(
     for (index, (after, slot)) in [
         (100, Slot::Double(13.0)),
         (128, Slot::Double(2.0)),
-        (156, Slot::Double(0.0)),
+        (156, profile_side),
         (184, depth),
     ]
     .into_iter()

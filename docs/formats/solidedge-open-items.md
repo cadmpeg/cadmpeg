@@ -191,3 +191,27 @@ the opaque prefix and name-extension fields.
 **Known.** Section 8.2 states the resolved point and normal, the construction selector reference and three parent identifiers. The decoder states a datum at its stored position. It keeps the selector and parent identifiers as native options and charges `feature.plane-construction-assumed`: the plane does not follow its parents.
 
 **Need.** Save offset, angled, coincident and tangent planes, with a second unchanged save of each baseline. Change one parent or one construction parameter per save. Change each parent in turn. Reopen and rebuild each variant. Compare the selector, parent identifiers and resolved placement to establish the parent constraint and its response to edits.
+
+### DR-3809. Revolve sense for a profile across the axis
+
+**Question.** Which operand selects rotation direction when the profile has points on both sides of the axis?
+
+**Known.** An exact full turn sweeps the same points in either direction. The decoder reads it with `feature.revolve-sense-assumed` (§6.2). A partial turn stays unresolved. Consecutive extrusion profiles shift the extent slots by 20 bytes per added profile (§6.1); the block displaced by 20 bytes is covered by that rule.
+
+**Need.** Save a base full-turn revolve with a profile across the axis. Save one copy with only its angle changed to a partial turn and another with only its side changed. Save STEP exports for each state. Compare the direction operand and swept points.
+
+### DR-3810. Mirror seed objects outside the feature list
+
+**Question.** Which relation identifies a listed feature or body for a mirror seed outside the feature list?
+
+**Known.** Mirror seed slots can name `CLSID_JMPart`, `JDocStore` or `NameServer` objects. An unlisted part can reference more than one part. These links do not establish a unique feature result. The decoder keeps such a mirror unresolved and names the seed class in its loss. It does not search arbitrary links for a substitute seed.
+
+**Need.** Save a base document with two listed protrusions. Save a mirror of only the first feature, then a copy with only its seed changed to the second feature. Save a separate copy with only the seed selection changed to the body. Repeat with fast mirror. Compare the seed class, direct links and feature-list membership after each edit.
+
+### DR-3811. Empty profile-side selection with several profiles
+
+**Question.** Does a null profile-side slot always mean no profile-side selection?
+
+**Known.** The side and extent operands remain present when the profile-side slot is null. The profile side does not affect the feature geometry (§6.2). The decoder assumes no selection and charges `feature.profile-side-assumed`. A nonzero slot still requires a readable scalar object.
+
+**Need.** Save a base protrusion with two profiles and no selected profile side. Save one copy with only the profile-side selection changed and one with only the extent side changed. Compare the profile-side reference and exported geometry.
