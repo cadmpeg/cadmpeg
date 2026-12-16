@@ -781,7 +781,13 @@ fn decode_projects_feature_input_extrusion_operations() {
             &[(true, 8), (true, 4)][..],
         ),
         (
-            1,
+            34,
+            cadmpeg_ir::design::options::BooleanOp::Join,
+            "moExtrusion_c",
+            &[(true, 8), (true, 4)][..],
+        ),
+        (
+            11,
             cadmpeg_ir::design::options::BooleanOp::Cut,
             "moICE_c",
             &[(true, 8), (true, 4)][..],
@@ -838,8 +844,9 @@ fn decode_projects_feature_input_extrusion_operations() {
         }
     }
 
-    for code in [4, 11, 20] {
+    for code in [1, 6, 21] {
         let mut source = sldprt_with_body(&triangle_body());
+        add_solidworks_version(&mut source, 17_000);
         source.extend(make_block(
             0x42,
             "swXmlContents/KeyWords",
@@ -854,7 +861,7 @@ fn decode_projects_feature_input_extrusion_operations() {
             .decode(&mut Cursor::new(source), &DecodeOptions::default())
             .unwrap();
         assert_input_operation(decoded.ir(), None, &format!("code {code}"));
-        if code == 11 {
+        if code == 1 {
             assert!(decoded
                 .report()
                 .losses

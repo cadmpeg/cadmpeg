@@ -115,17 +115,17 @@ fn feature_operation_code(
 
 fn revolution_operation(class: Option<&str>, code: u32) -> Option<BooleanOp> {
     match (class, code) {
-        (Some("moRevolution_c"), 8) => Some(BooleanOp::Join),
+        (Some("moRevolution_c"), 6 | 8) => Some(BooleanOp::Join),
         _ => None,
     }
 }
 
 fn extrusion_operation(class: Option<&str>, code: u32) -> Option<BooleanOp> {
     match (class, code) {
-        (Some("moExtrusion_c"), 1 | 4 | 82) | (Some("moICE_c"), 6 | 21 | 0x3ee4_f8b5) | (_, 3) => {
+        (Some("moExtrusion_c"), _) | (Some("moICE_c"), 0x3ee4_f8b5) | (_, 3) => {
             Some(BooleanOp::Join)
         }
-        (Some("moICE_c"), 0 | 1 | 2 | 5 | 7 | 10 | 14 | 15 | 22_993) => Some(BooleanOp::Cut),
+        (_, 11) | (Some("moICE_c"), 0 | 2 | 5 | 7 | 10 | 14 | 15 | 22_993) => Some(BooleanOp::Cut),
         _ => None,
     }
 }
@@ -365,7 +365,9 @@ pub(crate) fn ambiguous_thin_join_operation(
 }
 
 /// The operation that the lanes state of the extrusion `record`, which
-/// replaces a join by default only where its trailer is complete.
+/// replaces a join by default only where its trailer is complete. The form
+/// code yields to the operation that the record's class or Keywords type
+/// states.
 fn lane_operation(
     record: &Feature,
     lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
@@ -385,7 +387,7 @@ fn lane_operation(
         }) {
             return Some(operation);
         }
-        if default_join {
+        if default_join || extrude_feature_op(record).is_some() {
             return None;
         }
         let class = record.input_class.as_deref();
