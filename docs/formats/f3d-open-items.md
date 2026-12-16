@@ -1843,9 +1843,9 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 **Question.** Does a `Shell` scope store more than one role-`0x0000001000000000` construction group that has members, and which faces does the shell remove when it does?
 
-**Known.** A `Shell` scope with one role-`0x0000001000000000` group that has members removes the faces of that group. A `Shell` scope with a role-`0x0000000400000000` group and no role-`0x0000001000000000` group that has members removes no face. The decoder leaves the removed faces of a scope with several such groups unread and charges `feature.design-operand-omitted`.
+**Known.** A `Shell` scope with one role-`0x0000001000000000` group that has members removes the faces of that group. A `Shell` scope with a role-`0x0000000400000000` group and no role-`0x0000001000000000` group that has members removes no face. A `Shell` that removes two faces with no common edge stores both faces in one role-`0x0000001000000000` group. The decoder leaves the removed faces of a scope with several such groups unread and charges `feature.design-operand-omitted`.
 
-**Need.** A controlled save of a `Shell` that removes faces of several disconnected regions, read back with its removed-face count.
+**Need.** A save whose `Shell` scope stores more than one role-`0x0000001000000000` group, read back with its removed faces.
 
 **Conflict.** None.
 
