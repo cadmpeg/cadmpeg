@@ -566,11 +566,11 @@ fn boundary_attempts_skip_decided_probes_and_retry_at_the_shared_remainder() {
         let transfers = super::WorkBudget::new(2);
         let mut accepted = Vec::new();
         super::boundary_attempts(
-            &[0, 1, 2, 3],
-            &geometry,
-            &transfers,
+            (&[0, 1, 2, 3], 1),
+            (&geometry, &transfers),
             &mut accepted,
             |results, &i| i != 1 || results.is_empty(),
+            (|_| [None, None], |_, _| false),
             |_, work, transfer, _| Ok((work.charge_by(2), transfer.charge())),
             |results, &i, value| results.push((i, value)),
         )
@@ -582,6 +582,178 @@ fn boundary_attempts_skip_decided_probes_and_retry_at_the_shared_remainder() {
         assert!(geometry.exhausted());
         assert!(transfers.exhausted());
     });
+}
+
+#[test]
+fn boundary_attempts_rejects_exhausted_forks_and_stops_when_transfers_exhaust() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    crate::test_support::with_decode_context(|ctx| {
+        // 1. A speculative fork whose geometry budget exhausts is rejected and
+        //    re-evaluated serially at the parent remainder.
+        let geometry = super::GeometryWorkBudget::from_context(ctx, 10);
+        let transfers = super::WorkBudget::new(10);
+        let serial_runs = AtomicUsize::new(0);
+        let ctx_addr = std::ptr::from_ref(ctx).addr();
+        let mut results = Vec::new();
+        super::boundary_attempts(
+            (&[0usize, 1], 2),
+            (&geometry, &transfers),
+            &mut results,
+            |_, _| true,
+            (|_| [None, None], |_, _| false),
+            |&task, work, _, _| {
+                if task == 0 {
+                    assert!(work.consume_work(6).is_ok());
+                    return Ok((true, work.remaining()));
+                }
+                if std::ptr::from_ref(work.ctx).addr() != ctx_addr {
+                    // Exhaust the larger wave snapshot (10) while returning Ok.
+                    assert!(work.consume_work(11).is_err());
+                    assert!(work.exhausted());
+                    return Ok((false, 999));
+                }
+                serial_runs.fetch_add(1, Ordering::SeqCst);
+                let rem = work.remaining();
+                let ok = work.consume_work(4).is_ok();
+                Ok((ok, rem))
+            },
+            |results, &task, value| results.push((task, value)),
+        )
+        .unwrap();
+        assert_eq!(results, [(0, (true, 4)), (1, (true, 4))]);
+        assert!(!geometry.exhausted());
+        assert_eq!(geometry.remaining(), 0);
+        if cadmpeg_core::parallelism() > 1 {
+            assert_eq!(serial_runs.load(Ordering::SeqCst), 1);
+        }
+
+        // 2. A speculative fork whose transfer budget exhausts is rejected and
+        //    re-evaluated serially.
+        let geometry = super::GeometryWorkBudget::from_context(ctx, 10);
+        let transfers = super::WorkBudget::new(5);
+        let mut results = Vec::new();
+        super::boundary_attempts(
+            (&[0usize, 1], 2),
+            (&geometry, &transfers),
+            &mut results,
+            |_, _| true,
+            (|_| [None, None], |_, _| false),
+            |&task, work, transfer, _| {
+                if task == 0 {
+                    assert!(transfer.charge_by(3));
+                    return Ok((true, transfer.remaining()));
+                }
+                if std::ptr::from_ref(work.ctx).addr() != ctx_addr {
+                    assert!(!transfer.charge_by(6));
+                    assert!(transfer.exhausted());
+                    return Ok((false, 999));
+                }
+                let rem = transfer.remaining();
+                let ok = transfer.charge_by(2);
+                Ok((ok, rem))
+            },
+            |results, &task, value| results.push((task, value)),
+        )
+        .unwrap();
+        assert_eq!(results, [(0, (true, 2)), (1, (true, 2))]);
+        assert!(!transfers.exhausted());
+        assert_eq!(transfers.remaining(), 0);
+
+        // 3. When the transfer budget is exhausted, `ahead` stops speculating
+        //    so every item runs on the caller context without forking.
+        let geometry = super::GeometryWorkBudget::from_context(ctx, 10);
+        let transfers = super::WorkBudget::new(1);
+        transfers.exhaust();
+        let mut results = Vec::new();
+        super::boundary_attempts(
+            (&[0usize, 1, 2], 4),
+            (&geometry, &transfers),
+            &mut results,
+            |_, _| true,
+            (|_| [None, None], |_, _| false),
+            |&task, work, _, _| {
+                assert_eq!(std::ptr::from_ref(work.ctx).addr(), ctx_addr);
+                Ok(task)
+            },
+            |results, _, value| results.push(value),
+        )
+        .unwrap();
+        assert_eq!(results, [0, 1, 2]);
+    });
+}
+
+#[test]
+fn exact_boundary_pair_matches_serial_refusal_when_geometry_budget_exhausts() {
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface};
+    use cadmpeg_ir::geometry::{
+        Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    };
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::NonNegativeReal;
+
+    let mut ir = CadIr::empty();
+    let curve_id = CurveId::mint("nx:s0:curve#0").unwrap();
+    let proc_id = ProceduralCurveId::mint("nx:s0:intersection#0").unwrap();
+    let cyl_a = SurfaceId::mint("nx:s0:surface#0").unwrap();
+    let cyl_b = SurfaceId::mint("nx:s0:surface#1").unwrap();
+    ir.geometry.curves.push(Curve {
+        id: curve_id.clone(),
+        parameter_range: None,
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                1.0,
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    });
+    for id in [&cyl_a, &cyl_b] {
+        ir.geometry.surfaces.push(Surface {
+            id: id.clone(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                CylinderSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    1.0,
+                )
+                .unwrap(),
+            )),
+            source_object: None,
+        });
+    }
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let task = super::ExactBoundary {
+        id: &proc_id,
+        owner: &curve_id,
+        supports: [&cyl_a, &cyl_b],
+        endpoints: [Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+        range: [0.0, std::f64::consts::TAU],
+        tolerance: NonNegativeReal::new(1.0e-5).unwrap(),
+    };
+    crate::test_support::with_decode_context_over(
+        &[],
+        |policy| policy.limits.max_entities = 0,
+        |ctx| {
+            assert!(ctx.charge_entities(1, "fuse").is_err());
+            let geometry = super::GeometryWorkBudget::from_context(ctx, 1);
+            assert!(geometry.consume_work(2).is_err());
+            assert!(geometry.exhausted());
+            let transfers = super::WorkBudget::new(16);
+            let grids = super::BlendGrids::new();
+            let mut local = super::LaneGrids::new(&grids);
+            let result =
+                super::exact_boundary_pair(&index, &task, &geometry, &transfers, &mut local);
+            assert!(
+                matches!(result, Err(cadmpeg_core::CodecError::ResourceLimit(_))),
+                "expected resource refusal on exhausted geometry budget, got {result:?}"
+            );
+        },
+    );
 }
 
 #[test]
@@ -721,4 +893,222 @@ fn exact_boundary_pcurve_uses_trimmed_edge_parameter_range() {
             }
         }
     });
+}
+
+#[test]
+fn intersection_incidence_index_interned_matches_canonical_order() {
+    use cadmpeg_ir::geometry::{
+        SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    };
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let surf_a = SurfaceId::mint("nx:s0:surface#10").unwrap();
+    let surf_b = SurfaceId::mint("nx:s0:surface#20").unwrap();
+    let surf_c = SurfaceId::mint("nx:s0:surface#30").unwrap();
+    let curve_ids = [
+        CurveId::mint("nx:s0:intersection-crv#30").unwrap(),
+        CurveId::mint("nx:s0:intersection-crv#10").unwrap(),
+        CurveId::mint("nx:s0:intersection-crv#20").unwrap(),
+    ];
+    let mut ir = CadIr::empty();
+    let plane = |origin| {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                origin,
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        ))
+    };
+    for (idx, sid) in [&surf_a, &surf_b, &surf_c].into_iter().enumerate() {
+        let z = f64::from(u32::try_from(idx).unwrap());
+        ir.geometry.surfaces.push(Surface {
+            id: sid.clone(),
+            geometry: plane(Point3::new(0.0, 0.0, z)),
+            source_object: None,
+        });
+    }
+
+    let make_pcurve = |y: f64| {
+        PcurveGeometry::Line(
+            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+                Point2::new(0.0, y),
+                Point2::new(1.0, y),
+            )
+            .unwrap(),
+        )
+    };
+    for (i, cid) in curve_ids.iter().enumerate() {
+        let offset = f64::from(u32::try_from(i).unwrap());
+        let proc_id = ProceduralCurveId::mint(format!("nx:s0:intersection-proc#{i}")).unwrap();
+        let face_a = FaceId::mint(format!("nx:s0:face#a{i}")).unwrap();
+        let face_b = FaceId::mint(format!("nx:s0:face#b{i}")).unwrap();
+        let loop_a = LoopId::mint(format!("nx:s0:loop#a{i}")).unwrap();
+        let loop_b = LoopId::mint(format!("nx:s0:loop#b{i}")).unwrap();
+        let edge_id = EdgeId::mint(format!("nx:s0:edge#{i}")).unwrap();
+        let pcurve_a = PcurveId::mint(format!("nx:s0:pcurve#a{i}")).unwrap();
+        let pcurve_b = PcurveId::mint(format!("nx:s0:pcurve#b{i}")).unwrap();
+        let vtx = VertexId::mint(format!("nx:s0:vertex#{i}")).unwrap();
+
+        ir.geometry.curves.push(Curve {
+            id: cid.clone(),
+            parameter_range: None,
+            geometry: CurveGeometry::Procedural {
+                construction: proc_id.clone(),
+                cache: Some(SolvedCurveGeometry::Line(
+                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                        Point3::new(0.0, offset, 0.0),
+                        Vector3::new(1.0, 0.0, 0.0),
+                    )
+                    .unwrap(),
+                )),
+            },
+            source_object: None,
+        });
+        ir.geometry.procedural_curves.push(ProceduralCurve::new(
+            proc_id,
+            ProceduralCurveDefinition::Intersection {
+                context: IntcurveSupportContext::without_discontinuities(
+                    [
+                        IntcurveSupportSide {
+                            surface: Some(surf_a.clone()),
+                            pcurve: None,
+                        },
+                        IntcurveSupportSide {
+                            surface: None,
+                            pcurve: None,
+                        },
+                    ],
+                    [0.0, 1.0],
+                )
+                .unwrap(),
+                asm: None,
+                cache: None,
+            },
+        ));
+        ir.geometry.faces.push(Face {
+            id: face_a.clone(),
+            shell: ShellId::mint("nx:s0:shell#0").unwrap(),
+            surface: surf_a.clone(),
+            sense: Sense::Forward,
+            loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_a.clone()]),
+            name: None,
+            color: None,
+            tolerance: None,
+        });
+        ir.geometry.faces.push(Face {
+            id: face_b.clone(),
+            shell: ShellId::mint("nx:s0:shell#0").unwrap(),
+            surface: surf_b.clone(),
+            sense: Sense::Forward,
+            loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_b.clone()]),
+            name: None,
+            color: None,
+            tolerance: None,
+        });
+        ir.geometry.loops.push(Loop {
+            id: loop_a.clone(),
+            face: face_a,
+            boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
+                cadmpeg_ir::topology::LoopRing::new(
+                    vec![CoedgeId::mint(format!("nx:s0:fin#a{i}")).unwrap()],
+                    Vec::new(),
+                )
+                .unwrap(),
+            ),
+        });
+        ir.geometry.loops.push(Loop {
+            id: loop_b.clone(),
+            face: face_b,
+            boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
+                cadmpeg_ir::topology::LoopRing::new(
+                    vec![CoedgeId::mint(format!("nx:s0:fin#b{i}")).unwrap()],
+                    Vec::new(),
+                )
+                .unwrap(),
+            ),
+        });
+        ir.geometry.edges.push(Edge {
+            id: edge_id.clone(),
+            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(cid.clone())),
+            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vtx.clone(), vtx)),
+            tolerance: None,
+        });
+        ir.geometry.pcurves.push(Pcurve {
+            id: pcurve_a.clone(),
+            geometry: make_pcurve(offset + 1.0),
+            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
+        });
+        ir.geometry.pcurves.push(Pcurve {
+            id: pcurve_b.clone(),
+            geometry: make_pcurve(offset + 10.0),
+            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
+        });
+        ir.geometry.coedges.push(Coedge {
+            id: CoedgeId::mint(format!("nx:s0:fin#a{i}")).unwrap(),
+            owner_loop: loop_a,
+            edge: edge_id.clone(),
+            radial_next: CoedgeId::mint(format!("nx:s0:fin#b{i}")).unwrap(),
+            sense: Sense::Forward,
+            pcurves: vec![PcurveUse {
+                pcurve: pcurve_a,
+                isoparametric: None,
+                parameter_range: None,
+            }],
+            use_curve: None,
+        });
+        ir.geometry.coedges.push(Coedge {
+            id: CoedgeId::mint(format!("nx:s0:fin#b{i}")).unwrap(),
+            owner_loop: loop_b,
+            edge: edge_id,
+            radial_next: CoedgeId::mint(format!("nx:s0:fin#a{i}")).unwrap(),
+            sense: Sense::Reversed,
+            pcurves: vec![PcurveUse {
+                pcurve: pcurve_b,
+                isoparametric: None,
+                parameter_range: None,
+            }],
+            use_curve: None,
+        });
+    }
+
+    let mut index = super::IntersectionIncidenceIndex::default();
+    let affected = index.index_stream(&ir, super::IntersectionEntityStarts::default());
+    let sorted_curves: Vec<_> = affected
+        .iter()
+        .map(|&idx| index.curves[idx].clone())
+        .collect();
+    let mut expected_curves = curve_ids.to_vec();
+    expected_curves.sort();
+    assert_eq!(sorted_curves, expected_curves);
+
+    let mut ir_stream = ir.clone();
+    index.complete_supports(&mut ir_stream, &affected);
+    index.complete_pcurves(&mut ir_stream, &affected);
+
+    let mut ir_model = ir;
+    super::IntersectionIncidenceIndex::default().complete_from_model(&mut ir_model);
+    assert_eq!(
+        ir_stream.geometry.procedural_curves,
+        ir_model.geometry.procedural_curves
+    );
+
+    for (i, procedural) in ir_stream.geometry.procedural_curves.iter().enumerate() {
+        let offset = f64::from(u32::try_from(i).unwrap());
+        let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
+        else {
+            panic!("expected intersection curve");
+        };
+        assert_eq!(context.sides()[0].surface, Some(surf_a.clone()));
+        assert_eq!(context.sides()[1].surface, Some(surf_b.clone()));
+        assert_eq!(
+            context.sides()[0].pcurve,
+            Some(make_pcurve(offset + 1.0).into())
+        );
+        assert_eq!(
+            context.sides()[1].pcurve,
+            Some(make_pcurve(offset + 10.0).into())
+        );
+    }
 }

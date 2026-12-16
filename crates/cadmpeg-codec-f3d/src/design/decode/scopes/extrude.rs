@@ -148,6 +148,14 @@ fn exact_class_330_blind_cut(
     )
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ExtrudeScopeSpan {
+    pub(super) start: usize,
+    pub(super) paired_at: usize,
+    pub(super) canonical_frame_length: usize,
+}
+
+#[cfg(test)]
 pub(super) fn exact_extrude_prologue(
     bytes: &[u8],
     start: usize,
@@ -157,30 +165,54 @@ pub(super) fn exact_extrude_prologue(
     reference_count_at: usize,
     reference_members: &[u32],
 ) -> Option<DesignExtrudePrologue> {
+    let span = ExtrudeScopeSpan {
+        start,
+        paired_at,
+        canonical_frame_length: paired_at.checked_sub(start)?,
+    };
+    exact_extrude_prologue_with_canonical_length(
+        bytes,
+        span,
+        class_tag,
+        paired_class_tag,
+        reference_count_at,
+        reference_members,
+    )
+}
+
+pub(super) fn exact_extrude_prologue_with_canonical_length(
+    bytes: &[u8],
+    span: ExtrudeScopeSpan,
+    class_tag: &str,
+    paired_class_tag: &str,
+    reference_count_at: usize,
+    reference_members: &[u32],
+) -> Option<DesignExtrudePrologue> {
+    let ExtrudeScopeSpan {
+        start,
+        paired_at,
+        canonical_frame_length,
+    } = span;
     if class_tag == "323"
         && paired_class_tag == "263"
-        && paired_at
-            .checked_sub(start)
-            .zip(reference_count_at.checked_sub(start))
-            .is_some_and(|(length, count)| {
-                compact_through_all::matches_frame(
-                    u64_from_index(length),
-                    u64_from_index(count),
-                    reference_members.len(),
-                )
-            })
+        && reference_count_at.checked_sub(start).is_some_and(|count| {
+            compact_through_all::matches_frame(
+                u64_from_index(canonical_frame_length),
+                u64_from_index(count),
+                reference_members.len(),
+            )
+        })
     {
         let prologue = compact_through_all::exact(bytes, start, reference_members);
         if prologue.is_some() || compact_through_all::states_two_sided_through_all(bytes, start) {
             return prologue;
         }
     }
-    if paired_at
+    if reference_count_at
         .checked_sub(start)
-        .zip(reference_count_at.checked_sub(start))
-        .is_some_and(|(length, count_offset)| {
+        .is_some_and(|count_offset| {
             through_all::matches_frame(
-                u64_from_index(length),
+                u64_from_index(canonical_frame_length),
                 u64_from_index(count_offset),
                 reference_members.len(),
             )
@@ -199,14 +231,13 @@ pub(super) fn exact_extrude_prologue(
             return through_all::exact(bytes, start, reference_members);
         }
     }
-    let legacy_class_415 = paired_at
+    let legacy_class_415 = reference_count_at
         .checked_sub(start)
-        .zip(reference_count_at.checked_sub(start))
-        .and_then(|(frame_length, reference_count_delta)| {
+        .and_then(|reference_count_delta| {
             Some(legacy_class_415::is_symmetric_distance_layout(
                 class_tag,
                 paired_class_tag,
-                u64::try_from(frame_length).ok()?,
+                u64::try_from(canonical_frame_length).ok()?,
                 u64::try_from(reference_count_delta).ok()?,
                 reference_members.len(),
             ))
@@ -225,7 +256,7 @@ pub(super) fn exact_extrude_prologue(
         return legacy_class_415::exact_one_sided_extrude_prologue(
             bytes,
             start,
-            paired_at,
+            canonical_frame_length,
             class_tag,
             paired_class_tag,
             reference_count_at,
@@ -234,7 +265,7 @@ pub(super) fn exact_extrude_prologue(
     }
     if class_tag == "330"
         && paired_class_tag == "262"
-        && paired_at.checked_sub(start) == Some(class_330_cut::LEN)
+        && canonical_frame_length == class_330_cut::LEN
         && reference_count_at.checked_sub(start) == Some(class_330_cut::REFERENCE_COUNT)
     {
         if let Some(prologue) =
@@ -246,6 +277,8 @@ pub(super) fn exact_extrude_prologue(
     let current = exact_shifted_reference_aware_extrude_prologue(
         bytes,
         start,
+        paired_at,
+        canonical_frame_length,
         reference_count_at,
         reference_members,
     )
@@ -261,20 +294,19 @@ pub(super) fn exact_extrude_prologue(
     if current.is_some() {
         return current;
     }
-    legacy_class_397::exact_symmetric_extrude_prologue(
+    legacy_class_397::exact_symmetric_extrude_prologue_with_canonical_length(
         bytes,
         start,
-        paired_at,
+        canonical_frame_length,
         class_tag,
         paired_class_tag,
         reference_count_at,
         reference_members,
     )
     .or_else(|| {
-        exact_class_338_two_sided_distance_extrude_prologue(
+        exact_class_338_two_sided_distance_extrude_prologue_with_span(
             bytes,
-            start,
-            paired_at,
+            span,
             class_tag,
             paired_class_tag,
             reference_count_at,
@@ -299,7 +331,7 @@ pub(super) fn exact_extrude_prologue(
         exact_class_296_one_sided_to_face_extrude_prologue(
             bytes,
             start,
-            paired_at,
+            canonical_frame_length,
             reference_count_at,
             reference_members,
         )
@@ -308,7 +340,7 @@ pub(super) fn exact_extrude_prologue(
         exact_class_296_symmetric_distance_extrude_prologue(
             bytes,
             start,
-            paired_at,
+            canonical_frame_length,
             class_tag,
             paired_class_tag,
             reference_count_at,
@@ -319,7 +351,7 @@ pub(super) fn exact_extrude_prologue(
         exact_class_296_two_sided_to_faces_extrude_prologue(
             bytes,
             start,
-            paired_at,
+            canonical_frame_length,
             class_tag,
             paired_class_tag,
             reference_count_at,
@@ -330,7 +362,7 @@ pub(super) fn exact_extrude_prologue(
         exact_class_296_legacy_one_sided_extrude_prologue(
             bytes,
             start,
-            paired_at,
+            canonical_frame_length,
             reference_count_at,
             reference_members,
         )
@@ -452,16 +484,17 @@ pub(crate) fn is_class_296_two_sided_to_faces_layout(
 }
 
 pub(crate) fn is_class_296_two_sided_to_faces_scope(scope: &DesignParameterScope) -> bool {
-    let Some(reference_count_offset) = scope
-        .reference_count_offset()
-        .checked_sub(scope.byte_offset())
-    else {
+    let Some((frame_length, reference_count_offset)) = scope.canonical_name_frame_length().zip(
+        scope
+            .reference_count_offset()
+            .checked_sub(scope.byte_offset()),
+    ) else {
         return false;
     };
     is_class_296_two_sided_to_faces_layout(
         scope.class_tag.as_str(),
         scope.paired_class_tag.as_str(),
-        scope.frame_length(),
+        frame_length,
         reference_count_offset,
         scope.reference_members().len(),
     ) && scope
@@ -672,13 +705,12 @@ fn exact_compact_shifted_extrude_mixed_prologue(
 fn exact_class_296_one_sided_to_face_extrude_prologue(
     bytes: &[u8],
     start: usize,
-    paired_at: usize,
+    canonical_frame_length: usize,
     reference_count_at: usize,
     reference_members: &[u32],
 ) -> Option<DesignExtrudePrologue> {
-    let frame_length = paired_at.checked_sub(start)?;
     if !is_class_296_one_sided_to_face_layout(
-        u64::try_from(frame_length).ok()?,
+        u64::try_from(canonical_frame_length).ok()?,
         u64::try_from(reference_count_at.checked_sub(start)?).ok()?,
         reference_members.len(),
     ) {
@@ -754,17 +786,16 @@ fn exact_class_296_one_sided_to_face_extrude_prologue(
 fn exact_class_296_symmetric_distance_extrude_prologue(
     bytes: &[u8],
     start: usize,
-    paired_at: usize,
+    canonical_frame_length: usize,
     class_tag: &str,
     paired_class_tag: &str,
     reference_count_at: usize,
     reference_members: &[u32],
 ) -> Option<DesignExtrudePrologue> {
-    let frame_length = paired_at.checked_sub(start)?;
     if !is_class_296_symmetric_distance_layout(
         class_tag,
         paired_class_tag,
-        u64::try_from(frame_length).ok()?,
+        u64::try_from(canonical_frame_length).ok()?,
         u64::try_from(reference_count_at.checked_sub(start)?).ok()?,
         reference_members.len(),
     ) {
@@ -840,7 +871,7 @@ fn exact_class_296_symmetric_distance_extrude_prologue(
 fn exact_class_296_two_sided_to_faces_extrude_prologue(
     bytes: &[u8],
     start: usize,
-    paired_at: usize,
+    canonical_frame_length: usize,
     class_tag: &str,
     paired_class_tag: &str,
     reference_count_at: usize,
@@ -848,11 +879,10 @@ fn exact_class_296_two_sided_to_faces_extrude_prologue(
 ) -> Option<DesignExtrudePrologue> {
     const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
 
-    let frame_length = paired_at.checked_sub(start)?;
     if !is_class_296_two_sided_to_faces_layout(
         class_tag,
         paired_class_tag,
-        u64::try_from(frame_length).ok()?,
+        u64::try_from(canonical_frame_length).ok()?,
         u64::try_from(reference_count_at.checked_sub(start)?).ok()?,
         reference_members.len(),
     ) {
@@ -969,21 +999,20 @@ fn exact_class_296_two_sided_to_faces_extrude_prologue(
 fn exact_class_296_legacy_one_sided_extrude_prologue(
     bytes: &[u8],
     start: usize,
-    paired_at: usize,
+    canonical_frame_length: usize,
     reference_count_at: usize,
     reference_members: &[u32],
 ) -> Option<DesignExtrudePrologue> {
     const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
 
-    let frame_length = paired_at.checked_sub(start)?;
     let (is_to_face, face_extend, first_extent) = if is_class_296_legacy_one_sided_to_face_layout(
-        u64::try_from(frame_length).ok()?,
+        u64::try_from(canonical_frame_length).ok()?,
         u64::try_from(reference_count_at.checked_sub(start)?).ok()?,
         reference_members.len(),
     ) {
         (true, 1, 2)
     } else if is_class_296_legacy_one_sided_distance_layout(
-        u64::try_from(frame_length).ok()?,
+        u64::try_from(canonical_frame_length).ok()?,
         u64::try_from(reference_count_at.checked_sub(start)?).ok()?,
         reference_members.len(),
     ) {
@@ -1946,6 +1975,8 @@ struct ShiftedReferenceAwareLayout {
 fn exact_shifted_reference_aware_extrude_prologue(
     bytes: &[u8],
     start: usize,
+    paired_at: usize,
+    canonical_frame_length: usize,
     reference_count_at: usize,
     reference_members: &[u32],
 ) -> Option<DesignExtrudePrologue> {
@@ -2056,7 +2087,10 @@ fn exact_shifted_reference_aware_extrude_prologue(
     {
         return None;
     }
-    let paired_start = start.checked_add(frame_length)?;
+    if canonical_frame_length != frame_length {
+        return None;
+    }
+    let paired_start = paired_at;
     let paired_class = bytes.get(
         paired_start.checked_add(CLASS_TAG_OFFSET)?
             ..paired_start.checked_add(CLASS_TAG_OFFSET + CLASS_TAG_LENGTH)?,
@@ -2494,6 +2528,7 @@ fn exact_legacy_shifted_extrude_prologue(
     })
 }
 
+#[cfg(test)]
 fn exact_class_338_two_sided_distance_extrude_prologue(
     bytes: &[u8],
     start: usize,
@@ -2503,11 +2538,39 @@ fn exact_class_338_two_sided_distance_extrude_prologue(
     reference_count_at: usize,
     reference_members: &[u32],
 ) -> Option<DesignExtrudePrologue> {
+    let span = ExtrudeScopeSpan {
+        start,
+        paired_at,
+        canonical_frame_length: paired_at.checked_sub(start)?,
+    };
+    exact_class_338_two_sided_distance_extrude_prologue_with_span(
+        bytes,
+        span,
+        class_tag,
+        paired_class_tag,
+        reference_count_at,
+        reference_members,
+    )
+}
+
+fn exact_class_338_two_sided_distance_extrude_prologue_with_span(
+    bytes: &[u8],
+    span: ExtrudeScopeSpan,
+    class_tag: &str,
+    paired_class_tag: &str,
+    reference_count_at: usize,
+    reference_members: &[u32],
+) -> Option<DesignExtrudePrologue> {
     const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
+    let ExtrudeScopeSpan {
+        start,
+        paired_at,
+        canonical_frame_length,
+    } = span;
 
     if class_tag != "338"
         || paired_class_tag != "262"
-        || paired_at.checked_sub(start)? != class_338_legacy::LEN
+        || canonical_frame_length != class_338_legacy::LEN
         || reference_count_at.checked_sub(start)? != class_338_legacy::REFERENCE_COUNT
         || reference_members.len() != 10
         || bytes.get(paired_at.checked_add(4)?..paired_at.checked_add(7)?)? != b"262"
