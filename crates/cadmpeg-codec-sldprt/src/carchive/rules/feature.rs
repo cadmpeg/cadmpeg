@@ -1403,6 +1403,10 @@ pub(crate) fn ver(r: &Reader<'_>) -> Option<u32> {
     r.ver
 }
 
+/// The first `swVersion` that saves a part in the block container; lower
+/// versions save it as a compound file, with older object layouts (§2.3).
+pub(crate) const FIRST_BLOCK_CONTAINER_VERSION: u32 = 8000;
+
 /// `(ver() or default)`: a version of 0 or none reads as `default`.
 pub(crate) fn ver_or(r: &Reader<'_>, default: u32) -> u32 {
     match r.ver {

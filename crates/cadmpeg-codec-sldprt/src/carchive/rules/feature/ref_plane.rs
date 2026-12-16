@@ -18,6 +18,11 @@ use crate::layout::plane_geometry_handle_short as short_handle;
 /// six zero bytes, before the next object.
 const BYREF_CURVE_TAIL: [u8; 14] = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
+/// The first `swVersion` whose plane writes 44 zero bytes before its three
+/// f64 and whose plane data writes six bytes after its kind; lower versions
+/// write 40 and four (§2.3).
+const LONG_PLANE_LAYOUT_SINCE: u32 = 7000;
+
 /// `CONSTRAINTPLN`.
 pub(crate) const CONSTRAINTPLN: &[&str] = &[
     "moConstraintCoincPlaneRefplaneData_c",
@@ -50,15 +55,16 @@ pub(crate) fn refplane(r: &mut Reader<'_>, c: &str) -> Res<V> {
     bodyhead(r, c)?;
     r.expect_zeros(6, "")?;
     r.u32()?;
-    r.expect_zeros(44, "")?;
+    let short = ver_or(r, 99999) < LONG_PLANE_LAYOUT_SINCE;
+    r.expect_zeros(if short { 40 } else { 44 }, "")?;
     r.f64()?;
     r.f64()?;
     r.f64()?;
     r.u32()?;
-    let z = if matches!(ver(r), Some(v) if v < 13000) {
-        6
-    } else {
-        10
+    let z = match ver(r) {
+        Some(_) if short => 4,
+        Some(v) if v < 13000 => 6,
+        _ => 10,
     };
     r.expect_zeros(z, "")?;
     Ok(n)
@@ -114,7 +120,11 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
     if !accepted {
         return Err(bad("refplndata u32 1"));
     }
-    r.skip(if ver_or(r, 99999) < 12000 { 6 } else { 12 });
+    r.skip(match ver_or(r, 99999) {
+        v if v < LONG_PLANE_LAYOUT_SINCE => 4,
+        v if v < 12000 => 6,
+        _ => 12,
+    });
     if constraint {
         let refs = r.ptr(Some(&["moConstraintRefplaneInterfaceData_c"]))?;
         return Ok(V::map([

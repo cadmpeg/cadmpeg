@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 mod assembly;
 mod base_bodies;
 mod features;
+mod pin;
 mod sketches;
 mod trailer;
 mod walk;

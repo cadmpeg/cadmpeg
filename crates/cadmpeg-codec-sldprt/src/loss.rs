@@ -291,6 +291,21 @@ pub(crate) enum SldprtLossCode {
     /// the map count its `ResolvedFeatures` stream states, so the archive walk
     /// of the lane did not run.
     FeatureInputClassMapUnreconciled,
+    /// A configuration's `ResolvedFeatures` stream does not state the map
+    /// count at which its `Config-N` stream ends, and no count it opens at
+    /// is confirmed: the stream does not open as a compound-file stream, the
+    /// class-index scan of `Config-N` gives no end count, no class tag of the
+    /// stream pins a count (the class map reaches the probe counter, the
+    /// probe walk stops before such a tag, the tag gives more than 64
+    /// candidate counts, no candidate's walk reads past it, two candidates'
+    /// walks read equally far, or the resource limits of the candidate walks
+    /// refuse them), or the walk from the count stops where the count is not
+    /// confirmed. The lane keeps no archive walk.
+    FeatureInputMapCountUnstated,
+    /// The file states no `swVersion` that selects the object layouts of a
+    /// configuration's `ResolvedFeatures` stream, so the archive walk of the
+    /// lane does not run.
+    FeatureInputArchiveVersionUnstated,
     FeatureBoundingBoxBodyListNative,
     FeatureDetailCabinetTailUnresolved,
     /// Multiple walked scale objects carry the same name.
@@ -769,6 +784,10 @@ pub(crate) enum SldprtLossCode {
     /// own declarations alone give their scalar's class token, which assumes
     /// the token is the lane's own.
     DesignParameterClassAssumed,
+    /// Length and angle dimensions whose value is the real of the scalar
+    /// under their name that shows their display, where no record states a
+    /// parameter class of that scalar that the decoder reads.
+    DesignParameterClassUnread,
     /// Declaration-order hop classes contradict the face-list join.
     DesignHopClassJoinContradicted,
     /// Dimensions whose scalars' parameter classes the decoder's class
@@ -805,6 +824,9 @@ pub(crate) enum SldprtLossCode {
     DesignOperandNative,
     /// Hole starts read from the sole surface selection of the placement sketch.
     DesignHoleStartAssumed,
+    /// Hole positions at which the stored solid shows no face of the hole.
+    /// Every point of the position sketch stays a position.
+    DesignHolePositionsWitnessed,
     /// Pattern seeds named by the copy identities of their faces. The roster
     /// can lack seeds and can name features that are not seeds.
     DesignPatternSeedsFromCopies,
@@ -1016,6 +1038,8 @@ impl SldprtLossCode {
             Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
             Self::FeatureInputClassMapUnreconciled => "feature.input-class-map-unreconciled",
+            Self::FeatureInputMapCountUnstated => "feature.input-map-count-unstated",
+            Self::FeatureInputArchiveVersionUnstated => "feature.input-archive-version-unstated",
             Self::FeatureSurfaceClassCellAssumed => "feature.surface-class-cell-assumed",
             Self::FeatureBlendEdgeGeneratorUnstated => "feature.blend-edge-generator-unstated",
             Self::FeatureSweepPathRetained => "feature.sweep-path-retained",
@@ -1228,6 +1252,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeStartAssumed => "design.extrude-start-assumed",
             Self::DesignHopClassJoinContradicted => "design.hop-class-join-contradicted",
             Self::DesignParameterClassAssumed => "design.parameter-class-assumed",
+            Self::DesignParameterClassUnread => "design.parameter-class-unread",
             Self::DesignParameterClassesDisagree => "design.parameter-classes-disagree",
             Self::DesignEquationUnread => "design.equation-unread",
             Self::DesignEquationSource => "design.equation-source",
@@ -1241,6 +1266,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
+            Self::DesignHolePositionsWitnessed => "design.hole-positions-witnessed",
             Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
             Self::DesignPatternDirectionSenseAssumed => "design.pattern-direction-sense-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
@@ -1418,6 +1444,8 @@ impl SldprtLossCode {
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureInputClassMapUnreconciled
+            | Self::FeatureInputMapCountUnstated
+            | Self::FeatureInputArchiveVersionUnstated
             | Self::FeatureSurfaceClassCellAssumed
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureSweepOptionsRetained
@@ -1556,6 +1584,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
+            | Self::DesignHolePositionsWitnessed
             | Self::DesignPatternSeedsFromCopies
             | Self::DesignPatternDirectionSenseAssumed
             | Self::DesignFeatureUnresolved
@@ -1600,6 +1629,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignRevolveAxisLineInferred
             | Self::DesignRevolveProfileUnchecked
+            | Self::DesignParameterClassUnread
             | Self::HistoryRollbackMarkClassInferred
             | Self::HistoryXmlNormalised
             | Self::HistorySummaryIgnored => Severity::Info,
@@ -1729,6 +1759,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeStartAssumed
             | Self::DesignHopClassJoinContradicted
             | Self::DesignParameterClassAssumed
+            | Self::DesignParameterClassUnread
             | Self::DesignParameterClassesDisagree
             | Self::DesignEquationSource
             | Self::DesignSketchConstructionAssumed
@@ -1741,6 +1772,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
+            | Self::DesignHolePositionsWitnessed
             | Self::DesignPatternSeedsFromCopies
             | Self::DesignPatternDirectionSenseAssumed
             | Self::DesignExtrudeSketchEmpty
@@ -1922,6 +1954,8 @@ impl SldprtLossCode {
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureInputClassMapUnreconciled
+            | Self::FeatureInputMapCountUnstated
+            | Self::FeatureInputArchiveVersionUnstated
             | Self::FeatureSurfaceClassCellAssumed
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureSweepOptionsRetained
@@ -2212,6 +2246,8 @@ mod tests {
                 "feature.input-support-face-retained",
                 "feature.input-archive-walk-stopped",
                 "feature.input-class-map-unreconciled",
+                "feature.input-map-count-unstated",
+                "feature.input-archive-version-unstated",
                 "feature.bounding-box-body-list-native",
                 "feature.detail-cabinet-tail-unresolved",
                 "feature.scale-name-duplicate",
@@ -2391,6 +2427,7 @@ mod tests {
                 "design.extrude-operation-assumed",
                 "design.extrude-start-assumed",
                 "design.parameter-class-assumed",
+                "design.parameter-class-unread",
                 "design.hop-class-join-contradicted",
                 "design.parameter-classes-disagree",
                 "design.equation-unread",
@@ -2405,6 +2442,7 @@ mod tests {
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.hole-start-assumed",
+                "design.hole-positions-witnessed",
                 "design.pattern-seeds-from-copies",
                 "design.pattern-direction-sense-assumed",
                 "design.extrude-sketch-empty",

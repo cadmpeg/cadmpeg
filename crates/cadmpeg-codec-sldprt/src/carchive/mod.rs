@@ -198,6 +198,39 @@ fn sketch_profiles(
         .collect()
 }
 
+/// Where the walk of an object stream starts: the map counter at its first
+/// object, and that object's offset (§2.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Opening {
+    pub(crate) counter: u32,
+    pub(crate) at: usize,
+}
+
+/// Bytes before the first object of a stream that states its map count: the
+/// u32 count and a u16.
+const STATED_OPENING_LEN: usize = 6;
+
+impl Opening {
+    /// The opening of a stream that states its map count: the u32 count, a
+    /// u16, then the first object.
+    fn stated(stream: &[u8]) -> Option<Self> {
+        Some(Self {
+            counter: View::u32_le_at(stream, 0)?,
+            at: STATED_OPENING_LEN,
+        })
+    }
+
+    /// The opening of a compound-file part's `ResolvedFeatures` stream: a
+    /// u16, then the first object, at `counter`, the count at which
+    /// `Config-N` ends.
+    pub(crate) fn compound(counter: u32) -> Self {
+        Self {
+            counter,
+            at: crate::archive::COMPOUND_OPENING_LEN,
+        }
+    }
+}
+
 /// Walk `resolved` (a `Config-N-ResolvedFeatures` stream) with the class map
 /// `known` its `Config-N` stream ended with (`ftop.run`): the map count u32,
 /// a u16, then top-level objects to the end.
@@ -208,7 +241,7 @@ pub(crate) fn walk<'b>(
     ver: Option<u32>,
     names: &[crate::records::FeatureInputName],
 ) -> Option<Walk> {
-    read(ctx, known, resolved, ver, names).map(|(walk, _)| walk)
+    Some(read(ctx, known, resolved, Opening::stated(resolved)?, ver, names).0)
 }
 
 /// What a walk leaves besides its [`Walk`].
@@ -219,21 +252,23 @@ struct Rest {
     known: HashMap<u32, Arc<str>>,
     /// The map counter when the walk ended.
     counter: u32,
+    /// The offset and word of the last tag the walk read.
+    last_tag: Option<(usize, u16)>,
 }
 
 fn read<'b>(
     ctx: &'b DecodeContext<'b>,
     known: &BTreeMap<u32, String>,
     resolved: &'b [u8],
+    opening: Opening,
     ver: Option<u32>,
     names: &[crate::records::FeatureInputName],
-) -> Option<(Walk, Rest)> {
-    let counter = View::u32_le_at(resolved, 0)?;
+) -> (Walk, Rest) {
     let known = known
         .iter()
         .map(|(&index, name)| (index, Arc::<str>::from(name.as_str())))
         .collect::<HashMap<_, _>>();
-    let mut r = reader::Reader::new(ctx, resolved, 6, known, counter, ver);
+    let mut r = reader::Reader::new(ctx, resolved, opening.at, known, opening.counter, ver);
     #[cfg(test)]
     let mut tops = 0;
     let mut status = loop {
@@ -250,6 +285,10 @@ fn read<'b>(
             Err(stop) => break Status::Stop(stop),
         }
     };
+    if status == Status::End && r.p > resolved.len() {
+        // A rule moved past the end of the stream, so the walk misread its last object.
+        status = Status::Stop(reader::Stop::End(r.p));
+    }
     let stop_site = r.stop_site.clone().or_else(|| {
         r.last_tag.map(|(at, tag)| reader::StopSite {
             class: None,
@@ -297,8 +336,9 @@ fn read<'b>(
         mates: r.mates,
         known: r.known,
         counter: r.counter,
+        last_tag: r.last_tag,
     };
-    Some((walk, rest))
+    (walk, rest)
 }
 
 /// The walk of a configuration's `MatesList` stream.
@@ -321,9 +361,10 @@ pub(crate) fn walk_mates(
     mates: &[u8],
     ver: Option<u32>,
 ) -> Result<Option<MateWalk>, cadmpeg_core::CodecError> {
-    let Some((first, rest)) = read(ctx, map, resolved, ver, &[]) else {
+    let Some(opening) = Opening::stated(resolved) else {
         return Ok(None);
     };
+    let (first, rest) = read(ctx, map, resolved, opening, ver, &[]);
     if let Status::Stop(reader::Stop::Refused(limit)) = &first.status {
         return Err((*limit).into());
     }
@@ -335,9 +376,10 @@ pub(crate) fn walk_mates(
         .iter()
         .map(|(&index, name)| (index, name.to_string()))
         .collect::<BTreeMap<_, _>>();
-    let Some((walk, rest)) = read(ctx, &known, mates, ver, &[]) else {
+    let Some(opening) = Opening::stated(mates) else {
         return Ok(None);
     };
+    let (walk, rest) = read(ctx, &known, mates, opening, ver, &[]);
     if let Status::Stop(reader::Stop::Refused(limit)) = &walk.status {
         return Err((*limit).into());
     }
@@ -358,9 +400,26 @@ pub(crate) fn walk_configuration(
     ver: Option<u32>,
     names: &[crate::records::FeatureInputName],
 ) -> Result<Option<Walk>, cadmpeg_core::CodecError> {
-    let walk = walk(ctx, map, resolved, ver, names);
-    if let Some(Status::Stop(reader::Stop::Refused(limit))) = walk.as_ref().map(|walk| &walk.status)
-    {
+    walk(ctx, map, resolved, ver, names)
+        .map(refusal_as_error)
+        .transpose()
+}
+
+/// [`walk_configuration`] from `opening`.
+pub(crate) fn walk_configuration_from(
+    ctx: &DecodeContext<'_>,
+    map: &BTreeMap<u32, String>,
+    resolved: &[u8],
+    opening: Opening,
+    ver: Option<u32>,
+    names: &[crate::records::FeatureInputName],
+) -> Result<Walk, cadmpeg_core::CodecError> {
+    refusal_as_error(read(ctx, map, resolved, opening, ver, names).0)
+}
+
+/// `walk`, or the decode-context refusal that stopped it as an error.
+fn refusal_as_error(walk: Walk) -> Result<Walk, cadmpeg_core::CodecError> {
+    if let Status::Stop(reader::Stop::Refused(limit)) = &walk.status {
         return Err((*limit).into());
     }
     Ok(walk)
@@ -399,6 +458,231 @@ pub(crate) fn configuration_map(
             }
         },
     }))
+}
+
+/// The map counter of a compound-file part's `ResolvedFeatures` stream
+/// (§2.2).
+#[derive(Debug)]
+pub(crate) enum CompoundCount {
+    /// A tag of a class the stream declares pins the counter, and the
+    /// class-index scan of `Config-N` reconciles with it.
+    Reconciled {
+        /// The counter.
+        count: u32,
+        /// The map of the class-index scan bounded at the counter.
+        map: crate::archive::ClassIndexMap,
+        /// The offset of the tag that pins the counter on that map.
+        tag_at: usize,
+    },
+    /// A tag of a class the stream declares pins the counter, and the
+    /// class-index scans of `Config-N` do not reconcile with it.
+    Pinned(u32),
+    /// The walk reads no tag of a class the stream declares, so no tag pins
+    /// the counter.
+    Unreferenced,
+    /// No counter is pinned, for the reason given.
+    Unpinned(Unpinned),
+}
+
+/// Why no map counter of a compound-file part's `ResolvedFeatures` stream is
+/// pinned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unpinned {
+    /// The class map reaches [`PROBE_COUNTER`].
+    MapPastProbe,
+    /// The walk from [`PROBE_COUNTER`] stops before a tag of a class the
+    /// stream declares.
+    NoTag,
+    /// The tag gives this many candidates, more than [`PIN_CANDIDATES`].
+    Candidates(usize),
+    /// No candidate's walk reads past the tag.
+    NoneReadsPast,
+    /// The walks from these two candidates score equally.
+    Tie(u32, u32),
+    /// The budget of the walks and scans refuses them.
+    Refused,
+}
+
+impl std::fmt::Display for Unpinned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MapPastProbe => f.write_str(
+                "its class map reaches the counter from which the pin probes the stream",
+            ),
+            Self::NoTag => f.write_str(
+                "its walk stops before a tag of a class it declares, so no tag pins a count",
+            ),
+            Self::Candidates(candidates) => write!(
+                f,
+                "the tag that would pin the count gives {candidates} candidate counts, more \
+                 than {PIN_CANDIDATES}"
+            ),
+            Self::NoneReadsPast => {
+                f.write_str("no walk from a candidate count reads past the tag that would pin it")
+            }
+            Self::Tie(first, second) => write!(
+                f,
+                "the walks from candidate counts {first} and {second} read equally far, so no \
+                 tag pins a count"
+            ),
+            Self::Refused => f.write_str(
+                "the budget of the walks and scans that test the candidate counts refuses them",
+            ),
+        }
+    }
+}
+
+/// A map counter above every index a compound-file part's map reaches.
+const PROBE_COUNTER: u32 = 0x4000;
+/// The most candidate counters the pin walks; a tag that gives more pins
+/// none.
+const PIN_CANDIDATES: usize = 64;
+
+/// The counter at which `resolved`, a compound-file part's
+/// `ResolvedFeatures` stream that continues `map`, opens ([`pin`]). `scan`
+/// gives the map of the class-index scan of `Config-N` bounded at a count,
+/// where that scan ends at the count. A pinned counter reconciles when
+/// `scan` gives a map at it, the pin from that map gives the same counter,
+/// and `scan` gives no map at any other candidate whose walk reads past the
+/// tag. All these walks and scans charge one budget of their own under
+/// `ctx`'s policy, not `ctx`, and a refusal of that budget pins none.
+///
+/// # Errors
+///
+/// A refusal of `ctx` itself, or an error of `scan` other than a refusal.
+pub(crate) fn compound_count(
+    ctx: &DecodeContext<'_>,
+    map: &BTreeMap<u32, String>,
+    resolved: &[u8],
+    ver: Option<u32>,
+    scan: impl Fn(
+        &DecodeContext<'_>,
+        u32,
+    ) -> Result<Option<crate::archive::ClassIndexMap>, cadmpeg_core::CodecError>,
+) -> Result<CompoundCount, cadmpeg_core::CodecError> {
+    let counted = ctx.scratch(resolved.len(), |scratch| {
+        let (count, others) = match pin(scratch, map, resolved, ver)? {
+            Pin::Pinned { count, others, .. } => (count, others),
+            Pin::Unreferenced => return Ok(CompoundCount::Unreferenced),
+            Pin::Unpinned(reason) => return Ok(CompoundCount::Unpinned(reason)),
+        };
+        let Some(bounded) = scan(scratch, count)? else {
+            return Ok(CompoundCount::Pinned(count));
+        };
+        for other in others {
+            if scan(scratch, other)?.is_some() {
+                return Ok(CompoundCount::Pinned(count));
+            }
+        }
+        Ok(match pin(scratch, &bounded.classes, resolved, ver)? {
+            Pin::Pinned {
+                count: repinned,
+                tag_at,
+                ..
+            } if repinned == count => CompoundCount::Reconciled {
+                count,
+                map: bounded,
+                tag_at,
+            },
+            _ => CompoundCount::Pinned(count),
+        })
+    })?;
+    Ok(counted.unwrap_or(CompoundCount::Unpinned(Unpinned::Refused)))
+}
+
+/// What the walks of [`pin`] give.
+enum Pin {
+    /// The counter whose walk scores highest, the offset of the tag that pins
+    /// it, and the other candidates whose walks read past that tag.
+    Pinned {
+        count: u32,
+        tag_at: usize,
+        others: Vec<u32>,
+    },
+    /// The walk reads no tag of a class the stream declares.
+    Unreferenced,
+    /// No counter is pinned.
+    Unpinned(Unpinned),
+}
+
+/// The pin of the counter at which `resolved` opens on `map`, every walk
+/// charged to `ctx`. A walk from [`PROBE_COUNTER`] gives each class the
+/// stream declares its offset from the opening; the first tag that names no
+/// mapped class names one of those classes, at the opening counter plus its
+/// offset. Each offset gives a candidate counter. The stream continues
+/// `map`, whose last class declaration also takes the index after it, so a
+/// candidate below the last index of `map` plus
+/// [`crate::archive::DECLARATION_INDICES`] is no candidate. Of the
+/// candidates whose walk reads past the tag, a walk that reads to the end of
+/// the stream scores above one that stops, and a walk that stops further
+/// scores above one that stops sooner; the highest score pins the counter,
+/// and a tie pins none. A refusal is an error.
+fn pin(
+    ctx: &DecodeContext<'_>,
+    map: &BTreeMap<u32, String>,
+    resolved: &[u8],
+    ver: Option<u32>,
+) -> Result<Pin, cadmpeg_core::CodecError> {
+    let last = map.keys().next_back().copied().unwrap_or(0);
+    if last >= PROBE_COUNTER {
+        return Ok(Pin::Unpinned(Unpinned::MapPastProbe));
+    }
+    let first = i64::from(last) + crate::archive::DECLARATION_INDICES;
+    let (probe, rest) = read(
+        ctx,
+        map,
+        resolved,
+        Opening::compound(PROBE_COUNTER),
+        ver,
+        &[],
+    );
+    let probe = refusal_as_error(probe)?;
+    if probe.status == Status::End {
+        return Ok(Pin::Unreferenced);
+    }
+    let Some((at, word)) = rest.last_tag else {
+        return Ok(Pin::Unpinned(Unpinned::NoTag));
+    };
+    let index = u32::from(word & 0x7fff);
+    if word == 0xffff
+        || word & 0x8000 == 0
+        || probe.stop_at != at + 2
+        || rest.known.contains_key(&index)
+    {
+        return Ok(Pin::Unpinned(Unpinned::NoTag));
+    }
+    let candidates = rest
+        .known
+        .keys()
+        .filter_map(|&key| key.checked_sub(PROBE_COUNTER))
+        .filter_map(|offset| index.checked_sub(offset))
+        .filter(|&counter| i64::from(counter) >= first)
+        .collect::<std::collections::BTreeSet<_>>();
+    if candidates.len() > PIN_CANDIDATES {
+        return Ok(Pin::Unpinned(Unpinned::Candidates(candidates.len())));
+    }
+    let mut scored = Vec::new();
+    for counter in candidates {
+        let walk =
+            refusal_as_error(read(ctx, map, resolved, Opening::compound(counter), ver, &[]).0)?;
+        if at < walk.stop_at && walk.stop_at <= resolved.len() {
+            let ended = walk.status == Status::End;
+            let reach = if ended { resolved.len() } else { walk.stop_at };
+            scored.push(((ended, reach), counter));
+        }
+    }
+    scored.sort_unstable();
+    Ok(match scored.as_slice() {
+        [] => Pin::Unpinned(Unpinned::NoneReadsPast),
+        [.., (second, other), (best, count)] if second == best => {
+            Pin::Unpinned(Unpinned::Tie(*other, *count))
+        }
+        [others @ .., (_, count)] => Pin::Pinned {
+            count: *count,
+            tag_at: at,
+            others: others.iter().map(|&(_, counter)| counter).collect(),
+        },
+    })
 }
 
 /// The class map the configuration grammar gives.

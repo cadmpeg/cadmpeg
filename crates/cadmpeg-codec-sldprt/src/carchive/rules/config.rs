@@ -1326,6 +1326,8 @@ const FAVORITE_ITEMS: u16 = 4096;
 
 /// `moFavoriteFolder_c`: the folder, then u32 `0` and u32 `1`, or u32 `1`
 /// alone before an object, or nothing when the next object starts at once.
+/// A compound-file part's folder writes a u16 count, zero included, and that
+/// many item objects.
 pub(crate) fn favfolder(r: &mut Reader<'_>, _c: &str) -> Res<V> {
     let n = feature(r, "moFavoriteFolder_c")?;
     if objat(r, r.p) {
@@ -1336,7 +1338,10 @@ pub(crate) fn favfolder(r: &mut Reader<'_>, _c: &str) -> Res<V> {
         return Ok(n);
     }
     let k = r.pu16(r.p)?;
-    if (1..=FAVORITE_ITEMS).contains(&k) && objat(r, r.p + 2) {
+    let fewest = u16::from(
+        super::feature::ver_or(r, 99999) >= super::feature::FIRST_BLOCK_CONTAINER_VERSION,
+    );
+    if (fewest..=FAVORITE_ITEMS).contains(&k) && objat(r, r.p + 2) {
         // A u16 count and that many item objects, as in a history folder.
         r.skip(2);
         for _ in 0..k {

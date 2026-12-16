@@ -7,7 +7,8 @@ use crate::carchive::{Status, Walk};
 use crate::loss::SldprtLossCode;
 use crate::records::ArchiveParameterClass;
 use crate::test_support::carchive::{
-    sldprt_with_archive_parameter, sldprt_with_stopped_archive_walk,
+    compound_parameters, declaration, resolved_features_stream, sldprt_with_archive_parameter,
+    sldprt_with_stopped_archive_walk, sldprt_with_version, Written,
 };
 use crate::test_support::container::scan;
 use cadmpeg_core::serde_erase::json;
@@ -148,4 +149,211 @@ fn a_stopped_archive_walk_charges_a_loss_and_keeps_the_identifiers_it_read() {
     assert!(losses
         .iter()
         .any(|note| note.code == SldprtLossCode::FeatureInputArchiveWalkStopped.kind()));
+}
+
+fn charged(losses: &[LossNote], code: SldprtLossCode) -> bool {
+    losses.iter().any(|note| note.code == code.kind())
+}
+
+/// A `swVersion` of a compound-file part.
+const COMPOUND_VERSION: u32 = 7000;
+
+const ANGLE: Written = Written::Declared("moAngleParameter_c");
+const INTEGER: Written = Written::Declared("moIntegerParameter_c");
+
+/// The lanes and losses of a part whose `Config-0` stream ends at map count
+/// 9 and whose `ResolvedFeatures` stream holds `objects` in the compound-file
+/// form, optionally followed by an object of an unknown class.
+fn compound_lanes(
+    objects: &[(Written, bool)],
+    stopped: bool,
+) -> (Vec<crate::records::FeatureInputLane>, Vec<LossNote>) {
+    let mut stream = compound_parameters(objects);
+    if stopped {
+        stream.extend(declaration("xyz"));
+        stream.extend_from_slice(&[0; 8]);
+    }
+    lanes_of(&sldprt_with_version(&stream, Some(COMPOUND_VERSION)))
+}
+
+fn every_scalar_typed(lanes: &[crate::records::FeatureInputLane]) -> bool {
+    lanes[0]
+        .scalars
+        .iter()
+        .all(|scalar| scalar.archive_class.is_some())
+}
+
+#[test]
+fn a_class_tag_of_a_compound_stream_pins_its_opening_count() {
+    let (lanes, losses) = compound_lanes(&[(ANGLE, false), (Written::Tagged(9), false)], false);
+    assert_eq!(lanes.len(), 1);
+    assert_eq!(lanes[0].scalars.len(), 2);
+    for scalar in &lanes[0].scalars {
+        assert_eq!(scalar.archive_class, Some(ArchiveParameterClass::Angle));
+    }
+    assert!(!charged(
+        &losses,
+        SldprtLossCode::FeatureInputMapCountUnstated
+    ));
+    assert!(!charged(
+        &losses,
+        SldprtLossCode::FeatureInputArchiveWalkStopped
+    ));
+}
+
+/// A declared parameter takes three map indices: its class, its object and
+/// its name object. The tag `12` names the second declared class from count
+/// 9 and the first from count 12; only the walk from 9 reads its object, so
+/// 9 is pinned, where `Config-0` ends.
+#[test]
+fn the_candidate_count_whose_walk_reads_furthest_is_pinned() {
+    let objects = [
+        (INTEGER, true),
+        (ANGLE, false),
+        (Written::Tagged(12), false),
+    ];
+    let (lanes, losses) = compound_lanes(&objects, false);
+    assert_eq!(lanes[0].scalars.len(), 3);
+    assert!(every_scalar_typed(&lanes));
+    assert!(!charged(
+        &losses,
+        SldprtLossCode::FeatureInputMapCountUnstated
+    ));
+}
+
+/// Two candidate counts whose walks both read to the end pin none.
+#[test]
+fn two_candidate_counts_that_read_equally_far_pin_none() {
+    let objects = [
+        (ANGLE, false),
+        (Written::Declared("moLengthParameter_c"), false),
+        (Written::Tagged(12), false),
+    ];
+    let (_, losses) = compound_lanes(&objects, false);
+    assert!(charged(
+        &losses,
+        SldprtLossCode::FeatureInputMapCountUnstated
+    ));
+}
+
+/// A walk from a pinned count that the class-index scan of `Config-0`
+/// reconciles is kept when it stops past the pinning tag, and the count is
+/// charged as unconfirmed.
+#[test]
+fn a_stopped_walk_from_a_reconciled_pinned_count_is_kept() {
+    let objects = [
+        (INTEGER, true),
+        (ANGLE, false),
+        (Written::Tagged(12), false),
+    ];
+    let (_, losses) = compound_lanes(&objects, true);
+    assert!(charged(
+        &losses,
+        SldprtLossCode::FeatureInputArchiveWalkStopped
+    ));
+    assert!(losses.iter().any(|note| {
+        note.code == SldprtLossCode::FeatureArchiveLayoutAssumed.kind()
+            && note
+                .message
+                .contains("no walk to the end of the stream confirms the count")
+    }));
+    assert!(!charged(
+        &losses,
+        SldprtLossCode::FeatureInputMapCountUnstated
+    ));
+}
+
+/// The tag `14` pins count 14, but `Config-0` ends at 9: the walk is kept
+/// only when it reads to the end of the stream.
+#[test]
+fn a_walk_from_an_unconfirmed_pinned_count_is_kept_only_when_it_ends() {
+    let objects = [
+        (ANGLE, false),
+        (INTEGER, true),
+        (Written::Tagged(14), false),
+    ];
+    let (lanes, losses) = compound_lanes(&objects, false);
+    assert!(every_scalar_typed(&lanes));
+    assert!(!charged(
+        &losses,
+        SldprtLossCode::FeatureInputMapCountUnstated
+    ));
+    let (_, losses) = compound_lanes(&objects, true);
+    assert!(charged(
+        &losses,
+        SldprtLossCode::FeatureInputMapCountUnstated
+    ));
+    assert!(!charged(
+        &losses,
+        SldprtLossCode::FeatureInputArchiveWalkStopped
+    ));
+}
+
+#[test]
+fn a_compound_stream_without_a_pinning_tag_opens_at_the_scanned_count() {
+    let (lanes, losses) = compound_lanes(&[(ANGLE, false)], false);
+    assert_eq!(lanes[0].scalars.len(), 1);
+    assert_eq!(
+        lanes[0].scalars[0].archive_class,
+        Some(ArchiveParameterClass::Angle)
+    );
+    assert!(charged(
+        &losses,
+        SldprtLossCode::FeatureArchiveLayoutAssumed
+    ));
+    assert!(!charged(
+        &losses,
+        SldprtLossCode::FeatureInputMapCountUnstated
+    ));
+}
+
+#[test]
+fn a_compound_stream_whose_count_no_tag_pins_charges_a_loss() {
+    let mut stream = vec![0, 0];
+    stream.extend(declaration("xyz"));
+    stream.extend_from_slice(&[0; 8]);
+    let (lanes, losses) = lanes_of(&sldprt_with_version(&stream, Some(COMPOUND_VERSION)));
+    assert_eq!(lanes.len(), 1);
+    assert!(charged(
+        &losses,
+        SldprtLossCode::FeatureInputMapCountUnstated
+    ));
+}
+
+#[test]
+fn a_lane_whose_file_states_no_swversion_charges_a_loss() {
+    let compound = compound_parameters(&[(ANGLE, false), (Written::Tagged(9), false)]);
+    for stream in [compound, resolved_features_stream()] {
+        let (lanes, losses) = lanes_of(&sldprt_with_version(&stream, None));
+        assert_eq!(lanes.len(), 1);
+        assert!(lanes[0]
+            .scalars
+            .iter()
+            .all(|scalar| scalar.archive_class.is_none()));
+        assert!(charged(
+            &losses,
+            SldprtLossCode::FeatureInputArchiveVersionUnstated
+        ));
+        assert!(!charged(
+            &losses,
+            SldprtLossCode::FeatureInputMapCountUnstated
+        ));
+    }
+}
+
+#[test]
+fn a_walk_whose_last_object_moves_past_the_end_of_the_stream_stops() {
+    let mut stream = resolved_features_stream();
+    stream.extend(declaration("gcCurvatureObject_c"));
+    // Five f64 and four of the eight bytes after them.
+    stream.extend_from_slice(&[0; 44]);
+    let (lanes, losses) = lanes_of(&sldprt_with_version(&stream, Some(17000)));
+    assert!(lanes[0]
+        .scalars
+        .iter()
+        .all(|scalar| scalar.archive_class.is_none()));
+    assert!(losses.iter().any(|note| {
+        note.code == SldprtLossCode::FeatureInputArchiveWalkStopped.kind()
+            && note.message.contains("past the end of the stream")
+    }));
 }

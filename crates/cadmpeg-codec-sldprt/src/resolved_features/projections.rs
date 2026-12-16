@@ -234,6 +234,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                 detached_scalars.insert(id);
             }
         }
+        let padded = super::scalars::padded_header(&lane.native_payload, &lane.names);
         let mut names_by_id = HashMap::new();
         for name in &lane.names {
             names_by_id.insert(name.id.as_str(), name);
@@ -260,7 +261,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                 let thin_value_only = |scalar: &crate::records::FeatureInputScalar| {
                     thin_unit.is_some()
                         && names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
-                            value_only_scalar_offset(&lane.native_payload, name)
+                            value_only_scalar_offset(&lane.native_payload, name, padded)
                                 == usize::try_from(scalar.offset).ok()
                         })
                         && match scalar.archive_class {
@@ -288,7 +289,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                     }
                     let name_matches = names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
                         name.value == parameter.name
-                            && (value_only_scalar_offset(&lane.native_payload, name)
+                            && (value_only_scalar_offset(&lane.native_payload, name, padded)
                                 != usize::try_from(scalar.offset).ok()
                                 || thin_value_only(scalar))
                     });

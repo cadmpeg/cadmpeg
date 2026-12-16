@@ -602,7 +602,10 @@ pub(crate) fn project_compact_sketch_profiles(
         ctx,
         nodes,
         sketches,
-        sketch_entities,
+        CompactSketchEntities {
+            projected: sketch_entities,
+            texts: &mut Vec::new(),
+        },
         histories,
         super::lane_cache::CachedLanes {
             lanes,
@@ -612,17 +615,30 @@ pub(crate) fn project_compact_sketch_profiles(
     )
 }
 
+/// The entities and texts [`project_compact_sketch_profiles_with_cache`]
+/// states for the sketches it keeps.
+pub(crate) struct CompactSketchEntities<'a> {
+    pub(crate) projected: &'a mut Vec<SketchEntity>,
+    /// The texts of the kept sketches, shared with the marker pass, which
+    /// places each text once.
+    pub(crate) texts: &'a mut Vec<crate::design_read::sketches::SketchText>,
+}
+
 pub(crate) fn project_compact_sketch_profiles_with_cache(
     ctx: &DecodeContext<'_>,
     nodes: &mut [Node],
     sketches: &mut Vec<Sketch>,
-    sketch_entities: &mut Vec<SketchEntity>,
+    entities: CompactSketchEntities<'_>,
     histories: &[crate::records::FeatureHistory],
     input_lanes: super::lane_cache::CachedLanes<'_, '_, '_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<PlaneBindings, CodecError> {
     const NATIVE_TO_IR: f64 = 1000.0;
     const QUANTUM: f64 = 1.0e-8;
+    let CompactSketchEntities {
+        projected: sketch_entities,
+        texts,
+    } = entities;
     let lanes = input_lanes.lanes;
     let cache = input_lanes.context.cache;
     let shared_plane_frames = input_lanes.context.plane_frames;
@@ -674,6 +690,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
         };
         let line_class_offsets = class_offsets("sgLineHandle");
         let arc_class_offsets = class_offsets("sgArcHandle");
+        let walked_texts = walked_texts(input_lanes.context, lane);
         let mut objects = native_features
             .iter()
             .filter(|feature| !metadata_ids.contains(feature.id.as_str()))
@@ -832,20 +849,30 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 native_ref: Some(lane.id.clone()),
             };
             let transform = MarkerTransform::identity();
+            let span = start..end;
+            let project_point = |[u, v]: [f64; 2]| {
+                let native = quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM);
+                let point = transform.apply(native)?;
+                Some(Point2::new(
+                    f64_from_i64(point.0)? * QUANTUM,
+                    f64_from_i64(point.1)? * QUANTUM,
+                ))
+            };
+            let mut place_texts = || {
+                place_walked_texts(
+                    walked_texts,
+                    lane,
+                    span.clone(),
+                    &sketch_id,
+                    &project_point,
+                    texts,
+                );
+            };
             if dimensioned_rectangle.is_some() {
                 let entity_start = sketch_entities.len();
                 let points = markers
                     .iter()
-                    .filter_map(|marker| {
-                        let [u, v] = marker.coordinates_m?.get();
-                        let native =
-                            quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM);
-                        let point = transform.apply(native)?;
-                        Some(Point2::new(
-                            f64_from_i64(point.0)? * QUANTUM,
-                            f64_from_i64(point.1)? * QUANTUM,
-                        ))
-                    })
+                    .filter_map(|marker| project_point(marker.coordinates_m?.get()))
                     .collect::<Vec<_>>();
                 let Some(corners) = ordered_rectangle_corners(&points) else {
                     continue;
@@ -905,6 +932,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 }
                 let profiles = vec![profile];
                 sketch.profiles = profiles.try_into().map_err(CodecError::malformed)?;
+                place_texts();
                 sketches.push(sketch);
                 plane_bindings.record(&sketch_id, binding);
                 nodes[feature_index].role = Role::Sketch(Some(sketch_id));
@@ -913,15 +941,8 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
             if let (Some(curves), Some(vertices)) =
                 (region_addresses.as_deref(), chain_addresses.as_deref())
             {
-                let project = |marker: &SketchInputEntity| {
-                    let [u, v] = marker.coordinates_m?.get();
-                    let native = quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM);
-                    let point = transform.apply(native)?;
-                    Some(Point2::new(
-                        f64_from_i64(point.0)? * QUANTUM,
-                        f64_from_i64(point.1)? * QUANTUM,
-                    ))
-                };
+                let project =
+                    |marker: &SketchInputEntity| project_point(marker.coordinates_m?.get());
                 let mut lines = Vec::new();
                 for (index, (curve, vertex)) in curves.iter().zip(vertices).enumerate() {
                     let Some((curve, vertex, start, end)) = (|| {
@@ -1064,6 +1085,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                     }
                     sketch.profiles = vec![profile].try_into().map_err(CodecError::malformed)?;
                 }
+                place_texts();
                 sketches.push(sketch);
                 plane_bindings.record(&sketch_id, binding);
                 nodes[feature_index].role = Role::Sketch(Some(sketch_id));
@@ -1076,16 +1098,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 .iter()
                 .filter_map(|address| {
                     let marker = markers.get(usize::from(*address).checked_sub(1)?)?;
-                    let [u, v] = marker.coordinates_m?.get();
-                    let native = quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM);
-                    let point = transform.apply(native)?;
-                    Some((
-                        *marker,
-                        Point2::new(
-                            f64_from_i64(point.0)? * QUANTUM,
-                            f64_from_i64(point.1)? * QUANTUM,
-                        ),
-                    ))
+                    Some((*marker, project_point(marker.coordinates_m?.get())?))
                 })
                 .collect::<Vec<_>>();
             if points.len() != addresses.len()
@@ -1139,6 +1152,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 }
                 sketch.profiles = vec![profile].try_into().map_err(CodecError::malformed)?;
             }
+            place_texts();
             sketches.push(sketch);
             plane_bindings.record(&sketch_id, binding);
             nodes[feature_index].role = Role::Sketch(Some(sketch_id));
@@ -1648,6 +1662,50 @@ fn walked_text_id(lane: &FeatureInputLane, at: usize) -> Option<SketchEntityId> 
     .ok()
 }
 
+/// Places in the sketch `sketch` each text of `lane` the archive walk read
+/// (`walked`) whose tag lies in `span` and that no pass placed, its anchor
+/// at its position by `project`.
+fn place_walked_texts(
+    walked: &[crate::carchive::reader::WalkedText],
+    lane: &FeatureInputLane,
+    span: std::ops::Range<usize>,
+    sketch: &SketchId,
+    project: &dyn Fn([f64; 2]) -> Option<Point2>,
+    texts: &mut Vec<crate::design_read::sketches::SketchText>,
+) {
+    const NATIVE_TO_IR: f64 = 1000.0;
+    for text in walked.iter().filter(|text| span.contains(&text.at)) {
+        let Some(id) = walked_text_id(lane, text.at) else {
+            continue;
+        };
+        if texts.iter().any(|placed| placed.id == id) {
+            continue;
+        }
+        let format = text.format.as_ref().map(|format| {
+            let size = match format.size {
+                crate::carchive::reader::TextSize::CapHeight(metres) => {
+                    cadmpeg_ir::scalar::PositiveLength::new(metres * NATIVE_TO_IR)
+                        .map_or(SketchTextSize::Unread, SketchTextSize::CapHeight)
+                }
+                crate::carchive::reader::TextSize::Points(points) => {
+                    std::num::NonZeroU32::new(points)
+                        .map_or(SketchTextSize::Unread, SketchTextSize::Points)
+                }
+            };
+            (format.font.clone(), size)
+        });
+        let [x, y, _] = text.position;
+        let anchor = (!text.on_path).then_some([x, y]).and_then(project);
+        texts.push(crate::design_read::sketches::SketchText {
+            id,
+            sketch: sketch.clone(),
+            content: text.content.clone(),
+            format,
+            anchor,
+        });
+    }
+}
+
 pub(crate) fn project_marker_backed_sketches_with_cache(
     cached_context: super::lane_cache::CachedLaneContext<'_, '_>,
     ctx: &DecodeContext<'_>,
@@ -1688,7 +1746,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
     let native_features = crate::records::HistoryFeatures::new(histories);
     let mut marker_owners = HashSet::new();
     let mut dropped_readings = Vec::new();
-    let mut off_plane_texts = Vec::new();
     for owner in lanes
         .iter()
         .flat_map(|lane| &lane.sketch_entities)
@@ -1766,44 +1823,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             markers_by_id.insert(marker.id(), marker);
         }
         let walked_texts = walked_texts(cached_context, lane);
-        let mut place_texts =
-            |span: std::ops::Range<usize>,
-             sketch: &SketchId,
-             project: &dyn Fn([f64; 2]) -> Option<Point2>| {
-                for text in walked_texts.iter().filter(|text| span.contains(&text.at)) {
-                    let Some(id) = walked_text_id(lane, text.at) else {
-                        continue;
-                    };
-                    if texts.iter().any(|placed| placed.id == id) {
-                        continue;
-                    }
-                    let format = text.format.as_ref().map(|format| {
-                        let size = match format.size {
-                            crate::carchive::reader::TextSize::CapHeight(metres) => {
-                                cadmpeg_ir::scalar::PositiveLength::new(metres * NATIVE_TO_IR)
-                                    .map_or(SketchTextSize::Unread, SketchTextSize::CapHeight)
-                            }
-                            crate::carchive::reader::TextSize::Points(points) => {
-                                std::num::NonZeroU32::new(points)
-                                    .map_or(SketchTextSize::Unread, SketchTextSize::Points)
-                            }
-                        };
-                        (format.font.clone(), size)
-                    });
-                    let [x, y, z] = text.position;
-                    let anchor = (!text.on_path).then_some([x, y]).and_then(project);
-                    if anchor.is_some() && z != 0.0 {
-                        off_plane_texts.push(id.as_str().to_owned());
-                    }
-                    texts.push(crate::design_read::sketches::SketchText {
-                        id,
-                        sketch: sketch.clone(),
-                        content: text.content.clone(),
-                        format,
-                        anchor,
-                    });
-                }
-            };
         if let Some(cached) = cached {
             for (marker_id, conflict) in cached.unchecked_conflicts() {
                 held_geometry
@@ -2024,9 +2043,16 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             native_ref: Some(lane.id.clone()),
                         };
                         let transform = sketch_frame_marker_transform(&sketch, QUANTUM);
-                        place_texts(start..end, &sketch_id, &|position: [f64; 2]| {
-                            project_marker_point(transform.as_ref()?, position)
-                        });
+                        place_walked_texts(
+                            walked_texts,
+                            lane,
+                            start..end,
+                            &sketch_id,
+                            &|position: [f64; 2]| {
+                                project_marker_point(transform.as_ref()?, position)
+                            },
+                            texts,
+                        );
                         sketches.push(sketch);
                         plane_bindings.record(&sketch_id, binding);
                     }
@@ -3388,9 +3414,31 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             } else if let Some(bound_sketch) = &bound_sketch {
                 sketch_entities.retain(|entity| entity.sketch != *bound_sketch);
                 sketches.retain(|sketch| sketch.id != *bound_sketch);
+                // The texts placed in the replaced sketch, from any lane,
+                // move to this one, anchored in its frame.
+                for text in texts.iter_mut().filter(|text| text.sketch == *bound_sketch) {
+                    let walked = lanes.iter().find_map(|other| {
+                        self::walked_texts(cached_context, other)
+                            .iter()
+                            .find(|walked| {
+                                walked_text_id(other, walked.at).as_ref() == Some(&text.id)
+                            })
+                    });
+                    text.sketch = sketch_id.clone();
+                    text.anchor = walked.filter(|walked| !walked.on_path).and_then(|walked| {
+                        project_coordinates([walked.position[0], walked.position[1]])
+                    });
+                }
             }
             sketch_entities.extend(projected);
-            place_texts(start..end, &sketch_id, &project_coordinates);
+            place_walked_texts(
+                walked_texts,
+                lane,
+                start..end,
+                &sketch_id,
+                &project_coordinates,
+                texts,
+            );
             held_geometry.outside_profile.extend(outside_profile);
             held_geometry.handles.extend(held);
             held_geometry.listed.extend(
@@ -3420,29 +3468,39 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             nodes[feature_index].role = bound_role(sketch_id);
         }
     }
-    let dropped = lanes
+    let walked = lanes
         .iter()
         .flat_map(|lane| {
             walked_texts(cached_context, lane)
                 .iter()
-                .filter_map(|text| walked_text_id(lane, text.at))
+                .filter_map(move |text| Some((walked_text_id(lane, text.at)?, text)))
         })
-        .filter(|id| texts.iter().all(|placed| placed.id != *id))
-        .map(|id| id.as_str().to_owned())
         .collect::<Vec<_>>();
-    if !off_plane_texts.is_empty() {
+    let mut dropped = Vec::new();
+    let mut off_plane = Vec::new();
+    for (id, text) in &walked {
+        match texts.iter().find(|placed| placed.id == *id) {
+            None => dropped.push(id.as_str().to_owned()),
+            Some(placed) if placed.anchor.is_some() && text.position[2] != 0.0 => {
+                off_plane.push(id.as_str().to_owned());
+            }
+            Some(_) => {}
+        }
+    }
+    if !off_plane.is_empty() {
         losses.push(
             crate::loss::SldprtLossCode::DesignSketchTextOffPlane.note(format!(
                 "{} sketch texts store a position off the sketch plane; their anchor is the \
-             position's first two coordinates: {}",
-                off_plane_texts.len(),
-                off_plane_texts.join(", ")
+                 position's first two coordinates: {}",
+                off_plane.len(),
+                off_plane.join(", ")
             )),
         );
     }
     if !dropped.is_empty() {
         losses.push(crate::loss::SldprtLossCode::SketchTextDropped.note(format!(
-            "{} sketch texts are not transferred: no sketch this pass keeps holds them: {}",
+            "{} sketch texts are not transferred: no sketch the compact or marker pass keeps \
+             holds them: {}",
             dropped.len(),
             dropped.join(", ")
         )));
