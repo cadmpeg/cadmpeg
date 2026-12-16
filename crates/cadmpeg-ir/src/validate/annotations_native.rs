@@ -117,19 +117,21 @@ impl<'ir> Unindexed<'ir> {
                 _ => None,
             })
             .collect::<HashSet<_, FastBuildHasher>>();
-        for (qualifier, records) in crate::annotations::deltas(ir) {
-            for (record, value) in
-                records.project_records(ctx, |record| wanted.contains(&(qualifier, record)))
-            {
-                let value = match value {
-                    Ok(value) => Some(value),
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(_) => None,
-                };
-                unindexed
-                    .projected
-                    .entry((qualifier, record))
-                    .or_insert(value);
+        if !wanted.is_empty() {
+            for (qualifier, records) in crate::annotations::deltas(ir) {
+                for (record, value) in
+                    records.project_records(ctx, |record| wanted.contains(&(qualifier, record)))
+                {
+                    let value = match value {
+                        Ok(value) => Some(value),
+                        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                        Err(_) => None,
+                    };
+                    unindexed
+                        .projected
+                        .entry((qualifier, record))
+                        .or_insert(value);
+                }
             }
         }
         Ok(unindexed)
@@ -161,10 +163,12 @@ pub(super) fn check_annotations(
     all_ids: &dyn IdentitySet,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
+    let mut has_wanted = false;
     let mut wanted = BorrowedIdentities::build(|add| {
         for (key, note) in annotations.exactness() {
             if let (AnnotationTarget::Entity(id), false) = (key.target(), note.fields().is_empty())
             {
+                has_wanted = true;
                 add(
                     id,
                     Requested {
@@ -175,14 +179,16 @@ pub(super) fn check_annotations(
             }
         }
     });
-    view.for_each(|_, _, records| {
-        for record in records.records() {
-            if let Some(request) = wanted.get_mut(record.id()) {
-                request.candidate.get_or_insert(Candidate::Native(record));
+    if has_wanted {
+        view.for_each(|_, _, records| {
+            for record in records.records() {
+                if let Some(request) = wanted.get_mut(record.id()) {
+                    request.candidate.get_or_insert(Candidate::Native(record));
+                }
             }
-        }
-    });
-    entity_projection(ctx, view.ir, &mut wanted)?;
+        });
+        entity_projection(ctx, view.ir, &mut wanted)?;
+    }
     let mut unindexed = Unindexed::of(ctx, view.ir, annotations)?;
     for key in annotations.provenance.keys() {
         if !unindexed.resolves(key, all_ids) {

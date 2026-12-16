@@ -18575,3 +18575,34 @@ offset = 8
 type = "u32"
 source = "spec"
 anchor = "a little-endian u32 row count"
+
+[[record]]
+name = "sheet_metal_convert_parameters_head"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "A Convert to Sheet Metal (`moSolidToSheetMetal_c`) writes its bend features"
+size = 121
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/conversions.rs"
+note = "The head of the parameters of a Convert to Sheet Metal, from the end of the `moCompSheetmetalFeat_c` declaration to the class of its fixed face."
+
+[[record.field]]
+name = "thickness"
+offset = 111
+type = "f64"
+source = "spec"
+anchor = "at +111, an f64: the thickness in metres"
+note = "Metres."
+
+[[record.field]]
+name = "fixed_face_class"
+offset = 119
+type = "bytes[2]"
+source = "spec"
+anchor = "at +119, the class of the fixed face (`moSingleFaceRef_w`)"
+note = "The first two bytes of the class: a class token, or the start of the `moSingleFaceRef_w` declaration where the stream first writes it."
+
+[[record.gap]]
+offset = 0
+size = 111
+note = "The specification states no field of the parameters before the thickness."

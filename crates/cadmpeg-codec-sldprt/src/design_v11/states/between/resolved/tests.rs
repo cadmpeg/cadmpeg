@@ -977,3 +977,121 @@ fn blend_edge_geometry_losses_aggregates_missing_features_and_unstated_inputs() 
     ));
     assert!(note.message.contains("and 2 more"));
 }
+
+#[test]
+fn arc_bounded_fillet_and_chamfer_picks_bind_side_generator_and_witness() {
+    use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
+    use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, TopoName};
+    use cadmpeg_ir::design::selection::PickTarget;
+    use cadmpeg_ir::ids::FaceId;
+
+    let mut state = cube(&FACES);
+    let face = |name: &str| FaceId::mint(format!("synthetic:cube:face#{name}")).unwrap();
+    let extrude_id = FeatureId::mint("synthetic:test:feature#boss").unwrap();
+    let arc_id = SketchEntityId::mint("synthetic:test:sketch-entity#arc").unwrap();
+    let line_id = SketchEntityId::mint("synthetic:test:sketch-entity#line").unwrap();
+    let arc_face_name = TopoName::Generated {
+        kind: NameKind::Face,
+        feature: extrude_id.clone(),
+        role: Some(GenerationRole::Side),
+        generator: Some(Generator::SketchEntity(arc_id.clone())),
+        index: None,
+    };
+    let line_face_name = TopoName::Generated {
+        kind: NameKind::Face,
+        feature: extrude_id.clone(),
+        role: Some(GenerationRole::Side),
+        generator: Some(Generator::SketchEntity(line_id)),
+        index: None,
+    };
+    let top_face_name = TopoName::Generated {
+        kind: NameKind::Face,
+        feature: extrude_id.clone(),
+        role: Some(GenerationRole::End),
+        generator: None,
+        index: Some(0),
+    };
+    let end_right_name = TopoName::Generated {
+        kind: NameKind::Face,
+        feature: extrude_id.clone(),
+        role: Some(GenerationRole::Side),
+        generator: None,
+        index: Some(4),
+    };
+    let end_left_name = TopoName::Generated {
+        kind: NameKind::Face,
+        feature: extrude_id,
+        role: Some(GenerationRole::Side),
+        generator: None,
+        index: Some(6),
+    };
+    for (face_id, topo_name) in [
+        (face("front"), arc_face_name.clone()),
+        (face("top"), top_face_name.clone()),
+        (face("right"), end_right_name.clone()),
+        (face("left"), end_left_name.clone()),
+        (face("back"), line_face_name),
+    ] {
+        state
+            .names
+            .entry(EntityRef::Face(face_id))
+            .or_insert_with(|| NameEntry {
+                name: None,
+                native: None,
+            })
+            .name = Some(topo_name);
+    }
+
+    let bounded = TopoName::Bounded {
+        faces: [arc_face_name, top_face_name].into_iter().collect(),
+        ends: [end_right_name, end_left_name].into_iter().collect(),
+        index: None,
+    };
+    for mut op in [entity_fillet(&[3, 2, 4, 6]), entity_chamfer(&[3, 2, 4, 6])] {
+        match &mut op {
+            FeatureOperation::Fillet(fillet) => {
+                let cadmpeg_ir::design::ops::dressup::FilletSet::Edges { edges, .. } =
+                    &mut fillet.sets[0]
+                else {
+                    panic!("expected edge set");
+                };
+                let cadmpeg_ir::design::selection::Picks::Named(members) = &mut edges.picks else {
+                    panic!("expected named picks");
+                };
+                let mut v = members.as_slice().to_vec();
+                v[0].target = PickTarget::Entity(bounded.clone());
+                *members = cadmpeg_ir::design::selection::Members::new(v).unwrap();
+            }
+            FeatureOperation::Chamfer(chamfer) => {
+                let cadmpeg_ir::design::selection::Picks::Named(members) =
+                    &mut chamfer.sets[0].edges.picks
+                else {
+                    panic!("expected named picks");
+                };
+                let mut v = members.as_slice().to_vec();
+                v[0].target = PickTarget::Entity(bounded.clone());
+                *members = cadmpeg_ir::design::selection::Members::new(v).unwrap();
+            }
+            _ => panic!("expected blend"),
+        }
+        let res = resolve_operation(&op, &state);
+        assert!(res.blend_unavailable.is_empty());
+        let pick = first_pick(&res.resolved.unwrap().0);
+        assert_eq!(pick.target, PickTarget::Entity(bounded.clone()));
+        assert!(pick.resolved.is_some());
+        let witness = pick.witness.expect("blend edge witness");
+        assert!(has_source_geometry(&witness));
+        assert!(witness.point.is_some());
+        assert!(witness.endpoints.is_some());
+        let PickTarget::Entity(TopoName::Bounded { faces, .. }) = &pick.target else {
+            panic!("expected bounded target");
+        };
+        assert!(faces.iter().any(|face| matches!(
+            face,
+            TopoName::Generated {
+                generator: Some(Generator::SketchEntity(id)),
+                ..
+            } if id == &arc_id
+        )));
+    }
+}
