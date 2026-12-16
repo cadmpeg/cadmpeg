@@ -539,7 +539,7 @@ pub(super) fn component_dimension_handle(r: &mut Reader<'_>) -> Res<Option<V>> {
             );
             Ok(Some(value))
         }
-        Err(Stop::Refused(limit)) => Err(Stop::Refused(limit)),
+        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
         Err(_) => {
             r.restore(saved);
             Ok(None)

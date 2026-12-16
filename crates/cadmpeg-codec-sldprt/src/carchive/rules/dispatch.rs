@@ -667,7 +667,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
 fn either(r: &mut Reader<'_>, first: RuleFn, second: RuleFn) -> Res<V> {
     let snapshot = r.snapshot();
     match first(r) {
-        Err(Stop::Refused(limit)) => Err(Stop::Refused(limit)),
+        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
         Err(_) => {
             r.restore(snapshot);
             second(r)

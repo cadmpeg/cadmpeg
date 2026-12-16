@@ -97,8 +97,7 @@ fn the_context_depth_limit_stops_nesting() {
     let walk = walk_with(&bytes, &policy);
     assert!(matches!(
         walk.status,
-        Status::Stop(Stop::Refused(limit))
-            if limit.operation == "walk SLDPRT CArchive object"
+        Status::Stop(Stop::DepthLimit)
     ));
 }
 
@@ -1306,4 +1305,24 @@ fn pattern_seeds_name_map_indices_through_positions() {
     let unnamed = super::super::pattern_seeds(&lists, &positions, &HashMap::new());
     assert_eq!(unnamed[0].pattern, None);
     assert_eq!(unnamed[0].seeds, vec![None; 4]);
+}
+
+#[test]
+fn an_archive_depth_stop_leaves_the_context_available() {
+    let bytes = stream(2, &[0x01, 0x80]);
+    let policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_recursion_depth: 0,
+            ..ResourceLimits::desktop()
+        },
+    };
+    let arena = DecodeArena::new();
+    let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let walk = super::super::walk_configuration(&ctx, &known(), &bytes, None, &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(walk.status, Status::Stop(Stop::DepthLimit));
+    assert!(walk.stop_description().unwrap().contains("nesting limit"));
+    assert!(ctx.resource_refusal().is_none());
+    ctx.charge_entities(1, "read another archive").unwrap();
 }

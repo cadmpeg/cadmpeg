@@ -23,6 +23,8 @@ pub(crate) enum Stop {
     End(usize),
     /// The decode context refused more objects or nesting.
     Refused(ResourceLimit),
+    /// The archive exhausted the available object nesting.
+    DepthLimit,
 }
 
 /// The object whose read the walk stopped in: the innermost object whose rule
@@ -1341,6 +1343,9 @@ impl<'b> Reader<'b> {
         self.ctx
             .charge_entities(1, "walk SLDPRT CArchive object")
             .map_err(stopped)?;
+        if self.ctx.nesting_headroom() == 0 {
+            return Err(Stop::DepthLimit);
+        }
         let guard = self
             .ctx
             .enter_nested_limit("walk SLDPRT CArchive object")

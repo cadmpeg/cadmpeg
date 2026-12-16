@@ -3294,7 +3294,7 @@ fn counted_profile_tail(r: &mut Reader<'_>) -> Res<bool> {
             );
             Ok(true)
         }
-        Err(Stop::Refused(limit)) => Err(Stop::Refused(limit)),
+        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
         Err(_) => {
             r.restore(snapshot);
             Ok(false)

@@ -100,6 +100,7 @@ impl Walk {
             reader::Stop::Bad(message) => format!("a rule refused it: {message}"),
             reader::Stop::Unknown(class) => format!("no rule for class {class}"),
             reader::Stop::End(at) => format!("a read ran past the end of the stream at +{at}"),
+            reader::Stop::DepthLimit => "the archive object nesting limit stopped it".to_owned(),
             reader::Stop::Refused(_) => "the decode limits refused it".to_owned(),
         };
         Some(format!("{object} at offset {at}: {reason}"))
@@ -252,7 +253,7 @@ fn read<'b>(
             tag,
         })
     });
-    if matches!(&status, Status::Stop(stop) if !matches!(stop, reader::Stop::Refused(_))) {
+    if matches!(&status, Status::Stop(stop) if !matches!(stop, reader::Stop::Refused(_) | reader::Stop::DepthLimit)) {
         if let Err(refusal) = recover_profile_inputs(&mut r, names) {
             status = Status::Stop(refusal);
         }
