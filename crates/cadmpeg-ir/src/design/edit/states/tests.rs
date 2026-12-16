@@ -450,4 +450,15 @@ fn reach_and_extent_parts_match_reference_with_orphans_and_partial_subsets() {
             .map(|f| f.id.as_str())
             .collect::<Vec<_>>()
     );
+
+    // Empty body list on a non-empty topology must yield an empty selection without panicking.
+    let empty_current = CurrentState {
+        at: partial.at.clone(),
+        bodies: Vec::new(),
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
+    };
+    let (empty_records, _) = ir.extent_parts(&def, &empty_current).unwrap();
+    assert!(ids(&empty_records).is_empty());
 }

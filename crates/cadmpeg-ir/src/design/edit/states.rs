@@ -601,13 +601,21 @@ impl<'t> Reach<'t> {
     }
 
     fn select_topology(&self, topology: &Topology) -> Topology {
+        if self.slots.is_empty() {
+            return Topology::default();
+        }
+        if self.whole {
+            return topology.clone();
+        }
         let mut selected = Topology::default();
         let mut offset = 0usize;
         macro_rules! copy {
             ($($field:ident $arm:ident),*) => {
                 $(
                     let len = topology.$field.len();
-                    let arena_slots = &self.record_slots[offset..offset + len];
+                    let Some(arena_slots) = self.record_slots.get(offset..offset + len) else {
+                        return selected;
+                    };
                     offset += len;
                     selected.$field = topology.$field
                         .iter()
