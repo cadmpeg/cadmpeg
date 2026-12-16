@@ -1,5 +1,8 @@
 //! Compact reference plane record index.
 
+use crate::layout::compact_component_plane_second_rotation as second_rotation;
+use crate::layout::compact_component_plane_second_translation as second_translation;
+use crate::layout::compact_offset_front_plane_component as offset_front;
 use crate::layout::compact_principal_plane_component as principal_component;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -7,11 +10,22 @@ use cadmpeg_ir::math::{Point3, Vector3};
 const EPS_COMPACT_REFERENCE_PLANES_COMPACT_COMPONENT_REFERENCE_PLANE_RECORD_E9: f64 = 1e-9;
 const EPS_COMPACT_REFERENCE_PLANES_COMPACT_COMPONENT_PLANE_FRAME_E9: f64 = 1e-9;
 
+/// Millimetres per metre: the component records store metres.
+const NATIVE_TO_IR: f64 = 1000.0;
+
 const COMPACT_REFERENCE_PLANE_CLASS: &[u8] = b"moCompRefPlane_c";
 const COMPACT_REFERENCE_PLANE_RECORD_LEN: usize = 67;
 const COMPACT_COMPONENT_PLANE_RECORD_LEN: usize = 138;
 
 type PlaneFrame = (Point3, Vector3, Vector3);
+
+/// A component frame record: the end of the record and the sketch frame it
+/// stores.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ComponentFrame {
+    end: usize,
+    frame: PlaneFrame,
+}
 
 pub(crate) struct CompactReferencePlaneIndex {
     payload_len: usize,
@@ -19,7 +33,7 @@ pub(crate) struct CompactReferencePlaneIndex {
     class_end: Option<usize>,
     declared: Vec<(usize, u32)>,
     components: Vec<(usize, u32)>,
-    component_frames: Vec<(usize, PlaneFrame)>,
+    component_frames: Vec<(usize, ComponentFrame)>,
     principal_components: Vec<(usize, crate::classification::PrincipalPlane)>,
 }
 
@@ -39,6 +53,7 @@ impl CompactReferencePlaneIndex {
         let class_end = memchr::memmem::find(payload, COMPACT_REFERENCE_PLANE_CLASS)
             .map(|offset| offset + COMPACT_REFERENCE_PLANE_CLASS.len());
         let mut declared = Vec::new();
+        let mut component_frames = Vec::new();
         for offset in memchr::memchr_iter(0x3f, payload) {
             if let Some(start) = offset.checked_sub(46) {
                 if let Some(bytes) = payload.get(start..start + COMPACT_REFERENCE_PLANE_RECORD_LEN)
@@ -47,10 +62,21 @@ impl CompactReferencePlaneIndex {
                         declared.push((start, source));
                     }
                 }
+                if let Some(frame) = payload
+                    .get(start..start + offset_front::LEN)
+                    .and_then(compact_offset_front_plane_record)
+                {
+                    component_frames.push((
+                        start,
+                        ComponentFrame {
+                            end: start + offset_front::LEN,
+                            frame,
+                        },
+                    ));
+                }
             }
         }
         let mut components = Vec::new();
-        let mut component_frames = Vec::new();
         let mut principal_components = Vec::new();
         // The trailer count word (2 to 4) and the sentinel of a 138-byte record.
         let sentinel: &[u8] = &[0, 0, 0, 0xff, 0xff, 0xff, 0xff];
@@ -71,11 +97,21 @@ impl CompactReferencePlaneIndex {
                         components.push((start, source));
                     }
                     if let Some(frame) = compact_component_plane_frame_record(bytes) {
-                        component_frames.push((start, frame));
+                        component_frames.push((
+                            start,
+                            ComponentFrame {
+                                end: start + COMPACT_COMPONENT_PLANE_RECORD_LEN,
+                                frame,
+                            },
+                        ));
                     }
                 }
             }
+            if let Some(record) = compact_second_frame_record(payload, offset) {
+                component_frames.push(record);
+            }
         }
+        component_frames.sort_by_key(|(start, _)| *start);
         Self {
             payload_len: payload.len(),
             class_end,
@@ -94,14 +130,7 @@ impl CompactReferencePlaneIndex {
         start: usize,
         end: usize,
     ) -> Option<crate::classification::PrincipalPlane> {
-        let custom = records_in_range(
-            &self.component_frames,
-            start,
-            end,
-            COMPACT_COMPONENT_PLANE_RECORD_LEN,
-            |(offset, _)| *offset,
-        );
-        if !custom.is_empty() {
+        if self.component_frames_in(start, end).next().is_some() {
             return None;
         }
         unique_indexed_value(records_in_range(
@@ -114,14 +143,23 @@ impl CompactReferencePlaneIndex {
     }
 
     pub(super) fn has_component_frame(&self, start: usize, end: usize) -> bool {
-        !records_in_range(
-            &self.component_frames,
-            start,
-            end,
-            COMPACT_COMPONENT_PLANE_RECORD_LEN,
-            |(offset, _)| *offset,
-        )
-        .is_empty()
+        self.component_frames_in(start, end).next().is_some()
+    }
+
+    /// The component frame records that lie wholly in `[start, end)`.
+    fn component_frames_in(
+        &self,
+        start: usize,
+        end: usize,
+    ) -> impl Iterator<Item = &ComponentFrame> + '_ {
+        let first = self
+            .component_frames
+            .partition_point(|(offset, _)| *offset < start);
+        self.component_frames[first..]
+            .iter()
+            .take_while(move |(offset, _)| *offset < end)
+            .map(|(_, record)| record)
+            .filter(move |record| record.end <= end)
     }
 
     pub(super) fn preserved_principal_fallback(
@@ -168,10 +206,7 @@ impl CompactReferencePlaneIndex {
         !self.declared_in(start, end).is_empty()
             || !records_in_range(&self.components, start, end, width, |(offset, _)| *offset)
                 .is_empty()
-            || !records_in_range(&self.component_frames, start, end, width, |(offset, _)| {
-                *offset
-            })
-            .is_empty()
+            || self.component_frames_in(start, end).next().is_some()
             || !records_in_range(
                 &self.principal_components,
                 start,
@@ -237,26 +272,6 @@ impl CompactReferencePlaneIndex {
         self.lane_source().map(|source| (source, SourceRoute::Lane))
     }
 
-    pub(super) fn profile_model_space_component_frame(
-        &self,
-        context_start: usize,
-        profile_start: usize,
-        profile_end: usize,
-    ) -> Option<PlaneFrame> {
-        let (translation, row_z, row_x) =
-            self.profile_component_frame(context_start, profile_start, profile_end)?;
-        let row_y = row_z.cross(row_x);
-        let u_axis = Vector3::new(row_x.x, row_y.x, row_z.x);
-        let v_axis = Vector3::new(row_x.y, row_y.y, row_z.y);
-        let normal = Vector3::new(row_x.z, row_y.z, row_z.z);
-        let origin = Point3::new(
-            -u_axis.x * translation.x - v_axis.x * translation.y - normal.x * translation.z,
-            -u_axis.y * translation.x - v_axis.y * translation.y - normal.y * translation.z,
-            -u_axis.z * translation.x - v_axis.z * translation.y - normal.z * translation.z,
-        );
-        Some((origin, normal, u_axis))
-    }
-
     pub(crate) fn profile_declared_source(
         &self,
         context_start: usize,
@@ -267,7 +282,9 @@ impl CompactReferencePlaneIndex {
         source_in(profile_start).or_else(|| source_in(context_start))
     }
 
-    /// Component frames use the profile interval before its enclosing context.
+    /// The model-space sketch frame that the component frame records of a
+    /// profile store. Component frames use the profile interval before its
+    /// enclosing context.
     pub(super) fn profile_component_frame(
         &self,
         context_start: usize,
@@ -277,23 +294,18 @@ impl CompactReferencePlaneIndex {
         if profile_start > profile_end || profile_end > self.payload_len {
             return None;
         }
-        let frame = unique_indexed_value(records_in_range(
-            &self.component_frames,
-            profile_start,
-            profile_end,
-            COMPACT_COMPONENT_PLANE_RECORD_LEN,
-            |(offset, _)| *offset,
-        ));
+        let unique = |start| {
+            let mut records = self.component_frames_in(start, profile_end);
+            let first = records.next()?;
+            records
+                .all(|record| record.frame == first.frame)
+                .then_some(first.frame)
+        };
+        let frame = unique(profile_start);
         if frame.is_some() || context_start > profile_end {
             return frame;
         }
-        unique_indexed_value(records_in_range(
-            &self.component_frames,
-            context_start,
-            profile_end,
-            COMPACT_COMPONENT_PLANE_RECORD_LEN,
-            |(offset, _)| *offset,
-        ))
+        unique(context_start)
     }
 }
 
@@ -436,56 +448,162 @@ fn compact_reference_plane_source(payload: &[u8]) -> Option<u32> {
     CompactReferencePlaneIndex::new(payload).reference_source(0, payload.len())
 }
 
+/// The sketch frame of a single-frame component frame record
+/// (`compact_principal_plane_component` with selector `0`, `sldprt.md` §2).
 fn compact_component_plane_frame_record(bytes: &[u8]) -> Option<PlaneFrame> {
-    const NATIVE_TO_IR: f64 = 1000.0;
-    // Cheap byte-pattern guards run before any float is read; every
-    // guard is side-effect free, so rejecting early keeps the accept
-    // set identical while skipping the frame math at almost every
-    // window offset.
-    let source = View::u32_le_at(bytes, 0)?;
-    if source == 0
-        || bytes.get(8..14) != Some(&[0; 6])
-        || bytes.get(14) != Some(&1)
-        || bytes.get(119..122) != Some(&[0; 3])
-        || bytes.get(122..126) != Some(&4u32.to_le_bytes())
-        || bytes.get(126..130) != Some(&[0xff; 4])
+    if bytes.get(principal_component::TRAILER_RESERVED..principal_component::TRAILER_KIND)
+        != Some(&[0; 3])
+        || View::u32_le_at(bytes, principal_component::TRAILER_KIND) != Some(4)
+        || View::u32_le_at(bytes, principal_component::TRAILER_SENTINEL) != Some(u32::MAX)
     {
         return None;
     }
-    let scalar = |index: usize| {
-        let offset = 15 + index * 8;
-        let value = View::f64_le_at(bytes, offset)?;
-        value.is_finite().then_some(value)
+    component_first_frame(bytes)
+}
+
+/// The record of a component frame followed by a second frame whose trailer
+/// kind word lies at `kind_offset`, with its start (`sldprt.md` §2): the
+/// first frame is the sketch frame.
+fn compact_second_frame_record(
+    payload: &[u8],
+    kind_offset: usize,
+) -> Option<(usize, ComponentFrame)> {
+    let translation = || {
+        let start = kind_offset.checked_sub(second_translation::TRAILER_KIND)?;
+        let bytes = payload.get(start..start + second_translation::LEN)?;
+        let zero_translation = (0..3).all(|index| {
+            View::f64_le_at(bytes, second_translation::SECOND_TRANSLATION + index * 8) == Some(0.0)
+        });
+        (bytes.get(second_translation::SECOND_FLAG) == Some(&0)
+            && zero_translation
+            && View::f64_le_at(bytes, second_translation::SECOND_SCALE) == Some(1.0)
+            && bytes.get(second_translation::TRAILER_RESERVED) == Some(&0)
+            && View::u32_le_at(bytes, second_translation::TRAILER_KIND) == Some(4)
+            && View::u32_le_at(bytes, second_translation::TRAILER_SENTINEL) == Some(u32::MAX))
+        .then_some((start, bytes))
     };
-    let u_axis = Vector3::new(scalar(0)?, scalar(1)?, scalar(2)?);
-    let v_axis = Vector3::new(scalar(3)?, scalar(4)?, scalar(5)?);
-    let normal = Vector3::new(scalar(6)?, scalar(7)?, scalar(8)?);
-    let expected_normal = u_axis.cross(v_axis);
-    if (u_axis.dot(u_axis) - 1.0).abs()
-        > EPS_COMPACT_REFERENCE_PLANES_COMPACT_COMPONENT_PLANE_FRAME_E9
-        || (v_axis.dot(v_axis) - 1.0).abs()
-            > EPS_COMPACT_REFERENCE_PLANES_COMPACT_COMPONENT_PLANE_FRAME_E9
-        || (normal.dot(normal) - 1.0).abs()
-            > EPS_COMPACT_REFERENCE_PLANES_COMPACT_COMPONENT_PLANE_FRAME_E9
-        || (expected_normal.x - normal.x).abs()
-            > EPS_COMPACT_REFERENCE_PLANES_COMPACT_COMPONENT_PLANE_FRAME_E9
-        || (expected_normal.y - normal.y).abs()
-            > EPS_COMPACT_REFERENCE_PLANES_COMPACT_COMPONENT_PLANE_FRAME_E9
-        || (expected_normal.z - normal.z).abs()
-            > EPS_COMPACT_REFERENCE_PLANES_COMPACT_COMPONENT_PLANE_FRAME_E9
-        || scalar(12)? != 1.0
+    let rotation = || {
+        let start = kind_offset.checked_sub(second_rotation::TRAILER_KIND)?;
+        let bytes = payload.get(start..start + second_rotation::LEN)?;
+        let zero_translation = (0..3).all(|index| {
+            View::f64_le_at(bytes, second_rotation::SECOND_TRANSLATION + index * 8) == Some(0.0)
+        });
+        if bytes.get(second_rotation::SECOND_FLAG) != Some(&1)
+            || !zero_translation
+            || View::f64_le_at(bytes, second_rotation::SECOND_SCALE) != Some(1.0)
+            || bytes.get(second_rotation::TRAILER_RESERVED) != Some(&0)
+            || View::u32_le_at(bytes, second_rotation::TRAILER_KIND) != Some(4)
+            || View::u32_le_at(bytes, second_rotation::TRAILER_SENTINEL) != Some(u32::MAX)
+        {
+            return None;
+        }
+        axes_frame(read_matrix(bytes, second_rotation::SECOND_BASIS)?, [0.0; 3])?;
+        Some((start, bytes))
+    };
+    let (start, bytes) = translation().or_else(rotation)?;
+    if bytes.get(second_translation::SECOND_MARKER..second_translation::SECOND_FLAG)
+        != Some(&[0, 1, 0])
     {
         return None;
     }
+    let frame = component_first_frame(bytes)?;
     Some((
-        Point3::new(
-            scalar(9)? * NATIVE_TO_IR,
-            scalar(10)? * NATIVE_TO_IR,
-            scalar(11)? * NATIVE_TO_IR,
-        ),
-        normal,
-        u_axis,
+        start,
+        ComponentFrame {
+            end: start + bytes.len(),
+            frame,
+        },
     ))
+}
+
+/// The model-space sketch frame of the first frame of a component frame
+/// record: selector `0`, matrix-present byte `1`, a row-major orthonormal
+/// right-handed matrix `M` whose columns are the u-axis, v-axis and normal, a
+/// translation `t` and the scale `1`. The origin is `-M * t`.
+fn component_first_frame(bytes: &[u8]) -> Option<PlaneFrame> {
+    if bytes.get(principal_component::RESERVED..principal_component::MATRIX_PRESENT)
+        != Some(&[0; 6])
+        || bytes.get(principal_component::MATRIX_PRESENT) != Some(&1)
+        || View::f64_le_at(bytes, principal_component::SCALE) != Some(1.0)
+    {
+        return None;
+    }
+    let matrix = read_matrix(bytes, principal_component::BASIS)?;
+    let translation = read_vector(bytes, principal_component::TRANSLATION)?;
+    axes_frame(matrix, translation)
+}
+
+fn read_matrix(bytes: &[u8], offset: usize) -> Option<[f64; 9]> {
+    let mut matrix = [0.0; 9];
+    for (index, value) in matrix.iter_mut().enumerate() {
+        *value = View::f64_le_at(bytes, offset + index * 8).filter(|value| value.is_finite())?;
+    }
+    Some(matrix)
+}
+
+fn read_vector(bytes: &[u8], offset: usize) -> Option<[f64; 3]> {
+    let mut vector = [0.0; 3];
+    for (index, value) in vector.iter_mut().enumerate() {
+        *value = View::f64_le_at(bytes, offset + index * 8).filter(|value| value.is_finite())?;
+    }
+    Some(vector)
+}
+
+/// The `(origin, normal, u-axis)` frame, in millimetres, of the row-major
+/// matrix `matrix` whose columns are the u-axis, v-axis and normal, and of the
+/// translation `translation` in metres, for which the origin is
+/// `-matrix * translation`.
+fn axes_frame(matrix: [f64; 9], translation: [f64; 3]) -> Option<PlaneFrame> {
+    let u_axis = Vector3::new(matrix[0], matrix[3], matrix[6]);
+    let v_axis = Vector3::new(matrix[1], matrix[4], matrix[7]);
+    let normal = Vector3::new(matrix[2], matrix[5], matrix[8]);
+    let expected_normal = u_axis.cross(v_axis);
+    let tolerance = EPS_COMPACT_REFERENCE_PLANES_COMPACT_COMPONENT_PLANE_FRAME_E9;
+    if [u_axis, v_axis, normal]
+        .iter()
+        .any(|axis| (axis.dot(*axis) - 1.0).abs() > tolerance)
+        || u_axis.dot(v_axis).abs() > tolerance
+        || (expected_normal.x - normal.x).abs() > tolerance
+        || (expected_normal.y - normal.y).abs() > tolerance
+        || (expected_normal.z - normal.z).abs() > tolerance
+    {
+        return None;
+    }
+    let [x, y, z] = translation;
+    let origin = |axis: usize| {
+        -(matrix[axis * 3] * x + matrix[axis * 3 + 1] * y + matrix[axis * 3 + 2] * z) * NATIVE_TO_IR
+    };
+    Some((Point3::new(origin(0), origin(1), origin(2)), normal, u_axis))
+}
+
+/// The sketch frame of a matrix-free component record
+/// (`compact_offset_front_plane_component`, `sldprt.md` §2): the Front axes
+/// with the origin `-t` for its translation `t`.
+fn compact_offset_front_plane_record(bytes: &[u8]) -> Option<PlaneFrame> {
+    if View::u32_le_at(bytes, offset_front::SOURCE)? == 0
+        || bytes.get(offset_front::RESERVED..offset_front::TRANSLATION) != Some(&[0; 7])
+        || View::f64_le_at(bytes, offset_front::SCALE) != Some(1.0)
+    {
+        return None;
+    }
+    let sentinel = bytes.get(offset_front::TRAILER_SENTINEL..offset_front::TRAILER_ZERO)?;
+    let translation = read_vector(bytes, offset_front::TRANSLATION)?;
+    if translation == [0.0; 3]
+        || bytes.get(offset_front::TRAILER_RESERVED..offset_front::TRAILER_KIND) != Some(&[0; 3])
+        || !matches!(
+            View::u32_le_at(bytes, offset_front::TRAILER_KIND),
+            Some(2..=4)
+        )
+        || !matches!(sentinel[0], 0xf9 | 0xfb | 0xff)
+        || sentinel[1..] != [0xff; 3]
+        || bytes.get(offset_front::TRAILER_ZERO..offset_front::OBJECT_KIND) != Some(&[0; 4])
+        || bytes
+            .get(offset_front::OBJECT_KIND)
+            .is_none_or(|kind| *kind < 0x65)
+    {
+        return None;
+    }
+    axes_frame([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], translation)
 }
 
 /// The frame the decoder keeps for a Front reference whose profile holds

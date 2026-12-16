@@ -1,6 +1,9 @@
 //! Tests for the `compact_reference_planes` module.
 
-use super::{compact_reference_plane_source, principal_sketch_frame, CompactReferencePlaneIndex};
+use super::{
+    compact_reference_plane_source, principal_sketch_frame, CompactReferencePlaneIndex,
+    ComponentFrame,
+};
 use crate::classification::PrincipalPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
 #[test]
@@ -98,29 +101,111 @@ fn compact_profile_uses_a_unique_lane_scoped_reference_plane() {
     );
 }
 
-#[test]
-fn compact_component_matrix_places_a_sketch_plane() {
+/// A single-frame component record: matrix-present byte `1`, the row-major
+/// matrix and translation `fields`, and the trailer kind `4` and sentinel.
+fn component_record(fields: [f64; 12]) -> Vec<u8> {
     let mut payload = vec![0; 138];
     payload[..4].copy_from_slice(&89u32.to_le_bytes());
     payload[14] = 1;
-    for (index, value) in [
-        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, -0.031, 1.0,
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (index, value) in fields.into_iter().chain([1.0]).enumerate() {
         let offset = 15 + index * 8;
         payload[offset..offset + 8].copy_from_slice(&f64::to_le_bytes(value));
     }
     payload[122..126].copy_from_slice(&4u32.to_le_bytes());
     payload[126..130].copy_from_slice(&[0xff; 4]);
+    payload
+}
 
+/// The columns of the component matrix are the sketch's u-axis, v-axis and
+/// normal, and the origin is `-M * t` (`sldprt.md` §2): the Top rotation with
+/// `t = (0, 0, -0.031)` m places the sketch on the plane 31 mm above Top.
+#[test]
+fn compact_component_matrix_places_a_sketch_plane() {
+    let payload = component_record([
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, -0.031,
+    ]);
     let index = CompactReferencePlaneIndex::new(&payload);
     assert_eq!(
         index.profile_component_frame(0, 0, payload.len()),
         Some((
-            Point3::new(0.0, 0.0, -31.0),
-            Vector3::new(0.0, -1.0, 0.0),
+            Point3::new(0.0, 31.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0)
+        ))
+    );
+}
+
+/// The Right rotation of `sldprt.md` §2 with `t = (0, 0, -0.012)` m places
+/// the sketch on the Right frame 12 mm along +X.
+#[test]
+fn compact_component_right_matrix_places_an_offset_sketch_plane() {
+    let payload = component_record([
+        -0.0, 0.0, 1.0, -0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, -0.012,
+    ]);
+    let index = CompactReferencePlaneIndex::new(&payload);
+    let (origin, normal, u_axis) = index
+        .profile_component_frame(0, 0, payload.len())
+        .expect("component frame");
+    assert!((origin.x - 12.0).abs() < 1e-9 && origin.y == 0.0 && origin.z == 0.0);
+    assert_eq!(normal, Vector3::new(1.0, 0.0, 0.0));
+    assert_eq!(u_axis, Vector3::new(0.0, 0.0, -1.0));
+}
+
+/// A first frame followed by `00 01 00` and a second frame keeps the first
+/// frame as the sketch frame, whatever the second rotation.
+#[test]
+fn compact_component_second_frame_keeps_the_first_frame() {
+    let first = component_record([
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, -0.005,
+    ]);
+    let expected = Some((
+        Point3::new(0.0, 5.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    ));
+    let trailer = |payload: &mut Vec<u8>| {
+        payload.push(0);
+        payload.extend(4u32.to_le_bytes());
+        payload.extend([0xff; 4]);
+        payload.extend([0; 8]);
+    };
+    for second in [
+        vec![0.0, 0.0, 0.0],
+        vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        vec![-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0],
+    ] {
+        let mut payload = first[..119].to_vec();
+        payload.extend([0, 1, 0, u8::from(second.len() == 12)]);
+        for value in second.into_iter().chain([1.0]) {
+            payload.extend(f64::to_le_bytes(value));
+        }
+        trailer(&mut payload);
+        let index = CompactReferencePlaneIndex::new(&payload);
+        assert_eq!(index.profile_component_frame(0, 0, payload.len()), expected);
+    }
+}
+
+/// A matrix-free component record with translation `t` places the sketch on
+/// the Front axes at the origin `-t`.
+#[test]
+fn compact_offset_front_record_places_a_front_parallel_sketch_plane() {
+    let mut payload = 0x7du32.to_le_bytes().to_vec();
+    payload.extend(0x54b0_d60bu32.to_le_bytes());
+    payload.extend([0; 7]);
+    for value in [0.0, 0.0, 0.012, 1.0] {
+        payload.extend(f64::to_le_bytes(value));
+    }
+    payload.extend([
+        0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
+        0x67,
+    ]);
+    payload.extend([0; 4]);
+    let index = CompactReferencePlaneIndex::new(&payload);
+    assert_eq!(
+        index.profile_component_frame(0, 0, payload.len()),
+        Some((
+            Point3::new(0.0, 0.0, -12.0),
+            Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0)
         ))
     );
@@ -137,7 +222,17 @@ fn indexed_profile_frames_resolve_each_record_interval() {
         declared: Vec::new(),
         components: (0..records).map(|i| (i * width, 7)).collect(),
         principal_components: Vec::new(),
-        component_frames: (0..records).map(|i| (i * width, frame)).collect(),
+        component_frames: (0..records)
+            .map(|i| {
+                (
+                    i * width,
+                    ComponentFrame {
+                        end: i * width + width,
+                        frame,
+                    },
+                )
+            })
+            .collect(),
     };
     for i in 0..records {
         let start = i * width;
@@ -161,7 +256,18 @@ fn indexed_component_frames_keep_complete_boundaries_and_ambiguity() {
         declared: Vec::new(),
         components: vec![(0, 7), (width, 7), (width * 2, 9)],
         principal_components: Vec::new(),
-        component_frames: vec![(0, first), (width, first), (width * 2, second)],
+        component_frames: [(0, first), (width, first), (width * 2, second)]
+            .into_iter()
+            .map(|(start, frame)| {
+                (
+                    start,
+                    ComponentFrame {
+                        end: start + width,
+                        frame,
+                    },
+                )
+            })
+            .collect(),
     };
     assert_eq!(index.profile_component_frame(0, 0, width - 1), None);
     assert_eq!(index.profile_component_frame(0, 1, width), Some(first));

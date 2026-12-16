@@ -1389,7 +1389,7 @@ fn resolved_support_component_frame(
     if reference.u_axis_source != SketchPlaneUAxisSource::ResolvedSupportPlane {
         return None;
     }
-    let component = plane_index.profile_model_space_component_frame(context_start, start, end)?;
+    let component = plane_index.profile_component_frame(context_start, start, end)?;
     coplanar_plane_frames(reference.as_tuple(), component).then_some(component)
 }
 
@@ -1692,6 +1692,13 @@ fn scoped_reference_support_frame(
         [context_start, start, end],
     ) {
         return Some(SupportFrame::stored(frame));
+    }
+    // A component frame record of the profile object places the profile over
+    // a plane reference from the preceding object or the lane (`sldprt.md` §2).
+    if source_route.is_none_or(|(_, route)| route != SourceRoute::Profile) {
+        if let Some(frame) = plane_index.profile_component_frame(start, start, end) {
+            return Some(SupportFrame::stored(frame));
+        }
     }
     if !plane_index.holds_plane_record(start, end) {
         if let Some(frame) = payload

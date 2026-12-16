@@ -14830,6 +14830,7 @@ offset = 15
 type = "f64[9]"
 source = "spec"
 anchor = "Its f64 matrix is row-major"
+note = "Row-major; the columns are the frame's u-axis, v-axis and normal."
 
 [[record.field]]
 name = "translation"
@@ -14973,6 +14974,357 @@ anchor = "From the reserved field on, the two forms are the same"
 offset = 134
 size = 8
 note = "Opaque continuation."
+
+[[record]]
+name = "compact_component_plane_second_translation"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/compact_reference_planes.rs"
+kind = "byte"
+section = "2"
+anchor = "in `compact_component_plane_second_translation` the second frame is the flag byte `0`"
+size = 164
+endianness = "little"
+note = "A component frame record whose first frame is followed by a second frame with no rotation. The first frame is the sketch frame."
+
+[[record.field]]
+name = "source"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "The u32 at +0 is the feature number of the datum plane that the profile lies on, or zero"
+
+[[record.field]]
+name = "time_stamp"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the u32 at +4 is a time stamp"
+
+[[record.field]]
+name = "reserved"
+offset = 8
+type = "bytes[2]"
+source = "spec"
+anchor = "has the fields of `compact_principal_plane_component`"
+
+[[record.field]]
+name = "selector"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "has the fields of `compact_principal_plane_component`"
+value = 0
+
+[[record.field]]
+name = "matrix_present"
+offset = 14
+type = "u8"
+source = "spec"
+anchor = "its row-major matrix `M` has the sketch's u-axis, v-axis, and normal as columns"
+value = 1
+
+[[record.field]]
+name = "basis"
+offset = 15
+type = "f64[9]"
+source = "spec"
+anchor = "its row-major matrix `M` has the sketch's u-axis, v-axis, and normal as columns"
+note = "Row-major; the columns are the sketch's u-axis, v-axis and normal."
+
+[[record.field]]
+name = "translation"
+offset = 87
+type = "f64[3]"
+source = "spec"
+anchor = "the sketch origin is `-M * t`"
+note = "Metres; the sketch origin is -M * t."
+
+[[record.field]]
+name = "scale"
+offset = 111
+type = "f64"
+source = "spec"
+anchor = "follow the homogeneous scale `1`"
+
+[[record.field]]
+name = "second_marker"
+offset = 119
+type = "bytes[3]"
+source = "spec"
+anchor = "the frame is followed by `00 01 00` and a second frame before the trailer"
+
+[[record.field]]
+name = "second_flag"
+offset = 122
+type = "u8"
+source = "spec"
+anchor = "in `compact_component_plane_second_translation` the second frame is the flag byte `0`, a zero translation and f64 `1`"
+value = 0
+
+[[record.field]]
+name = "second_translation"
+offset = 123
+type = "f64[3]"
+source = "spec"
+anchor = "in `compact_component_plane_second_translation` the second frame is the flag byte `0`, a zero translation and f64 `1`"
+note = "Zero."
+
+[[record.field]]
+name = "second_scale"
+offset = 147
+type = "f64"
+source = "spec"
+anchor = "in `compact_component_plane_second_translation` the second frame is the flag byte `0`, a zero translation and f64 `1`"
+
+[[record.field]]
+name = "trailer_reserved"
+offset = 155
+type = "u8"
+source = "spec"
+anchor = "One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame"
+
+[[record.field]]
+name = "trailer_kind"
+offset = 156
+type = "u32"
+source = "spec"
+anchor = "One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame"
+
+[[record.field]]
+name = "trailer_sentinel"
+offset = 160
+type = "u32"
+source = "spec"
+anchor = "One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame"
+
+[[record]]
+name = "compact_component_plane_second_rotation"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/compact_reference_planes.rs"
+kind = "byte"
+section = "2"
+anchor = "in `compact_component_plane_second_rotation` it is the flag byte `1`"
+size = 236
+endianness = "little"
+note = "A component frame record whose first frame is followed by a second frame with a rotation. The first frame is the sketch frame; what the second rotation turns is open item DI-73."
+
+[[record.field]]
+name = "source"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "The u32 at +0 is the feature number of the datum plane that the profile lies on, or zero"
+
+[[record.field]]
+name = "time_stamp"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the u32 at +4 is a time stamp"
+
+[[record.field]]
+name = "reserved"
+offset = 8
+type = "bytes[2]"
+source = "spec"
+anchor = "has the fields of `compact_principal_plane_component`"
+
+[[record.field]]
+name = "selector"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "has the fields of `compact_principal_plane_component`"
+value = 0
+
+[[record.field]]
+name = "matrix_present"
+offset = 14
+type = "u8"
+source = "spec"
+anchor = "its row-major matrix `M` has the sketch's u-axis, v-axis, and normal as columns"
+value = 1
+
+[[record.field]]
+name = "basis"
+offset = 15
+type = "f64[9]"
+source = "spec"
+anchor = "its row-major matrix `M` has the sketch's u-axis, v-axis, and normal as columns"
+note = "Row-major; the columns are the sketch's u-axis, v-axis and normal."
+
+[[record.field]]
+name = "translation"
+offset = 87
+type = "f64[3]"
+source = "spec"
+anchor = "the sketch origin is `-M * t`"
+note = "Metres; the sketch origin is -M * t."
+
+[[record.field]]
+name = "scale"
+offset = 111
+type = "f64"
+source = "spec"
+anchor = "follow the homogeneous scale `1`"
+
+[[record.field]]
+name = "second_marker"
+offset = 119
+type = "bytes[3]"
+source = "spec"
+anchor = "the frame is followed by `00 01 00` and a second frame before the trailer"
+
+[[record.field]]
+name = "second_flag"
+offset = 122
+type = "u8"
+source = "spec"
+anchor = "in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a zero translation and f64 `1`"
+value = 1
+
+[[record.field]]
+name = "second_basis"
+offset = 123
+type = "f64[9]"
+source = "spec"
+anchor = "in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a zero translation and f64 `1`"
+note = "The identity or a half turn about one axis of the first frame."
+
+[[record.field]]
+name = "second_translation"
+offset = 195
+type = "f64[3]"
+source = "spec"
+anchor = "in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a zero translation and f64 `1`"
+note = "Zero."
+
+[[record.field]]
+name = "second_scale"
+offset = 219
+type = "f64"
+source = "spec"
+anchor = "in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a zero translation and f64 `1`"
+
+[[record.field]]
+name = "trailer_reserved"
+offset = 227
+type = "u8"
+source = "spec"
+anchor = "One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame"
+
+[[record.field]]
+name = "trailer_kind"
+offset = 228
+type = "u32"
+source = "spec"
+anchor = "One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame"
+
+[[record.field]]
+name = "trailer_sentinel"
+offset = 232
+type = "u32"
+source = "spec"
+anchor = "One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame"
+
+[[record]]
+name = "compact_offset_front_plane_component"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/compact_reference_planes.rs"
+kind = "byte"
+section = "2"
+anchor = "In the matrix-free form, `compact_offset_front_plane_component`"
+size = 63
+endianness = "little"
+note = "A component record with no matrix. The sketch frame has the Front axes and the origin -t."
+
+[[record.field]]
+name = "source"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "stores a nonzero feature number, a nonzero translation `t` and the scale `1` before the trailer of the declared record"
+note = "The feature number."
+
+[[record.field]]
+name = "time_stamp"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the u32 at +4 is a time stamp"
+
+[[record.field]]
+name = "reserved"
+offset = 8
+type = "bytes[2]"
+source = "spec"
+anchor = "In the matrix-free form, `compact_offset_front_plane_component`"
+
+[[record.field]]
+name = "selector"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "In the matrix-free form, `compact_offset_front_plane_component`"
+value = 0
+
+[[record.field]]
+name = "matrix_present"
+offset = 14
+type = "u8"
+source = "spec"
+anchor = "the matrix-present byte is `0`"
+value = 0
+
+[[record.field]]
+name = "translation"
+offset = 15
+type = "f64[3]"
+source = "spec"
+anchor = "stores a nonzero feature number, a nonzero translation `t` and the scale `1` before the trailer of the declared record"
+note = "Metres; nonzero. The sketch origin is -t."
+
+[[record.field]]
+name = "scale"
+offset = 39
+type = "f64"
+source = "spec"
+anchor = "stores a nonzero feature number, a nonzero translation `t` and the scale `1` before the trailer of the declared record"
+
+[[record.field]]
+name = "trailer_reserved"
+offset = 47
+type = "bytes[3]"
+source = "spec"
+anchor = "stores a nonzero feature number, a nonzero translation `t` and the scale `1` before the trailer of the declared record"
+
+[[record.field]]
+name = "trailer_kind"
+offset = 50
+type = "u32"
+source = "spec"
+anchor = "stores a nonzero feature number, a nonzero translation `t` and the scale `1` before the trailer of the declared record"
+note = "2, 3 or 4."
+
+[[record.field]]
+name = "trailer_sentinel"
+offset = 54
+type = "bytes[4]"
+source = "spec"
+anchor = "stores a nonzero feature number, a nonzero translation `t` and the scale `1` before the trailer of the declared record"
+note = "f9, fb or ff, then three ff bytes."
+
+[[record.field]]
+name = "trailer_zero"
+offset = 58
+type = "bytes[4]"
+source = "spec"
+anchor = "stores a nonzero feature number, a nonzero translation `t` and the scale `1` before the trailer of the declared record"
+
+[[record.field]]
+name = "object_kind"
+offset = 62
+type = "u8"
+source = "spec"
+anchor = "stores a nonzero feature number, a nonzero translation `t` and the scale `1` before the trailer of the declared record"
+note = "At least 0x65."
 
 [[record]]
 name = "sketch_array_first_entry_prefix"

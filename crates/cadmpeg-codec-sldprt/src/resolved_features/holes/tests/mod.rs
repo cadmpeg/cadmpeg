@@ -31,7 +31,7 @@ fn profile_reference_plane_payload(with_component_frame: bool) -> Vec<u8> {
         component[..4].copy_from_slice(&2u32.to_le_bytes());
         component[14] = 1;
         for (index, value) in [
-            0.0f64, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+            0.0f64, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
         ]
         .into_iter()
         .enumerate()
