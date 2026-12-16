@@ -1932,3 +1932,5 @@ fn empty_display_stream_reports_unread_state() {
         crate::loss::SolidEdgeLossCode::BodyDisplayUnread
     ));
 }
+
+mod standalone_profiles;

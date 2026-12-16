@@ -40,6 +40,10 @@
 
 **Known.** A `CLSID_JMGroup` object has a different layout from a `CLSID_JMPart` object after its frame. A `CLSID_JMPart` object stores its function name at the position in §4.2. The profile positions for the nine functions in §5.3 are settled. Extruded and revolved features store their parameters in the slots of §6.1. Swept and lofted features store their first profile at the §5.3 position. The profile object stores its own frame and a plane identifier. The plane class and equality of its origin, `A` and `B` with the profile frame are unverified.
 
+**Known.** A navigator profile can use the frame and profile-2d list of §5.1 directly. The decoder assumes standalone sketch ownership. Fields after the stated profile prefix remain opaque.
+
+**Need.** Save a base part with one standalone profile. Save separate copies with only the profile geometry changed, only its plane changed, and only its visibility changed. Save another copy that consumes that profile in an extrusion. Compare the navigator entries and profile references to establish ownership and state.
+
 **Need.** Save mirror and pattern documents with one parameter changed. Save features with functions outside §5.3 with only the profile changed. Save documents of each other feature kind that differ in one parameter. Compare the feature operands. Save a profile on a moved or rotated plane and compare the profile frame with the referenced plane record.
 
 ### DR-1097. Body role values and the position of body records

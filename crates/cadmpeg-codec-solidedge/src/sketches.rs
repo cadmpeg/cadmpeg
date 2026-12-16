@@ -141,8 +141,8 @@ pub(crate) fn sketch_id(profile: u32) -> SketchId {
     )
 }
 
-/// The sketch of profile object `profile` where the feature `owner` owns it.
-/// The error names `what` as the profile that is not a stated sketch.
+/// The sketch of profile object `profile`, which the feature `owner` or a
+/// standalone sketch feature owns. The error names `what` as the profile that is not a stated sketch.
 pub(crate) fn stated_sketch(
     ir: &CadIr,
     owner: &FeatureId,
@@ -150,11 +150,17 @@ pub(crate) fn stated_sketch(
     what: &str,
 ) -> Result<SketchId, String> {
     let id = sketch_id(profile);
+    let standalone = |sketch: &Sketch| {
+        ir.design.features.iter().any(|feature| {
+            feature.id == sketch.owner
+                && feature.definition.operation == FeatureOperation::Sketch(id.clone())
+        })
+    };
     if ir
         .design
         .sketches
         .iter()
-        .any(|sketch| sketch.id == id && &sketch.owner == owner)
+        .any(|sketch| sketch.id == id && (&sketch.owner == owner || standalone(sketch)))
     {
         Ok(id)
     } else {
@@ -513,17 +519,34 @@ pub(crate) fn project(
     let mut sketches = Vec::new();
     let mut entities = Vec::new();
     let mut unstated = 0_usize;
-    for entry in listed {
-        let Kind::Function(Some(_)) = &entry.kind else {
+    let standalone =
+        |entry: &&Listed| matches!(&entry.kind, Kind::Other(class) if class == PROFILE_CLASS);
+    let loose: BTreeSet<u32> = listed
+        .iter()
+        .filter(standalone)
+        .map(|entry| entry.object)
+        .collect();
+    for entry in listed
+        .iter()
+        .filter(standalone)
+        .chain(listed.iter().filter(|entry| !standalone(entry)))
+    {
+        let direct = matches!(&entry.kind, Kind::Other(class) if class == PROFILE_CLASS);
+        if !direct && !matches!(&entry.kind, Kind::Function(Some(_))) {
             continue;
-        };
+        }
         let Some(object) = cluster.object(entry.object) else {
             continue;
         };
-        if types.class_name(object.form, object.flags) != Some(PART_CLASS) {
+        if !direct && types.class_name(object.form, object.flags) != Some(PART_CLASS) {
             continue;
         }
-        for stored in profile_words(cluster, types, &object) {
+        let words = if direct {
+            vec![Ok(entry.object)]
+        } else {
+            profile_words(cluster, types, &object)
+        };
+        for stored in words {
             let Ok(profile_id) = stored else {
                 losses.push(SolidEdgeLossCode::SketchUnread.note(format!(
                     "feature object {:#x} stores no profile identifier; no sketch is stated",
@@ -531,6 +554,9 @@ pub(crate) fn project(
                 )));
                 continue;
             };
+            if !direct && loose.contains(&profile_id) {
+                continue;
+            }
             if !claimed.insert(profile_id) {
                 losses.push(SolidEdgeLossCode::SketchUnread.note(format!(
                     "profile object {profile_id:#x} is named by more than one feature; the sketch is \
@@ -549,6 +575,19 @@ pub(crate) fn project(
                     continue;
                 }
             };
+            if direct {
+                losses.push(SolidEdgeLossCode::SketchStandaloneAssumed.note(
+                    "a navigator profile is read as a standalone sketch on its stored frame",
+                ));
+                if let Some(feature) = ir
+                    .design
+                    .features
+                    .iter_mut()
+                    .find(|feature| feature.id == feature_id(entry.object))
+                {
+                    feature.definition.operation = FeatureOperation::Sketch(sketch_id(profile_id));
+                }
+            }
             if profile.unread > 0 {
                 losses.push(SolidEdgeLossCode::SketchUnread.note(format!(
                     "profile object {profile_id:#x} has {} curve member(s) that do not read; they \

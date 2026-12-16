@@ -199,6 +199,8 @@ Unstated regions:
 
 Spec §5.1 · layout: byte offsets · size: 304 B
 
+A navigator profile uses the same frame and member-list fields as a consumed profile; trailing bytes are not interpreted.
+
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sketches.rs`
 

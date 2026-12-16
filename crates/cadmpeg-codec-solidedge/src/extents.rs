@@ -498,9 +498,9 @@ pub(crate) fn model_point(frame: &FrameValue, u: f64, v: f64) -> Vector3 {
     )
 }
 
-/// The sketch `owner` owns, with sample points of its curves.
-fn profile_of(ir: &CadIr, owner: &FeatureId) -> Option<Profile> {
-    let sketch = ir.design.sketches.iter().find(|s| &s.owner == owner)?;
+/// The sketch with sample points of its curves.
+fn profile_of(ir: &CadIr, id: &SketchId) -> Option<Profile> {
+    let sketch = ir.design.sketches.iter().find(|s| &s.id == id)?;
     let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
         return None;
     };
@@ -645,7 +645,18 @@ pub(crate) fn project(
                 Ok(operation)
             })(),
             Shape::Revolve => {
-                let Some(profile) = profile_of(ir, &id) else {
+                let sketch = end
+                    .checked_add(crate::sketches::PROFILE_AFTER_NAME)
+                    .and_then(|at| View::u32_le_at(object.bytes, at))
+                    .and_then(|profile| {
+                        crate::sketches::stated_sketch(ir, &id, profile, "revolution").ok()
+                    })
+                    .or_else(|| {
+                        let owned = ir.design.sketches.iter().find(|sketch| sketch.owner == id);
+                        owned.map(|sketch| sketch.id.clone())
+                    });
+                let Some(profile) = sketch.as_ref().and_then(|sketch| profile_of(ir, sketch))
+                else {
                     continue;
                 };
                 revolve(cluster, types, &object, end, &profile)

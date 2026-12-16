@@ -2103,3 +2103,5 @@ pub(crate) fn drawing_group(targets: &[u32]) -> Object {
         body,
     }
 }
+
+pub(crate) mod standalone_profiles;

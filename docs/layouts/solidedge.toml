@@ -443,6 +443,7 @@ anchor = "The `u32`\nat object offset 8 is the member count `c`."
 
 [[record]]
 name = "profile"
+note = "A navigator profile uses the same frame and member-list fields as a consumed profile; trailing bytes are not interpreted."
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
 section = "5.1"
