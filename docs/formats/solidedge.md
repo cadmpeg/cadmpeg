@@ -539,7 +539,9 @@ A `CLSID_JMHolePropData` object stores:
 A hole of type `3` is threaded with the stored thread. A hole of another
 type can keep thread values from an earlier type; they do not apply. The
 thread depth at offset 92 is stored for every hole type. It does not change
-the solid.
+the solid. The field that stores the thread depth method is not known
+(DR-1027). The decoder states the depth as a blind thread length and reports
+`feature.thread-depth-assumed`.
 
 A hole of type `0` can store a counterbore diameter and depth at offsets 20
 and 28. They do not apply, and the hole removes a bore only.
