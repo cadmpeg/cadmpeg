@@ -57,6 +57,12 @@ pub(crate) fn read<'a>(
                         },
                     )
             });
+            let mut exact = scopes
+                .clone()
+                .filter(|scope| scope.history_state_id() == Some(state));
+            if let Some(found) = exact.next() {
+                return exact.next().is_none().then_some(found);
+            }
             let found = scopes.next()?;
             scopes.next().is_none().then_some(found)
         };
@@ -269,6 +275,12 @@ fn state_scope<'a>(
         graph.history_id(scope) == Some(history.id.as_str())
             && scope_owns_state(scope, history, state)
     });
+    let mut exact = scopes
+        .clone()
+        .filter(|scope| scope.history_state_id() == Some(state));
+    if let Some(scope) = exact.next() {
+        return exact.next().is_none().then_some(scope);
+    }
     let scope = scopes.next()?;
     scopes.next().is_none().then_some(scope)
 }
@@ -574,8 +586,10 @@ mod tests {
                 linked_state(1, None),
             ],
         );
-        let mut native = F3dNative::default();
-        native.design_parameter_scopes = vec![scope(1, 3, 1), scope(2, 3, 1)];
+        let mut native = F3dNative {
+            design_parameter_scopes: vec![scope(1, 3, 1), scope(2, 3, 1)],
+            ..Default::default()
+        };
         let mut graph = ScopeHistoryGraph {
             binding: ScopeHistoryBinding::Bound(HashMap::from([
                 (
@@ -604,6 +618,13 @@ mod tests {
             "history".into(),
         );
         assert!(state_scope(&native, &graph, &history, 2).is_none());
+        native.design_parameter_scopes[1] = scope(2, 2, 1);
+        assert_eq!(
+            state_scope(&native, &graph, &history, 2)
+                .unwrap()
+                .record_index,
+            2
+        );
     }
 
     #[test]
