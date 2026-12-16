@@ -76,7 +76,11 @@ fn holds(parameter: &DesignParameter, stored: Stored) -> bool {
         return false;
     };
     let value = value.get();
+    // A stored value that is not finite, or that overflows in the conversion
+    // to millimetres, is no value that the model holds.
     parameter.kind == Some(kind)
+        && number.is_finite()
+        && value.is_finite()
         && (value - number).abs() <= VALUE_TOLERANCE * value.abs().max(number.abs())
 }
 

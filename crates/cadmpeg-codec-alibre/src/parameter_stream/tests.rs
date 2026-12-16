@@ -93,5 +93,16 @@ fn a_stream_that_differs_from_the_model_is_not_carried() {
             parameters
         ));
         assert!(!is_carried(View::over_retained(stream), &[]));
+        // A stored value that is infinite, or finite but infinite once
+        // converted to millimetres, is not the model's value.
+        assert_eq!(stream[20..28], 1.0f64.to_le_bytes());
+        for stored in [f64::INFINITY, f64::NEG_INFINITY, 1e308] {
+            let mut changed = stream.to_vec();
+            changed[20..28].copy_from_slice(&stored.to_le_bytes());
+            assert!(
+                !is_carried(View::over_retained(&changed), parameters),
+                "{stored}"
+            );
+        }
     });
 }
