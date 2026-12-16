@@ -1078,6 +1078,19 @@ impl crate::topology::ParameterInterval {
         let [start, end] = self.endpoints();
         FiniteReal(value.0.clamp(start, end))
     }
+
+    /// Map `value` into the interval: wrapping into `[start, end)` when
+    /// `periodic` is true and `value` is finite, otherwise clamping.
+    #[must_use]
+    pub(crate) fn project_axis(self, periodic: bool, value: ExtendedReal) -> FiniteReal {
+        if periodic {
+            let [start, end] = self.endpoints();
+            if let Some(wrapped) = crate::math::wrap_parameter(value.0, start, end) {
+                return wrapped;
+            }
+        }
+        self.project(value)
+    }
 }
 
 impl<const N: usize> crate::units::FiniteVector<N> {

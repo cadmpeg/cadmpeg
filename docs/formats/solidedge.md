@@ -721,6 +721,10 @@ The mirror plane is a `ReferencePlaneObject`, the plane about which the seed
 is mirrored. Its object stores three `f64` at offset 13, a point on the plane,
 and three `f64` at offset 37, the unit plane normal. The point is in metres.
 
+A pattern or mirror whose seed identifier does not name a readable feature that
+the navigator lists before the group stays unresolved and reports
+`feature.pattern-unread`.
+
 A reference plane stores a `Double Value Object` identifier at offset 438.
 The referenced scalar is the construction selector.
 Object identifiers at offsets 466, 494

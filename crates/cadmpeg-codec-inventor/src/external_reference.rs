@@ -368,7 +368,9 @@ fn parse_stream_grammar<'a>(
     };
     cursor.u32("header state 0")?;
     cursor.u16("header state 1")?;
-    if schema == 15 && section_versions[2] >= 16 {
+    let state_extension = section_versions[2] >= 16
+        || (section_versions[2] == 15 && save_year(save_version[2]) >= 2023);
+    if schema == 15 && state_extension {
         cursor.u32("header state 1 extension")?;
     }
     let invariant = cursor.u16("header invariant")?;
@@ -2170,6 +2172,34 @@ mod tests {
                 parse_stream(&ctx, root, stream_id(), &kind),
                 Err(CodecError::Malformed(_))
             ));
+        }
+    }
+
+    #[test]
+    fn a_2023_save_stores_the_header_state_1_extension_at_section_version_15() {
+        const SAVE_MAJOR_OFFSET: usize = 4 + 27 * 2 + 2;
+        for (assembly, kind) in [(true, DocumentKind::Assembly), (false, DocumentKind::Part)] {
+            for (major, stores_extension) in [(26, false), (27, true)] {
+                let (mut bytes, invariant_offset) = fixture_with_header_version(15, 15, assembly);
+                bytes[SAVE_MAJOR_OFFSET] = major;
+                let mut extended = bytes.clone();
+                extended.splice(invariant_offset..invariant_offset, 0_u32.to_le_bytes());
+                for (source, has_extension) in [(&bytes, false), (&extended, true)] {
+                    let arena = DecodeArena::new();
+                    let (ctx, root) =
+                        DecodeContext::from_root_bytes(source, &arena, &DecodePolicy::default())
+                            .expect("synthetic UFRxDoc fits policy");
+                    let parsed = parse_stream(&ctx, root, stream_id(), &kind);
+                    if has_extension == stores_extension {
+                        let document = parsed.expect("the save year selects this header form");
+                        assert_eq!(document.model_states.len(), 1);
+                        assert_eq!(document.references.len(), 1);
+                        assert_eq!(document.references[0].path, "relative/component.ipt");
+                    } else {
+                        assert!(matches!(parsed, Err(CodecError::Malformed(_))));
+                    }
+                }
+            }
         }
     }
 

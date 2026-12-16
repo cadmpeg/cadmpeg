@@ -84,15 +84,20 @@ fn word(object: &Object<'_>, at: usize, what: &str) -> Result<u32, String> {
         .ok_or_else(|| format!("the group object is too short for the {what}"))
 }
 
-/// The listed feature `id` names.
-fn seed_of(listed: &[Listed], id: u32) -> Result<u32, String> {
+/// The feature `id` names, listed before the group object `group`.
+fn seed_of(listed: &[Listed], group: u32, id: u32) -> Result<u32, String> {
     if listed
         .iter()
-        .any(|entry| entry.object == id && !matches!(entry.kind, Kind::Folder(_)))
+        .take_while(|entry| entry.object != group)
+        .any(|entry| {
+            entry.object == id && !matches!(entry.kind, Kind::Folder(_) | Kind::Unreadable)
+        })
     {
         Ok(id)
     } else {
-        Err(format!("the seed {id:#x} is not a listed feature"))
+        Err(format!(
+            "the seed {id:#x} is not a readable feature listed before the group"
+        ))
     }
 }
 
@@ -249,7 +254,7 @@ fn read_pattern(
     part: &Object<'_>,
     end: usize,
 ) -> Result<FeatureOperation, String> {
-    let seed = seed_of(listed, word(group, pattern_group::SEED, "seed")?)?;
+    let seed = seed_of(listed, group.id, word(group, pattern_group::SEED, "seed")?)?;
     let profile = slot(part, end, PROFILE_AFTER_NAME_SHORT)?;
     let frame = profile_frame(cluster, types, profile)
         .ok_or_else(|| "its profile frame does not read".to_owned())?;
@@ -354,7 +359,7 @@ fn mirror_seeds(listed: &[Listed], group: &Object<'_>) -> Result<(Vec<u32>, usiz
             .checked_mul(WORD)
             .and_then(|offset| offset.checked_add(mirror_group::FIRST_SEED))
             .ok_or_else(overflow)?;
-        ids.push(seed_of(listed, word(group, at, "seed")?)?);
+        ids.push(seed_of(listed, group.id, word(group, at, "seed")?)?);
     }
     Ok((ids, plane_at))
 }
@@ -412,6 +417,7 @@ fn read_fast_mirror(
 ) -> Result<FeatureOperation, String> {
     let seed = seed_of(
         listed,
+        group.id,
         word(group, pattern_group::SEED, "seed slot at 337")?,
     )
     .map_err(|reason| format!("seed slot at 337: {reason}"))?;
