@@ -1618,3 +1618,96 @@ fn an_edge_vector_that_a_face_of_the_blend_bounds_is_no_operand() {
     assert!(!bounds_a_consumer_face(&first, None));
     assert!(!bounds_a_consumer_face(&[], Some(90)));
 }
+
+/// A fillet with object id 90 over an extrusion with object id 20 holds two
+/// edge vectors. The first lies between two faces of the extrusion. The
+/// second lies between a face of the extrusion and a face of the fillet: its
+/// path names the extrusion, a feature before the fillet, but the edge exists
+/// only after the fillet, so it is no operand.
+#[test]
+fn the_roster_of_a_fillet_holds_no_vector_that_a_face_of_the_fillet_bounds() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let mut payload = vec![0; 320];
+    let mut vector = |marker: usize, faces: [(u32, u32); 4]| {
+        payload[marker - 12..marker - 8].copy_from_slice(&4u32.to_le_bytes());
+        payload[marker - 8..marker - 4].copy_from_slice(&[0, 2, 0, 0]);
+        payload[marker - 4..marker].copy_from_slice(&90u32.to_le_bytes());
+        payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
+        let mut cursor = marker + 18;
+        for (producer, local) in faces {
+            payload[cursor..cursor + 2].copy_from_slice(&0x81a5u16.to_le_bytes());
+            payload[cursor + 4..cursor + 8].copy_from_slice(&[0xa7, 0x81, 0xa9, 0x01]);
+            payload[cursor + 8..cursor + 12].copy_from_slice(&producer.to_le_bytes());
+            payload[cursor + 12..cursor + 16].copy_from_slice(&0x51c5_fde3u32.to_le_bytes());
+            payload[cursor + 16..cursor + 20].copy_from_slice(&local.to_le_bytes());
+            payload[cursor + 20..cursor + 24].copy_from_slice(&[0xff; 4]);
+            cursor += 24;
+        }
+    };
+    vector(40, [(20, 3), (20, 4), (20, 5), (20, 6)]);
+    vector(180, [(20, 3), (90, 1), (20, 5), (20, 6)]);
+    let feature = |id: &str, source: u32, ordinal, kind: &str, class: &str| Feature {
+        id: id.into(),
+        parent: "history".into(),
+        xml_tag: "Feature".into(),
+        tree_parent: None,
+        source_id: FeatureSource::from_value(source),
+        ordinal,
+        name: id.into(),
+        kind: kind.into(),
+        input_class: Some(class.into()),
+        suppressed: false,
+        parameters: BTreeMap::new(),
+        dimension_properties: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        text: None,
+        content: Vec::new(),
+    };
+    let history = FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![
+            feature("extrude", 20, 0, "Extrusion", "moExtrusion_c"),
+            feature("fillet", 90, 1, "Fillet", "Fillet_c"),
+        ],
+    };
+    let name = |ordinal, offset, object: u32, value: &str| FeatureInputName {
+        id: format!("name-{value}"),
+        parent: "lane".into(),
+        ordinal,
+        offset,
+        object_id: ObjectId::from_value(object),
+        value: value.into(),
+    };
+    let lane = FeatureInputLane {
+        id: "lane".into(),
+        configuration: None,
+        native_payload: payload.into(),
+        classes: Vec::new(),
+        names: vec![name(0, 0, 20, "extrude"), name(1, 8, 90, "fillet")],
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    };
+    let selections = compact_edge_selections(&ctx, &[history], &lane).unwrap();
+    let roster = selections
+        .iter()
+        .map(|selection| (selection.offset, selection.producer_feature_refs.clone()))
+        .collect::<Vec<_>>();
+    assert_eq!(roster, [(40, vec!["extrude".to_owned()])]);
+}
