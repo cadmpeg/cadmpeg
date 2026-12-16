@@ -562,7 +562,7 @@ pub(crate) fn assembly_document_with_relation_classes(
             *class = class.strip_prefix("CLSID_").unwrap_or(class);
         }
     }
-    assembly_document_with_classes(&ids, occurrences, sites, None, extra, &classes)
+    assembly_document_with_classes(&ids, occurrences, sites, None, extra, None, &classes)
 }
 
 fn assembly_document_full(
