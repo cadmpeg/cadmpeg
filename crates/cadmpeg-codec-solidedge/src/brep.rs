@@ -946,20 +946,18 @@ pub(crate) fn project(
         if matches!(
             node.kind(),
             kind::BLEND_SURF | kind::BLEND_BOUND | kind::OFFSET_SURF
-        ) {
-            if construction_surface(
-                ctx,
-                CarrierSource {
-                    nodes: &nodes,
-                    stream,
-                },
-                &mut ir,
-                &mut emitted,
-                surface,
-                0,
-            )? {
-                continue;
-            }
+        ) && construction_surface(
+            ctx,
+            CarrierSource {
+                nodes: &nodes,
+                stream,
+            },
+            &mut ir,
+            &mut emitted,
+            surface,
+            0,
+        )? {
+            continue;
         }
         if node.kind() == kind::SPUN_SURF {
             spun_surface(
@@ -991,7 +989,7 @@ pub(crate) fn project(
         }
         let geometry = geometry::surface(&nodes, node).unwrap_or_else(|| {
             let kind_at = |index: Option<u32>| {
-                index.and_then(|index| nodes.get(&index)).map_or(0, |node| node.kind())
+                index.and_then(|index| nodes.get(&index)).map_or(0, Node::kind)
             };
             let supports = node.pointer_array::<2>("surface").unwrap_or_default();
             losses.push(SolidEdgeLossCode::SurfaceUnsupported.note(format!(

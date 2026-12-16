@@ -196,7 +196,7 @@ fn spun_surface_revolves_line_and_arc_and_keeps_unreadable_profile_unknown() {
                 .unwrap()
                 .get();
                 let expected = Point3::new(1.0 + radius * v.cos(), 2.0 + radius * v.sin(), height);
-                assert!((point - expected).norm() < 1.0e-10);
+                assert!(point.distance(expected) < 1.0e-10);
             }
         }
     }
