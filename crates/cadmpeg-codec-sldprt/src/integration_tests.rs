@@ -12,6 +12,8 @@ mod blend_edge_geometry;
 mod component_mirrors;
 mod encode_sets;
 mod extrude_direction;
+mod extrude_start_offset;
+mod extrude_to_vertex;
 mod extrusion_block_74;
 mod mesh_bodies;
 mod native_skeleton;

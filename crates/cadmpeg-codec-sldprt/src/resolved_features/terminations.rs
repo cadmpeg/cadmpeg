@@ -2,7 +2,7 @@
 
 use super::component_paths::{
     component_feature_precedes, component_path_features, component_path_terminal_feature,
-    is_profile_feature_object,
+    is_dissected_profile_feature, is_profile_feature_object,
 };
 use super::is_class_token;
 use super::parameters::value_only_scalar_offset;
@@ -44,6 +44,9 @@ pub(crate) enum Termination {
     ThroughNext,
     ToVertex {
         reference: String,
+        /// The model position of the vertex in metres, where the point
+        /// reference stores it.
+        point: Option<[f64; 3]>,
     },
     Face {
         condition: FaceCondition,
@@ -152,7 +155,7 @@ impl Termination {
 
     fn reference(&self) -> Option<&str> {
         match self {
-            Self::ToVertex { reference } => Some(reference),
+            Self::ToVertex { reference, .. } => Some(reference),
             Self::Face { reference, .. } => reference.as_str(),
             _ => None,
         }
@@ -177,7 +180,7 @@ impl Termination {
             | (Self::ThroughAllBoth, Self::ThroughAllBoth)
             | (Self::ThroughAll, Self::ThroughAll)
             | (Self::ThroughNext, Self::ThroughNext) => true,
-            (Self::ToVertex { reference: a }, Self::ToVertex { reference: b }) => a == b,
+            (Self::ToVertex { reference: a, .. }, Self::ToVertex { reference: b, .. }) => a == b,
             (
                 Self::Face {
                     condition: a,
@@ -213,6 +216,16 @@ struct EndSpecs {
     anchors: HashMap<String, Vec<Option<EndSpecAnchor>>>,
     travels: HashMap<String, Vec<Option<[f64; 3]>>>,
     start_conditions: HashMap<String, Vec<super::extrusion_start::StartCondition>>,
+    start_offsets: HashMap<String, Vec<StartOffset>>,
+}
+
+/// The dimension of a start offset from the profile plane: its name, and the
+/// vector from its start point to its end point in model coordinates and
+/// metres where its point frame is written.
+#[derive(Debug, Clone)]
+pub(crate) struct StartOffset {
+    pub(crate) dimension: String,
+    pub(crate) span: Option<[f64; 3]>,
 }
 
 /// The end specs whose reversal word is `1`, by extrusion record id.
@@ -249,6 +262,10 @@ pub(crate) struct EndSpec {
     /// coordinates, that its depth dimension stores in every lane that
     /// stores one.
     pub(crate) travel: Option<[f64; 3]>,
+    /// The dimension of an offset start, where every lane that holds one
+    /// names the same dimension; its span where every lane that writes one
+    /// puts it on the same side.
+    pub(crate) start_offset: Option<StartOffset>,
 }
 
 impl EndSpec {
@@ -257,6 +274,9 @@ impl EndSpec {
     /// unread.
     pub(crate) fn inherit(&mut self, base: &Self) -> bool {
         self.start = self.start.or(base.start);
+        if self.start_offset.is_none() {
+            self.start_offset.clone_from(&base.start_offset);
+        }
         let unread = self.termination.is_none() && base.termination.is_some();
         if unread {
             self.termination.clone_from(&base.termination);
@@ -279,6 +299,7 @@ pub(crate) fn extrusion_end_specs(
         anchors,
         travels,
         start_conditions,
+        mut start_offsets,
     } = end_specs(ctx, histories, lanes)?;
     Ok(terminations
         .into_iter()
@@ -312,12 +333,17 @@ pub(crate) fn extrusion_end_specs(
             let start = start_conditions
                 .get(&record)
                 .map(|conditions| super::extrusion_start::common_condition(conditions));
+            let start_offset = start_offsets
+                .remove(&record)
+                .filter(|_| start == Some(super::extrusion_start::StartCondition::Offset))
+                .and_then(|offsets| common_start_offset(&offsets));
             let spec = EndSpec {
                 start,
                 termination,
                 reversed,
                 outside,
                 travel,
+                start_offset,
             };
             (record, spec)
         })
@@ -339,6 +365,7 @@ fn end_specs(
     let mut travels = HashMap::<String, Vec<Option<[f64; 3]>>>::new();
     let mut start_conditions =
         HashMap::<String, Vec<super::extrusion_start::StartCondition>>::new();
+    let mut start_offsets = HashMap::<String, Vec<StartOffset>>::new();
     for (lane_index, lane) in lanes.iter().enumerate() {
         let mut names_by_id = HashMap::new();
         for name in &lane.names {
@@ -413,20 +440,27 @@ fn end_specs(
                 continue;
             };
             // Cosmetic-thread children may be serialized between an extrusion
-            // object and its end spec. Other following objects still delimit
-            // the scan so a later feature cannot supply the termination.
+            // object and its end spec, and the dissected profile child that
+            // immediately follows an extrusion holds its end spec. Other
+            // following objects still delimit the scan so a later feature
+            // cannot supply the termination.
             let mut end_spec_end = lane.native_payload.len();
+            let mut dissected_child = true;
             for (offset, next_id) in &objects[index + 1..] {
                 if next_id == feature_id {
                     continue;
                 }
-                let cosmetic = if let Some(candidate) = features_by_id.get(next_id.as_str()) {
-                    native_object_class(candidate.input_class.as_deref().unwrap_or_default())
-                        == NativeClassKind::CosmeticThread
-                } else {
-                    false
-                };
-                if !cosmetic {
+                let child = features_by_id
+                    .get(next_id.as_str())
+                    .is_some_and(|candidate| {
+                        native_object_class(candidate.input_class.as_deref().unwrap_or_default())
+                            == NativeClassKind::CosmeticThread
+                            || (dissected_child
+                                && is_profile_feature_object(candidate)
+                                && is_dissected_profile_feature(candidate))
+                    });
+                dissected_child = false;
+                if !child {
                     end_spec_end = usize::try_from(*offset).unwrap_or(lane.native_payload.len());
                     break;
                 }
@@ -460,6 +494,40 @@ fn end_specs(
                     .entry(feature_id.clone())
                     .or_default()
                     .push(condition);
+            }
+            for (body, kind) in
+                super::extrusion_start::object_starts(&lane.native_payload, start..end)
+            {
+                if super::extrusion_start::condition(kind)
+                    != super::extrusion_start::StartCondition::Offset
+                {
+                    continue;
+                }
+                let Some((scalar, name)) = lane
+                    .scalars
+                    .iter()
+                    .filter(|scalar| {
+                        scalar.offset > u64_from_index(body) && scalar.offset < u64_from_index(end)
+                    })
+                    .filter_map(|scalar| Some((scalar, *names_by_id.get(scalar.name.as_str())?)))
+                    .min_by_key(|(scalar, _)| scalar.offset)
+                else {
+                    continue;
+                };
+                let span = usize::try_from(scalar.offset)
+                    .ok()
+                    .and_then(|value| dimension_points(&lane.native_payload, value))
+                    .map(|(start, end, _)| {
+                        [end[0] - start[0], end[1] - start[1], end[2] - start[2]]
+                    })
+                    .filter(|span| dot(*span, *span) > 0.0);
+                start_offsets
+                    .entry(feature_id.clone())
+                    .or_default()
+                    .push(StartOffset {
+                        dimension: name.value.clone(),
+                        span,
+                    });
             }
             let lane_key = lane
                 .id
@@ -560,13 +628,22 @@ fn end_specs(
                         offset,
                         end_spec_end,
                     )? {
-                        let prefix = match kind {
-                            CompactPointReferenceKind::Point => "point-ref",
-                            CompactPointReferenceKind::EdgeEndpoint { .. } => "edge-endpoint-ref",
+                        let (prefix, point) = match kind {
+                            CompactPointReferenceKind::Point => (
+                                "point-ref",
+                                stored_vertex_point(
+                                    &lane.native_payload,
+                                    offset + 30,
+                                    end_spec_end,
+                                ),
+                            ),
+                            CompactPointReferenceKind::EdgeEndpoint { .. } => {
+                                ("edge-endpoint-ref", None)
+                            }
                         };
                         let reference =
                             format!("sldprt:feature-input:{prefix}:{lane_key}:{reference}");
-                        return Ok(Some(Termination::ToVertex { reference }));
+                        return Ok(Some(Termination::ToVertex { reference, point }));
                     }
                     Ok(compact_extrusion_to_face_at(
                         ctx,
@@ -644,6 +721,26 @@ fn end_specs(
         anchors,
         travels,
         start_conditions,
+        start_offsets,
+    })
+}
+
+/// The start offset that every lane names: one dimension, with the span of
+/// the lanes that write one where they all lie on one side.
+fn common_start_offset(offsets: &[StartOffset]) -> Option<StartOffset> {
+    let (first, rest) = offsets.split_first()?;
+    if rest
+        .iter()
+        .any(|offset| offset.dimension != first.dimension)
+    {
+        return None;
+    }
+    let mut spans = offsets.iter().filter_map(|offset| offset.span);
+    let span = spans.next();
+    let span = span.filter(|span| spans.all(|other| dot(*span, other) > 0.0));
+    Some(StartOffset {
+        dimension: first.dimension.clone(),
+        span,
     })
 }
 
@@ -665,6 +762,18 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
 /// at `value`: the direction from its start point to its end point. An edit
 /// of the value leaves the points of the earlier value.
 pub(super) fn depth_dimension_travel(payload: &[u8], value: usize) -> Option<[f64; 3]> {
+    let (start, end, direction) = dimension_points(payload, value)?;
+    let span = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
+    let length = dot(span, span).sqrt();
+    let unit = (dot(direction, direction).sqrt() - 1.0).abs() <= EPS_DEPTH_DIMENSION_TRAVEL;
+    let along = dot(direction, span) >= (1.0 - EPS_DEPTH_DIMENSION_TRAVEL) * length;
+    (length > 0.0 && unit && along).then_some(direction)
+}
+
+/// The start point, the end point and the direction that a length dimension
+/// writes after its value at `value`, in model coordinates, where its point
+/// frame is written.
+fn dimension_points(payload: &[u8], value: usize) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
     use crate::layout::extrusion_depth_dimension_travel as dimension;
     let at = |field: usize| value.checked_add(field);
     let zero = |start: usize, end: usize| {
@@ -691,14 +800,11 @@ pub(super) fn depth_dimension_travel(payload: &[u8], value: usize) -> Option<[f6
     if !framed {
         return None;
     }
-    let start = triple(dimension::START_POINT)?;
-    let end = triple(dimension::END_POINT)?;
-    let direction = triple(dimension::DIRECTION)?;
-    let span = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
-    let length = dot(span, span).sqrt();
-    let unit = (dot(direction, direction).sqrt() - 1.0).abs() <= EPS_DEPTH_DIMENSION_TRAVEL;
-    let along = dot(direction, span) >= (1.0 - EPS_DEPTH_DIMENSION_TRAVEL) * length;
-    (length > 0.0 && unit && along).then_some(direction)
+    Some((
+        triple(dimension::START_POINT)?,
+        triple(dimension::END_POINT)?,
+        triple(dimension::DIRECTION)?,
+    ))
 }
 
 pub(crate) fn enrich_history_extrusion_terminations(
@@ -740,7 +846,7 @@ pub(crate) fn enrich_history_extrusion_terminations(
         let condition = vote.condition().to_owned();
         insert_termination_field(&mut feature.properties, "EndCondition", condition)?;
         match vote {
-            Termination::ToVertex { reference } => {
+            Termination::ToVertex { reference, .. } => {
                 if !feature.properties.contains_key("Vertex") {
                     insert_termination_field(&mut feature.properties, "Vertex", reference)?;
                 }
@@ -1814,6 +1920,44 @@ pub(super) fn compact_extrusion_to_vertex_at(
         Some(kind)
     })();
     Ok(kind.map(|kind| (marker, kind)))
+}
+
+/// The i32 word that opens and fills the run before a stored vertex point.
+const VERTEX_POINT_SENTINEL: [u8; 4] = (-12345_i32).to_le_bytes();
+
+/// The model position, in metres, that the point reference of an up-to-vertex
+/// end spec stores between its start at `child` and `end`: after the first
+/// run of two or more sentinel words, a zero u32, a nonzero version u32, as
+/// many zero u32 words as the run holds, and three f64 coordinates.
+fn stored_vertex_point(payload: &[u8], child: usize, end: usize) -> Option<[f64; 3]> {
+    use crate::layout::extrusion_vertex_point_tail as tail;
+    let end = end.min(payload.len());
+    let first = child + memchr::memmem::find(payload.get(child..end)?, &VERTEX_POINT_SENTINEL)?;
+    let words = payload[first..end]
+        .chunks_exact(VERTEX_POINT_SENTINEL.len())
+        .take_while(|word| *word == VERTEX_POINT_SENTINEL)
+        .count();
+    let run_end = first + 4 * words;
+    if words < 2
+        || View::u32_le_at(payload, run_end + tail::ZERO_WORD) != Some(tail::ZERO_WORD_VALUE)
+        || View::u32_le_at(payload, run_end + tail::VERSION).is_none_or(|version| version == 0)
+    {
+        return None;
+    }
+    let coordinates = run_end + tail::LEN + 4 * words;
+    if coordinates + 3 * size_of::<f64>() > end
+        || !payload[run_end + tail::LEN..coordinates]
+            .iter()
+            .all(|byte| *byte == 0)
+    {
+        return None;
+    }
+    let mut point = [0.0; 3];
+    for (index, coordinate) in point.iter_mut().enumerate() {
+        *coordinate = View::f64_le_at(payload, coordinates + index * size_of::<f64>())
+            .filter(|value| value.is_finite())?;
+    }
+    Some(point)
 }
 
 pub(super) fn compact_extrusion_offset_from_face_at(

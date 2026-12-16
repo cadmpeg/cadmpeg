@@ -15248,6 +15248,31 @@ source = "spec"
 anchor = "the unit direction at +105"
 
 [[record]]
+name = "extrusion_vertex_point_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/terminations.rs"
+kind = "byte"
+section = "2"
+anchor = "An extrusion with a point form can store the model position of the vertex"
+size = 8
+endianness = "little"
+note = "Offsets from the end of the run of i32 -12345 words. As many zero u32 words as the run holds follow, then the position as three f64 values in metres."
+
+[[record.field]]
+name = "zero_word"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "a zero u32 at run +0"
+value = 0
+
+[[record.field]]
+name = "version"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "a nonzero u32 schema version at run +4"
+
+[[record]]
 name = "pmark_record_head"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/rollback.rs"
 kind = "byte"
