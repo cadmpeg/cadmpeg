@@ -1409,8 +1409,7 @@ fn a_sketch_with_an_unbound_dimension_or_an_entity_without_a_curve_is_stated_wit
 
 #[test]
 fn a_sketch_text_is_stated_with_its_anchor_and_the_losses_of_what_it_drops() {
-    use crate::carchive::reader::TextSize;
-    use crate::design_read::sketches::SketchText;
+    use crate::design_read::sketches::{SketchText, SketchTextSize};
     use cadmpeg_ir::design::ops::sketch::{DefiningRole, EntityDefinition, EntityForm};
 
     const PLACED: &str = "sldprt:model:sketch-entity#test:text:1";
@@ -1422,17 +1421,19 @@ fn a_sketch_text_is_stated_with_its_anchor_and_the_losses_of_what_it_drops() {
                 id: cadmpeg_ir::design::ids::SketchEntityId::mint(id).unwrap(),
                 sketch: sketch.clone(),
                 content: "Label A".to_owned(),
-                font: Some("Font A".to_owned()),
-                size: Some(size),
+                format: Some(("Font A".to_owned(), size)),
                 anchor,
             };
             read.sketch_texts.push(text(
                 PLACED,
-                TextSize::CapHeight(0.005),
+                SketchTextSize::CapHeight(cadmpeg_ir::scalar::PositiveLength::new(5.0).unwrap()),
                 Some(cadmpeg_ir::math::Point2::new(3.0, 4.0)),
             ));
-            read.sketch_texts
-                .push(text(ON_PATH, TextSize::Points(12), None));
+            read.sketch_texts.push(text(
+                ON_PATH,
+                SketchTextSize::Points(12.try_into().unwrap()),
+                None,
+            ));
         },
         SldprtLossCode::DesignSketchTextOutlineDropped,
         PLACED,

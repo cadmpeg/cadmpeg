@@ -247,6 +247,7 @@ fn projection(
         MarkerSketchEntities {
             projected: &mut entities,
             held: &mut held,
+            texts: &mut Vec::new(),
         },
         MarkerSources {
             histories: &histories,

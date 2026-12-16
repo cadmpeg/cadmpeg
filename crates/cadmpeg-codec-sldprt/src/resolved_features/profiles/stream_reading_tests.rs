@@ -343,6 +343,7 @@ fn decode_lanes(
         MarkerSketchEntities {
             projected: &mut entities,
             held: &mut held,
+            texts: &mut Vec::new(),
         },
         MarkerSources {
             histories: &histories,
@@ -363,6 +364,7 @@ fn decode_lanes(
         MarkerSketchEntities {
             projected: &mut entities,
             held: &mut finalized,
+            texts: &mut Vec::new(),
         },
         MarkerSources {
             histories: &histories,

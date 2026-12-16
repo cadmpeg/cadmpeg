@@ -8,22 +8,67 @@ use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityForm, EntityRole, Planar, PlanarCurve, SketchEntity,
     SketchText, TextContent,
 };
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::scalar::{Length, PositiveLength};
+use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
+use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::relations::native_name;
 use super::Sketches;
-use crate::carchive::reader::TextSize;
-use crate::design_read::sketches::SketchText as Stored;
+use crate::design_read::sketches::{SketchText as Stored, SketchTextSize};
 
-/// Millimetres per metre, the unit of a stored cap height.
-const MM_PER_M: f64 = 1000.0;
+/// Why a text states no font or no cap height.
+const NO_FORMAT: &str = "the text has no character format of its own and takes the \
+                                    document's";
+/// See [`NO_FORMAT`].
+const BLANK_FONT: &str = "the character format names a blank font";
+/// See [`NO_FORMAT`].
+const POINT_SIZED: &str =
+    "the character format states a point size, kept as `sldprt:text_point_size`";
+/// See [`NO_FORMAT`].
+const SIZE_UNREAD: &str =
+    "the character format's size is neither a positive cap height nor a point size";
 
 /// Restates `stored` as a `Text` entity with its content, font and cap
-/// height, and its position as a construction point that anchors it. A
-/// blank text states its native kind.
+/// height, and its position as a construction point that anchors it. A text
+/// with no anchor (on a path, or at a position that does not project) or a
+/// blank text states its native kind, with its content, font and size as
+/// native options.
 pub(super) fn restate(stored: &Stored, out: &mut Sketches) {
+    let id = &stored.id;
+    let content = NonBlankString::new(stored.content.clone());
+    if content.is_some() {
+        out.texts.push(id.clone());
+    }
+    let mut native_options = NativeOptions::new();
+    let mut unstyled = |reason| out.unstyled_texts.push((id.clone(), reason));
+    let (font, height) = match &stored.format {
+        None => {
+            unstyled(NO_FORMAT);
+            (None, None)
+        }
+        Some((font, size)) => {
+            let font = NonBlankString::new(font.clone());
+            if font.is_none() {
+                unstyled(BLANK_FONT);
+            }
+            let height = match *size {
+                SketchTextSize::CapHeight(height) => Some(Length::from(height)),
+                SketchTextSize::Points(points) => {
+                    native_options.insert(
+                        cadmpeg_ir::codec_name!("sldprt:text_point_size"),
+                        NativeOption::Integer(Dimension::Literal(i64::from(points.get()))),
+                    );
+                    unstyled(POINT_SIZED);
+                    None
+                }
+                SketchTextSize::Unread => {
+                    unstyled(SIZE_UNREAD);
+                    None
+                }
+            };
+            (font, height)
+        }
+    };
     let entity = |id: SketchEntityId, definition, roles, native_options| SketchEntity {
         id,
         sketch: stored.sketch.clone(),
@@ -36,42 +81,56 @@ pub(super) fn restate(stored: &Stored, out: &mut Sketches) {
         source_settings: NativeOptions::new(),
         native_ref: None,
     };
-    let Some(content) = NonBlankString::new(stored.content.clone()) else {
+    let anchor = stored.anchor.and_then(FinitePoint2::new);
+    let anchor_id = SketchEntityId::mint(format!("{id}:anchor")).ok();
+    let (Some(content), Some(anchor), Some(anchor_id)) = (content.clone(), anchor, anchor_id)
+    else {
+        match content {
+            Some(content) => {
+                native_options.insert(
+                    cadmpeg_ir::codec_name!("sldprt:text_content"),
+                    NativeOption::Text(Dimension::Literal(content)),
+                );
+                out.unplaced_texts.push(id.clone());
+            }
+            None => {
+                if let Some(blank) = BlankText::new(stored.content.clone()) {
+                    native_options.insert(
+                        cadmpeg_ir::codec_name!("sldprt:text_content"),
+                        NativeOption::Blank(blank),
+                    );
+                }
+                out.native_entities.push(id.clone());
+            }
+        }
+        if let Some(font) = font {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("sldprt:text_font"),
+                NativeOption::Text(Dimension::Literal(font)),
+            );
+        }
+        if let Some(height) = height {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("sldprt:text_cap_height"),
+                NativeOption::Length(Dimension::Literal(height)),
+            );
+        }
         out.entities.push(entity(
-            stored.id.clone(),
+            id.clone(),
             EntityDefinition::Defined {
                 form: Box::new(EntityForm::Native(native_name("text"))),
                 solved: None,
             },
             Vec::new(),
-            NativeOptions::new(),
+            native_options,
         ));
-        out.native_entities.push(stored.id.clone());
         return;
     };
-    let mut native_options = NativeOptions::new();
-    let height = match stored.size {
-        Some(TextSize::CapHeight(metres)) => PositiveLength::new(metres * MM_PER_M)
-            .map(|height| Dimension::Literal(Length::from(height))),
-        Some(TextSize::Points(points)) => {
-            native_options.insert(
-                cadmpeg_ir::codec_name!("sldprt:text_point_size"),
-                NativeOption::Integer(Dimension::Literal(i64::from(points))),
-            );
-            None
-        }
-        None => None,
-    };
-    let font = stored.font.clone().and_then(NonBlankString::new);
-    if font.is_none() || height.is_none() {
-        out.unstyled_texts.push(stored.id.clone());
-    }
-    out.texts.push(stored.id.clone());
     let text = SketchText::<Planar> {
         text: TextContent {
             content,
             font,
-            height,
+            height: height.map(Dimension::Literal),
             width_factor: None,
             angle: None,
             horizontal: None,
@@ -85,7 +144,7 @@ pub(super) fn restate(stored: &Stored, out: &mut Sketches) {
         layout: None,
     };
     out.entities.push(entity(
-        stored.id.clone(),
+        id.clone(),
         EntityDefinition::Defined {
             form: Box::new(EntityForm::Text(Box::new(text))),
             solved: None,
@@ -93,46 +152,42 @@ pub(super) fn restate(stored: &Stored, out: &mut Sketches) {
         Vec::new(),
         native_options,
     ));
-    let anchor = stored
-        .anchor
-        .and_then(FinitePoint2::new)
-        .and_then(|anchor| {
-            let id = SketchEntityId::mint(format!("{}:anchor", stored.id)).ok()?;
-            Some(SketchEntity {
-                construction: Some(true),
-                ..entity(
-                    id,
-                    EntityDefinition::Free(PlanarCurve::Point(anchor)),
-                    vec![EntityRole {
-                        of: stored.id.clone(),
-                        role: DefiningRole::Anchor,
-                    }],
-                    NativeOptions::new(),
-                )
-            })
-        });
-    match anchor {
-        Some(anchor) => out.entities.push(anchor),
-        None => out.unplaced_texts.push(stored.id.clone()),
-    }
+    out.entities.push(SketchEntity {
+        construction: Some(true),
+        ..entity(
+            anchor_id,
+            EntityDefinition::Free(PlanarCurve::Point(anchor)),
+            vec![EntityRole {
+                of: id.clone(),
+                role: DefiningRole::Anchor,
+            }],
+            NativeOptions::new(),
+        )
+    });
 }
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU32;
+
     use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::PositiveLength;
 
     use super::*;
 
-    fn stored(size: Option<TextSize>, anchor: Option<Point2>) -> Stored {
+    fn stored(size: SketchTextSize, anchor: Option<Point2>) -> Stored {
         Stored {
             id: SketchEntityId::mint("synthetic:test:sketch-entity#text").unwrap(),
             sketch: SketchId::mint("synthetic:test:sketch#one").unwrap(),
             content: "Label A".to_owned(),
-            font: Some("Font A".to_owned()),
-            size,
+            format: Some(("Font A".to_owned(), size)),
             anchor,
         }
+    }
+
+    fn cap_height(millimetres: f64) -> SketchTextSize {
+        SketchTextSize::CapHeight(PositiveLength::new(millimetres).unwrap())
     }
 
     fn content(entity: &SketchEntity<Planar>) -> &SketchText<Planar> {
@@ -145,14 +200,27 @@ mod tests {
         text
     }
 
+    fn is_native(entity: &SketchEntity<Planar>) -> bool {
+        matches!(
+            &entity.definition,
+            EntityDefinition::Defined { form, solved: None }
+                if matches!(form.as_ref(), EntityForm::Native(_))
+        )
+    }
+
+    fn option<'a>(entity: &'a SketchEntity<Planar>, name: &str) -> Option<&'a NativeOption> {
+        entity
+            .native_options
+            .iter()
+            .find(|(key, _)| key.as_str() == name)
+            .map(|(_, value)| value)
+    }
+
     #[test]
     fn a_text_states_its_content_font_cap_height_and_anchor() {
         let mut out = Sketches::default();
         let at = Point2::new(10.0, -20.0);
-        restate(
-            &stored(Some(TextSize::CapHeight(0.004)), Some(at)),
-            &mut out,
-        );
+        restate(&stored(cap_height(4.0), Some(at)), &mut out);
         let [text, anchor] = out.entities.as_slice() else {
             panic!("a text and its anchor")
         };
@@ -165,7 +233,7 @@ mod tests {
         let Some(Dimension::Literal(height)) = stated.text.height else {
             panic!("a literal cap height")
         };
-        assert!((height.get() - 4.0).abs() < 1e-12);
+        assert_eq!(height.get(), 4.0);
         assert_eq!(stated.layout, None);
         assert_eq!(
             anchor.definition,
@@ -185,38 +253,80 @@ mod tests {
     }
 
     #[test]
-    fn a_text_on_a_path_sized_in_points_states_its_gaps() {
+    fn a_text_with_no_anchor_states_its_native_kind_with_its_values() {
         let mut out = Sketches::default();
-        restate(&stored(Some(TextSize::Points(12)), None), &mut out);
+        restate(&stored(cap_height(4.0), None), &mut out);
         let [text] = out.entities.as_slice() else {
             panic!("a text with no anchor")
         };
-        assert_eq!(content(text).text.height, None);
-        assert_eq!(
-            text.native_options
-                .get(&cadmpeg_ir::codec_name!("sldprt:text_point_size")),
-            Some(&NativeOption::Integer(Dimension::Literal(12)))
-        );
+        assert!(is_native(text));
+        assert!(matches!(
+            option(text, "sldprt:text_content"),
+            Some(NativeOption::Text(Dimension::Literal(content))) if content.as_str() == "Label A"
+        ));
+        assert!(matches!(
+            option(text, "sldprt:text_font"),
+            Some(NativeOption::Text(Dimension::Literal(font))) if font.as_str() == "Font A"
+        ));
+        assert!(matches!(
+            option(text, "sldprt:text_cap_height"),
+            Some(NativeOption::Length(Dimension::Literal(height))) if height.get() == 4.0
+        ));
         assert_eq!(out.texts, std::slice::from_ref(&text.id));
         assert_eq!(out.unplaced_texts, std::slice::from_ref(&text.id));
-        assert_eq!(out.unstyled_texts, std::slice::from_ref(&text.id));
+        assert!(out.native_entities.is_empty());
+    }
+
+    #[test]
+    fn a_text_sized_in_points_or_with_an_unread_size_names_the_cause() {
+        let mut out = Sketches::default();
+        let points = SketchTextSize::Points(NonZeroU32::new(12).unwrap());
+        restate(&stored(points, Some(Point2::new(0.0, 0.0))), &mut out);
+        let [text, _anchor] = out.entities.as_slice() else {
+            panic!("a text and its anchor")
+        };
+        assert_eq!(content(text).text.height, None);
+        assert_eq!(
+            option(text, "sldprt:text_point_size"),
+            Some(&NativeOption::Integer(Dimension::Literal(12)))
+        );
+        assert_eq!(out.unstyled_texts, [(text.id.clone(), POINT_SIZED)]);
+
+        let mut out = Sketches::default();
+        restate(
+            &stored(SketchTextSize::Unread, Some(Point2::new(0.0, 0.0))),
+            &mut out,
+        );
+        let [text, _anchor] = out.entities.as_slice() else {
+            panic!("a text and its anchor")
+        };
+        assert_eq!(content(text).text.height, None);
+        assert!(text.native_options.is_empty());
+        assert_eq!(out.unstyled_texts, [(text.id.clone(), SIZE_UNREAD)]);
+
+        let mut out = Sketches::default();
+        let mut unformatted = stored(cap_height(1.0), Some(Point2::new(0.0, 0.0)));
+        unformatted.format = None;
+        restate(&unformatted, &mut out);
+        assert_eq!(out.unstyled_texts, [(unformatted.id.clone(), NO_FORMAT)]);
     }
 
     #[test]
     fn a_blank_text_states_its_native_kind() {
         let mut out = Sketches::default();
-        let mut blank = stored(None, None);
+        let mut blank = stored(cap_height(4.0), Some(Point2::new(0.0, 0.0)));
         blank.content = " ".to_owned();
         restate(&blank, &mut out);
         let [text] = out.entities.as_slice() else {
             panic!("one entity")
         };
+        assert!(is_native(text));
         assert!(matches!(
-            &text.definition,
-            EntityDefinition::Defined { form, solved: None }
-                if matches!(form.as_ref(), EntityForm::Native(_))
+            option(text, "sldprt:text_content"),
+            Some(NativeOption::Blank(content)) if content.as_str() == " "
         ));
-        assert!(out.texts.is_empty());
         assert_eq!(out.native_entities, std::slice::from_ref(&text.id));
+        assert!(out.unplaced_texts.is_empty());
+        assert!(out.texts.is_empty());
     }
 }

@@ -253,7 +253,9 @@ mod tests;
 use super::feature::dimension::tail_displays;
 use std::sync::Arc;
 
-use super::super::reader::{bad, Ptr, Reader, Res, Stop, TextSize, WalkedText, V};
+use super::super::reader::{
+    bad, Ptr, Reader, Res, Stop, TextSize, WalkedCharFormat, WalkedText, V,
+};
 use super::feature::dimension::SPATIAL_DIM_HANDLE;
 use super::feature::{before_named_string, is_handle_block_version};
 use super::feature::{feature, isclass, isver, objat, ver_or, FFFEFF, M12345, TWO_HANDLE_RUN, UCS};
@@ -7608,7 +7610,7 @@ pub(crate) fn dimentityhelp(r: &mut Reader<'_>) -> Res<V> {
 }
 
 /// `moDimText_c` (`dimtext`): records the text, its position and its
-/// character format's font and size in [`Reader::texts`].
+/// character format, written in place or earlier, in [`Reader::texts`].
 pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
     let at = reader.open.last().map_or(reader.p, |(_, at)| *at);
     let kind = reader.cstring()?;
@@ -7619,19 +7621,23 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
     if fmt.is_null() {
         outlines(reader)?;
     }
-    let (font, size) = match &fmt {
-        Ptr::Obj { value, .. } => (
-            value.get("font").as_str().map(str::to_owned),
-            text_size(value),
-        ),
-        Ptr::Null | Ptr::Ref { .. } => (None, None),
+    let format_at = match &fmt {
+        Ptr::Obj { .. } => reader.char_formats.last().map(|format| format.at),
+        Ptr::Ref { index, .. } => reader.positions.get(index).copied(),
+        Ptr::Null => None,
     };
+    let format = format_at.and_then(|format_at| {
+        reader
+            .char_formats
+            .iter()
+            .rfind(|format| format.at == format_at)
+            .cloned()
+    });
     let mut text = WalkedText {
         at,
         content: kind.clone(),
         position: [x, y],
-        font,
-        size,
+        format,
         on_path: false,
     };
     reader.u32()?;
@@ -7711,7 +7717,10 @@ const CHAR_FORMAT_FLAG_MAX: u32 = 2;
 
 /// `utCharFormat_c` (`charformat`): the font, the cap height, or f64 `-1`
 /// and the point size in the next slot, six further slots and the outlines.
+/// The format is recorded in [`Reader::char_formats`] by its tag position,
+/// where a later text's back-reference finds it.
 pub(crate) fn charformat(r: &mut Reader<'_>) -> Res<V> {
+    let at = r.open.last().map_or(r.p, |(_, at)| *at);
     let f = r.cstring()?;
     let height = r.f64()?;
     let points = r.pu32(r.p)?;
@@ -7719,29 +7728,19 @@ pub(crate) fn charformat(r: &mut Reader<'_>) -> Res<V> {
         r.f64()?;
     }
     let mut o = outlines(r)?;
-    o.set("font", V::Str(f));
+    o.set("font", V::Str(f.clone()));
     o.set("height", V::from(height));
-    if height == POINT_SIZED {
-        o.set("point_size", V::from(points));
-    }
+    let size = if height == POINT_SIZED {
+        TextSize::Points(points)
+    } else {
+        TextSize::CapHeight(height)
+    };
+    r.char_formats.push(WalkedCharFormat { at, font: f, size });
     Ok(o)
 }
 
 /// The height slot of a character format sized in points.
 const POINT_SIZED: f64 = -1.0;
-
-/// The size a character format value of [`charformat`] states: its point
-/// size when it is sized in points, else its cap height when positive.
-fn text_size(format: &V) -> Option<TextSize> {
-    if let Some(points) = format.get("point_size").as_int() {
-        return u32::try_from(points).ok().map(TextSize::Points);
-    }
-    format
-        .get("height")
-        .as_f64()
-        .filter(|height| *height > 0.0)
-        .map(TextSize::CapHeight)
-}
 
 /// `outlines`: a character format's flag and four f64, then the glyph
 /// outlines.

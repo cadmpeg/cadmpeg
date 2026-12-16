@@ -140,10 +140,10 @@ pub(super) struct Sketches {
     pub(super) native_entities: Vec<SketchEntityId>,
     /// The texts, each of which drops the glyph outlines it stores.
     pub(super) texts: Vec<SketchEntityId>,
-    /// The texts that state no layout and no anchor.
+    /// The texts with no anchor, stated by their native kind.
     pub(super) unplaced_texts: Vec<SketchEntityId>,
-    /// The texts that state no font or no cap height.
-    pub(super) unstyled_texts: Vec<SketchEntityId>,
+    /// The texts that state no font or no cap height, with the cause.
+    pub(super) unstyled_texts: Vec<(SketchEntityId, &'static str)>,
     /// The dimensions that bind no parameter of the design.
     pub(super) unbound: Vec<SketchConstraintId>,
     /// The relations on a curve's start, end, or center that state the curve

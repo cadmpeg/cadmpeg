@@ -1,7 +1,7 @@
 //! Sketch records: plane-backed curves, dimension handles, texts, sketch
 //! tails, profile bodies and spline words.
 
-use super::super::reader::{Reader, TextSize, WalkedText};
+use super::super::reader::{Reader, TextSize, WalkedCharFormat, WalkedText};
 use super::put_cstring;
 use crate::test_support::carchive::{
     inline_declaration, put_empty_cstring, put_f64s, put_u32, reader_over,
@@ -246,8 +246,7 @@ fn a_text_writes_a_baseline_normal_per_character() {
             at: 0,
             content: "AB".to_owned(),
             position: [1.0, 2.0],
-            font: None,
-            size: None,
+            format: None,
             on_path: false,
         }]
     );
@@ -292,8 +291,11 @@ fn a_text_records_its_font_cap_height_and_position() {
             at: 0,
             content: "AB".to_owned(),
             position: [0.01, -0.02],
-            font: Some("Font A".to_owned()),
-            size: Some(TextSize::CapHeight(0.004)),
+            format: Some(WalkedCharFormat {
+                at: 36,
+                font: "Font A".to_owned(),
+                size: TextSize::CapHeight(0.004),
+            }),
             on_path: false,
         }]
     );
@@ -314,7 +316,44 @@ fn a_text_sized_in_points_records_its_point_size() {
     let [text] = reader.texts.as_slice() else {
         panic!("one text")
     };
-    assert_eq!(text.size, Some(TextSize::Points(12)));
+    assert_eq!(
+        text.format.as_ref().map(|format| format.size),
+        Some(TextSize::Points(12))
+    );
+}
+
+#[test]
+fn a_text_that_refers_back_to_a_format_records_that_format() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut slots = [0; 16];
+    slots[..8].copy_from_slice(&0.004_f64.to_le_bytes());
+    let mut bytes = formatted_text(&slots);
+    let second = bytes.len();
+    bytes.extend_from_slice(&TEXT);
+    put_f64s(&mut bytes, &[0.03, 0.04, 0.0]);
+    put_u32(&mut bytes, 1);
+    // A back-reference to the first text's format, map index 1.
+    bytes.extend_from_slice(&[1, 0]);
+    for _ in 0..3 {
+        put_u32(&mut bytes, 0);
+    }
+    bytes.extend(text_after_characters());
+    bytes.extend_from_slice(&TEXT);
+    bytes.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+    let mut reader = reader_over(&ctx, &bytes);
+    super::super::rules::sketch::dimtext(&mut reader).expect("formatted text");
+    assert_eq!(reader.p, second);
+    assert_eq!(reader.positions.get(&1), Some(&36));
+    super::super::rules::sketch::dimtext(&mut reader).expect("text referring back");
+    assert_eq!(reader.p, bytes.len());
+    let [first, referring] = reader.texts.as_slice() else {
+        panic!("two texts")
+    };
+    assert_eq!(referring.content, "A");
+    assert!(referring.format.is_some());
+    assert_eq!(referring.format, first.format);
 }
 
 #[test]

@@ -415,22 +415,31 @@ pub(crate) struct WalkedText {
     pub(crate) content: String,
     /// Its position in sketch axes, in metres.
     pub(crate) position: [f64; 2],
-    /// The font its character format names. `None` for a text with no
-    /// format of its own, which takes the document font, and for a format
-    /// written earlier in the stream.
-    pub(crate) font: Option<String>,
-    /// The size its character format states, under the same condition.
-    pub(crate) size: Option<TextSize>,
+    /// Its character format, written in place or earlier in the stream.
+    /// `None` for a text with no format of its own, which takes the
+    /// document's.
+    pub(crate) format: Option<WalkedCharFormat>,
     /// Whether the text runs along a path.
     pub(crate) on_path: bool,
+}
+
+/// A `utCharFormat_c` object the walk read (§2.3).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedCharFormat {
+    /// Where its tag starts.
+    pub(crate) at: usize,
+    /// The font.
+    pub(crate) font: String,
+    /// The size.
+    pub(crate) size: TextSize,
 }
 
 /// The size a `utCharFormat_c` states (§2.3).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum TextSize {
-    /// The cap height, in metres.
+    /// The cap height slot, in metres.
     CapHeight(f64),
-    /// The font size, in points.
+    /// The font size, in points, after a cap height slot of `-1`.
     Points(u32),
 }
 
@@ -528,6 +537,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) macro_meshes: Vec<(u32, u32)>,
     /// The `moDimText_c` objects read, in stream order.
     pub(crate) texts: Vec<WalkedText>,
+    /// The `utCharFormat_c` objects read, in stream order.
+    pub(crate) char_formats: Vec<WalkedCharFormat>,
     pub(crate) layout_assumptions: Vec<String>,
     pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     /// The tag position of each object read, by its map index.
@@ -657,6 +668,7 @@ pub(crate) struct Snapshot {
     scale_tails: usize,
     macro_meshes: usize,
     texts: usize,
+    char_formats: usize,
     layout_assumptions: usize,
     profile_inputs: Vec<(String, String)>,
     pattern_seeds: usize,
@@ -708,6 +720,7 @@ impl<'b> Reader<'b> {
             scale_tails: Vec::new(),
             macro_meshes: Vec::new(),
             texts: Vec::new(),
+            char_formats: Vec::new(),
             layout_assumptions: Vec::new(),
             sheet_allowances: Vec::new(),
             positions: HashMap::new(),
@@ -772,6 +785,7 @@ impl<'b> Reader<'b> {
             scale_tails: self.scale_tails.len(),
             macro_meshes: self.macro_meshes.len(),
             texts: self.texts.len(),
+            char_formats: self.char_formats.len(),
             layout_assumptions: self.layout_assumptions.len(),
             profile_inputs: self.profile_inputs.clone(),
             pattern_seeds: self.pattern_seeds.len(),
@@ -817,6 +831,7 @@ impl<'b> Reader<'b> {
         self.scale_tails.truncate(snapshot.scale_tails);
         self.macro_meshes.truncate(snapshot.macro_meshes);
         self.texts.truncate(snapshot.texts);
+        self.char_formats.truncate(snapshot.char_formats);
         self.layout_assumptions
             .truncate(snapshot.layout_assumptions);
         self.sheet_allowances.truncate(snapshot.sheet_allowances);

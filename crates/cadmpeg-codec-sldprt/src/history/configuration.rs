@@ -601,6 +601,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
                 crate::resolved_features::profiles::MarkerSketchEntities {
                     projected: &mut read.sketch_entities,
                     held: &mut held_handles,
+                    texts: &mut read.sketch_texts,
                 },
                 crate::resolved_features::profiles::MarkerSources {
                     histories,
@@ -666,12 +667,11 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             &parameters,
             scoped_lanes,
         )?;
-        let finalized = crate::resolved_features::profiles::finalize_unread_marker_entities(
+        crate::resolved_features::profiles::finalize_unread_marker_entities(
             &mut read.sketch_entities,
             held_handles,
             &mut losses,
         );
-        read.sketch_texts.extend(finalized.texts);
         crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
             ctx,
             &mut read.sketch_constraints,

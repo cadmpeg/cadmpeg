@@ -506,19 +506,36 @@ fn sketch_notes(sketches: &Sketches) -> Vec<LossNote> {
     }
     if !sketches.unplaced_texts.is_empty() {
         notes.push(SldprtLossCode::DesignSketchTextUnplaced.note(format!(
-            "{} sketch texts state no layout and no anchor: they run along a path whose \
-             curve the decoder does not resolve, or their position does not project: {}",
+            "{} sketch texts have no anchor and state their native kind, with their content, \
+             font and size as `sldprt:text_*` options: they run along a path whose curve the \
+             decoder does not resolve, or their position does not project: {}",
             sketches.unplaced_texts.len(),
             ids(&sketches.unplaced_texts),
         )));
     }
     if !sketches.unstyled_texts.is_empty() {
+        let mut causes = Vec::<(&str, Vec<String>)>::new();
+        for (text, cause) in &sketches.unstyled_texts {
+            match causes.iter_mut().find(|(known, _)| known == cause) {
+                Some((_, texts)) => texts.push(text.as_str().to_owned()),
+                None => causes.push((*cause, vec![text.as_str().to_owned()])),
+            }
+        }
+        let causes = causes
+            .into_iter()
+            .map(|(cause, texts)| {
+                format!("{cause} ({}: {})", texts.len(), listed(texts.into_iter()))
+            })
+            .collect::<Vec<_>>();
+        let texts = sketches
+            .unstyled_texts
+            .iter()
+            .map(|(text, _)| text)
+            .collect::<std::collections::HashSet<_>>()
+            .len();
         notes.push(SldprtLossCode::DesignSketchTextStyleUnread.note(format!(
-            "{} sketch texts state no font or no cap height: their character format is the \
-             document's or one written earlier, or states a point size, kept as \
-             `sldprt:text_point_size`: {}",
-            sketches.unstyled_texts.len(),
-            ids(&sketches.unstyled_texts),
+            "{texts} sketch texts state no font or no cap height: {}",
+            causes.join("; "),
         )));
     }
     notes
