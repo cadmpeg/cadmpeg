@@ -257,7 +257,7 @@ pub(super) fn member_loss_counts<'a>(
     losses
 }
 
-/// The constraint-header parameter word that names no parameter.
+/// The unqualified constraint-header word assumed to name no parameter.
 const NO_PARAMETER: u32 = 16;
 
 /// Whether a constraint-header parameter reference names no parameter.
@@ -289,14 +289,14 @@ pub(crate) fn midpoint_supported(
         )
 }
 
-pub(crate) fn relation_loss(inventory: &SketchInventory) -> Option<LossNote> {
+pub(crate) fn relation_losses(inventory: &SketchInventory) -> Vec<LossNote> {
     if !inventory.constraints.iter().any(|constraint| {
         matches!(
             constraint.kind,
             super::PmDcSketchConstraintKind::Midpoint { .. }
         )
     }) {
-        return None;
+        return Vec::new();
     }
     let sources = cadmpeg_core::decode::unique_index(inventory.entities.iter().map(|source| {
         (
@@ -307,30 +307,38 @@ pub(crate) fn relation_loss(inventory: &SketchInventory) -> Option<LossNote> {
             source,
         )
     }));
-    let count = inventory
-        .constraints
-        .iter()
-        .filter(|constraint| {
-            let super::PmDcSketchConstraintKind::Midpoint { entity, .. } = constraint.kind else {
-                return false;
-            };
-            let curve = entity
-                .record_ordinal()
-                .and_then(|ordinal| {
-                    sources.get(&(constraint.identity.segment_token.as_str(), ordinal))
-                })
-                .and_then(Option::as_ref)
-                .and_then(|source| super::read_geometry(source, &sources));
-            curve
-                .as_ref()
-                .is_none_or(|curve| !midpoint_supported(constraint, curve.planar.as_ref()))
-        })
-        .count();
-    (count != 0).then(|| {
-        InventorLossCode::SketchMidpointCurveNative.note(format!(
-        "Retained {count} Inventor midpoint relation(s): control values or curve locus semantics remain unresolved."
-    ))
-    })
+    let mut losses = Vec::new();
+    let mut native_count = 0usize;
+    for constraint in &inventory.constraints {
+        let super::PmDcSketchConstraintKind::Midpoint { entity, .. } = constraint.kind else {
+            continue;
+        };
+        let curve = entity
+            .record_ordinal()
+            .and_then(|ordinal| sources.get(&(constraint.identity.segment_token.as_str(), ordinal)))
+            .and_then(Option::as_ref)
+            .and_then(|source| super::read_geometry(source, &sources));
+        if curve
+            .as_ref()
+            .is_none_or(|curve| !midpoint_supported(constraint, curve.planar.as_ref()))
+        {
+            native_count += 1;
+        } else if constraint
+            .header
+            .parameter
+            .is_some_and(|parameter| !parameter.qualified() && parameter.index() == NO_PARAMETER)
+        {
+            losses.push(InventorLossCode::SketchMidpointParameterAssumed.note(
+                "Read the unqualified midpoint constraint-header parameter word 16 as naming no parameter. See DE-03."
+            ));
+        }
+    }
+    if native_count != 0 {
+        losses.push(InventorLossCode::SketchMidpointCurveNative.note(format!(
+            "Retained {native_count} Inventor midpoint relation(s): control values or curve locus semantics remain unresolved."
+        )));
+    }
+    losses
 }
 
 #[cfg(test)]
