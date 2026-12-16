@@ -2032,7 +2032,7 @@ pub(crate) mod reference_plane_data_head {
 /// Spec §2. Record length 121 B.
 ///
 /// ```text
-/// Offsets begin immediately after the `moConstraintCoincLineAtAnglePlaneRefplaneData_c`, `moConstraintCoincLinePerpPlaneRefplaneData_c`, `moFacePtRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name.
+/// Offsets begin immediately after the `moConstraintCoincLineAtAnglePlaneRefplaneData_c`, `moConstraintCoincLinePerpPlaneRefplaneData_c`, `moFacePtRefPlnData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name, or after the class token of a `moFaceRefPlnData_c` object.
 /// ```
 pub(crate) mod constructed_reference_plane_matrix_frame {
     /// Record length in bytes. Spec §2.
@@ -2052,7 +2052,7 @@ pub(crate) mod constructed_reference_plane_matrix_frame {
 /// Spec §2. Record length 81 B.
 ///
 /// ```text
-/// Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name.
+/// Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name, or after the class token of a `moFaceRefPlnData_c` object.
 /// ```
 pub(crate) mod constructed_reference_plane_minimal_frame {
     /// Record length in bytes. Spec §2.
@@ -5212,6 +5212,10 @@ pub(crate) mod named_two_sentinel_sketch_handle {
     pub(crate) const FIRST_SENTINEL: usize = 20;
     /// Offset of `reserved` (`u32`, little-endian). Spec §Sketch objects.
     pub(crate) const RESERVED: usize = 28;
+    /// Offset of `version` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const VERSION: usize = 32;
+    /// Offset of `tail` (`bytes[18]`). Spec §Sketch objects.
+    pub(crate) const TAIL: usize = 36;
 }
 
 /// Byte offsets for the `sketch_relation_head_10000` record.
@@ -5361,4 +5365,156 @@ pub(crate) mod sheet_metal_convert_parameters_head {
     pub(crate) const THICKNESS: usize = 111;
     /// Offset of `fixed_face_class` (`bytes[2]`). Spec §Extrusion feature objects.
     pub(crate) const FIXED_FACE_CLASS: usize = 119;
+}
+
+/// Byte offsets for the `context_form_a_tail` record.
+///
+/// Spec §In-context references. Record length 20 B.
+///
+/// ```text
+/// The tail after the sixteen `ff` bytes of a form A context component, in a file of `swVersion` other than 11000 and 12000.
+/// ```
+pub(crate) mod context_form_a_tail {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 20;
+}
+
+/// Byte offsets for the `context_form_a_tail_short` record.
+///
+/// Spec §In-context references. Record length 8 B.
+pub(crate) mod context_form_a_tail_short {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 8;
+}
+
+/// Byte offsets for the `context_form_a_tail_middle` record.
+///
+/// Spec §In-context references. Record length 16 B.
+pub(crate) mod context_form_a_tail_middle {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 16;
+}
+
+/// Byte offsets for the `context_old_lead` record.
+///
+/// Spec §In-context references. Record length 25 B.
+///
+/// ```text
+/// The lead of a form A context component that holds its referenced entity in place, in a file of `swVersion` below 11000; the entity's object follows it.
+/// ```
+pub(crate) mod context_old_lead {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 25;
+    /// Offset of `one` (`u32`, little-endian). Spec §In-context references.
+    pub(crate) const ONE: usize = 4;
+    /// Stated value of `one` (`u32`). Spec §In-context references.
+    pub(crate) const ONE_VALUE: u32 = 0x0000_0001;
+    /// Offset of `zeros_after_one` (`bytes[4]`). Spec §In-context references.
+    pub(crate) const ZEROS_AFTER_ONE: usize = 8;
+    /// Offset of `flag` (`u32`, little-endian). Spec §In-context references.
+    pub(crate) const FLAG: usize = 12;
+    /// Offset of `tail` (`bytes[9]`). Spec §In-context references.
+    pub(crate) const TAIL: usize = 16;
+}
+
+/// Byte offsets for the `edge_context_lead` record.
+///
+/// Spec §In-context references. Record length 64 B.
+///
+/// ```text
+/// The zero bytes between an edge component whose context component holds the edge in place and its owner's next context component, in a file of `swVersion` 10000 or later.
+/// ```
+pub(crate) mod edge_context_lead {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 64;
+}
+
+/// Byte offsets for the `edge_context_lead_narrow` record.
+///
+/// Spec §In-context references. Record length 60 B.
+///
+/// ```text
+/// The edge context lead in a file of `swVersion` below 10000.
+/// ```
+pub(crate) mod edge_context_lead_narrow {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 60;
+}
+
+/// Byte offsets for the `context_vertex_name_tail` record.
+///
+/// Spec §In-context references. Record length 22 B.
+///
+/// ```text
+/// From the last of a form B context component's six u32 to the name of the in-context vertex that holds it.
+/// ```
+pub(crate) mod context_vertex_name_tail {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 22;
+    /// Offset of `zeros` (`bytes[18]`). Spec §In-context references.
+    pub(crate) const ZEROS: usize = 4;
+}
+
+/// Byte offsets for the `named_two_word_sketch_handle` record.
+///
+/// Spec §Sketch objects. Record length 54 B.
+///
+/// ```text
+/// The named handle block with two words in place of its sentinels; the name follows it. Below `swVersion` 10000 the block lacks its first four bytes.
+/// ```
+pub(crate) mod named_two_word_sketch_handle {
+    /// Record length in bytes. Spec §Sketch objects.
+    pub(crate) const LEN: usize = 54;
+    /// Offset of `first_word` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const FIRST_WORD: usize = 20;
+    /// Offset of `reserved` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const RESERVED: usize = 28;
+    /// Offset of `version` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const VERSION: usize = 32;
+    /// Offset of `tail` (`bytes[18]`). Spec §Sketch objects.
+    pub(crate) const TAIL: usize = 36;
+}
+
+/// Byte offsets for the `face_support_two_sentinel` record.
+///
+/// Spec §Extrusion feature objects. Record length 40 B.
+///
+/// ```text
+/// The face form of the in-context support sequence with two i32 `-12345`, from the end of its gap to its tail zero bytes.
+/// ```
+pub(crate) mod face_support_two_sentinel {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 40;
+    /// Offset of `word` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const WORD: usize = 8;
+    /// Offset of `frame` (`bytes[12]`). Spec §Extrusion feature objects.
+    pub(crate) const FRAME: usize = 12;
+    /// Offset of `first_sentinel` (`i32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FIRST_SENTINEL: usize = 24;
+    /// Offset of `reserved` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const RESERVED: usize = 32;
+    /// Offset of `version` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const VERSION: usize = 36;
+}
+
+/// Byte offsets for the `face_support_two_sentinel_narrow` record.
+///
+/// Spec §Extrusion feature objects. Record length 36 B.
+///
+/// ```text
+/// The two-sentinel face form in a file of `swVersion` below 10000.
+/// ```
+pub(crate) mod face_support_two_sentinel_narrow {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 36;
+    /// Offset of `word` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const WORD: usize = 4;
+    /// Offset of `frame` (`bytes[12]`). Spec §Extrusion feature objects.
+    pub(crate) const FRAME: usize = 8;
+    /// Offset of `first_sentinel` (`i32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FIRST_SENTINEL: usize = 20;
+    /// Offset of `reserved` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const RESERVED: usize = 28;
+    /// Offset of `version` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const VERSION: usize = 32;
 }

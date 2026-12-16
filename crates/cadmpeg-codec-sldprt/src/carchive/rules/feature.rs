@@ -2894,7 +2894,10 @@ pub(crate) fn compfeature(r: &mut Reader<'_>) -> Res<V> {
 
 /// `moCompFace_c`.
 pub(crate) fn compface(r: &mut Reader<'_>) -> Res<V> {
-    r.obj(Some(UCS))?;
+    let component = r.obj(Some(UCS))?;
+    if let Some(entity) = super::ctx::context_entity(r, &component) {
+        return Ok(V::from(entity));
+    }
     r.u8()?;
     if r.eq(r.p, &FFFEFF) {
         r.cstring()?;
@@ -2906,7 +2909,12 @@ pub(crate) fn compface(r: &mut Reader<'_>) -> Res<V> {
 /// `moCompSilhVertex_c`.
 pub(crate) fn compedge(r: &mut Reader<'_>) -> Res<V> {
     let me = r.last_class();
-    r.obj(Some(UCS))?;
+    let component = r.obj(Some(UCS))?;
+    if let Some(entity) = super::ctx::context_entity(r, &component)
+        .filter(|_| matches!(me.as_deref(), Some("moCompEdge_c" | "moCompVertex_c")))
+    {
+        return Ok(V::from(entity));
+    }
     r.u8()?;
     if r.eq(r.p, &FFFEFF) {
         r.cstring()?;

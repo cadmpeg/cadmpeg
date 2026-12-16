@@ -78,9 +78,39 @@ pub(crate) struct Walk {
     pub(crate) stop_site: Option<reader::StopSite>,
     /// The read position at the stop.
     pub(crate) stop_at: usize,
+    /// The map counter where the walk ended or stopped.
+    pub(crate) counter: u32,
+}
+
+/// Where a walk that did not reach the end of its stream stopped: the read
+/// position and the map counter there. A class declared after the stop has a
+/// map index at or above that counter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WalkStop {
+    pub(crate) at: usize,
+    pub(crate) counter: u32,
+}
+
+impl WalkStop {
+    /// The stop of a `ResolvedFeatures` stream that no walk read: its start,
+    /// with the map count the stream opens with, or `0` where it states none.
+    pub(crate) fn unread(resolved: &[u8]) -> Self {
+        Self {
+            at: 0,
+            counter: crate::archive::resolved_count(resolved).unwrap_or(0),
+        }
+    }
 }
 
 impl Walk {
+    /// Where the walk stopped, `None` for a walk that reached the end.
+    pub(crate) fn stop(&self) -> Option<WalkStop> {
+        matches!(self.status, Status::Stop(_)).then_some(WalkStop {
+            at: self.stop_at,
+            counter: self.counter,
+        })
+    }
+
     /// What stopped the walk: the object's class (or its raw tag where the
     /// tag names no class), its offset in the stream, and the check that
     /// refused it. `None` for a walk that reached the end.
@@ -313,6 +343,7 @@ fn read<'b>(
     let walk = Walk {
         stop_site,
         stop_at: r.p,
+        counter: r.counter,
         sketch_profiles: sketch_profiles(&r.profile_bodies, &r.ends),
         sketch_planes: r.sketch_planes,
         texts: r.texts,

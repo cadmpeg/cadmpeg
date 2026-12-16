@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::super::super::reader::{Reader, V};
-use crate::test_support::carchive::{inline_declaration, put_empty_cstring, put_u32, reader_over};
+use crate::test_support::carchive::{
+    inline_declaration, old_context_component, put_empty_cstring, put_u32, reader_over,
+};
 
 /// A Unicode `CString` of `text`.
 fn put_cstring(bytes: &mut Vec<u8>, text: &str) {
@@ -229,4 +231,235 @@ fn a_two_string_ext_feature_requires_the_minus_one_sentinel() {
     let sentinel = 4 + 3 + 4 + cstring("a").len() + cstring("").len();
     bytes[sentinel..sentinel + 4].copy_from_slice(&5_u32.to_le_bytes());
     assert!(matches!(read_ext_feature(&bytes), Err(Stop::Bad(_))));
+}
+
+/// The head of a `moContextChainComponent_c` body: u16 `2`, null chain and component pointers, u16
+/// `0`, kind `4`, u32 `1`, flag `0`, identifier `0x6a` twice and the u32 after it.
+fn context_head() -> Vec<u8> {
+    let mut bytes = vec![2, 0, 0, 0, 0, 0, 0, 0, 4, 0];
+    put_u32(&mut bytes, 1);
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 0x6a);
+    put_u32(&mut bytes, 0x6a);
+    put_u32(&mut bytes, 0x2712);
+    bytes
+}
+
+/// A form A body: the head, 24 bytes (u32 `1` at +4), sixteen `ff` bytes and `tail` zero bytes.
+fn form_a_context(tail: usize) -> Vec<u8> {
+    let mut bytes = context_head();
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 1);
+    bytes.extend_from_slice(&[0; 16]);
+    bytes.extend_from_slice(&[0xff; 16]);
+    bytes.resize(bytes.len() + tail, 0);
+    bytes
+}
+
+/// An old-form context component body with `flag` in its lead that holds a `moCStringHandle_c`
+/// in place.
+fn old_form_context(flag: u32) -> Vec<u8> {
+    let mut entity = inline_declaration("moCStringHandle_c");
+    put_cstring(&mut entity, "e");
+    old_context_component(4, flag, &entity)
+}
+
+/// Reads the context component body at the start of `bytes` in a file of `swVersion` `version`;
+/// returns its value and where the read ended.
+fn read_context(bytes: &[u8], version: u32) -> Result<(V, usize), Stop> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
+    let value = super::contextcomp(&mut reader)?;
+    Ok((value, reader.p))
+}
+
+#[test]
+fn form_a_ends_eight_zero_bytes_after_its_ff_run_at_11000_and_sixteen_at_12000() {
+    for (version, tail) in [(11000, 8), (12000, 16)] {
+        let mut bytes = form_a_context(tail);
+        let end = bytes.len();
+        // The owner's zero byte and a class declaration.
+        bytes.extend_from_slice(&[0, 0xff, 0xff]);
+        assert_eq!(
+            read_context(&bytes, version).map(|(_, end)| end),
+            Ok(end),
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn form_a_keeps_twenty_bytes_after_its_ff_run_in_other_versions() {
+    for version in [10000, 13000] {
+        let bytes = form_a_context(20);
+        assert_eq!(
+            read_context(&bytes, version).map(|(_, end)| end),
+            Ok(bytes.len()),
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn a_form_a_tail_that_is_not_zero_or_is_the_shorter_tail_of_11000_at_12000_is_refused() {
+    let mut bytes = form_a_context(8);
+    let last = bytes.len() - 1;
+    bytes[last] = 1;
+    bytes.extend_from_slice(&[0; 4]);
+    assert!(matches!(read_context(&bytes, 11000), Err(Stop::Bad(_))));
+    let mut bytes = form_a_context(8);
+    bytes.extend_from_slice(&[0, 0xff, 0xff, 1, 0]);
+    bytes.extend_from_slice(&[0; 8]);
+    assert!(matches!(read_context(&bytes, 12000), Err(Stop::Bad(_))));
+}
+
+#[test]
+fn an_old_form_lead_can_write_u32_one_where_zero_bytes_stand() {
+    for (version, flag) in [(10000, 0), (10000, 1), (9000, 1)] {
+        let bytes = old_form_context(flag);
+        let (value, end) = read_context(&bytes, version).expect("a context component");
+        assert_eq!(end, bytes.len(), "{version} {flag}");
+        assert!(
+            matches!(value.get("entity"), V::Ptr(entity) if entity.obj_class() == Some("moCStringHandle_c")),
+            "{version} {flag}"
+        );
+    }
+}
+
+#[test]
+fn an_old_form_lead_with_another_word_or_from_11000_is_refused() {
+    for (version, flag) in [(10000, 2), (11000, 0)] {
+        let bytes = old_form_context(flag);
+        assert!(
+            matches!(read_context(&bytes, version), Err(Stop::Bad(_))),
+            "{version} {flag}"
+        );
+    }
+}
+
+#[test]
+fn an_ext_feature_can_write_a_fourth_string_before_its_minus_one() {
+    let bytes = four_string_ext_feature(false);
+    assert_eq!(read_ext_feature(&bytes), Ok((9, bytes.len())));
+}
+
+#[test]
+fn an_ext_feature_with_a_byte_and_a_string_after_a_fourth_string_is_refused() {
+    let bytes = four_string_ext_feature(true);
+    assert!(matches!(read_ext_feature(&bytes), Err(Stop::Bad(_))));
+}
+
+/// An external feature with a fourth `CString` after its three strings, then, when `extra`, a zero
+/// byte and a further `CString` before its i32 `-1`.
+fn four_string_ext_feature(extra: bool) -> Vec<u8> {
+    let mut bytes = ext_feature_bytes(extra, 9);
+    let fourth = 4 + 3 + 4 + cstring("a").len() + cstring("").len() + cstring("b").len();
+    let tail = bytes.split_off(fourth);
+    bytes.extend(cstring(""));
+    bytes.extend(tail);
+    bytes
+}
+
+/// A component of `class` whose context component (class tag `0x8002` once declared) holds
+/// `entity` in place, then `after`; and where the context component ends.
+fn component_with_entity_in_place(class: &str, entity: &[u8], after: &[u8]) -> (Vec<u8>, usize) {
+    let mut bytes = declare(class);
+    bytes.extend(declare("moContextChainComponent_c"));
+    bytes.extend(old_context_component(4, 0, entity));
+    let end = bytes.len();
+    bytes.extend_from_slice(after);
+    (bytes, end)
+}
+
+/// `lead` and the tag of a further context component.
+fn next_context(lead: &[u8]) -> Vec<u8> {
+    let mut bytes = lead.to_vec();
+    bytes.extend_from_slice(&0x8002_u16.to_le_bytes());
+    bytes
+}
+
+/// A declared `moCStringHandle_c`.
+fn string_handle() -> Vec<u8> {
+    let mut bytes = declare("moCStringHandle_c");
+    put_cstring(&mut bytes, "e");
+    bytes
+}
+
+/// A declared `moEdgeRef_c` with no hops and its eight-byte trailer.
+fn edge_reference() -> Vec<u8> {
+    let mut bytes = declare("moEdgeRef_c");
+    for value in [1, 0, 0, 0x200, 7] {
+        put_u32(&mut bytes, value);
+    }
+    bytes.extend_from_slice(&[
+        0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2,
+        0x54,
+    ]);
+    bytes.extend_from_slice(&[0; 2 + 8]);
+    bytes
+}
+
+/// Where the read of the object of `class` at the start of `bytes` ends in a file of `version`.
+fn read_object_at(bytes: &[u8], class: &str, version: u32) -> Result<usize, Stop> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
+    reader.ptr(Some(&[class]))?;
+    Ok(reader.p)
+}
+
+#[test]
+fn a_face_whose_context_component_holds_it_ends_before_the_next_context_component() {
+    for lead in [[0, 0, 1, 0], [0, 0, 0, 0]] {
+        let (bytes, end) =
+            component_with_entity_in_place("moCompFace_c", &string_handle(), &next_context(&lead));
+        assert_eq!(
+            read_object_at(&bytes, "moCompFace_c", 10000),
+            Ok(end),
+            "{lead:?}"
+        );
+    }
+}
+
+#[test]
+fn a_face_whose_context_component_holds_it_keeps_its_byte_and_null_pointer_before_other_bytes() {
+    let (bytes, end) =
+        component_with_entity_in_place("moCompFace_c", &string_handle(), &[0, 0, 0, 0xaa, 0xaa]);
+    assert_eq!(read_object_at(&bytes, "moCompFace_c", 10000), Ok(end + 3));
+}
+
+#[test]
+fn an_edge_whose_context_component_holds_it_ends_before_the_edge_context_lead() {
+    for (version, lead) in [(10000, 64), (9000, 60)] {
+        let (bytes, end) = component_with_entity_in_place(
+            "moCompEdge_c",
+            &edge_reference(),
+            &next_context(&[0; 64][..lead]),
+        );
+        assert_eq!(
+            read_object_at(&bytes, "moCompEdge_c", version),
+            Ok(end),
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn an_edge_with_the_narrow_lead_from_10000_keeps_its_byte_and_null_pointer() {
+    let (bytes, end) =
+        component_with_entity_in_place("moCompEdge_c", &edge_reference(), &next_context(&[0; 60]));
+    assert_eq!(read_object_at(&bytes, "moCompEdge_c", 10000), Ok(end + 3));
+}
+
+#[test]
+fn a_loop_whose_context_component_holds_its_entity_keeps_its_byte_and_null_pointer() {
+    let (bytes, end) = component_with_entity_in_place(
+        "moCompLoop_c",
+        &string_handle(),
+        &next_context(&[0, 0, 0, 0]),
+    );
+    assert_eq!(read_object_at(&bytes, "moCompLoop_c", 10000), Ok(end + 3));
 }

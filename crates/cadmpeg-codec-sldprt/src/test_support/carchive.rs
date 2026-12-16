@@ -474,3 +474,20 @@ pub(crate) fn counted_profile_chains(count: u32, actual: usize) -> Vec<u8> {
     bytes.extend([0; 2 + 2 + 2]);
     bytes
 }
+
+/// A `moContextChainComponent_c` body of a file below `swVersion` 11000 that holds its referenced
+/// entity in place: u16 `2`, null pointers, u16 `0`, the word `word`, u32 `1`, a zero flag word, the
+/// identifier twice, a version, the 25-byte lead with `flag` after its u32 `1` and four zero bytes,
+/// and the bytes of `entity`.
+pub(crate) fn old_context_component(word: u16, flag: u32, entity: &[u8]) -> Vec<u8> {
+    let mut bytes = 2_u16.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&word.to_le_bytes());
+    for value in [1, 0, 101, 101, 10_000, 0, 1, 0, flag] {
+        put_u32(&mut bytes, value);
+    }
+    bytes.extend_from_slice(&[0; 9]);
+    bytes.extend_from_slice(entity);
+    bytes
+}
