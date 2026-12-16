@@ -62,6 +62,7 @@ pub(crate) enum SolidEdgeLossCode {
     WireTopologyUnsupported,
     BodyKindAssumed,
     IntersectionChartReduced,
+    IntersectionSupportDropped,
     EdgeCarrierSampled,
     IntersectionFrameFromSupportsAssumed,
     TopologyToleranceInvalid,
@@ -279,6 +280,10 @@ impl SolidEdgeLossCode {
             ),
             Self::EdgeCarrierSampled => (
                 "curve.edge-carrier-sampled",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::IntersectionSupportDropped => (
+                "curve.intersection-support-dropped",
                 LossTaxonomy::MetadataNotTransferred,
             ),
             Self::IntersectionChartReduced => (

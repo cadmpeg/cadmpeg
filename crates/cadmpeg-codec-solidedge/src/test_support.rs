@@ -1676,6 +1676,37 @@ pub(crate) fn disc_partition() -> Vec<u8> {
     ring_face_partition(None)
 }
 
+/// The ring face of `disc_partition` whose edge names an `INTERSECTION` of the
+/// face's plane and a cylinder (node 10) that no face uses.
+pub(crate) fn intersection_ring_partition() -> Vec<u8> {
+    let mut bytes = disc_partition();
+    let circle = cadmpeg_parasolid::records::PrimaryRecords::read(&bytes)
+        .unwrap()
+        .unwrap()
+        .nodes()
+        .find(|node| node.kind() == 31)
+        .unwrap()
+        .range();
+    let mut curve = Vec::new();
+    node(&mut curve, 38, 9);
+    integer(&mut curve, 0);
+    pointers(&mut curve, &[1, 2, 1, 1, 1]);
+    curve.push(b'+');
+    pointers(&mut curve, &[5, 10, 1, 1, 1]);
+    bytes.splice(circle, curve);
+    bytes.truncate(bytes.len() - 4);
+    node(&mut bytes, 51, 10);
+    integer(&mut bytes, 0);
+    pointers(&mut bytes, &[1, 2, 1, 1, 1]);
+    bytes.push(b'+');
+    vector(&mut bytes, [0.0, 0.0, 0.0]);
+    vector(&mut bytes, [0.0, 0.0, 1.0]);
+    real(&mut bytes, 0.005);
+    vector(&mut bytes, [1.0, 0.0, 0.0]);
+    bytes.extend_from_slice(&[0, 1, 0, 1]);
+    bytes
+}
+
 /// The ring face of `disc_partition` on a `SWEPT_SURF` whose section is the
 /// ring's circle, swept along +Z with the stated scale.
 pub(crate) fn swept_ring_partition(scale: f64) -> Vec<u8> {
