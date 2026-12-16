@@ -17,9 +17,9 @@ pub(super) fn read_header(reader: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
-/// Reads the flag words before the catalogue tail: a little-endian u32 flag, `0` or `1`, and two
+/// Reads the words before the catalogue tail: a little-endian u32 flag, `0` or `1`, and two
 /// little-endian u32 words (EV-150).
-pub(super) fn read_catalog_flags(reader: &mut Reader<'_>) -> Res<()> {
+pub(super) fn read_catalog_words(reader: &mut Reader<'_>) -> Res<()> {
     if reader.u32()? > 1 {
         return Err(bad(format!("hole flag at +{}", reader.p)));
     }
@@ -51,10 +51,6 @@ const RECORD_END: [u8; 12] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 /// declared or class-tagged object or the end of the stream.
 pub(super) fn read_record_end(reader: &mut Reader<'_>) -> Res<()> {
     reader.expect_bytes(&RECORD_END, "hole record end")?;
-    finish(reader)
-}
-
-fn finish(reader: &mut Reader<'_>) -> Res<()> {
     while reader.p < reader.len() && !super::objat(reader, reader.p) {
         if reader.byte(reader.p)? != 0 {
             return Err(bad("hole suffix"));

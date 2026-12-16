@@ -89,9 +89,14 @@ const FAV_VIEW_STRING_GAP: usize = crate::layout::favourite_view_string_tail::LE
 /// when the u32 that stands where the long form's block ends is not zero (that u32 is the flag word, or the class tag
 /// of an object that follows the handle at once).
 fn short_favourite(r: &Reader<'_>) -> bool {
-    before_named_string(r)
-        && (r.open.iter().any(|(class, _)| &**class == "sgSketch")
-            || r.pu32(r.p + FAV_SHORT_BLOCK).is_ok_and(|word| word != 0))
+    sketch_favourite(r)
+        || (before_named_string(r) && r.pu32(r.p + FAV_SHORT_BLOCK).is_ok_and(|word| word != 0))
+}
+
+/// Whether the favourite handle being read is a sketch dimension's handle in a file whose
+/// `swVersion` is below [`NAMED_STRING_VERSION`]: it has the short form.
+fn sketch_favourite(r: &Reader<'_>) -> bool {
+    before_named_string(r) && r.open.iter().any(|(class, _)| &**class == "sgSketch")
 }
 
 /// `moFavoriteHandle_c`.
@@ -107,11 +112,14 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     r.skip(92);
     s.push(V::from(r.cstring()?));
     s.push(V::from(r.cstring()?));
-    let short_form = if ver_or(r, 99999) < FAV_THIRD_GROUP_VERSION && r.ffs(r.p, 4) {
+    let short_form = if ver_or(r, 99999) < FAV_THIRD_GROUP_VERSION {
         // i32 `-1` in place of the twelve bytes, the third `CString` and the block; the flag
         // word follows.
+        if !r.ffs(r.p, 4) {
+            return Err(bad(format!("favourite handle -1 at +{}", r.p)));
+        }
         r.skip(4);
-        false
+        sketch_favourite(r)
     } else {
         r.skip(12);
         s.push(V::from(r.cstring()?));

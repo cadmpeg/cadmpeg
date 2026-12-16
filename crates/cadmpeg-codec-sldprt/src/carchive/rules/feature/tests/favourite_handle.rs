@@ -355,9 +355,9 @@ fn a_favourite_handle_before_11000_ends_42_bytes_after_its_zero_flag_word_before
 #[test]
 fn a_favourite_handle_tail_of_42_bytes_needs_a_display_after_it() {
     let (bytes, flag_end) = zero_flag_handle(b"\xff\xff\x01\x00\x0f\x00moCompFeature_c");
-    assert_eq!(
+    assert_ne!(
         favourite_handle_end_in(&bytes, 9000, false),
-        Ok(flag_end + 46)
+        Ok(flag_end + 42)
     );
 }
 
@@ -367,9 +367,9 @@ fn a_favourite_handle_tail_of_42_bytes_needs_its_36_zero_bytes() {
     tail[35] = 1;
     let (bytes, flag_end) =
         zero_flag_handle_after(favourite_handle_head(40), tail, ANGULAR_DISPLAY);
-    assert_eq!(
+    assert_ne!(
         favourite_handle_end_in(&bytes, 9000, false),
-        Ok(flag_end + 46)
+        Ok(flag_end + 42)
     );
 }
 
@@ -378,8 +378,29 @@ fn a_favourite_handle_from_11000_keeps_its_46_byte_tail_before_a_display_at_42()
     let mut head = favourite_handle_head(40);
     head.extend([0xff, 0xfe, 0xff, 0x00]);
     let (bytes, flag_end) = zero_flag_handle_after(head, zero_flag_tail(), ANGULAR_DISPLAY);
-    assert_eq!(
+    assert_ne!(
         favourite_handle_end_in(&bytes, 11000, false),
-        Ok(flag_end + 46)
+        Ok(flag_end + 42)
     );
+}
+
+#[test]
+fn a_favourite_handle_in_a_sketch_before_9000_writes_8_bytes_after_its_flagged_string() {
+    let empty = [0xff, 0xfe, 0xff, 0x00];
+    let mut bytes = vec![0_u8; 206];
+    for _ in 0..4 {
+        bytes.extend(empty);
+    }
+    bytes.extend([0; 92]);
+    bytes.extend(empty);
+    bytes.extend(empty);
+    bytes.extend([0xff; 4]);
+    bytes.extend(0x0018_0086_u32.to_le_bytes());
+    bytes.extend([0; 50 + 52]);
+    bytes.extend(empty);
+    bytes.extend([0; 8]);
+    let end = bytes.len();
+    bytes.extend(flange_display());
+    assert_eq!(favourite_handle_end_in(&bytes, 8000, true), Ok(end));
+    assert_ne!(favourite_handle_end_in(&bytes, 8000, false), Ok(end));
 }

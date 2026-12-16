@@ -8065,7 +8065,7 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     }
     reader.expect_zeros(52, "hole 52 zero")?;
     reader.cstring()?;
-    hole_data::read_catalog_flags(reader)?;
+    hole_data::read_catalog_words(reader)?;
     let catalog_data = hole_data::read_catalog_tail(reader)?;
     reader.cstring()?;
     reader.cstring()?;

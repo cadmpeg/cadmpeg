@@ -29,19 +29,15 @@ pub(super) fn walk_with(bytes: &[u8], policy: &DecodePolicy) -> super::Walk {
     super::walk(&ctx, &known(), bytes, Some(17000), &[]).expect("the stream holds a count")
 }
 
-pub(super) fn walk_with_known(bytes: &[u8], known: &BTreeMap<u32, String>) -> super::Walk {
+pub(super) fn walk_with_known(
+    bytes: &[u8],
+    known: &BTreeMap<u32, String>,
+    version: u32,
+) -> super::Walk {
     let arena = DecodeArena::new();
     let (ctx, _root) =
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    super::walk(&ctx, known, bytes, Some(17000), &[]).expect("the stream holds a count")
-}
-
-/// The walk of `bytes` with the base class map in a file of `version`.
-pub(super) fn walk_at(bytes: &[u8], version: u32) -> super::Walk {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    super::walk(&ctx, &known(), bytes, Some(version), &[]).expect("the stream holds a count")
+    super::walk(&ctx, known, bytes, Some(version), &[]).expect("the stream holds a count")
 }
 
 /// A `CString` holding `text`.
