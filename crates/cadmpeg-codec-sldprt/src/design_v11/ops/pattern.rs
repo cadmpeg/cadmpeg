@@ -46,6 +46,10 @@ fn length(value: f64) -> Option<Length> {
     PositiveLength::new(value).map(Length::from)
 }
 
+/// The dimension of a circular pattern that holds the angle between
+/// neighbouring instances.
+const CIRCULAR_STEP: &str = "D2";
+
 fn count(value: f64) -> Option<u32> {
     truncate_f64_to_u32(value).filter(|count| *count > 0 && f64::from(*count) == value)
 }
@@ -296,10 +300,11 @@ impl Reader<'_> {
         })
     }
 
-    /// An angle of a full turn spreads the count over the turn. The stored
-    /// files do not settle what another angle spaces (`sldprt-open-items.md`
-    /// EV-39), so its spacing is native, with the angle and the count kept as
-    /// native options under their dimension names.
+    /// An angle of a full turn spreads the count over the turn, and a `D2`
+    /// angle is the step between neighbours. The stored files do not settle
+    /// what another angle spaces (`sldprt-open-items.md` EV-39), so its
+    /// spacing is native, with the angle and the count kept as native options
+    /// under their dimension names.
     fn circular(
         &mut self,
         operands: &PatternOperands<'_>,
@@ -358,6 +363,13 @@ impl Reader<'_> {
             Spacing::Fit {
                 count: self.count(count),
             }
+        } else if angle == Some(CIRCULAR_STEP) {
+            let count = self.count(count);
+            let pitch = self.named_size(CIRCULAR_STEP, &ANGLE, Angle::new);
+            if pitch.is_none() {
+                self.unread("the angle of a circular pattern");
+            }
+            Spacing::Pitch { count, pitch }
         } else {
             let count = self
                 .named_size(count, &ValueKind::Integer, |value| {
