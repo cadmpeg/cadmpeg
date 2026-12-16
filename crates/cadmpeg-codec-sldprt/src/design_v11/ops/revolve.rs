@@ -339,9 +339,9 @@ impl<'a> Reader<'a> {
             lines.len(),
         );
         let revolves = &mut self.out.revolves;
-        let noted = match (read, named, picked) {
-            (Some(_), _, _) | (None, None, None) => None,
-            (None, Some(_), _) => Some(&mut revolves.disagrees),
+        let noted = match (read, record, picked) {
+            (Some(_), _, _) | (None, _, None) => None,
+            (None, Some(_), Some(_)) => Some(&mut revolves.disagrees),
             (None, None, Some(_)) if stored => Some(&mut revolves.inferred),
             (None, None, Some(_)) => Some(&mut revolves.derived),
         };
@@ -417,19 +417,24 @@ fn on_axis<'a>(
 }
 
 /// The line of `sketch` at `position` among its line records in stored
-/// order. Every counted line has a stored record in one lane; lines without
-/// a stored record are not counted.
+/// order. Every line of the sketch has a stored record in one lane. A line
+/// without a stored record, or an entity whose curve is unsolved, leaves the
+/// positions unknown.
 fn line_record<'a>(
     sketch: &SketchId,
     position: u16,
     context: &'a Context<'_>,
 ) -> Option<&'a SketchEntity<Planar>> {
-    let mut lines = context
+    let mut lines = Vec::new();
+    for entity in context
         .entities
         .iter()
-        .filter(|entity| &entity.sketch == sketch && is_line(entity))
-        .filter_map(|entity| Some((stored_record(entity)?, entity)))
-        .collect::<Vec<_>>();
+        .filter(|entity| &entity.sketch == sketch)
+    {
+        if is_line(entity)? {
+            lines.push((stored_record(entity)?, entity));
+        }
+    }
     let (lane, _) = lines.first()?.0;
     if lines.iter().any(|((other, _), _)| *other != lane) {
         return None;
@@ -438,13 +443,13 @@ fn line_record<'a>(
     lines.get(usize::from(position)).map(|(_, entity)| *entity)
 }
 
-/// Whether `entity` is a line.
-fn is_line(entity: &SketchEntity<Planar>) -> bool {
+/// Whether `entity` is a line, where its curve is known.
+fn is_line(entity: &SketchEntity<Planar>) -> Option<bool> {
     let curve = match &entity.definition {
         EntityDefinition::Free(curve) => Some(curve),
         EntityDefinition::Defined { solved, .. } => solved.as_ref(),
     };
-    matches!(curve, Some(PlanarCurve::Line { .. }))
+    Some(matches!(curve?, PlanarCurve::Line { .. }))
 }
 
 /// The lane key and the lane offset of the stored record of the sketch

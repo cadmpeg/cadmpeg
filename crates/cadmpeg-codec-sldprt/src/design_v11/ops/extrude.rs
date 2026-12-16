@@ -53,9 +53,9 @@ pub(super) struct Losses {
     overruled: Vec<String>,
     /// The extrudes whose reversal rests on their record alone.
     reversal_assumed: Vec<String>,
-    /// The cuts whose side the stored face around their opening sets
-    /// against the side their record states, with the witness it overrules.
-    entered: Vec<(String, &'static str)>,
+    /// The cuts whose side the solid sets against the side their record
+    /// states, with what of the solid shows it and the witness it overrules.
+    entered: Vec<(String, &'static str, &'static str)>,
     /// The extrudes whose operation rests on a form code that also occurs
     /// on the other operation.
     operation_assumed: Vec<FeatureId>,
@@ -121,10 +121,9 @@ impl Losses {
                  normal."
             ))
         }));
-        notes.extend(self.entered.iter().map(|(cut, witness)| {
+        notes.extend(self.entered.iter().map(|(cut, shown, witness)| {
             SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
-                "Cut {cut} enters the material against the outward normal of the stored \
-                 face around its opening, against the side its {witness} states."
+                "Cut {cut} travels as {shown} shows, against the side its {witness} states."
             ))
         }));
         if !self.reversal_assumed.is_empty() {
@@ -310,7 +309,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         && matches!(op, Some(BooleanOp::Cut))
         && matches!(&span, Span::Between { start, .. } if matches!(**start, Limit::AtOrigin));
     if stored.is_none()
-        && spec.is_some_and(|spec| spec.reversed)
+        && spec.is_some_and(|spec| spec.reversed == Some(true))
         && !matches!(op, Some(BooleanOp::Join))
         && !one_direction_cut
     {
@@ -318,7 +317,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     }
     let cuts_outside =
         spec.is_some_and(|spec| spec.outside) && matches!(op, Some(BooleanOp::Cut)) && !sheet;
-    let reversed = spec.is_some_and(|spec| spec.reversed)
+    let reversed = spec.is_some_and(|spec| spec.reversed == Some(true))
         && matches!(op, Some(BooleanOp::Join))
         && !matches!(termination, Some(Termination::BlindTwoDirections { .. }));
     let direction = if let Some(value) = record.properties.get("Direction") {
@@ -342,6 +341,9 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         Some(ExtrudeDirection::ProfileNormal {
             reversed: against.then_some(Dimension::Literal(true)),
         })
+    } else if one_direction_cut && spec.is_some() {
+        // `cut_side` has charged the unread side.
+        None
     } else if let Some(stored) = stored.filter(|_| !matches!(op, Some(BooleanOp::Join))) {
         Some(ExtrudeDirection::ProfileNormal {
             reversed: stored.then_some(Dimension::Literal(true)),
@@ -488,12 +490,15 @@ impl Reader<'_> {
     }
 
     /// Whether the one-direction cut of the profile `sketch` over `span`
-    /// travels against the profile normal. Three witnesses give its side, in
+    /// travels against the profile normal. Four witnesses give its side, in
     /// this order: the stored face around its opening, which it enters
-    /// against that face's outward normal; the travel that its depth
-    /// dimension stores; and its end spec's reversal flag, where flag `0`
-    /// travels against the normal and flag `1` along it. A face that
-    /// overrules the stored travel or the flag is charged.
+    /// against that face's outward normal, except where the cut removes the
+    /// outside of its profile; the solid's end caps, which hold or contradict
+    /// the side of the next witness; the travel that its depth dimension
+    /// stores; and its end spec's reversal flag, where flag `0` travels
+    /// against the normal and flag `1` along it. A solid that overrules the
+    /// stored travel or the flag is charged. A cut with an end spec and no
+    /// witness leaves its side unread.
     fn cut_side(
         &mut self,
         sketch: Option<&SketchId>,
@@ -501,25 +506,42 @@ impl Reader<'_> {
         stored: Option<bool>,
         span: &Span<Length>,
     ) -> Option<bool> {
-        let flag = spec.map(|spec| !spec.reversed);
-        let face = sketch
-            .and_then(|sketch| self.travel(sketch, false, false, span))
-            .and_then(|swept| self.context.solid.entry(&swept));
+        let flag = spec
+            .and_then(|spec| spec.reversed)
+            .map(|reversed| !reversed);
         let (witness, record) = match (stored, flag) {
             (Some(stored), _) => ("stored travel", Some(stored)),
             (None, flag) => ("reversal flag", flag),
         };
-        let Some(face) = face else {
+        let swept =
+            sketch.and_then(|sketch| self.travel(sketch, false, record == Some(true), span));
+        let solid = &self.context.solid;
+        let outside = spec.is_some_and(|spec| spec.outside);
+        let face = swept
+            .as_ref()
+            .filter(|_| !outside)
+            .and_then(|swept| solid.entry(swept));
+        let shown = match face {
+            Some(face) => Some((face, "the stored face around its opening")),
+            None => record.and_then(|record| {
+                let holds = solid.verdict(swept.as_ref()?)?;
+                Some((record == holds, "its end caps"))
+            }),
+        };
+        let Some((side, evidence)) = shown else {
+            if record.is_none() && spec.is_some() {
+                self.unread("the side of a cut");
+            }
             return record;
         };
-        if record != Some(face) {
+        if record != Some(side) {
             self.inferred("definition.operation.value.direction");
         }
-        if record.is_some_and(|record| record != face) {
+        if record.is_some_and(|record| record != side) {
             let cut = label(self.feature.name.as_deref(), self.feature.id.as_str());
-            self.out.extrudes.entered.push((cut, witness));
+            self.out.extrudes.entered.push((cut, evidence, witness));
         }
-        Some(face)
+        Some(side)
     }
 
     /// The direction of an extrude whose record states that it is
@@ -616,10 +638,12 @@ impl Reader<'_> {
                 reversed,
                 depth: depth(end, first),
             },
-            (start, end) if spec.is_some_and(|spec| spec.reversed) => Reach::TwoSided {
-                first: depth(end, first)?,
-                second: depth(start, second)?,
-            },
+            (start, end) if spec.is_some_and(|spec| spec.reversed == Some(true)) => {
+                Reach::TwoSided {
+                    first: depth(end, first)?,
+                    second: depth(start, second)?,
+                }
+            }
             _ => return None,
         };
         let stored = context.stored.get(sketch)?;

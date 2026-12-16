@@ -253,8 +253,9 @@ pub(crate) fn reversed_end_specs(
 pub(crate) struct EndSpec {
     pub(crate) start: Option<super::extrusion_start::StartCondition>,
     pub(crate) termination: Option<Termination>,
-    /// Whether the reversal word is `1`, where the termination has a side.
-    pub(crate) reversed: bool,
+    /// Whether the reversal word is `1`, where the termination has a side
+    /// and every lane that holds the record reads the same word.
+    pub(crate) reversed: Option<bool>,
     /// Whether the Boolean word is `1` in every lane: a cut then removes
     /// the material outside its profile.
     pub(crate) outside: bool,
@@ -311,12 +312,13 @@ pub(crate) fn extrusion_end_specs(
                     Termination::Symmetric | Termination::ThroughAllBoth
                 )
             });
-            let reversed = sided
-                && anchors.get(&record).is_some_and(|anchors| {
-                    anchors
-                        .iter()
-                        .all(|anchor| anchor.is_some_and(|anchor| anchor.reversed))
-                });
+            let reversed = anchors.get(&record).filter(|_| sided).and_then(|anchors| {
+                let mut words = anchors
+                    .iter()
+                    .map(|anchor| anchor.map(|anchor| anchor.reversed));
+                let first = words.next()??;
+                words.all(|word| word == Some(first)).then_some(first)
+            });
             let outside = anchors.get(&record).is_some_and(|anchors| {
                 anchors
                     .iter()
@@ -837,7 +839,7 @@ pub(crate) fn enrich_history_extrusion_terminations(
             .properties
             .get("EndCondition")
             .is_none_or(|condition| condition == vote.condition());
-        if spec.reversed && same_termination {
+        if spec.reversed == Some(true) && same_termination {
             insert_termination_field(&mut feature.properties, "Reverse", "true".to_owned())?;
         }
         if feature.states_any(&crate::records::EXTRUSION_TERMINATION_GATE) {

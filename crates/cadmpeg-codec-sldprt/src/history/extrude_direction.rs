@@ -86,6 +86,9 @@ pub(crate) struct Evidence<'a> {
     geometry: &'a Topology,
     tessellations: &'a [Tessellation],
     work: WorkBudget,
+    /// The work of the face tests of cuts, apart from `work`, so that the
+    /// cuts of a part cannot spend the verdicts of the extrusions after them.
+    entry_work: WorkBudget,
     witness: OnceCell<Option<Witness>>,
 }
 
@@ -95,6 +98,7 @@ impl<'a> Evidence<'a> {
             geometry,
             tessellations,
             work: WorkBudget::new(MAX_WITNESS_WORK),
+            entry_work: WorkBudget::new(MAX_WITNESS_WORK),
             witness: OnceCell::new(),
         }
     }
@@ -130,7 +134,7 @@ impl<'a> Evidence<'a> {
         if swept.adds {
             return None;
         }
-        entry(swept, &self.read()?.caps, &self.work)
+        entry(swept, &self.read()?.caps, &self.entry_work)
     }
 }
 

@@ -606,25 +606,47 @@ fn the_named_line_on_the_axis_is_picked_without_an_assumption() {
     }
 }
 
+/// A named line whose record lies off the axis is charged; a position that
+/// names no line record falls back to the line on the axis as an inference,
+/// without the charge.
 #[test]
 fn a_named_line_off_the_axis_falls_back_to_the_line_on_it() {
     let named_off = stored_in_order(part(FULL, &with_centreline(), vec![naming(about_y(), 0)]));
     let unplaced = part(FULL, &with_centreline(), vec![naming(about_y(), 4)]);
-    for part in [named_off, unplaced] {
+    for (part, off) in [(named_off, true), (unplaced, false)] {
         let revolve = read(&part, "Revolve1");
         assert_eq!(axis_pick(&revolve), (Some(entity("axis")), None));
-        assert!(part
-            .note(SldprtLossCode::DesignRevolveAxisLineInferred)
-            .is_none());
-        let message = part
-            .note(SldprtLossCode::DesignRevolveAxisLineIndexDisagrees)
-            .expect("the named line does not lie on the axis")
-            .message;
-        assert!(
-            message.starts_with("1 revolves") && message.contains(&entity("axis")),
-            "{message}"
+        assert_eq!(
+            part.note(SldprtLossCode::DesignRevolveAxisLineInferred)
+                .is_some(),
+            !off
         );
+        let disagrees = part.note(SldprtLossCode::DesignRevolveAxisLineIndexDisagrees);
+        assert_eq!(disagrees.is_some(), off);
+        if let Some(note) = disagrees {
+            let message = note.message;
+            assert!(
+                message.starts_with("1 revolves") && message.contains(&entity("axis")),
+                "{message}"
+            );
+        }
     }
+}
+
+/// A named line off the axis is not charged where no line of the sketch
+/// lies on the axis.
+#[test]
+fn a_named_line_with_no_line_on_the_axis_is_not_charged() {
+    let part = stored_in_order(part(
+        FULL,
+        &rectangle(10.0),
+        vec![naming(about([-5.0, 0.0, 0.0], [0.0, 1.0, 0.0]), 0)],
+    ));
+    let revolve = read(&part, "Revolve1");
+    assert_eq!(axis_pick(&revolve), (None, None));
+    assert!(part
+        .note(SldprtLossCode::DesignRevolveAxisLineIndexDisagrees)
+        .is_none());
 }
 
 #[test]

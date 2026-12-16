@@ -1165,9 +1165,11 @@ fn a_size_of_the_wrong_kind_is_unread_and_binds_nothing() {
 }
 
 /// The line along the axis of each `Revolve` of the part is the line that
-/// its axis reference names by its position, which needs no inference.
+/// its axis reference names by its position: no revolve axis loss is charged.
 #[test]
 fn the_line_that_the_axis_reference_names_is_read() {
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
     let part = crate::test_support::nist::ftc_06();
     let exactness = part.source_fidelity().annotations.exactness();
     for name in ["Revolve1", "Revolve2"] {
@@ -1175,7 +1177,40 @@ fn the_line_that_the_axis_reference_names_is_read() {
         let Operation::Revolve(revolve) = &feature.definition.operation else {
             panic!("{name} is no revolve");
         };
-        assert_eq!(revolve.axis.as_ref().unwrap().inputs.len(), 1);
+        let [input] = revolve.axis.as_ref().unwrap().inputs.as_slice() else {
+            panic!("{name} picks one axis input");
+        };
+        let Some(InputReference::Picks(selection)) = &input.reference else {
+            panic!("{name} picks its axis line");
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("{name} names its axis line");
+        };
+        let [pick] = picks.as_slice() else {
+            panic!("{name} picks one line");
+        };
+        let PickTarget::SketchEntity(line) = &pick.target else {
+            panic!("{name} picks a sketch entity: {:?}", pick.target);
+        };
+        let entity = part
+            .ir()
+            .design
+            .sketch_entities
+            .iter()
+            .find(|entity| &entity.id == line)
+            .expect("the picked entity");
+        assert!(
+            matches!(
+                &entity.definition,
+                EntityDefinition::Free(PlanarCurve::Line { .. })
+                    | EntityDefinition::Defined {
+                        solved: Some(PlanarCurve::Line { .. }),
+                        ..
+                    }
+            ),
+            "{name}: {:?}",
+            entity.definition
+        );
         assert_ne!(
             exactness
                 .get(feature.id.as_str())
@@ -1186,6 +1221,20 @@ fn the_line_that_the_axis_reference_names_is_read() {
             "{name}"
         );
     }
+    let charged = [
+        SldprtLossCode::DesignRevolveAxisLineInferred,
+        SldprtLossCode::DesignRevolveAxisLineIndexDisagrees,
+        SldprtLossCode::DesignRevolveAxisDerived,
+    ];
+    assert!(
+        !part
+            .report()
+            .losses
+            .iter()
+            .any(|loss| charged.iter().any(|code| loss.code == code.kind())),
+        "{:?}",
+        part.report().losses
+    );
 }
 
 #[test]

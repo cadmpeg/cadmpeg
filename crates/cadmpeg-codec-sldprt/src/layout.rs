@@ -2373,6 +2373,30 @@ pub(crate) mod revolution_line_reference_versioned_prefix {
     pub(crate) const ZERO_SCALAR_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 }
 
+/// Byte offsets for the `revolution_end_spec` record.
+///
+/// Spec §Extrusion feature objects. Record length 52 B.
+///
+/// ```text
+/// Offsets begin after the class declaration or class token. An end at a face replaces the bytes from +16 with four zero bytes and the face reference.
+/// ```
+pub(crate) mod revolution_end_spec {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 52;
+    /// Offset of `lead` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const LEAD: usize = 0;
+    /// Offset of `zero_run` (`bytes[8]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_RUN: usize = 4;
+    /// Offset of `condition` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const CONDITION: usize = 12;
+    /// Offset of `zero_gap` (`bytes[12]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_GAP: usize = 16;
+    /// Offset of `values` (`f64[2]`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const VALUES: usize = 28;
+    /// Offset of `zero_tail` (`bytes[8]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_TAIL: usize = 44;
+}
+
 /// Byte offsets for the `linear_pattern_reverse_flags` record.
 ///
 /// Spec §2. Record length 6 B.
