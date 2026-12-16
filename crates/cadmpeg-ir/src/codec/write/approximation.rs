@@ -19,7 +19,7 @@ use crate::geometry::nurbs::{
 use crate::geometry::pcurve::PcurveGeometry;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
+use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::ids::{CurveId, SurfaceId};
 use crate::index::{FastBuildHasher, ModelIndex, StandardIndex};
 use crate::math::{Point2, Point3};

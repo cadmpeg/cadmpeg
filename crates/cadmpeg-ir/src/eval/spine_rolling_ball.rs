@@ -897,10 +897,10 @@ fn sweep_foot(
             let mut t = previous.unwrap_or(domain[0]);
             if previous.is_none() {
                 let mut best = f64::INFINITY;
+                let steps = f64_from_index(SPINE_SEARCH_STEPS).ok_or(EvaluationFailure::NoValue)?;
                 for i in 0..=SPINE_SEARCH_STEPS {
-                    let u = domain[0]
-                        + (domain[1] - domain[0]) * f64_from_index(i)
-                            / f64_from_index(SPINE_SEARCH_STEPS);
+                    let step = f64_from_index(i).ok_or(EvaluationFailure::NoValue)?;
+                    let u = domain[0] + (domain[1] - domain[0]) * step / steps;
                     let p = super::decode::curve_point_solved(admission, curve, u)?.get();
                     let d = project(difference(p, point)).norm();
                     if d < best {
@@ -1464,7 +1464,7 @@ mod tests {
     use crate::eval::admission::EvaluationAdmission;
     use crate::geometry::analytic::{CylinderSurface, PlaneSurface};
     use crate::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
-    use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
     use crate::ids::CurveId;
     use crate::math::{Point3, Vector3};
 
@@ -1524,7 +1524,7 @@ mod tests {
             SurfaceId::mint("test:sweep:right").unwrap(),
         ];
         for (side, x) in [-3.0, 3.0].into_iter().enumerate() {
-            let curve = CurveId::mint(&format!("test:sweep:curve{side}")).unwrap();
+            let curve = CurveId::mint(format!("test:sweep:curve{side}")).unwrap();
             let geometry = if rational {
                 let poles = [
                     (1.0, 0.0),
@@ -1576,9 +1576,9 @@ mod tests {
                 parameter_range: None,
                 geometry: CurveGeometry::Solved(geometry),
             });
-            let base = crate::ids::SurfaceId::mint(&format!("test:sweep:base{side}")).unwrap();
+            let base = crate::ids::SurfaceId::mint(format!("test:sweep:base{side}")).unwrap();
             let construction =
-                ProceduralSurfaceId::mint(&format!("test:sweep:construction{side}")).unwrap();
+                ProceduralSurfaceId::mint(format!("test:sweep:construction{side}")).unwrap();
             ir.geometry.surfaces.push(Surface {
                 id: base.clone(),
                 source_object: None,
@@ -1600,7 +1600,7 @@ mod tests {
                 continue;
             }
             let construction =
-                ProceduralSurfaceId::mint(&format!("test:sweep:offset{side}")).unwrap();
+                ProceduralSurfaceId::mint(format!("test:sweep:offset{side}")).unwrap();
             ir.geometry.surfaces.push(Surface {
                 id: ids[side].clone(),
                 source_object: None,
