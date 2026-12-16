@@ -792,34 +792,6 @@ Parsed by:
 | 24 | 4 | `path_bytes` | `u32` | little | spec | \| 24 \| `u32` byte count `m` of the Unicode path; `s` is `m` + 6 \| |
 | 28 | 2 | `key` | `u16` | little | spec | \| 28 \| `u16` key value \| |
 
-## `variable_table_header`
-
-Spec §15.1 · layout: byte offsets · size: 8 B
-
-Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/sheet_metal.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `count` | `u32` | little | spec | It starts with a `u32` record count `n` and a `u32` |
-| 4 | 4 | `version` | `u32` | little | spec | version `1`. `n` records of 24 bytes follow: · value `1` |
-
-## `variable_record`
-
-Spec §15.1 · layout: byte offsets · size: 24 B
-
-Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/sheet_metal.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `key` | `u32` | little | spec | \| 0 \| `u32` key \| |
-| 4 | 4 | `index` | `u32` | little | spec | \| 4 \| `u32` index \| |
-| 8 | 4 | `object` | `u32` | little | spec | \| 8 \| `u32` identifier of the cluster-0 `Double Value Object` that holds the variable \| |
-| 12 | 2 | `unit` | `u16` | little | spec | \| 12 \| `u16` unit type: `1` length in metres, `16` density, `58` unitless \| |
-| 14 | 2 | `reserved` | `u16` | little | spec | \| 14 \| `u16` zero \| · value `0` |
-| 16 | 8 | `value` | `f64` | little | spec | \| 16 \| `f64` value, equal to the value of the referenced object \| |
-
 ## `parts_lite_body_entry`
 
 Spec §12.2 · layout: byte offsets · size: 32 B
@@ -1017,6 +989,9 @@ Spec §14.2 · layout: byte offsets · size: 12 B
 
 The size ends after the first reference. Further references follow.
 
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 8 | 4 | `first_reference` | `u32` | little | spec | sheet, the initial sequence of four-byte object references starts at object |
@@ -1148,6 +1123,121 @@ Spec §14.2 · layout: byte offsets · size: 79 B
 Unstated regions:
 
 - `0..75` (75 B): Dimension pair, name-prefix selector, 18-byte extension, and unresolved properties. Relative to D.
+
+## `drawing_view_623_prefix`
+
+Spec §14.4 · layout: byte offsets · size: 291 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 50 | 8 | `diagonal_x` | `f64` | little | spec | 50, 82 and 114. |
+| 82 | 8 | `diagonal_y` | `f64` | little | spec | 50, 82 and 114. |
+| 114 | 8 | `diagonal_z` | `f64` | little | spec | 50, 82 and 114. |
+| 122 | 8 | `x` | `f64` | little | spec | in metres at body offsets 122 and 130. |
+| 130 | 8 | `y` | `f64` | little | spec | in metres at body offsets 122 and 130. |
+| 146 | 8 | `scale` | `f64` | little | spec | The scale factor at body offset 146 |
+| 267 | 8 | `later_numeric_1` | `f64` | little | spec | offsets 267, 275 and 283 have unresolved meanings |
+| 275 | 8 | `later_numeric_2` | `f64` | little | spec | offsets 267, 275 and 283 have unresolved meanings |
+| 283 | 8 | `later_numeric_3` | `f64` | little | spec | offsets 267, 275 and 283 have unresolved meanings |
+
+Unstated regions:
+
+- `0..50` (50 B): Unresolved view prefix.
+- `58..82` (24 B): Unresolved matrix entries.
+- `90..114` (24 B): Unresolved matrix entries.
+- `138..146` (8 B): Unresolved coordinate.
+- `154..267` (113 B): Unresolved view properties.
+
+## `drawing_view_header`
+
+Spec §14.4 · layout: byte offsets · size: 34 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 1 | 1 | `kind` | `u8` | little | spec | The view header stores |
+| 9 | 4 | `related_kind` | `u32` | little | spec | The view header stores |
+| 30 | 4 | `label_bytes` | `u32` | little | spec | The view header stores |
+
+Unstated regions:
+
+- `0..1` (1 B): Unresolved view properties.
+- `2..9` (7 B): Unresolved view properties.
+- `13..30` (17 B): Unresolved view properties.
+
+## `drawing_view_numeric`
+
+Spec §14.4 · layout: byte offsets · size: 104 B
+
+Offsets are relative to the numeric base after the two counted UTF-16LE strings and four unresolved bytes.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `diagonal_x` | `f64` | little | spec | The numeric base follows |
+| 32 | 8 | `diagonal_y` | `f64` | little | spec | The numeric base follows |
+| 64 | 8 | `diagonal_z` | `f64` | little | spec | The numeric base follows |
+| 72 | 8 | `x` | `f64` | little | spec | The numeric base follows |
+| 80 | 8 | `y` | `f64` | little | spec | The numeric base follows |
+| 96 | 8 | `scale` | `f64` | little | spec | The numeric base follows |
+
+Unstated regions:
+
+- `8..32` (24 B): Unresolved numeric fields.
+- `40..64` (24 B): Unresolved numeric fields.
+- `88..96` (8 B): Unresolved numeric fields.
+
+## `drawing_view_orientation`
+
+Spec §14.4 · layout: byte offsets · size: 373 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 50 | 8 | `numeric_base` | `f64` | little | spec | the numeric base is at body offset 50 |
+| 365 | 8 | `rotation` | `f64` | little | spec | body offset 365, in radians |
+
+Unstated regions:
+
+- `0..50` (50 B): View prefix.
+- `58..365` (307 B): Numeric prefix and unresolved view fields.
+
+## `variable_table_header`
+
+Spec §15.1 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `count` | `u32` | little | spec | It starts with a `u32` record count `n` and a `u32` |
+| 4 | 4 | `version` | `u32` | little | spec | version `1`. `n` records of 24 bytes follow: · value `1` |
+
+## `variable_record`
+
+Spec §15.1 · layout: byte offsets · size: 24 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `key` | `u32` | little | spec | \| 0 \| `u32` key \| |
+| 4 | 4 | `index` | `u32` | little | spec | \| 4 \| `u32` index \| |
+| 8 | 4 | `object` | `u32` | little | spec | \| 8 \| `u32` identifier of the cluster-0 `Double Value Object` that holds the variable \| |
+| 12 | 2 | `unit` | `u16` | little | spec | \| 12 \| `u16` unit type: `1` length in metres, `16` density, `58` unitless \| |
+| 14 | 2 | `reserved` | `u16` | little | spec | \| 14 \| `u16` zero \| · value `0` |
+| 16 | 8 | `value` | `f64` | little | spec | \| 16 \| `f64` value, equal to the value of the referenced object \| |
 
 ## `base_tab_slots`
 
