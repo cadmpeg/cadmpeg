@@ -1910,20 +1910,23 @@ impl FeatureWalker<'_> {
         {
             return None;
         }
-        if let Some(tail) = tail {
-            let found = self.resolve_tail(stored, tail)?;
-            if tail.assumed {
-                self.assumed_tail.set(true);
-            }
-            return Some(found);
-        }
-        let (kind, slots, inferred) = if asm_slot_direct {
-            (EntityKind::Face, vec![value], false)
+        let slot_resolution = if asm_slot_direct {
+            Some((EntityKind::Face, vec![value], false))
         } else {
-            let record = u32::try_from(value).ok()?;
-            self.slots
-                .resolve((self.stream, self.scope_record_index, record), expected)?
+            u32::try_from(value).ok().and_then(|record| {
+                self.slots
+                    .resolve((self.stream, self.scope_record_index, record), expected)
+            })
         };
+        if let Some(tail) = tail.filter(|tail| !tail.assumed || slot_resolution.is_none()) {
+            if let Some(found) = self.resolve_tail(stored, tail) {
+                if tail.assumed {
+                    self.assumed_tail.set(true);
+                }
+                return Some(found);
+            }
+        }
+        let (kind, slots, inferred) = slot_resolution?;
         let mut resolved = Vec::with_capacity(slots.len());
         for slot in slots {
             let entity =
