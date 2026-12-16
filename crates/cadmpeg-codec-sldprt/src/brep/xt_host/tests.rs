@@ -29,12 +29,12 @@ fn two_body_streams_of_one_site_mint_distinct_identities() {
     let decoded = super::decode_bodies(
         &ctx,
         &[
-            (
+            super::BodyStream::new(
                 &first,
                 &first_header,
                 cadmpeg_ir::stream_name!("parasolid@0"),
             ),
-            (
+            super::BodyStream::new(
                 &second,
                 &second_header,
                 cadmpeg_ir::stream_name!("parasolid@1"),
@@ -105,9 +105,16 @@ fn records_at_one_offset_of_two_streams_of_one_section_are_two_parts() {
         cadmpeg_ir::stream_name!("Config-0-FeatureBodies@0"),
         cadmpeg_ir::stream_name!("Config-0-FeatureBodies@20"),
     ] {
-        let decoded =
-            super::decode_bodies(&ctx, &[(&stream, &header, part_stream.clone())], &section)
-                .expect("the stream decodes");
+        let decoded = super::decode_bodies(
+            &ctx,
+            &[super::BodyStream::new(
+                &stream,
+                &header,
+                part_stream.clone(),
+            )],
+            &section,
+        )
+        .expect("the stream decodes");
         let [part] = &decoded.given_up[..] else {
             panic!("one record part: {:?}", decoded.given_up);
         };

@@ -282,6 +282,7 @@ pub fn picked<O: MemberOrder>(target: PickTarget) -> Selection<O> {
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             }])
             .expect("one pick"),
         ),

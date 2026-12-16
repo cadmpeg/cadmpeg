@@ -25,9 +25,11 @@ fn garbage_reports_supported_formats() {
         .args(["check", input.to_str().unwrap()])
         .assert()
         .code(2)
-        .stderr(predicate::str::contains(
-            "supported: FCStd, f3d, Inventor IPT/IAM, sldprt, CATPart, NX/Creo prt, Rhino 3DM, IGES, STEP",
-        ));
+        .stderr(
+            predicate::str::contains("supported formats: ").and(predicate::str::contains(
+                "`cadmpeg formats` lists their extensions",
+            )),
+        );
 }
 
 #[test]

@@ -402,7 +402,7 @@ pub(crate) struct NeutralFeature {
 
 pub(crate) fn neutral_parameter(native: &DesignParameter) -> NeutralParameter {
     NeutralParameter {
-        id: crate::ids::neutral_parameter_id(native),
+        id: crate::record_ids::neutral_parameter_id(native),
         name: native.name().to_owned(),
         expression: "10 mm".into(),
         value: None,
@@ -412,7 +412,7 @@ pub(crate) fn neutral_parameter(native: &DesignParameter) -> NeutralParameter {
 
 pub(crate) fn neutral_feature(scope: &DesignParameterScope) -> NeutralFeature {
     NeutralFeature {
-        id: crate::ids::neutral_feature_id(scope),
+        id: crate::record_ids::neutral_feature_id(scope),
         name: Some("Extrusion 2".into()),
         suppressed: Some(false),
         native_ref: None,
@@ -562,7 +562,7 @@ impl ColumnRecords for NeutralTargets<'_> {
         _column: &str,
         target: &crate::records::configuration::table::ColumnTarget,
     ) -> Option<(ParameterId, Option<Quantity>)> {
-        let id = crate::ids::neutral_parameter_id(self.targets.parameter(target)?);
+        let id = crate::record_ids::neutral_parameter_id(self.targets.parameter(target)?);
         let parameter = self
             .parameters
             .iter()
@@ -577,7 +577,7 @@ impl ColumnRecords for NeutralTargets<'_> {
     }
 
     fn feature(&self, _column: &str, scope: u32) -> Option<FeatureId> {
-        let id = crate::ids::neutral_feature_id(self.targets.scope(scope)?);
+        let id = crate::record_ids::neutral_feature_id(self.targets.scope(scope)?);
         self.features
             .iter()
             .any(|feature| feature.id == id)

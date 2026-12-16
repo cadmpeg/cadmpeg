@@ -286,6 +286,19 @@ impl DecodeContext<'_> {
             .0
     }
 
+    /// [`Self::fork_each_with`], with `beside` run meanwhile on the calling
+    /// thread as [`Self::fork_each_beside`] runs it.
+    pub fn fork_each_with_beside<'i, I: Sync, T: Send, B>(
+        &self,
+        options: impl Into<ForkSchedule>,
+        items: &'i [I],
+        weigh: impl Fn(&I) -> u64,
+        fork: impl Fn(&DecodeContext<'_>, &'i I) -> Option<T> + Sync,
+        beside: Option<impl FnOnce(&DecodeContext<'_>) -> Option<B>>,
+    ) -> (Vec<Forked<T>>, Option<Forked<B>>) {
+        self.fan_out(WorkerPool::global(), options, items, weigh, fork, beside)
+    }
+
     /// Runs the fan-out of [`Self::fork_each_with`] and `beside` on `pool`.
     fn fan_out<'i, I: Sync, T: Send, B>(
         &self,
@@ -332,8 +345,12 @@ impl DecodeContext<'_> {
         let (heavy, normal) = order.split_at(split);
         let items_fan_out = fan_out(items.len());
         let ran = Mutex::new(Vec::new());
-        let work = |order: &[usize], next: &AtomicUsize, inflight: Option<&Inflight>| {
-            let mut forks = Vec::new();
+        // Runs the next item of `order` that can still commit, and returns
+        // false when `order` has no item left.
+        let run_next = |order: &[usize],
+                        next: &AtomicUsize,
+                        inflight: Option<&Inflight>,
+                        forks: &mut Vec<Forked<T>>| {
             while let Some(&item) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
                 let gone = || items_fan_out.end.load(Ordering::Relaxed) <= item;
                 if gone() {
@@ -348,32 +365,74 @@ impl DecodeContext<'_> {
                 };
                 forks.extend(origin.run(&items_fan_out, item, |ctx| fork(ctx, &items[item])));
                 drop(admitted);
+                return true;
             }
+            false
+        };
+        let work = |order: &[usize], next: &AtomicUsize, inflight: Option<&Inflight>| {
+            let mut forks = Vec::new();
+            while run_next(order, next, inflight, &mut forks) {}
             lock(&ran).append(&mut forks);
         };
-        let beside = if normal.is_empty() && beside.is_none() {
-            None
-        } else {
-            let next = AtomicUsize::new(0);
+        let heavy_slots = schedule
+            .max_heavy_concurrent
+            .max(1)
+            .min(heavy.len())
+            .min(workers);
+        let beside = if schedule.heavy_order == HeavyOrder::Concurrent && !heavy.is_empty() {
+            // Every task takes a heavy item while fewer than `heavy_slots`
+            // run, and a normal item otherwise. A task ends once neither
+            // tier has an item it may take, which leaves its thread to the
+            // forks nested in the heavy items.
+            let next_heavy = AtomicUsize::new(0);
+            let running_heavy = AtomicUsize::new(0);
+            let next_normal = AtomicUsize::new(0);
             let inflight = options.max_inflight_weight.map(Inflight::new);
-            let run = || work(normal, &next, inflight.as_ref());
-            let helpers = normal.len().min(workers - usize::from(beside.is_none()));
-            workers_pool.join(helpers, &run, || {
+            let run = || {
+                let mut forks = Vec::new();
+                loop {
+                    if running_heavy.fetch_add(1, Ordering::Relaxed) < heavy_slots {
+                        let ran_heavy = run_next(heavy, &next_heavy, None, &mut forks);
+                        running_heavy.fetch_sub(1, Ordering::Relaxed);
+                        if ran_heavy {
+                            continue;
+                        }
+                    } else {
+                        running_heavy.fetch_sub(1, Ordering::Relaxed);
+                    }
+                    if !run_next(normal, &next_normal, inflight.as_ref(), &mut forks) {
+                        break;
+                    }
+                }
+                lock(&ran).append(&mut forks);
+            };
+            let tasks = heavy_slots + normal.len().min(workers - heavy_slots);
+            workers_pool.join(tasks - usize::from(beside.is_none()), &run, || {
                 let beside = beside.and_then(|task| origin.run(&fan_out(1), 0, task));
                 run();
                 beside
             })
+        } else {
+            let beside = if normal.is_empty() && beside.is_none() {
+                None
+            } else {
+                let next = AtomicUsize::new(0);
+                let inflight = options.max_inflight_weight.map(Inflight::new);
+                let run = || work(normal, &next, inflight.as_ref());
+                let helpers = normal.len().min(workers - usize::from(beside.is_none()));
+                workers_pool.join(helpers, &run, || {
+                    let beside = beside.and_then(|task| origin.run(&fan_out(1), 0, task));
+                    run();
+                    beside
+                })
+            };
+            if !heavy.is_empty() {
+                let next = AtomicUsize::new(0);
+                let run = || work(heavy, &next, None);
+                workers_pool.join(heavy_slots - 1, &run, run);
+            }
+            beside
         };
-        if !heavy.is_empty() {
-            let outer = schedule
-                .max_heavy_concurrent
-                .max(1)
-                .min(heavy.len())
-                .min(workers);
-            let next = AtomicUsize::new(0);
-            let run = || work(heavy, &next, None);
-            workers_pool.join(outer - 1, &run, run);
-        }
         let end = items_fan_out.end.load(Ordering::Relaxed);
         let mut slots: Vec<Option<Forked<T>>> = std::iter::repeat_with(|| None).take(end).collect();
         for forked in ran.into_inner().unwrap_or_else(PoisonError::into_inner) {
@@ -407,7 +466,8 @@ pub struct ForkOptions {
 impl ForkOptions {
     /// Run items weighing at least `threshold` after the other items. Only
     /// the first tier uses the weight limit. The second limits outer tasks
-    /// instead so that idle workers can take nested forks.
+    /// instead so that idle workers can take nested forks. See
+    /// [`ForkSchedule::with_concurrent_heavy`] to run both tiers at once.
     #[must_use]
     pub fn with_heavy_weight(self, threshold: u64) -> ForkSchedule {
         ForkSchedule {
@@ -422,9 +482,32 @@ impl ForkOptions {
 pub struct ForkSchedule {
     options: ForkOptions,
     heavy_weight: Option<u64>,
+    heavy_order: HeavyOrder,
     /// Most simultaneous second-tier tasks, clamped to at least one
     /// and at most the fan-out's worker count. Defaults to two.
     pub max_heavy_concurrent: usize,
+}
+
+/// When the second tier of a [`ForkSchedule`] starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeavyOrder {
+    /// Once every item of the first tier has run.
+    AfterNormal,
+    /// At once, beside the first tier.
+    Concurrent,
+}
+
+impl ForkSchedule {
+    /// Start the second tier at once: up to
+    /// [`Self::max_heavy_concurrent`] tasks take heavy items while the
+    /// others take the first tier's items, under its weight limit. A task
+    /// ends once neither tier has an item for it, so its thread can take
+    /// the forks nested in heavy items that still run.
+    #[must_use]
+    pub fn with_concurrent_heavy(mut self) -> Self {
+        self.heavy_order = HeavyOrder::Concurrent;
+        self
+    }
 }
 
 impl From<ForkOptions> for ForkSchedule {
@@ -432,6 +515,7 @@ impl From<ForkOptions> for ForkSchedule {
         Self {
             options,
             heavy_weight: None,
+            heavy_order: HeavyOrder::AfterNormal,
             max_heavy_concurrent: 2,
         }
     }
@@ -555,6 +639,17 @@ pub struct Forked<T> {
     /// What the item returned.
     pub value: T,
     trace: DecodeTrace,
+}
+
+impl<T> Forked<T> {
+    /// Transforms the forked result while preserving its execution trace.
+    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Forked<U> {
+        Forked {
+            item: self.item,
+            value: f(self.value),
+            trace: self.trace,
+        }
+    }
 }
 
 #[cfg(test)]

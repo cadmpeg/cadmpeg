@@ -756,6 +756,20 @@ fn decode_exchange_mode(
                 Vec::new(),
             ));
         }
+        if session
+            .ctx
+            .wants_native(crate::dialect::registry_ids::FORMAT)
+        {
+            session
+                .ir
+                .native
+                .namespace_mut(cadmpeg_ir::codec_id!("step"))
+                .set_arena(
+                    session.ctx,
+                    crate::native::LENGTH_UNITS_ARENA,
+                    std::slice::from_ref(&geometry.value.length_unit_record),
+                )?;
+        }
         source_fidelity.attach_native_unknown_records(
             &mut session.ir,
             "step",

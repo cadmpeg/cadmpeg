@@ -86,10 +86,12 @@ pub(crate) fn type_counts<'a>(
                             .is_some_and(|place| {
                                 place.list.0 == stream
                                     && place.list.1 == scope.record_index
-                                    && place.ordinal == ordinal
                                     && match record {
                                         Some(record) => place.owner_index == record,
-                                        None => has_role(parameter, "countU"),
+                                        None => {
+                                            place.ordinal == ordinal
+                                                && has_role(parameter, "countU")
+                                        }
                                     }
                             })
                 })
