@@ -1478,12 +1478,21 @@ fn shell(
             "the group of removed faces and the group of bodies are both read as operands",
         );
     }
+    let removes_nothing =
+        !source.read.groups(source.scope).iter().any(|group| {
+            group.role() == DesignOperandRole::ROLE_0X10 && !group.members().is_empty()
+        });
     let removed = match removed {
-        None if bodies.is_some() => {
+        None if bodies.is_some() && removes_nothing => {
             selections::selection(Vec::new()).unwrap_or_else(|_| selections::unread())
         }
         removed => {
-            let removed = source.members(removed, "the removed faces");
+            let operand = if removed.is_none() && !removes_nothing {
+                "the removed faces (DR-3805)"
+            } else {
+                "the removed faces"
+            };
+            let removed = source.members(removed, operand);
             match slots {
                 Some(slots) => expanded(removed, slots.tangent_chain, &mut native_options),
                 None => removed,

@@ -2,7 +2,9 @@
 //! Native history identity and classification tests.
 
 use crate::classification::TreeNodeRole;
-use crate::history::classify::{feature_tree_node_role, principal_plane_in_history};
+use crate::history::classify::{
+    feature_tree_node_role, principal_plane_in_history, scene_role_is_assumed,
+};
 use crate::history::enrich_scene_classes;
 use crate::history::project::neutral_feature_id;
 use crate::history::tests::{feature, feature_input_lane};
@@ -719,4 +721,49 @@ fn a_mate_reference_node_with_a_class_or_a_parameter_has_no_role() {
         .parameters
         .insert(cadmpeg_core::nonblank_literal!("D1"), "1".to_owned());
     assert_eq!(feature_tree_node_role(&roster[0], &roster), None);
+}
+
+#[test]
+fn a_light_with_a_reserved_source_id_has_no_assumed_role() {
+    let mut roster = [
+        ("7", "moDocsFolder_c"),
+        ("8", "moCommentsFolder_c"),
+        ("9", "moSolidBodyFolder_c"),
+        ("10", "moSurfaceBodyFolder_c"),
+    ]
+    .into_iter()
+    .zip(0..)
+    .map(|((source, class), ordinal)| {
+        let mut folder = feature("folder", Some(source), ordinal);
+        folder.input_class = Some(class.into());
+        folder
+    })
+    .collect::<Vec<_>>();
+    let mut reserved = feature("reserved", Some("13"), 4);
+    reserved.kind = "Directional".into();
+    let mut plain = feature("plain", Some("13"), 4);
+    plain.kind = "Directional".into();
+    roster.push(reserved.clone());
+    assert_eq!(
+        feature_tree_node_role(&reserved, &roster),
+        Some(TreeNodeRole::DirectionalLight)
+    );
+    assert!(!scene_role_is_assumed(&reserved, &roster));
+    assert!(scene_role_is_assumed(&plain, std::slice::from_ref(&plain)));
+}
+
+#[test]
+fn scene_type_roles_require_empty_classless_records_and_ignore_names() {
+    let mut node = feature("Gerichtet1", Some("91"), 0);
+    assert_eq!(feature_tree_node_role(&node, &[]), None);
+    node.kind = "Gerichtet1".into();
+    assert_eq!(
+        feature_tree_node_role(&node, &[]),
+        Some(TreeNodeRole::DirectionalLight)
+    );
+    node.input_class = Some("moExtrusion_c".into());
+    assert_eq!(feature_tree_node_role(&node, &[]), None);
+    node.input_class = None;
+    node.text = Some("operand".into());
+    assert_eq!(feature_tree_node_role(&node, &[]), None);
 }
