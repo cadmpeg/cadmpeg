@@ -375,7 +375,7 @@ pub(crate) fn ambiguous_thin_join_operation(
 
 /// The operation that the lanes state of the extrusion `record`, which
 /// replaces a join by default only where its trailer is complete, and whether
-/// a lane states it by a form code that also occurs on the other operation.
+/// every lane states it by a form code that also occurs on the other operation.
 fn lane_operation(
     record: &Feature,
     lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
@@ -407,7 +407,7 @@ fn lane_operation(
     let (first, mut assumed) = operations.next()?;
     operations
         .all(|(operation, lane_assumed)| {
-            assumed |= lane_assumed;
+            assumed &= lane_assumed;
             operation == first
         })
         .then_some((first, assumed))
@@ -428,8 +428,8 @@ pub(crate) fn extrusion_operation_of(
 }
 
 /// An operation established by a lane, excluding the history type token, and
-/// whether a form code that also occurs on the other operation states it. The
-/// history type token outranks such a form code.
+/// whether every lane states it by a form code that also occurs on the other
+/// operation. The history type token outranks such a form code.
 pub(crate) fn extrusion_lane_operation_of(
     record: &Feature,
     records: &[Feature],
