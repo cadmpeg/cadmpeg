@@ -1768,25 +1768,29 @@ fn face_domain(index: &ModelIndex<'_>, faces: &[&Face]) -> Option<[[f64; 2]; 2]>
 #[derive(Clone, Copy)]
 enum ExactCarrier<'ir> {
     /// A transversal intersection of two solved surfaces.
-    Intersection([&'ir SurfaceGeometry; 2]),
+    Intersection([crate::eval::SectionSupport<'ir>; 2]),
     /// The contact of a constant blend with its solved support `side`.
     BlendRail {
-        supports: [&'ir SurfaceGeometry; 2],
+        supports: [crate::eval::SectionSupport<'ir>; 2],
         side: usize,
         radius: f64,
     },
     /// A constant blend's crossing with a solved surface that is not a support.
     BlendCap {
-        supports: [&'ir SurfaceGeometry; 2],
+        supports: [crate::eval::SectionSupport<'ir>; 2],
         radius: f64,
-        other: &'ir SurfaceGeometry,
+        other: crate::eval::SectionSupport<'ir>,
     },
 }
 
 impl ExactCarrier<'_> {
     fn has_free_form_surface(&self) -> bool {
-        let is_free_form = |surface: &&SurfaceGeometry| {
-            matches!(surface.solved(), Some(SolvedSurfaceGeometry::Nurbs(_)))
+        let is_free_form = |surface: &crate::eval::SectionSupport<'_>| match surface {
+            crate::eval::SectionSupport::Surface(geometry) => {
+                matches!(geometry.solved(), Some(SolvedSurfaceGeometry::Nurbs(_)))
+            }
+            crate::eval::SectionSupport::Sweep { .. } => true,
+            crate::eval::SectionSupport::Edge(_) => false,
         };
         match self {
             Self::Intersection(supports) | Self::BlendRail { supports, .. } => {
@@ -1806,7 +1810,16 @@ fn exact_carrier<'ir>(
     let [first, second] = context.sides();
     let solved = |surface: &SurfaceId| {
         let geometry = &index.surfaces(surface.as_str(), StandardIndex)?.geometry;
-        geometry.solved().map(|_| geometry)
+        if geometry.solved().is_some() {
+            Some(crate::eval::SectionSupport::Surface(geometry))
+        } else {
+            match crate::eval::support_geometry(EvaluationAdmission::Standard, index, surface)
+                .ok()?
+            {
+                support @ crate::eval::SectionSupport::Sweep { .. } => Some(support),
+                _ => None,
+            }
+        }
     };
     let first = first.surface.as_ref()?;
     let second = second.surface.as_ref()?;
@@ -1835,10 +1848,18 @@ fn exact_carrier<'ir>(
     let other_geometry = solved(other)?;
     let radius = signed_radius.get().abs();
     Some(
-        match supports
-            .iter()
-            .position(|support| support.solved() == other_geometry.solved())
-        {
+        match [support_a, support_b].iter().position(|support| {
+            if *support == other {
+                return true;
+            }
+            let a = index
+                .surfaces(support.as_str(), StandardIndex)
+                .and_then(|s| s.geometry.solved());
+            let b = index
+                .surfaces(other.as_str(), StandardIndex)
+                .and_then(|s| s.geometry.solved());
+            a.is_some() && a == b
+        }) {
             Some(side) => ExactCarrier::BlendRail {
                 supports,
                 side,
