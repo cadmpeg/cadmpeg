@@ -10,8 +10,12 @@
 pub(crate) mod hole_wizard_data_header {
     /// Record length in bytes. Spec §Extrusion feature objects.
     pub(crate) const LEN: usize = 18;
-    /// Offset of `diameter` (`f64`, little-endian). Spec §Extrusion feature objects.
-    pub(crate) const DIAMETER: usize = 6;
+    /// Offset of `end_condition` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const END_CONDITION: usize = 0;
+    /// Offset of `zero` (`u16`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const ZERO: usize = 4;
+    /// Stated value of `zero` (`u16`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_VALUE: u16 = 0x0000;
     /// Offset of `one` (`u32`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const ONE: usize = 14;
     /// Stated value of `one` (`u32`). Spec §Extrusion feature objects.

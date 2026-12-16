@@ -28,8 +28,9 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 6 | `native_cell` | `bytes[6]` | n/a | spec | six native bytes |
-| 6 | 8 | `diameter` | `f64` | little | spec | a little-endian f64 diameter slot |
+| 0 | 4 | `end_condition` | `u32` | little | spec | a little-endian u32 end condition |
+| 4 | 2 | `zero` | `u16` | little | spec | u16 `0`, a little-endian f64 depth · value `0` |
+| 6 | 8 | `depth` | `f64` | little | spec | a little-endian f64 depth |
 | 14 | 4 | `one` | `u32` | little | spec | and little-endian u32 `1` · value `1` |
 
 ## `hole_wizard_catalog_tail`

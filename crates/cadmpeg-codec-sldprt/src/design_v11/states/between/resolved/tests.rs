@@ -194,6 +194,25 @@ fn a_list_that_a_piece_and_a_face_of_merged_faces_carry_names_neither() {
 }
 
 #[test]
+fn a_hole_start_face_resolves_only_in_a_matching_input_state() {
+    let hole = operation(
+        "hole",
+        json!({
+            "positions": {"kind": "placed", "value": []},
+            "start": picks(&[2]),
+            "shape": {"kind": "bore"},
+            "series": []
+        }),
+    );
+    let (resolved_hole, _) = resolved(&hole, &cube(&FACES)).unwrap();
+    let value = json::to_value(resolved_hole).unwrap();
+    let face = &value["value"]["start"]["picks"]["value"][0]["resolved"][0];
+    assert_eq!(face["kind"], "face");
+    assert!(face["value"].as_str().unwrap().ends_with("#top"));
+    assert!(resolved(&hole, &cube(&[])).is_none());
+}
+
+#[test]
 fn a_list_that_two_faces_carry_names_neither() {
     let state = cube(&[("front", 3), ("back", 3)]);
     assert_eq!(one(&dome(&[3]), &state), None);

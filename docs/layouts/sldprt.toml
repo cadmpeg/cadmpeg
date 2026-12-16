@@ -27,19 +27,26 @@ size = 18
 endianness = "little"
 
 [[record.field]]
-name = "native_cell"
+name = "end_condition"
 offset = 0
-type = "bytes[6]"
+type = "u32"
 source = "spec"
-anchor = "six native bytes"
-endianness = "n/a"
+anchor = "a little-endian u32 end condition"
 
 [[record.field]]
-name = "diameter"
+name = "zero"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "u16 `0`, a little-endian f64 depth"
+value = 0
+
+[[record.field]]
+name = "depth"
 offset = 6
 type = "f64"
 source = "spec"
-anchor = "a little-endian f64 diameter slot"
+anchor = "a little-endian f64 depth"
 
 [[record.field]]
 name = "one"

@@ -559,6 +559,11 @@ impl Resolve<'_> {
                     self.picks("kind.value.fixed", &mut convert.fixed)?;
                 }
             }
+            FeatureOperation::Hole(hole) => {
+                if let Some(start) = &mut hole.start {
+                    self.picks("start", start)?;
+                }
+            }
             FeatureOperation::Thread(thread) => self.picks("face", &mut thread.face)?,
             FeatureOperation::Thicken(thicken) => self.picks("faces", &mut thicken.faces)?,
             FeatureOperation::Offset(offset) => {

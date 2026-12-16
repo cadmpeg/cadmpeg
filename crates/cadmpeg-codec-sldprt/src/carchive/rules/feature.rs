@@ -8029,7 +8029,7 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
         reader.p = at;
     }
     reader.ptr(Some(PMARK))?;
-    let data_header = hole_data::read_header(reader)?;
+    hole_data::read_header(reader)?;
     reader.cstring()?;
     reader.cstring()?;
     reader.u32()?;
@@ -8047,7 +8047,9 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     reader.u32()?;
     reader.u32()?;
     reader.cstring()?;
-    reader.expect_zeros(4, "hole list u32 0")?;
+    if !matches!(reader.u32()?, 0 | 2) {
+        return Err(bad("hole list word"));
+    }
     let n2 = reader.u32()?;
     if n2 > 4096 {
         return Err(bad("hole instance count"));
@@ -8083,8 +8085,6 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
         ("type", V::from(ftype)),
         ("size", V::from(size)),
         ("description", V::from(desc)),
-        ("diameter", V::from(data_header.diameter)),
-        ("header_native", V::Bytes(data_header.native.to_vec())),
         ("catalog_native", V::Bytes(catalog_data.to_vec())),
         ("instances", list(inst)),
     ]))
