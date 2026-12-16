@@ -58,8 +58,9 @@ or zlib-member byte count is zero holds an empty stream, as does such a frame
 of the chained-section form. Decoders retain the wrapper bytes and
 apply semantic parsers to the inflated bytes.
 
-A compound stream named `Config-<N>-Body` stores its Parasolid transmit
-(§3.3) as one PKWARE Data Compression Library implode member. The member
+In a part with no partition stream, the decoder reads a compound stream
+named `Config-<N>-Body` as one PKWARE Data Compression Library implode member
+that holds a Parasolid transmit (§3.3, CM-21). The member
 starts with a two-byte header: the literal mode at +0 and the dictionary code
 at +1. Literal mode `0` stores each literal in 8 bits; literal mode `1` codes
 each literal with the fixed literal code. Dictionary code `4`, `5` or `6`
@@ -97,11 +98,12 @@ length (16 symbols)    02 23 24 35 26 17
 distance (64 symbols)  02 14 35 e6 f7 97 f8
 ```
 
-The `Config-<N>-Body` stream holds the member at +0, or a u32 LE byte count
-at +0 and the member at +4 (CM-20). The decoder reads the counted form when
-the member at +4 explodes to exactly the count, and the member at +0
-otherwise. It retains the stream bytes and applies semantic parsers to the
-exploded bytes.
+The decoder reads the member at +4 after a u32 LE byte count at +0 when it
+explodes to exactly the count, and otherwise the member at +0 (CM-20). When
+the member at +0 does not explode and the member at +4 explodes to a length
+other than the count, it reads the member at +4 with the loss
+`sldprt/container.body-count-mismatch`. It retains the stream bytes and
+applies semantic parsers to the exploded bytes.
 
 Native block payloads that carry wrapped Parasolid streams use a chained-section
 form. The payload is a sequence of sections, with optional zero padding inside
@@ -444,7 +446,8 @@ A compound stream's bytes are the sectors its chain reaches through the
 sectors its size requires. Two streams whose chains reach one sector are
 both given up, and so is a stream whose chain reaches a sector of the
 compound structure; every other stream is read. A `Config-<N>-Body` stream
-whose implode member does not explode to its transmit (§1) is given up as a
+read as an implode member (§1) in which neither the member at +4 nor the
+member at +0 explodes is given up as a
 `compound-stream` part with the loss `record.unreadable`. A given-up stream keeps the
 bytes of the sectors its chain reached before it stopped. A native block
 that a ZIP central entry names and whose DEFLATE member, size or CRC fails is
@@ -3291,12 +3294,11 @@ An XT node index is unique within one stream (`parasolid.md` §1). A model ident
 ### 3.3 Feature-local bodies
 
 `Contents/Config-<N>-Partition` holds the current bodies of configuration
-`N`. In a part with no partition stream, the compound stream
-`Contents/Config-<N>-Body` holds the bodies of configuration `N` as one
-imploded transmit (§1). That transmit takes the role of the partition: it is
-the site of configuration `N` (§3.2), it holds no deltas, and its description
-can name neither partition nor deltas. In a part with a partition stream, the
-partitions hold the bodies of every configuration. The partition of the active configuration holds the document's current
+`N`. In a part with no partition stream, the decoder reads the exploded
+transmit of the compound stream `Contents/Config-<N>-Body` (§1) in the role
+of the partition: it is the site of configuration `N` (§3.2), with no deltas
+(CM-21). In a part with a partition stream, the decoder reads the bodies of
+every configuration from the partitions. The partition of the active configuration holds the document's current
 model. The partition of each other configuration holds that configuration's
 model, in a site namespace of its own (§3.2); its bodies belong to that
 configuration alone. A body that only the partitions of configurations
