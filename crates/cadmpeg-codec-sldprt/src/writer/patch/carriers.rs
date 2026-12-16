@@ -27,7 +27,7 @@ use crate::history::parameters::{
 };
 use crate::native::SldprtNative;
 use crate::records::{FeatureInputScalarRole, FeatureSource};
-use crate::resolved_features::suppression::{self, Field};
+use crate::resolved_features::suppression;
 
 /// A request to rewrite one serialized object name.
 ///
@@ -376,34 +376,86 @@ impl Patcher<'_> {
         }
     }
 
-    /// Writes the suppression `flag` to the record of `feature`.
+    /// Writes the suppression `flag` of `feature` as the base suppression.
+    ///
+    /// The flag of the active configuration's lane carries the base where the
+    /// lane gives it and the feature tree does not suppress the feature;
+    /// otherwise the feature tree carries it, and it then holds in every
+    /// configuration. Each lane whose flag is the old base takes the new one.
+    /// A configuration whose own suppression is then the base states none.
     pub(super) fn write_suppressed(
         &mut self,
         feature: &Feature,
         flag: bool,
     ) -> Result<(), Unwritable> {
         let (history, at) = self.feature_record(feature)?;
-        let record = &mut self.native.feature_histories[history].features[at];
-        record.suppressed = flag;
+        let record = &self.native.feature_histories[history].features[at];
+        let tree = record.suppressed;
         let object = record.source_id.and_then(FeatureSource::value);
-        // The lane of each configuration that builds or suppresses the
-        // feature as the base does follows the base (`sldprt.md` §2.3).
-        let (Some(object), Some(Dimension::Literal(base))) = (object, &feature.suppressed) else {
-            return Ok(());
-        };
         let lanes = configuration_lane_assignments(
             self.source.configurations.iter().map(Configuration::slot),
             &self.native.feature_input_lanes,
-        );
-        for (_, lane) in lanes {
-            let lane = &mut self.native.feature_input_lanes[lane];
-            let Some(Field::At(field)) = suppression::fields(lane).get(&object).copied() else {
+        )
+        .into_iter()
+        .map(|(configuration, lane)| {
+            let field = object.and_then(|object| {
+                suppression::fields(&self.native.feature_input_lanes[lane])
+                    .get(&object)
+                    .copied()
+                    .flatten()
+            });
+            (
+                self.source.configurations[configuration].active,
+                lane,
+                field,
+            )
+        })
+        .collect::<Vec<_>>();
+        let lane_carried = !tree
+            && lanes
+                .iter()
+                .any(|(active, _, field)| *active && field.is_some());
+        let overrides = || {
+            self.replayed
+                .design
+                .configurations
+                .iter()
+                .filter_map(|configuration| configuration.overrides.features.get(&feature.id))
+        };
+        if !lane_carried && flag && overrides().any(|own| own.suppressed == Some(false)) {
+            return Err(
+                "the feature tree carries the suppression, which then holds in every \
+                 configuration, and a configuration builds the feature"
+                    .into(),
+            );
+        }
+        if !lane_carried {
+            self.native.feature_histories[history].features[at].suppressed = flag;
+        }
+        if let Some(Dimension::Literal(base)) = feature.suppressed {
+            for (_, lane, field) in lanes {
+                let Some(field) = field else {
+                    continue;
+                };
+                let payload = &mut self.native.feature_input_lanes[lane].native_payload;
+                let stored = payload.get_mut(field..field + 2);
+                if let Some(stored) =
+                    stored.filter(|stored| **stored == u16::from(base).to_le_bytes())
+                {
+                    stored.copy_from_slice(&u16::from(flag).to_le_bytes());
+                }
+            }
+        }
+        for configuration in &mut self.replayed.design.configurations {
+            let features = &mut configuration.overrides.features;
+            let Some(own) = features.get_mut(&feature.id) else {
                 continue;
             };
-            let stored = lane.native_payload.get_mut(field..field + 2);
-            if let Some(stored) = stored.filter(|stored| **stored == u16::from(*base).to_le_bytes())
-            {
-                stored.copy_from_slice(&u16::from(flag).to_le_bytes());
+            if own.suppressed == Some(flag) {
+                own.suppressed = None;
+                if own.definition.is_none() {
+                    features.remove(&feature.id);
+                }
             }
         }
         Ok(())
