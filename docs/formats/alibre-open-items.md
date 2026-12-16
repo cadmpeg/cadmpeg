@@ -126,6 +126,8 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Need.** A coincident mate with the aligned sense and a mate with the second operand flipped, to compare the logicals at attributes 3 to 6 and 8; a distance mate with a negative distance; a mate on an edge, a cone, a sphere, or a face of a feature that is not an extrusion or a hole, to read the signature that names it; a part whose faces carry a record with an integer other than 3 after the second zero; an angle mate whose second operand is flipped, to state which of the angle and its supplement the mate holds.
 
+**Operand saves needed.** Save an assembly with one mate on a member origin plane, then replace that operand with an offset datum plane. Repeat with an origin axis and a derived axis. Save each state with its component parts and a STEP export. Save separate mates on a split face, a sketch line, and an edge, before and after a parameter edit that changes the referenced feature. Include a suppressed component and a nested member. These saves must distinguish datum GUID lookup, member ownership, and persistent topology selection. A meaning without corpus evidence remains unmapped.
+
 ### ALB-10. Component references and document streams of an assembly
 
 **Question.** How are the records of `CONSTITUENTS` framed, and what do the integers after the document GUID mean?

@@ -497,3 +497,18 @@ fn an_assembly_with_one_configuration_states_no_design_configuration() {
     let bare = decode_with(ASM_REPEAT, &Files::corpus());
     assert!(bare.ir().design.scopes.is_empty());
 }
+
+#[test]
+fn a_concentric_mate_without_readable_placements_stays_unresolved() {
+    let patched = swap(
+        M02A,
+        "CARTESIAN_TRANSFORMATION_OPERATOR_3D",
+        "XARTESIAN_TRANSFORMATION_OPERATOR_3D",
+    );
+    assert_ne!(patched, M02A);
+    let result = decode_with(&patched, &Files::corpus());
+    assert!(joints(&result).is_empty());
+    let losses = unresolved(&result);
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].contains("no rigid placement to state the axes in"));
+}
