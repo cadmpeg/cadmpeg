@@ -276,7 +276,8 @@ fn offsets_scope(reversed: bool) -> DesignParameterScope {
                 "offset_one_owner_record_index": 20, "offset_two_owner_record_index": 24,
                 "reversed": reversed
             },
-            "tangency_weight_owner_record_index": 30
+            "tangency_weight_owner_record_index": 30,
+            "tangent_chain": true
         }]
     }))
 }

@@ -864,9 +864,10 @@ fn weighted_two_offset_set_reads_both_offsets_the_weight_and_the_reversal() {
             &owners,
         )
     };
-    for (byte, reversed) in [(0, false), (1, true)] {
+    for (byte, reversed, flag, tangent_chain) in [(0, false, 1, true), (1, true, 0, false)] {
         bytes[set_at + layout::DISTANCE_REVERSAL] = byte;
-        let set = read(&bytes).unwrap().sets.remove(0);
+        bytes[set_at + layout::FLAG] = flag;
+        let mut set = read(&bytes).unwrap().sets.remove(0);
         assert_eq!(
             set.law,
             DesignFilletSetLaw::Asymmetric {
@@ -876,8 +877,14 @@ fn weighted_two_offset_set_reads_both_offsets_the_weight_and_the_reversal() {
             }
         );
         assert_eq!(set.tangency_weight_owner_record_index, Some(WEIGHT));
+        assert_eq!(set.tangent_chain, Some(tangent_chain));
         assert!(set.options_match_law());
+        set.tangent_chain = None;
+        assert!(!set.options_match_law());
     }
+    bytes[set_at + layout::FLAG] = 2;
+    assert!(read(&bytes).is_none());
+    bytes[set_at + layout::FLAG] = 0;
     bytes[set_at + layout::DISTANCE_REVERSAL] = 2;
     assert!(read(&bytes).is_none());
     bytes[set_at + layout::DISTANCE_REVERSAL] = 0;

@@ -160,8 +160,9 @@ impl DesignFilletSet {
                 && self.curvature_continuity.is_none();
         }
         let asymmetric = matches!(self.law, DesignFilletSetLaw::Asymmetric { .. });
-        (asymmetric || self.tangency_weight_owner_record_index.is_some())
-            && self.tangent_chain.is_some() != self.law.has_implicit_ordinal()
+        let weighted = self.tangency_weight_owner_record_index.is_some();
+        let stores_flag = !self.law.has_implicit_ordinal() || (asymmetric && weighted);
+        (asymmetric || weighted) && self.tangent_chain.is_some() == stores_flag
     }
 }
 

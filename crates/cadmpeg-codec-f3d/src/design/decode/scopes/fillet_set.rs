@@ -439,10 +439,13 @@ fn extended_set(
     let window = bytes.get(start..window_end)?;
     let len = next_indexed_record_offset(window, INDEXED_HEADER_LEN)?;
     let frame = window.get(..len)?;
-    let (group_record_index, law, weight) = match frame.len() {
-        asymmetric::LEN => asymmetric_set(frame)?,
-        weighted::LEN => weighted_offsets_set(frame)?,
-        variable::LEN => variable_set(frame)?,
+    let ((group_record_index, law, weight), tangent_chain) = match frame.len() {
+        asymmetric::LEN => (asymmetric_set(frame)?, None),
+        weighted::LEN => {
+            let (set, tangent_chain) = weighted_offsets_set(frame)?;
+            (set, Some(tangent_chain))
+        }
+        variable::LEN => (variable_set(frame)?, None),
         _ => return None,
     };
     let mut named = std::collections::HashSet::new();
@@ -462,7 +465,7 @@ fn extended_set(
         group_record_index,
         law,
         tangency_weight_owner_record_index: weight,
-        tangent_chain: None,
+        tangent_chain,
         curvature_continuity: None,
     })
 }
@@ -503,7 +506,7 @@ fn asymmetric_set(frame: &[u8]) -> Option<(u32, DesignFilletSetLaw, Option<u32>)
     ))
 }
 
-fn weighted_offsets_set(frame: &[u8]) -> Option<(u32, DesignFilletSetLaw, Option<u32>)> {
+fn weighted_offsets_set(frame: &[u8]) -> Option<((u32, DesignFilletSetLaw, Option<u32>), bool)> {
     use weighted as layout;
     let zero_runs = [
         (layout::ZERO_RUN_10_AT_11, layout::FORM_MARKER),
@@ -517,14 +520,18 @@ fn weighted_offsets_set(frame: &[u8]) -> Option<(u32, DesignFilletSetLaw, Option
         (layout::ZERO_RUN_4_AT_103, layout::LEN),
     ];
     if frame.get(layout::FORM_MARKER) != Some(&layout::FORM_MARKER_VALUE)
-        || !matches!(frame.get(layout::FLAG), Some(0 | 1))
         || !zero_runs
             .iter()
             .all(|&(start, end)| frame[start..end].iter().all(|&byte| byte == 0))
     {
         return None;
     }
-    Some((
+    let tangent_chain = match frame.get(layout::FLAG)? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let set = (
         marked_record_reference(frame, layout::EDGE_GROUP_REFERENCE)?,
         DesignFilletSetLaw::Asymmetric {
             offset_one_owner_record_index: marked_record_reference(
@@ -545,7 +552,8 @@ fn weighted_offsets_set(frame: &[u8]) -> Option<(u32, DesignFilletSetLaw, Option
             frame,
             layout::TANGENCY_WEIGHT_OWNER_REFERENCE,
         )?),
-    ))
+    );
+    Some((set, tangent_chain))
 }
 
 fn variable_set(frame: &[u8]) -> Option<(u32, DesignFilletSetLaw, Option<u32>)> {
