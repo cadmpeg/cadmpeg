@@ -110,18 +110,20 @@ fn missing_or_changed_endpoint_revisions_do_not_supply_history_geometry() {
     records.pop();
     assert!(sample(&records).is_none());
     let mut records = fixture();
-    let tokens = std::sync::Arc::make_mut(&mut records[4].tokens);
-    tokens[3] = Token::Position([12.0, 0.0, 0.0]);
+    records[4].tokens.with_mut(|tokens| {
+        tokens[3] = Token::Position([12.0, 0.0, 0.0]);
+    });
     assert!(sample(&records).is_none());
 }
 
 #[test]
 fn reversed_carrier_uses_its_stored_parameterization() {
     let mut records = fixture();
-    let tokens = std::sync::Arc::make_mut(&mut records[0].tokens);
-    tokens[4] = Token::Double(-1.0);
-    tokens[6] = Token::Double(-5.0);
-    tokens[9] = Token::True;
+    records[0].tokens.with_mut(|tokens| {
+        tokens[4] = Token::Double(-1.0);
+        tokens[6] = Token::Double(-5.0);
+        tokens[9] = Token::True;
+    });
     let value = sample(&records).expect("reversed");
     assert_eq!(value.interior.as_raw(), &Point3::new(70.0, 0.0, 0.0));
     assert_eq!(value.tangent.as_raw(), &Vector3::new(-1.0, 0.0, 0.0));
@@ -461,7 +463,9 @@ fn ellipse_revisions_that_the_vertices_do_not_prove_stay_unresolved() {
     assert!(revision_of(&ellipse_records(&spec)).is_none());
     // A carrier with subset flags or another record family.
     let mut records = ellipse_records(&arc());
-    std::sync::Arc::make_mut(&mut records[5].tokens)[7] = Token::True;
+    records[5].tokens.with_mut(|tokens| {
+        tokens[7] = Token::True;
+    });
     assert!(revision_of(&records).is_none());
     let mut records = ellipse_records(&arc());
     records[5].name = "intcurve".into();
@@ -555,8 +559,9 @@ fn ellipse_range_endpoints_bound_the_carrier_parameter_of_the_edge() {
 /// and tolerant with these three tolerance slots in centimetres.
 fn tolerant_start(offset_cm: f64, slots: Option<[f64; 3]>) -> Vec<Record> {
     let mut records = bounded_arc(false, &[Token::False, Token::False]);
-    let tokens = std::sync::Arc::make_mut(&mut records[3].tokens);
-    tokens[3] = Token::Position([3.0 + offset_cm, 2.0, 3.0]);
+    records[3].tokens.with_mut(|tokens| {
+        tokens[3] = Token::Position([3.0 + offset_cm, 2.0, 3.0]);
+    });
     if let Some(slots) = slots {
         records[1].name = "tvertex".into();
         let mut tokens = records[1].tokens.to_vec();

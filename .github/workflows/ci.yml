@@ -22,9 +22,9 @@ permissions:
 # running push run and replaces the push run already queued, and the `changes`
 # job widens the queued run to every commit since the last successful push run.
 # The nightly and dispatched runs use the ref group, so a merge does not cancel
-# the nightly full gate. A re-run of a push run gets its own group: Cut release
-# re-runs a cancelled bump-commit run, and that re-run must not cancel the run
-# of the newer main head, or be cancelled by it.
+# the nightly full gate. A re-run of a push run gets its own group: a re-run of
+# an older commit's run must not cancel the run of the newer main head, or be
+# cancelled by it.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name != 'push' && github.ref || github.run_attempt == '1' && 'push' || format('push-{0}-{1}', github.sha, github.run_attempt) }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
@@ -581,8 +581,8 @@ jobs:
 
   # Byte-level codecs are the code most likely to break across platforms.
   # Temporarily restricted to the nightly run and manual dispatch so macOS
-  # and Windows test runners do not sit on the push-to-main / Cut release
-  # critical path while GitHub's hosted macOS pool is capacity-constrained.
+  # and Windows test runners do not sit on the push-to-main critical path
+  # while GitHub's hosted macOS pool is capacity-constrained.
   cross-platform:
     needs: changes
     if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !cancelled() && needs.changes.result != 'cancelled' && (needs.changes.result != 'success' || needs.changes.outputs.full == 'true') }}
