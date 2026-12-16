@@ -982,6 +982,24 @@ fn a_temporary_axis_with_two_handle_words_holds_an_address_and_sixteen_zero_byte
 }
 
 #[test]
+fn a_temporary_axis_with_two_handle_words_before_9000_holds_eight_zero_bytes() {
+    for version in [7000, 8000] {
+        for address in [0x1130, 0x1b58, 0x1f40] {
+            let bytes = temp_axis(&handle_pair_block(address, 8), 7);
+            assert_eq!(
+                read_temp_axis(&bytes, version),
+                Ok(bytes.len()),
+                "{version} {address}"
+            );
+        }
+    }
+    let wide = temp_axis(&handle_pair_block(0x1f40, 16), 7);
+    assert_ne!(read_temp_axis(&wide, 8000), Ok(wide.len()));
+    let narrow = temp_axis(&handle_pair_block(0x1f40, 8), 7);
+    assert!(matches!(read_temp_axis(&narrow, 9000), Err(Stop::Bad(_))));
+}
+
+#[test]
 fn a_temporary_axis_with_three_handle_words_still_reads() {
     let bytes = temp_axis(&handle_triple_block(), 7);
     assert_eq!(read_temp_axis(&bytes, 9000), Ok(bytes.len()));
