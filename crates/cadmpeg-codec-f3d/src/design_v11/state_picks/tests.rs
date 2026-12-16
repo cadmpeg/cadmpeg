@@ -1061,6 +1061,132 @@ mod tail_bodies {
         assert_eq!(outcome.resolved, [None]);
         assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
     }
+
+    #[test]
+    fn a_solved_pair_of_a_stateless_scope_binds_the_body_its_creator_generates() {
+        let mut case = Case::new(history(&[], &[5, 6]));
+        case.consumer_state = None;
+        case.pairs = vec![pair(0, 7, Some("f3d:brep:entity#6"), false)];
+        let outcome = case.run();
+        assert_eq!(outcome.resolved, [Some(body(6))]);
+        assert!(outcome.losses.is_empty(), "{:?}", outcome.losses);
+        assert!(outcome.pick_errors.is_empty(), "{:?}", outcome.pick_errors);
+        assert!(outcome
+            .marks
+            .iter()
+            .any(|mark| mark.field.ends_with(".resolved") && mark.exactness == Exactness::Derived));
+    }
+
+    #[test]
+    fn a_combine_operand_with_body_node_binds_in_ambiguous_multi_history_document() {
+        use crate::records::feature::combine::{
+            BooleanKind, DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
+            DesignCombineOperation, DesignCombineTools,
+        };
+        use crate::records::feature::scope::DesignScopePayloadMut;
+
+        let history_b = "f3d:asset/Breps.BlobParts/BREP.b.smbh:asm-history#2";
+        let first_history = history(&[], &[5, 6]);
+        let mut second_history = history(&[], &[5, 6]);
+        second_history.id = history_b.to_owned();
+        let histories = [first_history, second_history];
+        let creator = with_states(scope_at(DesignFeatureKind::Split, CREATOR), 1, 0);
+        let mut consumer = with_states(scope_at(DesignFeatureKind::Combine, SCOPE), 2, 1);
+        let DesignScopePayloadMut::Combine(combine_slot) = consumer.payload_mut() else {
+            panic!("Combine payload");
+        };
+        combine_slot.operation = Some(DesignCombineOperation {
+            form: DesignCombineForm::OperandLists,
+            target_record_index: 120,
+            target_body_node: None,
+            operation: BooleanKind::Join,
+            operation_offset: 8,
+            keep_tools: false,
+            keep_tools_offset: 12,
+            destination: DesignCombineDestination::TargetComponent,
+            tools: DesignCombineTools {
+                first: DesignCombineBodySelection {
+                    record_index: 121,
+                    external_identity: None,
+                    legacy_external_identity: None,
+                    body_node: Some(DesignCombineBodyNode {
+                        record_index: 30,
+                        body_entity_suffix: 7,
+                        creating_scope_record_index: CREATOR,
+                    }),
+                },
+                additional: Vec::new(),
+            },
+            created_body_nodes: Vec::new(),
+            consumed_body_nodes: Vec::new(),
+        });
+        let mut document = Document::new([consumer.clone(), creator.clone()]);
+        let mut binding_b = pair(0, 7, Some("f3d:brep/b.smbh/brep:entity#6"), false);
+        let mut wire_b = DesignBodyBindingWire::from(binding_b.clone());
+        wire_b.blob_name = "BREP.b.smbh".into();
+        binding_b = DesignBodyBinding::try_from(wire_b).unwrap();
+        document.records.design_body_bindings = vec![binding_b];
+        let operation = document.stated().operation;
+        let creator_id = crate::record_ids::neutral_feature_id(&creator);
+        let mut held = Topology::default();
+        for id in [
+            "f3d:brep/a.smbh/brep:entity#6",
+            "f3d:brep/b.smbh/brep:entity#6",
+        ] {
+            let mut b = cadmpeg_ir::examples::unit_cube()
+                .unwrap()
+                .geometry
+                .bodies
+                .remove(0);
+            b.id = BodyId::mint(id).unwrap();
+            held.bodies.push(b);
+        }
+        let features = vec![
+            feature(
+                creator_id.as_str(),
+                Some(&creator.id),
+                FeatureOperation::unresolved(OperationFamily::Extrude),
+            ),
+            feature(
+                crate::record_ids::neutral_feature_id(&consumer).as_str(),
+                Some(&consumer.id),
+                operation,
+            ),
+        ];
+        let (mut ir, scope_def) = base_ir(features, Some((&creator_id, held)));
+        let mut records = document.records;
+        records.histories.extend(histories);
+        let mut scope_histories = HashMap::new();
+        scope_histories.insert(creator.id.clone(), history_b.to_owned());
+        let mut marks = Vec::new();
+        let mut losses = Vec::new();
+        resolve(
+            &mut ir,
+            &records,
+            &scope_def,
+            &Inputs {
+                scope_histories: &scope_histories,
+                body_tails: &[],
+                bound_move_faces: &BTreeSet::new(),
+            },
+            &mut marks,
+            &mut losses,
+        )
+        .unwrap();
+        let FeatureOperation::Combine(combine) =
+            &ir.design.features.last().unwrap().definition.operation
+        else {
+            panic!("expected Combine");
+        };
+        assert_eq!(
+            picks(&combine.tools)[0].resolved,
+            Some(vec![EntityRef::Body(
+                BodyId::mint("f3d:brep/b.smbh/brep:entity#6").unwrap()
+            )])
+        );
+        assert!(losses.is_empty(), "{losses:?}");
+        assert!(unstored::pick_errors(&ir).is_empty());
+    }
 }
 
 mod loft_sections;
