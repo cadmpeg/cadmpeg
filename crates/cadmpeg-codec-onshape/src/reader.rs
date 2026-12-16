@@ -781,7 +781,7 @@ fn studio_in(
         eid,
         &timeline_vars,
         &mut history,
-        &mut sources.ambiguous_variables,
+        &mut sources,
         report,
     );
     let mut assumed_sides = std::collections::BTreeSet::new();

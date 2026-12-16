@@ -1217,3 +1217,10 @@ or `external.member-missing`), projecting `RefTarget::External` against a
 `history.variable-ambiguous` and block downstream binding. Final snapshots in
 `variables.json` and `featurescript.json` never satisfy an earlier unavailable
 forward reference.
+
+The Part Studio table lists the variables that `assignVariable` features
+assign and the variables that no feature assigns. `position` of a variable
+with no owner is its row in that table. An assigned variable that the table
+does not list, or that two features assign, has no `position`. Without a
+captured table, `position` of an assigned variable is the position of its
+feature in the history.

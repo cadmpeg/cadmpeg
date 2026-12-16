@@ -45,6 +45,7 @@ pub(super) fn project(
         .filter_map(|source| assignment(source, parameters))
         .collect();
     let (variables, barriers) = variables(sources, parameters, &assignments);
+    let position = positions(sources, parameters);
     let mut texts = Vec::new();
     let projected = parameters
         .iter()
@@ -69,7 +70,7 @@ pub(super) fn project(
                 }
                 *binding
             };
-            let projected = project_one(parameter, scope, &resolve);
+            let projected = project_one(parameter, position(parameter), scope, &resolve);
             if matches!(
                 projected.definition,
                 ParameterDefinition::Expression(Expression::Source { .. })
@@ -80,6 +81,35 @@ pub(super) fn project(
         })
         .collect();
     (projected, texts)
+}
+
+/// Whether a feature assigns `parameter` as a variable of the scope.
+fn assigned(parameter: &Parameter) -> bool {
+    parameter.owner.is_none() && parameter.row.timeline.is_some()
+}
+
+/// The place of each parameter in its owner's list, or in the scope's.
+///
+/// The captured variable table is the list of the scope's variables. It also
+/// holds the variables that features assign, so such a variable takes its row
+/// there. Without a table the assignments are the list, in feature order.
+fn positions<'a>(
+    sources: &'a Sources<'_>,
+    parameters: &'a [Parameter],
+) -> impl Fn(&Parameter) -> Option<usize> + 'a {
+    let mut uses: BTreeMap<&str, usize> = BTreeMap::new();
+    for parameter in parameters.iter().filter(|parameter| assigned(parameter)) {
+        *uses.entry(parameter.name.as_str()).or_default() += 1;
+    }
+    move |parameter| {
+        if sources.variable_rows.is_empty() || !assigned(parameter) {
+            return Some(parameter.row.index);
+        }
+        // The table has one row for a name that two features assign.
+        (uses.get(parameter.name.as_str()) == Some(&1))
+            .then(|| sources.variable_rows.get(&parameter.name).copied())
+            .flatten()
+    }
 }
 
 /// The variable an assignment states whose value the reader does not admit.
@@ -131,6 +161,7 @@ fn assignment(source: &super::Source<'_>, parameters: &[Parameter]) -> Option<Pa
 /// `resolve` gives.
 fn project_one<'a>(
     parameter: &Parameter,
+    position: Option<usize>,
     scope: &ProductDefinitionId,
     resolve: &impl Fn(&str) -> Option<Variable<'a>>,
 ) -> DesignParameter {
@@ -240,7 +271,7 @@ fn project_one<'a>(
         id: parameter.id.clone(),
         scope: scope.clone(),
         owner: parameter.owner.clone().map(ParameterOwner::Feature),
-        position: u32::try_from(row.index).ok(),
+        position: position.and_then(|index| u32::try_from(index).ok()),
         name: NonBlankString::new(parameter.name.clone()),
         unit: unit.filter(|unit| {
             unit.0
