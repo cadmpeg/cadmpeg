@@ -1459,7 +1459,15 @@
           "edge": "alibre:brep:entity#36",
           "id": "alibre:brep:entity#23",
           "owner_loop": "alibre:brep:entity#8",
-          "pcurves": [],
+          "pcurves": [
+            {
+              "parameter_range": [
+                -1.0000000001358904,
+                -7.31144797483374e-11
+              ],
+              "pcurve": "alibre:brep:entity#38"
+            }
+          ],
           "radial_next": "alibre:brep:entity#22",
           "sense": "forward"
         },
@@ -1467,7 +1475,15 @@
           "edge": "alibre:brep:entity#40",
           "id": "alibre:brep:entity#24",
           "owner_loop": "alibre:brep:entity#8",
-          "pcurves": [],
+          "pcurves": [
+            {
+              "parameter_range": [
+                4.4463731307953225e-11,
+                1.0000000000797844
+              ],
+              "pcurve": "alibre:brep:entity#41"
+            }
+          ],
           "radial_next": "alibre:brep:entity#39",
           "sense": "forward"
         },
@@ -2798,6 +2814,78 @@
                 0.0
               ],
               "wrapper_reversed": false
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "degree": 1,
+            "kind": "nurbs",
+            "knots": [
+              -1.0000000001358904,
+              -1.0000000001358904,
+              -7.31144797483374e-11,
+              -7.31144797483374e-11
+            ],
+            "periodic": false,
+            "poles": {
+              "kind": "polynomial",
+              "points": [
+                {
+                  "u": 0.0,
+                  "v": 1.0000000001358904
+                },
+                {
+                  "u": 0.0,
+                  "v": 7.31144866872313e-11
+                }
+              ]
+            }
+          },
+          "id": "alibre:brep:entity#38",
+          "metadata": {
+            "form": {
+              "uv_offset": [
+                0.0,
+                0.0
+              ]
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "degree": 1,
+            "kind": "nurbs",
+            "knots": [
+              4.4463731307953225e-11,
+              4.4463731307953225e-11,
+              1.0000000000797844,
+              1.0000000000797844
+            ],
+            "periodic": false,
+            "poles": {
+              "kind": "polynomial",
+              "points": [
+                {
+                  "u": 1.0,
+                  "v": 4.446373824684713e-11
+                },
+                {
+                  "u": 1.0,
+                  "v": 1.0000000000797844
+                }
+              ]
+            }
+          },
+          "id": "alibre:brep:entity#41",
+          "metadata": {
+            "form": {
+              "uv_offset": [
+                0.0,
+                0.0
+              ]
             },
             "kind": "general"
           }
@@ -5877,18 +5965,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "geometry.pcurve-undecoded",
-            "kind": "geometry_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "2 coedge(s) name a pcurve record with no decodable 2D carrier; those coedges carry no pcurve. Source kinds: pcurve=2",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.presentation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
@@ -6610,6 +6686,11 @@
           "stream": "alibre:SAB_DATA",
           "tag": "coedge"
         },
+        "alibre:brep:entity#38": {
+          "offset": 7527,
+          "stream": "alibre:SAB_DATA",
+          "tag": "pcurve"
+        },
         "alibre:brep:entity#39": {
           "offset": 7583,
           "stream": "alibre:SAB_DATA",
@@ -6624,6 +6705,11 @@
           "offset": 7642,
           "stream": "alibre:SAB_DATA",
           "tag": "edge"
+        },
+        "alibre:brep:entity#41": {
+          "offset": 7769,
+          "stream": "alibre:SAB_DATA",
+          "tag": "pcurve"
         },
         "alibre:brep:entity#42": {
           "offset": 7825,
@@ -6883,7 +6969,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "3dc7363b74127571c29d2206afce6211e7c4256965222fc42dfee580238007f5",
+    "content_digest": "5382d47586a81b200fa6e66b2bc6dfc22370c976a23bde8c309c3b0209f00426",
     "decode_digest": "3d546126b54b07fd2c03b5f3c9ba1f8a409d1dec335bffabd842ac08cdf42f57",
     "file_digests": {},
     "retained_records": {

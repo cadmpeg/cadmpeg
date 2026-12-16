@@ -688,15 +688,67 @@ fn pcurve_for_selector_recursive(
                     }
                 }
             }
-            return None;
+            return spring_spline_support_pcurve(toks, slot, table)
+                .map(|pcurve| Ok((pcurve, false)));
         }
     }
     if has_typed_construction {
-        return None;
+        return spring_spline_support_pcurve(toks, slot, table).map(|pcurve| Ok((pcurve, false)));
     }
     (slot == 1)
         .then(|| direct_pcurve_after_curve(toks))?
         .map(|pcurve| Ok((pcurve, true)))
+}
+
+/// The pcurve in `slot` of a cache-first spring curve whose support in that
+/// slot is a spline that the record names by subtype-table index.
+///
+/// The record states the pcurve in the parameters of that spline, also when
+/// the spline has no decoded carrier and the members after the two pcurves do
+/// not read.
+fn spring_spline_support_pcurve(
+    toks: &[Token],
+    slot: usize,
+    table: &SubtypeTable,
+) -> Option<PcurveNurbs> {
+    let marker = crate::nurbs::toks::find_owned_intcurve_subtype(toks, "spring_int_cur")?;
+    let mut cur = Cur::at(toks, marker + 2);
+    PositiveI64::new(cur.take_long()?)?;
+    if cur.take_enum()? != 0 {
+        return None;
+    }
+    let (_, end) = curve_block(toks, cur.pos())?;
+    cur.set_pos(end);
+    cur.take_f64()?;
+    let mut spline_supports = [false; 2];
+    for spline in &mut spline_supports {
+        match cur.take_ident()? {
+            "null_surface" => {}
+            "spline" => {
+                cur.take_bool()?;
+                let scope = crate::nurbs::toks::subtype_span(toks, cur.pos())?;
+                let [Token::Ident(name), Token::Long(index)] = scope.interior() else {
+                    return None;
+                };
+                if name != "ref" {
+                    return None;
+                }
+                table.span(usize::try_from(*index).ok()?)?;
+                cur.set_pos(cur.pos() + scope.tokens().len());
+                for _ in 0..4 {
+                    cur.take_optional_range_value()?;
+                }
+                *spline = true;
+            }
+            _ => return None,
+        }
+    }
+    let pcurves = [
+        nullable_embedded_pcurve(&mut cur)?.value(),
+        nullable_embedded_pcurve(&mut cur)?.value(),
+    ];
+    spline_supports.get(slot)?.then_some(())?;
+    pcurves.into_iter().nth(slot)?
 }
 
 /// Return the sole record-level subtype-table reference of an untyped wrapper.

@@ -22,9 +22,17 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What do the leading integer, flags, four doubles, and vector after the curve bounds of `skinsur` state, and how do they select section matching and end conditions?
 
-**Known.** The two-section form starts with an integer, three flags, and the integer 2. Each section stores four doubles of `-1`, its section parameter (0 or 1), a `straight` descriptor (position, vector, scalar) or an `ellipse` descriptor (position, two vectors, scalar), two optional curve bounds, a vector, `null_surface`, a double 0, `null_law`, and `null_pcurve`. An integer 0 and an enum 0 precede the solved `nubs` block; its fit tolerance and six zero array counts close the subtype. The cache-fit tolerance is separate from the header `resabs`. The decoder carries the fitted block as the face carrier and keeps the construction untyped (`alibre/geometry.procedural-surface-untyped`). The coedge pcurves decode from `exppc` blocks or from the selected support slot of a summary `parcur` construction.
+**Known.** The two-section form starts with an integer, three flags, and the integer 2. Each section stores four doubles of `-1`, its section parameter (0 or 1), a `straight` descriptor (position, vector, scalar) or an `ellipse` descriptor (position, two vectors, scalar), two optional curve bounds, a vector, `null_surface`, a double 0, `null_law`, and `null_pcurve`. An integer 0 and an enum 0 precede the solved `nubs` block; its fit tolerance and six zero array counts close the subtype. The cache-fit tolerance is separate from the header `resabs`. The decoder carries the fitted block as the face carrier. It states a ruled surface when the fitted block is linear in `v` (`alibre.md` §2.5), and keeps the construction untyped (`alibre/geometry.procedural-surface-untyped`) in each other case. The three booleans are false, true, and false, the four doubles are -1, the vector is zero, and the law name is `null_law` in every loft that reads. The coedge pcurves decode from `exppc` blocks or from the selected support slot of a summary `parcur` construction.
 
 **Need.** A loft between two sections with a known profile, saved with each guide and tangency control changed in turn, with the leading integer, section flags, four doubles, vector, and law name compared against the controls.
+
+### ALB-21. Spring curve members after the parameter curves
+
+**Question.** What do the members of a `blndsprngcur` record after its two parameter curves state?
+
+**Known.** In `varfillet_revolve.AD_PRT` the second parameter curve is `nullbs`. Two doubles of -1, two false booleans, three integers 0, a double -1, an enum 2, a false boolean, and a true or false boolean follow it. This sequence is not the cache-first tail of `asm.md` §6.3. The decoder reads the two supports and the two parameter curves for the coedge that selects one, and keeps the curve construction untyped.
+
+**Need.** Save variable fillets that differ in one end condition, and a constant fillet that ends on a spring curve. Compare the members after the parameter curves.
 
 ## 2. Feature history
 
