@@ -598,7 +598,8 @@ fn a_draft_whose_text_is_no_angle_is_unread_unless_it_holds_the_depth() {
 }
 
 /// The solid takes a reversal back where it contradicts it, adds one where
-/// it confirms it, and otherwise the reversal of a join is stated.
+/// it confirms it, and otherwise the reversal of a join, with one direction
+/// or two, is stated.
 #[test]
 fn an_extrude_travels_as_its_record_and_its_solid_state() {
     let reversed = Some(Dimension::Literal(true));
@@ -621,7 +622,14 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
             normal(reversed.clone()),
         ),
         (BooleanOp::Cut, true, &one, &blind, None, normal(None)),
-        (BooleanOp::Join, true, &two, &both, None, normal(None)),
+        (
+            BooleanOp::Join,
+            true,
+            &two,
+            &both,
+            None,
+            normal(Some(Dimension::Literal(true))),
+        ),
         (
             BooleanOp::Join,
             true,
@@ -674,15 +682,50 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
             expected.is_none()
         );
         assert_eq!(boss.extrude.direction, expected, "{start:?}");
-        let flagged = joins && reversal && matches!(termination, Termination::Blind { .. });
+        let flagged = joins && reversal;
         assert_eq!(
             boss.noted(SldprtLossCode::FeatureExtrudeReversalAssumed),
             flagged && start.is_none()
         );
         assert_eq!(
             boss.noted(SldprtLossCode::FeatureExtrudeReversalContradicted),
-            flagged && start == Some(0.0)
+            flagged && start.is_some() && expected == normal(None)
         );
+    }
+}
+
+/// A two-direction cut without a stored travel takes the side of its first
+/// depth from its reversal flag, as a one-direction cut does: flag `0`
+/// travels against the profile normal and flag `1` along it.
+#[test]
+fn the_flag_sets_the_first_side_of_a_two_direction_cut() {
+    let two = Termination::BlindTwoDirections {
+        depth_m: None,
+        second: SecondDirection::Blind { depth_m: None },
+    };
+    for (reversal, expected) in [(false, Some(Dimension::Literal(true))), (true, None)] {
+        let boss = boss(&[("D1", "4"), ("D2", "6")], None, |objects, record| {
+            objects.operations.insert(record.to_owned(), BooleanOp::Cut);
+            objects.end_specs.insert(
+                record.to_owned(),
+                EndSpec {
+                    outside: false,
+                    start: None,
+                    termination: Some(two.clone()),
+                    reversed: Some(reversal),
+                    travel: None,
+                    start_offset: None,
+                },
+            );
+        });
+        assert_eq!(
+            boss.extrude.direction,
+            Some(ExtrudeDirection::ProfileNormal { reversed: expected }),
+            "{reversal}"
+        );
+        assert!(!boss.unread("the side of a reversed cut"));
+        let (start, end) = ends(&boss);
+        assert!(boss.holds(end, "D1") && boss.holds(start, "D2"));
     }
 }
 
