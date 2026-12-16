@@ -176,6 +176,9 @@ pub(crate) fn state_member_poses(
                     && (scope_member.is_none() || instance_scopes.get(id) != scope_member.as_ref())
             };
             for (idx, local) in majority_targets(ir, &resolved, &connectors, &parents, foreign)? {
+                if protected.contains(&ir.model.occurrences[idx].id) {
+                    continue;
+                }
                 moved.entry(idx).or_default().push((scope_id, local));
             }
             continue;
