@@ -755,3 +755,18 @@ fn a_description_without_a_body_role_frames_and_a_deltas_description_does_not() 
     .unwrap()
     .is_none());
 }
+
+#[test]
+fn geometric_owner_base_fields_keep_both_geometry_links() {
+    use crate::test_support::parasolid::sequence::{sequence_of, F};
+
+    let (bytes, _) = sequence_of(&[(141, 2, vec![F::P(3), F::P(4), F::P(5), F::P(6)])]);
+    let parsed = PrimaryRecords::read(&bytes).unwrap().unwrap();
+    assert!(parsed.is_terminated());
+    let node = parsed.nodes().next().unwrap();
+    assert_eq!(node.kind(), 141);
+    assert_eq!(node.pointer("owner"), Some(3));
+    assert_eq!(node.pointer("next"), Some(4));
+    assert_eq!(node.pointer("previous"), Some(5));
+    assert_eq!(node.pointer("shared_geometry"), Some(6));
+}

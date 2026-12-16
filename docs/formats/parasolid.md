@@ -580,6 +580,15 @@ list is `n_entries, index_map_offset, next_block, entries[count]`. Its
 variable count precedes the XMT identity; `next_block` is independent of the
 counted entries. These node names correspond to types 70 and 74.
 
+The base GEOMETRIC_OWNER (type 141) list is `owner, next, previous,
+shared_geometry`. All four fields are status-framed pointers. `next` and
+`previous` target class 141. `owner` and `shared_geometry` target the
+geometry union, class 1003; neither field has a fixed surface, curve, or
+point type. These links do not contain a carrier payload. The links alone
+do not establish that the referenced geometry has transferred. The reader
+keeps the family loss and names each linked type that has no emitted point,
+surface, curve, or pcurve carrier, with separate owner and shared-link counts.
+
 The SWEPT_SURF (type 67) `owner` targets the SURFACE_OWNER union, pointer
 class 1007; it is not a fixed BODY reference. Its `sense` is positive `2b` or
 negative `2d`.

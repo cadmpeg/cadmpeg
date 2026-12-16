@@ -190,6 +190,7 @@ fn loss_facts_keep_their_channel_order() {
         stream: 1,
         kind: 9,
         count: 1,
+        untransferred_links: Vec::new(),
     });
     facts.native.push(XtLoss::CarrierBlendSubtypeAssumed {
         stream: 2,
@@ -201,7 +202,8 @@ fn loss_facts_keep_their_channel_order() {
         [XtLoss::PrimaryFamilyUnread {
             stream: 1,
             kind: 9,
-            count: 1
+            count: 1,
+            ..
         }]
     ));
     assert!(matches!(
@@ -216,6 +218,7 @@ fn loss_facts_keep_their_channel_order() {
         stream: 1,
         kind: 9,
         count: 2,
+        untransferred_links: Vec::new(),
     });
     assert_eq!(facts.primary.len(), 2);
 }
@@ -482,4 +485,27 @@ fn a_late_spun_support_binds_its_pcurve_as_the_angle_then_the_profile_parameter(
     };
     assert_eq!(line.origin().as_raw(), &Point2::new(0.5, 0.25));
     assert_eq!(line.direction().as_raw(), &Point2::new(0.0, 1.0));
+}
+
+#[test]
+fn geometric_owner_losses_name_only_links_without_carriers() {
+    use crate::test_support::parasolid::sequence::{sequence_of, F};
+
+    let point = vec![F::I(0), F::P(1), F::P(1), F::P(1), F::P(1), F::V([0.0; 3])];
+    let (bytes, _) = sequence_of(&[
+        (29, 3, point.clone()),
+        (29, 4, point),
+        (141, 2, vec![F::P(3), F::P(1), F::P(1), F::P(4)]),
+        (141, 5, vec![F::P(1); 4]),
+    ]);
+    let primary = crate::records::PrimaryRecords::read(&bytes).unwrap().unwrap();
+    assert_eq!(
+        super::untransferred_owner_links(&primary, |id| id == 3),
+        [("shared_geometry", 29, 1)]
+    );
+    assert!(super::untransferred_owner_links(&primary, |_| true).is_empty());
+    assert_eq!(
+        super::untransferred_owner_links(&primary, |_| false),
+        [("owner", 29, 1), ("shared_geometry", 29, 1)]
+    );
 }

@@ -663,7 +663,7 @@ fn decode_parsed<'a>(
     mut parsed: ParsedStreams<'a>,
 ) -> Result<Result<XtDecode, XtRefused>, CodecError> {
     let mut body_node_ids = BTreeMap::new();
-    let primary_facts: Vec<XtLoss> = parsed.primary_facts();
+    let mut primary_facts: Vec<XtLoss> = parsed.primary_facts();
     let mut state = DecodeState {
         ir: CadIr::empty(),
         annotations: AnnotationBuilder::new(),
@@ -772,6 +772,7 @@ fn decode_parsed<'a>(
                     source_stream: StreamHandle::new(part_stream.name.clone()),
                 },
                 part_stream,
+                &mut primary_facts,
             )?;
         }
     }
@@ -951,6 +952,7 @@ fn decode_stream(
     budgets: &DecodeBudgets<'_>,
     pass: &StreamPass<'_, '_>,
     part_stream: &PartStream,
+    primary_facts: &mut [XtLoss],
 ) -> Result<(), CodecError> {
     // The stream projects into its own model, so every per-stream pass
     // scans only the stream's entities. The model joins the accumulated
@@ -1070,6 +1072,27 @@ fn decode_stream(
         topology_projection,
         (intersection_starts, &stated_lanes),
     )?;
+    if let Some(primary) = parsed.primary(pass.si) {
+        let missing = untransferred_owner_links(primary, |id| {
+            carriers.points_by_xmt.contains_key(&id)
+                || carriers.surfaces_by_xmt.contains_key(&id)
+                || carriers.curves_by_xmt.contains_key(&id)
+                || carriers.pcurves_by_xmt.contains_key(&id)
+        });
+        for fact in primary_facts {
+            if let XtLoss::PrimaryFamilyUnread {
+                stream,
+                kind: 141,
+                untransferred_links,
+                ..
+            } = fact
+            {
+                if *stream == pass.si {
+                    untransferred_links.clone_from(&missing);
+                }
+            }
+        }
+    }
     retain_stream_record(state, pass, first_surface, first_curve)?;
     // A lane the stream's later passes completed copies to a
     // parameterization-equivalent side.
@@ -1088,6 +1111,33 @@ fn decode_stream(
     )?
     .unwrap_or_else(|never| match never {});
     Ok(())
+}
+
+fn untransferred_owner_links(
+    primary: &crate::records::PrimaryRecords<'_>,
+    transferred: impl Fn(u32) -> bool,
+) -> Vec<(&'static str, u16, usize)> {
+    if !primary.nodes().any(|node| node.kind() == 141) {
+        return Vec::new();
+    }
+    let nodes: BTreeMap<_, _> = primary.nodes().map(|node| (node.index(), node)).collect();
+    let mut counts = BTreeMap::new();
+    for node in primary.nodes().filter(|node| node.kind() == 141) {
+        for role in ["owner", "shared_geometry"] {
+            let Some(id) = node.pointer(role).filter(|id| *id != 1) else {
+                continue;
+            };
+            let target = nodes.get(&id);
+            if !target.is_some_and(|node| transferred(node.index())) {
+                let kind = target.map_or(0, crate::records::primary::Node::kind);
+                *counts.entry((role, kind)).or_insert(0_usize) += 1;
+            }
+        }
+    }
+    counts
+        .into_iter()
+        .map(|((role, kind), count)| (role, kind, count))
+        .collect()
 }
 
 /// Give up each NURBS or surface record of the stream that states no

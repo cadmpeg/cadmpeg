@@ -35,6 +35,7 @@ fn an_unread_node_family_is_a_family_not_transferred() {
         stream: 0,
         kind: 9_999,
         count: 3,
+        untransferred_links: Vec::new(),
     });
     assert_eq!(code, SldprtLossCode::GeometryFamilyNotTransferred);
     assert_eq!(
@@ -188,4 +189,17 @@ fn an_unusable_mesh_carrier_is_a_mesh_body_not_transferred_loss() {
     });
     assert_eq!(code, SldprtLossCode::GeometryMeshBodyNotTransferred);
     assert!(message.starts_with("MESH at stream byte 64 "), "{message}");
+}
+
+#[test]
+fn geometric_owner_loss_names_the_missing_link_geometry() {
+    let (code, message) = mapped(&XtLoss::PrimaryFamilyUnread {
+        stream: 0,
+        kind: 141,
+        count: 1,
+        untransferred_links: vec![("shared_geometry", 52, 1)],
+    });
+    assert_eq!(code, SldprtLossCode::GeometryFamilyNotTransferred);
+    assert!(message.contains("GEOMETRIC_OWNER (141)"));
+    assert!(message.contains("1 shared_geometry link(s) to CONE (52) have no emitted carrier"));
 }

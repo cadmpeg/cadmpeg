@@ -401,7 +401,13 @@ pub(crate) fn xt_loss(
             stream,
             kind,
             count,
+            untransferred_links,
         } => {
+            if !untransferred_links.is_empty() {
+                return NxLossCode::PrimaryFamilyUnread.note(format!(
+                    "parasolid#{stream}: {fact}; exact Source bytes remain retained."
+                ));
+            }
             let family = cadmpeg_parasolid::records::node_type::name(*kind).map_or_else(
                 || format!("node type {kind}"),
                 |name| format!("{name} ({kind})"),
@@ -764,6 +770,7 @@ mod tests {
             stream: 2,
             kind: 10,
             count: 3,
+            untransferred_links: Vec::new(),
         });
         assert_eq!(
             note.code.local_code(),
@@ -776,6 +783,7 @@ mod tests {
             stream: 0,
             kind: 999,
             count: 1,
+            untransferred_links: Vec::new(),
         });
         assert!(
             unnamed.message.contains("node type 999"),
@@ -845,6 +853,7 @@ mod tests {
                     stream: 1,
                     kind: 10,
                     count: 2,
+                    untransferred_links: Vec::new(),
                 },
                 NxLossCode::PrimaryFamilyUnread,
             ),
