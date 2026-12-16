@@ -142,6 +142,26 @@ fn rule_names_a_stated_scope_when_the_navigator_does_not_parse() {
 }
 
 #[test]
+fn a_rule_with_one_positive_relief_value_states_it_and_keeps_the_zero_native() {
+    for (zero, name) in [(6, "relief_width"), (7, "relief_length")] {
+        let mut records = records(0.0);
+        for record in &mut records {
+            if record.0 == zero {
+                record.1 = 0.0;
+            }
+        }
+        let result = base_tab(0.002, 2.0, Some(variable_table(12, &records)));
+        assert_eq!(errors(&result), Vec::<String>::new());
+        let rule = &result.ir().design.sheet_metal_rules[0];
+        let relief = rule.bend.relief.as_ref().unwrap();
+        assert_eq!(relief.width.is_none(), zero == 6);
+        assert_eq!(relief.depth.is_none(), zero == 7);
+        assert!(length_option(&rule.native_options, name).abs() <= EPS_VALUE);
+        assert!(codes(&result).contains(&"sheet-metal.relief-unstated".to_owned()));
+    }
+}
+
+#[test]
 fn twelve_records_state_a_rule() {
     let result = base_tab(0.002, 2.0, Some(variable_table(12, &records(0.0))));
     let rules = &result.ir().design.sheet_metal_rules;
@@ -162,6 +182,15 @@ fn twelve_records_state_a_rule() {
         panic!("expected a literal relief width");
     };
     assert!((width.get() - 1.0).abs() <= EPS_VALUE);
+    let Some(Dimension::Literal(depth)) = &relief.depth else {
+        panic!("expected a literal relief depth");
+    };
+    assert!((depth.get() - 4.0).abs() <= EPS_VALUE);
+    assert!(!rule
+        .native_options
+        .iter()
+        .any(|(key, _)| key.as_str() == "solidedge:relief_length"));
+    assert!(!codes(&result).contains(&"sheet-metal.relief-unstated".to_owned()));
     let Some(BendAllowance::KFactor(Dimension::Literal(factor))) = &rule.allowance else {
         panic!("expected a K-factor allowance");
     };
@@ -169,7 +198,6 @@ fn twelve_records_state_a_rule() {
     assert!((length_option(&rule.native_options, "minimum_arc_length") - 5.0).abs() <= EPS_VALUE);
     assert!((length_option(&rule.native_options, "bend_deduction") - 6.0).abs() <= EPS_VALUE);
     assert!((length_option(&rule.native_options, "bend_allowance") - 7.0).abs() <= EPS_VALUE);
-    assert!((length_option(&rule.native_options, "relief_length") - 4.0).abs() <= EPS_VALUE);
     assert!(
         (length_option(&rule.native_options, "deviational_tolerance") - 0.1).abs() <= EPS_VALUE
     );

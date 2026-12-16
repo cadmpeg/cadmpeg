@@ -179,15 +179,27 @@ fn rule(
         .filter(|v| *v > 0.0)
         .and_then(|metres| PositiveLength::new(metres * MM_PER_M))
         .map(|radius| Dimension::Literal(NonNegativeLength::from(radius)));
-    let relief = values[RELIEF_WIDTH]
-        .filter(|v| *v > 0.0)
-        .and_then(positive)
-        .map(|width| Relief {
-            shape: None,
-            width: Some(width),
-            width_ratio: None,
-            depth: None,
-        });
+    let width = values[RELIEF_WIDTH].and_then(positive);
+    let depth = values[RELIEF_LENGTH].and_then(positive);
+    let mut unstated = Vec::new();
+    for (field, what, name, index) in [
+        (&width, "relief width", "relief_width", RELIEF_WIDTH),
+        (&depth, "relief length", "relief_length", RELIEF_LENGTH),
+    ] {
+        if let (None, Some(value)) = (field, values[index]) {
+            losses.push(SolidEdgeLossCode::SheetMetalReliefUnstated.note(format!(
+                "the {what} {value} is not a positive length, which the relief of the rule cannot \
+                 hold; it stays the native option {name}"
+            )));
+            unstated.push((name, index));
+        }
+    }
+    let relief = (width.is_some() || depth.is_some()).then_some(Relief {
+        shape: None,
+        width,
+        width_ratio: None,
+        depth,
+    });
     let method = values[BEND_METHOD];
     let allowance = match (method, values[NEUTRAL_FACTOR]) {
         (Some(code), Some(factor)) if is(code, METHOD_NEUTRAL_FACTOR) => {
@@ -244,8 +256,10 @@ fn rule(
         ("deviational_tolerance", DEVIATIONAL_TOLERANCE),
         ("bend_deduction", BEND_DEDUCTION),
         ("bend_allowance", BEND_ALLOWANCE),
-        ("relief_length", RELIEF_LENGTH),
-    ] {
+    ]
+    .into_iter()
+    .chain(unstated)
+    {
         if let (Some(key), Some(length)) = (option_key(name), values[index].and_then(millimetres)) {
             native_options.insert(key, NativeOption::Length(Dimension::Literal(length)));
         }
