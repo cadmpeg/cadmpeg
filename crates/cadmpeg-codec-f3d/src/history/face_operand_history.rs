@@ -562,14 +562,19 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             recipe_face = stale_reference_face(operand, topology, recipe_index)?;
             reading = RecipeReading::StaleReference;
         }
-        if recipe_face.is_none() && has_extrude_face_group {
+        if recipe_face.is_none()
+            && (has_extrude_face_group
+                || scope.kind() == crate::records::feature::scope::DesignFeatureKind::DeleteFace)
+        {
             recipe_face = recipe_index.resolve_every_name(operand);
             reading = RecipeReading::EveryName;
         }
     }
     if scope.kind() == crate::records::feature::scope::DesignFeatureKind::DeleteFace {
-        operand.resolved_face_slots = recipe_face.into_iter().collect();
-        return Ok(());
+        if let Some(face) = recipe_face {
+            select_recipe_face(operand, face, reading, withdrawals);
+            return Ok(());
+        }
     }
     if let Some(recipe_record_index) = recipe_record_indices.get(operand.recipe_id.as_str()) {
         operand.candidate_faces =
@@ -776,6 +781,17 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             } else {
                 direct
             }
+        }
+        crate::records::feature::scope::DesignScopePayload::DeleteFace => {
+            crate::design::face_resolve::resolve_surface_delete_face_history_set(operand)
+                .or_else(|| {
+                    crate::design::face_resolve::resolve_bounded_face_history_candidates(operand)
+                        .filter(|slots| {
+                            !slots.is_empty()
+                                && slots.iter().all(|slot| changed_faces.contains(slot))
+                        })
+                })
+                .unwrap_or_default()
         }
         _ => {
             let direct =

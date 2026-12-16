@@ -271,10 +271,10 @@ impl From<DesignSurfacePatchRecipeStructure> for DesignSurfacePatchRecipeStructu
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(try_from = "DesignSurfacePatchRecipeClauseWire")]
 pub(crate) struct DesignSurfacePatchRecipeClause {
-    /// Six delimiter-bounded fields before the counted topology payload.
+    /// Boundary-face and incident-edge fields before the counted topology payload.
     pub(crate) fields: Vec<Vec<i32>>,
-    /// Zero-based face-reference ordinals named by the first two fields.
-    pub(crate) face_reference_ordinals: [u32; 2],
+    /// Zero-based face-reference ordinals named by the clause's leading face fields.
+    pub(crate) face_reference_ordinals: Vec<u32>,
     /// Zero-based edge-reference ordinals named by the third and fifth fields.
     pub(crate) edge_reference_ordinals: [u32; 2],
     /// Ordered topology entries in the payload.
@@ -292,7 +292,7 @@ impl Clone for DesignSurfacePatchRecipeClause {
         SURFACE_PATCH_CLAUSE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
         Self {
             fields: self.fields.clone(),
-            face_reference_ordinals: self.face_reference_ordinals,
+            face_reference_ordinals: self.face_reference_ordinals.clone(),
             edge_reference_ordinals: self.edge_reference_ordinals,
             entries: self.entries.clone(),
         }
@@ -302,7 +302,7 @@ impl Clone for DesignSurfacePatchRecipeClause {
 #[derive(Serialize)]
 struct DesignSurfacePatchRecipeClauseRef<'a> {
     fields: &'a [Vec<i32>],
-    face_reference_ordinals: [u32; 2],
+    face_reference_ordinals: &'a [u32],
     edge_reference_ordinals: [u32; 2],
     payload_entry_count: usize,
     entries: &'a [DesignTopologyRecipeEntry],
@@ -312,7 +312,7 @@ impl Serialize for DesignSurfacePatchRecipeClause {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         DesignSurfacePatchRecipeClauseRef {
             fields: &self.fields,
-            face_reference_ordinals: self.face_reference_ordinals,
+            face_reference_ordinals: &self.face_reference_ordinals,
             edge_reference_ordinals: self.edge_reference_ordinals,
             payload_entry_count: self.entries.len(),
             entries: &self.entries,
@@ -323,10 +323,10 @@ impl Serialize for DesignSurfacePatchRecipeClause {
 
 #[derive(Serialize, Deserialize)]
 struct DesignSurfacePatchRecipeClauseWire {
-    /// Six delimiter-bounded fields before the counted topology payload.
+    /// Boundary-face and incident-edge fields before the counted topology payload.
     fields: Vec<Vec<i32>>,
-    /// Zero-based face-reference ordinals named by the first two fields.
-    face_reference_ordinals: [u32; 2],
+    /// Zero-based face-reference ordinals named by the clause's leading face fields.
+    face_reference_ordinals: Vec<u32>,
     /// Zero-based edge-reference ordinals named by the third and fifth fields.
     edge_reference_ordinals: [u32; 2],
     /// Number of eight-word topology entries in the payload.

@@ -965,12 +965,12 @@ pub(super) fn surface_patch_edge_operand_slot<'a>(
     let structure = structure?;
     let [first, second] = &structure.clauses;
     let common_edge_reference = common_surface_patch_reference(
-        first.edge_reference_ordinals,
-        second.edge_reference_ordinals,
+        &first.edge_reference_ordinals,
+        &second.edge_reference_ordinals,
     )?;
     let common_face_reference = common_surface_patch_reference(
-        first.face_reference_ordinals,
-        second.face_reference_ordinals,
+        &first.face_reference_ordinals,
+        &second.face_reference_ordinals,
     )?;
     let edge_reference = usize::try_from(common_edge_reference)
         .ok()
@@ -1007,8 +1007,8 @@ pub(super) fn surface_patch_edge_operand_slot<'a>(
     }
 }
 
-pub(super) fn common_surface_patch_reference(left: [u32; 2], right: [u32; 2]) -> Option<u32> {
-    let mut common = left.into_iter().collect::<HashSet<_>>();
+pub(super) fn common_surface_patch_reference(left: &[u32], right: &[u32]) -> Option<u32> {
+    let mut common = left.iter().copied().collect::<HashSet<_>>();
     common.retain(|reference| right.contains(reference));
     (common.len() == 1)
         .then(|| common.into_iter().next())

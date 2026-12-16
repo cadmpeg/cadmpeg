@@ -53,12 +53,12 @@ fn member_edge(
     if let Some(structure) = &operand.surface_patch_recipe_structure {
         let [first, second] = &structure.clauses;
         let edge_ordinal = common_reference(
-            first.edge_reference_ordinals,
-            second.edge_reference_ordinals,
+            &first.edge_reference_ordinals,
+            &second.edge_reference_ordinals,
         )?;
         let face_ordinal = common_reference(
-            first.face_reference_ordinals,
-            second.face_reference_ordinals,
+            &first.face_reference_ordinals,
+            &second.face_reference_ordinals,
         )?;
         let lanes = crate::records::dimensions::reference_lanes(&operand.recipe_references);
         let edge_lane = lanes.get(edge_ordinal)?;
@@ -106,8 +106,8 @@ fn member_edge(
     Some((*edge).clone())
 }
 
-fn common_reference(left: [u32; 2], right: [u32; 2]) -> Option<usize> {
-    let mut common = left.into_iter().collect::<HashSet<_>>();
+fn common_reference(left: &[u32], right: &[u32]) -> Option<usize> {
+    let mut common = left.iter().copied().collect::<HashSet<_>>();
     common.retain(|ordinal| right.contains(ordinal));
     if common.len() != 1 {
         return None;

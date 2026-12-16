@@ -271,8 +271,9 @@ fn bind_body_recipe_operand_preceding_faces(
     }
 }
 
-/// Resolve the operand's unique face and body from its references'
-/// preceding faces and bodies, when they exist.
+/// Resolve the operand's unique face and body from the intersection of its
+/// references' non-empty preceding body sets when no reference carries an
+/// unmapped face in the preceding state.
 fn resolve_body_recipe_operand_preceding_body(
     operand: &mut crate::records::topology::body_recipe::DesignBodyRecipeOperand,
 ) {
@@ -281,22 +282,23 @@ fn resolve_body_recipe_operand_preceding_body(
             operand.resolved_face_slot = stable_ref(face.as_str());
         }
     }
-    let Some(first) = operand.references().first() else {
-        return;
-    };
-    if first.preceding_body_slots.is_empty()
-        || operand
-            .references()
-            .iter()
-            .any(|reference| reference.preceding_body_slots.is_empty())
-    {
+    if operand.references().iter().any(|reference| {
+        !reference.preceding_candidate_faces.is_empty() && reference.preceding_body_slots.is_empty()
+    }) {
         return;
     }
+    let mut populated = operand
+        .references()
+        .iter()
+        .filter(|reference| !reference.preceding_body_slots.is_empty());
+    let Some(first) = populated.next() else {
+        return;
+    };
     let mut intersection = BTreeSet::new();
     for body in &first.preceding_body_slots {
         intersection.insert(*body);
     }
-    for reference in &operand.references()[1..] {
+    for reference in populated {
         intersection.retain(|body| reference.preceding_body_slots.contains(body));
     }
     if intersection.len() == 1 {

@@ -617,3 +617,42 @@ fn design_link_does_not_override_unanimous_preceding_body_clauses() {
         Some(7)
     );
 }
+
+#[test]
+fn body_recipe_intersects_populated_clauses_when_vacuous_clauses_are_absent_from_state() {
+    let links = [(7, 5), (8, 5)];
+    assert_eq!(
+        design_linked_topology_case(
+            "308",
+            5,
+            &links,
+            &[&["f3d:brep:entity#70"], &[], &["f3d:brep:entity#99"]],
+            |_| {}
+        ),
+        Some(7)
+    );
+    // Negative: disagreeing populated clauses leave the slot unresolved even with vacuous clauses.
+    assert_eq!(
+        design_linked_topology_case(
+            "308",
+            5,
+            &links,
+            &[&["f3d:brep:entity#70"], &["f3d:brep:entity#80"], &[]],
+            |_| {}
+        ),
+        None
+    );
+    // Negative: a face present in the preceding state whose body closure is unreadable stays unresolved.
+    assert_eq!(
+        design_linked_topology_case(
+            "308",
+            5,
+            &links,
+            &[&["f3d:brep:entity#70"], &["f3d:brep:entity#80"]],
+            |topology| {
+                topology.body_regions.retain(|row| row.owner_ref != 7);
+            }
+        ),
+        None
+    );
+}

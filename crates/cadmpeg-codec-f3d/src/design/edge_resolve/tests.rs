@@ -744,8 +744,8 @@ fn alternate_patch_operand() -> (
     operand.recipe_references[1].candidate_faces =
         vec![cadmpeg_ir::ids::FaceId::mint("f3d:test:face#91").expect("identity grammar")];
     operand.surface_patch_recipe_structure = Some(DesignSurfacePatchRecipeStructure {
-        clauses: [([1, 2], [0, 3]), ([4, 1], [5, 0])].map(|(faces, edges)| {
-            DesignSurfacePatchRecipeClause {
+        clauses: [([1, 2], [0, 3]), ([4, 1], [5, 0])].map(
+            |(faces, edges): ([u32; 2], [u32; 2])| DesignSurfacePatchRecipeClause {
                 fields: vec![
                     vec![i32::try_from(faces[0]).unwrap()],
                     vec![i32::try_from(faces[1]).unwrap()],
@@ -754,11 +754,11 @@ fn alternate_patch_operand() -> (
                     vec![i32::try_from(edges[1]).unwrap()],
                     vec![0, 0],
                 ],
-                face_reference_ordinals: faces,
+                face_reference_ordinals: faces.to_vec(),
                 edge_reference_ordinals: edges,
                 entries: Vec::new(),
-            }
-        }),
+            },
+        ),
     });
     let boundary = crate::records::topology::historical_context::AsmFaceBoundary {
         id: "f3d:test:asm-face-boundary#7:91".into(),
@@ -795,7 +795,7 @@ fn grouped_surface_patch_alternate_intersects_the_exact_face_boundary() {
         expected,
     );
     let structure = operand.surface_patch_recipe_structure.as_mut().unwrap();
-    structure.clauses[0].face_reference_ordinals = [1, 1];
+    structure.clauses[0].face_reference_ordinals = vec![1, 1];
     structure.clauses[0].edge_reference_ordinals = [0, 0];
     assert_eq!(
         surface_patch_grouped_recipe_edges(&[&operand], &[boundary]),
