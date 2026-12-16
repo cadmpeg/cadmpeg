@@ -249,3 +249,34 @@ fn cone_sectors_share_the_apex_position_and_bound_the_normal_turn() {
         }
     }
 }
+
+#[test]
+fn parallel_mesh_ahead_prep_matches_serial_between_1t_and_8t() {
+    let source = crate::test_support::decode(
+        "#usda 1.0\n\
+        def Cube \"A\" {}\n\
+        def Sphere \"B\" {}\n\
+        def Cone \"C\" {}\n\
+        def Cylinder \"D\" {}\n\
+        def Cube \"E\" {}\n\
+        def Sphere \"F\" {}\n\
+        def Cone \"G\" {}\n\
+        def Cylinder \"H\" {}\n",
+    );
+    let ir = source.ir();
+    let bodies: Vec<_> = ir.geometry.bodies.iter().collect();
+    crate::test_support::with_context(&[], |ctx| {
+        let mut serial = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0);
+        let serial_count = serial.mesh_ahead_with_workers(&bodies, usize::MAX, 1);
+        let serial_written: Vec<_> = serial.prepared.iter().map(written).collect();
+
+        let mut parallel = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0);
+        let parallel_count = parallel.mesh_ahead_with_workers(&bodies, usize::MAX, 8);
+        let parallel_written: Vec<_> = parallel.prepared.iter().map(written).collect();
+
+        assert_eq!(parallel_count, bodies.len());
+        assert_eq!(parallel_count, serial_count);
+        assert_eq!(parallel_written, serial_written);
+        assert_eq!(parallel.mesh_options, serial.mesh_options);
+    });
+}

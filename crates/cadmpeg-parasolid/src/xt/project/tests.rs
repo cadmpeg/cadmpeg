@@ -334,7 +334,7 @@ fn wire_members_classify_a_body_as_wire_or_general() {
             Vec::new(),
         ));
     }
-    super::classify_body_kinds(&mut ir).expect("classification");
+    super::classify_body_kinds(&mut ir);
     let kinds: Vec<BodyKind> = ir.geometry.bodies.iter().map(|body| body.kind).collect();
     assert_eq!(kinds, [BodyKind::Wire, BodyKind::General]);
 }
@@ -422,13 +422,13 @@ fn a_full_turn_circle_range_rounded_past_two_pi_keeps_its_phase() {
 fn a_body_of_loopless_faces_on_closed_surfaces_is_a_solid() {
     let (vertices, triangles) = crate::test_support::mesh::tetrahedron();
     let mut ir = crate::test_support::mesh::mesh_body(vertices.clone(), triangles);
-    super::classify_body_kinds(&mut ir).expect("classification");
+    super::classify_body_kinds(&mut ir);
     assert_eq!(
         ir.geometry.bodies[0].kind,
         cadmpeg_ir::topology::BodyKind::Solid
     );
     let mut open = crate::test_support::mesh::mesh_body(vertices, vec![[0, 2, 1], [0, 1, 3]]);
-    super::classify_body_kinds(&mut open).expect("classification");
+    super::classify_body_kinds(&mut open);
     assert_eq!(
         open.geometry.bodies[0].kind,
         cadmpeg_ir::topology::BodyKind::Sheet
@@ -1330,4 +1330,87 @@ fn an_unclamped_open_b_curve_has_no_ring_range() {
         .expect("valid test curve"),
     ));
     assert_eq!(super::ring_bcurve_domain(&geometry), None);
+}
+
+#[test]
+fn parallel_vertex_range_nurbs_matches_serial_and_nurbs_vertex_range_ref() {
+    let mut curves = Vec::new();
+    let mut jobs = Vec::new();
+    for index in 0..16_u32 {
+        let offset = f64::from(index);
+        let nurbs = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0],
+            vec![
+                Point3::new(offset, 0.0, 0.0),
+                Point3::new(offset + 1.0, 1.0, 0.0),
+                Point3::new(offset + 2.0, 0.0, 0.0),
+                Point3::new(offset + 3.0, 1.0, 0.0),
+            ],
+            None,
+            false,
+        )
+        .expect("valid non-periodic test curve");
+        let endpoints = if index % 2 == 0 {
+            [
+                Point3::new(offset, 0.0, 0.0),
+                Point3::new(offset + 3.0, 1.0, 0.0),
+            ]
+        } else {
+            [
+                Point3::new(offset + 3.0, 1.0, 0.0),
+                Point3::new(offset, 0.0, 0.0),
+            ]
+        };
+        curves.push(nurbs);
+        jobs.push(endpoints);
+    }
+
+    let run = |workers: usize| {
+        with_decode_context(|ctx| {
+            let (results, trace) = ctx.record_trace(|| {
+                let prefix = if workers > 1 {
+                    ctx.fork_prefix(workers, &jobs, |fork_ctx, endpoints| {
+                        let idx = jobs.iter().position(|e| e == endpoints).unwrap();
+                        super::vertex_range_nurbs(
+                            fork_ctx,
+                            &curves[idx],
+                            *endpoints,
+                            [None, None],
+                            None,
+                        )
+                        .ok()
+                    })
+                } else {
+                    Vec::new()
+                };
+                let mut results = Vec::with_capacity(jobs.len());
+                for (idx, endpoints) in jobs.iter().enumerate() {
+                    let res = if let Some(&cached) = prefix.get(idx) {
+                        cached
+                    } else {
+                        super::vertex_range_nurbs(ctx, &curves[idx], *endpoints, [None, None], None)
+                            .expect("vertex_range_nurbs succeeds")
+                    };
+                    results.push(res);
+                }
+                results
+            });
+            (results, format!("{trace:?}"))
+        })
+    };
+
+    let (serial_results, serial_state) = run(1);
+    let (par_results, par_state) = run(4);
+    assert_eq!(par_results, serial_results);
+    assert_eq!(par_state, serial_state);
+
+    with_decode_context(|ctx| {
+        let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curves[0].clone()));
+        assert_eq!(
+            crate::xt::emitted::project::nurbs_vertex_range_ref(ctx, &curves[0], jobs[0], 1.0e-6)
+                .unwrap(),
+            crate::xt::emitted::project::nurbs_vertex_range(ctx, &solved, jobs[0], 1.0e-6).unwrap(),
+        );
+    });
 }

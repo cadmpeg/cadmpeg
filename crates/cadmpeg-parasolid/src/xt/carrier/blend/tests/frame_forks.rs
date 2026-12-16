@@ -204,3 +204,66 @@ fn a_fork_whose_unsettled_rail_order_an_earlier_item_settled_is_not_admitted() {
     parallel.settle_section_start(&surface("blend"), SettledRailOrder::Read(1));
     assert!(!parallel.admits(&fork));
 }
+
+#[test]
+fn idempotent_rewrite_keeps_stamp_and_allows_concurrent_reads_while_signed_zero_or_changed_value_bumps_stamp(
+) {
+    let mut parallel = cache_with(&["a"]);
+    let frozen = parallel
+        .frozen()
+        .expect("a cache that is not a fork freezes");
+    let mut reader_fork = BlendSurfaceFrameCache::fork(&frozen);
+    assert_eq!(
+        reader_fork.get(&surface("a"), 0.0, false),
+        Some((frame(0.0), 3))
+    );
+
+    // Bit-identical rewrite on parent keeps stamp unchanged, so reader_fork stays admitted.
+    parallel.remember(&surface("a"), 0.0, false, frame(0.0), 3);
+    assert!(parallel.admits(&reader_fork));
+
+    // Bit-identical rewrite on a fork skips recording a redundant Write and stays admitted.
+    let mut writer_fork = BlendSurfaceFrameCache::fork(&frozen);
+    writer_fork.remember(&surface("a"), 0.0, false, frame(0.0), 3);
+    assert!(parallel.admits(&writer_fork));
+
+    // `-0.0` vs `+0.0` is NOT bit-equal, so it must bump stamp and reject reader_fork.
+    parallel.remember(&surface("a"), 0.0, false, frame(-0.0), 3);
+    assert!(!parallel.admits(&reader_fork));
+    assert!(!parallel.admits(&writer_fork));
+    assert_eq!(
+        parallel
+            .get(&surface("a"), 0.0, false)
+            .map(|(f, _)| f.0 .0.x.to_bits()),
+        Some((-0.0_f64).to_bits())
+    );
+}
+
+#[test]
+fn certificates_fifo_eviction_and_lookup_remain_exact_across_capacity_wrap() {
+    let mut cache = full_cache();
+    // Overwriting an existing entry with a different value keeps its FIFO slot.
+    cache.remember(&surface("filled-1"), 0.0, false, frame(99.0), 5);
+    // Inserting two new entries evicts filled-0 and filled-1? No: filled-1 kept its slot!
+    // Wait: filled-1 kept slot 1, so inserting two new entries evicts filled-0 then filled-1!
+    cache.remember(&surface("extra-0"), 0.0, false, frame(100.0), 3);
+    assert!(cache.get(&surface("filled-0"), 0.0, false).is_none());
+    assert_eq!(
+        cache.get(&surface("filled-1"), 0.0, false),
+        Some((frame(99.0), 5))
+    );
+    cache.remember(&surface("extra-1"), 0.0, false, frame(101.0), 3);
+    assert!(cache.get(&surface("filled-1"), 0.0, false).is_none());
+    assert_eq!(
+        cache.get(&surface("filled-2"), 0.0, false),
+        Some((frame(2.0), 3))
+    );
+    assert_eq!(
+        cache.get(&surface("extra-0"), 0.0, false),
+        Some((frame(100.0), 3))
+    );
+    assert_eq!(
+        cache.get(&surface("extra-1"), 0.0, false),
+        Some((frame(101.0), 3))
+    );
+}
