@@ -125,7 +125,7 @@ struct Held<'a> {
 /// construction rules, and the rules of the feature vocabulary.
 pub(super) fn check_design<'a>(
     ctx: &DecodeContext<'_>,
-    records: std::rc::Rc<records::DesignRecords<'a>>,
+    records: std::sync::Arc<records::DesignRecords<'a>>,
     ids: &ModelIndex<'_>,
     matchers: &Matchers<'a>,
     findings: &mut Vec<Finding>,

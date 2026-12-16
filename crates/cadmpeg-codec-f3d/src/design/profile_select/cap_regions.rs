@@ -2095,6 +2095,40 @@ fn sample_points(
     regions: &[AtomicSketchRegion],
     tolerance: f64,
 ) -> Option<Vec<(Point2, Vec<usize>)>> {
+    struct SegAabb {
+        a: Point2,
+        b: Point2,
+        min_u: f64,
+        max_u: f64,
+        min_v: f64,
+        max_v: f64,
+    }
+    #[inline]
+    fn point_segment_distance_sq_fast(point: Point2, seg: &SegAabb) -> Option<f64> {
+        const SAFE_BOUND: f64 = 1.0e100;
+        const SAFE_MIN_LEN_SQ: f64 = 1.0e-100;
+        let dx = seg.b.u - seg.a.u;
+        let dy = seg.b.v - seg.a.v;
+        let px = point.u - seg.a.u;
+        let py = point.v - seg.a.v;
+        if dx.abs() < SAFE_BOUND
+            && dy.abs() < SAFE_BOUND
+            && px.abs() < SAFE_BOUND
+            && py.abs() < SAFE_BOUND
+        {
+            let len_sq = dx * dx + dy * dy;
+            if len_sq > SAFE_MIN_LEN_SQ {
+                let t = ((px * dx + py * dy) / len_sq).clamp(0.0, 1.0);
+                let rx = px - t * dx;
+                let ry = py - t * dy;
+                let dist_sq = rx * rx + ry * ry;
+                if dist_sq == 0.0 || (dist_sq > SAFE_MIN_LEN_SQ && dist_sq.is_finite()) {
+                    return Some(dist_sq);
+                }
+            }
+        }
+        None
+    }
     let areas: Vec<f64> = regions
         .iter()
         .map(|region| polygon_area(&region.polyline).abs())
@@ -2154,34 +2188,61 @@ fn sample_points(
         let ring_boxes: Vec<Aabb2> = std::iter::once(outer_box)
             .chain(nested.iter().map(|inner| boxes[*inner]))
             .collect();
+        let ring_segs: Vec<Vec<SegAabb>> = rings
+            .iter()
+            .map(|ring| {
+                let len = ring.len();
+                (0..len)
+                    .map(|segment| {
+                        let a = ring[segment];
+                        let b = ring[(segment + 1) % len];
+                        SegAabb {
+                            a,
+                            b,
+                            min_u: a.u.min(b.u),
+                            max_u: a.u.max(b.u),
+                            min_v: a.v.min(b.v),
+                            max_v: a.v.max(b.v),
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
         let mut best: Option<(Point2, f64)> = None;
         let mut nearest = 0;
         let consider_interior =
             |best: &mut Option<(Point2, f64)>, nearest: &mut usize, point: Point2| {
                 let floor = best.map(|(_, most)| most);
                 let mut room = f64::INFINITY;
-                for (order, (ring, ring_box)) in rings.iter().zip(&ring_boxes).enumerate() {
+                let mut room_sq = f64::INFINITY;
+                for (order, (segs, ring_box)) in ring_segs.iter().zip(&ring_boxes).enumerate() {
                     if order > 0 && ring_box.distance_to_point(point) >= room {
                         continue;
                     }
                     let start = if order == 0 { *nearest } else { 0 };
-                    let ring_len = ring.len();
+                    let ring_len = segs.len();
                     for step in 0..ring_len {
                         let segment = (start + step) % ring_len;
-                        let a = ring[segment];
-                        let b = ring[(segment + 1) % ring_len];
-                        // Quick axis-aligned lower bound before projecting onto the segment.
-                        let seg_min_u = a.u.min(b.u);
-                        let seg_max_u = a.u.max(b.u);
-                        if point.u + room <= seg_min_u || point.u - room >= seg_max_u {
+                        let seg = &segs[segment];
+                        if point.u + room <= seg.min_u
+                            || point.u - room >= seg.max_u
+                            || point.v + room <= seg.min_v
+                            || point.v - room >= seg.max_v
+                        {
                             continue;
                         }
-                        let seg_min_v = a.v.min(b.v);
-                        let seg_max_v = a.v.max(b.v);
-                        if point.v + room <= seg_min_v || point.v - room >= seg_max_v {
-                            continue;
+                        if room_sq.is_finite() {
+                            if let Some(dist_sq) = point_segment_distance_sq_fast(point, seg) {
+                                if dist_sq > room_sq * (1.0 + 8.0 * f64::EPSILON) {
+                                    continue;
+                                }
+                            }
                         }
-                        room = room.min(point_segment_distance(point, (a, b)));
+                        let dist = point_segment_distance(point, (seg.a, seg.b));
+                        if dist < room {
+                            room = dist;
+                            room_sq = dist * dist;
+                        }
                         if floor.is_some_and(|most| room <= most) {
                             if order == 0 {
                                 *nearest = segment;
