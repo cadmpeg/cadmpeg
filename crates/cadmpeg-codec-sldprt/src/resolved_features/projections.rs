@@ -973,6 +973,7 @@ pub(crate) fn operand_selections<'a>(
 /// the radius.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RadiusStation {
+    pub(crate) vertex: Option<Vec<crate::records::FeatureInputComponentPathEntry>>,
     pub(crate) position: f64,
     pub(crate) dimension: String,
     pub(crate) radius: PositiveLength,
@@ -1033,7 +1034,7 @@ impl<'a> VariableFilletObjects<'a> {
             for feature in &history.features {
                 let id = feature.id.as_str();
                 if *first_history.entry(id).or_insert(history_index) == history_index
-                    && feature.kind.eq_ignore_ascii_case("VarFillet")
+                    && crate::history::project::modify::variable_fillet(feature)
                 {
                     fillets.entry(id).or_insert((history_index, feature));
                 }
@@ -1147,7 +1148,7 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
     let mut vertex_radii = HashMap::<[u8; 12], (PositiveLength, String)>::new();
     let mut control_names = HashSet::<String>::new();
     let mut non_vertex_control_names = HashSet::<String>::new();
-    let mut non_vertex_control_references = Vec::new();
+    let mut non_vertex_controls = Vec::new();
     for (lane, object_end) in objects.object_ends(history, feature_ref) {
         if only.is_some_and(|only| only.id != lane.id) {
             continue;
@@ -1182,10 +1183,10 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
                     }
                 }
                 (None, None) => {
-                    if !non_vertex_control_names.insert(name) {
+                    if !non_vertex_control_names.insert(name.clone()) {
                         return None;
                     }
-                    non_vertex_control_references.extend(references);
+                    non_vertex_controls.push((name, references));
                 }
                 _ => return None,
             }
@@ -1198,7 +1199,9 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
             || !parameter_names
                 .iter()
                 .all(|name| non_vertex_control_names.contains(name.as_str()))
-            || non_vertex_control_references.is_empty()
+            || non_vertex_controls
+                .iter()
+                .all(|(_, references)| references.is_empty())
         {
             return None;
         }
@@ -1225,7 +1228,10 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
         {
             return None;
         }
-        for reference in &non_vertex_control_references {
+        for reference in non_vertex_controls
+            .iter()
+            .flat_map(|(_, references)| references)
+        {
             let mut present = false;
             for selected in selections
                 .iter()
@@ -1239,6 +1245,11 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
             if !present {
                 return None;
             }
+        }
+        if let Some(groups) =
+            roster_endpoint_groups(selections, &non_vertex_controls, &ordered_parameters)
+        {
+            return Some(groups);
         }
         let mut selections = selections.to_vec();
         selections.sort_unstable_by_key(|left| left.ordinal);
@@ -1323,20 +1334,145 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
     Some(
         groups
             .into_iter()
-            .map(|(ends, selections)| RadiusSelectionGroup {
-                stations: ends
-                    .into_iter()
-                    .zip([0.0, 1.0])
-                    .map(|((radius, dimension), position)| RadiusStation {
-                        position,
-                        dimension: dimension.clone(),
-                        radius: *radius,
+            .map(|(ends, selections)| {
+                let vertices = selections
+                    .iter()
+                    .find(|selection| {
+                        selection
+                            .references
+                            .iter()
+                            .flatten()
+                            .any(|component| component.instance == Some(0x8083))
                     })
-                    .collect(),
-                selections,
+                    .into_iter()
+                    .flat_map(|selection| &selection.references)
+                    .filter(|reference| {
+                        reference
+                            .iter()
+                            .any(|component| component.instance == Some(0x8083))
+                    })
+                    .collect::<Vec<_>>();
+                RadiusSelectionGroup {
+                    stations: ends
+                        .into_iter()
+                        .zip([0.0, 1.0])
+                        .enumerate()
+                        .map(|(index, ((radius, dimension), position))| RadiusStation {
+                            vertex: vertices.get(index).map(|reference| (*reference).clone()),
+                            position,
+                            dimension: dimension.clone(),
+                            radius: *radius,
+                        })
+                        .collect(),
+                    selections,
+                }
             })
             .collect(),
     )
+}
+
+/// The groups of endpoint-less selected-edge vectors whose last two
+/// references are the endpoints: each of two controls omits one of them and
+/// states the radius of the one that it keeps.
+fn roster_endpoint_groups<'a>(
+    selections: &[&'a FeatureInputEdgeSelection],
+    controls: &[(
+        String,
+        Vec<Vec<crate::records::FeatureInputComponentPathEntry>>,
+    )],
+    parameters: &[(usize, String, PositiveLength)],
+) -> Option<Vec<RadiusSelectionGroup<'a>>> {
+    let mut groups = Vec::<([usize; 2], RadiusSelectionGroup<'a>)>::new();
+    let mut unassigned = Vec::new();
+    for &selection in selections {
+        let Some((ends, vertices)) = roster_endpoints(&selection.references, controls) else {
+            unassigned.push(selection);
+            continue;
+        };
+        if let Some((_, group)) = groups.iter_mut().find(|(candidate, _)| *candidate == ends) {
+            group.selections.push(selection);
+            continue;
+        }
+        let stations = ends
+            .into_iter()
+            .zip(vertices)
+            .zip([0.0, 1.0])
+            .map(|((control, vertex), position)| {
+                let name = &controls.get(control)?.0;
+                let (_, _, radius) = parameters.iter().find(|(_, other, _)| other == name)?;
+                Some(RadiusStation {
+                    vertex: Some(vertex.clone()),
+                    position,
+                    dimension: name.clone(),
+                    radius: *radius,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        groups.push((
+            ends,
+            RadiusSelectionGroup {
+                stations,
+                selections: vec![selection],
+            },
+        ));
+    }
+    if let [(_, group)] = groups.as_mut_slice() {
+        group.selections.append(&mut unassigned);
+    }
+    if groups.is_empty() || !unassigned.is_empty() {
+        return None;
+    }
+    Some(
+        groups
+            .into_iter()
+            .map(|(_, mut group)| {
+                group.selections.sort_unstable_by_key(|left| left.ordinal);
+                group
+            })
+            .collect(),
+    )
+}
+
+/// The indices of the controls of the two endpoints of `selected`, in endpoint
+/// order, with the endpoint references.
+fn roster_endpoints<'a>(
+    selected: &'a [Vec<crate::records::FeatureInputComponentPathEntry>],
+    controls: &[(
+        String,
+        Vec<Vec<crate::records::FeatureInputComponentPathEntry>>,
+    )],
+) -> Option<(
+    [usize; 2],
+    [&'a Vec<crate::records::FeatureInputComponentPathEntry>; 2],
+)> {
+    let [.., first, second] = selected else {
+        return None;
+    };
+    let unique = |references: &[Vec<crate::records::FeatureInputComponentPathEntry>]| {
+        references
+            .iter()
+            .enumerate()
+            .all(|(index, reference)| !references[..index].contains(reference))
+    };
+    if controls.len() != 2 || !unique(selected) {
+        return None;
+    }
+    // The control that omits an endpoint states the radius of the other.
+    let retaining = |omitted| {
+        let mut matching = controls.iter().enumerate().filter(|(_, (_, references))| {
+            references.len() + 1 == selected.len()
+                && unique(references)
+                && !references.contains(omitted)
+                && references
+                    .iter()
+                    .all(|reference| selected.contains(reference))
+        });
+        match (matching.next(), matching.next()) {
+            (Some((index, _)), None) => Some(index),
+            _ => None,
+        }
+    };
+    Some(([retaining(second)?, retaining(first)?], [first, second]))
 }
 
 /// The stations of a fillet whose dimensions are the radii of the two ends of
@@ -1350,6 +1486,7 @@ fn ordered_stations(radii: Vec<(usize, String, PositiveLength)>) -> Option<Vec<R
         .enumerate()
         .map(|(position, (_, dimension, radius))| {
             Some(RadiusStation {
+                vertex: None,
                 position: f64_from_index(position)?,
                 dimension,
                 radius,

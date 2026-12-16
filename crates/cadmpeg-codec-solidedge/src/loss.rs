@@ -16,6 +16,15 @@ pub(crate) enum SolidEdgeLossCode {
     DrawingSheetNameUnread,
     DrawingSheetDimensionsUnread,
     DrawingContentUnread,
+    DrawingCurveUnread,
+    DrawingCurveEdgeUnread,
+    DrawingCurveAssumed,
+    DrawingCurveOwnerUnread,
+    DrawingCurveOwnerAssumed,
+
+    DrawingDimensionUnread,
+    DrawingDimensionAssumed,
+    DrawingDimensionOwnerUnread,
     DrawingViewFormUnread,
     DrawingViewPrefixAssumed,
     DrawingViewDirectionUnread,
@@ -108,6 +117,17 @@ pub(crate) enum SolidEdgeLossCode {
 impl SolidEdgeLossCode {
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         let (code, taxonomy) = match self {
+            Self::DrawingDimensionUnread => (
+                "drawing.dimension-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DrawingDimensionAssumed => {
+                ("drawing.dimension-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::DrawingDimensionOwnerUnread => (
+                "drawing.dimension-owner-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::DrawingSheetFramingAssumed => (
                 "drawing.sheet-framing-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -163,6 +183,18 @@ impl SolidEdgeLossCode {
                 "drawing.view-position-unread",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::DrawingCurveUnread => ("drawing.curve-unread", LossTaxonomy::DecodeDiagnostic),
+            Self::DrawingCurveEdgeUnread => {
+                ("drawing.curve-edge-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::DrawingCurveAssumed => ("drawing.curve-assumed", LossTaxonomy::DecodeDiagnostic),
+            Self::DrawingCurveOwnerAssumed => (
+                "drawing.curve-owner-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingCurveOwnerUnread => {
+                ("drawing.curve-owner-unread", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::DrawingViewRotationUnread => (
                 "drawing.view-rotation-unread",
                 LossTaxonomy::DecodeDiagnostic,

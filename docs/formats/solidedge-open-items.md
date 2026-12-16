@@ -189,65 +189,42 @@ the opaque prefix and name-extension fields.
 
 ### DR-1260. Drawing view frame and document reference
 
-**Question.** Which fields store view scale, sheet position, direction,
-x direction, projection angle, derivation and model reference?
+**Question.** Which fields store the rotation angle, principal-view code,
+projection angle and model reference?
 
-**Known.** `CLSID_JDrawingView3d` bodies have lengths 623, 619, 595 and
-593 bytes. The unshifted form stores sheet position and scale. Later numeric fields
-can differ from these values. The scale values are 1, 0.5 and 0.2. The sheet x displacement is
-0.05 metres. Nine consecutive doubles starting at body offset
-50 form an identity matrix, including in projected and isometric views.
-The 595-byte form has identity diagonal values at offsets 66, 98 and 130;
-the 593-byte form has them at 64, 96 and 128. A scale of 2 occurs at offset
-160 in the 593-byte form. `CLSID_ViewDefinitionRelation` and
-`CLSID_ViewTable` are companion classes. Their counts need not equal the
-view count. Local object-reference candidates do not establish the document
-link. GUID matches to reference streams have count zero.
-`CLSID_ViewDefinitionRelation` has a 16-byte body. `CLSID_ViewTable`
-has body lengths 442, 690 and 960. The projection-angle pair has four
-relation records and four table records; the relation bodies stay equal
-while table bytes change. These changes do not select a projection-angle
-flag or a model-axis frame. Cross-cluster candidates do not establish a
-unique view-to-model relation. The prefix contains two byte-counted UTF-16LE strings: the label and
-scale text. The unshifted label byte count is zero. The numeric base is
-42 plus both byte counts. Identity diagonal values at relative offsets
-0, 32 and 64 confirm the numeric reading; sheet position is at 72 and 80,
-and scale is at 96. Kind pairs 5/7 and 4/6 select detail and section
+**Known.** The view table prefix stores the model-axis direction and X
+direction. The X vector specifies rotation in the view plane.
+The drawing view prefix stores two byte-counted UTF-16LE strings, sheet
+position and scale. Kind pairs 5/7 and 4/6 select detail and section
 derivations. Parent references, detail circles and section planes remain
-unresolved. Direction and model reference remain unresolved. The identity frame permits
-both row-vector and column-vector readings. Each reading gives local x as
-`(1, 0, 0)` and local z as `(0, 0, 1)`. It does not select the view-normal
-sign or establish a model-axis frame for projected and isometric views.
-The initial sheet reference list settles view ownership: 12 of 12 views
-have exactly one owner, with zero views named by two sheet lists.
-Per-sheet view counts are 1 + 1 and 3 + 3 for two-sheet groups, and
-1 and 3 for one-sheet groups.
+unresolved. Companion relation records do not establish a unique
+view-to-model relation.
 
-The unshifted sheet rotation is a little-endian double at body offset 365
-in radians. The decoder transfers it to the sheet placement. Shifted angle
-fields are not established. Model document text occurs in
-`CLSID_JModelOccurrence`, but a text match does not establish a persistent
-view-to-model reference. The principal-view code remains unresolved.
+**Need.** Save views with separate changes to rotation angle, principal
+view, projection angle and model reference. Compare the drawing view,
+view table and relation fields to identify each selector.
 
-**Need.** Keep the model and placement controls fixed. Record the orientation
-control, view vector, local x vector and rotation for each view. Export a table
-of every companion record reachable from each view, with source scope, source
-cluster, source class, reference field offset, target scope, target cluster,
-target class, target body length and target body bytes. Include the view
-definition and view table classes, reference streams and unresolved references.
-Give each reference its candidate count. Include an unchanged save to separate
-save changes from control changes. Compare the principal, oblique, projected
-and rotated views in the same table. Read candidate vectors at every byte
-alignment and test both matrix orders and both signs. Test shifted rotation fields and separate the sheet angle from the
-model-axis frame. Compare the projection-angle control
-separately. Record parent and model references separately.
+### DR-1254. Dimension display and attachment
 
-**Note.** A complete view-body candidate scan covers 10 views. The oblique
-and isometric views have zero matches for either contiguous direction or
-contiguous local x vectors. Both rotated views have zero matches for the
-positive direction, positive local x, rotation in radians and rotation in
-degrees. The orientation-code sequence has zero common byte offsets for
-one-, two- and four-byte unsigned little-endian readings. The numeric prefix identity
-diagonal remains unchanged. These results leave the frame encoding and its
-record owner unresolved. The IR drawing view has direction and x direction
-fields; it has no named principal-view field.
+**Question.** Which fields select the angular display sector, aligned direction, display override, owning view, text position and graphic members?
+
+**Known.** `CLSID_JDim` stores a type selector, a counted reference region and a measured f64. Linear and angular records have a secondary f64 at numeric base plus 89; radial records have one at base plus 65. Diameter secondary values store radius. Sheet reference lists can name dimension objects. The measured angle can differ from the displayed supplementary angle. Aligned display text can round the measured distance. The decoder retains measured quantities and secondary source values.
+
+**Need.** Save paired drawings that change only the angular sector, aligned direction or display override. Compare the dimension selector, reference region and secondary value. For view ownership, keep two views on one sheet and move one dimension between them. Read the dimension references and the sheet and view member lists across all clusters; resolve each reference with its cluster scope and target class. For text position, keep the dimension and geometry fixed and move only the text along each sheet axis by a known distance. Repeat with only the owning view position changed, then with only its scale changed. Compare both candidate coordinate pairs against the decoded view position and scale. For graphic members, change only one picked line, arc or circle. Read each counted entry and its target class across all clusters, then compare the target with the selected graphic member. Retain the reference scope and entry boundaries in each read.
+
+### DR-1255. Drawing curve selectors and table ownership
+
+**Question.** Which selectors store weights, closed spline forms, secondary
+curve styles and indirect view ownership?
+
+**Known.** Primary tables store lines, full and segmented conics, circular arcs
+and polynomial splines. A secondary counted list stores silhouette curves,
+model face identifiers and trailing selectors. Hidden secondary lines have
+a distinct flag. Direct class-qualified view references select candidate owners.
+Auxiliary words, secondary selectors and indirect ownership remain unresolved.
+
+**Need.** Keep geometry fixed and change hidden-edge display, line style and
+width separately. Read the complete primary and secondary sequences, their
+selector bytes, and the referenced style objects across all clusters. Change
+only spline closure, then rational weights, and compare pole, knot and tail
+fields. Use separate views with repeated geometry to compare ownership routes.
