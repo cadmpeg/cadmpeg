@@ -479,7 +479,8 @@ fn matrix_frame_record(bytes: &[u8]) -> Option<(usize, PlaneFrame, bool)> {
 /// The length of a component frame record whose first frame is followed by
 /// `00 01 00` and a second frame: flag `0` with no rotation, or flag `1` with
 /// a rotation that is the identity or a half turn about one axis of the first
-/// frame; then a zero translation, the scale `1` and the trailer. The flag is
+/// frame; then a zero translation, the scale `1` and the trailer, whose kind
+/// word is `4` or `3`. The flag is
 /// whether the rotation is a half turn about the u-axis or the v-axis: one
 /// that negates the normal.
 fn second_frame_len(bytes: &[u8]) -> Option<(usize, bool)> {
@@ -515,7 +516,7 @@ fn second_frame_len(bytes: &[u8]) -> Option<(usize, bool)> {
     (read_vector(bytes, translation)? == [0.0; 3]
         && View::f64_le_at(bytes, scale) == Some(1.0)
         && bytes.get(reserved) == Some(&0)
-        && View::u32_le_at(bytes, kind) == Some(4)
+        && matches!(View::u32_le_at(bytes, kind), Some(3 | 4))
         && View::u32_le_at(bytes, sentinel) == Some(u32::MAX))
     .then_some((len, inward))
 }
