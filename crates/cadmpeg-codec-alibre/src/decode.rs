@@ -17,11 +17,14 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::DecodeParts;
 
 use crate::autograph::Autograph;
-use crate::container::{AlibreContainer, DocumentKind, AUTOGRAPH_STREAM, SAB_STREAM, STEP_STREAM};
+use crate::container::{
+    AlibreContainer, DocumentKind, AUTOGRAPH_STREAM, PARAMETER_STREAM, SAB_STREAM, STEP_STREAM,
+};
 use crate::dialect::registry_ids::FORMAT;
 use crate::dialect::{classify, kernel_stream, Classification, KernelStream};
 use crate::history::History;
 use crate::loss::AlibreLossCode;
+use crate::parameter_stream::is_carried;
 
 /// Millimetres per ASM model-space length unit: the shared binary reader
 /// reads every length in centimetres, and an Alibre header states that unit
@@ -92,7 +95,7 @@ pub(crate) fn decode_part<'a>(
         })
         .collect::<Result<Vec<_>, _>>()?;
     losses.extend(extensions_loss(removed));
-    losses.extend(container.undecoded_streams_loss());
+    let undecoded_at = losses.len();
     let step = container.stream(ctx, STEP_STREAM)?;
     let history =
         match read_history(ctx, step.window()) {
@@ -124,6 +127,13 @@ pub(crate) fn decode_part<'a>(
         digest,
         history.as_ref().map(|history| (history, autograph)),
     )?;
+    let parameters_carried = container
+        .stream(ctx, PARAMETER_STREAM)
+        .ok()
+        .is_some_and(|stream| is_carried(stream, &decoded.ir.design.parameters));
+    if let Some(note) = container.undecoded_streams_loss(parameters_carried) {
+        decoded.body.losses.insert(undecoded_at, note);
+    }
     for part in withheld {
         let note = part.commit(ctx, &mut decoded.ir, &mut decoded.source_fidelity)?;
         decoded.body.losses.push(note);
