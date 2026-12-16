@@ -190,8 +190,8 @@ fn spun_surface_revolves_line_and_arc_and_keeps_unreadable_profile_unknown() {
                     (&ctx).into(),
                     &index,
                     &ir.geometry.surfaces[0].geometry,
-                    u,
                     v,
+                    u,
                 )
                 .unwrap()
                 .get();
@@ -199,5 +199,32 @@ fn spun_surface_revolves_line_and_arc_and_keeps_unreadable_profile_unknown() {
                 assert!(point.distance(expected) < 1.0e-10);
             }
         }
+    }
+}
+
+#[test]
+fn an_offset_chain_over_a_spun_surface_has_spun_lineage() {
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+    let mut bytes = crate::test_support::spun_partition(false, 9);
+    let mut builder = XtNodes::new();
+    builder
+        .plane(20, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+        .offset_surface(30, 5, 0.001)
+        .offset_surface(31, 30, 0.001)
+        .offset_surface(32, 20, 0.001)
+        .offset_surface(33, 99, 0.001);
+    let header = 6;
+    bytes.extend_from_slice(&builder.stream_body()[header..]);
+    let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+    for (surface, expected) in [
+        (5, true),
+        (30, true),
+        (31, true),
+        (20, false),
+        (32, false),
+        (33, false),
+    ] {
+        assert_eq!(super::spun_lineage(&nodes, nodes[&surface]), expected);
     }
 }

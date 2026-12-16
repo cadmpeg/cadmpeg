@@ -1036,6 +1036,9 @@ admission, keeps an unknown carrier with `surface.spun-unsupported`.
 The decoder assumes the profile curve parameter direction and positive
 right-hand rotation about the stated axis. The bytes do not settle those
 two parameter directions; this reading charges `surface.spun-direction-assumed`.
+The construction parameters transpose the serialized parameters, which
+reverses the model normal. The sense of a FACE on a spun surface, or on a
+chain of offsets over one, reverses once for it.
 Other surface node types retain an unknown carrier with `surface.unsupported`.
 Type 56 requires subtype `R`, finite equal nonzero radius magnitudes, readable
 thumb weights, readable supports and a readable spine. Subtype `E` is refused.
