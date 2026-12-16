@@ -1612,11 +1612,12 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
         // A bend feature after the fold transform data that ends the counted children.
         kids.push(block_kid(reader, owner.as_ref())?);
     }
-    if let Some((_, at)) = reader
-        .open
-        .last()
-        .filter(|(class, _)| matches!(class.as_ref(), "moRevolution_c" | "moRevCut_c"))
-    {
+    if let Some((_, at)) = reader.open.last().filter(|(class, _)| {
+        matches!(
+            class.as_ref(),
+            "moRevolution_c" | "moRevCut_c" | "moHelix_c"
+        )
+    }) {
         let mut profiles = kids
             .iter()
             .filter(|kid| kid.class() == Some("moProfileFeature_c"));

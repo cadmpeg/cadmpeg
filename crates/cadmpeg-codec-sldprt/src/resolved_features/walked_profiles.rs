@@ -20,7 +20,7 @@ pub(crate) fn bind(
             if owner.properties.contains_key("Profile")
                 || !matches!(
                     owner.input_class.as_deref(),
-                    Some("moRevolution_c" | "moRevCut_c")
+                    Some("moRevolution_c" | "moRevCut_c" | "moHelix_c")
                 )
                 || name_counts.get(&owner.name) != Some(&1)
             {

@@ -1634,3 +1634,97 @@ fn a_revolve_after_a_body_extrude_keeps_its_combine_unread() {
     assert_eq!(revolve.output.boolean, None);
     assert!(unread(feature, &typed).contains("how the result combines with the bodies"));
 }
+
+#[test]
+fn a_helix_names_the_circle_of_its_input_sketch() {
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::ids::SketchEntityId;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Block">
+        <Feature Name="Front" id="2"/><Feature Name="Top" id="3"/><Feature Name="Right" id="4"/>
+        <Sketch Name="Origin" Type="OriginProfileFeature" id="106"/>
+        <Sketch Name="Sketch1" Type="ProfileFeature" id="8">
+            <Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension>
+            <Dimension Name="D3">&lt;MOD-DIAM&gt;10</Dimension>
+        </Sketch>
+        <Feature Name="Coil" id="9"><Dimension Name="D3">20mm</Dimension><Dimension Name="D4">2mm</Dimension><Dimension Name="D5">10</Dimension><Dimension Name="D7">90deg</Dimension></Feature>
+        <Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="D1">10</Dimension></Extrusion>
+    </Keywords>"#,
+        &[
+            ("moRefPlane_c", "Front", 2),
+            ("moRefPlane_c", "Top", 3),
+            ("moRefPlane_c", "Right", 4),
+            ("moOriginProfileFeature_c", "Origin", 106),
+            ("moProfileFeature_c", "Sketch1", 8),
+            ("moHelix_c", "Coil", 9),
+            ("moExtrusion_c", "Boss", 7),
+        ],
+    );
+    let (ir, read) = super::state_zero::read_fixture_for(ir);
+    let mut native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let hole = SketchEntityId::mint("sldprt:model:sketch-entity#test:hole").unwrap();
+    let mut two_circles = read.clone();
+    let second = two_circles
+        .sketch_entities
+        .iter()
+        .find(|entity| entity.id() == &hole)
+        .unwrap()
+        .clone();
+    two_circles
+        .sketch_entities
+        .push(crate::design_read::sketches::SketchEntity::new(
+            SketchEntityId::mint("sldprt:model:sketch-entity#test:second").unwrap(),
+            second.sketch.clone(),
+            second.geometry.clone(),
+        ));
+
+    let picked = |native: &crate::native::SldprtNative, read: &crate::design_read::DesignRead| {
+        let objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        let (timeline, _, typed) =
+            super::typed_timeline_with_read(&ir, native, None, objects, read);
+        let feature = timeline_feature(&timeline, "Coil");
+        let Operation::Curve(curve) = &feature.definition.operation else {
+            panic!("curve")
+        };
+        let CurveDefinition::Helix(helix) = &curve.definition else {
+            panic!("helix")
+        };
+        assert!(helix.placement.resolved.is_none());
+        let [input] = helix.placement.inputs.as_slice() else {
+            panic!("one input")
+        };
+        let Some(InputReference::Picks(selection)) = &input.reference else {
+            panic!("picks")
+        };
+        let targets = match &selection.picks {
+            Picks::Named(picks) => picks
+                .as_slice()
+                .iter()
+                .map(|pick| pick.target.clone())
+                .collect(),
+            Picks::Unread => Vec::new(),
+            other => panic!("{other:?}"),
+        };
+        assert!(unread(feature, &typed).contains("the frame of a helix"));
+        targets
+    };
+
+    assert_eq!(picked(&native, &read), Vec::new());
+    native.feature_histories[0]
+        .features
+        .iter_mut()
+        .find(|record| record.name == "Coil")
+        .unwrap()
+        .properties
+        .insert(cadmpeg_core::nonblank_literal!("Profile"), "8".into());
+    assert_eq!(picked(&native, &read), vec![PickTarget::SketchEntity(hole)]);
+    let [PickTarget::Sketch(_)] = picked(&native, &two_circles).as_slice() else {
+        panic!("sketch")
+    };
+}

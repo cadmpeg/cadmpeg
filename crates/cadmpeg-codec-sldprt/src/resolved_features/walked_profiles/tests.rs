@@ -98,6 +98,17 @@ fn walked_revolve_profile_requires_one_named_sketch_and_lane_agreement() {
             .map(String::as_str),
         Some("99")
     );
+    let mut helix = history.clone();
+    helix.features[1].input_class = Some("moHelix_c".into());
+    let mut helices = [helix];
+    bind(&mut helices, std::slice::from_ref(&lane), &inputs);
+    assert_eq!(
+        helices[0].features[1]
+            .properties
+            .get("Profile")
+            .map(String::as_str),
+        Some("20")
+    );
     let mut duplicate_lane = lane.clone();
     let mut duplicate_name = duplicate_lane.names[1].clone();
     duplicate_name.object_id = ObjectId::from_value(40);

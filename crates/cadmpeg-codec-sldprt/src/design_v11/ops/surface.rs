@@ -7,6 +7,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet, Thicken};
 use cadmpeg_ir::design::ops::shared::RadialDimension;
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::ops::surface::{
     CurveDefinition, CurveFeature, Extend, ExtendLimit, ImplicitSection, ImplicitSweep, Knit,
     Patch, PatchBounds, PatchEdge,
@@ -17,11 +18,13 @@ use cadmpeg_ir::design::ops::swept::{
 use cadmpeg_ir::design::options::{
     BodyForm, Hand, NativeOptions, SheetOutput, SolidOutput, Thickness,
 };
+use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget};
 use cadmpeg_ir::math::{portable::Portable, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
+use super::picks;
 use super::sizes::{ANGLE, LENGTH, REAL};
 use super::Reader;
 use crate::classification::{classify, FeatureClass};
@@ -192,7 +195,12 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
         .as_ref()
         .and_then(|(fit, _)| fit.taper)
         .map(|angle| helix_taper(reader, angle));
-    let mut placement = reader.unread_construction("the frame of a helix");
+    let circle = defining_circle(reader);
+    let named_circle = circle.is_some();
+    let mut placement = match circle {
+        Some(circle) => picks::construction(circle),
+        None => reader.unread_construction("the frame of a helix"),
+    };
     let hand = fit.as_ref().map(|(fit, _)| {
         reader.inferred("definition.operation.value.definition.value.hand");
         Dimension::Literal(if fit.clockwise {
@@ -208,6 +216,9 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
         RadialDimension::Radius(Dimension::Literal(fit.radius))
     });
     if radius.is_none() {
+        if named_circle {
+            reader.unread("the frame of a helix");
+        }
         reader.unread("the radius and the hand of a helix");
     }
     CurveDefinition::Helix(Helix {
@@ -222,6 +233,28 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
         },
         hand,
     })
+}
+
+/// The circle of the sketch that the helix record names as its profile: the
+/// one circle of that sketch, else the sketch.
+fn defining_circle(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
+    let record = reader.profile_record()?.to_owned();
+    let Some(sketch) = reader.sketch_of(&record) else {
+        return reader.profile_feature();
+    };
+    let mut circles = reader.context.entities.iter().filter(|entity| {
+        entity.sketch == sketch
+            && entity.construction != Some(true)
+            && matches!(
+                entity.definition,
+                EntityDefinition::Free(PlanarCurve::Circle { .. })
+            )
+    });
+    let target = match (circles.next(), circles.next()) {
+        (Some(circle), None) => PickTarget::SketchEntity(circle.id.clone()),
+        _ => PickTarget::Sketch(sketch),
+    };
+    Some(Reader::picked(target))
 }
 
 /// The cone angle of a fitted conical helix, positive where the radius grows

@@ -248,6 +248,11 @@ pub(super) fn coincident<K: ConstructionKind>(reference: OrderedSelection) -> Co
     through(Some(role), reference)
 }
 
+/// The construction from `reference`, whose role the record does not state.
+pub(super) fn construction<K: ConstructionKind>(reference: OrderedSelection) -> Construction<K> {
+    through(None, reference)
+}
+
 /// The distinct picks of `picks`, in order.
 pub(super) fn named<O: MemberOrder>(
     picks: impl Iterator<Item = Option<Picked>>,
