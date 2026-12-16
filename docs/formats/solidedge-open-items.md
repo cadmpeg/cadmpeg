@@ -193,3 +193,68 @@ the opaque prefix and name-extension fields.
 **Known.** The slots from offset 292 on hold relief and corner codes, among them 57, 44, 76, 5, 79 and 80, and are the same in every stored base contour flange.
 
 **Need.** A base contour flange with a different corner relief. The interface that creates a base contour flange has no relief argument.
+
+### DR-1260. Drawing view frame and document reference
+
+**Question.** Which fields store view scale, sheet position, direction,
+x direction, projection angle, derivation and model reference?
+
+**Known.** `CLSID_JDrawingView3d` bodies have lengths 623, 619, 595 and
+593 bytes. The unshifted form stores sheet position and scale. Later numeric fields
+can differ from these values. The scale values are 1, 0.5 and 0.2. The sheet x displacement is
+0.05 metres. Nine consecutive doubles starting at body offset
+50 form an identity matrix, including in projected and isometric views.
+The 595-byte form has identity diagonal values at offsets 66, 98 and 130;
+the 593-byte form has them at 64, 96 and 128. A scale of 2 occurs at offset
+160 in the 593-byte form. `CLSID_ViewDefinitionRelation` and
+`CLSID_ViewTable` are companion classes. Their counts need not equal the
+view count. Local object-reference candidates do not establish the document
+link. GUID matches to reference streams have count zero.
+`CLSID_ViewDefinitionRelation` has a 16-byte body. `CLSID_ViewTable`
+has body lengths 442, 690 and 960. The projection-angle pair has four
+relation records and four table records; the relation bodies stay equal
+while table bytes change. These changes do not select a projection-angle
+flag or a model-axis frame. Cross-cluster candidates do not establish a
+unique view-to-model relation. The prefix contains two byte-counted UTF-16LE strings: the label and
+scale text. The unshifted label byte count is zero. The numeric base is
+42 plus both byte counts. Identity diagonal values at relative offsets
+0, 32 and 64 confirm the numeric reading; sheet position is at 72 and 80,
+and scale is at 96. Kind pairs 5/7 and 4/6 select detail and section
+derivations. Parent references, detail circles and section planes remain
+unresolved. Direction and model reference remain unresolved. The identity frame permits
+both row-vector and column-vector readings. Each reading gives local x as
+`(1, 0, 0)` and local z as `(0, 0, 1)`. It does not select the view-normal
+sign or establish a model-axis frame for projected and isometric views.
+The initial sheet reference list settles view ownership: 12 of 12 views
+have exactly one owner, with zero views named by two sheet lists.
+Per-sheet view counts are 1 + 1 and 3 + 3 for two-sheet groups, and
+1 and 3 for one-sheet groups.
+
+The unshifted sheet rotation is a little-endian double at body offset 365
+in radians. The decoder transfers it to the sheet placement. Shifted angle
+fields are not established. Model document text occurs in
+`CLSID_JModelOccurrence`, but a text match does not establish a persistent
+view-to-model reference. The principal-view code remains unresolved.
+
+**Need.** Keep the model and placement controls fixed. Record the orientation
+control, view vector, local x vector and rotation for each view. Export a table
+of every companion record reachable from each view, with source scope, source
+cluster, source class, reference field offset, target scope, target cluster,
+target class, target body length and target body bytes. Include the view
+definition and view table classes, reference streams and unresolved references.
+Give each reference its candidate count. Include an unchanged save to separate
+save changes from control changes. Compare the principal, oblique, projected
+and rotated views in the same table. Read candidate vectors at every byte
+alignment and test both matrix orders and both signs. Test shifted rotation fields and separate the sheet angle from the
+model-axis frame. Compare the projection-angle control
+separately. Record parent and model references separately.
+
+**Note.** A complete view-body candidate scan covers 10 views. The oblique
+and isometric views have zero matches for either contiguous direction or
+contiguous local x vectors. Both rotated views have zero matches for the
+positive direction, positive local x, rotation in radians and rotation in
+degrees. The orientation-code sequence has zero common byte offsets for
+one-, two- and four-byte unsigned little-endian readings. The numeric prefix identity
+diagonal remains unchanged. These results leave the frame encoding and its
+record owner unresolved. The IR drawing view has direction and x direction
+fields; it has no named principal-view field.
