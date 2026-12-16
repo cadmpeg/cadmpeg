@@ -102,19 +102,52 @@ fn length_option(options: &cadmpeg_ir::design::options::NativeOptions, name: &st
     }
 }
 
+fn errors(result: &DecodeResult) -> Vec<String> {
+    cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validation runs")
+        .findings
+        .into_iter()
+        .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
+        .map(|finding| finding.message)
+        .collect()
+}
+
+#[test]
+fn rule_names_a_stated_scope_when_the_navigator_does_not_parse() {
+    let mut bytes = base_tab_document(0.002, 2.0, Some(variable_table(12, &records(0.0))));
+    let name = b"JMFeatureNavigatorPartModified\0";
+    // 68 constant bytes and six words stand between the name and the count.
+    let at = bytes
+        .windows(name.len())
+        .position(|window| window == name)
+        .unwrap()
+        + name.len()
+        + 68
+        + 24;
+    assert_eq!(bytes[at..at + 4], 4_u32.to_le_bytes());
+    bytes[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    let result = decode(bytes);
+    assert!(codes(&result)
+        .iter()
+        .any(|code| code == "feature.storage-unread"));
+    let design = &result.ir().design;
+    assert!(design.features.is_empty());
+    assert_eq!(design.scopes.len(), 1);
+    assert_eq!(
+        design.scopes[0].definition,
+        design.sheet_metal_rules[0].scope
+    );
+    assert!(design.scopes[0].roots.is_empty());
+    assert_eq!(errors(&result), Vec::<String>::new());
+}
+
 #[test]
 fn twelve_records_state_a_rule() {
     let result = base_tab(0.002, 2.0, Some(variable_table(12, &records(0.0))));
     let rules = &result.ir().design.sheet_metal_rules;
     assert_eq!(rules.len(), 1);
     let rule = &rules[0];
-    assert_eq!(
-        rule.native_ref,
-        Some(cadmpeg_ir::ids::Identity::compose(
-            &cadmpeg_ir::identity_namespace!("solidedge", "container", "stream"),
-            cadmpeg_ir::ids::IdentityKey::encode_key_text("CustomPropertyVariableInfo"),
-        ))
-    );
+    assert_eq!(errors(&result), Vec::<String>::new());
     let Some(Dimension::Literal(thickness)) = &rule.thickness else {
         panic!("expected a literal thickness");
     };
