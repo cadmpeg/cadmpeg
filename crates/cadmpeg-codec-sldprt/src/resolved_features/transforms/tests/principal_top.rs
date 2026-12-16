@@ -213,3 +213,59 @@ fn right_component_markers_are_sketch_coordinates_on_the_right_plane() {
     let point = origin.translated(u_axis, 2.0).translated(v_axis, 3.0);
     assert_eq!(point, Point3::new(0.0, 3.0, -2.0));
 }
+
+/// The routes of a padded declared record, of principal-plane records that
+/// turn their plane's axes in different ways, and of a single-frame component
+/// frame record with the trailer-kind word `3` are each named with the plane
+/// they gave.
+#[test]
+fn assumed_record_routes_are_named() {
+    use crate::resolved_features::compact_reference_planes::{PlaneBinding, PlaneBindings};
+    let on = |id: &str, name: &str, plane| {
+        let (origin, normal, u_axis) = principal_sketch_frame(plane);
+        Sketch {
+            id: SketchId::mint(id).unwrap(),
+            name: Some(String::from(name)),
+            placement: SketchPlacement::try_resolved(origin, normal, u_axis).unwrap(),
+            ..sketch()
+        }
+    };
+    let padded = on(
+        "sldprt:model:sketch#markers:1:3",
+        "Sketch1",
+        PrincipalPlane::Front,
+    );
+    let axes = on(
+        "sldprt:model:sketch#markers:1:5",
+        "Sketch2",
+        PrincipalPlane::Top,
+    );
+    let kind_three = on(
+        "sldprt:model:sketch#markers:1:7",
+        "Sketch3",
+        PrincipalPlane::Right,
+    );
+    let mut routes = PlaneBindings::default();
+    routes.record(
+        &padded.id,
+        PlaneBinding::PaddedReference(PrincipalPlane::Front),
+    );
+    routes.record(
+        &axes.id,
+        PlaneBinding::PrincipalAxesAssumed(PrincipalPlane::Top),
+    );
+    routes.record(&kind_three.id, PlaneBinding::KindThreeFrame);
+    let note = routes.note(&[padded, axes, kind_three]).expect("one note");
+    assert_eq!(
+        note.message,
+        "3 profile sketch(es) lie on a plane the decoder assumes (sldprt-open-items.md DI-73): \
+         1 lie on the principal plane that the principal-plane component records of their own \
+         object name, with that plane's principal axes, because the records turn the plane's \
+         axes in different ways (sldprt.md §2) (1 on the Top plane (Sketch2)); 1 lie on the \
+         principal plane that the selector of a padded declared `moCompRefPlane_c` record of \
+         their own object names: a record whose u32 at +4 is zero and whose u32 at +0 is a time \
+         stamp is taken for the padded form (sldprt.md §2) (1 on the Front plane (Sketch1)); 1 \
+         take the frame of a single-frame component frame record of their own object whose \
+         trailer-kind word is `3`, open item DI-73 (1 on the Right plane (Sketch3))."
+    );
+}

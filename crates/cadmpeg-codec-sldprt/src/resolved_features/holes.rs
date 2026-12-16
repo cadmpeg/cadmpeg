@@ -1,6 +1,8 @@
 //! Hole construction, bore topology and hole axis projection.
 
-use super::compact_reference_planes::{CompactReferencePlaneIndex, PlaneBinding, SourceRoute};
+use super::compact_reference_planes::{
+    CompactReferencePlaneIndex, PlaneBinding, PlaneSource, PrincipalPlacement, SourceRoute,
+};
 use super::curves::{lane_sketch_plane_frames, SketchPlaneFrame, SketchPlaneUAxisSource};
 use super::hole_profile::{
     drawn_hole, hole_sketch_construction, is_hole_profile_construction, DrawnHole, HoleHead,
@@ -1367,25 +1369,21 @@ fn resolved_support_component_frame(
     coplanar_plane_frames(reference.as_tuple(), component).then_some(component)
 }
 
-/// The principal plane, and its frame, that the principal-plane component
-/// records of a profile name (`sldprt.md` §2): the profile's own plane record,
-/// which decides over the reference of the preceding object and the lane
-/// default. A profile whose own object holds a declared or component source
-/// record keeps that source, unless the source is the declared Front plane
-/// (feature number 2 or 3); a custom component frame from the preceding object
-/// on keeps its frame.
+/// The placement that the principal-plane component records of a profile
+/// give (`sldprt.md` §2): the profile's own plane record, which decides over
+/// the reference of the preceding object and the lane default. A profile whose
+/// own object holds a declared or component source record keeps that source,
+/// unless the source is the declared Front plane; a custom component frame
+/// from the preceding object on keeps its frame.
 pub(super) fn principal_profile_frame(
     plane_frames: &HashMap<u32, SketchPlaneFrame>,
     plane_index: &CompactReferencePlaneIndex,
     context_start: usize,
     start: usize,
     end: usize,
-) -> Option<(
-    (Point3, Vector3, Vector3),
-    crate::classification::PrincipalPlane,
-)> {
-    let plane = plane_index.principal_profile_plane(start, end)?;
-    if plane_index.has_component_frame(context_start.min(start), end) {
+) -> Option<PrincipalPlacement> {
+    let placement = plane_index.principal_profile_plane(start, end)?;
+    if plane_index.has_component_frame([context_start, start, end]) {
         return None;
     }
     let declared_front = || {
@@ -1393,20 +1391,22 @@ pub(super) fn principal_profile_frame(
             return false;
         };
         plane_index.profile_declared_source(context_start, start, end) == Some(source)
-            && plane_frames.get(&source).is_some_and(|reference| {
-                reference.u_axis_source == SketchPlaneUAxisSource::Native
-                    && reference.as_tuple()
-                        == super::compact_reference_planes::principal_sketch_frame(
-                            crate::classification::PrincipalPlane::Front,
-                        )
-            })
+            && source
+                .feature(plane_frames)
+                .and_then(|feature| plane_frames.get(&feature))
+                .is_some_and(|reference| is_front_reference(*reference))
     };
-    (plane_index.reference_source(start, end).is_none() || declared_front()).then(|| {
-        (
-            super::compact_reference_planes::principal_sketch_frame(plane),
-            plane,
-        )
-    })
+    (plane_index.reference_source(start, end).is_none() || declared_front()).then_some(placement)
+}
+
+/// Whether a plane frame of the lane is the Front plane: the principal Front
+/// plane, or a stored frame equal to the Front frame.
+fn is_front_reference(reference: SketchPlaneFrame) -> bool {
+    reference.u_axis_source == SketchPlaneUAxisSource::Native
+        && reference.as_tuple()
+            == super::compact_reference_planes::principal_sketch_frame(
+                crate::classification::PrincipalPlane::Front,
+            )
 }
 
 #[cfg(test)]
@@ -1471,7 +1471,10 @@ impl SupportFrame {
     fn settled(self) -> bool {
         matches!(
             self.binding,
-            PlaneBinding::Stored | PlaneBinding::Principal(_)
+            PlaneBinding::Stored
+                | PlaneBinding::Principal(_)
+                | PlaneBinding::PrincipalAxesAssumed(_)
+                | PlaneBinding::PaddedReference(_)
         )
     }
 }
@@ -1508,7 +1511,7 @@ pub(super) fn feature_input_support_frame_with_cache(
         Inheritance::Inherited,
     );
     if support.is_some_and(SupportFrame::settled) {
-        return support;
+        return support.map(|support| kind_three_binding(plane_index, [start, end], support));
     }
     pointed_plane(walk.pointers, start, end)
         .and_then(|plane| {
@@ -1527,6 +1530,25 @@ pub(super) fn feature_input_support_frame_with_cache(
         .filter(|pointed| pointed.settled())
         .or_else(|| own_component_frame(plane_index, [context_start, start, end]))
         .or(support)
+        .map(|support| kind_three_binding(plane_index, [start, end], support))
+}
+
+/// `support`, whose stored frame a single-frame component frame record of
+/// the profile object with the trailer-kind word `3` gives where the object
+/// holds one (open item DI-73).
+fn kind_three_binding(
+    plane_index: &CompactReferencePlaneIndex,
+    [start, end]: [usize; 2],
+    support: SupportFrame,
+) -> SupportFrame {
+    if support.binding == PlaneBinding::Stored && plane_index.placed_by_kind_three(start, end) {
+        SupportFrame {
+            binding: PlaneBinding::KindThreeFrame,
+            ..support
+        }
+    } else {
+        support
+    }
 }
 
 /// The frame of a component frame record of the profile object, which places
@@ -1560,12 +1582,16 @@ fn own_support_frame(
     [context_start, start, end]: [usize; 3],
     inheritance: Inheritance,
 ) -> Option<SupportFrame> {
-    if let Some((frame, plane)) =
+    if let Some(placement) =
         principal_profile_frame(plane_frames, plane_index, context_start, start, end)
     {
         return Some(SupportFrame {
-            frame,
-            binding: PlaneBinding::Principal(plane),
+            frame: placement.frame,
+            binding: if placement.axes_assumed {
+                PlaneBinding::PrincipalAxesAssumed(placement.plane)
+            } else {
+                PlaneBinding::Principal(placement.plane)
+            },
         });
     }
     scoped_reference_support_frame(
@@ -1667,9 +1693,15 @@ fn scoped_reference_support_frame(
         Inheritance::Inherited => plane_index.profile_source_route(context_start, start, end),
         Inheritance::Own { feature } => plane_index
             .reference_source(start, end)
-            .or(feature)
+            .or(feature.map(PlaneSource::Feature))
             .map(|source| (source, SourceRoute::Profile)),
     };
+    let padded = source_route.and_then(|(source, route)| match source {
+        PlaneSource::Padded { plane, .. } if route == SourceRoute::Profile => Some(plane),
+        _ => None,
+    });
+    let source_route =
+        source_route.and_then(|(source, route)| Some((source.feature(plane_frames)?, route)));
     if let Some(frame) = resolved_support_component_frame(
         plane_frames,
         plane_index,
@@ -1696,13 +1728,7 @@ fn scoped_reference_support_frame(
     }
     let reference = source_route.and_then(|(source, route)| {
         plane_frames.get(&source).copied().map(|reference| {
-            if source == 2
-                && reference.u_axis_source == SketchPlaneUAxisSource::Native
-                && reference.as_tuple()
-                    == super::compact_reference_planes::principal_sketch_frame(
-                        crate::classification::PrincipalPlane::Front,
-                    )
-            {
+            if is_front_reference(reference) {
                 if let Some(frame) = plane_index.preserved_principal_fallback(start, end) {
                     return (
                         SketchPlaneFrame::from_frame(frame, reference.u_axis_source),
@@ -1710,8 +1736,9 @@ fn scoped_reference_support_frame(
                     );
                 }
             }
-            let binding = if reference.principal == Some(crate::classification::PrincipalPlane::Top)
-            {
+            let binding = if let Some(plane) = padded {
+                PlaneBinding::PaddedReference(plane)
+            } else if reference.principal == Some(crate::classification::PrincipalPlane::Top) {
                 PlaneBinding::TopReference
             } else if route == SourceRoute::Profile {
                 PlaneBinding::Stored

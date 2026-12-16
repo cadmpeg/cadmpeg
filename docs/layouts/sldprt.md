@@ -4432,9 +4432,9 @@ Parsed by:
 | 15 | 72 | `basis` | `f64[9]` | little | spec | Row-major; the columns are the sketch's u-axis, v-axis and normal. |
 | 87 | 24 | `translation` | `f64[3]` | little | spec | Metres; the sketch origin is -M*t. |
 | 111 | 8 | `scale` | `f64` | little | spec | has the fields of `compact_component_plane_frame` · value `1.0` |
-| 119 | 3 | `trailer_reserved` | `bytes[3]` | little | spec | Three zero bytes, the trailer-kind word `4`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1` · value `[0, 0, 0]` |
-| 122 | 4 | `trailer_kind` | `u32` | little | spec | Three zero bytes, the trailer-kind word `4`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1` · value `4` |
-| 126 | 4 | `trailer_sentinel` | `u32` | little | spec | Three zero bytes, the trailer-kind word `4`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1` · value `4294967295` |
+| 119 | 3 | `trailer_reserved` | `bytes[3]` | little | spec | Three zero bytes, the trailer-kind word `4` or `3`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1` · value `[0, 0, 0]` |
+| 122 | 4 | `trailer_kind` | `u32` | little | spec | `4` or `3`. |
+| 126 | 4 | `trailer_sentinel` | `u32` | little | spec | Three zero bytes, the trailer-kind word `4` or `3`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1` · value `4294967295` |
 
 Unstated regions:
 
@@ -4494,6 +4494,61 @@ Parsed by:
 | 227 | 1 | `trailer_reserved` | `u8` | little | spec | One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame |
 | 228 | 4 | `trailer_kind` | `u32` | little | spec | One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame |
 | 232 | 4 | `trailer_sentinel` | `u32` | little | spec | One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame |
+
+## `compact_principal_plane_component_second_translation`
+
+Spec §2 · layout: byte offsets · size: 164 B
+
+A principal-plane component record whose first frame is followed by a second frame with no rotation. The first frame is the sketch frame.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/compact_reference_planes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `source` | `u32` | little | spec | The plane's feature number; a time stamp in the padded form. |
+| 4 | 4 | `time_stamp` | `u32` | little | spec | A time stamp; zero in the padded form. |
+| 8 | 2 | `reserved` | `bytes[2]` | little | spec | A principal-plane component record has the 138-byte extent |
+| 10 | 4 | `selector` | `u32` | little | spec | `2` Top, `1` Right. |
+| 14 | 1 | `matrix_present` | `u8` | little | spec | Its f64 matrix is row-major, with the sketch's u-axis, v-axis, and normal as columns · value `1` |
+| 15 | 72 | `basis` | `f64[9]` | little | spec | Row-major; the columns are the sketch's u-axis, v-axis and normal. |
+| 87 | 24 | `translation` | `f64[3]` | little | spec | Zero. |
+| 111 | 8 | `scale` | `f64` | little | spec | its homogeneous scale is `1` |
+| 119 | 3 | `second_marker` | `bytes[3]` | little | spec | The record can have a second frame after the scale: `00 01 00` |
+| 122 | 1 | `second_flag` | `u8` | little | spec | in `compact_principal_plane_component_second_translation`, the flag byte `0`, a zero translation and f64 `1` · value `0` |
+| 123 | 24 | `second_translation` | `f64[3]` | little | spec | Zero. |
+| 147 | 8 | `second_scale` | `f64` | little | spec | in `compact_principal_plane_component_second_translation`, the flag byte `0`, a zero translation and f64 `1` |
+| 155 | 1 | `trailer_reserved` | `u8` | little | spec | then one zero byte, the trailer-kind word `2`, `3` or `4`, and the trailer-sentinel word |
+| 156 | 4 | `trailer_kind` | `u32` | little | spec | then one zero byte, the trailer-kind word `2`, `3` or `4`, and the trailer-sentinel word |
+| 160 | 4 | `trailer_sentinel` | `u32` | little | spec | then one zero byte, the trailer-kind word `2`, `3` or `4`, and the trailer-sentinel word |
+
+## `compact_principal_plane_component_second_rotation`
+
+Spec §2 · layout: byte offsets · size: 236 B
+
+A principal-plane component record whose first frame is followed by a second frame with a rotation. The first frame is the sketch frame.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/compact_reference_planes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `source` | `u32` | little | spec | The plane's feature number; a time stamp in the padded form. |
+| 4 | 4 | `time_stamp` | `u32` | little | spec | A time stamp; zero in the padded form. |
+| 8 | 2 | `reserved` | `bytes[2]` | little | spec | A principal-plane component record has the 138-byte extent |
+| 10 | 4 | `selector` | `u32` | little | spec | `2` Top, `1` Right. |
+| 14 | 1 | `matrix_present` | `u8` | little | spec | Its f64 matrix is row-major, with the sketch's u-axis, v-axis, and normal as columns · value `1` |
+| 15 | 72 | `basis` | `f64[9]` | little | spec | Row-major; the columns are the sketch's u-axis, v-axis and normal. |
+| 87 | 24 | `translation` | `f64[3]` | little | spec | Zero. |
+| 111 | 8 | `scale` | `f64` | little | spec | its homogeneous scale is `1` |
+| 119 | 3 | `second_marker` | `bytes[3]` | little | spec | The record can have a second frame after the scale: `00 01 00` |
+| 122 | 1 | `second_flag` | `u8` | little | spec | in `compact_principal_plane_component_second_rotation`, the flag byte `1`, a row-major rotation, a zero translation and f64 `1` · value `1` |
+| 123 | 72 | `second_basis` | `f64[9]` | little | spec | The identity, a half turn about one axis of the first frame, or a turn about its normal. |
+| 195 | 24 | `second_translation` | `f64[3]` | little | spec | Zero. |
+| 219 | 8 | `second_scale` | `f64` | little | spec | in `compact_principal_plane_component_second_rotation`, the flag byte `1`, a row-major rotation, a zero translation and f64 `1` |
+| 227 | 1 | `trailer_reserved` | `u8` | little | spec | then one zero byte, the trailer-kind word `2`, `3` or `4`, and the trailer-sentinel word |
+| 228 | 4 | `trailer_kind` | `u32` | little | spec | then one zero byte, the trailer-kind word `2`, `3` or `4`, and the trailer-sentinel word |
+| 232 | 4 | `trailer_sentinel` | `u32` | little | spec | then one zero byte, the trailer-kind word `2`, `3` or `4`, and the trailer-sentinel word |
 
 ## `compact_offset_front_plane_component`
 
