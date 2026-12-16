@@ -232,6 +232,11 @@ pub(crate) enum SldprtLossCode {
     /// read as a NURBS curve, or the curve does not match its fit and
     /// endpoint point records.
     SketchSplineRecordUnread,
+    /// A curve record of an `sgSketch` object that no sketch marker stands on
+    /// and that writes no object gives no sketch curve: its selector has bit 0
+    /// set (open item EV-27), its form does not read, or a point record it
+    /// indexes gives no point of the sketch.
+    SketchCurveRecordUnread,
     /// Native sketch relation has no projected neutral constraint.
     SketchRelationUnprojected,
     /// Native sketch relation is claimed by multiple neutral objects.
@@ -347,6 +352,10 @@ pub(crate) enum SldprtLossCode {
     /// A chamfer of two distances whose dimension names give no order takes
     /// their record order as the first and the second distance.
     FeatureChamferDistanceOrderAssumed,
+    /// A chamfer of a compound-file lane whose one edge vector outside its
+    /// mark records repeats a reference of the records takes the edge
+    /// references of the records as its edges.
+    FeatureChamferRecordEdgesAssumed,
     /// A loft keeps no guide curves: the loft record has no object identifier,
     /// its section or guide-curve records are unreadable, or its
     /// configurations disagree on them.
@@ -746,8 +755,9 @@ pub(crate) enum SldprtLossCode {
     DesignConfigurationBodyUnplaced,
     /// The suppression of a feature in a configuration is not read: the
     /// configuration has no lane, the lane holds no feature object of the
-    /// feature, or the object's block holds an input written in place or a
-    /// flag other than `0` or `1` (DI-110). The feature keeps the base
+    /// feature, the object's block holds an input written in place whose
+    /// twelve bytes the archive walk does not read, or the flag is other than
+    /// `0` or `1` (DI-110). The feature keeps the base
     /// suppression there: the active configuration's lane flag, else the
     /// feature tree's (spec §5.11).
     DesignConfigurationSuppressionUnread,
@@ -832,6 +842,9 @@ pub(crate) enum SldprtLossCode {
     /// Hole positions at which the stored solid shows no face of the hole.
     /// Every point of the position sketch stays a position.
     DesignHolePositionsWitnessed,
+    /// Holes whose position sketch holds point records of point type 8, read
+    /// as no positions of the hole.
+    DesignHolePointTypeAssumed,
     /// Pattern seeds named by the copy identities of their faces. The roster
     /// can lack seeds and can name features that are not seeds.
     DesignPatternSeedsFromCopies,
@@ -1006,6 +1019,7 @@ impl SldprtLossCode {
             Self::SketchBitmapOwnershipAssumed => "sketch.bitmap-ownership-assumed",
             Self::SketchListedCurveRelationDropped => "sketch.listed-curve-relation-dropped",
             Self::SketchSplineRecordUnread => "sketch.spline-record-unread",
+            Self::SketchCurveRecordUnread => "sketch.curve-record-unread",
             Self::SketchHandleUnresolved => "sketch.handle-unresolved",
             Self::SketchPlacementUnread => "sketch.placement-unread",
             Self::SketchLineDegenerate => "sketch.line-degenerate",
@@ -1072,6 +1086,7 @@ impl SldprtLossCode {
             Self::FeatureLoftSectionsUnresolved => "feature.loft-sections-unresolved",
             Self::FeatureLoftSectionOrderAssumed => "feature.loft-section-order-assumed",
             Self::FeatureChamferDistanceOrderAssumed => "feature.chamfer-distance-order-assumed",
+            Self::FeatureChamferRecordEdgesAssumed => "feature.chamfer-record-edges-assumed",
             Self::FeatureLoftGuidesUnresolved => "feature.loft-guides-unresolved",
             Self::FeatureExtrudeReversalContradicted => "feature.extrude-reversal-contradicted",
             Self::FeatureExtrudeReversalAssumed => "feature.extrude-reversal-assumed",
@@ -1288,6 +1303,7 @@ impl SldprtLossCode {
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignHolePositionsWitnessed => "design.hole-positions-witnessed",
+            Self::DesignHolePointTypeAssumed => "design.hole-point-type-assumed",
             Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
             Self::DesignPatternDirectionSenseAssumed => "design.pattern-direction-sense-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
@@ -1432,6 +1448,7 @@ impl SldprtLossCode {
             | Self::SketchBitmapOwnershipAssumed
             | Self::SketchListedCurveRelationDropped
             | Self::SketchSplineRecordUnread
+            | Self::SketchCurveRecordUnread
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchRelationMultiplyProjected
@@ -1481,6 +1498,7 @@ impl SldprtLossCode {
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
             | Self::FeatureChamferDistanceOrderAssumed
+            | Self::FeatureChamferRecordEdgesAssumed
             | Self::FeatureLoftGuidesUnresolved
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
@@ -1609,6 +1627,7 @@ impl SldprtLossCode {
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
             | Self::DesignHolePositionsWitnessed
+            | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
             | Self::DesignPatternDirectionSenseAssumed
             | Self::DesignFeatureUnresolved
@@ -1799,6 +1818,7 @@ impl SldprtLossCode {
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
             | Self::DesignHolePositionsWitnessed
+            | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
             | Self::DesignPatternDirectionSenseAssumed
             | Self::DesignExtrudeSketchEmpty
@@ -1946,6 +1966,7 @@ impl SldprtLossCode {
             | Self::SketchBitmapOwnershipAssumed
             | Self::SketchListedCurveRelationDropped
             | Self::SketchSplineRecordUnread
+            | Self::SketchCurveRecordUnread
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchDimensionRepeated
@@ -1996,6 +2017,7 @@ impl SldprtLossCode {
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
             | Self::FeatureChamferDistanceOrderAssumed
+            | Self::FeatureChamferRecordEdgesAssumed
             | Self::FeatureLoftGuidesUnresolved
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
@@ -2243,6 +2265,7 @@ mod tests {
                 "sketch.bitmap-ownership-assumed",
                 "sketch.listed-curve-relation-dropped",
                 "sketch.spline-record-unread",
+                "sketch.curve-record-unread",
                 "sketch.relation-unprojected",
                 "sketch.relation-multiply-projected",
                 "sketch.dimension-class-unknown",
@@ -2293,6 +2316,7 @@ mod tests {
                 "feature.loft-sections-unresolved",
                 "feature.loft-section-order-assumed",
                 "feature.chamfer-distance-order-assumed",
+                "feature.chamfer-record-edges-assumed",
                 "feature.loft-guides-unresolved",
                 "feature.extrude-reversal-contradicted",
                 "feature.extrude-reversal-assumed",
@@ -2473,6 +2497,7 @@ mod tests {
                 "design.operand-native",
                 "design.hole-start-assumed",
                 "design.hole-positions-witnessed",
+                "design.hole-point-type-assumed",
                 "design.pattern-seeds-from-copies",
                 "design.pattern-direction-sense-assumed",
                 "design.extrude-sketch-empty",

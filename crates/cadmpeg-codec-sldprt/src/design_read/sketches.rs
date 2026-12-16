@@ -218,15 +218,24 @@ pub(crate) struct SketchEntityUse {
 /// Why a record of a sketch is no entity of the sketch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Helper {
-    /// A text's record; a point or curve record whose selector has bit 0
-    /// set; or a point record of type 2 or 19. Such a point stays a point of
-    /// the sketch where a curve that stays ends or centres on it.
+    /// A text's record; a point record whose selector has bit 0 set; or a
+    /// point record of type 2 or 19. Such a point stays a point of the sketch
+    /// where a curve that stays ends or centres on it, and is no position of
+    /// a hole.
     Stated,
-    /// A point record of type 6 or 8 (open item EV-253): no point of the
-    /// sketch where no curve that stays ends or centres on it, nothing names
-    /// it, and no hole, pattern, sweep or sheet metal feature picks the
-    /// whole sketch.
-    PointType,
+    /// A point record of type 6 or 8, the point type (open item EV-253): no
+    /// point of the sketch where no curve that stays ends or centres on it,
+    /// nothing names it, and no feature that keeps the type picks the whole
+    /// sketch. A hole keeps type 6 and takes no type 8 point as a position.
+    PointType(u16),
+}
+
+impl Helper {
+    /// Whether the record is no position of a hole: a stated helper, or a
+    /// point record of type 8 under the assumption of open item EV-253.
+    pub(crate) fn no_position(self) -> bool {
+        matches!(self, Self::Stated | Self::PointType(8))
+    }
 }
 
 /// A point or a curve of a planar sketch.

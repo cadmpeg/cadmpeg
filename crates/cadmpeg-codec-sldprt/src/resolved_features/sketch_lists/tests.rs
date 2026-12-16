@@ -1,4 +1,8 @@
 use super::*;
+use crate::test_support::sketch_records::{
+    sgsketch_header, shorter_arc_record, shorter_line_record, shorter_point_record,
+    shorter_record_head, ShorterHead,
+};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 /// Agreement of computed lengths and angles.
@@ -920,6 +924,105 @@ fn projected_records_alone_frame_no_list() {
     assert_eq!(lists.record(first), None);
 }
 
+/// Writes the external flag `1` of the record that starts next.
+fn flag_next_external(payload: &mut [u8]) {
+    let at = payload.len() - EXTERNAL_FLAG_BEFORE;
+    payload[at..at + 2].copy_from_slice(&1u16.to_le_bytes());
+}
+
+/// A sketch of points alone, closed by a projected record with its external
+/// flag, frames its point records: each reads as a point whatever its u32 at
+/// +17, and one whose selector has bit 0 set is a helper.
+#[test]
+fn a_sketch_of_points_alone_frames_its_point_records() {
+    let mut payload = vec![0; 7];
+    header(&mut payload, 2);
+    let first = point(&mut payload, 0.0, 0.0);
+    let open = point(&mut payload, 0.01, 0.0);
+    payload[first + 17] = 2;
+    payload[open + SELECTOR] = 5;
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    flag_next_external(&mut payload);
+    let outside = projected(&mut payload);
+    let lists = SketchRecordLists::new(&payload);
+    assert_eq!(lists.record(first), Some(ListedRecord::Point));
+    assert_eq!(lists.record(open), Some(ListedRecord::Point));
+    assert_eq!(lists.record(outside), None);
+    assert_eq!(
+        listed_geometry(&payload, first, &millimetres),
+        expected(SketchGeometryDefinition::Point {
+            position: Point2::new(0.0, 0.0)
+        })
+    );
+    assert_eq!(helper(&payload, first), None);
+    assert_eq!(helper(&payload, open), Some(Helper::Stated));
+}
+
+/// A sketch of points alone that the first point record of the next sketch
+/// follows frames, and so does the next sketch.
+#[test]
+fn a_sketch_of_points_alone_before_the_next_sketch_frames() {
+    let mut payload = vec![0; 7];
+    header(&mut payload, 1);
+    let first = point(&mut payload, 0.0, 0.0);
+    header(&mut payload, 2);
+    let next = point(&mut payload, 0.01, 0.0);
+    point(&mut payload, 0.0, 0.01);
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    let line = curve(&mut payload, 0, 1, 0, None);
+    let lists = SketchRecordLists::new(&payload);
+    assert_eq!(lists.record(first), Some(ListedRecord::Point));
+    assert_eq!(lists.record(next), Some(ListedRecord::Point));
+    assert!(lists.listed_curve(&payload, line).is_some());
+}
+
+/// A header-shaped run frames no sketch of points alone where its records are
+/// all projected, or where neither a flagged projected record nor the next
+/// sketch follows its points.
+#[test]
+fn a_run_of_points_alone_without_its_closing_frames_no_list() {
+    let mut payload = vec![0; 7];
+    header(&mut payload, 1);
+    let outside = projected(&mut payload);
+    flag_next_external(&mut payload);
+    projected(&mut payload);
+    assert_eq!(SketchRecordLists::new(&payload).record(outside), None);
+
+    let mut payload = vec![0; 7];
+    header(&mut payload, 1);
+    let first = point(&mut payload, 0.0, 0.0);
+    point(&mut payload, 0.01, 0.0);
+    assert_eq!(SketchRecordLists::new(&payload).record(first), None);
+}
+
+/// A marker on a point record of a sketch is a point of the sketch whatever
+/// its u32 at +17, and states no relation; a marker on a point record outside
+/// every sketch can.
+#[test]
+fn markers_on_listed_point_records_state_no_relation() {
+    use crate::records::{SketchInputEntity, SketchInputKind};
+    let mut payload = vec![0; 7];
+    header(&mut payload, 1);
+    let listed = point(&mut payload, 0.0, 0.0);
+    payload[listed + 17] = 3;
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    flag_next_external(&mut payload);
+    projected(&mut payload);
+    let loose = point(&mut payload, 0.01, 0.0);
+    let mut lane = crate::test_support::hops::EdgeLane::new().lane();
+    lane.native_payload = payload.into();
+    for (key, offset) in [("listed", listed), ("loose", loose)] {
+        lane.sketch_entities.push(SketchInputEntity::new(
+            key,
+            "lane",
+            0,
+            u64::try_from(offset).unwrap(),
+            SketchInputKind::Point,
+        ));
+    }
+    assert_eq!(record_markers(&lane), HashSet::from(["listed"]));
+}
+
 #[test]
 fn an_opaque_point_holds_its_roster_position() {
     let mut payload = vec![0; 7];
@@ -1129,8 +1232,8 @@ fn helper_records_are_open_records_and_helper_point_types() {
         (0u16, None),
         (1, None),
         (2, Some(Helper::Stated)),
-        (6, Some(Helper::PointType)),
-        (8, Some(Helper::PointType)),
+        (6, Some(Helper::PointType(6))),
+        (8, Some(Helper::PointType(8))),
         (19, Some(Helper::Stated)),
     ] {
         sample.payload[point_type..point_type + 2].copy_from_slice(&kind.to_le_bytes());
@@ -1191,4 +1294,184 @@ fn a_curve_record_that_holds_a_text_object_is_a_helper() {
         None
     );
     assert_eq!(helper(&sample.payload, sample.line), None);
+}
+
+/// Points 0 (the centre, kind `3`), 1 (kind `2`) and 2, lines 1-2 and 2-1
+/// whose u16 after the f64 `-1` is `2` and `1`, an arc 1-2 about 0 and a full
+/// circle through 1 about 0.
+struct ShorterSample {
+    payload: Vec<u8>,
+    points: [usize; 3],
+    lines: [usize; 2],
+    arc: usize,
+    circle: usize,
+}
+
+fn shorter_sample(form: ShorterHead) -> ShorterSample {
+    let mut payload = vec![0; 7];
+    sgsketch_header(&mut payload, 3);
+    let points = [
+        shorter_point_record(&mut payload, form, 3, 4, [0.0, 0.0]),
+        shorter_point_record(&mut payload, form, 2, 4, [0.01, 0.0]),
+        shorter_point_record(&mut payload, form, 0, 4, [0.0, 0.01]),
+    ];
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    let lines = [
+        shorter_line_record(&mut payload, form, 4, [1, 2], 2),
+        shorter_line_record(&mut payload, form, 4, [2, 1], 1),
+    ];
+    let arc = shorter_arc_record(&mut payload, form, [1, 2], 0);
+    let circle = shorter_arc_record(&mut payload, form, [1, 1], 0);
+    payload.extend_from_slice(&[0; 36]);
+    ShorterSample {
+        payload,
+        points,
+        lines,
+        arc,
+        circle,
+    }
+}
+
+#[test]
+fn shorter_heads_hold_point_and_curve_records() {
+    for form in [ShorterHead::Bytes48, ShorterHead::Bytes42] {
+        let sample = shorter_sample(form);
+        let lists = SketchRecordLists::new(&sample.payload);
+        for point in sample.points {
+            assert_eq!(lists.record(point), Some(ListedRecord::Point), "{form:?}");
+            assert!(shorter_head_marker(&sample.payload, point), "{form:?}");
+        }
+        for curve in [sample.lines[0], sample.lines[1], sample.arc, sample.circle] {
+            assert!(lists.is_curve(&sample.payload, curve), "{form:?}");
+            assert!(shorter_head_marker(&sample.payload, curve), "{form:?}");
+        }
+        assert_eq!(
+            listed_geometry(&sample.payload, sample.points[0], &millimetres),
+            expected(SketchGeometryDefinition::Point {
+                position: Point2::new(0.0, 0.0)
+            }),
+            "{form:?}"
+        );
+    }
+}
+
+/// A line after the 42-byte head reads as a line whatever its u16 after the
+/// f64 `-1`: `2` is no spline and `1` no arc without the four i32 `-2`.
+#[test]
+fn shorter_head_lines_join_their_point_records() {
+    for form in [ShorterHead::Bytes48, ShorterHead::Bytes42] {
+        let sample = shorter_sample(form);
+        assert_eq!(
+            listed_geometry(&sample.payload, sample.lines[0], &millimetres),
+            expected(SketchGeometryDefinition::Line {
+                start: Point2::new(10.0, 0.0),
+                end: Point2::new(0.0, 10.0),
+            }),
+            "{form:?}"
+        );
+        assert_eq!(
+            listed_geometry(&sample.payload, sample.lines[1], &millimetres),
+            expected(SketchGeometryDefinition::Line {
+                start: Point2::new(0.0, 10.0),
+                end: Point2::new(10.0, 0.0),
+            }),
+            "{form:?}"
+        );
+    }
+}
+
+#[test]
+fn shorter_head_arcs_and_circles_read_about_their_centre() {
+    for form in [ShorterHead::Bytes48, ShorterHead::Bytes42] {
+        let sample = shorter_sample(form);
+        let (center, radius, start_angle, end_angle) =
+            arc_parts(listed_geometry(&sample.payload, sample.arc, &millimetres));
+        assert_eq!(center, Point2::new(0.0, 0.0), "{form:?}");
+        assert!((radius - 10.0).abs() < EPS_TEST, "{form:?}");
+        assert!(start_angle.abs() < EPS_TEST, "{form:?}");
+        assert!((end_angle - FRAC_PI_2).abs() < EPS_TEST, "{form:?}");
+        let circle = listed_geometry(&sample.payload, sample.circle, &millimetres)
+            .expect("circle record did not read");
+        let SketchGeometryDefinition::Circle { center, radius } = circle.definition() else {
+            panic!("circle record did not read as a circle");
+        };
+        assert_eq!(center.get(), Point2::new(0.0, 0.0), "{form:?}");
+        assert!((radius.get() - 10.0).abs() < EPS_TEST, "{form:?}");
+    }
+}
+
+/// A 42-byte-head line ends where a record head, a curve list header, the
+/// zero bytes that close the list, or a list's u32 count and u16 `0` follow
+/// its 68 bytes; elsewhere it states no form the decoder reads.
+#[test]
+fn a_shorter_head_line_ends_at_a_record_a_list_header_or_zero_bytes() {
+    let sample = shorter_sample(ShorterHead::Bytes42);
+    let line = sample.lines[1];
+    let after = line + 68;
+    assert_eq!(&sample.payload[after..after + 2], &[0xff, 0xff]);
+    for (bytes, read) in [
+        ([0, 0, 1, 0, 0, 0], true),
+        ([3, 0, 0, 0, 0, 0], true),
+        ([0x10, 0x10, 0, 0, 0, 0], false),
+        ([3, 0, 0, 0, 1, 0], false),
+    ] {
+        let mut payload = sample.payload.clone();
+        payload[after..after + 6].copy_from_slice(&bytes);
+        assert_eq!(
+            matches!(curve_form(&payload, line), Some(CurveForm::Line { .. })),
+            read,
+            "{bytes:?}"
+        );
+        if !read {
+            let lists = SketchRecordLists::new(&payload);
+            assert_eq!(
+                unread_form_conflict(&payload, &lists, line),
+                Some(ChordConflict::LineUnbounded)
+            );
+        }
+    }
+}
+
+/// A curve record with selector bit 0 set is no marker, nor is a record that
+/// writes an object at its object pointer. A point record with selector bit 0
+/// set is a marker and a helper, listed or not.
+#[test]
+fn shorter_head_markers_leave_open_curves_and_external_records_out() {
+    let mut sample = shorter_sample(ShorterHead::Bytes42);
+    let line = sample.lines[0];
+    sample.payload[line + 31] = 5;
+    assert!(!shorter_head_marker(&sample.payload, line));
+    let point = sample.points[2];
+    sample.payload[point + 31] = 5;
+    assert!(shorter_head_marker(&sample.payload, point));
+    assert!(shorter_head_helper_point(&sample.payload, point));
+    let unlisted = SketchRecordLists::default();
+    assert_eq!(
+        helper_record(&sample.payload, &unlisted, point, None),
+        Some(Helper::Stated)
+    );
+    let point = sample.points[1];
+    sample.payload[point + 29..point + 31].copy_from_slice(&[0xff, 0xff]);
+    assert!(!shorter_head_marker(&sample.payload, point));
+}
+
+/// A curve record after a 42-byte head whose curve type place holds a
+/// `moDimText_c` class declaration is a text's record, no line.
+#[test]
+fn a_shorter_head_text_record_is_a_helper() {
+    let mut payload = vec![0; 7];
+    let at = payload.len();
+    shorter_record_head(&mut payload, ShorterHead::Bytes42, 1, 1, 4);
+    payload.extend_from_slice(&[0; 8]);
+    payload.extend_from_slice(&F64_MINUS_ONE);
+    payload.extend_from_slice(&[0xff, 0xff, 0x01, 0x00]);
+    payload.extend_from_slice(&u16::try_from(TEXT_CLASS.len()).unwrap().to_le_bytes());
+    payload.extend_from_slice(TEXT_CLASS);
+    payload.extend_from_slice(&[0; 16]);
+    let lists = SketchRecordLists::default();
+    assert_eq!(
+        helper_record(&payload, &lists, at, None),
+        Some(Helper::Stated)
+    );
+    assert_eq!(curve_form(&payload, at), None);
 }

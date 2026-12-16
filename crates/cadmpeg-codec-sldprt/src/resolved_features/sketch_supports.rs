@@ -51,9 +51,12 @@ pub(crate) fn sketch_supports<'a>(
                 continue;
             };
             let plane = match principal_profile_frame(&plane_frames, &index, context, start, end) {
-                Some((_, plane)) => principal_plane_feature(&plane_frames, &by_object, plane),
+                Some(placement) => {
+                    principal_plane_feature(&plane_frames, &by_object, placement.plane)
+                }
                 None => index
                     .profile_source(context, start, end)
+                    .and_then(|source| source.feature(&plane_frames))
                     .and_then(|object| by_object.get(&object).copied().flatten()),
             };
             let Some(plane) = plane else {

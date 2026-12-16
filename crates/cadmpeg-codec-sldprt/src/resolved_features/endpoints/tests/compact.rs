@@ -555,14 +555,21 @@ fn compact_legacy_embedded_geometry_preserves_coordinate_roster_ordinals() {
             SketchInputKind::Point,
             SketchInputKind::Point,
             SketchInputKind::Point,
+            SketchInputKind::Point,
             SketchInputKind::LineOrCircle,
         ]
+    );
+    assert!(
+        crate::resolved_features::sketch_lists::shorter_head_helper_point(
+            &payload,
+            embedded_offset
+        )
     );
     for entity in &mut entities {
         entity.feature_ref = Some("feature".into());
     }
     let markers = entities.iter().collect::<Vec<_>>();
-    let endpoints = coordinate_roster_curve_endpoint_markers(&payload, &entities[3], &markers);
+    let endpoints = coordinate_roster_curve_endpoint_markers(&payload, &entities[4], &markers);
     assert_eq!(
         endpoints
             .iter()

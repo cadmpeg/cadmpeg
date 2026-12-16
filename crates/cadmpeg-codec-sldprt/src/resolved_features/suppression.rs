@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The suppression flag that a configuration's lane writes in the
-//! feature-object block of each named object (`sldprt.md` §2.3).
+//! feature-object block of each named object (`sldprt.md` §2.3). The bytes
+//! give the flag of a block whose inputs are references; the archive walk of
+//! the lane gives the flag of a block whose inputs are written in place.
 
 use std::collections::BTreeMap;
 
@@ -18,10 +20,14 @@ pub(crate) enum Flag {
     Built,
     /// Flag `1`: the feature is suppressed in the lane's configuration.
     Suppressed,
-    /// The block holds an input object written in place, or its flag field
-    /// holds another value: the flag is not read.
+    /// The block holds an input object written in place and the walk gives no
+    /// flag field, or its flag field holds another value: the flag is not read.
     Unread,
 }
+
+/// The offset of the suppression flag of each feature block that the archive
+/// walk of a lane read, by the object identifier of its named object.
+pub(crate) type WalkedFields = BTreeMap<u32, usize>;
 
 /// The u16 that a string length byte `ff` announces.
 const LONG_STRING: u8 = 0xff;
@@ -36,11 +42,11 @@ const REFERENCE_LEN: usize = 2;
 const TAIL_MARKER: [u8; 5] = [0x00, 0xff, 0xff, 0x00, 0x00];
 
 /// The flag of every named object of `lane` whose header holds an object
-/// identifier, by that identifier. An identifier the lane writes more than once
-/// keeps its first read flag.
-pub(crate) fn flags(lane: &FeatureInputLane) -> BTreeMap<u32, Flag> {
+/// identifier, and of every object of `walked`, by that identifier
+/// ([`fields`]).
+pub(crate) fn flags(lane: &FeatureInputLane, walked: Option<&WalkedFields>) -> BTreeMap<u32, Flag> {
     let payload: &[u8] = &lane.native_payload;
-    fields(lane)
+    fields(lane, walked)
         .into_iter()
         .map(|(id, field)| {
             let flag = match field.and_then(|at| View::u16_le_at(payload, at)) {
@@ -56,8 +62,12 @@ pub(crate) fn flags(lane: &FeatureInputLane) -> BTreeMap<u32, Flag> {
 /// The offset in the payload of `lane` of the flag of every named object
 /// whose header holds an object identifier, by that identifier; `None` where
 /// the flag is not read. An identifier the lane writes more than once keeps
-/// its first read field.
-pub(crate) fn fields(lane: &FeatureInputLane) -> BTreeMap<u32, Option<usize>> {
+/// its first read field. Where the bytes give no field, the field of
+/// `walked`, the fields that the archive walk of the lane read, gives it.
+pub(crate) fn fields(
+    lane: &FeatureInputLane,
+    walked: Option<&WalkedFields>,
+) -> BTreeMap<u32, Option<usize>> {
     let payload: &[u8] = &lane.native_payload;
     let mut fields = BTreeMap::new();
     for name in &lane.names {
@@ -76,6 +86,9 @@ pub(crate) fn fields(lane: &FeatureInputLane) -> BTreeMap<u32, Option<usize>> {
                 }
             })
             .or_insert(field);
+    }
+    for (&id, &at) in walked.into_iter().flatten() {
+        fields.entry(id).or_insert(None).get_or_insert(at);
     }
     fields
 }

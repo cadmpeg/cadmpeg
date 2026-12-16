@@ -1298,6 +1298,7 @@ use crate::layout::detail_folder_item_tail as folder_item_tail;
 use crate::layout::display_object_lead as display_lead;
 use crate::layout::extrusion_drafted_compact_tail as compact_drafted_tail;
 use crate::layout::extrusion_drafted_short_tail as drafted_tail;
+use crate::layout::feature_object_block_head as block_head;
 use crate::layout::flange_edge_data_lead as edge_lead;
 use crate::layout::flange_edge_zeros as edge_zeros;
 use crate::layout::flat_pattern_tail_block as flat_tail;
@@ -1427,6 +1428,9 @@ pub(crate) fn nodename(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::Str(r.cstring()?))
 }
 
+/// The first `swVersion` whose named-object header writes a u32 at +12; below it the header ends at +12.
+const NAMED_WORD_VERSION: u32 = 6000;
+
 /// `named`: the named-object header.
 pub(crate) fn named(r: &mut Reader<'_>) -> Res<V> {
     let nm = r.ptr(Some(&["moNodeName_c"]))?;
@@ -1435,7 +1439,9 @@ pub(crate) fn named(r: &mut Reader<'_>) -> Res<V> {
     let _boolean = r.u8()?;
     let _schema = r.u8()?;
     let oid = r.u32()?;
-    r.u32()?;
+    if ver_or(r, u32::MAX) >= NAMED_WORD_VERSION {
+        r.u32()?;
+    }
     let has_string = r.eq(r.p, &FFFEFF);
     if has_string == before_named_string(r) {
         r.layout_assumptions.push(format!(
@@ -1759,6 +1765,7 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     if count != 0 && word != 0 && word & 0x8000 == 0 {
         ftrlink(reader, &format!("{class} children"))?;
     }
+    let inputs_end = reader.p;
     let mut found = None;
     for zeros_ in [12_usize, 14, 10, 16, 8, 2] {
         if reader.zeros(reader.p, zeros_)
@@ -1839,6 +1846,9 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     let Some(kind) = tailat(reader, reader.p)? else {
         return Err(bad(format!("{class}: block +55 string and tail")));
     };
+    let flag = (reader.p == inputs_end + INPUTS_END_TO_STRING)
+        .then(|| suppression_flag(reader, inputs_end))
+        .flatten();
     let identifier = class == "moSketchBlockMgr_c";
     let end = if before_named_string(reader) {
         BLOCK_END_BEFORE_NAMED_STRING
@@ -1896,7 +1906,21 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         ));
     }
     reader.p = kind + length;
+    reader.st.part.block_flag = flag;
     Ok(V::from(kids))
+}
+
+/// The bytes from the end of a feature block's inputs to its +55 string: the
+/// twelve bytes that hold the suppression flag and the fixed bytes.
+const INPUTS_END_TO_STRING: usize = block_head::LEN - block_head::INPUT_WORD;
+
+/// The offset of the suppression flag of the feature block whose inputs end
+/// at `inputs_end`: a u16 `0` (built) or `1` (suppressed) followed by u16 `0`.
+fn suppression_flag(reader: &Reader<'_>, inputs_end: usize) -> Option<usize> {
+    let at = inputs_end + (block_head::SUPPRESSED - block_head::INPUT_WORD);
+    let zero = inputs_end + (block_head::ZERO_14 - block_head::INPUT_WORD);
+    (reader.pu16(at).is_ok_and(|flag| flag <= 1) && reader.pu16(zero).is_ok_and(|word| word == 0))
+        .then_some(at)
 }
 
 /// The block tail length of a cosmetic thread whose tail, ending at `kind` with `end` bytes, is
@@ -1954,8 +1978,17 @@ pub(crate) fn feature(r: &mut Reader<'_>, c: &str) -> Res<V> {
     let mut n = named(r)?;
     let et = n.get("name").as_str().is_some_and(end_tag_name);
     r.st.part.message_at = None;
+    r.st.part.block_flag = None;
     let kids = block(r, c, et)?;
     n.set("kids", kids);
+    if let (Some(at), Some(oid)) = (
+        r.st.part.block_flag.take(),
+        n.get("oid")
+            .as_int()
+            .and_then(|oid| u32::try_from(oid).ok()),
+    ) {
+        r.block_flags.push((oid, at));
+    }
     if let Some(at) = r.st.part.message_at.take() {
         let resume = r.p;
         r.p = at;
@@ -2894,7 +2927,10 @@ pub(crate) fn compfeature(r: &mut Reader<'_>) -> Res<V> {
 
 /// `moCompFace_c`.
 pub(crate) fn compface(r: &mut Reader<'_>) -> Res<V> {
-    r.obj(Some(UCS))?;
+    let component = r.obj(Some(UCS))?;
+    if let Some(entity) = super::ctx::context_entity(r, &component) {
+        return Ok(V::from(entity));
+    }
     r.u8()?;
     if r.eq(r.p, &FFFEFF) {
         r.cstring()?;
@@ -2906,7 +2942,12 @@ pub(crate) fn compface(r: &mut Reader<'_>) -> Res<V> {
 /// `moCompSilhVertex_c`.
 pub(crate) fn compedge(r: &mut Reader<'_>) -> Res<V> {
     let me = r.last_class();
-    r.obj(Some(UCS))?;
+    let component = r.obj(Some(UCS))?;
+    if let Some(entity) = super::ctx::context_entity(r, &component)
+        .filter(|_| matches!(me.as_deref(), Some("moCompEdge_c" | "moCompVertex_c")))
+    {
+        return Ok(V::from(entity));
+    }
     r.u8()?;
     if r.eq(r.p, &FFFEFF) {
         r.cstring()?;
@@ -4976,11 +5017,13 @@ const PMARK_GUIDS: u32 = 4096;
 pub(crate) fn pmark(r: &mut Reader<'_>) -> Res<V> {
     let at = r.p;
     let owner = r.holder_name();
+    let holder = r.open.iter().rev().nth(1).map(|&(_, open)| open);
     let value = pmark_record(r)?;
     r.marks.push(MarkOwner {
         at,
         end: r.p,
         owner,
+        holder,
     });
     Ok(value)
 }
@@ -5282,6 +5325,9 @@ const PMARK_ENTRIES: u32 = 4096;
 const PMARK_CLOSE_ZEROS: usize = 14;
 /// The zero bytes of the short closing form.
 const PMARK_SHORT_CLOSE_ZEROS: usize = 10;
+/// The first `swVersion` whose mark record's zero form closes with fourteen zero bytes after its GUID count; below it
+/// the form closes with ten.
+const PMARK_LONG_CLOSE_VERSION: u32 = 7000;
 
 /// Where the two identifier lists of an in-place mark record at `at` end: u16 `0`, the zero flag
 /// word, twelve bytes whose last eight are zero, then two lists, each a little-endian u32 count
@@ -5518,6 +5564,17 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
         let tail_word = if r.eq(r.p, &[1, 0, 0, 0]) && r.zeros(r.p + 4, 10) && objat(r, r.p + 14) {
             // u32 `1` and ten zero bytes in place of the fourteen.
             r.u32()?
+        } else if ver_or(r, u32::MAX) < PMARK_LONG_CLOSE_VERSION {
+            let short_end = r.p + PMARK_SHORT_CLOSE_ZEROS;
+            let long_end = r.p + PMARK_CLOSE_ZEROS;
+            if !(short_end == r.len() || objat(r, short_end))
+                && r.zeros(r.p, PMARK_CLOSE_ZEROS)
+                && objat(r, long_end)
+            {
+                // The fourteen zero bytes of a later file close the record.
+                return Err(bad(format!("pmark fourteen zero bytes at +{}", r.p)));
+            }
+            0
         } else {
             r.expect_zeros(4, "pmark 14 zero")?;
             0

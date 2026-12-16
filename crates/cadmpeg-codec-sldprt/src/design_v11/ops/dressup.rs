@@ -258,8 +258,17 @@ pub(super) fn wrap(mut reader: Reader<'_>) -> FeatureOperation {
 }
 
 pub(super) fn chamfer(mut reader: Reader<'_>) -> FeatureOperation {
-    let stored = reader.context.read.edges(reader.record);
-    let edges = edges(&mut reader, stored.as_ref());
+    let stored = reader.context.read.chamfer_edges(reader.record);
+    if stored
+        .as_ref()
+        .is_some_and(|(_, record_edges)| *record_edges)
+    {
+        reader
+            .out
+            .chamfer_record_edges
+            .push(reader.feature.id.clone());
+    }
+    let edges = edges(&mut reader, stored.as_ref().map(|(stored, _)| stored));
     let size = chamfer_size(&mut reader);
     FeatureOperation::Chamfer(Box::new(Chamfer {
         sets: vec![ChamferSet {

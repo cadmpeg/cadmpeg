@@ -1,10 +1,10 @@
 use super::super::sketch_lists::{
-    curve_form, identifier_trailer_line, off_chord_arc, point_record_index_basis_loss, CurveForm,
+    curve_form, external_record, identifier_trailer_line, off_chord_arc,
+    point_record_index_basis_loss, record_role, record_selector, spatial_coordinates_at, CurveForm,
     ListedRecord, SketchRecordLists,
 };
 use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::design_read::spatial_sketches::SpatialSketchGeometry;
-use crate::layout::{sketch_record_head as head, wide_spatial_marker_coordinate_prefix as xyz};
 use crate::records::FeatureInputLane;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point2, Point3};
@@ -104,9 +104,8 @@ fn planar_ends(geometry: &SketchGeometry) -> Option<(Point3, Point3)> {
 }
 
 fn selected_curve(payload: &[u8], offset: usize) -> bool {
-    View::u16_le_at(payload, offset + head::ROLE) == Some(1)
-        && View::u16_le_at(payload, offset + head::SELECTOR)
-            .is_some_and(|selector| selector & 8 == 0)
+    record_role(payload, offset) == Some(1)
+        && record_selector(payload, offset).is_some_and(|selector| selector & 8 == 0)
 }
 
 pub(super) fn planar(lane: &FeatureInputLane, owner: &str) -> Option<Vec<Curve<SketchGeometry>>> {
@@ -226,7 +225,7 @@ pub(super) fn spatial(
         let CurveForm::Line { start, end } = (match (form, sketch) {
             // An unlisted primary point record is read through the point roster; any
             // other unlisted selected record may be a path member, so the path stays native.
-            (None, None) if View::u16_le_at(payload, offset + head::SELECTOR)? & 15 == 4 => {
+            (None, None) if record_selector(payload, offset)? & 15 == 4 => {
                 continue;
             }
             (None, None) => return None,
@@ -242,12 +241,10 @@ pub(super) fn spatial(
                     .get(index.checked_sub(1)?)
                     .and_then(|(_, point)| *point);
             };
-            let point = sketch.point(index)?;
-            let fields = point.checked_add(xyz::COORDINATE_TAG)?;
-            if !matches!(View::u16_le_at(payload, fields)?, 0x000e | 0x000f) {
-                return None;
-            }
-            point3_at(payload, point + xyz::COORDINATES)
+            point3_at(
+                payload,
+                spatial_coordinates_at(payload, sketch.point(index)?)?,
+            )
         };
         let assumed = match sketch {
             Some(_) => point_record_index_basis_loss(payload, offset)
@@ -290,21 +287,16 @@ fn spatial_primary_points(
     {
         let offset = usize::try_from(marker.offset()).ok()?;
         if !selected_curve(payload, offset)
-            || View::u16_le_at(payload, offset + head::SELECTOR)? & 15 != 4
+            || record_selector(payload, offset)? & 15 != 4
             || curve_form(payload, offset).is_some()
         {
             continue;
         }
-        if View::u16_le_at(payload, offset + head::OBJECT_POINTER)? != 0
-            || payload.get(offset + head::ZERO_PAD..offset + xyz::COORDINATE_TAG)? != [0; 8]
-            || !matches!(
-                View::u16_le_at(payload, offset + xyz::COORDINATE_TAG)?,
-                0x000e | 0x000f
-            )
-        {
+        if external_record(payload, offset) {
             return None;
         }
-        points.push((offset, point3_at(payload, offset + xyz::COORDINATES)));
+        let coordinates = spatial_coordinates_at(payload, offset)?;
+        points.push((offset, point3_at(payload, coordinates)));
     }
     points.sort_unstable_by_key(|(offset, _)| *offset);
     Some(points)

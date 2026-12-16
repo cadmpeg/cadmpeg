@@ -39,6 +39,8 @@ struct Case<'a> {
     /// The configuration of the sketch.
     configuration: Option<&'a str>,
     selected: Option<Selected>,
+    /// The helper kind of the point record at sketch (0, 0).
+    helper: Option<crate::design_read::sketches::Helper>,
 }
 
 /// What the decoder reads of the hole of a case.
@@ -46,6 +48,8 @@ struct Seen {
     hole: Hole,
     /// Whether the hole is noted for points with no face of its own.
     witnessed: bool,
+    /// Whether the hole is noted for point records of type 8.
+    point_type: bool,
     unread: String,
 }
 
@@ -220,14 +224,18 @@ fn seen(case: &Case<'_>) -> Seen {
         .into_iter()
         .enumerate()
     {
-        read.sketch_entities.push(SketchEntity::new(
+        let mut entity = SketchEntity::new(
             SketchEntityId::mint(format!("synthetic:test:sketch-entity#{key}")).unwrap(),
             id.clone(),
             SketchGeometry::try_from(SketchGeometryDefinition::Point {
                 position: Point2::new(u, v),
             })
             .unwrap(),
-        ));
+        );
+        if [u, v] == [0.0, 0.0] {
+            entity.helper = case.helper;
+        }
+        read.sketch_entities.push(entity);
     }
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects
@@ -247,9 +255,13 @@ fn seen(case: &Case<'_>) -> Seen {
     let code = crate::loss::SldprtLossCode::DesignHolePositionsWitnessed;
     let witnessed = super::noted(&typed.operations, code)
         .is_some_and(|note| note.message.contains(feature.id.as_str()));
+    let code = crate::loss::SldprtLossCode::DesignHolePointTypeAssumed;
+    let point_type = super::noted(&typed.operations, code)
+        .is_some_and(|note| note.message.contains(feature.id.as_str()));
     Seen {
         hole: (**hole).clone(),
         witnessed,
+        point_type,
         unread: super::dressup::unread(feature, &typed),
     }
 }
@@ -278,6 +290,34 @@ fn points_with_no_face_of_the_last_hole_stay_positions_and_are_noted() {
     assert!(whole_sketch(&seen.hole.positions));
     assert!(seen.witnessed);
     assert!(!seen.unread.contains(UNSURE));
+}
+
+/// A helper point record and a point record of type 8 are no positions of
+/// the hole, so the solid drills every position; a point record of type 6 is
+/// a position that no face of the hole passes through.
+#[test]
+fn a_helper_point_with_no_face_of_the_hole_is_no_position() {
+    use crate::design_read::sketches::Helper;
+    for (helper, position) in [
+        (Helper::Stated, false),
+        (Helper::PointType(8), false),
+        (Helper::PointType(6), true),
+    ] {
+        let seen = seen(&Case {
+            drilled: TWO_OF_THREE,
+            own: true,
+            helper: Some(helper),
+            ..Case::default()
+        });
+        assert!(whole_sketch(&seen.hole.positions), "{helper:?}");
+        assert_eq!(seen.witnessed, position, "{helper:?}");
+        assert_eq!(
+            seen.point_type,
+            helper == Helper::PointType(8),
+            "{helper:?}"
+        );
+        assert!(!seen.unread.contains(UNSURE), "{helper:?}");
+    }
 }
 
 #[test]

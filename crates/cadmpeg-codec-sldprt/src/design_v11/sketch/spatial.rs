@@ -40,6 +40,10 @@ pub(in crate::design_v11) struct Restated {
     pub(in crate::design_v11) native_relations: Vec<SpatialSketchConstraintId>,
     /// The dimensions that bind no parameter of the design.
     pub(in crate::design_v11) unbound: Vec<SpatialSketchConstraintId>,
+    /// The entities whose point record is no position of a hole
+    /// ([`crate::design_read::sketches::Helper::no_position`]).
+    pub(in crate::design_v11) helper_points:
+        std::collections::HashMap<SpatialSketchEntityId, crate::design_read::sketches::Helper>,
 }
 
 /// State `read` as the sketch of `owner`, whose selections anchor at `at`. Its
@@ -78,8 +82,12 @@ pub(super) fn restate(
         native_entities: Vec::new(),
         native_relations: Vec::new(),
         unbound: Vec::new(),
+        helper_points: std::collections::HashMap::new(),
     };
     for entity in &stated.entities {
+        if let Some(helper) = entity.helper.filter(|helper| helper.no_position()) {
+            restated.helper_points.insert(entity.id().clone(), helper);
+        }
         let curve = curve(&entity.geometry);
         if curve.is_none() {
             restated.native_entities.push(entity.id().clone());

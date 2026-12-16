@@ -3,7 +3,7 @@
 
 use super::super::reader::{Reader, Stop};
 use super::super::Status;
-use super::{known, stream, walk_with, walk_with_known};
+use super::{known, put_cstring, stream, walk_with, walk_with_known};
 use crate::test_support::carchive::{
     config_object_stream, inline_declaration, integer_parameter_body, name_body,
     named_feature_object, put_f64s, put_u32, reader_over, real_parameter_body,
@@ -57,6 +57,20 @@ fn an_inline_declaration_names_its_class() {
     assert_eq!(walk.status, Status::End);
     assert_eq!(walk.tops, 1);
     assert_eq!(&*walk.trace[0].class, NODE_NAME);
+}
+
+#[test]
+fn a_stopped_walk_lists_the_objects_open_at_the_stop() {
+    let mut object = vec![0x01, 0x80];
+    put_cstring(&mut object, "A");
+    let unknown_at = 6 + object.len();
+    object.extend_from_slice(&[0xff, 0xff, 0, 0]);
+    object.extend_from_slice(&3_u16.to_le_bytes());
+    object.extend_from_slice(b"xyz");
+    let bytes = stream(2, &object);
+    let walk = walk_with(&bytes, &DecodePolicy::desktop());
+    assert!(matches!(walk.status, Status::Stop(Stop::Unknown(_))));
+    assert_eq!(walk.open_at_stop, [unknown_at]);
 }
 
 #[test]
@@ -794,18 +808,16 @@ fn the_offset_chain_lead_is_kept_when_no_chain_count_follows() {
     assert_eq!(end, 0);
 }
 
-/// A face-support block with two i32 -12345: the gap, the lead, `frame`, the
-/// pair, four zero bytes, the version, `tail` zero bytes, four f64 and a body
-/// count of zero.
-fn pair_face_support(frame: [u8; 12], version: u32, tail: usize) -> Vec<u8> {
-    let mut bytes = vec![0; 2];
-    bytes.extend_from_slice(&[0; 8]);
+/// A face-support block with two i32 -12345: the gap, `lead` zero bytes, a u32, `frame`, the
+/// pair, four zero bytes, the version, `tail` zero bytes, four f64 and a body count of zero.
+fn pair_face_support(lead: usize, frame: [u8; 12], version: u32, tail: usize) -> Vec<u8> {
+    let mut bytes = vec![0; 2 + lead];
     put_u32(&mut bytes, 101);
     bytes.extend_from_slice(&frame);
     bytes.extend_from_slice(&super::super::rules::feature::M12345[..8]);
     put_u32(&mut bytes, 0);
     put_u32(&mut bytes, version);
-    bytes.extend_from_slice(&vec![0; tail]);
+    bytes.resize(bytes.len() + tail, 0);
     for value in [-1.0_f64, 1.0, 1.0, 0.5] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
@@ -815,11 +827,13 @@ fn pair_face_support(frame: [u8; 12], version: u32, tail: usize) -> Vec<u8> {
 
 const FF_FRAME: [u8; 12] = [0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
 
-fn read_support(bytes: &[u8]) -> (bool, usize) {
+/// Whether `support` reads the face support at the start of `bytes` in a file of `version`, and
+/// where it stops.
+fn read_support(bytes: &[u8], version: Option<u32>) -> (bool, usize) {
     let arena = DecodeArena::new();
     let (ctx, _root) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, bytes);
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, version);
     let read = super::super::rules::sketch::support(&mut reader, 1).is_ok();
     (read, reader.p)
 }
@@ -828,16 +842,41 @@ fn read_support(bytes: &[u8]) -> (bool, usize) {
 fn a_face_support_block_with_two_i32_12345_reads_to_its_bodies() {
     for frame in [FF_FRAME, [0; 12]] {
         for tail in [8, 12] {
-            let bytes = pair_face_support(frame, 10_000, tail);
-            assert_eq!(read_support(&bytes), (true, bytes.len()));
+            let bytes = pair_face_support(8, frame, 10_000, tail);
+            assert_eq!(read_support(&bytes, None), (true, bytes.len()));
         }
     }
 }
 
 #[test]
 fn a_face_support_block_with_two_i32_12345_needs_a_version_word() {
-    let bytes = pair_face_support(FF_FRAME, 7, 8);
-    assert!(!read_support(&bytes).0);
+    let bytes = pair_face_support(8, FF_FRAME, 7, 8);
+    assert!(!read_support(&bytes, None).0);
+}
+
+#[test]
+fn a_face_support_block_below_10000_has_four_lead_zero_bytes() {
+    for (frame, version) in [(FF_FRAME, 4400), (FF_FRAME, 9000), ([0; 12], 9000)] {
+        let bytes = pair_face_support(4, frame, version, 8);
+        assert_eq!(
+            read_support(&bytes, Some(9000)),
+            (true, bytes.len()),
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn a_face_support_block_with_four_lead_zero_bytes_from_10000_or_another_frame_is_refused() {
+    let mut frame = FF_FRAME;
+    frame[4] = 0xfe;
+    for (frame, file_version) in [(FF_FRAME, 10_000), (frame, 9000)] {
+        let bytes = pair_face_support(4, frame, 9000, 8);
+        assert!(
+            !read_support(&bytes, Some(file_version)).0,
+            "{file_version}"
+        );
+    }
 }
 
 #[test]
@@ -860,25 +899,11 @@ fn a_handle_block_with_twelve_zero_bytes_after_its_version_ends_before_the_next_
     assert_eq!(reader.p, start + 48);
 }
 
-/// A `moContextChainComponent_c` body in the form of some parts below
-/// `swVersion` 11000: null pointers, the word `word`, the identifier twice, a
-/// version, the 25-byte lead and a `moNodeName_c` object in place.
+/// An old-form context component holding a `moNodeName_c` object in place.
 fn old_context_component(word: u16) -> Vec<u8> {
-    let mut bytes = 2_u16.to_le_bytes().to_vec();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&word.to_le_bytes());
-    put_u32(&mut bytes, 1);
-    put_u32(&mut bytes, 0);
-    put_u32(&mut bytes, 101);
-    put_u32(&mut bytes, 101);
-    put_u32(&mut bytes, 10_000);
-    bytes.extend_from_slice(&[0; 4]);
-    put_u32(&mut bytes, 1);
-    bytes.extend_from_slice(&[0; 17]);
-    bytes.extend_from_slice(&0x8001_u16.to_le_bytes());
-    bytes.extend(name_body());
-    bytes
+    let mut entity = 0x8001_u16.to_le_bytes().to_vec();
+    entity.extend(name_body());
+    crate::test_support::carchive::old_context_component(word, 0, &entity)
 }
 
 fn read_context_component(bytes: &[u8], version: u32) -> (bool, usize) {

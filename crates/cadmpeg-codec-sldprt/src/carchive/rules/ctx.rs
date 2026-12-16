@@ -3,6 +3,9 @@
 
 use super::super::reader::{bad, Ptr, Reader, Res, V};
 use super::feature::{isver, objat, ver_or, FFFEFF};
+use crate::layout::context_form_a_tail as form_a_tail;
+use crate::layout::context_form_a_tail_middle as form_a_middle;
+use crate::layout::context_form_a_tail_short as form_a_short;
 
 /// `xform`: u8 1, u8 0, a flag, 12 or 3 f64, f64 1, u8 0.
 pub(crate) fn xform(r: &mut Reader<'_>) -> Res<V> {
@@ -23,25 +26,27 @@ pub(crate) fn xform(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::List(m))
 }
 
-/// A context component of some parts below `swVersion` 11000 holds a word
-/// other than 4 and 5 after its pointers, and writes the object of the
-/// referenced entity in place of the 16 bytes `ff` (EV-57).
+/// A context component of a file below `swVersion` 11000 can hold a word other than 4 and 5 after
+/// its pointers, and write the object of the referenced entity in place of the 16 bytes `ff`
+/// (EV-57).
 mod context_old {
     use super::{objat, ver_or, Reader};
+    use crate::layout::context_old_lead as lead;
 
     pub(super) const WORD_VERSION: u32 = 11000;
-    /// Four zero bytes, u32 `1` and seventeen zero bytes.
-    pub(super) const LEAD_LEN: usize = 25;
-    const ONE_AT: usize = 4;
-    const ZEROS_AT: usize = 8;
 
     /// Whether the lead and an object follow at the read position.
     pub(super) fn reference_follows(r: &Reader<'_>) -> bool {
         ver_or(r, 99999) < WORD_VERSION
-            && r.zeros(r.p, ONE_AT)
-            && r.eq(r.p + ONE_AT, &[1, 0, 0, 0])
-            && r.zeros(r.p + ZEROS_AT, LEAD_LEN - ZEROS_AT)
-            && objat(r, r.p + LEAD_LEN)
+            && r.zeros(r.p, lead::ONE)
+            && r.eq(r.p + lead::ONE, &lead::ONE_VALUE.to_le_bytes())
+            && r.zeros(
+                r.p + lead::ZEROS_AFTER_ONE,
+                lead::FLAG - lead::ZEROS_AFTER_ONE,
+            )
+            && r.pu32(r.p + lead::FLAG).is_ok_and(|flag| flag <= 1)
+            && r.zeros(r.p + lead::TAIL, lead::LEN - lead::TAIL)
+            && objat(r, r.p + lead::LEN)
     }
 }
 
@@ -595,16 +600,22 @@ pub(crate) fn contextcomp(r: &mut Reader<'_>) -> Res<V> {
             ]));
         }
     }
+    let mut entity = Ptr::Null;
     let form = if r.pu32(r.p)? == cid || r.eq(r.p + CONTEXT_FF_AT, &[0xff; 16]) {
         r.u32()?;
         r.u32()?;
         if context_old::reference_follows(r) {
-            r.skip(context_old::LEAD_LEN);
-            r.ptr(None)?;
+            r.skip(crate::layout::context_old_lead::LEN);
+            entity = r.ptr(None)?;
         } else {
             r.skip(24);
             r.expect_bytes(&[0xff; 16], "context ff")?;
-            r.skip(20);
+            // The form A tail: zero bytes whose count the file's version selects.
+            match ver_or(r, 99999) {
+                11000 => r.expect_zeros(form_a_short::LEN, "context ff tail")?,
+                12000 => r.expect_zeros(form_a_middle::LEN, "context ff tail")?,
+                _ => r.skip(form_a_tail::LEN),
+            }
         }
         "A"
     } else {
@@ -642,7 +653,33 @@ pub(crate) fn contextcomp(r: &mut Reader<'_>) -> Res<V> {
         ("id", V::from(cid)),
         ("form", V::from(form)),
         ("kind", V::from(kind)),
+        ("entity", V::from(entity)),
     ]))
+}
+
+/// The referenced entity that a component's context chain component holds in place, when the
+/// owner's next context component follows: u16 `0` and u16 `0` or `1` before it, or, after an
+/// edge, the edge context lead. Such a face, edge or vertex component writes no byte and no entity
+/// pointer after its context component.
+pub(crate) fn context_entity(r: &Reader<'_>, component: &Ptr) -> Option<Ptr> {
+    let V::Ptr(entity) = component.value()?.get("entity") else {
+        return None;
+    };
+    let context_at = |at: usize| {
+        r.tagged_class_at(at)
+            .is_some_and(|class| &**class == "moContextChainComponent_c")
+    };
+    let edge_lead = if super::feature::before_named_string(r) {
+        crate::layout::edge_context_lead_narrow::LEN
+    } else {
+        crate::layout::edge_context_lead::LEN
+    };
+    let follows =
+        (r.zeros(r.p, 2) && r.pu16(r.p + 2).is_ok_and(|word| word <= 1) && context_at(r.p + 4))
+            || (entity.class() == Some("moEdgeRef_c")
+                && r.zeros(r.p, edge_lead)
+                && context_at(r.p + edge_lead));
+    (entity.is_obj() && follows).then(|| (**entity).clone())
 }
 
 /// `moChainComponent_c`.
@@ -724,8 +761,10 @@ pub(crate) fn extfeature(r: &mut Reader<'_>) -> Res<V> {
         r.cstring()?;
     }
     // A file of some versions writes the i32 `-1` at once, with no byte and
-    // `CString` before it.
-    if !r.eq(r.p, &[0xff; 4]) {
+    // `CString` before it; a fourth `CString` can stand in place of the byte and `CString`.
+    if r.eq(r.p, &FFFEFF) {
+        r.cstring()?;
+    } else if !r.eq(r.p, &[0xff; 4]) {
         r.u8()?;
         r.cstring()?;
     }

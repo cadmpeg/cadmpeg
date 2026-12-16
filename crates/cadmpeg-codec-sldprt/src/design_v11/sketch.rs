@@ -83,7 +83,7 @@ pub(super) mod spatial;
 mod text;
 
 use curves::{ends, frame, planar_curve};
-pub(super) use helpers::{leave_out, BuiltLine, Helpers, Repeated};
+pub(super) use helpers::{leave_out, name_hole_positions, BuiltLine, Helpers, Repeated};
 use points::Points;
 use records::{first, only, Records};
 use relations::{native_name, native_options, Minted, Relations};
@@ -171,9 +171,9 @@ pub(super) struct Sketches {
     /// the readers of features that name the left-out curve or count its
     /// record.
     pub(super) merged: Vec<(SketchEntity<Planar>, SketchEntityId)>,
-    /// The point records that state a helper ([`sketches::Helper::Stated`]),
-    /// which a feature that takes a sketch's points does not take.
-    pub(super) stated_points: HashSet<SketchEntityId>,
+    /// The point records that are no position of a hole
+    /// ([`sketches::Helper::no_position`]), each with its helper kind.
+    pub(super) helper_points: HashMap<SketchEntityId, sketches::Helper>,
     /// What the decoder read of each planar sketch besides its records.
     pub(super) stored: HashMap<SketchId, Stored>,
     /// The spatial sketches, each the operation of its owner.
@@ -1328,14 +1328,14 @@ fn restate(
     );
     out.helpers.records.extend(sketch_helpers.records);
     out.helpers.point_types.extend(sketch_helpers.point_types);
-    out.stated_points.extend(
+    out.helper_points.extend(
         entities
             .iter()
-            .filter(|entity| {
-                entity.helper == Some(sketches::Helper::Stated)
-                    && matches!(entity.geometry.definition(), Geometry::Point { .. })
-            })
-            .map(|entity| entity.id().clone()),
+            .filter(|entity| matches!(entity.geometry.definition(), Geometry::Point { .. }))
+            .filter_map(|entity| {
+                let helper = entity.helper.filter(|helper| helper.no_position())?;
+                Some((entity.id().clone(), helper))
+            }),
     );
     out.helpers.derived.extend(sketch_helpers.derived);
     out.helpers.relations.extend(sketch_helpers.relations);

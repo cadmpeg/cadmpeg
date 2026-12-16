@@ -1,4 +1,5 @@
 use super::*;
+use crate::layout::sketch_record_head as head;
 use crate::resolved_features::sweeps::tests::sketch;
 
 const EPS_TEST: f64 = 1.0e-12;

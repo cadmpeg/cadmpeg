@@ -5,8 +5,8 @@ use super::super::reader::{bad, Reader, Res, V};
 use super::feature::dimension::{display_object_at, DISPLAY};
 use super::feature::{
     before_named_string, f64s, fill_rings_at, is76, isclass, list, objat, ver_or, FFFEFF,
+    FIRST_BLOCK_CONTAINER_VERSION,
 };
-
 /// `favblock`: the length of a dimension's view block at `p`.
 pub(crate) fn favblock(reader: &Reader<'_>, pos: usize) -> Option<usize> {
     let second = reader.b;
@@ -79,7 +79,7 @@ const FAV_BLOCK: usize = 40;
 const FAV_SHORT_BLOCK: usize = 36;
 
 /// The bytes between the string that the flag `0x80` announces and the next field, in a favourite handle in the short
-/// form.
+/// form and in every favourite handle of a file whose `swVersion` is below [`FIRST_BLOCK_CONTAINER_VERSION`].
 const FAV_SHORT_STRING_GAP: usize = 8;
 
 const FAV_VIEW_STRING_GAP: usize = crate::layout::favourite_view_string_tail::LEN;
@@ -109,30 +109,55 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     for _ in 0..4 {
         s.push(V::from(r.cstring()?));
     }
-    r.skip(92);
-    s.push(V::from(r.cstring()?));
-    s.push(V::from(r.cstring()?));
-    let short_form = if ver_or(r, 99999) < FAV_THIRD_GROUP_VERSION {
-        // i32 `-1` in place of the twelve bytes, the third `CString` and the block; the flag
-        // word follows.
-        if !r.ffs(r.p, 4) {
-            return Err(bad(format!("favourite handle -1 at +{}", r.p)));
+    let version = ver_or(r, 99999);
+    let run = match version {
+        0..5000 => Some((
+            crate::layout::favourite_flag_lead_before_5000::HEAD_VALUE,
+            crate::layout::favourite_flag_lead_before_5000::FLAG,
+        )),
+        5000..6000 => Some((
+            crate::layout::favourite_flag_lead_before_6000::HEAD_VALUE,
+            crate::layout::favourite_flag_lead_before_6000::FLAG,
+        )),
+        6000..7000 => Some((
+            crate::layout::favourite_flag_lead_before_7000::HEAD_VALUE,
+            crate::layout::favourite_flag_lead_before_7000::FLAG,
+        )),
+        _ => None,
+    };
+    let short_form = if let Some((head, flag)) = run {
+        // A run of bytes and the flag word follow the four strings.
+        if !r.eq(r.p, &head) {
+            return Err(bad(format!("favourite handle run at +{}", r.p)));
         }
-        r.skip(4);
-        sketch_favourite(r)
+        r.skip(flag);
+        true
     } else {
-        r.skip(12);
+        r.skip(92);
         s.push(V::from(r.cstring()?));
-        let short_form = short_favourite(r);
-        r.skip(if short_form {
-            FAV_SHORT_BLOCK
+        s.push(V::from(r.cstring()?));
+        if version < FAV_THIRD_GROUP_VERSION {
+            // i32 `-1` in place of the twelve bytes, the third `CString` and the block; the flag
+            // word follows.
+            if !r.ffs(r.p, 4) {
+                return Err(bad(format!("favourite handle -1 at +{}", r.p)));
+            }
+            r.skip(4);
+            version < FIRST_BLOCK_CONTAINER_VERSION || sketch_favourite(r)
         } else {
-            FAV_BLOCK
-        });
-        if ver_or(r, 99999) >= FAVOURITE_LAST_STRING_VERSION {
+            r.skip(12);
             s.push(V::from(r.cstring()?));
+            let short_form = short_favourite(r);
+            r.skip(if short_form {
+                FAV_SHORT_BLOCK
+            } else {
+                FAV_BLOCK
+            });
+            if version >= FAVOURITE_LAST_STRING_VERSION {
+                s.push(V::from(r.cstring()?));
+            }
+            short_form
         }
-        short_form
     };
     if r.trace.len() > 1 && r.trace[r.trace.len() - 2].class.ends_with("PattCnt_c") {
         return Ok(list(s));

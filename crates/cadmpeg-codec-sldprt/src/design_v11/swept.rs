@@ -46,8 +46,9 @@ pub(super) struct Context<'a> {
     pub(super) entities: &'a [SketchEntity<Planar>],
     /// Each curve left out for a curve it repeats, with that curve.
     pub(super) merged: &'a [(SketchEntity<Planar>, SketchEntityId)],
-    /// The point records that state a helper.
-    pub(super) stated_points: &'a HashSet<SketchEntityId>,
+    /// The point records that are no position of a hole, each with its
+    /// helper kind ([`crate::design_read::sketches::Helper::no_position`]).
+    pub(super) helper_points: &'a HashMap<SketchEntityId, crate::design_read::sketches::Helper>,
     /// What the decoder read of those sketches besides their records.
     pub(super) stored: &'a HashMap<SketchId, Stored>,
     pub(super) surfaces: &'a [Surface],

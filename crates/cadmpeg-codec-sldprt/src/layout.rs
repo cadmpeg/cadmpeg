@@ -3448,6 +3448,8 @@ pub(crate) mod sketch_record_head {
     pub(crate) const SCHEMA: usize = 2;
     /// Offset of `attribute_minus_one` (`f32`, little-endian). Spec §Sketch objects.
     pub(crate) const ATTRIBUTE_MINUS_ONE: usize = 13;
+    /// Offset of `kind` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const KIND: usize = 17;
     /// Offset of `locus` (`bytes[4]`). Spec §Sketch objects.
     pub(crate) const LOCUS: usize = 23;
     /// Offset of `role` (`u16`, little-endian). Spec §Sketch objects.
@@ -3462,6 +3464,86 @@ pub(crate) mod sketch_record_head {
     pub(crate) const SELECTOR: usize = 37;
     /// Offset of `zero_pad` (`bytes[8]`). Spec §Sketch objects.
     pub(crate) const ZERO_PAD: usize = 56;
+}
+
+/// Byte offsets for the `sketch_record_head_48` record.
+///
+/// Spec §Sketch objects. Record length 48 B.
+///
+/// ```text
+/// Head of a record of schema `07 00` without the f32 `-1` at +13 and +31, with f64 `1` at +40 or an object written at +27. Point and curve fields follow at +48.
+/// ```
+pub(crate) mod sketch_record_head_48 {
+    /// Record length in bytes. Spec §Sketch objects.
+    pub(crate) const LEN: usize = 48;
+    /// Offset of `tag` (`bytes[2]`). Spec §Sketch objects.
+    pub(crate) const TAG: usize = 0;
+    /// Stated value of `tag` (`bytes[2]`). Spec §Sketch objects.
+    pub(crate) const TAG_VALUE: [u8; 2] = [0xff, 0xff];
+    /// Offset of `schema` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const SCHEMA: usize = 2;
+    /// Stated value of `schema` (`u16`). Spec §Sketch objects.
+    pub(crate) const SCHEMA_VALUE: u16 = 0x0007;
+    /// Offset of `attribute_word` (`i32`, little-endian). Spec §Sketch objects.
+    pub(crate) const ATTRIBUTE_WORD: usize = 5;
+    /// Stated value of `attribute_word` (`i32`). Spec §Sketch objects.
+    pub(crate) const ATTRIBUTE_WORD_VALUE: i32 = -1;
+    /// Offset of `kind` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const KIND: usize = 13;
+    /// Offset of `zero_word` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const ZERO_WORD: usize = 17;
+    /// Stated value of `zero_word` (`u16`). Spec §Sketch objects.
+    pub(crate) const ZERO_WORD_VALUE: u16 = 0x0000;
+    /// Offset of `locus` (`bytes[4]`). Spec §Sketch objects.
+    pub(crate) const LOCUS: usize = 19;
+    /// Offset of `role` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const ROLE: usize = 23;
+    /// Offset of `state` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const STATE: usize = 25;
+    /// Offset of `object_pointer` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const OBJECT_POINTER: usize = 27;
+    /// Offset of `selector` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const SELECTOR: usize = 29;
+    /// Offset of `unit` (`f64`, little-endian). Spec §Sketch objects.
+    pub(crate) const UNIT: usize = 40;
+    /// Stated value of `unit` (`f64`). Spec §Sketch objects.
+    pub(crate) const UNIT_VALUE: f64 = 1.0;
+}
+
+/// Byte offsets for the `sketch_record_head_42` record.
+///
+/// Spec §Sketch objects. Record length 42 B.
+///
+/// ```text
+/// Head of a record of schema `07 00` without the f32 `-1` at +13 and +31 and without f64 `1`. Point and curve fields follow at +42.
+/// ```
+pub(crate) mod sketch_record_head_42 {
+    /// Record length in bytes. Spec §Sketch objects.
+    pub(crate) const LEN: usize = 42;
+    /// Offset of `kind` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const KIND: usize = 13;
+    /// Offset of `locus` (`bytes[4]`). Spec §Sketch objects.
+    pub(crate) const LOCUS: usize = 19;
+    /// Offset of `role` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const ROLE: usize = 23;
+    /// Offset of `state` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const STATE: usize = 25;
+    /// Offset of `object_pointer` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const OBJECT_POINTER: usize = 29;
+    /// Offset of `selector` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const SELECTOR: usize = 31;
+}
+
+/// Byte offsets for the `sketch_line_record_42` record.
+///
+/// Spec §Sketch objects. Record length 68 B.
+///
+/// ```text
+/// A line after a 42-byte head: no curve type stands between its f64 `-1` and its closing u16, u32 and u32 record identifier.
+/// ```
+pub(crate) mod sketch_line_record_42 {
+    /// Record length in bytes. Spec §Sketch objects.
+    pub(crate) const LEN: usize = 68;
 }
 
 /// Byte offsets for the `sketch_line_record` record.
@@ -3983,6 +4065,8 @@ pub(crate) mod configuration_manager_scalar_prefix {
 ///
 /// Spec §2. Record length 138 B.
 pub(crate) mod compact_principal_plane_component {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 138;
     /// Offset of `source` (`u32`, little-endian). Spec §2.
     pub(crate) const SOURCE: usize = 0;
     /// Offset of `reserved` (`bytes[2]`). Spec §2.
@@ -3993,6 +4077,10 @@ pub(crate) mod compact_principal_plane_component {
     pub(crate) const MATRIX_PRESENT: usize = 14;
     /// Offset of `basis` (`f64[9]`, little-endian). Spec §2.
     pub(crate) const BASIS: usize = 15;
+    /// Offset of `translation` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const TRANSLATION: usize = 87;
+    /// Offset of `scale` (`f64`, little-endian). Spec §2.
+    pub(crate) const SCALE: usize = 111;
     /// Offset of `trailer_reserved` (`bytes[3]`). Spec §2.
     pub(crate) const TRAILER_RESERVED: usize = 119;
     /// Offset of `trailer_kind` (`u32`, little-endian). Spec §2.
@@ -4102,6 +4190,56 @@ pub(crate) mod compact_component_plane_second_translation {
 /// A component frame record whose first frame is followed by a second frame with a rotation. The first frame is the sketch frame.
 /// ```
 pub(crate) mod compact_component_plane_second_rotation {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 236;
+    /// Offset of `second_basis` (`f64[9]`, little-endian). Spec §2.
+    pub(crate) const SECOND_BASIS: usize = 123;
+    /// Offset of `second_translation` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const SECOND_TRANSLATION: usize = 195;
+    /// Offset of `second_scale` (`f64`, little-endian). Spec §2.
+    pub(crate) const SECOND_SCALE: usize = 219;
+    /// Offset of `trailer_reserved` (`u8`). Spec §2.
+    pub(crate) const TRAILER_RESERVED: usize = 227;
+    /// Offset of `trailer_kind` (`u32`, little-endian). Spec §2.
+    pub(crate) const TRAILER_KIND: usize = 228;
+    /// Offset of `trailer_sentinel` (`u32`, little-endian). Spec §2.
+    pub(crate) const TRAILER_SENTINEL: usize = 232;
+}
+
+/// Byte offsets for the `compact_principal_plane_component_second_translation` record.
+///
+/// Spec §2. Record length 164 B.
+///
+/// ```text
+/// A principal-plane component record whose first frame is followed by a second frame with no rotation. The first frame is the sketch frame.
+/// ```
+pub(crate) mod compact_principal_plane_component_second_translation {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 164;
+    /// Offset of `second_marker` (`bytes[3]`). Spec §2.
+    pub(crate) const SECOND_MARKER: usize = 119;
+    /// Offset of `second_flag` (`u8`). Spec §2.
+    pub(crate) const SECOND_FLAG: usize = 122;
+    /// Offset of `second_translation` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const SECOND_TRANSLATION: usize = 123;
+    /// Offset of `second_scale` (`f64`, little-endian). Spec §2.
+    pub(crate) const SECOND_SCALE: usize = 147;
+    /// Offset of `trailer_reserved` (`u8`). Spec §2.
+    pub(crate) const TRAILER_RESERVED: usize = 155;
+    /// Offset of `trailer_kind` (`u32`, little-endian). Spec §2.
+    pub(crate) const TRAILER_KIND: usize = 156;
+    /// Offset of `trailer_sentinel` (`u32`, little-endian). Spec §2.
+    pub(crate) const TRAILER_SENTINEL: usize = 160;
+}
+
+/// Byte offsets for the `compact_principal_plane_component_second_rotation` record.
+///
+/// Spec §2. Record length 236 B.
+///
+/// ```text
+/// A principal-plane component record whose first frame is followed by a second frame with a rotation. The first frame is the sketch frame.
+/// ```
+pub(crate) mod compact_principal_plane_component_second_rotation {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 236;
     /// Offset of `second_basis` (`f64[9]`, little-endian). Spec §2.
@@ -5138,6 +5276,10 @@ pub(crate) mod named_two_sentinel_sketch_handle {
     pub(crate) const FIRST_SENTINEL: usize = 20;
     /// Offset of `reserved` (`u32`, little-endian). Spec §Sketch objects.
     pub(crate) const RESERVED: usize = 28;
+    /// Offset of `version` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const VERSION: usize = 32;
+    /// Offset of `tail` (`bytes[18]`). Spec §Sketch objects.
+    pub(crate) const TAIL: usize = 36;
 }
 
 /// Byte offsets for the `sketch_relation_head_10000` record.
@@ -5199,6 +5341,84 @@ pub(crate) mod compact_mirror_plane_tail {
 pub(crate) mod favourite_view_string_tail {
     /// Record length in bytes. Spec §Dimension display objects.
     pub(crate) const LEN: usize = 12;
+}
+
+/// Byte offsets for the `favourite_flag_lead_before_5000` record.
+///
+/// Spec §Dimension display objects. Record length 42 B.
+///
+/// ```text
+/// Offsets from the end of a favourite handle's four `CString` values in a file whose `swVersion` is below 5000.
+/// ```
+pub(crate) mod favourite_flag_lead_before_5000 {
+    /// Stated value of `head` (`bytes[8]`). Spec §Dimension display objects.
+    pub(crate) const HEAD_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff];
+    /// Offset of `flag` (`u32`, little-endian). Spec §Dimension display objects.
+    pub(crate) const FLAG: usize = 38;
+}
+
+/// Byte offsets for the `favourite_flag_lead_before_6000` record.
+///
+/// Spec §Dimension display objects. Record length 44 B.
+///
+/// ```text
+/// Offsets from the end of a favourite handle's four `CString` values in a file whose `swVersion` is 5000 or above and below 6000.
+/// ```
+pub(crate) mod favourite_flag_lead_before_6000 {
+    /// Stated value of `head` (`bytes[8]`). Spec §Dimension display objects.
+    pub(crate) const HEAD_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff];
+    /// Offset of `flag` (`u32`, little-endian). Spec §Dimension display objects.
+    pub(crate) const FLAG: usize = 40;
+}
+
+/// Byte offsets for the `favourite_flag_lead_before_7000` record.
+///
+/// Spec §Dimension display objects. Record length 72 B.
+///
+/// ```text
+/// Offsets from the end of a favourite handle's four `CString` values in a file whose `swVersion` is 6000 or above and below 7000.
+/// ```
+pub(crate) mod favourite_flag_lead_before_7000 {
+    /// Stated value of `head` (`bytes[8]`). Spec §Dimension display objects.
+    pub(crate) const HEAD_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff];
+    /// Offset of `flag` (`u32`, little-endian). Spec §Dimension display objects.
+    pub(crate) const FLAG: usize = 68;
+}
+
+/// Byte offsets for the `display_object_string_before_7000` record.
+///
+/// Spec §Dimension display objects. Record length 82 B.
+///
+/// ```text
+/// Offsets from the end of a display-dimension object's identifiers in a file whose `swVersion` is below 7000, up to the marker of its `CString`.
+/// ```
+pub(crate) mod display_object_string_before_7000 {
+    /// Offset of `string_mark` (`bytes[3]`). Spec §Dimension display objects.
+    pub(crate) const STRING_MARK: usize = 79;
+}
+
+/// Byte offsets for the `dimension_handle_end_before_5000` record.
+///
+/// Spec §Dimension display objects. Record length 7 B.
+///
+/// ```text
+/// The zero byte, i32 `-1` and zero bytes that end a dimension handle in a file whose `swVersion` is below 5000.
+/// ```
+pub(crate) mod dimension_handle_end_before_5000 {
+    /// Stated value of `zeros` (`bytes[2]`). Spec §Dimension display objects.
+    pub(crate) const ZEROS_VALUE: [u8; 2] = [0x00, 0x00];
+}
+
+/// Byte offsets for the `ent_handle_body_before_7000` record.
+///
+/// Spec §Sketch objects. Record length 10 B.
+///
+/// ```text
+/// The body of an `sgEntHandle` after its class in a file whose `swVersion` is below 7000.
+/// ```
+pub(crate) mod ent_handle_body_before_7000 {
+    /// Record length in bytes. Spec §Sketch objects.
+    pub(crate) const LEN: usize = 10;
 }
 
 /// Byte offsets for the `split_body_single_input_head` record.
@@ -5287,4 +5507,156 @@ pub(crate) mod sheet_metal_convert_parameters_head {
     pub(crate) const THICKNESS: usize = 111;
     /// Offset of `fixed_face_class` (`bytes[2]`). Spec §Extrusion feature objects.
     pub(crate) const FIXED_FACE_CLASS: usize = 119;
+}
+
+/// Byte offsets for the `context_form_a_tail` record.
+///
+/// Spec §In-context references. Record length 20 B.
+///
+/// ```text
+/// The tail after the sixteen `ff` bytes of a form A context component, in a file of `swVersion` other than 11000 and 12000.
+/// ```
+pub(crate) mod context_form_a_tail {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 20;
+}
+
+/// Byte offsets for the `context_form_a_tail_short` record.
+///
+/// Spec §In-context references. Record length 8 B.
+pub(crate) mod context_form_a_tail_short {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 8;
+}
+
+/// Byte offsets for the `context_form_a_tail_middle` record.
+///
+/// Spec §In-context references. Record length 16 B.
+pub(crate) mod context_form_a_tail_middle {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 16;
+}
+
+/// Byte offsets for the `context_old_lead` record.
+///
+/// Spec §In-context references. Record length 25 B.
+///
+/// ```text
+/// The lead of a form A context component that holds its referenced entity in place, in a file of `swVersion` below 11000; the entity's object follows it.
+/// ```
+pub(crate) mod context_old_lead {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 25;
+    /// Offset of `one` (`u32`, little-endian). Spec §In-context references.
+    pub(crate) const ONE: usize = 4;
+    /// Stated value of `one` (`u32`). Spec §In-context references.
+    pub(crate) const ONE_VALUE: u32 = 0x0000_0001;
+    /// Offset of `zeros_after_one` (`bytes[4]`). Spec §In-context references.
+    pub(crate) const ZEROS_AFTER_ONE: usize = 8;
+    /// Offset of `flag` (`u32`, little-endian). Spec §In-context references.
+    pub(crate) const FLAG: usize = 12;
+    /// Offset of `tail` (`bytes[9]`). Spec §In-context references.
+    pub(crate) const TAIL: usize = 16;
+}
+
+/// Byte offsets for the `edge_context_lead` record.
+///
+/// Spec §In-context references. Record length 64 B.
+///
+/// ```text
+/// The zero bytes between an edge component whose context component holds the edge in place and its owner's next context component, in a file of `swVersion` 10000 or later.
+/// ```
+pub(crate) mod edge_context_lead {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 64;
+}
+
+/// Byte offsets for the `edge_context_lead_narrow` record.
+///
+/// Spec §In-context references. Record length 60 B.
+///
+/// ```text
+/// The edge context lead in a file of `swVersion` below 10000.
+/// ```
+pub(crate) mod edge_context_lead_narrow {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 60;
+}
+
+/// Byte offsets for the `context_vertex_name_tail` record.
+///
+/// Spec §In-context references. Record length 22 B.
+///
+/// ```text
+/// From the last of a form B context component's six u32 to the name of the in-context vertex that holds it.
+/// ```
+pub(crate) mod context_vertex_name_tail {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 22;
+    /// Offset of `zeros` (`bytes[18]`). Spec §In-context references.
+    pub(crate) const ZEROS: usize = 4;
+}
+
+/// Byte offsets for the `named_two_word_sketch_handle` record.
+///
+/// Spec §Sketch objects. Record length 54 B.
+///
+/// ```text
+/// The named handle block with two words in place of its sentinels; the name follows it. Below `swVersion` 10000 the block lacks its first four bytes.
+/// ```
+pub(crate) mod named_two_word_sketch_handle {
+    /// Record length in bytes. Spec §Sketch objects.
+    pub(crate) const LEN: usize = 54;
+    /// Offset of `first_word` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const FIRST_WORD: usize = 20;
+    /// Offset of `reserved` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const RESERVED: usize = 28;
+    /// Offset of `version` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const VERSION: usize = 32;
+    /// Offset of `tail` (`bytes[18]`). Spec §Sketch objects.
+    pub(crate) const TAIL: usize = 36;
+}
+
+/// Byte offsets for the `face_support_two_sentinel` record.
+///
+/// Spec §Extrusion feature objects. Record length 40 B.
+///
+/// ```text
+/// The face form of the in-context support sequence with two i32 `-12345`, from the end of its gap to its tail zero bytes.
+/// ```
+pub(crate) mod face_support_two_sentinel {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 40;
+    /// Offset of `word` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const WORD: usize = 8;
+    /// Offset of `frame` (`bytes[12]`). Spec §Extrusion feature objects.
+    pub(crate) const FRAME: usize = 12;
+    /// Offset of `first_sentinel` (`i32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FIRST_SENTINEL: usize = 24;
+    /// Offset of `reserved` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const RESERVED: usize = 32;
+    /// Offset of `version` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const VERSION: usize = 36;
+}
+
+/// Byte offsets for the `face_support_two_sentinel_narrow` record.
+///
+/// Spec §Extrusion feature objects. Record length 36 B.
+///
+/// ```text
+/// The two-sentinel face form in a file of `swVersion` below 10000.
+/// ```
+pub(crate) mod face_support_two_sentinel_narrow {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 36;
+    /// Offset of `word` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const WORD: usize = 4;
+    /// Offset of `frame` (`bytes[12]`). Spec §Extrusion feature objects.
+    pub(crate) const FRAME: usize = 8;
+    /// Offset of `first_sentinel` (`i32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FIRST_SENTINEL: usize = 20;
+    /// Offset of `reserved` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const RESERVED: usize = 28;
+    /// Offset of `version` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const VERSION: usize = 32;
 }

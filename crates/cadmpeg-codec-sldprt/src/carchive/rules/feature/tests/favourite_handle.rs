@@ -314,6 +314,106 @@ fn a_favourite_handle_of_swversion_20000_is_followed_by_four_zero_bytes_before_a
     );
 }
 
+/// The body of a favourite handle of a file below swVersion 8000 up to its flag word: 206 bytes, four empty
+/// `CString` values, then a run of `lead` bytes that opens with u32 `0` and i32 `-1`, or, when `lead` is `None`, 92
+/// bytes, two empty `CString` values and i32 `-1`.
+fn favourite_handle_head_before_8000(lead: Option<usize>) -> Vec<u8> {
+    let empty = [0xff, 0xfe, 0xff, 0x00];
+    let mut bytes = vec![0_u8; 206];
+    for _ in 0..4 {
+        bytes.extend(empty);
+    }
+    if let Some(lead) = lead {
+        let mut run = vec![0_u8; lead];
+        run[4..8].fill(0xff);
+        bytes.extend(run);
+    } else {
+        bytes.extend([0; 92]);
+        bytes.extend(empty);
+        bytes.extend(empty);
+        bytes.extend([0xff; 4]);
+    }
+    bytes
+}
+
+/// [`favourite_handle_head_before_8000`], flag word `0x200`, its 46 bytes and a display object; returns the bytes and
+/// the end of the handle.
+fn plain_favourite_handle_before_8000(lead: Option<usize>) -> (Vec<u8>, usize) {
+    let mut bytes = favourite_handle_head_before_8000(lead);
+    bytes.extend(0x200_u32.to_le_bytes());
+    bytes.extend([0; 46]);
+    let end = bytes.len();
+    bytes.extend(flange_display());
+    (bytes, end)
+}
+
+#[test]
+fn a_favourite_handle_below_7000_writes_its_flag_word_after_the_run_of_its_version_band() {
+    for (version, lead) in [(4700, 38), (5000, 40), (6000, 68)] {
+        let (bytes, end) = plain_favourite_handle_before_8000(Some(lead));
+        for in_sketch in [false, true] {
+            assert_eq!(
+                favourite_handle_end_in(&bytes, version, in_sketch),
+                Ok(end),
+                "{version} {in_sketch}"
+            );
+        }
+    }
+    let (bytes, end) = plain_favourite_handle_before_8000(Some(40));
+    assert_ne!(favourite_handle_end_in(&bytes, 6000, false), Ok(end));
+}
+
+#[test]
+fn a_favourite_handle_below_7000_whose_run_lacks_its_head_stops() {
+    let (mut bytes, _) = plain_favourite_handle_before_8000(Some(40));
+    let run = 206 + 4 * 4;
+    bytes[run + 4..run + 8].fill(0);
+    assert!(favourite_handle_end_in(&bytes, 5000, false).is_err());
+}
+
+#[test]
+fn a_favourite_handle_at_7000_writes_i32_minus_one_and_its_flag_word_after_its_two_strings() {
+    let (bytes, end) = plain_favourite_handle_before_8000(None);
+    for in_sketch in [false, true] {
+        assert_eq!(
+            favourite_handle_end_in(&bytes, 7000, in_sketch),
+            Ok(end),
+            "{in_sketch}"
+        );
+    }
+}
+
+#[test]
+fn a_favourite_handle_at_7000_without_i32_minus_one_after_its_two_strings_stops() {
+    let (mut bytes, _) = plain_favourite_handle_before_8000(None);
+    let minus_one = 206 + 4 * 4 + 92 + 2 * 4;
+    bytes[minus_one..minus_one + 4].fill(0);
+    assert!(favourite_handle_end_in(&bytes, 7000, false).is_err());
+}
+
+#[test]
+fn a_favourite_handle_below_8000_writes_8_bytes_after_its_flagged_string() {
+    for (version, lead) in [
+        (4700, Some(38)),
+        (5000, Some(40)),
+        (6000, Some(68)),
+        (7000, None),
+    ] {
+        let mut bytes = favourite_handle_head_before_8000(lead);
+        bytes.extend(0x0018_0086_u32.to_le_bytes());
+        bytes.extend([0; 50 + 52]);
+        bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+        bytes.extend([0; 8]);
+        let end = bytes.len();
+        bytes.extend(flange_display());
+        assert_eq!(
+            favourite_handle_end_in(&bytes, version, false),
+            Ok(end),
+            "{version}"
+        );
+    }
+}
+
 /// The declaration of a display class.
 const ANGULAR_DISPLAY: &[u8] = b"\xff\xff\x01\x00\x15\x00moDisplayAngularDim_c";
 

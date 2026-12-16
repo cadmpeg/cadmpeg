@@ -39,6 +39,9 @@ pub(super) struct Out {
     draft_roles: Vec<FeatureId>,
     /// The chamfers whose two distances come from the record order.
     chamfer_orders: Vec<FeatureId>,
+    /// The chamfers whose edges are the edge references of their mark
+    /// records.
+    chamfer_record_edges: Vec<FeatureId>,
     /// Records whose lane disagrees with a history attribute.
     pub(super) configuration_conflicts: std::collections::HashSet<String>,
     /// The kind of each parameter that an operand binds.
@@ -52,6 +55,9 @@ pub(super) struct Out {
     /// The holes whose own faces in the stored solid pass through some but
     /// not all of their position-sketch points.
     hole_positions: Vec<FeatureId>,
+    /// The holes whose position sketch holds point records of type 8, which
+    /// are read as no positions.
+    hole_point_types: Vec<FeatureId>,
     /// The linear and mirror patterns whose seeds the copy identities of
     /// their seed faces name.
     copied_seeds: Vec<FeatureId>,
@@ -77,6 +83,12 @@ impl Out {
             notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
                 "{feature}: no face that the hole made passes through some points of its \
                  position sketch; every point stays a position (EV-252)"
+            )));
+        }
+        for feature in &self.hole_point_types {
+            notes.push(SldprtLossCode::DesignHolePointTypeAssumed.note(format!(
+                "{feature}: the point records of point type 8 in the position sketch are read \
+                 as no positions of the hole (EV-253)"
             )));
         }
         for feature in &self.copied_seeds {
@@ -128,6 +140,18 @@ impl Out {
                     "{} chamfers of two distances whose dimension names give no order take the \
                  record order as the first and the second distance: {}",
                     self.chamfer_orders.len(),
+                    listed(features.map(|feature| feature.as_str().to_owned()))
+                )),
+            );
+        }
+        if !self.chamfer_record_edges.is_empty() {
+            let features = self.chamfer_record_edges.iter();
+            notes.push(
+                SldprtLossCode::FeatureChamferRecordEdgesAssumed.note(format!(
+                    "{} chamfers in compound-file lanes hold one edge vector outside their mark \
+                 records, which repeats a reference of the records; the edge references of \
+                 the records are taken as the chamfered edges: {}",
+                    self.chamfer_record_edges.len(),
                     listed(features.map(|feature| feature.as_str().to_owned()))
                 )),
             );

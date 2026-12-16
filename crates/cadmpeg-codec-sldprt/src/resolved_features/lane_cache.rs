@@ -29,7 +29,7 @@ pub(crate) struct CachedLane<'a> {
     record_lists: OnceCell<SketchRecordLists>,
     relation_tables: OnceCell<Vec<SketchTable>>,
     handle_declarations: OnceCell<Vec<(usize, String)>>,
-    curve_markers: OnceCell<HashSet<&'a str>>,
+    record_markers: OnceCell<HashSet<&'a str>>,
     feature_ranges: OnceCell<HashMap<&'a str, (usize, usize, usize)>>,
     names: OnceCell<FeatureObjectNames<'a>>,
     markers_by_feature: OnceCell<HashMap<&'a str, Vec<&'a SketchInputEntity>>>,
@@ -48,7 +48,7 @@ impl<'a> CachedLane<'a> {
             record_lists: OnceCell::new(),
             relation_tables: OnceCell::new(),
             handle_declarations: OnceCell::new(),
-            curve_markers: OnceCell::new(),
+            record_markers: OnceCell::new(),
             feature_ranges: OnceCell::new(),
             names: OnceCell::new(),
             markers_by_feature: OnceCell::new(),
@@ -79,15 +79,17 @@ impl<'a> CachedLane<'a> {
             .get_or_init(|| handle_declarations(&self.lane.native_payload))
     }
 
-    pub(crate) fn curve_markers(&self) -> &HashSet<&'a str> {
-        self.curve_markers.get_or_init(|| {
+    /// The markers whose record is a curve or point record of a sketch
+    /// ([`super::sketch_lists::record_markers`]).
+    pub(crate) fn record_markers(&self) -> &HashSet<&'a str> {
+        self.record_markers.get_or_init(|| {
             let lists = self.record_lists();
             self.lane
                 .sketch_entities
                 .iter()
                 .filter(|marker| {
                     usize::try_from(marker.offset())
-                        .is_ok_and(|offset| lists.is_curve(&self.lane.native_payload, offset))
+                        .is_ok_and(|offset| lists.is_entity(&self.lane.native_payload, offset))
                 })
                 .map(SketchInputEntity::id)
                 .collect()

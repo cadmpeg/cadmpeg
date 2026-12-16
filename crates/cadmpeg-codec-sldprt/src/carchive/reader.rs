@@ -533,6 +533,10 @@ pub(crate) struct Reader<'b> {
     pub(crate) marks: Vec<MarkOwner>,
     pub(crate) native_body_lists: Vec<V>,
     pub(crate) cabinet_tails: Vec<CabinetTail>,
+    /// The offset of the suppression flag of each feature block read whose
+    /// twelve bytes follow its inputs, with the object identifier of its named
+    /// object, in stream order.
+    pub(crate) block_flags: Vec<(u32, usize)>,
     pub(crate) scale_tails: Vec<ScaleTail>,
     /// `(vertex_count, face_count)` of walked `moMacroFeature_c` mesh parts.
     pub(crate) macro_meshes: Vec<(u32, u32)>,
@@ -551,6 +555,9 @@ pub(crate) struct Reader<'b> {
     /// The object the latest refused read was in; cleared when a later
     /// object reads or a speculative read is undone.
     pub(crate) stop_site: Option<StopSite>,
+    /// The tag positions of the objects open when [`Self::stop_site`] was recorded, outermost first,
+    /// with the refused object last.
+    pub(crate) stop_open: Vec<usize>,
     /// The position and tag word of the latest non-null pointer.
     pub(crate) last_tag: Option<(usize, u16)>,
 }
@@ -624,6 +631,8 @@ pub(crate) struct MarkOwner {
     pub(crate) end: usize,
     /// The name of the innermost open named object around the record.
     pub(crate) owner: Option<String>,
+    /// The tag position of the object that holds the record.
+    pub(crate) holder: Option<usize>,
 }
 
 /// The most exact positions a reader keeps.
@@ -669,6 +678,7 @@ pub(crate) struct Snapshot {
     marks: Vec<MarkOwner>,
     native_body_lists: Vec<V>,
     cabinet_tails: usize,
+    block_flags: usize,
     scale_tails: usize,
     macro_meshes: usize,
     texts: usize,
@@ -721,6 +731,7 @@ impl<'b> Reader<'b> {
             marks: Vec::new(),
             native_body_lists: Vec::new(),
             cabinet_tails: Vec::new(),
+            block_flags: Vec::new(),
             scale_tails: Vec::new(),
             macro_meshes: Vec::new(),
             texts: Vec::new(),
@@ -732,6 +743,7 @@ impl<'b> Reader<'b> {
             pattern_seeds: Vec::new(),
             base_bodies: Vec::new(),
             stop_site: None,
+            stop_open: Vec::new(),
             last_tag: None,
             checkpoints: Vec::new(),
         }
@@ -786,6 +798,7 @@ impl<'b> Reader<'b> {
             marks: self.marks.clone(),
             native_body_lists: self.native_body_lists.clone(),
             cabinet_tails: self.cabinet_tails.len(),
+            block_flags: self.block_flags.len(),
             scale_tails: self.scale_tails.len(),
             macro_meshes: self.macro_meshes.len(),
             texts: self.texts.len(),
@@ -832,6 +845,7 @@ impl<'b> Reader<'b> {
         self.pattern_seeds.truncate(snapshot.pattern_seeds);
         self.base_bodies.truncate(snapshot.base_bodies);
         self.cabinet_tails.truncate(snapshot.cabinet_tails);
+        self.block_flags.truncate(snapshot.block_flags);
         self.scale_tails.truncate(snapshot.scale_tails);
         self.macro_meshes.truncate(snapshot.macro_meshes);
         self.texts.truncate(snapshot.texts);
@@ -1403,6 +1417,12 @@ impl<'b> Reader<'b> {
                     at,
                     tag: w,
                 });
+                self.stop_open = self
+                    .open
+                    .iter()
+                    .map(|&(_, open)| open)
+                    .chain(std::iter::once(at))
+                    .collect();
             }
             Err(_) => {}
         }

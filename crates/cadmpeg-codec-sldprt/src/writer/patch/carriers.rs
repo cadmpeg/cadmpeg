@@ -399,7 +399,8 @@ impl Patcher<'_> {
         .into_iter()
         .map(|(configuration, lane)| {
             let field = object.and_then(|object| {
-                suppression::fields(&self.native.feature_input_lanes[lane])
+                let lane = &self.native.feature_input_lanes[lane];
+                suppression::fields(lane, self.source.flag_fields.get(&lane.id))
                     .get(&object)
                     .copied()
                     .flatten()

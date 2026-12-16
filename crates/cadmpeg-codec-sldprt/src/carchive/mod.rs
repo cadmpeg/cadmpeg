@@ -62,6 +62,10 @@ pub(crate) struct Walk {
     pub(crate) marks: Vec<reader::MarkOwner>,
     pub(crate) native_body_lists: Vec<reader::V>,
     pub(crate) cabinet_tails: Vec<reader::CabinetTail>,
+    /// The offset of the suppression flag of each feature block read whose
+    /// twelve bytes follow its inputs, with the object identifier of its named
+    /// object, in stream order.
+    pub(crate) block_flags: Vec<(u32, usize)>,
     /// The scale factors of the `moScale_c` objects read.
     pub(crate) scale_tails: Vec<reader::ScaleTail>,
     /// `(vertex_count, face_count)` of walked `moMacroFeature_c` mesh parts.
@@ -80,6 +84,9 @@ pub(crate) struct Walk {
     pub(crate) stop_at: usize,
     /// The map counter where the walk ended or stopped.
     pub(crate) counter: u32,
+    /// The tag positions of the objects open at the stop, outermost first; empty for a walk that
+    /// reached the end.
+    pub(crate) open_at_stop: Vec<usize>,
 }
 
 /// Where a walk that did not reach the end of its stream stopped: the read
@@ -344,6 +351,11 @@ fn read<'b>(
         stop_site,
         stop_at: r.p,
         counter: r.counter,
+        open_at_stop: if matches!(status, Status::Stop(_)) && r.stop_site.is_some() {
+            r.stop_open
+        } else {
+            Vec::new()
+        },
         sketch_profiles: sketch_profiles(&r.profile_bodies, &r.ends),
         sketch_planes: r.sketch_planes,
         texts: r.texts,
@@ -359,6 +371,7 @@ fn read<'b>(
         marks: r.marks,
         native_body_lists: r.native_body_lists,
         cabinet_tails: r.cabinet_tails,
+        block_flags: r.block_flags,
         scale_tails: r.scale_tails,
         macro_meshes: r.macro_meshes,
         layout_assumptions: r.layout_assumptions,

@@ -24,11 +24,13 @@ pub(crate) fn extobject(reader: &mut Reader<'_>) -> Res<V> {
     }
     reader.u8()?;
     reader.u32()?;
-    // One to three document strings: a string stands only where its marker does.
-    reader.cstring()?;
-    for _ in 1..EXT_OBJECT_STRINGS {
-        if reader.eq(reader.p, &[0xff, 0xfe, 0xff]) {
-            reader.cstring()?;
+    if super::feature::ver_or(reader, 99999) >= super::feature::FIRST_BLOCK_CONTAINER_VERSION {
+        // One to three document strings: a string stands only where its marker does.
+        reader.cstring()?;
+        for _ in 1..EXT_OBJECT_STRINGS {
+            if reader.eq(reader.p, &[0xff, 0xfe, 0xff]) {
+                reader.cstring()?;
+            }
         }
     }
     let at = reader.p;

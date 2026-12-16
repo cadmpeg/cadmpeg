@@ -1,6 +1,6 @@
 //! Sketch layouts that swVersion below 8000 writes.
 
-use super::super::{pntpntdist, settings_block_length};
+use super::super::{enthandle, pntpntdist, settings_block_length};
 use super::*;
 
 /// Runs `read` on a reader at `at` of `bytes` for swVersion `version`, with the map counter at 1.
@@ -151,4 +151,36 @@ fn a_handle_below_swversion_7000_writes_six_bytes_after_its_class() {
         });
         assert_eq!(read, end, "{version}");
     }
+}
+
+/// An `sgEntHandle` body below swVersion 7000 writes its slot and two u32 and no u16 `0`.
+#[test]
+fn an_entity_handle_below_swversion_7000_writes_ten_bytes() {
+    let mut bytes = handle_body();
+    bytes.extend([0, 0]);
+    bytes.extend(7_u16.to_le_bytes());
+    for (version, end) in [(6000, 10), (7000, 12)] {
+        let read = with_reader(&bytes, 0, version, |reader| {
+            enthandle(reader).expect("entity handle");
+            reader.p
+        });
+        assert_eq!(read, end, "{version}");
+    }
+}
+
+#[test]
+fn a_handle_run_below_swversion_7000_reads_an_entity_handle_of_ten_bytes() {
+    let mut bytes = dimension_head();
+    bytes.extend(inline_declaration("sgPointHandle"));
+    bytes.extend(&handle_body()[..6]);
+    bytes.extend(inline_declaration("sgEntHandle"));
+    bytes.extend(handle_body());
+    bytes.extend(0x8001_u16.to_le_bytes());
+    bytes.extend(&handle_body()[..6]);
+    bytes.extend(short_tail());
+    let end = with_reader(&bytes, 0, 6000, |reader| {
+        pntpntdist(reader).expect("dimension");
+        reader.p
+    });
+    assert_eq!(end, bytes.len() - 2);
 }

@@ -90,7 +90,8 @@ fn own_principal_component_record_names_the_profile_plane() {
         // for the sketch and for the hole positions that the profile gives.
         for context in [0, start] {
             assert_eq!(
-                principal_profile_frame(&frames, &index, context, start, payload.len()),
+                principal_profile_frame(&frames, &index, context, start, payload.len())
+                    .map(|placement| (placement.frame, placement.plane)),
                 principal
             );
             assert_eq!(
@@ -174,7 +175,8 @@ fn own_principal_component_record_names_the_profile_plane() {
         reused.extend(&payload[start..]);
         let reused_index = CompactReferencePlaneIndex::new(&reused);
         assert_eq!(
-            principal_profile_frame(&frames, &reused_index, context, profile_start, reused.len()),
+            principal_profile_frame(&frames, &reused_index, context, profile_start, reused.len())
+                .map(|placement| (placement.frame, placement.plane)),
             principal
         );
         let mut invalid = payload.clone();
@@ -194,7 +196,8 @@ fn own_principal_component_record_names_the_profile_plane() {
             Some(principal_sketch_frame(plane))
         );
         assert_eq!(
-            principal_profile_frame(&frames, &index, 0, start, payload.len()),
+            principal_profile_frame(&frames, &index, 0, start, payload.len())
+                .map(|placement| (placement.frame, placement.plane)),
             principal
         );
     }
@@ -300,7 +303,8 @@ fn enclosing_custom_component_retains_its_profile_frame() {
         ),
     )]);
     assert_eq!(
-        principal_profile_frame(&frames, &index, 0, start, payload.len()),
+        principal_profile_frame(&frames, &index, 0, start, payload.len())
+            .map(|placement| (placement.frame, placement.plane)),
         None
     );
     assert_eq!(
@@ -452,7 +456,8 @@ fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
             SketchPlaneFrame::from_frame(front, SketchPlaneUAxisSource::Native),
         )]);
         assert_eq!(
-            principal_profile_frame(&frames, &index, 0, start, payload.len()),
+            principal_profile_frame(&frames, &index, 0, start, payload.len())
+                .map(|placement| (placement.frame, placement.plane)),
             Some((
                 principal_sketch_frame(PrincipalPlane::Top),
                 PrincipalPlane::Top
@@ -486,6 +491,62 @@ fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
             ))
         );
     }
+}
+
+/// A profile whose own object holds a principal-plane component record that
+/// turns the Top axes about the normal, with a second frame, lies on Top with
+/// the turned axes, over the lane's declared Front record (`sldprt.md` §2,
+/// §3.3).
+#[test]
+fn turned_principal_record_places_the_profile_on_its_axes() {
+    use crate::classification::PrincipalPlane;
+    use crate::resolved_features::compact_reference_planes::{
+        principal_sketch_frame, CompactReferencePlaneIndex, PlaneBinding,
+    };
+    use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
+    use crate::resolved_features::holes::{feature_input_support_frame_with_cache, LaneWalk};
+    use crate::test_support::plane_records::{
+        principal_record_bytes, Second, QUARTER_TURN, TOP_TURNED,
+    };
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use std::collections::HashMap;
+
+    let mut payload = super::profile_reference_plane_payload(false);
+    let start = payload.len();
+    payload.extend(principal_record_bytes(
+        2,
+        TOP_TURNED,
+        Second::Rotation(QUARTER_TURN),
+    ));
+    payload.extend([0u8; 16]);
+    let index = CompactReferencePlaneIndex::new(&payload);
+    let frames = HashMap::from([(
+        2,
+        SketchPlaneFrame::from_frame(
+            principal_sketch_frame(PrincipalPlane::Front),
+            SketchPlaneUAxisSource::Native,
+        ),
+    )]);
+    let support = feature_input_support_frame_with_cache(
+        None,
+        &payload,
+        &frames,
+        &index,
+        LaneWalk::default(),
+        [0, start, payload.len()],
+    )
+    .map(|support| (support.frame, support.binding));
+    assert_eq!(
+        support,
+        Some((
+            (
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(0.0, 0.0, -1.0),
+            ),
+            PlaneBinding::Principal(PrincipalPlane::Top),
+        ))
+    );
 }
 
 /// A marker sketch whose own lane gives no frame takes the frame table's

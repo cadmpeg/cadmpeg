@@ -279,8 +279,12 @@ pub(crate) fn project(
     let definition = root_definition();
     let mut configurations =
         configurations::configurations(histories, ir.source.as_ref(), &definition, losses)?;
-    let mut suppression =
-        configurations::suppression::Suppression::read(histories, lanes, &read.configurations);
+    let mut suppression = configurations::suppression::Suppression::read(
+        histories,
+        lanes,
+        &read.configurations,
+        &read.flag_fields,
+    );
     suppression.base(&configurations, &mut timeline.features);
     let sources = scan
         .filter(|_| listed && ctx.wants(Product::StoredStates))
@@ -892,6 +896,14 @@ pub(crate) fn project(
     design.evaluations.extend(between.evaluations);
     design.names = NameTable::from(table);
     let (left_out, relations) = sketch::leave_out(&mut design, &sketches.helpers);
+    let unread_positions = sketch::name_hole_positions(&mut design, &sketches.helper_points);
+    if !unread_positions.is_empty() {
+        losses.push(SldprtLossCode::DesignOperandUnread.note(format!(
+            "operands of features that the decoder does not read: the positions of a hole \
+             whose position sketch holds no point but helper points: {}",
+            typed::listed(unread_positions.iter().map(|id| id.as_str().to_owned())),
+        )));
+    }
     if !left_out.is_empty() {
         losses.push(SldprtLossCode::DesignSketchHelperLeftOut.note(format!(
             "{} sketch points, curves and text records that state a helper (a text's record, \

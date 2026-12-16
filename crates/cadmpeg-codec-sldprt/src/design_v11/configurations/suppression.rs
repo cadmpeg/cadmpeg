@@ -2,7 +2,9 @@
 //! The suppression of each feature in each configuration (§5.11).
 //!
 //! The lane of each configuration writes a suppression flag in the
-//! feature-object block of each feature (`sldprt.md` §2.3). The base
+//! feature-object block of each feature (`sldprt.md` §2.3); the archive walk
+//! of the lane gives the flag fields of blocks whose inputs are written in
+//! place. The base
 //! suppression of a feature is the flag of the active configuration's lane,
 //! where the feature tree does not state the feature suppressed. Another
 //! configuration states its own suppression of a feature where its flag
@@ -24,7 +26,7 @@ use crate::design_read::configurations::Configuration;
 use crate::history::configuration::configuration_lane_assignments;
 use crate::loss::{NamedCount, SldprtLossCode};
 use crate::records::{FeatureHistory, FeatureInputLane, FeatureSource};
-use crate::resolved_features::suppression::{flags, Flag};
+use crate::resolved_features::suppression::{flags, Flag, WalkedFields};
 
 /// What the feature tree states of a feature record.
 struct Record {
@@ -54,6 +56,7 @@ impl Suppression {
         histories: &[FeatureHistory],
         lanes: &[FeatureInputLane],
         configurations: &[Configuration],
+        walked: &HashMap<String, WalkedFields>,
     ) -> Self {
         let lanes =
             configuration_lane_assignments(configurations.iter().map(Configuration::slot), lanes)
@@ -61,7 +64,7 @@ impl Suppression {
                 .map(|(configuration, lane)| {
                     (
                         configurations[configuration].id.clone(),
-                        flags(&lanes[lane]),
+                        flags(&lanes[lane], walked.get(&lanes[lane].id)),
                     )
                 })
                 .collect();

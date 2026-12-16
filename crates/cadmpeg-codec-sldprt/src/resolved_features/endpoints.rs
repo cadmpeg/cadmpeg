@@ -16,6 +16,7 @@ use super::markers::{
 use super::relation_loci::same_dimension_length;
 use super::scalars::operand_kind;
 use super::selections::operand_accepts_marker;
+use super::sketch_lists::shorter_head_helper_point;
 use super::typed_relations::{legacy_marker104_arc_endpoints, marker_curve_endpoint_markers};
 use super::{
     CLASS_MARKER, LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_ANGLE_TOLERANCE,
@@ -1651,10 +1652,12 @@ fn compact_legacy_embedded_coordinate_roster<'a>(
         let mut roster = Vec::new();
         for (_, coordinates) in raw {
             let mut matches = owned.iter().copied().filter(|marker| {
-                marker.coordinates_m.is_some_and(|candidate| {
-                    same_dimension_length(candidate[0], coordinates[0])
-                        && same_dimension_length(candidate[1], coordinates[1])
-                })
+                !usize::try_from(marker.offset())
+                    .is_ok_and(|offset| shorter_head_helper_point(payload, offset))
+                    && marker.coordinates_m.is_some_and(|candidate| {
+                        same_dimension_length(candidate[0], coordinates[0])
+                            && same_dimension_length(candidate[1], coordinates[1])
+                    })
             });
             let marker = matches.next()?;
             if matches.next().is_some() {

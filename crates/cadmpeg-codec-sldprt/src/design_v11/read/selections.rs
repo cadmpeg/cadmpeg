@@ -17,7 +17,7 @@ use crate::resolved_features::component_paths::{
 use crate::resolved_features::hops::selection_hops_with;
 use crate::resolved_features::names::payload_classes;
 use crate::resolved_features::projections::{
-    operand_selections, variable_fillet_radius_groups, RadiusStation,
+    chamfer_record_edges, operand_selections, variable_fillet_radius_groups, RadiusStation,
 };
 use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::terminations::compact_surface_selection_value;
@@ -198,10 +198,45 @@ impl Read<'_> {
         &self,
         record: &records::Feature,
     ) -> Option<StoredEdges<'_>> {
+        let (lane, owned) = self.owned_edges(record)?;
+        Some(self.stored_edges(record, lane, operand_selections(&owned)))
+    }
+
+    /// The edges that the chamfer `record` stores, and whether they are the
+    /// edge references of its mark records by [`chamfer_record_edges`], which
+    /// the decoder applies in compound-file lanes.
+    pub(in crate::design_v11) fn chamfer_edges(
+        &self,
+        record: &records::Feature,
+    ) -> Option<(StoredEdges<'_>, bool)> {
+        let (lane, owned) = self.owned_edges(record)?;
+        let record_edges = if crate::archive::compound_opening(lane.native_payload.as_slice()) {
+            chamfer_record_edges(&owned)
+        } else {
+            None
+        };
+        let assumed = record_edges.is_some();
+        let operands = record_edges.unwrap_or_else(|| operand_selections(&owned));
+        Some((self.stored_edges(record, lane, operands), assumed))
+    }
+
+    /// The lane that holds the edge vectors of `record`, and those vectors.
+    fn owned_edges(
+        &self,
+        record: &records::Feature,
+    ) -> Option<(&FeatureInputLane, Vec<&FeatureInputEdgeSelection>)> {
         let owns = |vector: &&FeatureInputEdgeSelection| vector.feature_ref == record.id;
         let lane = self.lane(|lane| lane.edge_selections.iter().any(|vector| owns(&vector)))?;
-        let owned = lane.edge_selections.iter().filter(owns).collect::<Vec<_>>();
-        let operands = operand_selections(&owned);
+        Some((lane, lane.edge_selections.iter().filter(owns).collect()))
+    }
+
+    /// The edges of `record` whose vectors in `lane` are `operands`.
+    fn stored_edges<'s>(
+        &'s self,
+        record: &records::Feature,
+        lane: &'s FeatureInputLane,
+        operands: Vec<&'s FeatureInputEdgeSelection>,
+    ) -> StoredEdges<'s> {
         let radii = variable_fillet_radius_groups(&record.id, &self.fillets, &operands, Some(lane))
             .into_iter()
             .flatten()
@@ -215,7 +250,7 @@ impl Read<'_> {
                 (edges, group.stations)
             })
             .collect();
-        Some(StoredEdges {
+        StoredEdges {
             native: compact_edge_selection_set_value(&operands),
             radii,
             edges: operands
@@ -227,7 +262,7 @@ impl Read<'_> {
                     producers: &vector.producer_feature_refs,
                 })
                 .collect(),
-        })
+        }
     }
 
     /// The faces that `paths` name.
@@ -377,7 +412,7 @@ impl Read<'_> {
                 owner,
             });
         }
-        if let Some(fid) =
+        if let Some(crate::resolved_features::compact_reference_planes::PlaneSource::Feature(fid)) =
             crate::resolved_features::compact_reference_planes::CompactReferencePlaneIndex::new(
                 &lane.native_payload,
             )

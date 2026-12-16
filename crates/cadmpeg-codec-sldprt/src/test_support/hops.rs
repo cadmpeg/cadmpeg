@@ -43,6 +43,13 @@ impl EdgeLane {
         })
     }
 
+    /// Open the stream as a compound-file part's `ResolvedFeatures` stream
+    /// does: a u16 and the declaration of `class`.
+    pub(crate) fn compound_opening(&mut self, class: &str) -> &mut Self {
+        self.0.native_payload.extend([0; 2]);
+        self.declare(class)
+    }
+
     pub(crate) fn declare(&mut self, name: &str) -> &mut Self {
         let payload = &mut self.0.native_payload;
         self.0.classes.push(FeatureInputClass {

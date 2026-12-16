@@ -132,6 +132,18 @@ fn an_ext_object_with_two_strings_has_the_gap_where_the_third_string_stood() {
 }
 
 #[test]
+fn an_ext_object_below_8000_writes_no_document_string() {
+    let bytes = extobject_bytes(&[], "cfg", 12);
+    for version in [4700, 6000, 7000] {
+        assert_eq!(
+            read_extobject(&bytes, Some(version)),
+            Ok(("cfg".to_owned(), bytes.len())),
+            "{version}"
+        );
+    }
+}
+
+#[test]
 fn an_ext_object_with_one_string_has_the_gap_after_it() {
     let bytes = extobject_bytes(&["p"], "cfg", 12);
     assert_eq!(
