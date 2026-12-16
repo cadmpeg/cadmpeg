@@ -27,6 +27,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Offset links followed from a surface to the spun surface it offsets.
 // resource-cap: MAX_OFFSET_LINKS = 2
 const MAX_OFFSET_LINKS: usize = 8;
+/// The two radii of a constant-radius blend differ by at most this, in metres.
+const EPS_EQUAL_RADII: f64 = 1.0e-9;
 
 #[derive(Clone, Copy)]
 pub(super) struct CarrierSource<'a, 'b> {
@@ -270,7 +272,7 @@ fn construction_surface_inner(
             };
             if !matches!(node.char("blend_type"), Some(b'R' | b'E'))
                 || radii.iter().any(|r| !r.is_finite() || *r == 0.0)
-                || (radii[0].abs() - radii[1].abs()).abs() > 1.0e-9
+                || (radii[0].abs() - radii[1].abs()).abs() > EPS_EQUAL_RADII
             {
                 return Ok(false);
             }
