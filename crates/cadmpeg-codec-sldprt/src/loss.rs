@@ -685,6 +685,9 @@ pub(crate) enum SldprtLossCode {
     DesignSheetFlangeUnread,
     /// A neutral flange retains unread relief settings in its native record.
     DesignSheetFlangeReliefUnread,
+    /// A sheet-metal template states both `Thickness` and `Dicke`; the
+    /// decoder binds `Thickness` and leaves `Dicke` unbound.
+    DesignSheetThicknessNameConflict,
     /// A Convert to Sheet Metal stays native, or holds operands the decoder
     /// does not read.
     DesignSheetConvertUnread,
@@ -1162,6 +1165,7 @@ impl SldprtLossCode {
             Self::DesignSheetWallFirstFlagUnread => "design.sheet-wall-first-flag-unread",
             Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
             Self::DesignSheetFlangeReliefUnread => "design.sheet-flange-relief-unread",
+            Self::DesignSheetThicknessNameConflict => "design.sheet-thickness-name-conflict",
             Self::DesignSheetConvertUnread => "design.sheet-convert-unread",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
@@ -1533,6 +1537,7 @@ impl SldprtLossCode {
             | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
+            | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
@@ -1657,6 +1662,7 @@ impl SldprtLossCode {
             | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
+            | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
             | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
@@ -2295,6 +2301,7 @@ mod tests {
                 "design.sheet-wall-first-flag-unread",
                 "design.sheet-flange-unread",
                 "design.sheet-flange-relief-unread",
+                "design.sheet-thickness-name-conflict",
                 "design.sheet-convert-unread",
                 "design.flat-pattern-folder-split",
                 "design.datum-unresolved",

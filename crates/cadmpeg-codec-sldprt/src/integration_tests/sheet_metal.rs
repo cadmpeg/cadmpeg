@@ -290,10 +290,18 @@ fn a_localized_template_thickness_keeps_its_parameter_link() {
 }
 
 #[test]
-fn competing_template_thickness_names_do_not_select_a_parameter() {
+fn competing_template_thickness_names_bind_thickness_and_charge_the_conflict() {
     let decoded = super::decode(sldprt_with_keyword_classes(
         br#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="D1">R3.7mm</Dimension><Dimension Name="Thickness">1.3mm</Dimension><Dimension Name="Dicke">2mm</Dimension></Feature></Keywords>"#,
         &[("moTemplateSheetMetal_c", "Rule", 31)],
     ));
-    assert!(decoded.ir().design.sheet_metal_rules[0].thickness.is_none());
+    let ir = decoded.ir();
+    let Some(Dimension::Parameter(id)) = &ir.design.sheet_metal_rules[0].thickness else {
+        panic!("linked thickness");
+    };
+    let parameter = ir.design.parameters.iter().find(|p| &p.id == id).unwrap();
+    assert_eq!(parameter.name.as_ref().unwrap().as_str(), "Thickness");
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::SldprtLossCode::DesignSheetThicknessNameConflict.kind()
+    }));
 }
