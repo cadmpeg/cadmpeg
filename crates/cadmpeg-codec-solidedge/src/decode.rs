@@ -98,6 +98,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 )?;
             }
         }
+        sheet_metal::complete_scope(&mut ir);
         let displays = match snapshot.stream(parts_lite::STREAM) {
             Some(entry) => match snapshot.open(ctx, entry) {
                 Ok(stream) => {
