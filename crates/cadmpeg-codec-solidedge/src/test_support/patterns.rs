@@ -126,6 +126,9 @@ fn assemble(group: Vec<u8>, mut extra: Vec<Object>, more: &[u32]) -> Vec<u8> {
         body: vec![0; 8],
     });
     let mut listed = vec![SEED, GROUP];
+    if extra.iter().any(|object| object.id == PLANE) {
+        listed.push(PLANE);
+    }
     for &id in more {
         objects.push(Object {
             id,
