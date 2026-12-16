@@ -683,6 +683,7 @@ fn thread_depth_is_a_blind_thread_length_in_millimetres() {
             Some(ThreadLength::Blind(length)) => assert!(near(mm(Some(length)), depth)),
             other => panic!("expected a blind thread length, found {other:?}"),
         }
+        assert!(codes(&result).contains(&"feature.thread-depth-assumed".to_owned()));
     }
 }
 
@@ -690,6 +691,7 @@ fn thread_depth_is_a_blind_thread_length_in_millimetres() {
 fn zero_thread_depth_states_no_thread_length() {
     let result = threaded(3);
     assert_eq!(hole(&result).thread.as_ref().unwrap().length, None);
+    assert!(!codes(&result).contains(&"feature.thread-depth-assumed".to_owned()));
 }
 
 #[test]
