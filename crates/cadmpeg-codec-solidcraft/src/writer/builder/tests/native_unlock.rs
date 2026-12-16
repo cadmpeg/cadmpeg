@@ -104,6 +104,123 @@ fn symmetric_measures_write_both_conventions_and_edit() {
 }
 
 #[test]
+fn unstated_symmetric_measure_requires_evaluation_proof() {
+    use cadmpeg_ir::design::evaluation::{
+        Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    };
+    use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+    use cadmpeg_ir::document::Topology;
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId, SurfaceId};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::topology::{Body, BodyKind, Face, FaceLoops, Region, Sense, Shell};
+
+    let mut unstated = symmetric_plate(4.0, SymmetricMeasure::Total);
+    {
+        let extrude = design::extrude(&mut unstated, "Extrude");
+        if let Some(Span::Symmetric { measure, .. }) = &mut extrude.span {
+            *measure = None;
+        }
+    }
+    // Without input/after evaluations establishing the convention, the writer
+    // does not invent a convention from the format or operation kind.
+    let err = document(&unstated, Encoding::Json, None).unwrap_err();
+    assert!(err.to_string().contains("unsupported span"), "{err}");
+
+    // Add unambiguous input and after evaluations with caps at ±2.0 (Total for amount=4.0).
+    let scope_def = unstated.design.scopes[0].definition.clone();
+    let container_id = unstated.design.scopes[0].roots[0].clone();
+    let feat_id = unstated
+        .design
+        .features
+        .iter()
+        .find(|f| f.name.as_deref() == Some("Extrude"))
+        .unwrap()
+        .id
+        .clone();
+    let mut after_topo = Topology::default();
+    let b_id = BodyId::mint("test:solidcraft:body#1").unwrap();
+    let r_id = RegionId::mint("test:solidcraft:region#1").unwrap();
+    let s_id = ShellId::mint("test:solidcraft:shell#1").unwrap();
+    after_topo.bodies.push(Body {
+        id: b_id.clone(),
+        kind: BodyKind::Solid,
+        transform: None,
+        name: None,
+        color: None,
+        visible: None,
+        unstated: None,
+    });
+    after_topo
+        .regions
+        .push(Region::new(r_id.clone(), b_id, vec![s_id.clone()]));
+    after_topo.shells.push(Shell::new(s_id.clone(), r_id));
+    for (idx, z) in [(1, -2.0), (2, 2.0)] {
+        let surf_id = SurfaceId::mint(format!("test:solidcraft:surf#{idx}")).unwrap();
+        let fc_id = FaceId::mint(format!("test:solidcraft:face#{idx}")).unwrap();
+        after_topo.surfaces.push(Surface {
+            id: surf_id.clone(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, z),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+            )),
+            source_object: None,
+        });
+        after_topo.faces.push(Face {
+            id: fc_id,
+            shell: s_id.clone(),
+            surface: surf_id,
+            sense: Sense::Forward,
+            loops: FaceLoops::unspecified(Vec::new()),
+            name: None,
+            color: None,
+            tolerance: None,
+        });
+    }
+    unstated.design.evaluations = vec![
+        Evaluation {
+            id: cadmpeg_ir::design::ids::EvaluationId::mint("test:solidcraft:eval#start").unwrap(),
+            scope: scope_def.clone(),
+            configuration: None,
+            of: Evaluated::State(Position::Start(container_id)),
+            status: EvaluationStatus::Current,
+            content: Some(StateContent {
+                base: StateBase::Empty,
+                delta: StateDelta::default(),
+            }),
+            native_ref: None,
+        },
+        Evaluation {
+            id: cadmpeg_ir::design::ids::EvaluationId::mint("test:solidcraft:eval#after").unwrap(),
+            scope: scope_def,
+            configuration: None,
+            of: Evaluated::State(Position::After(Member::Feature(feat_id))),
+            status: EvaluationStatus::Current,
+            content: Some(StateContent {
+                base: StateBase::Empty,
+                delta: StateDelta {
+                    records: after_topo,
+                    ..StateDelta::default()
+                },
+            }),
+            native_ref: None,
+        },
+    ];
+    let (output, _, imported_resolved, _, losses_resolved) =
+        document(&unstated, Encoding::Json, None).unwrap();
+    assert!(!imported_resolved);
+    assert!(losses_resolved.is_empty(), "{losses_resolved:?}");
+    let extent = &output["features"][1]["extent"];
+    assert_eq!(extent["direction"], "symmetric");
+    assert_eq!(extent["convention"], "total_distance");
+}
+
+#[test]
 fn a_canvas_is_omitted_without_a_step_import() {
     let mut ir = rectangle(10.0);
     design::push_feature(
@@ -111,6 +228,7 @@ fn a_canvas_is_omitted_without_a_step_import() {
         "Canvas",
         FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("f3d:Canvas"),
+            marker: Some(cadmpeg_ir::design::feature::TimelineMarker::ReferenceImage),
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         },
@@ -236,20 +354,17 @@ fn a_multi_entity_coincident_sketch_solves() {
             PlanarCurve::Point(design::point(at[0], at[1])),
         ));
     }
-    design::push_constraint(
-        &mut ir,
-        "Sketch",
-        "corners",
-        SketchRelation::Native {
-            kind: cadmpeg_core::text::NonBlankString::new("f3d:coincident").unwrap(),
-            operands: vec![
-                point("corner0"),
-                point("corner1"),
-                Operand::Entity(design::entity_id("Sketch-0")),
-            ],
-            values: Vec::new(),
-        },
-    );
+    for (name, other) in [("corners", "corner1"), ("on_line", "Sketch-0")] {
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            name,
+            SketchRelation::Coincident {
+                a: point("corner0"),
+                b: point(other),
+            },
+        );
+    }
     let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
     assert!(!imported, "{losses:?}");
     let constraints = output["features"][0]["sketch"]["constraints"]
@@ -268,6 +383,7 @@ fn a_multi_entity_coincident_sketch_solves() {
 fn canvas_operation() -> FeatureOperation {
     FeatureOperation::Native {
         kind: cadmpeg_ir::codec_name!("f3d:Canvas"),
+        marker: Some(cadmpeg_ir::design::feature::TimelineMarker::ReferenceImage),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }

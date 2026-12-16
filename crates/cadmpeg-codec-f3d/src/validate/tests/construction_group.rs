@@ -1208,6 +1208,16 @@ fn sheet_metal_fold_and_line_bend_groups_validate_their_source_roles() {
         (DesignFeatureKind::Bend, DesignOperandRole::ROLE_0X10, true),
         (DesignFeatureKind::Bend, DesignOperandRole::BODIES_A, false),
         (
+            DesignFeatureKind::ContourFlange,
+            DesignOperandRole::PROFILE,
+            true,
+        ),
+        (
+            DesignFeatureKind::ContourFlange,
+            DesignOperandRole::BODIES_A,
+            false,
+        ),
+        (
             DesignFeatureKind::Unfold,
             DesignOperandRole::ROLE_0X10,
             true,
@@ -1364,4 +1374,56 @@ fn a_thicken_body_group_is_the_target_of_its_stored_boolean() {
         scoped_group_findings(Thicken, Role::BODIES_B, 21, payload(Some(100))),
         1
     );
+}
+
+#[test]
+fn localized_mirror_construction_groups_validate_by_family() {
+    use crate::records::feature::scope::{DesignFeatureKind::Mirror, DesignParameterScope};
+    use crate::records::topology::extrude_selection::DesignOperandRole as Role;
+
+    crate::test_support::with_decode_context(|decode| {
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        for (role, prefix, expected) in [
+            (Role::ROLE_0X5, 21, 0),
+            (Role::ROLE_0X10, 21, 0),
+            (Role::BODIES_A, 21, 0),
+            (Role::BODIES_B, 21, 0),
+        ] {
+            let mut data = native(true, false);
+            let mut scope =
+                DesignParameterScope::empty(&data.design_parameter_scopes[0].id, Mirror, 10);
+            scope
+                .try_edit(|draft| {
+                    draft.reference_members =
+                        crate::records::identity::ReferenceRun::unlocated(vec![100, 101]);
+                    draft.layout_fixture_references();
+                    draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
+                    draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
+                    draft.layout_fixture_tail();
+                })
+                .unwrap();
+            scope.source_kind = Some("Spiegeln".to_owned());
+            data.design_parameter_scopes = vec![scope];
+            let shift = prefix - 21;
+            let mut group = json::to_value(&data.design_construction_operand_groups[0]).unwrap();
+            group["member_offsets"] = cadmpeg_core::json!([1_026 + shift]);
+            group["frame"]["member_count_offset"] = (1_021 + shift).into();
+            group["frame"]["opaque_index_offset"] = (1_058 + shift).into();
+            group["frame"]["opaque_scalar_offset"] = (1_062 + shift).into();
+            group["role_offset"] = (1_040 + shift).into();
+            group["paired_byte_offset"] = (1_080 + shift).into();
+            let mut group: crate::records::topology::construction::DesignConstructionOperandGroup =
+                json::from_value(group).unwrap();
+            group.operand_role =
+                crate::records::topology::construction::DesignConstructionOperandRole::Other(role);
+            data.design_construction_operand_groups = vec![group];
+            let ctx = super::super::Ctx::new(&ir, &data, decode);
+            let mut findings = Vec::new();
+            super::super::construction_operands::validate_construction_operand_groups(
+                &ctx,
+                &mut findings,
+            );
+            assert_eq!(findings.len(), expected, "{role:?}: {findings:?}");
+        }
+    });
 }

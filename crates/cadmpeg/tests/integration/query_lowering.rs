@@ -189,7 +189,7 @@ test:design:feature#4\tStock\tstored\tfrozen\tBody
 }
 
 #[test]
-fn freeze_boundary_report_prints_both_tables() {
+fn freeze_boundaries_print_as_their_own_table() {
     let dir = tempdir().unwrap();
     let text = report(cadmpeg_core::json!({
         "command": "edit",
@@ -230,20 +230,37 @@ fn freeze_boundary_report_prints_both_tables() {
         "{}",
         String::from_utf8_lossy(&tsv.stderr)
     );
-    assert!(
-        tsv.stderr.is_empty(),
-        "{}",
-        String::from_utf8_lossy(&tsv.stderr)
-    );
     assert_eq!(
         String::from_utf8(tsv.stdout).unwrap(),
         "\
 source_feature\tsource_name\tsource_operation\toutcome\ttarget_features
-test:design:feature#2\tBoss 1\textrude\tfrozen\tCut A,Keep
+test:design:feature#2\tBoss\\t1\textrude\tfrozen\tCut\\nA,Keep
 test:design:feature#1\tSketch\tsketch\teditable\tSketch
-
+"
+    );
+    assert_eq!(
+        String::from_utf8(tsv.stderr).unwrap(),
+        "(1 freeze boundaries; --freeze-boundaries lists them)\n"
+    );
+    let boundaries = run(
+        &[
+            "query",
+            "lowering",
+            path.to_str().unwrap(),
+            "--freeze-boundaries",
+        ],
+        None,
+    );
+    assert!(
+        boundaries.status.success(),
+        "{}",
+        String::from_utf8_lossy(&boundaries.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(boundaries.stdout).unwrap(),
+        "\
 trigger_feature\tboundary_targets\tfrozen_features\tsevered_parameters\tsevered_features\tlive_downstream_features
-test:design:feature#2\tCut A\ttest:design:feature#2\ttest:design:parameter#depth\ttest:design:feature#3\ttest:design:feature#1,test:design:feature#4
+test:design:feature#2\tCut\\nA\ttest:design:feature#2\ttest:design:parameter#depth\ttest:design:feature#3\ttest:design:feature#1,test:design:feature#4
 "
     );
 
@@ -291,54 +308,47 @@ test:design:feature#2\tCut A\ttest:design:feature#2\ttest:design:parameter#depth
 }
 
 #[test]
-fn a_writer_that_omits_lowering_exits_2() {
+fn a_writer_without_lowering_prints_the_header_and_names_the_writer() {
     let dir = tempdir().unwrap();
     let cases = [
         (
             cadmpeg_core::json!({
                 "export": {"identity": {"kind": "native", "target": "step:ap214"}}
             }),
-            "target writer \"step:ap214\" does not report lowering",
+            "(target writer \"step:ap214\" reports no feature lowering)\n",
         ),
         (
             cadmpeg_core::json!({
                 "export": {"identity": {"kind": "native", "target": "step:ap214"}, "lowering": null}
             }),
-            "target writer \"step:ap214\" does not report lowering",
+            "(target writer \"step:ap214\" reports no feature lowering)\n",
         ),
         (
             cadmpeg_core::json!({
                 "export": {"identity": {"kind": "cadir"}}
             }),
-            "target writer \"cadir\" does not report lowering",
-        ),
-        (
-            cadmpeg_core::json!({
-                "target": "step:ap242",
-                "export": {"identity": {"kind": "native", "target": "step:ap214"}}
-            }),
-            "target writer \"step:ap214\" does not report lowering",
-        ),
-        (
-            cadmpeg_core::json!({
-                "target": "step:ap242",
-                "export": {"identity": {"kind": "native"}}
-            }),
-            "target writer \"step:ap242\" does not report lowering",
+            "(target writer \"cadir\" reports no feature lowering)\n",
         ),
         (
             cadmpeg_core::json!({"export": {}}),
-            "the writer does not report lowering",
+            "(the writer reports no feature lowering)\n",
         ),
     ];
     for (body, message) in cases {
         let path = write(dir.path(), "report.json", &report(body));
         let output = query_file(&path, false);
-        assert_exit_2(&output, message);
-        if message.starts_with("the writer") {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(!stderr.contains("target writer"), "{stderr}");
-        }
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "source_feature\tsource_name\tsource_operation\toutcome\ttarget_features\n"
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stderr), message);
+        let value = envelope(&query_file(&path, true));
+        assert_eq!(value["payload"]["reported"], false);
     }
 }
 
@@ -352,17 +362,17 @@ fn a_report_without_export_exits_2() {
                 "command": "check",
                 "check_report": {"entity_counts": {}, "findings": []}
             })),
-            "the report has no export section",
+            "the check report has no export section",
         ),
         (
             "null-export.json",
             report(cadmpeg_core::json!({"export": null})),
-            "the report has no export section",
+            "the convert report has no export section",
         ),
         (
             "array-export.json",
             report(cadmpeg_core::json!({"export": []})),
-            "the report has no export section",
+            "the convert report has no export section",
         ),
         (
             "model.cadir.json",
@@ -511,6 +521,9 @@ fn empty_lowering_prints_the_header() {
     let json_output = query_file(&path, true);
     let value = envelope(&json_output);
     assert_eq!(value["payload"]["command"], "convert");
+    assert_eq!(value["payload"]["report_status"], "ok");
+    assert_eq!(value["payload"]["report_refusal"], Value::Null);
+    assert_eq!(value["payload"]["reported"], true);
     assert!(value["payload"].get("target").is_none());
     assert_eq!(value["payload"]["dry_run"], false);
     assert_eq!(value["payload"]["counts"]["total"], 0);
@@ -530,13 +543,41 @@ fn empty_lowering_prints_the_header() {
 }
 
 #[test]
-fn invalid_lowering_exits_2() {
+fn unknown_lowering_keys_are_ignored_and_a_wrong_type_exits_2() {
     let dir = tempdir().unwrap();
     let path = write(
         dir.path(),
         "report.json",
         &report(cadmpeg_core::json!({
-            "export": {"identity": {"kind": "native", "target": "step:ap214"}, "lowering": {"nope": true}}
+            "export": {
+                "identity": {"kind": "native", "target": "step:ap214"},
+                "lowering": {
+                    "later": true,
+                    "features": [{
+                        "source_feature": "test:design:feature#1",
+                        "source_operation": {"kind": "typed", "value": "sketch", "later": 1},
+                        "outcome": "editable",
+                        "target_features": ["Sketch"],
+                        "later": "x"
+                    }]
+                }
+            }
+        })),
+    );
+    cadmpeg()
+        .args(["query", "lowering", path.to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout(
+            "source_feature\tsource_name\tsource_operation\toutcome\ttarget_features\n\
+             test:design:feature#1\t\tsketch\teditable\tSketch\n",
+        );
+
+    let path = write(
+        dir.path(),
+        "report.json",
+        &report(cadmpeg_core::json!({
+            "export": {"identity": {"kind": "native", "target": "step:ap214"}, "lowering": {"features": "x"}}
         })),
     );
     cadmpeg()
@@ -545,6 +586,45 @@ fn invalid_lowering_exits_2() {
         .code(2)
         .stdout("")
         .stderr(predicate::str::contains("parsing export.lowering"));
+}
+
+#[test]
+fn a_refused_report_names_the_refusal() {
+    let dir = tempdir().unwrap();
+    let refusal = cadmpeg_core::json!({
+        "stage": "export",
+        "code": "encode_failed",
+        "message": "the writer stopped"
+    });
+    let with_export = write(
+        dir.path(),
+        "refused.json",
+        &report(cadmpeg_core::json!({
+            "status": "refused",
+            "refusal": refusal,
+            "export": lowering(&cadmpeg_core::json!([]), &cadmpeg_core::json!([]))
+        })),
+    );
+    let output = query_file(&with_export, false);
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("(the convert report is refused: encode_failed: the writer stopped)"),
+        "{stderr}"
+    );
+    let value: Value = json::from_slice(&query_file(&with_export, true).stdout).unwrap();
+    assert_eq!(value["payload"]["report_status"], "refused");
+    assert_eq!(value["payload"]["report_refusal"], "encode_failed");
+
+    let without_export = write(
+        dir.path(),
+        "refused-early.json",
+        &report(cadmpeg_core::json!({"status": "refused", "refusal": refusal})),
+    );
+    assert_exit_2(
+        &query_file(&without_export, false),
+        "the convert report is refused (encode_failed: the writer stopped) and has no export section",
+    );
 }
 
 #[cfg(feature = "solidcraft")]
@@ -715,6 +795,7 @@ mod solidcraft_export {
         ir.model.product_definitions[0].bodies = vec![body.clone()];
         ir.design.features[0].definition.operation = FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("solidcraft:unsupported"),
+            marker: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         };
@@ -734,6 +815,7 @@ mod solidcraft_export {
                         domain: None,
                         witness: None,
                         resolved: Some(vec![EntityRef::Body(body)]),
+                        resolution: None,
                     }])
                     .unwrap(),
                 ),
@@ -838,12 +920,15 @@ mod solidcraft_export {
             "input.cadir.json",
             &ir.to_canonical_json().unwrap(),
         );
+        let planned = dir.path().join("output.solidcraft");
         let output = run(
             &[
                 "convert",
                 path.to_str().unwrap(),
                 "--to",
                 "solidcraft",
+                "-o",
+                planned.to_str().unwrap(),
                 "--dry-run",
                 "--report",
                 "-",
@@ -947,7 +1032,21 @@ source_feature\tsource_name\tsource_operation\toutcome\ttarget_features
 {sketch}\tSketch\tsketch\teditable\tSketch
 {extrude}\tExtrude\textrude\teditable\tExtrude
 {outside}\tOutside\tnative\tomitted\t
-
+",
+                base = base.as_str(),
+                sketch = sketch.as_str(),
+                extrude = extrude.as_str(),
+                outside = outside.as_str(),
+            )
+        );
+        let boundaries = run(
+            &["query", "lowering", "-", "--freeze-boundaries"],
+            Some(report.clone()),
+        );
+        assert_eq!(
+            String::from_utf8(boundaries.stdout).unwrap(),
+            format!(
+                "\
 trigger_feature\tboundary_targets\tfrozen_features\tsevered_parameters\tsevered_features\tlive_downstream_features
 {base}\tImport1\t{base}\t{severed}\t{outside}\t{sketch},{extrude}
 ",
@@ -997,4 +1096,38 @@ trigger_feature\tboundary_targets\tfrozen_features\tsevered_parameters\tsevered_
             json!([sketch.as_str(), extrude.as_str()])
         );
     }
+}
+
+#[cfg(all(feature = "f3d", feature = "step"))]
+#[test]
+fn a_step_dry_run_of_a_fusion_design_names_the_writer_without_lowering() {
+    let source = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/f3d/combine_join_control.f3d");
+    let convert = run(
+        &[
+            "convert",
+            source.to_str().unwrap(),
+            "--to",
+            "step",
+            "--dry-run",
+            "--report",
+            "-",
+        ],
+        None,
+    );
+    assert!(convert.status.success());
+    let output = run(&["query", "lowering", "-"], Some(convert.stdout));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "source_feature\tsource_name\tsource_operation\toutcome\ttarget_features\n"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "(target writer \"step:ap214\" reports no feature lowering)\n"
+    );
 }

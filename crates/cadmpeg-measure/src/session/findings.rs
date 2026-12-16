@@ -25,7 +25,7 @@
 //! and bodies the pass did not check.
 
 use crate::{fast_map, fast_map_with_capacity, FastMap};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::declared_measures::DeclaredQuantity;
@@ -733,7 +733,7 @@ impl<'ir> Measurer<'ir> {
             placements: &placements,
             density: None,
         };
-        let mut detailed = BTreeSet::new();
+        let mut detailed: BTreeMap<&'ir str, FaceNeeds> = BTreeMap::new();
         for &id in &flux_bodies {
             if !owners.body_faces(id).any(|face| starved.contains(face))
                 && !owners.body_edges(id).any(|edge| starved.contains(edge))
@@ -744,7 +744,9 @@ impl<'ir> Measurer<'ir> {
                         c.reason == crate::reason::UnavailableReason::VolumeClosureFlux
                     })
             {
-                detailed.extend(owners.body_faces(id));
+                for face in owners.body_faces(id) {
+                    detailed.entry(face).or_insert(FaceNeeds::ClosureFlux);
+                }
                 continue;
             }
             let mut shells = BTreeSet::new();
@@ -776,15 +778,17 @@ impl<'ir> Measurer<'ir> {
                 }) {
                     // A witness can establish the last orientation and make
                     // the body's closure error observable for the first time.
-                    detailed.extend(owners.body_faces(id));
+                    for face in owners.body_faces(id) {
+                        detailed.insert(face, FaceNeeds::Report);
+                    }
                     break;
                 }
             }
         }
-        let detailed: Vec<_> = detailed
+        let detailed: Vec<(&'ir Face, FaceNeeds)> = detailed
             .into_iter()
-            .filter(|face| !starved.contains(face))
-            .filter_map(|face| owners.face(face))
+            .filter(|(face, _)| !starved.contains(face))
+            .filter_map(|(face, needs)| owners.face(face).map(|f| (f, needs)))
             .collect();
         let readings = measured_in_order(
             ctx,
@@ -792,9 +796,9 @@ impl<'ir> Measurer<'ir> {
             ItemKind::Face,
             cadmpeg_core::parallelism(),
             &detailed,
-            |ctx, slice, face| measure(FaceNeeds::Report)(ctx, slice, face),
+            |ctx, slice, &(face, needs)| measure(needs)(ctx, slice, face),
         )?;
-        for (face, (result, exhausted)) in detailed.into_iter().zip(readings) {
+        for ((face, _), (result, exhausted)) in detailed.into_iter().zip(readings) {
             if exhausted {
                 // The face check finished. Only the shell witness and body
                 // check lack a reading, so keep the original face findings.
@@ -1168,77 +1172,74 @@ mod tests {
     }
 
     #[test]
-    fn a_v_periodic_ring_needs_only_resolution_to_report_pcurve_order() {
+    fn an_unsupported_periodic_ring_needs_only_resolution_to_report_pcurve_order() {
         use crate::boundary::FaceFrame;
         use crate::canonical::Carrier;
 
-        for implicit_outer in [false, true] {
-            let ir = periodic_square(implicit_outer);
-            let ctx = service_context();
-            let input = MeasureInput {
-                ir: &ir,
-                fidelity: None,
-                geometry_transferred: true,
+        let ir = periodic_square(true);
+        let ctx = service_context();
+        let input = MeasureInput {
+            ir: &ir,
+            fidelity: None,
+            geometry_transferred: true,
+        };
+        let measurer = Measurer::new(input, MeasureOptions::default());
+        let owners = &measurer.owners;
+        let face = &ir.geometry.faces[0];
+        let body = Placement::identity();
+        let surface = owners.surface(face.surface.as_str()).unwrap();
+        let carrier = Carrier::resolve_in(owners, surface, body).unwrap();
+        assert!(carrier.implicit_outer);
+        let pass = PassAllowance::new(1 << 26);
+        let mut edges = fast_map();
+        for edge in &ir.geometry.edges {
+            let slice = pass.edge_slice();
+            let eval = Eval {
+                ctx: &ctx,
+                index: &owners.index,
+                work: &slice,
             };
-            let measurer = Measurer::new(input, MeasureOptions::default());
-            let owners = &measurer.owners;
-            let face = &ir.geometry.faces[0];
-            let body = Placement::identity();
-            let surface = owners.surface(face.surface.as_str()).unwrap();
-            let carrier = Carrier::resolve_in(owners, surface, body).unwrap();
-            assert_eq!(carrier.implicit_outer, implicit_outer);
-            let pass = PassAllowance::new(1 << 26);
-            let mut edges = fast_map();
-            for edge in &ir.geometry.edges {
-                let slice = pass.edge_slice();
-                let eval = Eval {
-                    ctx: &ctx,
-                    index: &owners.index,
-                    work: &slice,
-                };
-                let geometry =
-                    measure_edge(&eval, owners, edge, &Ok(body), Work::Orientation).unwrap();
-                edges.insert(edge.id.as_str(), geometry);
-            }
-            let slice = pass.face_slice();
-            let frame = FaceFrame {
-                owners,
-                edges: &edges,
-                face,
-                chart: carrier.chart().unwrap(),
-                body,
-                alpha: crate::tolerance::allowance(ir.tolerances.linear.get(), []),
-            };
-            let before = slice.remaining();
-            frame
-                .resolve(&Eval {
-                    ctx: &ctx,
-                    index: &owners.index,
-                    work: &slice,
-                })
-                .unwrap();
-            let resolution = before - slice.remaining();
-            let run = |cap| {
-                let pass = PassAllowance::with_limits(pass.allowance(), cap, pass.edge_limit());
-                measurer.findings_under(&ctx, &pass).unwrap()
-            };
-            let found = run(resolution);
-            assert_eq!(checks(&found), [Check::PcurveOrder]);
-            assert_eq!(found[0].severity, Severity::Warning);
-            assert_eq!(
-                found[0].entity.as_deref(),
-                Some(ir.geometry.loops[0].coedges()[0].as_str())
-            );
-            assert_eq!(found[0].related, [face.id.as_str()]);
-            let short = run(resolution - 1);
-            assert_eq!(checks(&short), [Check::MeasurementIncomplete]);
-            incomplete(&short);
-            ctx.finish_session().expect("session");
+            let geometry = measure_edge(&eval, owners, edge, &Ok(body), Work::Orientation).unwrap();
+            edges.insert(edge.id.as_str(), geometry);
         }
+        let slice = pass.face_slice();
+        let frame = FaceFrame {
+            owners,
+            edges: &edges,
+            face,
+            chart: carrier.chart().unwrap(),
+            body,
+            alpha: crate::tolerance::allowance(ir.tolerances.linear.get(), []),
+        };
+        let before = slice.remaining();
+        frame
+            .resolve(&Eval {
+                ctx: &ctx,
+                index: &owners.index,
+                work: &slice,
+            })
+            .unwrap();
+        let resolution = before - slice.remaining();
+        let run = |cap| {
+            let pass = PassAllowance::with_limits(pass.allowance(), cap, pass.edge_limit());
+            measurer.findings_under(&ctx, &pass).unwrap()
+        };
+        let found = run(resolution);
+        assert_eq!(checks(&found), [Check::PcurveOrder]);
+        assert_eq!(found[0].severity, Severity::Warning);
+        assert_eq!(
+            found[0].entity.as_deref(),
+            Some(ir.geometry.loops[0].coedges()[0].as_str())
+        );
+        assert_eq!(found[0].related, [face.id.as_str()]);
+        let short = run(resolution - 1);
+        assert_eq!(checks(&short), [Check::MeasurementIncomplete]);
+        incomplete(&short);
+        ctx.finish_session().expect("session");
     }
 
     #[test]
-    fn a_v_periodic_ring_keeps_its_winding_but_has_no_region() {
+    fn a_v_periodic_ring_measures_with_explicit_outer_and_refuses_implicit_outer() {
         use crate::reason::UnavailableReason;
         use crate::report::{NormalReading, Winding};
         use crate::value::Quantity;
@@ -1247,21 +1248,36 @@ mod tests {
             all_faces: true,
             ..Default::default()
         };
-        for implicit_outer in [false, true] {
-            let ir = periodic_square(implicit_outer);
-            let report = crate::test_support::builders::measure(&ir, &selection);
-            let row = &report.faces()[0];
-            assert_eq!(
-                row.measures.loops[0].winding,
-                Some(Winding::Counterclockwise)
-            );
-            assert_eq!(row.orientation.loop_normal, NormalReading::NotDeterminable);
-            assert_eq!(row.orientation.consistent, None);
-            let Quantity::Unavailable(area) = &row.measures.area else {
-                panic!("unsupported region")
-            };
-            assert_eq!(area.reason(), UnavailableReason::RegionDomainUnsupported);
-        }
+        let explicit = periodic_square(false);
+        let report = crate::test_support::builders::measure(&explicit, &selection);
+        let row = &report.faces()[0];
+        assert_eq!(
+            row.measures.loops[0].winding,
+            Some(Winding::Counterclockwise)
+        );
+        assert_eq!(row.orientation.consistent, Some(true));
+        let Quantity::Measured(area) = &row.measures.area else {
+            panic!("explicit outer on v-periodic NURBS measures area: {row:?}");
+        };
+        assert!(
+            (area.value().value.get() - 1.0).abs() < 1.0e-6,
+            "area={}",
+            area.value().value.get()
+        );
+
+        let implicit = periodic_square(true);
+        let report = crate::test_support::builders::measure(&implicit, &selection);
+        let row = &report.faces()[0];
+        assert_eq!(
+            row.measures.loops[0].winding,
+            Some(Winding::Counterclockwise)
+        );
+        assert_eq!(row.orientation.loop_normal, NormalReading::NotDeterminable);
+        assert_eq!(row.orientation.consistent, None);
+        let Quantity::Unavailable(area) = &row.measures.area else {
+            panic!("unsupported region")
+        };
+        assert_eq!(area.reason(), UnavailableReason::RegionDomainUnsupported);
     }
 
     /// Items whose slices charge different work, some more than a slice
@@ -1509,5 +1525,182 @@ mod tests {
         ctx_combined.finish_session().expect("session");
 
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn closure_flux_recheck_skips_area_and_preserves_adaptive_error() {
+        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::topology::{BodyKind, Sense};
+
+        use crate::context::Eval;
+        use crate::face::{FaceInput, FaceNeeds};
+        use crate::reason::UnavailableReason;
+        use crate::test_support::builders::Builder;
+        use crate::value::Quantity;
+
+        let mut builder = Builder::new();
+        let rows: Vec<Vec<([f64; 3], f64)>> = (0..3)
+            .map(|i| {
+                (0..3)
+                    .map(|j| {
+                        let x = f64::from(i);
+                        let y = f64::from(j);
+                        ([x, y, 0.2 * (x - 1.0) * (x - 1.0) + 0.1 * y], 1.0)
+                    })
+                    .collect()
+            })
+            .collect();
+        let patch = builder.nurbs(
+            (2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]),
+            (2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]),
+            &rows,
+        );
+        let f_id = builder.face(&patch, Sense::Forward, &[], false);
+        let ir = builder.finish(BodyKind::Solid);
+        assert!(matches!(
+            &ir.geometry.surfaces[0].geometry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
+        ));
+
+        let owners = crate::owners::Owners::new(&ir);
+        let edges = crate::fast_map();
+        let face = owners.face(f_id.as_str()).expect("face");
+        let ctx = service_context();
+        let pass = PassAllowance::new(1 << 26);
+        let slice_cf = pass.face_slice();
+        let slice_rep = pass.face_slice();
+        let input = FaceInput {
+            work: crate::context::Work::Orientation,
+            owners: &owners,
+            edges: &edges,
+            fidelity: None,
+            body: owners.face_body(face),
+            placement: Ok(crate::canonical::placement::Placement::identity()),
+            flux_origin: Some(Point3::new(0.0, 0.0, 0.0)),
+        };
+        let eval_cf = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &slice_cf,
+        };
+        let eval_rep = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &slice_rep,
+        };
+        let res_cf = input
+            .measure_for(&eval_cf, face, FaceNeeds::ClosureFlux)
+            .expect("closure flux");
+        let res_rep = input
+            .measure_for(&eval_rep, face, FaceNeeds::Report)
+            .expect("report");
+
+        // ClosureFlux skips area computation (left as not_computed).
+        assert!(matches!(
+            &res_cf.row.measures.area,
+            Quantity::Unavailable(u) if u.reason() == UnavailableReason::EvaluationWorkExhausted
+        ));
+        // Flux values and adaptive error bounds match Report bit-for-bit.
+        let flux_cf = res_cf.flux.expect("flux").expect("ok").declared;
+        let flux_rep = res_rep.flux.expect("flux").expect("ok").declared;
+        assert_eq!(
+            flux_cf.closure().map(f64::to_bits),
+            flux_rep.closure().map(f64::to_bits)
+        );
+        assert_eq!(
+            flux_cf.closure_error().to_bits(),
+            flux_rep.closure_error().to_bits()
+        );
+        assert_eq!(
+            res_cf.boundary_length.to_bits(),
+            res_rep.boundary_length.to_bits()
+        );
+        assert_eq!(res_cf.tau_b.to_bits(), res_rep.tau_b.to_bits());
+    }
+
+    #[test]
+    fn in_order_face_dispatch_skips_heavy_tail_after_budget_cutoff() {
+        use cadmpeg_ir::topology::{BodyKind, Sense};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let mut builder = crate::test_support::builders::Builder::new();
+        let nurbs_rows: Vec<Vec<([f64; 3], f64)>> = (0..4)
+            .map(|i| {
+                (0..4)
+                    .map(|j| {
+                        (
+                            [f64::from(i), f64::from(j), 0.1 * f64::from(i + j)],
+                            1.0 + 0.1 * f64::from((i + j) % 3),
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        let prefix_count = 48_usize;
+        let tail_count = 16_usize;
+        for idx in 0..prefix_count {
+            let p = builder.plane(
+                [f64::from(u32::try_from(idx).unwrap()) * 10.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+            );
+            builder.face(&p, Sense::Forward, &[], false);
+        }
+        for _ in 0..tail_count {
+            let nurbs = builder.nurbs(
+                (3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]),
+                (3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]),
+                &nurbs_rows,
+            );
+            builder.face(&nurbs, Sense::Forward, &[], false);
+        }
+        let ir = builder.finish(BodyKind::Sheet);
+        let ctx = service_context();
+        let items: Vec<usize> = (0..ir.geometry.faces.len()).collect();
+        // Tight allowance: prefix exhausts PassAllowance well before the heavy NURBS tail.
+        let allowance = 1_000_usize;
+        let pass_serial = PassAllowance::with_limits(allowance, 600, 600);
+        let pass_par = PassAllowance::with_limits(allowance, 600, 600);
+        let tail_executed = AtomicUsize::new(0);
+        let measure_fn = |_ctx: &super::DecodeContext<'_>, slice: &ItemBudget<'_>, &idx: &usize| {
+            let cost = if idx >= prefix_count { 500 } else { 50 };
+            let charged = slice.charge(cost).is_ok();
+            Ok((idx, cost, charged, slice.remaining()))
+        };
+        let serial = super::super::cut::measured_until(
+            &ctx,
+            &pass_serial,
+            ItemKind::Face,
+            1,
+            &items,
+            measure_fn,
+            super::super::cut::Every,
+        )
+        .unwrap();
+        let parallel = super::super::cut::measured_until(
+            &ctx,
+            &pass_par,
+            ItemKind::Face,
+            8,
+            &items,
+            |ctx, slice, idx| {
+                let res = measure_fn(ctx, slice, idx)?;
+                if *idx >= prefix_count && res.2 {
+                    tail_executed.fetch_add(1, Ordering::Relaxed);
+                }
+                Ok(res)
+            },
+            super::super::cut::Every,
+        )
+        .unwrap();
+        assert_eq!(parallel, serial);
+        assert_eq!(pass_par.used(), pass_serial.used());
+        assert!(serial.iter().any(|&(_, exhausted)| exhausted));
+        assert_eq!(
+            tail_executed.load(Ordering::Relaxed),
+            0,
+            "workers must not jump ahead to evaluate ultra-heavy tail faces past the prefix cutoff"
+        );
     }
 }

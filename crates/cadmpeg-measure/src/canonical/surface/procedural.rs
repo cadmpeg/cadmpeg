@@ -116,8 +116,7 @@ impl ProceduralChart<'_> {
             self.resolution(),
             None,
         )?;
-        Ok(found
-            .and_then(|(uv, partials)| (partials.point.distance(point) <= tolerance).then_some(uv)))
+        Ok(found.and_then(|(uv, reached)| (reached.distance(point) <= tolerance).then_some(uv)))
     }
 
     /// The parameters of a model point within `tolerance`: refined from
@@ -136,19 +135,22 @@ impl ProceduralChart<'_> {
         }
         let chart = Chart::Procedural(*self);
         let mut starts = Vec::new();
+        let mut span_hint: Option<(usize, usize)> = None;
         for i in 0..=self.seed_counts[0] {
             for j in 0..=self.seed_counts[1] {
                 let uv = [(0, i), (1, j)].map(|(axis, index)| {
                     let [low, high] = self.seeds[axis];
                     let count = self.seed_counts[axis];
-                    if count == 0 {
+                    if count == 0 || index == 0 {
                         low
+                    } else if index == count {
+                        high
                     } else {
-                        low + (high - low) * f64::from(index) / f64::from(count)
+                        (low + (high - low) * f64::from(index) / f64::from(count)).clamp(low, high)
                     }
                 });
-                match chart.partials(eval, uv[0], uv[1]) {
-                    Ok(partials) => starts.push((partials.point.distance(point), uv)),
+                match chart.point_charging_partials_with_hint(eval, uv[0], uv[1], &mut span_hint) {
+                    Ok(reached) => starts.push((reached.distance(point), uv)),
                     Err(failure) if skipped(&failure) => {}
                     Err(failure) => return Err(failure),
                 }
@@ -170,7 +172,7 @@ impl ProceduralChart<'_> {
 /// distance. With `slack`, a step that does not reduce the distance stops
 /// the refinement only where it raises the distance by more than `slack` or
 /// moves the surface point no less than the step before it. The parameters
-/// reached and their partials; `None` when the chart has no value at
+/// reached and their surface point; `None` when the chart has no value at
 /// `start`.
 pub(super) fn refine(
     chart: &Chart<'_>,
@@ -180,13 +182,15 @@ pub(super) fn refine(
     normalize: impl Fn([f64; 2]) -> [f64; 2],
     resolution: [f64; 2],
     slack: Option<f64>,
-) -> Measure<Option<([f64; 2], Partials)>> {
+) -> Measure<Option<([f64; 2], Point3)>> {
     let mut uv = normalize(start);
-    let mut partials = match chart.partials(eval, uv[0], uv[1]) {
+    let mut span_hint: Option<(usize, usize)> = None;
+    let mut partials = match chart.partials_with_hint(eval, uv[0], uv[1], &mut span_hint) {
         Ok(partials) => partials,
         Err(failure) if skipped(&failure) => return Ok(None),
         Err(failure) => return Err(failure),
     };
+    let mut distance = partials.point.distance(point);
     let mut previous = f64::INFINITY;
     for _ in 0..MAX_PROCEDURAL_INVERSION_STEPS {
         let (Some(du), Some(dv)) = (
@@ -203,14 +207,42 @@ pub(super) fn refine(
         let length = combine(&[(step_u.get(), partials.du), (step_v.get(), partials.dv)]).norm();
         let next = normalize([uv[0] + step_u.get(), uv[1] + step_v.get()]);
         let moved = [step_u.get().abs(), step_v.get().abs()];
-        let distance = partials.point.distance(point);
-        let reached = match chart.partials_unless(eval, next[0], next[1], |reached| {
-            let rise = reached.distance(point) - distance;
+        let small_move = moved[0] <= resolution[0] && moved[1] <= resolution[1];
+        let mut next_distance = 0.0;
+        let check_reject = |reached: Point3, next_dist: &mut f64| {
+            let d = reached.distance(point);
+            *next_dist = d;
+            let rise = d - distance;
             match slack {
                 None => rise > 0.0,
                 Some(slack) => rise > slack || (rise >= 0.0 && length >= previous),
             }
-        }) {
+        };
+        if small_move && matches!(chart, Chart::Nurbs(_)) {
+            let reached_point = match chart.point_charging_partials_with_hint(
+                eval,
+                next[0],
+                next[1],
+                &mut span_hint,
+            ) {
+                Ok(p) => p,
+                Err(failure) if skipped(&failure) => break,
+                Err(failure) => return Err(failure),
+            };
+            if check_reject(reached_point, &mut next_distance) {
+                break;
+            }
+            uv = next;
+            partials.point = reached_point;
+            break;
+        }
+        let reached = match chart.partials_unless_with_hint(
+            eval,
+            next[0],
+            next[1],
+            &mut span_hint,
+            |reached| check_reject(reached, &mut next_distance),
+        ) {
             Ok(Some(reached)) => reached,
             Ok(None) => break,
             Err(failure) if skipped(&failure) => break,
@@ -218,10 +250,11 @@ pub(super) fn refine(
         };
         uv = next;
         partials = reached;
+        distance = next_distance;
         previous = length;
-        if moved[0] <= resolution[0] && moved[1] <= resolution[1] {
+        if small_move {
             break;
         }
     }
-    Ok(Some((uv, partials)))
+    Ok(Some((uv, partials.point)))
 }

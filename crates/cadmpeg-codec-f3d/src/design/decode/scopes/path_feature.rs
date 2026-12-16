@@ -8,7 +8,6 @@ use super::parameter_scope::parameter_scope_payload_length;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::extrude_operation_at;
 use super::shared_frames::marked_record_reference;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::layout::compact_loft_operation_prefix as compact_loft;
@@ -30,6 +29,7 @@ use crate::layout::typed_unmarked_u32_one_revolve_scope_frame as typed_unmarked_
 use crate::layout::unmarked_referenced_angle_revolve_prologue as unmarked_revolve;
 use crate::layout::unmarked_to_object_revolve_prologue as unmarked_to_object;
 use crate::layout::unmarked_u32_one_revolve_scope_frame as unmarked_u32_one;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features;
 use crate::records::feature::path_features::DesignPathFeatureConstruction;
@@ -192,6 +192,22 @@ pub(super) fn referenced_revolve_reference_loss(
     let operation = construction
         .operation_offset
         .checked_sub(scope.byte_offset())?;
+    if matches!(
+        (length, scope.reference_members().len()),
+        (350, 6) | (372, 8)
+    ) && construction.second_side.is_none()
+        && construction.opposite_angle.is_none()
+        && matches!(
+            &construction.travel,
+            path_features::DesignRevolveTravel::Angle(_)
+        )
+        && usize::try_from(operation).ok() == Some(referenced_revolve::OPERATION)
+    {
+        return Some(crate::loss::F3dLossCode::FeatureRevolveLayoutAssumed.note(format!(
+            "Revolve scope {} reads its {length}-byte frame with the referenced-angle prefix and its exact angle-owner reference; the shorter frame is assumed to use the same operation, angle, and solid fields.",
+            scope.id
+        )));
+    }
     let base_length = match (length, usize::try_from(operation).ok()?) {
         (361, referenced_revolve::OPERATION) => 351,
         (383, referenced_revolve::OPERATION) => 373,
@@ -234,8 +250,9 @@ fn referenced_angle_revolve_construction(
                     count,
                     View::u32_le_at(bytes, start + referenced_revolve::OPERATION)
                 ),
-                (351, 6, Some(4))
-            ) || referenced_boolean_revolve_frame(length, count)
+                (350 | 351, 6, Some(4))
+            ) || (referenced_boolean_revolve_frame(length, count)
+                || (length, count) == (372, 8))
                 && matches!(
                     View::u32_le_at(bytes, start + referenced_revolve::OPERATION),
                     Some(1..=3)
@@ -820,8 +837,9 @@ pub(super) fn exact_path_feature_construction(
             let compact = bytes
                 .get(start + compact_loft::ZERO_RUN_10..start + compact_loft::ONE_RUN_4)
                 == Some(&[0; 10])
-                && bytes.get(start + compact_loft::ONE_RUN_4..start + compact_loft::OPERATION)
-                    == Some(&[1; 4])
+                && bytes
+                    .get(start + compact_loft::ONE_RUN_4..start + compact_loft::OPERATION)
+                    .is_some_and(|flags| flags.iter().all(|&flag| flag <= 1))
                 && bytes.get(start + compact_loft::ZERO_FLAG) == Some(&0)
                 && View::u32_le_at(bytes, start + compact_loft::ALL_ONES) == Some(u32::MAX);
             let compact_three = bytes.get(

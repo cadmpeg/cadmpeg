@@ -9,10 +9,10 @@ use crate::bytes::lp_ascii_filtered_view;
 use crate::design::decode::dimension_frames::{
     contiguous_i32_program, decode_recipe_references, recipe_record_prefix,
 };
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::decode::text::design_record_id;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::ids::native_stream;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};

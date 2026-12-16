@@ -76,15 +76,18 @@ impl<'a> PrimaryRecords<'a> {
                 {
                     return None;
                 }
-                image.layout.get_or_init(|| FieldLayout {
-                    count: record.variable_length,
-                    identity_width: record
-                        .fields
-                        .first()
-                        .map_or(record.range.end, |field| field.start)
-                        - record.identity_at,
-                    widths: record.fields.iter().map(ExactSizeIterator::len).collect(),
-                });
+                if image.layout.get().is_none() {
+                    let layout = FieldLayout {
+                        count: record.variable_length,
+                        identity_width: record
+                            .fields
+                            .first()
+                            .map_or(record.range.end, |field| field.start)
+                            - record.identity_at,
+                        widths: record.fields.iter().map(ExactSizeIterator::len).collect(),
+                    };
+                    drop(image.layout.set(layout));
+                }
                 records.push(record);
             }
         }
@@ -234,6 +237,25 @@ impl<'r> Node<'r> {
     #[must_use]
     pub fn range(&self) -> Range<usize> {
         self.record.range.clone()
+    }
+
+    /// The framed field layout of this node, for fast replay without re-framing.
+    pub(crate) fn field_layout(&self) -> crate::deltas::replay::FieldLayout {
+        crate::deltas::replay::FieldLayout {
+            count: self.record.variable_length,
+            identity_width: self
+                .record
+                .fields
+                .first()
+                .map_or(self.record.range.end, |field| field.start)
+                - self.record.identity_at,
+            widths: self
+                .record
+                .fields
+                .iter()
+                .map(ExactSizeIterator::len)
+                .collect(),
+        }
     }
 
     /// The node's effective field list.

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::source_fidelity::SourceFidelity;
-use cadmpeg_ir::topology::Face;
+use cadmpeg_ir::topology::{Face, FaceLoops};
 
 mod mesh;
 mod nurbs_box;
@@ -55,6 +55,8 @@ pub(super) enum FaceNeeds {
     Report,
     /// Only the orientation and signed flux are needed.
     Orientation,
+    /// Only the signed flux with adaptive error bounds for closure diagnostics.
+    ClosureFlux,
     /// A solid's area and flux, without a sheet centroid.
     Solid,
 }
@@ -239,6 +241,15 @@ struct Boundary<'ir> {
     shapes: Vec<Option<LoopShape>>,
 }
 
+/// Inputs bundled for [`FaceSession::boundary`].
+#[derive(Clone, Copy)]
+struct BoundaryOptions {
+    placement: Placement,
+    alpha: f64,
+    needs: FaceNeeds,
+    implicit_outer: bool,
+}
+
 fn unavailable<T>(reason: UnavailableReason, entity: &str, message: &str) -> Quantity<T> {
     Quantity::missing(reason, Some(entity), message.to_owned())
 }
@@ -387,7 +398,18 @@ impl<'ir> FaceInput<'_, 'ir> {
         };
         let boundary: Outcome<Boundary<'ir>> = match (&chart, &self.placement) {
             (Ok(chart), Ok(placement)) => {
-                settle(self.boundary(eval, face, chart, *placement, alpha))?
+                let implicit_outer = carrier.as_ref().is_ok_and(|carrier| carrier.implicit_outer);
+                settle(self.boundary(
+                    eval,
+                    face,
+                    chart,
+                    BoundaryOptions {
+                        placement: *placement,
+                        alpha,
+                        needs,
+                        implicit_outer,
+                    },
+                ))?
             }
             (Err(missing), _) | (_, Err(missing)) => Err(missing.clone()),
         };
@@ -530,7 +552,7 @@ impl<'ir> FaceInput<'_, 'ir> {
             (Ok(_), Ok(_), Ok(region))
                 if !body_or_row
                     && (self.flux_origin.is_none()
-                        || (needs == FaceNeeds::Orientation
+                        || (matches!(needs, FaceNeeds::Orientation | FaceNeeds::ClosureFlux)
                             && !plane_flux
                             && region.rule != RegionRule::DeclaredOrientation)) =>
             {
@@ -858,9 +880,14 @@ impl<'ir> FaceInput<'_, 'ir> {
         eval: &Eval<'_, '_>,
         face: &'ir Face,
         chart: &Chart<'ir>,
-        placement: Placement,
-        alpha: f64,
+        options: BoundaryOptions,
     ) -> Measure<Boundary<'ir>> {
+        let BoundaryOptions {
+            placement,
+            alpha,
+            needs,
+            implicit_outer,
+        } = options;
         let frame = FaceFrame {
             owners: self.owners,
             edges: self.edges,
@@ -870,22 +897,31 @@ impl<'ir> FaceInput<'_, 'ir> {
             alpha,
         };
         let resolved = frame.resolve(eval)?;
-        // On a NURBS periodic only in v, finite::classify rejects a ring
-        // region before reading its shapes. Findings still need the resolved
-        // coedges and their order, but only a face report reads the winding.
+        // On a NURBS with an unsupported periodic ring region (implicit outer
+        // on a singly periodic surface, or doubly periodic), finite::classify
+        // rejects a ring region before reading its shapes. Findings still need
+        // the resolved coedges and their order, but only a face report reads
+        // the winding.
         if self.work == Work::Orientation
-            && matches!(chart, Chart::Nurbs(nurbs) if matches!(nurbs.periods, [None, Some(_)]))
+            && matches!(chart, Chart::Nurbs(nurbs) if matches!(nurbs.periods, [Some(_), Some(_)]) || (implicit_outer && nurbs.periods.iter().any(Option::is_some)))
         {
             return Ok(Boundary {
                 resolved,
                 shapes: Vec::new(),
             });
         }
+        let exact_loop_area = matches!(self.work, Work::Row | Work::Body)
+            || !matches!(needs, FaceNeeds::Orientation | FaceNeeds::ClosureFlux)
+            || !matches!(face.loops, FaceLoops::Classified { .. })
+            || !matches!(
+                chart,
+                Chart::Nurbs(_) | Chart::Procedural(_) | Chart::Canal(_)
+            );
         let mut shapes = Vec::with_capacity(resolved.loops.len());
         for resolution in &resolved.loops {
             let shape = match &resolution.outcome {
                 Ok(resolved_loop) if matches!(resolved_loop.kind, LoopKind::Ring) => {
-                    Some(loop_shape(eval, chart, resolved_loop)?)
+                    Some(loop_shape(eval, chart, resolved_loop, exact_loop_area)?)
                 }
                 _ => None,
             };

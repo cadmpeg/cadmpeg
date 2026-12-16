@@ -364,7 +364,7 @@ fn configuration_row_losses_do_not_need_arena_configurations() {
     table.set_active_row(active("1", "tall")).unwrap();
     let scope = scope(600);
     let feature = crate::design::features::Feature {
-        id: crate::ids::neutral_feature_id(&scope),
+        id: crate::record_ids::neutral_feature_id(&scope),
         scope: &scope,
         ordinal: 0,
         name: "feature".to_owned(),

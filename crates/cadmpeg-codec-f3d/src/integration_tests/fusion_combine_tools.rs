@@ -79,7 +79,7 @@ fn a_join_combine_selects_its_target_and_tools_in_the_state_before_it() {
                             == crate::ids::native_stream(&scope.id)
                 })
                 .expect("tool producer");
-            let id = crate::ids::neutral_feature_id(producer);
+            let id = crate::record_ids::neutral_feature_id(producer);
             assert!(ir.design.features.iter().any(|feature| feature.id == id));
             assert!(producers.insert(id));
         }

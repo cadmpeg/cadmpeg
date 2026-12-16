@@ -129,6 +129,17 @@ struct Foot {
     point: Point3,
     /// The foot's parameters, which seed the next foot point.
     seed: [f64; 2],
+    /// Second partials at `seed` when already evaluated during polishing, with their work charge.
+    second: Option<(SecondPartials, usize)>,
+}
+
+/// Spine evaluation and support second-partial caches carried from `frame` to `exact_rates`.
+#[derive(Clone, Copy)]
+struct FrameCache {
+    anchor: Point3,
+    anchor_rate: Vector3,
+    spine_units: usize,
+    foot_second: [Option<(SecondPartials, usize)>; 2],
 }
 
 /// The section circle at one spine parameter.
@@ -261,10 +272,13 @@ impl CanalColumn {
 
 /// A canal at one spine parameter before its rates are read: the column
 /// an item slice kept, or the section with the work its solve charged.
-#[derive(Clone, Copy)]
 enum Section {
     Column(CanalColumn),
-    Centre { frame: Frame, units: Option<usize> },
+    Centre {
+        frame: Frame,
+        cache: Box<FrameCache>,
+        units: Option<usize>,
+    },
 }
 
 impl Section {
@@ -382,6 +396,16 @@ fn unless_skipped<T>(result: Measure<Option<T>>) -> Measure<Option<T>> {
     }
 }
 
+fn grid_parameter(low: f64, high: f64, index: u32, count: u32) -> f64 {
+    if count == 0 || index == 0 {
+        low
+    } else if index == count {
+        high
+    } else {
+        (low + (high - low) * f64::from(index) / f64::from(count)).clamp(low, high)
+    }
+}
+
 /// The parameter of the point of `curve` nearest to `point`: Gauss–Newton
 /// steps from `seed`, else from the nearest point of a grid over the
 /// curve's domain or period.
@@ -392,19 +416,23 @@ fn nearest_parameter(
     seed: Option<f64>,
 ) -> Measure<f64> {
     let interval = curve
-        .period()
+        .closed_period()
         .map(|period| {
             let low = curve.domain().map_or(0.0, |[low, _]| low);
             [low, low + period]
         })
         .or_else(|| curve.domain());
+    let wrap_eval = |t: f64| match (curve.period(), curve.closed_period(), curve.domain()) {
+        (None, Some(period), Some([low, _])) => low + (t - low).rem_euclid(period),
+        _ => t,
+    };
     let mut t = match (seed, curve.closed_form_parameter(point), interval) {
         (Some(seed), _, _) | (None, Some(seed), _) => seed,
         (None, None, Some([low, high])) => {
             let mut best = (f64::INFINITY, low);
             for index in 0..=CANAL_CURVE_FOOT_GRID {
-                let t = low + (high - low) * f64::from(index) / f64::from(CANAL_CURVE_FOOT_GRID);
-                let distance = curve.point(eval, t)?.distance(point);
+                let t = grid_parameter(low, high, index, CANAL_CURVE_FOOT_GRID);
+                let distance = curve.point(eval, wrap_eval(t))?.distance(point);
                 if distance < best.0 {
                     best = (distance, t);
                 }
@@ -414,17 +442,21 @@ fn nearest_parameter(
         (None, None, None) => 0.0,
     };
     let width = interval.map_or(1.0, |[low, high]| (high - low).max(f64::MIN_POSITIVE));
-    let clamp = |t: f64| match (curve.period(), curve.domain()) {
+    let clamp = |t: f64| match (curve.closed_period(), curve.domain()) {
         (None, Some([low, high])) => t.clamp(low, high),
         _ => t,
     };
     for _ in 0..MAX_CANAL_FOOT_STEPS {
-        let tangent = curve.tangent(eval, t)?;
+        let (curve_point, tangent, fast_units) =
+            curve.point_and_tangent_with_fast_units(eval, wrap_eval(t))?;
         let speed = tangent.dot(tangent);
         if !speed.is_finite() || speed <= 0.0 {
             break;
         }
-        let step = point.vector_from(curve.point(eval, t)?).dot(tangent) / speed;
+        if fast_units > 0 {
+            eval.charge(fast_units)?;
+        }
+        let step = point.vector_from(curve_point).dot(tangent) / speed;
         let next = clamp(t + step);
         if !next.is_finite() {
             break;
@@ -443,15 +475,26 @@ impl<'ir> CanalChart<'ir> {
         CurveChart::new(self.spine, self.placement)
     }
 
-    /// The spine's parameter period.
+    /// The spine's parameter period, including clamped closed non-periodic splines.
     pub(crate) fn period(&self) -> Option<f64> {
-        self.spine().ok().and_then(|spine| spine.period())
+        self.spine().ok().and_then(|spine| spine.closed_period())
+    }
+
+    /// `t` wrapped into the spine domain when the spine is a closed non-periodic spline.
+    fn spine_parameter(spine: &CurveChart<'_>, t: f64) -> f64 {
+        if spine.period().is_some() {
+            return t;
+        }
+        match (spine.closed_period(), spine.domain()) {
+            (Some(period), Some([low, _])) => low + (t - low).rem_euclid(period),
+            _ => t,
+        }
     }
 
     /// The width of the spine's domain or period, one unit without either.
     fn span(spine: &CurveChart<'_>) -> f64 {
         spine
-            .period()
+            .closed_period()
             .or_else(|| spine.domain().map(|[low, high]| high - low))
             .filter(|width| *width > 0.0)
             .unwrap_or(1.0)
@@ -491,7 +534,7 @@ impl<'ir> CanalChart<'ir> {
         partials: &Partials,
     ) -> Measure<[f64; 2]> {
         let spine_chart = self.spine()?;
-        let anchor = spine_chart.point(eval, t)?;
+        let anchor = spine_chart.point(eval, Self::spine_parameter(&spine_chart, t))?;
         let speed = partials.dv.norm();
         let r = self.radius;
         let sine = (speed / r).sin().abs();
@@ -535,6 +578,7 @@ impl<'ir> CanalChart<'ir> {
                 Ok(Foot {
                     point: curve.point(eval, t)?,
                     seed: [t, 0.0],
+                    second: None,
                 })
             }
             CanalSupport::Surface(chart) => {
@@ -548,6 +592,7 @@ impl<'ir> CanalChart<'ir> {
                             return Ok(Foot {
                                 point: partials.point,
                                 seed: uv,
+                                second: None,
                             });
                         }
                     }
@@ -558,14 +603,15 @@ impl<'ir> CanalChart<'ir> {
                 };
                 let resolution =
                     start.map(|value| INVERSION_PARAMETER_RESOLUTION * value.abs().max(1.0));
-                let Some((uv, partials)) =
+                let Some((uv, reached)) =
                     refine(&chart, eval, x, start, |uv| uv, resolution, None)?
                 else {
                     return Err(no_value("a blend support has no foot point"));
                 };
                 Ok(Foot {
-                    point: partials.point,
+                    point: reached,
                     seed: uv,
+                    second: None,
                 })
             }
         }
@@ -633,7 +679,7 @@ impl<'ir> CanalChart<'ir> {
     pub(crate) fn spine_grid_frames(&self, eval: &Eval<'_, '_>) -> Measure<()> {
         let [low, high] = self.spine()?.domain().expect("a bounded spine");
         for index in 0..=CANAL_INVERSION_SPINE_GRID {
-            let t = low + (high - low) * f64::from(index) / f64::from(CANAL_INVERSION_SPINE_GRID);
+            let t = grid_parameter(low, high, index, CANAL_INVERSION_SPINE_GRID);
             self.frame(eval, t, [None, None])?;
         }
         Ok(())
@@ -651,7 +697,7 @@ impl<'ir> CanalChart<'ir> {
         eval: &Eval<'_, '_>,
         index: usize,
         centre: Point3,
-        foot: Foot,
+        mut foot: Foot,
     ) -> Measure<Foot> {
         let CanalSupport::Surface(chart) = &self.supports[index] else {
             return Ok(foot);
@@ -668,13 +714,17 @@ impl<'ir> CanalChart<'ir> {
             [reach.dot(first.du), reach.dot(first.dv)]
         };
         let size = |[a, b]: [f64; 2]| a.abs().max(b.abs());
-        let Some(SecondPartials {
-            first,
-            second: [uu, uv, vv],
-        }) = unless_skipped(chart.second_partials(eval, foot.seed[0], foot.seed[1]))?
+        let before = eval.work.slice().consumed();
+        let Some(second_partials) =
+            unless_skipped(chart.second_partials(eval, foot.seed[0], foot.seed[1]))?
         else {
             return Ok(foot);
         };
+        let second_units = eval.consumed_since(before)?;
+        let SecondPartials {
+            first,
+            second: [uu, uv, vv],
+        } = second_partials;
         let residual = conditions(&first);
         let reach = first.point.vector_from(centre);
         let (su, sv) = (first.du, first.dv);
@@ -685,6 +735,7 @@ impl<'ir> CanalChart<'ir> {
         ];
         let det = j[0] * j[2] - j[1] * j[1];
         if size(residual) == 0.0 || !det.is_finite() || det <= 0.0 {
+            foot.second = Some((second_partials, second_units));
             return Ok(foot);
         }
         let seed = [
@@ -693,15 +744,20 @@ impl<'ir> CanalChart<'ir> {
         ];
         let next = match chart.partials(eval, seed[0], seed[1]) {
             Ok(next) => next,
-            Err(failure) if skipped(&failure) => return Ok(foot),
+            Err(failure) if skipped(&failure) => {
+                foot.second = Some((second_partials, second_units));
+                return Ok(foot);
+            }
             Err(failure) => return Err(failure),
         };
         Ok(if size(conditions(&next)) < size(residual) {
             Foot {
                 point: next.point,
                 seed,
+                second: None,
             }
         } else {
+            foot.second = Some((second_partials, second_units));
             foot
         })
     }
@@ -714,10 +770,26 @@ impl<'ir> CanalChart<'ir> {
 
     /// The section circle at `t`, with the support feet seeded by `seeds`.
     fn frame(&self, eval: &Eval<'_, '_>, t: f64, seeds: [Option<[f64; 2]>; 2]) -> Measure<Frame> {
+        self.frame_with_cache(eval, t, seeds)
+            .map(|(frame, _)| frame)
+    }
+
+    /// [`Self::frame`], also returning the spine evaluation and polished foot second partials.
+    fn frame_with_cache(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+        seeds: [Option<[f64; 2]>; 2],
+    ) -> Measure<(Frame, FrameCache)> {
         let spine = self.spine()?;
-        let anchor = spine.point(eval, t)?;
-        let normal = spine
-            .tangent(eval, t)?
+        let before = eval.work.slice().consumed();
+        let (anchor, anchor_rate, fast_units) =
+            spine.point_and_tangent_with_fast_units(eval, Self::spine_parameter(&spine, t))?;
+        let spine_units = eval.consumed_since(before)?;
+        if fast_units > 0 {
+            eval.charge(fast_units)?;
+        }
+        let normal = anchor_rate
             .unit()
             .ok_or_else(|| no_value("the blend spine has no tangent"))?;
         let r = self.radius;
@@ -764,7 +836,7 @@ impl<'ir> CanalChart<'ir> {
             let turns = length > 0.0
                 && across > CANAL_PLANE_TURN_RELATIVE * distances[0].min(distances[1]) * length;
             let hessians = if turns {
-                self.distance_hessians(eval, centre, feet.map(|foot| foot.seed))?
+                self.distance_hessians(eval, centre, feet.map(|foot| foot.seed), &[None, None])?
             } else {
                 None
             };
@@ -815,6 +887,7 @@ impl<'ir> CanalChart<'ir> {
             self.polished(eval, 0, centre, feet[0])?,
             self.polished(eval, 1, centre, feet[1])?,
         ];
+        let foot_second = [feet[0].second, feet[1].second];
         let seeds = feet.map(|foot| Some(foot.seed));
         let contact = feet.map(|foot| foot.point.vector_from(centre).unit());
         let [Some(e0), Some(e1)] = contact else {
@@ -828,14 +901,22 @@ impl<'ir> CanalChart<'ir> {
             axis = axis.scale(-1.0);
         }
         let alpha = cross.dot(axis).atan2(e0.dot(e1));
-        Ok(Frame {
-            centre,
-            axis,
-            start: e0,
-            across: axis.cross(e0),
-            beta: alpha,
-            seeds,
-        })
+        Ok((
+            Frame {
+                centre,
+                axis,
+                start: e0,
+                across: axis.cross(e0),
+                beta: alpha,
+                seeds,
+            },
+            FrameCache {
+                anchor,
+                anchor_rate,
+                spine_units,
+                foot_second,
+            },
+        ))
     }
 
     /// The chart with its normal orientation taken from the section at the
@@ -920,11 +1001,13 @@ impl<'ir> CanalChart<'ir> {
         {
             return Ok(Section::Column(column));
         }
-        let (frame, units) = eval
+        let (result, units) = eval
             .work
-            .charged(eval.ctx, || self.frame(eval, t, [None, None]));
+            .charged(eval.ctx, || self.frame_with_cache(eval, t, [None, None]));
+        let (frame, cache) = result?;
         Ok(Section::Centre {
-            frame: frame?,
+            frame,
+            cache: Box::new(cache),
             units,
         })
     }
@@ -932,13 +1015,17 @@ impl<'ir> CanalChart<'ir> {
     /// The column of `section`, the section at `t`, kept by the item slice
     /// with the work its section and rates charged.
     fn completed(&self, eval: &Eval<'_, '_>, t: f64, section: Section) -> Measure<CanalColumn> {
-        let (frame, units) = match section {
+        let (frame, cache, units) = match section {
             Section::Column(column) => return Ok(column),
-            Section::Centre { frame, units } => (frame, units),
+            Section::Centre {
+                frame,
+                cache,
+                units,
+            } => (frame, cache, units),
         };
         let (column, rates) = eval
             .work
-            .charged(eval.ctx, || self.column_of(eval, t, frame));
+            .charged(eval.ctx, || self.column_of(eval, t, frame, Some(&cache)));
         if let (Ok(column), Some(units)) = (
             &column,
             units.zip(rates).and_then(|(a, b)| a.checked_add(b)),
@@ -952,15 +1039,21 @@ impl<'ir> CanalChart<'ir> {
     /// [`Self::column`] computed afresh, never reused.
     #[cfg(test)]
     pub(crate) fn computed_column(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<CanalColumn> {
-        let centre = self.frame(eval, t, [None, None])?;
-        self.column_of(eval, t, centre)
+        let (centre, cache) = self.frame_with_cache(eval, t, [None, None])?;
+        self.column_of(eval, t, centre, Some(&cache))
     }
 
     /// The column at `t` whose section is `centre`: its rates differentiated
     /// exactly where both supports have second partials at their feet, else
     /// differenced.
-    fn column_of(&self, eval: &Eval<'_, '_>, t: f64, centre: Frame) -> Measure<CanalColumn> {
-        let rates = match self.exact_rates(eval, t, &centre)? {
+    fn column_of(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+        centre: Frame,
+        cache: Option<&FrameCache>,
+    ) -> Measure<CanalColumn> {
+        let rates = match self.exact_rates(eval, t, &centre, cache)? {
             Some(rates) => rates,
             None => self.difference_rates(eval, t, &centre)?,
         };
@@ -983,15 +1076,20 @@ impl<'ir> CanalChart<'ir> {
         let breaks = spine.breaks();
         let period = spine.period();
         let domain = spine.domain();
+        let eval_t = Self::spine_parameter(&spine, t);
         let blocked = |from: f64, to: f64| {
             let (low, high) = (from.min(to), from.max(to));
             breaks.iter().any(|knot| *knot > low && *knot < high)
                 || (period.is_none()
                     && domain.is_some_and(|[start, end]| low < start || high > end))
         };
-        let at = |t: f64| self.frame(eval, t, centre.seeds);
-        Ok(if blocked(t - h, t + h) {
-            let step = if blocked(t, t + 2.0 * h) { -h } else { h };
+        let at = |param: f64| self.frame(eval, param, centre.seeds);
+        Ok(if blocked(eval_t - h, eval_t + h) {
+            let step = if blocked(eval_t, eval_t + 2.0 * h) {
+                -h
+            } else {
+                h
+            };
             Rates::of([centre, &at(t + step)?, &at(t + 2.0 * step)?], step, false)
         } else {
             Rates::of([centre, &at(t + h)?, &at(t - h)?], h, true)
@@ -1006,14 +1104,31 @@ impl<'ir> CanalChart<'ir> {
     /// its Hessian is `(I − dP_i/dC − g_i g_iᵀ)/d_i`, where `dP_i/dC` reads
     /// the support's second partials at the foot. `None` where a support
     /// has no exact second partials there or the equations are singular.
-    fn exact_rates(&self, eval: &Eval<'_, '_>, t: f64, frame: &Frame) -> Measure<Option<Rates>> {
-        let spine = self.spine()?;
-        let (anchor, anchor_rate) = spine.point_and_tangent(eval, t)?;
+    fn exact_rates(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+        frame: &Frame,
+        cache: Option<&FrameCache>,
+    ) -> Measure<Option<Rates>> {
+        let (anchor, anchor_rate) = match cache {
+            Some(cache) => {
+                if cache.spine_units > 0 {
+                    eval.charge(cache.spine_units)?;
+                }
+                (cache.anchor, cache.anchor_rate)
+            }
+            None => {
+                let spine = self.spine()?;
+                spine.point_and_tangent(eval, Self::spine_parameter(&spine, t))?
+            }
+        };
         let [Some(first), Some(second)] = frame.seeds else {
             return Ok(None);
         };
+        let cached_second = cache.map_or([None, None], |c| c.foot_second);
         let Some((normals, hessians)) =
-            self.distance_hessians(eval, frame.centre, [first, second])?
+            self.distance_hessians(eval, frame.centre, [first, second], &cached_second)?
         else {
             return Ok(None);
         };
@@ -1066,12 +1181,15 @@ impl<'ir> CanalChart<'ir> {
         eval: &Eval<'_, '_>,
         centre: Point3,
         seeds: [[f64; 2]; 2],
+        cached_second: &[Option<(SecondPartials, usize)>; 2],
     ) -> Measure<Option<([Vector3; 2], [Rows; 2])>> {
         let zero = Vector3::new(0.0, 0.0, 0.0);
         let mut normals = [zero; 2];
         let mut hessians: [Rows; 2] = [[zero; 3]; 2];
         for index in 0..2 {
-            let Some((foot, follow)) = self.follow(eval, index, centre, seeds[index])? else {
+            let Some((foot, follow)) =
+                self.follow(eval, index, centre, seeds[index], cached_second[index])?
+            else {
                 return Ok(None);
             };
             let away = centre.vector_from(foot);
@@ -1103,6 +1221,7 @@ impl<'ir> CanalChart<'ir> {
         index: usize,
         centre: Point3,
         seed: [f64; 2],
+        cached_second: Option<(SecondPartials, usize)>,
     ) -> Measure<Option<(Point3, [Vector3; 3])>> {
         match &self.supports[index] {
             CanalSupport::Edge(curve) => {
@@ -1120,12 +1239,20 @@ impl<'ir> CanalChart<'ir> {
             }
             CanalSupport::Surface(chart) => {
                 let chart = (**chart).chart();
-                let Some(SecondPartials {
+                let SecondPartials {
                     first,
                     second: [uu, uv, vv],
-                }) = unless_skipped(chart.second_partials(eval, seed[0], seed[1]))?
-                else {
-                    return Ok(None);
+                } = match cached_second {
+                    Some((second, units)) => {
+                        if units > 0 {
+                            eval.charge(units)?;
+                        }
+                        second
+                    }
+                    None => match unless_skipped(chart.second_partials(eval, seed[0], seed[1]))? {
+                        Some(second) => second,
+                        None => return Ok(None),
+                    },
                 };
                 // The foot conditions `(S − C)·S_u = (S − C)·S_v = 0`
                 // differentiated: `J·d(u, v) = [S_u, S_v]ᵀ·dC`.
@@ -1163,7 +1290,7 @@ impl<'ir> CanalChart<'ir> {
         tolerance: f64,
     ) -> Measure<Option<[f64; 2]>> {
         let spine = self.spine()?;
-        let period = spine.period();
+        let period = spine.closed_period();
         let domain = spine.domain();
         let normalize = |[t, s]: [f64; 2]| match (period, domain) {
             (Some(period), _) => {
@@ -1176,10 +1303,34 @@ impl<'ir> CanalChart<'ir> {
         let resolution = Self::resolution(&spine);
         let slack = Some(self.point_resolution(point));
         let attempt = |start: [f64; 2]| -> Measure<Option<[f64; 2]>> {
-            let found = refine(chart, eval, point, start, normalize, resolution, slack)?;
-            Ok(found.and_then(|(uv, partials)| {
-                (partials.point.distance(point) <= tolerance).then_some(uv)
-            }))
+            let Some((mut uv, reached)) =
+                refine(chart, eval, point, start, normalize, resolution, slack)?
+            else {
+                return Ok(None);
+            };
+            if reached.distance(point) > tolerance {
+                return Ok(None);
+            }
+            match self.frame(eval, uv[0], [None, None]) {
+                Ok(frame) => {
+                    let beta = frame.beta.abs();
+                    if beta > 0.0 {
+                        let period_s = std::f64::consts::TAU / beta;
+                        if period_s.is_finite() {
+                            let turns = ((uv[1] - 0.5) / period_s).round();
+                            if turns != 0.0 {
+                                let wrapped_s = uv[1] - turns * period_s;
+                                if self.point(&frame, wrapped_s).distance(point) <= tolerance {
+                                    uv[1] = wrapped_s;
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(failure) if skipped(&failure) => {}
+                Err(failure) => return Err(failure),
+            }
+            Ok(Some(uv))
         };
         if let Some(seed) = seed {
             if let Some(uv) = attempt(seed)? {
@@ -1222,8 +1373,7 @@ impl<'ir> CanalChart<'ir> {
             .or(domain);
         if let Some([low, high]) = interval {
             for index in 0..=CANAL_INVERSION_SPINE_GRID {
-                let t =
-                    low + (high - low) * f64::from(index) / f64::from(CANAL_INVERSION_SPINE_GRID);
+                let t = grid_parameter(low, high, index, CANAL_INVERSION_SPINE_GRID);
                 let frame = match self.frame(eval, t, [None, None]) {
                     Ok(frame) => frame,
                     Err(failure) if skipped(&failure) => continue,
@@ -1285,23 +1435,465 @@ fn foot_grid(eval: &Eval<'_, '_>, chart: &Chart<'_>) -> Measure<FootGrid> {
         _ => return Err(no_value("a blend support has no parameter grid")),
     };
     let mut grid = Vec::new();
+    let mut span_hint: Option<(usize, usize)> = None;
     for i in 0..=counts[0] {
         for j in 0..=counts[1] {
             let uv = [(0, i), (1, j)].map(|(axis, index)| {
                 let [low, high] = box_[axis];
-                if counts[axis] == 0 {
-                    low
-                } else {
-                    low + (high - low) * f64::from(index) / f64::from(counts[axis])
-                }
+                grid_parameter(low, high, index, counts[axis])
             });
-            let point = match chart.partials(eval, uv[0], uv[1]) {
-                Ok(partials) => Some(partials.point),
-                Err(failure) if skipped(&failure) => None,
-                Err(failure) => return Err(failure),
-            };
+            let point =
+                match chart.point_charging_partials_with_hint(eval, uv[0], uv[1], &mut span_hint) {
+                    Ok(point) => Some(point),
+                    Err(failure) if skipped(&failure) => None,
+                    Err(failure) => return Err(failure),
+                };
             grid.push((uv, point));
         }
     }
     Ok(grid.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::budget::PassAllowance;
+    use crate::canonical::placement::Placement;
+    use crate::canonical::surface::NurbsChart;
+    use crate::context::Eval;
+    use crate::owners::Owners;
+    use crate::test_support::builders::{service_context, Builder};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::topology::{BodyKind, Sense};
+
+    #[test]
+    fn cached_second_partials_and_point_grid_exact() {
+        let mut builder = Builder::new();
+        let nurbs_rows: Vec<Vec<([f64; 3], f64)>> = (0..4)
+            .map(|i| {
+                (0..4)
+                    .map(|j| {
+                        let x = f64::from(i) * 4.0;
+                        let y = f64::from(j) * 4.0;
+                        let z = 0.02 * x * x;
+                        ([x, y, z], 1.0 + 0.1 * f64::from((i + j) % 3))
+                    })
+                    .collect()
+            })
+            .collect();
+        let floor = builder.nurbs(
+            (3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]),
+            (3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]),
+            &nurbs_rows,
+        );
+        let wall = builder.plane([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        builder.face(&floor, Sense::Forward, &[], false);
+        builder.face(&wall, Sense::Forward, &[], false);
+        let spine_pts = (0..4)
+            .map(|i| {
+                let y = f64::from(i) * 4.0;
+                Point3::new(2.0, y, 2.0 + 0.05 * f64::from(i))
+            })
+            .collect();
+        let spine_curve = cadmpeg_ir::geometry::nurbs::NurbsCurve::new(
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            cadmpeg_ir::geometry::nurbs::NurbsPoles3::from_lanes(spine_pts, None).unwrap(),
+            false,
+        )
+        .unwrap();
+        let mut ir = builder.finish(BodyKind::Sheet);
+        let spine_id = cadmpeg_ir::ids::CurveId::mint("test:canal:curve#spine").unwrap();
+        ir.geometry.curves.push(Curve {
+            id: spine_id.clone(),
+            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(spine_curve),
+            ),
+            parameter_range: None,
+            source_object: None,
+        });
+        let floor_id = ir.geometry.surfaces[0].id.clone();
+        let wall_id = ir.geometry.surfaces[1].id.clone();
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(floor_nurbs)) =
+            &ir.geometry.surfaces[0].geometry
+        else {
+            panic!("nurbs floor");
+        };
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(wall_plane)) =
+            &ir.geometry.surfaces[1].geometry
+        else {
+            panic!("plane wall");
+        };
+        let floor_chart =
+            Chart::Nurbs(NurbsChart::new(floor_nurbs, Placement::identity()).unwrap());
+        let wall_chart = Chart::Plane(PlaneChart {
+            origin: wall_plane.origin().get(),
+            eu: *wall_plane.frame().reference().as_raw(),
+            ev: wall_plane
+                .frame()
+                .axis()
+                .as_raw()
+                .cross(*wall_plane.frame().reference().as_raw()),
+            h: 1.0,
+        });
+        let spine_record = ir
+            .geometry
+            .curves
+            .iter()
+            .find(|c| c.id == spine_id)
+            .unwrap();
+        let canal = CanalChart {
+            blend: 1,
+            spine: spine_record,
+            supports: [
+                CanalSupport::Surface(Box::new(SupportChart::of(&floor_chart).unwrap())),
+                CanalSupport::Surface(Box::new(SupportChart::of(&wall_chart).unwrap())),
+            ],
+            radius: 2.0,
+            placement: Placement::identity(),
+            normal_reversed: false,
+        };
+        let _ = (floor_id, wall_id);
+
+        let ctx = service_context();
+        let owners = Owners::new(&ir);
+        let pass = PassAllowance::new(1 << 28);
+        let slice = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &slice,
+        };
+
+        // 1. foot_grid using point_charging_partials_with_hint matches chart.partials() bit-for-bit and work-for-work.
+        let before_grid = eval.work.slice().consumed();
+        let got_grid = foot_grid(&eval, &floor_chart).unwrap();
+        let grid_work = eval.work.slice().consumed() - before_grid;
+        assert_eq!(got_grid.len(), 81);
+        let before_partials_grid = eval.work.slice().consumed();
+        for &(uv, point) in got_grid.iter() {
+            let expected = floor_chart.partials(&eval, uv[0], uv[1]).unwrap().point;
+            let got = point.unwrap();
+            assert_eq!(got.x.to_bits(), expected.x.to_bits());
+            assert_eq!(got.y.to_bits(), expected.y.to_bits());
+            assert_eq!(got.z.to_bits(), expected.z.to_bits());
+        }
+        let expected_grid_work = eval.work.slice().consumed() - before_partials_grid;
+        assert_eq!(grid_work, expected_grid_work);
+
+        // 1b. invert_with_partials_charged matches invert + partials bit-for-bit and work-for-work.
+        let target_pt = floor_chart.partials(&eval, 0.37, 0.61).unwrap().point;
+        let before_charged = eval.work.slice().consumed();
+        let (inv_uv, inv_partials) = floor_chart
+            .invert_with_partials_charged(&eval, target_pt, None, 1.0e-6)
+            .unwrap()
+            .unwrap();
+        let charged_work = eval.work.slice().consumed() - before_charged;
+        let before_sep = eval.work.slice().consumed();
+        let sep_uv = floor_chart
+            .invert(&eval, target_pt, None, 1.0e-6)
+            .unwrap()
+            .unwrap();
+        let sep_partials = floor_chart.partials(&eval, sep_uv[0], sep_uv[1]).unwrap();
+        let sep_work = eval.work.slice().consumed() - before_sep;
+        assert_eq!(charged_work, sep_work);
+        assert_eq!(inv_uv[0].to_bits(), sep_uv[0].to_bits());
+        assert_eq!(inv_uv[1].to_bits(), sep_uv[1].to_bits());
+        assert_eq!(
+            inv_partials.unwrap().point.x.to_bits(),
+            sep_partials.point.x.to_bits()
+        );
+
+        // 2. nearest_parameter fused point_and_tangent matches separate calls bit-for-bit.
+        let spine_chart = canal.spine().unwrap();
+        let probe = Point3::new(2.0, 5.5, 2.1);
+        let t_near = nearest_parameter(&eval, &spine_chart, probe, None).unwrap();
+        assert!(t_near.is_finite());
+
+        // 3. polished + FrameCache + follow vs uncached exact_rates / second_partials bit-for-bit and work-for-work.
+        let mut saw_cached = false;
+        for t in [0.25, 0.5, 0.75] {
+            let (frame_cached, cache) = canal.frame_with_cache(&eval, t, [None, None]).unwrap();
+            let before_cached_rates = eval.work.slice().consumed();
+            let rates_cached = canal
+                .exact_rates(&eval, t, &frame_cached, Some(&cache))
+                .unwrap()
+                .expect("exact rates");
+            let cached_rates_work = eval.work.slice().consumed() - before_cached_rates;
+            let before_uncached_rates = eval.work.slice().consumed();
+            let rates_uncached = canal
+                .exact_rates(&eval, t, &frame_cached, None)
+                .unwrap()
+                .expect("exact rates uncached");
+            let uncached_rates_work = eval.work.slice().consumed() - before_uncached_rates;
+            assert_eq!(cached_rates_work, uncached_rates_work);
+            assert_eq!(
+                [
+                    rates_cached.centre.x.to_bits(),
+                    rates_cached.centre.y.to_bits(),
+                    rates_cached.centre.z.to_bits(),
+                    rates_cached.start.x.to_bits(),
+                    rates_cached.start.y.to_bits(),
+                    rates_cached.start.z.to_bits(),
+                    rates_cached.axis.x.to_bits(),
+                    rates_cached.axis.y.to_bits(),
+                    rates_cached.axis.z.to_bits(),
+                    rates_cached.beta.to_bits(),
+                ],
+                [
+                    rates_uncached.centre.x.to_bits(),
+                    rates_uncached.centre.y.to_bits(),
+                    rates_uncached.centre.z.to_bits(),
+                    rates_uncached.start.x.to_bits(),
+                    rates_uncached.start.y.to_bits(),
+                    rates_uncached.start.z.to_bits(),
+                    rates_uncached.axis.x.to_bits(),
+                    rates_uncached.axis.y.to_bits(),
+                    rates_uncached.axis.z.to_bits(),
+                    rates_uncached.beta.to_bits(),
+                ]
+            );
+            // Also verify direct follow() with cached second partials vs None.
+            let raw_foot = canal
+                .foot(&eval, 0, frame_cached.centre, frame_cached.seeds[0])
+                .unwrap();
+            let polished = canal
+                .polished(&eval, 0, frame_cached.centre, raw_foot)
+                .unwrap();
+            let polished_twice = canal
+                .polished(&eval, 0, frame_cached.centre, polished)
+                .unwrap();
+            for foot in [polished, polished_twice] {
+                saw_cached |= foot.second.is_some();
+                let before_follow_cached = eval.work.slice().consumed();
+                let (fp_cached, rows_cached) = canal
+                    .follow(&eval, 0, frame_cached.centre, foot.seed, foot.second)
+                    .unwrap()
+                    .unwrap();
+                let cached_follow_work = eval.work.slice().consumed() - before_follow_cached;
+                let before_follow_fresh = eval.work.slice().consumed();
+                let (fp_fresh, rows_fresh) = canal
+                    .follow(&eval, 0, frame_cached.centre, foot.seed, None)
+                    .unwrap()
+                    .unwrap();
+                let fresh_follow_work = eval.work.slice().consumed() - before_follow_fresh;
+                assert_eq!(cached_follow_work, fresh_follow_work);
+                assert_eq!(fp_cached.x.to_bits(), fp_fresh.x.to_bits());
+                assert_eq!(fp_cached.y.to_bits(), fp_fresh.y.to_bits());
+                assert_eq!(fp_cached.z.to_bits(), fp_fresh.z.to_bits());
+                for row in 0..3 {
+                    assert_eq!(rows_cached[row].x.to_bits(), rows_fresh[row].x.to_bits());
+                    assert_eq!(rows_cached[row].y.to_bits(), rows_fresh[row].y.to_bits());
+                    assert_eq!(rows_cached[row].z.to_bits(), rows_fresh[row].z.to_bits());
+                }
+            }
+        }
+        assert!(saw_cached);
+
+        // 4. invert() wraps section parameter s modulo 2*pi/|beta| around 0.5.
+        let sample_t = 0.5;
+        let sample_s = 1.0;
+        let sample_frame = canal.frame(&eval, sample_t, [None, None]).unwrap();
+        let period_s = std::f64::consts::TAU / sample_frame.beta.abs();
+        let sample_pt = canal.point(&sample_frame, sample_s);
+        let canal_chart = Chart::Canal(Arc::new(canal.clone()));
+        let wrapped = canal
+            .invert(
+                &eval,
+                &canal_chart,
+                sample_pt,
+                Some([sample_t, sample_s - period_s]),
+                1.0e-6,
+            )
+            .unwrap()
+            .expect("wrapped canal inversion");
+        assert!(
+            (wrapped[1] - sample_s).abs() < 1.0e-6,
+            "wrapped s = {}, expected {sample_s}",
+            wrapped[1]
+        );
+    }
+
+    #[test]
+    fn nearest_parameter_clamps_grid_endpoints_when_division_rounds_past_high() {
+        let low = -0.005_508_717_111_071_936;
+        let high = 0.027_454_979_368_569_013;
+        assert!(low + (high - low) * 32.0 / 32.0 > high);
+        let mut builder = Builder::new();
+        let floor = builder.plane([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let wall = builder.plane([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+        builder.face(&floor, Sense::Forward, &[], false);
+        builder.face(&wall, Sense::Forward, &[], false);
+        let spine_curve = cadmpeg_ir::geometry::nurbs::NurbsCurve::new(
+            1,
+            vec![low, low, high, high],
+            cadmpeg_ir::geometry::nurbs::NurbsPoles3::from_lanes(
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)],
+                None,
+            )
+            .unwrap(),
+            false,
+        )
+        .unwrap();
+        let mut ir = builder.finish(BodyKind::Sheet);
+        let spine_id = cadmpeg_ir::ids::CurveId::mint("test:canal:curve#spine_round").unwrap();
+        ir.geometry.curves.push(Curve {
+            id: spine_id.clone(),
+            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(spine_curve),
+            ),
+            parameter_range: None,
+            source_object: None,
+        });
+        let ctx = service_context();
+        let owners = Owners::new(&ir);
+        let pass = PassAllowance::new(1 << 24);
+        let slice = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &slice,
+        };
+        let curve = crate::canonical::curve::CurveChart::new(
+            owners.curve(spine_id.as_str()).unwrap(),
+            Placement::identity(),
+        )
+        .unwrap();
+        let t = nearest_parameter(&eval, &curve, Point3::new(5.0, 0.0, 0.0), None)
+            .expect("nearest parameter within knot bounds");
+        assert!((t - 0.5 * (low + high)).abs() < 1.0e-9, "t={t}");
+    }
+
+    #[test]
+    fn a_closed_non_periodic_spine_wraps_parameters_into_its_domain() {
+        use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
+        // A rolling ball along a closed, non-periodic rational circle (radius 10 at z = 2)
+        // between plane z = 0 and a cylinder of radius 12 about the z axis.
+        let mut builder = Builder::new();
+        let floor = builder.plane([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let wall = builder.cylinder(
+            crate::test_support::builders::Frame::z_up([0.0, 0.0, 0.0]),
+            12.0,
+        );
+        builder.face(&floor, Sense::Forward, &[], false);
+        builder.face(&wall, Sense::Forward, &[], false);
+        let q = FRAC_PI_2;
+        let w = FRAC_1_SQRT_2;
+        let spine_curve = cadmpeg_ir::geometry::nurbs::NurbsCurve::new(
+            2,
+            vec![
+                0.0,
+                0.0,
+                0.0,
+                q,
+                q,
+                2.0 * q,
+                2.0 * q,
+                3.0 * q,
+                3.0 * q,
+                TAU,
+                TAU,
+                TAU,
+            ],
+            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational {
+                points: vec![
+                    (10.0, 0.0, 1.0),
+                    (10.0, 10.0, w),
+                    (0.0, 10.0, 1.0),
+                    (-10.0, 10.0, w),
+                    (-10.0, 0.0, 1.0),
+                    (-10.0, -10.0, w),
+                    (0.0, -10.0, 1.0),
+                    (10.0, -10.0, w),
+                    (10.0, 0.0, 1.0),
+                ]
+                .into_iter()
+                .map(
+                    |(x, y, weight)| cadmpeg_ir::geometry::nurbs::WeightedPole3 {
+                        point: cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, 2.0))
+                            .unwrap(),
+                        weight: cadmpeg_ir::scalar::NonZeroReal::new(weight).unwrap(),
+                    },
+                )
+                .collect(),
+            },
+            false,
+        )
+        .unwrap();
+        let mut ir = builder.finish(BodyKind::Sheet);
+        let spine_id = cadmpeg_ir::ids::CurveId::mint("test:canal:curve#closed_spine").unwrap();
+        ir.geometry.curves.push(Curve {
+            id: spine_id.clone(),
+            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(spine_curve),
+            ),
+            parameter_range: None,
+            source_object: None,
+        });
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(floor_plane)) =
+            &ir.geometry.surfaces[0].geometry
+        else {
+            panic!("plane floor");
+        };
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(wall_cyl)) =
+            &ir.geometry.surfaces[1].geometry
+        else {
+            panic!("cylinder wall");
+        };
+        let floor_chart = Chart::Plane(PlaneChart {
+            origin: floor_plane.origin().get(),
+            eu: *floor_plane.frame().reference().as_raw(),
+            ev: floor_plane
+                .frame()
+                .axis()
+                .as_raw()
+                .cross(*floor_plane.frame().reference().as_raw()),
+            h: 1.0,
+        });
+        let wall_chart = Chart::Cylinder(CylinderChart {
+            origin: wall_cyl.origin().get(),
+            e1: *wall_cyl.frame().reference().as_raw(),
+            e2: wall_cyl
+                .frame()
+                .axis()
+                .as_raw()
+                .cross(*wall_cyl.frame().reference().as_raw()),
+            axis: *wall_cyl.frame().axis().as_raw(),
+            radius: wall_cyl.radius().get(),
+            h: 1.0,
+        });
+        let spine_record = ir
+            .geometry
+            .curves
+            .iter()
+            .find(|c| c.id == spine_id)
+            .unwrap();
+        let canal = CanalChart {
+            blend: 2,
+            spine: spine_record,
+            supports: [
+                CanalSupport::Surface(Box::new(SupportChart::of(&floor_chart).unwrap())),
+                CanalSupport::Surface(Box::new(SupportChart::of(&wall_chart).unwrap())),
+            ],
+            radius: 2.0,
+            placement: Placement::identity(),
+            normal_reversed: false,
+        };
+        assert!((canal.period().expect("closed spine period") - TAU).abs() < 1.0e-12);
+        let ctx = service_context();
+        let owners = Owners::new(&ir);
+        let pass = PassAllowance::new(1 << 24);
+        let slice = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &slice,
+        };
+        let at_tau_plus = canal
+            .column(&eval, TAU + 0.3)
+            .unwrap()
+            .partials(&canal, 0.5);
+        let at_0_plus = canal.column(&eval, 0.3).unwrap().partials(&canal, 0.5);
+        assert!(at_tau_plus.point.distance(at_0_plus.point) < 1.0e-9);
+    }
 }

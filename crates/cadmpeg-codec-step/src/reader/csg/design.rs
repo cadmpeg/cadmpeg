@@ -226,6 +226,7 @@ fn new_solid() -> SolidOutput {
 fn operation(item: &Item, csg: &CsgData) -> FeatureOperation {
     typed_operation(item, csg).unwrap_or_else(|| FeatureOperation::Native {
         kind: native_kind(item.entity),
+        marker: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })
@@ -438,6 +439,7 @@ fn profile_pick<O: MemberOrder>(area: u64) -> Selection<O> {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         },
     )
 }
@@ -456,6 +458,7 @@ fn operand_pick<O: MemberOrder>(operand: u64, csg: &CsgData) -> Selection<O> {
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             },
         );
     }
@@ -468,6 +471,7 @@ fn operand_pick<O: MemberOrder>(operand: u64, csg: &CsgData) -> Selection<O> {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         },
     )
 }

@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `cadmpeg query features`: timeline features and their configuration state.
 //!
-//! Only features [`DesignDependencies::timeline`] places are rows. A feature
-//! that no container places is omitted.
+//! Only features a scope's timeline places are rows. A feature that no
+//! container places is omitted.
+//!
+//! `status` is the status of the state after the feature: of the stored
+//! evaluations of the resolved configuration, and of the scope's current
+//! states where the resolved configuration is the active one. The worst
+//! status holds: `failed`, then `stale`, then `current`. A suppressed
+//! feature and an operation that cannot change the state are `stateless`.
+//! A feature with no stored state has none.
 
 use std::path::PathBuf;
 
 use anyhow::Result;
-use cadmpeg_ir::design::configuration::FeatureStateOverride;
-use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::edit::ConfiguredFeature;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
-use cadmpeg_ir::design::parameter::ParameterValue;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::CadIr;
 use cadmpeg_registry::InputCatalog;
 use clap::Args;
 
-use super::semantic::{
-    self, cells, count_json, count_text, edit, json_text, object, scope_choices, yes_no,
-    ScopeChoice, Table,
-};
+use super::semantic::{self, scope_choices, Cell, ScopeChoice, Table};
 use crate::application::refusal::ApplicationError;
+use crate::design_projection::{operation_text, project, ProjectedFeature};
 
 const HEADER: &[&str] = &[
     "scope",
@@ -34,7 +34,7 @@ const HEADER: &[&str] = &[
     "operation",
     "suppressed",
     "rolled_back",
-    "state_status",
+    "status",
 ];
 
 /// Arguments for `query features`.
@@ -43,13 +43,13 @@ pub(crate) struct FeaturesArgs {
     /// CADIR document, native CAD file, or `-` for CADIR JSON on standard input.
     #[arg(value_name = "FILE")]
     file: PathBuf,
-    /// Print the query envelope instead of the table.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
-    /// Product definition: exact id, unique definition name, or unique id suffix.
+    /// Product definition: exact id, label, source name, or unique id suffix.
     #[arg(long, value_name = "ID")]
     scope: Option<String>,
-    /// Configuration of the scope: exact id, unique name, or unique id suffix.
+    /// Configuration of the scope: exact id, name, or unique id suffix.
     #[arg(long, value_name = "ID")]
     config: Option<String>,
     /// Native decode selection.
@@ -69,40 +69,24 @@ fn render(ir: &CadIr, args: &FeaturesArgs) -> Result<()> {
 }
 
 fn table(ir: &CadIr, choices: &[ScopeChoice]) -> Result<Table> {
-    let dependencies = ir.design_dependencies().map_err(edit)?;
+    let dependencies = ir.design_dependencies()?;
     let mut rows = Vec::new();
-    let mut json_rows = Vec::new();
     for choice in choices {
-        let states = match &choice.configuration {
-            Some(configuration) => Some(
-                ir.configured_feature_states(&choice.definition, configuration)
-                    .map_err(edit)?,
-            ),
-            None => None,
-        };
-        let arrangements = if choice.configuration.is_none() {
-            semantic::arrangements_in_force(ir, &choice.definition, &[])
-        } else {
-            Vec::new()
-        };
-        for entry in dependencies.scope_timeline(&choice.definition) {
-            let feature = feature(ir, &entry.feature)?;
-            let state = states
-                .as_ref()
-                .and_then(|states| states.get(&entry.feature));
-            let arrangement = arrangements
-                .iter()
-                .find_map(|arrangement| arrangement.overrides.features.get(&entry.feature));
-            let (row, json) = feature_row(ir, choice, &entry, feature, state, arrangement)?;
-            rows.push(row);
-            json_rows.push(json);
+        let projection = project(
+            ir,
+            &dependencies,
+            &choice.definition,
+            choice.configuration.as_ref(),
+        )?;
+        for feature in &projection.features {
+            rows.push(row(ir, choice, feature));
         }
     }
     Ok(Table {
         view: "features",
         header: HEADER,
+        json_only: &[],
         rows,
-        json_rows,
         empty_note: if ir.design.features.is_empty() {
             "(no features)"
         } else {
@@ -111,139 +95,35 @@ fn table(ir: &CadIr, choices: &[ScopeChoice]) -> Result<Table> {
     })
 }
 
-fn feature_row(
-    ir: &CadIr,
-    choice: &ScopeChoice,
-    entry: &cadmpeg_ir::design::edit::HistoryEntry,
-    feature: &Feature,
-    state: Option<&ConfiguredFeature>,
-    arrangement: Option<&FeatureStateOverride>,
-) -> Result<(Vec<String>, serde_json::Value)> {
-    let operation = effective_operation(feature, state, arrangement);
-    let suppressed = suppressed_flag(
-        ir,
-        feature,
-        state,
-        arrangement,
-        choice.configuration.as_ref(),
-    )?;
-    let status = state_status(
-        ir,
-        &feature.id,
-        suppressed == Some(true),
-        operation,
-        choice.configuration.as_ref(),
-    );
-    let suppressed = suppressed.map_or("unknown", yes_no);
-    let ordinal = count_text(entry.ordinal)?;
-    let rolled = yes_no(entry.rolled_back);
-    let name = feature.name.as_deref().unwrap_or("");
-    let operation = operation_text(operation);
-    let row = cells(&[
-        choice.definition.as_str(),
-        entry.container.as_str(),
-        &ordinal,
-        feature.id.as_str(),
-        name,
-        &operation,
-        suppressed,
-        rolled,
-        &status,
-    ]);
-    let json = object(vec![
-        ("scope", json_text(choice.definition.as_str())),
-        ("container", json_text(entry.container.as_str())),
-        ("ordinal", count_json(entry.ordinal)?),
-        ("id", json_text(feature.id.as_str())),
-        ("name", json_text(name)),
-        ("operation", json_text(operation)),
-        ("suppressed", json_text(suppressed)),
-        ("rolled_back", json_text(rolled)),
-        ("state_status", json_text(status)),
-    ]);
-    Ok((row, json))
-}
-
-fn feature<'a>(ir: &'a CadIr, id: &FeatureId) -> Result<&'a Feature> {
-    ir.design
-        .features
-        .iter()
-        .find(|feature| &feature.id == id)
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "feature {} is in the timeline and not in the document",
-                id.as_str()
-            )
-        })
-}
-
-fn effective_operation<'a>(
-    feature: &'a Feature,
-    state: Option<&'a ConfiguredFeature>,
-    arrangement: Option<&'a FeatureStateOverride>,
-) -> &'a FeatureOperation {
-    arrangement
-        .and_then(|entry| entry.definition.as_ref())
-        .or_else(|| state.and_then(|state| state.definition.as_ref()))
-        .map_or(&feature.definition.operation, |definition| {
-            &definition.operation
-        })
-}
-
-fn suppressed_flag(
-    ir: &CadIr,
-    feature: &Feature,
-    state: Option<&ConfiguredFeature>,
-    arrangement: Option<&FeatureStateOverride>,
-    configuration: Option<&ConfigurationId>,
-) -> Result<Option<bool>> {
-    if configuration.is_some() {
-        return Ok(state.map(|state| state.suppressed));
-    }
-    if let Some(value) = arrangement.and_then(|entry| entry.suppressed) {
-        return Ok(Some(value));
-    }
-    let Some(dimension) = &feature.suppressed else {
-        return Ok(None);
+fn row(ir: &CadIr, choice: &ScopeChoice, feature: &ProjectedFeature<'_>) -> Vec<Cell> {
+    let operation = feature.operation();
+    let status = if feature.suppressed == Some(true) || operation.cannot_change_state() {
+        Some("stateless")
+    } else {
+        state_status(ir, choice, &feature.feature.id).map(status_text)
     };
-    match dimension {
-        Dimension::Literal(value) => Ok(Some(*value)),
-        Dimension::Parameter(id) => boolean_flag(ir, id, false),
-        Dimension::Negated(id) => boolean_flag(ir, id, true),
-    }
+    vec![
+        Cell::text(choice.definition.as_str()),
+        Cell::text(feature.entry.container.as_str()),
+        Cell::count(feature.entry.ordinal),
+        Cell::text(feature.feature.id.as_str()),
+        Cell::optional(feature.name()),
+        Cell::text(operation_text(operation)),
+        Cell::tristate(feature.suppressed),
+        Cell::flag(feature.entry.rolled_back),
+        status.map_or_else(|| Cell::shown("none", serde_json::Value::Null), Cell::text),
+    ]
 }
 
-fn boolean_flag(
-    ir: &CadIr,
-    id: &cadmpeg_ir::design::ids::ParameterId,
-    negated: bool,
-) -> Result<Option<bool>> {
-    Ok(match ir.parameter_cache(id, None).map_err(edit)? {
-        Some(ParameterValue::Boolean(value)) => Some(*value != negated),
-        _ => None,
-    })
-}
-
-fn state_status(
-    ir: &CadIr,
-    feature: &FeatureId,
-    suppressed: bool,
-    operation: &FeatureOperation,
-    configuration: Option<&ConfigurationId>,
-) -> String {
-    if suppressed || operation.cannot_change_state() {
-        return "stateless".to_owned();
-    }
+fn state_status(ir: &CadIr, choice: &ScopeChoice, feature: &FeatureId) -> Option<EvaluationStatus> {
+    let after = Position::After(Member::Feature(feature.clone()));
     let mut state = None;
     let mut tool = None;
-    for evaluation in ir
-        .design
-        .evaluations
-        .iter()
-        .filter(|evaluation| evaluation.configuration.as_ref() == configuration)
-    {
+    for evaluation in ir.design.evaluations.iter().filter(|evaluation| {
+        evaluation.scope == choice.definition && evaluation.configuration == choice.configuration
+    }) {
         match &evaluation.of {
-            Evaluated::State(Position::After(Member::Feature(id))) if id == feature => {
+            Evaluated::State(position) if position == &after => {
                 state = Some(worse(state, evaluation.status));
             }
             Evaluated::Tool(id) if id == feature => {
@@ -252,7 +132,19 @@ fn state_status(
             Evaluated::State(_) | Evaluated::Tool(_) => {}
         }
     }
-    state.or(tool).map_or("none", status_text).to_owned()
+    if choice.configuration == choice.active {
+        let current = ir
+            .design
+            .scopes
+            .iter()
+            .filter(|scope| scope.definition == choice.definition)
+            .flat_map(|scope| &scope.current)
+            .filter(|current| current.at == after);
+        for current in current {
+            state = Some(worse(state, current.status));
+        }
+    }
+    state.or(tool)
 }
 
 fn worse(held: Option<EvaluationStatus>, next: EvaluationStatus) -> EvaluationStatus {
@@ -267,42 +159,11 @@ fn worse(held: Option<EvaluationStatus>, next: EvaluationStatus) -> EvaluationSt
     }
 }
 
-fn status_text(status: EvaluationStatus) -> &'static str {
+/// The status name `features` and `history` print.
+pub(super) const fn status_text(status: EvaluationStatus) -> &'static str {
     match status {
         EvaluationStatus::Current => "current",
         EvaluationStatus::Stale => "stale",
         EvaluationStatus::Failed => "failed",
     }
-}
-
-fn operation_text(operation: &FeatureOperation) -> String {
-    let Ok(value) = cadmpeg_core::serde_erase::json::to_value(operation) else {
-        return String::new();
-    };
-    let kind = value
-        .get("kind")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("");
-    match kind {
-        "unresolved" => family_text(&value, "unresolved"),
-        "native" => native_text(&value),
-        "spreadsheet" => "spreadsheet".to_owned(),
-        other => other.to_owned(),
-    }
-}
-
-fn family_text(value: &serde_json::Value, prefix: &str) -> String {
-    value
-        .get("value")
-        .and_then(|body| body.get("family"))
-        .and_then(serde_json::Value::as_str)
-        .map_or_else(|| prefix.to_owned(), |family| format!("{prefix}:{family}"))
-}
-
-fn native_text(value: &serde_json::Value) -> String {
-    value
-        .get("value")
-        .and_then(|body| body.get("kind"))
-        .and_then(serde_json::Value::as_str)
-        .map_or_else(|| "native".to_owned(), |kind| format!("native:{kind}"))
 }

@@ -53,6 +53,7 @@ mod dependencies;
 mod held_errors;
 mod product_members;
 mod rollback;
+mod symmetric_span;
 mod tessellations;
 
 fn id<T>(kind: &str, key: u32) -> T
@@ -142,6 +143,7 @@ fn bound(key: u32, parameter: u32) -> Feature {
         key,
         FeatureOperation::Native {
             kind: crate::codec_name!("test:op"),
+            marker: None,
             native_options: NativeOptions::from([(
                 crate::codec_name!("test:depth"),
                 NativeOption::Length(Dimension::Parameter(parameter_id(parameter))),
@@ -1284,6 +1286,19 @@ fn set_parameter_expression_refuses_an_ill_typed_tree() {
 }
 
 #[test]
+fn parameter_expression_matches_checks_the_whole_tree_without_a_cache() {
+    let length = ValueKind::Quantity(Quantity::LENGTH);
+    let angle = ValueKind::Quantity(Quantity::ANGLE);
+    let node = parse("($0 - 1[mm]) / 0", &[reference(1)], &[]).unwrap();
+    let matches =
+        |result, operand| super::parameter_expression_matches(&node, result, &|_| operand);
+    assert!(matches(&length, Some(&length)));
+    assert!(!matches(&length, None));
+    assert!(!matches(&length, Some(&angle)));
+    assert!(!matches(&angle, Some(&length)));
+}
+
+#[test]
 fn set_parameter_expression_refuses_a_neutral_reference_to_a_native_kind() {
     let source = |tokens| Expression::Source {
         dialect: ExpressionDialect::Nx,
@@ -1682,6 +1697,7 @@ fn removal_keeps_a_pick_whose_name_mentions_the_deleted_feature() {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     let lost = Measure {
         kind: MeasureKind::Length,

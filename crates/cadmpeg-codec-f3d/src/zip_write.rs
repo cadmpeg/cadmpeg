@@ -23,7 +23,9 @@ use zip::{CompressionMethod, System, ZipArchive, ZipWriter};
 
 #[cfg(test)]
 use crate::container::read_entry_bounded;
-use crate::container::MAX_INFLATED_ENTRY_BYTES;
+
+// resource-cap: MAX_INFLATED_ENTRY_BYTES = N
+pub(crate) const MAX_INFLATED_ENTRY_BYTES: u64 = 128 * 1024 * 1024;
 
 /// File options with a fixed Unix host OS for cross-platform archive bytes.
 pub(crate) fn file_options(method: CompressionMethod) -> SimpleFileOptions {
