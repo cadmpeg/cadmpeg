@@ -384,7 +384,7 @@ application shows with the stored records.
 that the `.sldprt` reading does not use.
 
 
-## XX-TBD Shell roles without reciprocal boundary chains
+## DR-3806 Shell roles without reciprocal boundary chains
 
 **Question.** Which stored relation gives exterior and cavity roles when
 opposite-side FACE ownership is absent or incomplete?
