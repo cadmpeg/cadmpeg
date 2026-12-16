@@ -257,6 +257,14 @@ pub(super) fn member_loss_counts<'a>(
     losses
 }
 
+/// The constraint-header parameter word that names no parameter.
+const NO_PARAMETER: u32 = 16;
+
+/// Whether a constraint-header parameter reference names no parameter.
+fn names_no_parameter(parameter: super::PmDcReference) -> bool {
+    parameter.index() == 0 || (!parameter.qualified() && parameter.index() == NO_PARAMETER)
+}
+
 pub(crate) fn midpoint_supported(
     constraint: &super::PmDcSketchConstraint,
     planar: Option<&PlanarCurve>,
@@ -270,10 +278,7 @@ pub(crate) fn midpoint_supported(
         value == Some(0)
     };
     value_matches
-        && constraint
-            .header
-            .parameter
-            .is_some_and(|parameter| parameter.index() == 0)
+        && constraint.header.parameter.is_some_and(names_no_parameter)
         && crate::pmdc::record_version_supported(constraint.save_version_major)
         && constraint.identity.type_id
             == crate::record_identity::RecordTypeId::from_bytes(super::MIDPOINT_TYPE)

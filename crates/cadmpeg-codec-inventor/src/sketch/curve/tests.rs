@@ -226,7 +226,7 @@ fn untyped_and_absent_sketch_members_have_pinned_losses() {
 }
 
 #[test]
-fn midpoint_controls_require_a_null_parameter_and_zero_suffix() {
+fn midpoint_controls_require_no_parameter_and_a_zero_suffix() {
     let sources = crate::test_support::sketch_curves::line_midpoint_entities();
     let index = cadmpeg_core::decode::unique_index(sources.iter().map(|source| {
         (
@@ -270,7 +270,11 @@ fn midpoint_controls_require_a_null_parameter_and_zero_suffix() {
         (23, 0, Some(0), true),
         (29, 0, Some(0), true),
         (31, 0, Some(0), true),
+        (27, 16, Some(0), true),
+        (31, 16, Some(0), true),
+        (31, 0x8000_0010, Some(0), false),
         (31, 4, Some(0), false),
+        (31, 16, Some(1), false),
         (31, 0, Some(1), false),
         (31, 0, None, false),
     ] {
