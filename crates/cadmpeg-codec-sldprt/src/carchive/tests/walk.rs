@@ -95,10 +95,7 @@ fn the_context_depth_limit_stops_nesting() {
         },
     };
     let walk = walk_with(&bytes, &policy);
-    assert!(matches!(
-        walk.status,
-        Status::Stop(Stop::DepthLimit)
-    ));
+    assert!(matches!(walk.status, Status::Stop(Stop::DepthLimit)));
 }
 
 #[test]

@@ -253,7 +253,7 @@ fn read<'b>(
             tag,
         })
     });
-    if matches!(&status, Status::Stop(stop) if !matches!(stop, reader::Stop::Refused(_) | reader::Stop::DepthLimit)) {
+    if matches!(&status, Status::Stop(stop) if !matches!(stop, reader::Stop::Refused(_))) {
         if let Err(refusal) = recover_profile_inputs(&mut r, names) {
             status = Status::Stop(refusal);
         }
