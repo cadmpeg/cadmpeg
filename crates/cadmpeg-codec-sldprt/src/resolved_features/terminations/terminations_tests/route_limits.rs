@@ -88,8 +88,13 @@ fn extrusion_termination_enrichment_refuses_nesting_limit() {
         DecodeContext::from_root_bytes(&lane.native_payload, &arena, &DecodePolicy::service())
             .unwrap();
     let mut admitted = histories.clone();
-    enrich_history_extrusion_terminations(&service, &mut admitted, std::slice::from_ref(&lane))
-        .unwrap();
+    enrich_history_extrusion_terminations(
+        &service,
+        &mut admitted,
+        std::slice::from_ref(&lane),
+        &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+    )
+    .unwrap();
     assert_eq!(
         admitted[0].features[0]
             .properties
@@ -102,9 +107,13 @@ fn extrusion_termination_enrichment_refuses_nesting_limit() {
     let (limited, _) =
         DecodeContext::from_root_bytes(&lane.native_payload, &arena, &policy).unwrap();
     let mut refused = histories;
-    let error =
-        enrich_history_extrusion_terminations(&limited, &mut refused, std::slice::from_ref(&lane))
-            .unwrap_err();
+    let error = enrich_history_extrusion_terminations(
+        &limited,
+        &mut refused,
+        std::slice::from_ref(&lane),
+        &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+    )
+    .unwrap_err();
     assert!(
         matches!(error, cadmpeg_core::CodecError::ResourceLimit(limit)
         if limit.dimension == ResourceDimension::RecursionDepth)
@@ -209,7 +218,13 @@ fn extrusion_delimiters_end_every_successor_through_all() {
     let policy = cadmpeg_core::decode::DecodePolicy::service();
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    enrich_history_extrusion_terminations(&ctx, &mut histories, &[lane]).unwrap();
+    enrich_history_extrusion_terminations(
+        &ctx,
+        &mut histories,
+        &[lane],
+        &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+    )
+    .unwrap();
     for feature in &histories[0].features {
         assert_eq!(
             feature.properties.get("EndCondition").map(String::as_str),

@@ -92,8 +92,13 @@ fn the_end_spec_reversal_flag_reverses_the_first_direction() {
             &cadmpeg_core::decode::DecodePolicy::service(),
         )
         .unwrap();
-        enrich_history_extrusion_terminations(&ctx, &mut histories, std::slice::from_ref(&lane))
-            .unwrap();
+        enrich_history_extrusion_terminations(
+            &ctx,
+            &mut histories,
+            std::slice::from_ref(&lane),
+            &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+        )
+        .unwrap();
         let properties = &histories[0].features[0].properties;
         (
             properties.get("EndCondition").cloned(),
