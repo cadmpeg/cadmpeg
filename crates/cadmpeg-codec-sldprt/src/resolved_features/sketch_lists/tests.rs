@@ -672,13 +672,18 @@ fn an_arc_sense_without_the_minus_two_cells_is_an_ellipse_that_conflicts() {
 fn a_sense_word_that_is_neither_a_line_nor_an_arc_conflicts() {
     let mut sample = sample();
     let sense = sample.arc + CURRENT_FIELDS + SENSE;
-    sample.payload[sense..sense + 4].copy_from_slice(&2i32.to_le_bytes());
-    let conflict = ChordConflict::OtherSense(2);
+    sample.payload[sense..sense + 4].copy_from_slice(&3i32.to_le_bytes());
+    let conflict = ChordConflict::OtherSense(3);
     assert_eq!(
         read(&sample.payload, sample.arc, &millimetres),
         Some(Err(conflict))
     );
-    assert!(conflict.to_string().contains("sense word 2"));
+    assert!(conflict.to_string().contains("sense word 3"));
+    sample.payload[sense..sense + 4].copy_from_slice(&2i32.to_le_bytes());
+    assert!(matches!(
+        read(&sample.payload, sample.arc, &millimetres),
+        Some(Err(ChordConflict::SplineUnread(_)))
+    ));
 }
 
 /// A line that a reading other than [`listed_entity`] gives conflicts with
@@ -947,4 +952,237 @@ fn an_opaque_point_holds_its_roster_position() {
         unresolved_handle_reason(&payload, &lists, unread),
         "point-record-coordinates-unread"
     );
+}
+
+/// A spline record (curve type `2`) from the first to the last of the fit
+/// points `fit` (`docs/formats/sldprt.md`, "Sketch objects"), written from
+/// the bytes the spec states: the fit-point list object, two u16 flags and a
+/// u32, two f64 `-1000`, eight zero bytes and u32 `9`, 50 further bytes, the
+/// knot vector, the control points in metres and a u32 weight count of
+/// `weights`.
+fn spline(
+    out: &mut Vec<u8>,
+    fit: &[u16],
+    knots: &[f64],
+    poles: &[[f64; 3]],
+    weights: u32,
+) -> usize {
+    let at = out.len();
+    head(out);
+    out[at + 29..at + 31].copy_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&fit[0].to_le_bytes());
+    out.extend_from_slice(&fit[fit.len() - 1].to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&(-1.0f64).to_le_bytes());
+    out.extend_from_slice(&2i32.to_le_bytes());
+    out.extend_from_slice(&4u16.to_le_bytes());
+    let name = b"cptsSplineList_c";
+    out.extend_from_slice(&[0xff, 0xff]);
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
+    out.extend_from_slice(name);
+    out.extend_from_slice(&u16::try_from(fit.len()).unwrap().to_le_bytes());
+    for &index in fit {
+        out.extend_from_slice(&0x8305u16.to_le_bytes());
+        out.extend_from_slice(&index.to_le_bytes());
+        out.extend_from_slice(&(-1i32).to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+    }
+    out.extend_from_slice(&[0; 8]);
+    out.extend_from_slice(&(-1000.0f64).to_le_bytes());
+    out.extend_from_slice(&(-1000.0f64).to_le_bytes());
+    out.extend_from_slice(&[0; 8]);
+    out.extend_from_slice(&9u32.to_le_bytes());
+    out.extend_from_slice(&[0; 50]);
+    out.extend_from_slice(&u32::try_from(knots.len()).unwrap().to_le_bytes());
+    for knot in knots {
+        out.extend_from_slice(&knot.to_le_bytes());
+    }
+    out.extend_from_slice(&u32::try_from(poles.len()).unwrap().to_le_bytes());
+    for pole in poles {
+        for coordinate in pole {
+            out.extend_from_slice(&coordinate.to_le_bytes());
+        }
+    }
+    out.extend_from_slice(&weights.to_le_bytes());
+    out.extend_from_slice(&[0; 10]);
+    at
+}
+
+/// Three point records and a spline of degree 2 through them with `knots`
+/// and three control points whose ends are the first and the last point.
+fn spline_sample(knots: &[f64], weights: u32) -> (Vec<u8>, [usize; 3], usize) {
+    let mut payload = vec![0; 7];
+    header(&mut payload, 3);
+    let points = [
+        point(&mut payload, 0.0, 0.0),
+        point(&mut payload, 0.01, 0.01),
+        point(&mut payload, 0.02, 0.0),
+    ];
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    let record = spline(
+        &mut payload,
+        &[0, 1, 2],
+        knots,
+        &[[0.0, 0.0, 0.0], [0.01, 0.02, 0.0], [0.02, 0.0, 0.0]],
+        weights,
+    );
+    (payload, points, record)
+}
+
+/// Where the first fit point's index stands in the record of
+/// [`spline_sample`]: past the head, the curve fields to the u16 `4`, the
+/// class declaration of `cptsSplineList_c`, the count and the class tag.
+const FIRST_FIT_INDEX: usize = 64 + 22 + 6 + 16 + 2 + 2;
+
+/// The reason [`read`] gives a spline record of `payload` at `record`.
+fn spline_conflict(payload: &[u8], record: usize) -> &'static str {
+    match read(payload, record, &millimetres) {
+        Some(Err(ChordConflict::SplineUnread(reason))) => reason,
+        other => panic!("the spline record read as {other:?}"),
+    }
+}
+
+#[test]
+fn a_spline_record_reads_its_knots_and_control_points() {
+    let (payload, points, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 0);
+    let entity = read(&payload, record, &millimetres)
+        .expect("listed record")
+        .expect("spline record reads");
+    assert_eq!(entity.endpoints, Some([points[0], points[2]]));
+    assert_eq!(entity.construction, Some(false));
+    let SketchGeometryDefinition::Nurbs { curve } = entity.geometry.definition() else {
+        panic!("spline record did not read as a NURBS curve");
+    };
+    assert_eq!(curve.degree(), 2);
+    assert_eq!(curve.knots().as_slice(), [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+    let poles = curve.control_points();
+    let ends = [poles[0].get(), poles[poles.len() - 1].get()];
+    for (end, expected) in ends.into_iter().zip([[0.0, 0.0], [20.0, 0.0]]) {
+        assert!((end.u - expected[0]).hypot(end.v - expected[1]) <= EPS_TEST);
+    }
+}
+
+#[test]
+fn a_spline_record_that_does_not_read_as_a_curve_conflicts() {
+    for knots in [
+        &[0.0, 0.0, 1.0, 0.5, 1.0, 1.0][..],
+        &[0.0, 1.0, 1.0][..],
+        &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0][..],
+    ] {
+        let (payload, _, record) = spline_sample(knots, 0);
+        spline_conflict(&payload, record);
+    }
+}
+
+#[test]
+fn a_spline_record_with_weights_conflicts() {
+    let (payload, _, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 3);
+    assert!(spline_conflict(&payload, record).contains("weights"));
+}
+
+#[test]
+fn a_spline_record_off_its_stated_layout_conflicts() {
+    let (mut payload, _, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 0);
+    let nine = record + FIRST_FIT_INDEX - 2 + 3 * 12 + 8 + 16 + 8;
+    assert_eq!(payload[nine], 9);
+    payload[nine] = 8;
+    assert!(spline_conflict(&payload, record).contains("u32 9"));
+}
+
+#[test]
+fn a_spline_whose_fit_points_or_ends_miss_its_point_records_conflicts() {
+    let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    let (mut payload, _, record) = spline_sample(&knots, 0);
+    let first = record + FIRST_FIT_INDEX;
+    payload[first..first + 2].copy_from_slice(&1u16.to_le_bytes());
+    assert!(spline_conflict(&payload, record).contains("fit points"));
+
+    let (mut payload, points, record) = spline_sample(&knots, 0);
+    let v = points[2] + 64 + 2 + 8;
+    payload[v..v + 8].copy_from_slice(&0.001f64.to_le_bytes());
+    assert!(spline_conflict(&payload, record).contains("ends off"));
+}
+
+#[test]
+fn a_spline_ends_where_de_boor_evaluates_its_domain_ends() {
+    let poles = [[0.0, 0.0], [1.0, 2.0], [3.0, 2.0], [4.0, 0.0]];
+    let knots = [0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0];
+    assert_eq!(spline_end(2, &knots, &poles, false), Some([0.0, 0.0]));
+    assert_eq!(spline_end(2, &knots, &poles, true), Some([4.0, 0.0]));
+    let unclamped = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let start = spline_end(2, &unclamped, &poles, false).expect("a start span");
+    assert!((start[0] - 0.5).abs() <= EPS_TEST && (start[1] - 1.0).abs() <= EPS_TEST);
+}
+
+fn helper(payload: &[u8], offset: usize) -> Option<Helper> {
+    helper_record(payload, &SketchRecordLists::new(payload), offset, None)
+}
+
+#[test]
+fn helper_records_are_open_points_and_helper_point_types() {
+    let mut sample = sample();
+    assert_eq!(helper(&sample.payload, sample.points[1]), None);
+    assert_eq!(helper(&sample.payload, sample.line), None);
+    let point_type = sample.points[1] + 64 + 18;
+    for (kind, expected) in [
+        (0u16, None),
+        (1, None),
+        (2, Some(Helper::Stated)),
+        (6, Some(Helper::PointType)),
+        (8, Some(Helper::PointType)),
+        (19, Some(Helper::Stated)),
+    ] {
+        sample.payload[point_type..point_type + 2].copy_from_slice(&kind.to_le_bytes());
+        assert_eq!(helper(&sample.payload, sample.points[1]), expected);
+    }
+    sample.payload[sample.points[0] + 37] = 5;
+    assert_eq!(
+        helper(&sample.payload, sample.points[0]),
+        Some(Helper::Stated)
+    );
+    sample.payload[sample.line + 37] = 5;
+    assert_eq!(helper(&sample.payload, sample.line), None);
+    sample.payload[sample.circle + 37] = 5;
+    assert_eq!(helper(&sample.payload, sample.circle), None);
+    assert_eq!(helper(&sample.payload, 0), None);
+}
+
+#[test]
+fn an_external_record_is_no_helper_whatever_the_word_at_its_selector() {
+    let mut sample = sample();
+    sample.payload[sample.line + 37] = 5;
+    sample.payload[sample.line + 35..sample.line + 37].copy_from_slice(&0x8001u16.to_le_bytes());
+    assert_eq!(helper(&sample.payload, sample.line), None);
+}
+
+#[test]
+fn a_curve_record_that_holds_a_text_object_is_a_helper() {
+    let mut sample = sample();
+    let at = sample.line + 64 + 16;
+    let mut text = vec![0xff, 0xff];
+    text.extend_from_slice(&1u16.to_le_bytes());
+    text.extend_from_slice(&11u16.to_le_bytes());
+    text.extend_from_slice(b"moDimText_c");
+    if sample.payload.len() < at + text.len() {
+        sample.payload.resize(at + text.len(), 0);
+    }
+    sample.payload[at..at + text.len()].copy_from_slice(&text);
+    assert_eq!(helper(&sample.payload, sample.line), Some(Helper::Stated));
+    sample.payload[at + 6] = b'x';
+    assert_eq!(helper(&sample.payload, sample.line), None);
+
+    sample.payload[at..at + 2].copy_from_slice(&0x8023u16.to_le_bytes());
+    let lists = SketchRecordLists::new(&sample.payload);
+    let classes = HashMap::from([(0x23, "moDimText_c".to_owned())]);
+    assert_eq!(
+        helper_record(&sample.payload, &lists, sample.line, Some(&classes)),
+        Some(Helper::Stated)
+    );
+    let other = HashMap::from([(0x23, "moSketchFoo_c".to_owned())]);
+    assert_eq!(
+        helper_record(&sample.payload, &lists, sample.line, Some(&other)),
+        None
+    );
+    assert_eq!(helper(&sample.payload, sample.line), None);
 }

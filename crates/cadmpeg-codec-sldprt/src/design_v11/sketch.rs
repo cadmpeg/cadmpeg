@@ -75,6 +75,7 @@ use super::parameters::Entries;
 use super::profile_check;
 
 mod curves;
+mod helpers;
 mod points;
 pub(super) mod records;
 mod relations;
@@ -82,6 +83,7 @@ pub(super) mod spatial;
 mod text;
 
 use curves::{ends, frame, planar_curve};
+pub(super) use helpers::{leave_out, BuiltLine, Helpers, Repeated};
 use points::Points;
 use records::{first, only, Records};
 use relations::{native_name, native_options, Minted, Relations};
@@ -158,6 +160,20 @@ pub(super) struct Sketches {
     pub(super) single_point: Vec<SketchConstraintId>,
     /// The relations stated by their native kind.
     pub(super) native_relations: Vec<SketchConstraintId>,
+    /// The helpers that the design leaves out where nothing else names them.
+    pub(super) helpers: Helpers,
+    /// The state `0` curves left out for the state `1` curve they repeat.
+    pub(super) repeated: Vec<Repeated>,
+    /// The lines built for relations left out for the line record between
+    /// the same points; their relations name the line record.
+    pub(super) built_lines: Vec<BuiltLine>,
+    /// Each curve left out for the stored curve it repeats, with that curve: for
+    /// the readers of features that name the left-out curve or count its
+    /// record.
+    pub(super) merged: Vec<(SketchEntity<Planar>, SketchEntityId)>,
+    /// The point records that state a helper ([`sketches::Helper::Stated`]),
+    /// which a feature that takes a sketch's points does not take.
+    pub(super) stated_points: HashSet<SketchEntityId>,
     /// What the decoder read of each planar sketch besides its records.
     pub(super) stored: HashMap<SketchId, Stored>,
     /// The spatial sketches, each the operation of its owner.
@@ -1258,6 +1274,73 @@ fn restate(
         .map(|(_, circle)| &circle.entity)
         .collect::<HashSet<_>>();
     sketch_entities.retain(|kept| !left_out.contains(&kept.id));
+    let uses = record
+        .profiles
+        .iter()
+        .flatten()
+        .map(|usage| &usage.entity)
+        .collect::<HashSet<_>>();
+    let repeated = helpers::repeats(
+        entities,
+        context.outside_profile,
+        |id| needed.contains(&id) || uses.contains(&id),
+        &mut constraints,
+    );
+    let built = helpers::built_lines(
+        entities,
+        |id| needed.contains(&id) || uses.contains(&id),
+        &mut constraints,
+    );
+    let pairs = repeated
+        .iter()
+        .map(|repeat| (&repeat.dropped, &repeat.kept))
+        .chain(built.iter().map(|line| (&line.dropped, &line.kept)))
+        .collect::<HashMap<_, _>>();
+    let gone = pairs.keys().copied().collect::<HashSet<_>>();
+    let tied = repeated
+        .iter()
+        .flat_map(|repeat| &repeat.tied)
+        .collect::<HashSet<_>>();
+    out.merged.extend(
+        sketch_entities
+            .iter()
+            .filter_map(|entity| Some((entity.clone(), (*pairs.get(&entity.id)?).clone()))),
+    );
+    sketch_entities.retain(|kept| !gone.contains(&kept.id));
+    for kept in &mut sketch_entities {
+        kept.roles.retain(|role| !gone.contains(&role.of));
+    }
+    outside_profile.retain(|id| !gone.contains(id));
+    out.native_entities.retain(|id| !gone.contains(id));
+    out.unbound.retain(|id| !tied.contains(id));
+    out.unplaced.retain(|id| !tied.contains(id));
+    let stored_ids = entities
+        .iter()
+        .map(|entity| entity.id())
+        .collect::<HashSet<_>>();
+    let sketch_helpers = helpers::sketch_helpers(
+        entities,
+        sketch_entities
+            .iter()
+            .filter(|entity| !stored_ids.contains(&&entity.id)),
+        &uses,
+        &constraints,
+    );
+    out.helpers.records.extend(sketch_helpers.records);
+    out.helpers.point_types.extend(sketch_helpers.point_types);
+    out.stated_points.extend(
+        entities
+            .iter()
+            .filter(|entity| {
+                entity.helper == Some(sketches::Helper::Stated)
+                    && matches!(entity.geometry.definition(), Geometry::Point { .. })
+            })
+            .map(|entity| entity.id().clone()),
+    );
+    out.helpers.derived.extend(sketch_helpers.derived);
+    out.helpers.relations.extend(sketch_helpers.relations);
+    out.repeated.extend(repeated);
+    out.built_lines.extend(built);
     out.records.push(Sketch {
         loops: Vec::new(),
         id: record.id.clone(),
