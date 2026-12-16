@@ -93,14 +93,18 @@ impl Statement {
 /// below the count at which the walk places one: its parameter class, or
 /// `None` for a class that is no parameter class.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ConfigurationMap(BTreeMap<u16, Option<ArchiveParameterClass>>);
+pub(crate) struct ConfigurationMap {
+    classes: BTreeMap<u16, Option<ArchiveParameterClass>>,
+    /// The map count at which `Config-N` ends.
+    end: u32,
+}
 
 impl ConfigurationMap {
     /// The classes below the count `end` of `classes`, the map of a walk of
     /// `Config-N` that reconciles with `end`.
     pub(crate) fn reconciled(end: u32, classes: &BTreeMap<u32, String>) -> Self {
-        Self(
-            classes
+        Self {
+            classes: classes
                 .range(..end)
                 .filter_map(|(&index, name)| {
                     Some((
@@ -109,7 +113,8 @@ impl ConfigurationMap {
                     ))
                 })
                 .collect(),
-        )
+            end,
+        }
     }
 }
 
@@ -236,8 +241,8 @@ pub(crate) fn stated_parameters<'l>(
         .collect::<Vec<_>>();
     let tokens = token_classes(
         configuration,
-        resolved_count(payload),
-        compound_opening(payload),
+        resolved_count(payload).or(configuration.map(|map| map.end)),
+        compound_opening(payload) && configuration.is_none(),
         &lane.classes,
         &slots,
         &related,
@@ -793,7 +798,7 @@ fn token_classes(
         .collect::<BTreeSet<_>>();
     let walked = configuration
         .into_iter()
-        .flat_map(|configuration| &configuration.0)
+        .flat_map(|configuration| &configuration.classes)
         .filter(|&(&index, _)| used.contains(&index))
         .map(|(&index, &class)| (index, class, false));
     let ordered = declared_token_classes(classes, &own)

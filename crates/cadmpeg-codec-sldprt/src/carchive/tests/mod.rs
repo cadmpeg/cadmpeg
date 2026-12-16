@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 mod assembly;
 mod base_bodies;
 mod features;
+mod pin;
 mod sketches;
 mod trailer;
 mod walk;
@@ -29,11 +30,15 @@ pub(super) fn walk_with(bytes: &[u8], policy: &DecodePolicy) -> super::Walk {
     super::walk(&ctx, &known(), bytes, Some(17000), &[]).expect("the stream holds a count")
 }
 
-pub(super) fn walk_with_known(bytes: &[u8], known: &BTreeMap<u32, String>) -> super::Walk {
+pub(super) fn walk_with_known(
+    bytes: &[u8],
+    known: &BTreeMap<u32, String>,
+    version: u32,
+) -> super::Walk {
     let arena = DecodeArena::new();
     let (ctx, _root) =
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    super::walk(&ctx, known, bytes, Some(17000), &[]).expect("the stream holds a count")
+    super::walk(&ctx, known, bytes, Some(version), &[]).expect("the stream holds a count")
 }
 
 /// A `CString` holding `text`.

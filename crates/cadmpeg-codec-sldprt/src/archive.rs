@@ -61,7 +61,7 @@ const DECLARATION_HEADER_LEN: usize = 6;
 /// The tag that opens a class declaration (§2.2).
 const NEW_CLASS_TAG: [u8; 2] = [0xff, 0xff];
 /// The u16 a compound-file part's `ResolvedFeatures` stream opens with.
-const COMPOUND_OPENING_LEN: usize = 2;
+pub(crate) const COMPOUND_OPENING_LEN: usize = 2;
 /// Shortest class name a declaration carries.
 const SHORTEST_CLASS_NAME: u8 = 3;
 /// Longest class name a declaration carries.
@@ -77,7 +77,7 @@ const FALLBACK_FIRST_INDEX: i64 = 2;
 /// The class whose declaration opens the first object name.
 const NAME_CLASS: &str = "moNodeName_c";
 /// Indices a declaration and the object it opens take.
-const DECLARATION_INDICES: i64 = 2;
+pub(crate) const DECLARATION_INDICES: i64 = 2;
 /// Highest first map index read from the name class's declaration; a higher
 /// reading is not a name tag.
 const HIGHEST_DECLARED_FIRST_INDEX: i64 = 0x7e;
@@ -284,13 +284,8 @@ pub(crate) fn class_index_scan(
     if !walker.reaches(i64::from(resolved_count))? {
         return Ok(Err(walker.next));
     }
-    let classes = walker
-        .known
-        .iter()
-        .filter_map(|(&index, &name)| Some((u32::try_from(index).ok()?, name.to_owned())))
-        .collect();
     Ok(Ok(ClassIndexMap {
-        classes,
+        classes: walker.classes(),
         assumptions: walker.assumptions,
     }))
 }
@@ -309,13 +304,7 @@ pub(crate) fn count_matched_class_index_map(
     if walker.next != i64::from(resolved_count) {
         return Ok(None);
     }
-    Ok(Some(
-        walker
-            .known
-            .iter()
-            .filter_map(|(&index, &name)| Some((u32::try_from(index).ok()?, name.to_owned())))
-            .collect(),
-    ))
+    Ok(Some(walker.classes()))
 }
 
 /// Walks `payload` from its first map index. When the name tags do not give
@@ -413,13 +402,31 @@ pub(crate) fn seeded_class_index_map(
     if !walker.reaches(bound)? {
         return Ok(None);
     }
-    Ok(Some(
-        walker
-            .known
-            .iter()
-            .filter_map(|(&index, &name)| Some((u32::try_from(index).ok()?, name.to_owned())))
-            .collect(),
-    ))
+    Ok(Some(walker.classes()))
+}
+
+/// The class map of a configuration object stream and the map count at
+/// which its walk ends, without a count to reconcile with. A compound-file
+/// part's `ResolvedFeatures` stream continues the map from that count and
+/// does not state it (§2.2), so the caller confirms the count by a walk of
+/// that stream.
+pub(crate) fn unbounded_class_index_map(
+    payload: &[u8],
+    features: &[u8],
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<(ClassIndexMap, u32)>, CodecError> {
+    let walker = walked(payload, None, features, ctx)?;
+    let Ok(end) = u32::try_from(walker.next) else {
+        return Ok(None);
+    };
+    let classes = walker.classes();
+    Ok(Some((
+        ClassIndexMap {
+            classes,
+            assumptions: walker.assumptions,
+        },
+        end,
+    )))
 }
 
 /// The map count a `ResolvedFeatures` stream opens with (see [`resolved_count`]).
@@ -864,6 +871,14 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             .checked_sub(1)
             .and_then(|last| self.declarations.get(last))
             .is_some_and(|found| at < found.body)
+    }
+
+    /// The classes of the map, by index.
+    fn classes(&self) -> std::collections::BTreeMap<u32, String> {
+        self.known
+            .iter()
+            .filter_map(|(&index, &name)| Some((u32::try_from(index).ok()?, name.to_owned())))
+            .collect()
     }
 
     /// Whether the walk reached `bound` with a consistent map.

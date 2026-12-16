@@ -296,6 +296,21 @@ pub(crate) enum SldprtLossCode {
     /// the map count its `ResolvedFeatures` stream states, so the archive walk
     /// of the lane did not run.
     FeatureInputClassMapUnreconciled,
+    /// A configuration's `ResolvedFeatures` stream does not state the map
+    /// count at which its `Config-N` stream ends, and no count it opens at
+    /// is confirmed: the stream does not open as a compound-file stream, the
+    /// class-index scan of `Config-N` gives no end count, no class tag of the
+    /// stream pins a count (the class map reaches the probe counter, the
+    /// probe walk stops before such a tag, the tag gives more than 64
+    /// candidate counts, no candidate's walk reads past it, two candidates'
+    /// walks read equally far, or the resource limits of the candidate walks
+    /// refuse them), or the walk from the count stops where the count is not
+    /// confirmed. The lane keeps no archive walk.
+    FeatureInputMapCountUnstated,
+    /// The file states no `swVersion` that selects the object layouts of a
+    /// configuration's `ResolvedFeatures` stream, so the archive walk of the
+    /// lane does not run.
+    FeatureInputArchiveVersionUnstated,
     FeatureBoundingBoxBodyListNative,
     FeatureDetailCabinetTailUnresolved,
     /// Multiple walked scale objects carry the same name.
@@ -1044,6 +1059,8 @@ impl SldprtLossCode {
             Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
             Self::FeatureInputClassMapUnreconciled => "feature.input-class-map-unreconciled",
+            Self::FeatureInputMapCountUnstated => "feature.input-map-count-unstated",
+            Self::FeatureInputArchiveVersionUnstated => "feature.input-archive-version-unstated",
             Self::FeatureSurfaceClassCellAssumed => "feature.surface-class-cell-assumed",
             Self::FeatureBlendEdgeGeneratorUnstated => "feature.blend-edge-generator-unstated",
             Self::FeatureSweepPathRetained => "feature.sweep-path-retained",
@@ -1451,6 +1468,8 @@ impl SldprtLossCode {
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureInputClassMapUnreconciled
+            | Self::FeatureInputMapCountUnstated
+            | Self::FeatureInputArchiveVersionUnstated
             | Self::FeatureSurfaceClassCellAssumed
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureSweepOptionsRetained
@@ -1964,6 +1983,8 @@ impl SldprtLossCode {
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureInputClassMapUnreconciled
+            | Self::FeatureInputMapCountUnstated
+            | Self::FeatureInputArchiveVersionUnstated
             | Self::FeatureSurfaceClassCellAssumed
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureSweepOptionsRetained
@@ -2255,6 +2276,8 @@ mod tests {
                 "feature.input-support-face-retained",
                 "feature.input-archive-walk-stopped",
                 "feature.input-class-map-unreconciled",
+                "feature.input-map-count-unstated",
+                "feature.input-archive-version-unstated",
                 "feature.bounding-box-body-list-native",
                 "feature.detail-cabinet-tail-unresolved",
                 "feature.scale-name-duplicate",
