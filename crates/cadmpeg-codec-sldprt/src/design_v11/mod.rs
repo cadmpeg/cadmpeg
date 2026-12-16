@@ -277,8 +277,12 @@ pub(crate) fn project(
     let definition = root_definition();
     let mut configurations =
         configurations::configurations(histories, ir.source.as_ref(), &definition, losses)?;
-    let mut suppression =
-        configurations::suppression::Suppression::read(histories, lanes, &read.configurations);
+    let mut suppression = configurations::suppression::Suppression::read(
+        histories,
+        lanes,
+        &read.configurations,
+        witnessed.exact_profiles,
+    );
     suppression.base(&configurations, &mut timeline.features);
     let sources = scan
         .filter(|_| listed && ctx.wants(Product::StoredStates))

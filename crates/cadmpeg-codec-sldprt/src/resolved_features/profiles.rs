@@ -130,9 +130,16 @@ pub(crate) struct ExactProfiles {
     plane_face_refs: HashMap<String, HashMap<usize, Vec<usize>>>,
     known_tags: HashMap<String, HashMap<u16, String>>,
     pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
+    /// The suppression flags the walk of each lane read, by object identifier.
+    pub(crate) block_flags: HashMap<String, Vec<(u32, bool)>>,
 }
 
 impl ExactProfiles {
+    /// The suppression flags the walk of the lane `lane` read, by object identifier.
+    pub(crate) fn block_flags(&self, lane: &str) -> &[(u32, bool)] {
+        self.block_flags.get(lane).map_or(&[], Vec::as_slice)
+    }
+
     /// Keep the profile bodies of the lane `lane`.
     pub(crate) fn insert(&mut self, lane: &str, profiles: Vec<crate::carchive::SketchProfile>) {
         self.bodies.insert(lane.to_owned(), profiles);

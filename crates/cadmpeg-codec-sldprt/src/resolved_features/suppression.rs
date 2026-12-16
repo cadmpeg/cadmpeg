@@ -18,8 +18,8 @@ pub(crate) enum Flag {
     Built,
     /// Flag `1`: the feature is suppressed in the lane's configuration.
     Suppressed,
-    /// The block holds an input object written in place, or its flag field
-    /// holds another value: the flag is not read.
+    /// The block holds an input object written in place and the walk gives no
+    /// flag, or its flag field holds another value: the flag is not read.
     Unread,
 }
 
@@ -37,10 +37,12 @@ const TAIL_MARKER: [u8; 5] = [0x00, 0xff, 0xff, 0x00, 0x00];
 
 /// The flag of every named object of `lane` whose header holds an object
 /// identifier, by that identifier. An identifier the lane writes more than once
-/// keeps its first read flag.
-pub(crate) fn flags(lane: &FeatureInputLane) -> BTreeMap<u32, Flag> {
+/// keeps its first read flag. Where the bytes leave a flag unread (an input
+/// written in place moves it), the first flag of `walked`, the flags the walk of
+/// the lane read by object identifier, gives it.
+pub(crate) fn flags(lane: &FeatureInputLane, walked: &[(u32, bool)]) -> BTreeMap<u32, Flag> {
     let payload: &[u8] = &lane.native_payload;
-    fields(lane)
+    let mut flags: BTreeMap<u32, Flag> = fields(lane)
         .into_iter()
         .map(|(id, field)| {
             let flag = match field.and_then(|at| View::u16_le_at(payload, at)) {
@@ -50,7 +52,23 @@ pub(crate) fn flags(lane: &FeatureInputLane) -> BTreeMap<u32, Flag> {
             };
             (id, flag)
         })
-        .collect()
+        .collect();
+    for &(id, suppressed) in walked {
+        let flag = if suppressed {
+            Flag::Suppressed
+        } else {
+            Flag::Built
+        };
+        flags
+            .entry(id)
+            .and_modify(|held| {
+                if *held == Flag::Unread {
+                    *held = flag;
+                }
+            })
+            .or_insert(flag);
+    }
+    flags
 }
 
 /// The offset in the payload of `lane` of the flag of every named object

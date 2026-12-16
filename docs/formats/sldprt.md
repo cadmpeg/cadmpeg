@@ -1965,7 +1965,7 @@ A feature or folder object writes a feature-object block after the named-object 
 | +53 | little-endian u16 `0` |
 | +55 | Unicode `CString` |
 
-The suppression flag at +12 states the suppression of the feature in the configuration of the `Config-N-ResolvedFeatures` lane that holds the block: `0` when the configuration builds the feature and `1` when the configuration suppresses it. Each lane writes the flag of its own configuration, so the flags of one feature can differ from lane to lane. A configuration that suppresses a feature holds no face whose `FACE_ID_2001` list names the feature as producer in its `Config-N-Partition` (§5).
+The suppression flag at +12 states the suppression of the feature in the configuration of the `Config-N-ResolvedFeatures` lane that holds the block: `0` when the configuration builds the feature and `1` when the configuration suppresses it. Each lane writes the flag of its own configuration, so the flags of one feature can differ from lane to lane. Where the block's inputs hold objects written in place, the flag stands after the last of those objects, at +4 of the twelve bytes that follow the inputs. A configuration that suppresses a feature holds no face whose `FACE_ID_2001` list names the feature as producer in its `Config-N-Partition` (§5).
 
 A named-object header without its `CString` ends at +16. The block after it opens there with its u32 `0`, or it opens at header +12: the header's u32 at +12 is then the block's u32 `0`, and the block's u16 at +4 is at header +16 (open item DR-1245). The decoder reads the flag of a block whose inputs are references only (§2.2), because the length of an input written in place is not fixed. Where an input is written in place, or the flag holds a value other than `0` or `1`, the flag is not read (open item DI-110).
 
@@ -1989,7 +1989,7 @@ The tail of the block has offsets from the end of the +55 string:
 
 A base-body feature's compact block tail has the same opening marker and an opaque remainder; the compact-tail layout gives its extent. A base-body feature's short block tail ends after the word at +56. Its body head follows at +60. When the `Config-N-ResolvedFeatures` lanes of a part read different head fields for one imported base body, when a second history holds a feature of the same name, or when the feature already holds a value for a key, the decoder keeps the first lane's reading in the feature's native properties without replacing a held value and reports `feature.imported-head-lane-disagreement`.
 
-The block ends at tail +60, +64 or +68 (open item DR-1245). A folder class (a class whose name ends in `Folder_c`) can then write a little-endian u32 `0`. The class's own bytes follow.
+The block ends at tail +60, +64 or +68 (open item DR-1245). The block of a cosmetic thread (`moCosmeticThread_c`, `moDerivedCosmeticThread_c`) can end at tail +62 (in a file whose `swVersion` is below 10000) or +66: u16 `0` follows tail +60 or +64, and the first object of the thread's frame (a `moCompEdge_c` edge) follows it. A folder class (a class whose name ends in `Folder_c`) can then write a little-endian u32 `0`. The class's own bytes follow.
 
 After the feature-object block and its u32 `0`, a folder class writes these bytes of its own:
 
