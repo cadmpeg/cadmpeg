@@ -746,6 +746,31 @@ fn the_flag_sets_the_first_side_of_a_two_direction_cut() {
     }
 }
 
+/// A cut through all in both directions has no side to read: it keeps the
+/// profile normal and charges no unread side.
+#[test]
+fn a_cut_through_all_both_ways_reads_no_side() {
+    let boss = boss(&[], None, |objects, record| {
+        objects.operations.insert(record.to_owned(), BooleanOp::Cut);
+        objects.end_specs.insert(
+            record.to_owned(),
+            EndSpec {
+                outside: false,
+                start: None,
+                termination: Some(Termination::ThroughAllBoth),
+                reversed: None,
+                travel: None,
+                start_offset: None,
+            },
+        );
+    });
+    assert_eq!(
+        boss.extrude.direction,
+        Some(ExtrudeDirection::ProfileNormal { reversed: None })
+    );
+    assert!(!boss.unread("the side of a cut"));
+}
+
 /// The travel that the depth dimension stores sets the side of a cut over
 /// its reversal flag, where the travel lies on the profile normal; a travel
 /// off the normal leaves the side to the flag.

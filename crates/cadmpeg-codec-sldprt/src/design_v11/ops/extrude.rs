@@ -303,7 +303,16 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         .and_then(|spec| spec.travel)
         .zip(sketch.as_ref())
         .and_then(|(travel, sketch)| reader.stored_reversal(sketch, travel));
-    let cut = !sheet && matches!(op, Some(BooleanOp::Cut)) && matches!(&span, Span::Between { .. });
+    // An extent through all in both directions, or split evenly about the
+    // profile plane, has the same shape on either side.
+    let sided = !matches!(
+        termination,
+        Some(Termination::Symmetric | Termination::ThroughAllBoth)
+    );
+    let cut = !sheet
+        && sided
+        && matches!(op, Some(BooleanOp::Cut))
+        && matches!(&span, Span::Between { .. });
     if stored.is_none()
         && spec.is_some_and(|spec| spec.reversed == Some(true))
         && !matches!(op, Some(BooleanOp::Join))
