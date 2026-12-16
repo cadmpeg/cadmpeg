@@ -648,6 +648,9 @@ pub(super) struct LineReference {
     pub(super) line: Option<u16>,
     pub(super) origin: cadmpeg_ir::units::FinitePoint3,
     pub(super) direction: UnitVector3,
+    /// The end of the axis line, whose start is `origin`, where every record
+    /// that states the axis states it.
+    pub(super) end: Option<cadmpeg_ir::units::FinitePoint3>,
 }
 
 fn revolution_line_reference_inputs(
@@ -679,11 +682,12 @@ fn revolution_line_reference_inputs(
                 == Some(&source_cell::MARKER_VALUE))
         .then_some((source, Some(line)))
     };
-    let reference = |(source, line): (u32, Option<u16>), (origin, direction)| LineReference {
+    let reference = |(source, line): (u32, Option<u16>), tail: LineTail| LineReference {
         source,
         line,
-        origin,
-        direction,
+        origin: tail.origin,
+        direction: tail.direction,
+        end: Some(tail.end),
     };
     let axis_record = |frame: usize, scalar_count: usize| {
         let record_end = frame.checked_add(scalar_count.checked_mul(8)?)?;
@@ -694,8 +698,7 @@ fn revolution_line_reference_inputs(
         for offset in (frame..tail).step_by(8) {
             scalar(offset)?;
         }
-        let line = line_reference_tail(payload, tail)?;
-        Some((line.origin, line.direction))
+        line_reference_tail(payload, tail)
     };
     let next_boundary_after_zeros = |record_end: usize, maximum_padding: usize| {
         (record_end..=record_end + maximum_padding).find(|offset| {
@@ -740,12 +743,8 @@ fn revolution_line_reference_inputs(
                 let handles_end = handle_start + 8;
                 let frame_gap = 16;
                 let frame = handles_end + frame_gap;
-                if let Some((scalar_count, (origin, direction))) = longest_terminated(frame, &[7]) {
-                    candidates.push((
-                        handle_start,
-                        scalar_count,
-                        reference(source, (origin, direction)),
-                    ));
+                if let Some((scalar_count, axis)) = longest_terminated(frame, &[7]) {
+                    candidates.push((handle_start, scalar_count, reference(source, axis)));
                 }
             }
         }
@@ -932,10 +931,10 @@ fn revolution_line_reference_inputs(
                     if !leading_values_are_zero(frame, scalar_count) {
                         continue;
                     }
-                    let Some((origin, direction)) = axis_record(frame, scalar_count) else {
+                    let Some(axis) = axis_record(frame, scalar_count) else {
                         continue;
                     };
-                    let candidate = reference(source, (origin, direction));
+                    let candidate = reference(source, axis);
                     let ranked = (handle_start, scalar_count, candidate);
                     if !candidates.contains(&ranked) {
                         candidates.push(ranked);
@@ -972,7 +971,12 @@ fn revolution_line_reference_inputs(
         .all(|candidate| candidate.line == first.line)
         .then_some(first.line)
         .flatten();
-    Some(LineReference { line, ..first })
+    let end = selected
+        .iter()
+        .all(|candidate| candidate.end == first.end)
+        .then_some(first.end)
+        .flatten();
+    Some(LineReference { line, end, ..first })
 }
 
 pub(super) fn temporary_axis_reference(
@@ -1069,6 +1073,9 @@ pub(crate) struct RevolutionInput {
     /// The position of the axis line among the line records of the profile
     /// sketch, counted from `0`, where the axis reference names it.
     pub(crate) line: Option<u16>,
+    /// The end of the axis line, whose start is the axis origin, where the
+    /// axis reference states it.
+    pub(crate) axis_end: Option<cadmpeg_ir::units::FinitePoint3>,
     tails: Tails,
 }
 
@@ -1092,6 +1099,7 @@ impl RevolutionInput {
             self.axis.clone_from(&base.axis);
             self.sense = base.sense;
             self.line = base.line;
+            self.axis_end = base.axis_end;
         }
     }
 
@@ -1182,6 +1190,7 @@ pub(crate) fn revolution_inputs<'a>(
         HashMap::<String, Vec<Option<(cadmpeg_ir::units::FinitePoint3, UnitVector3)>>>::new();
     let mut senses = HashMap::<String, Vec<Option<TurnSense>>>::new();
     let mut lines = HashMap::<String, Vec<Option<u16>>>::new();
+    let mut ends = HashMap::<String, Vec<Option<cadmpeg_ir::units::FinitePoint3>>>::new();
     let mut tail_read = HashSet::<String>::new();
     let mut tail_conflict = HashSet::<String>::new();
     for (lane, names) in lanes.iter().zip(&lane_names) {
@@ -1250,6 +1259,9 @@ pub(crate) fn revolution_inputs<'a>(
                     .entry(feature.id.clone())
                     .or_default()
                     .push(line_reference.and_then(|input| input.line));
+                ends.entry(feature.id.clone())
+                    .or_default()
+                    .push(line_reference.and_then(|input| input.end));
                 inputs
                     .entry(feature.id.clone())
                     .or_default()
@@ -1277,6 +1289,7 @@ pub(crate) fn revolution_inputs<'a>(
                 axis: axis.map(|(origin, direction)| AxisValue { origin, direction }),
                 sense: axis.and_then(|_| agreed(senses.get(&id)?)),
                 line: axis.and_then(|_| agreed(lines.get(&id)?)),
+                axis_end: axis.and_then(|_| agreed(ends.get(&id)?)),
                 tails: if axis.is_some() && tail_read.contains(&id) {
                     Tails::Taken
                 } else if tail_read.contains(&id) || tail_conflict.contains(&id) {

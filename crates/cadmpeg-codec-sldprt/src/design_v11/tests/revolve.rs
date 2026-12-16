@@ -91,6 +91,9 @@ struct Turn {
     profile: Option<u32>,
     /// The position of the axis line among the line records of the sketch.
     line: Option<u16>,
+    /// The end of the axis line, whose start is the axis origin, that the
+    /// axis reference states.
+    end: Option<[f64; 3]>,
 }
 
 /// The join about the axis through `origin` along `direction`.
@@ -102,6 +105,7 @@ fn about(origin: [f64; 3], direction: [f64; 3]) -> Turn {
         derived: None,
         profile: Some(8),
         line: None,
+        end: None,
     }
 }
 
@@ -325,6 +329,9 @@ impl Part {
             input.axis = turn.axis.map(axis_value);
             input.sense = turn.sense;
             input.line = turn.line;
+            input.axis_end = turn
+                .end
+                .map(|[x, y, z]| FinitePoint3::new(Point3::new(x, y, z)).unwrap());
             objects.revolutions.inputs.insert(record.id.clone(), input);
             objects.operations.remove(&record.id);
             if let Some(op) = &turn.op {
@@ -662,6 +669,123 @@ fn a_named_line_off_the_axis_falls_back_to_the_line_on_it() {
             );
         }
     }
+}
+
+/// `turn`, whose axis reference states the axis line from the axis origin to
+/// `end`.
+fn ending(turn: Turn, end: [f64; 3]) -> Turn {
+    Turn {
+        end: Some(end),
+        ..turn
+    }
+}
+
+/// A sketch whose `left` side and centreline `axis` from `v = -5` to
+/// `v = 25` both lie on the model y axis.
+fn left_and_centreline() -> Vec<Line> {
+    let mut lines = rectangle(0.0);
+    lines.push(centreline("axis", (0.0, -5.0), (0.0, 25.0)));
+    lines
+}
+
+/// Of several lines on the axis, the one whose ends are the ends of the
+/// stored segment is picked without an assumption, in either order of its
+/// ends.
+#[test]
+fn the_one_line_with_the_segment_ends_is_picked_without_an_assumption() {
+    let left = ending(about_y(), [0.0, 20.0, 0.0]);
+    let left_down = ending(about([0.0, 20.0, 0.0], [0.0, -1.0, 0.0]), [0.0, 0.0, 0.0]);
+    let axis = ending(about([0.0, -5.0, 0.0], [0.0, 1.0, 0.0]), [0.0, 25.0, 0.0]);
+    for (turn, picked) in [
+        (left, (Some(entity("left")), Some(true))),
+        (left_down, (Some(entity("left")), None)),
+        (axis, (Some(entity("axis")), None)),
+    ] {
+        let part = part(FULL, &left_and_centreline(), vec![turn]);
+        let revolve = read(&part, "Revolve1");
+        assert_eq!(axis_pick(&revolve), picked);
+        for code in [
+            SldprtLossCode::DesignRevolveAxisLineInferred,
+            SldprtLossCode::DesignRevolveAxisLineIndexDisagrees,
+        ] {
+            assert!(part.note(code).is_none(), "{code:?}");
+        }
+    }
+}
+
+/// Where no line or more than one line on the axis has the ends of the
+/// stored segment, a construction line is picked with an assumption.
+#[test]
+fn no_line_or_two_lines_with_the_segment_ends_keep_the_assumption() {
+    let mut twice = rectangle(0.0);
+    twice.push(centreline("axis", (0.0, 0.0), (0.0, 20.0)));
+    let past = ending(about([0.0, -5.0, 0.0], [0.0, 1.0, 0.0]), [0.0, 30.0, 0.0]);
+    for (lines, turn) in [
+        (twice, ending(about_y(), [0.0, 20.0, 0.0])),
+        (left_and_centreline(), past),
+    ] {
+        let part = part(FULL, &lines, vec![turn]);
+        let revolve = read(&part, "Revolve1");
+        assert_eq!(axis_pick(&revolve), (Some(entity("axis")), None));
+        let message = part
+            .note(SldprtLossCode::DesignRevolveAxisLineInferred)
+            .unwrap()
+            .message;
+        assert!(
+            message.contains(&entity("axis")) && message.contains("one of 2 lines on the axis"),
+            "{message}"
+        );
+    }
+}
+
+/// The named line on the axis stays picked where its ends are not the ends
+/// of the stored segment, with a charge.
+#[test]
+fn a_named_line_off_the_stored_segment_is_kept_with_a_charge() {
+    let named_left = |end| {
+        let turn = about([0.0, 20.0, 0.0], [0.0, -1.0, 0.0]);
+        stored_in_order(part(
+            FULL,
+            &left_and_centreline(),
+            vec![naming(ending(turn, end), 3)],
+        ))
+    };
+    for (end, off) in [([0.0, 0.0, 0.0], false), ([0.0, -5.0, 0.0], true)] {
+        let part = named_left(end);
+        let revolve = read(&part, "Revolve1");
+        assert_eq!(axis_pick(&revolve), (Some(entity("left")), None));
+        let disagrees = part.note(SldprtLossCode::DesignRevolveAxisLineIndexDisagrees);
+        assert_eq!(disagrees.is_some(), off);
+        if let Some(note) = disagrees {
+            assert!(
+                note.message.contains(&entity("left"))
+                    && note.message.contains("the ends of the segment"),
+                "{}",
+                note.message
+            );
+        }
+        assert!(part
+            .note(SldprtLossCode::DesignRevolveAxisLineInferred)
+            .is_none());
+    }
+}
+
+/// A named line off the axis gives way to the line whose ends are the ends
+/// of the stored segment, with the charge for the named line.
+#[test]
+fn a_named_line_off_the_axis_gives_way_to_the_line_with_the_segment_ends() {
+    let turn = ending(about([0.0, 20.0, 0.0], [0.0, -1.0, 0.0]), [0.0, 0.0, 0.0]);
+    let part = stored_in_order(part(FULL, &left_and_centreline(), vec![naming(turn, 0)]));
+    let revolve = read(&part, "Revolve1");
+    assert_eq!(axis_pick(&revolve), (Some(entity("left")), None));
+    let message = part
+        .note(SldprtLossCode::DesignRevolveAxisLineIndexDisagrees)
+        .unwrap()
+        .message;
+    assert!(
+        message.contains(&entity("left")) && message.contains("does not lie on that axis"),
+        "{message}"
+    );
 }
 
 /// A named line off the axis is not charged where no line of the sketch

@@ -17,6 +17,7 @@ use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::super::swept::Context;
 use super::super::typed::{listed, named, profile_differs, profile_unchecked};
@@ -41,11 +42,17 @@ type AxisPick = (FeatureId, Option<String>, Option<SketchEntityId>, usize);
 #[derive(Default)]
 pub(super) struct Losses {
     profiles: Profiles,
-    /// The revolves whose stored axis picks a line of their profile sketch.
+    /// The revolves whose stored axis picks a line of their profile sketch
+    /// that neither the position nor the segment their axis reference
+    /// stores names.
     inferred: Vec<AxisPick>,
     /// The revolves whose stored axis picks a line of their profile sketch
     /// other than the line their axis reference names.
     disagrees: Vec<AxisPick>,
+    /// The revolves whose stored axis picks the line their axis reference
+    /// names, whose ends are not the ends of the segment the reference
+    /// stores.
+    off_segment: Vec<AxisPick>,
     /// The revolves whose axis no record stores and which lies on a line of
     /// their profile sketch.
     derived: Vec<AxisPick>,
@@ -63,7 +70,7 @@ impl Losses {
             SldprtLossCode::DesignRevolveAxisLineInferred,
             "pick, as their axis, the line of their profile sketch that lies on the axis their \
              record stores; the decoder does not read which entity the record's axis reference \
-             names",
+             names, and no one line on the axis has the ends of the segment the reference stores",
             &self.inferred,
         );
         let disagrees = axis_lines(
@@ -72,6 +79,13 @@ impl Losses {
              record stores; the line that the axis reference names by its position among the \
              sketch's line records does not lie on that axis",
             &self.disagrees,
+        );
+        let off_segment = axis_lines(
+            SldprtLossCode::DesignRevolveAxisLineIndexDisagrees,
+            "pick, as their axis, the line of their profile sketch that the axis reference names \
+             by its position among the sketch's line records; the ends of that line are not the \
+             ends of the segment of the axis that the record stores",
+            &self.off_segment,
         );
         let derived = axis_lines(
             SldprtLossCode::DesignRevolveAxisDerived,
@@ -115,7 +129,14 @@ impl Losses {
             ))
         });
         [
-            inferred, disagrees, derived, differs, unchecked, sense, off_plane,
+            inferred,
+            disagrees,
+            off_segment,
+            derived,
+            differs,
+            unchecked,
+            sense,
+            off_plane,
         ]
         .into_iter()
         .flatten()
@@ -159,6 +180,10 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
     let named = input
         .and_then(|input| input.line)
         .filter(|_| stored.is_some());
+    let segment = stored
+        .as_ref()
+        .zip(input.and_then(|input| input.axis_end))
+        .map(|(axis, end)| [from_origin(axis.origin), from_origin(end)]);
     let profile = reader.profile_record();
     let sketch = reader.profile_sketch();
     let derived = match (&stored, profile, &sketch) {
@@ -173,7 +198,7 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
     let axis = reader.axis(
         stored.as_ref().or(derived.as_ref()),
         stored.is_some(),
-        named,
+        StoredLine { named, segment },
         sketch.as_ref(),
     );
     let two_sided = record
@@ -307,15 +332,17 @@ impl<'a> Reader<'a> {
 
     /// The axis `axis`, which a record stores where `stored`: its value, and a
     /// `Coincident` pick of the line of `sketch` that lies on it. The pick is
-    /// the line at position `named` among the line records of `sketch` where
-    /// that line lies on the axis, else a construction line before a profile
-    /// line. A derived axis is stated only where such a line lies on it, and
-    /// no axis is stated outside the plane of `sketch`.
+    /// the line that `line` names by its position among the line records of
+    /// `sketch` where that line lies on the axis. Otherwise it is the one line
+    /// whose ends are the ends of the segment `line` states, else a
+    /// construction line before a profile line. A derived axis is stated only
+    /// where such a line lies on it, and no axis is stated outside the plane
+    /// of `sketch`.
     fn axis(
         &mut self,
         axis: Option<&AxisValue>,
         stored: bool,
-        named: Option<u16>,
+        line: StoredLine,
         sketch: Option<&SketchId>,
     ) -> Option<Construction<kinds::Axis>> {
         let context = self.context;
@@ -328,28 +355,37 @@ impl<'a> Reader<'a> {
             }
             return None;
         };
-        let record = named
+        let record = line
+            .named
             .zip(sketch)
             .and_then(|(position, sketch)| line_record(sketch, position, context));
-        let read = record.and_then(|record| lines.iter().find(|(line, _)| line.id == record.id));
-        let picked = read.or(lines.first());
+        let read = record.and_then(|record| lines.iter().find(|on| on.line.id == record.id));
+        let spans = |on: &OnAxis<'_>| line.segment.is_some_and(|segment| on.spans(segment));
+        let mut spanning = lines.iter().filter(|&on| spans(on));
+        let first_spanning = spanning.next();
+        let sole_spanning = first_spanning.filter(|_| spanning.next().is_none());
+        let picked = read.or(first_spanning).or(lines.first());
         let pick = (
             self.feature.id.clone(),
             self.feature.name.clone(),
-            picked.map(|(line, _)| line.id.clone()),
+            picked.map(|on| on.line.id.clone()),
             lines.len(),
         );
         let revolves = &mut self.out.revolves;
         let noted = match (read, record, picked) {
-            (Some(_), _, _) | (None, _, None) => None,
+            (None, _, None) => None,
+            (Some(read), _, _) if line.segment.is_none() || spans(read) => None,
+            (Some(_), _, _) => Some(&mut revolves.off_segment),
             (None, Some(_), Some(_)) => Some(&mut revolves.disagrees),
+            (None, None, Some(_)) if sole_spanning.is_some() => None,
             (None, None, Some(_)) if stored => Some(&mut revolves.inferred),
             (None, None, Some(_)) => Some(&mut revolves.derived),
         };
+        let assumed = noted.is_some();
         if let Some(noted) = noted {
             noted.push(pick);
         }
-        if read.is_none() && picked.is_some() {
+        if assumed {
             self.inferred(if stored {
                 "definition.operation.value.axis.inputs"
             } else {
@@ -357,11 +393,11 @@ impl<'a> Reader<'a> {
             });
         }
         let mut construction = match picked {
-            Some((line, along)) => {
+            Some(on) => {
                 let mut construction =
-                    coincident(Self::picked(PickTarget::SketchEntity(line.id.clone())));
+                    coincident(Self::picked(PickTarget::SketchEntity(on.line.id.clone())));
                 if let [input] = construction.inputs.as_mut_slice() {
-                    input.reversed = (!along).then_some(true);
+                    input.reversed = (!on.along).then_some(true);
                 }
                 construction
             }
@@ -380,14 +416,48 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// The lines of `sketch` that lie on `axis`, construction lines first, each
-/// with whether it runs along the axis. `None` where the axis lies outside
-/// the plane of the sketch.
+/// What the axis reference of a revolve states of its axis line.
+#[derive(Clone, Copy)]
+struct StoredLine {
+    /// The position of the line among the line records of the profile
+    /// sketch.
+    named: Option<u16>,
+    /// The start and the end of the line in model space, in millimetres.
+    segment: Option<[Vector3; 2]>,
+}
+
+/// A line of a sketch that lies on an axis.
+struct OnAxis<'a> {
+    line: &'a SketchEntity<Planar>,
+    /// The start and the end of the line in model space, in millimetres.
+    ends: [Vector3; 2],
+    /// Whether the line runs along the axis direction.
+    along: bool,
+}
+
+impl OnAxis<'_> {
+    /// Whether the ends of the line are the ends of `segment`, in either
+    /// order, each within the linear resolution.
+    fn spans(&self, [start, end]: [Vector3; 2]) -> bool {
+        let at = |point: Vector3, other: Vector3| (point - other).norm() <= LINEAR_RESOLUTION_MM;
+        let [first, last] = self.ends;
+        (at(first, start) && at(last, end)) || (at(first, end) && at(last, start))
+    }
+}
+
+/// The vector from the model origin to `point`.
+fn from_origin(point: FinitePoint3) -> Vector3 {
+    let point = point.get();
+    Vector3::new(point.x, point.y, point.z)
+}
+
+/// The lines of `sketch` that lie on `axis`, construction lines first. `None`
+/// where the axis lies outside the plane of the sketch.
 fn on_axis<'a>(
     axis: &AxisValue,
     sketch: &SketchId,
     context: &'a Context<'_>,
-) -> Option<Vec<(&'a SketchEntity<Planar>, bool)>> {
+) -> Option<Vec<OnAxis<'a>>> {
     let (point, direction) = (axis.origin.get(), *axis.direction.as_raw());
     let Some((origin, normal, u_axis)) = context.stored.get(sketch).and_then(|stored| stored.frame)
     else {
@@ -411,9 +481,17 @@ fn on_axis<'a>(
         .entities
         .iter()
         .filter(|entity| &entity.sketch == sketch)
-        .filter_map(|entity| Some((entity, frame.along(entity, &line)?)))
+        .filter_map(|entity| {
+            let ends = frame.on(entity, &line)?;
+            let along = (ends[1] - ends[0]).dot(line.direction) > 0.0;
+            Some(OnAxis {
+                line: entity,
+                ends,
+                along,
+            })
+        })
         .collect::<Vec<_>>();
-    lines.sort_by_key(|(entity, _)| entity.construction != Some(true));
+    lines.sort_by_key(|on| on.line.construction != Some(true));
     Some(lines)
 }
 
@@ -514,10 +592,10 @@ impl Line {
 }
 
 impl Frame {
-    /// Whether the sketch line `entity` lies on `line`, both its ends within
-    /// the linear resolution of it, and runs along its direction; `None`
-    /// where it is no line or does not lie on it.
-    fn along(&self, entity: &SketchEntity<Planar>, line: &Line) -> Option<bool> {
+    /// The start and the end in model space of the sketch line `entity`
+    /// where it lies on `line`, both its ends within the linear resolution of
+    /// it; `None` where it is no line or does not lie on it.
+    fn on(&self, entity: &SketchEntity<Planar>, line: &Line) -> Option<[Vector3; 2]> {
         let curve = match &entity.definition {
             EntityDefinition::Free(curve) => curve,
             EntityDefinition::Defined { solved, .. } => solved.as_ref()?,
@@ -536,6 +614,6 @@ impl Frame {
         (run.norm() > LINEAR_RESOLUTION_MM
             && line.distance(start) <= LINEAR_RESOLUTION_MM
             && line.distance(end) <= LINEAR_RESOLUTION_MM)
-            .then(|| run.dot(line.direction) > 0.0)
+            .then_some([start, end])
     }
 }
