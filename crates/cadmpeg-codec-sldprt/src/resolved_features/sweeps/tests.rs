@@ -238,7 +238,6 @@ fn node(id: &str, role: Role) -> Node {
         suppressed: false,
         native_ref: id.into(),
         role,
-        component: None,
         references: Vec::new(),
         repeats: None,
     }

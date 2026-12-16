@@ -72,7 +72,6 @@ fn profile_roster_construction_axis_test(
         record: profile_native,
         sketch: &sketch.id,
         frame: sketch.resolved_placement()?,
-        local: false,
     };
     let axis = profile_roster_construction_axis(lane, &profile, surfaces)?;
     Some((axis.origin, axis.direction.into()))

@@ -280,7 +280,6 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         suppressed: false,
         native_ref: native_ref.into(),
         role,
-        component: None,
         references: Vec::new(),
         repeats: None,
     };
@@ -609,7 +608,6 @@ fn marker_backed_sketch_preserves_geometry_when_placement_is_unresolved() {
         suppressed: false,
         native_ref: "feature-native".into(),
         role: Role::Sketch(None),
-        component: None,
         references: Vec::new(),
         repeats: None,
     }];
@@ -976,7 +974,6 @@ fn dissected_child_classification_does_not_imply_profile_alias() {
         suppressed: false,
         native_ref: native_ref.into(),
         role,
-        component: None,
         references,
         repeats: None,
     };

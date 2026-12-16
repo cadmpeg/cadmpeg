@@ -1357,9 +1357,6 @@ pub(crate) struct PlacedProfile<'a> {
     pub(crate) record: &'a str,
     pub(crate) sketch: &'a SketchId,
     pub(crate) frame: Frame,
-    /// Whether its marker pairs are sketch coordinates in the frame of the
-    /// principal plane that its own component record names.
-    pub(crate) local: bool,
 }
 
 /// The axis that the records of `profile` in `lanes` give, or that `surfaces`
@@ -1465,7 +1462,7 @@ fn profile_roster_construction_axis(
         }
         _ => return None,
     };
-    let transform = frame_marker_transform(profile.sketch, profile.frame, QUANTUM, profile.local)?;
+    let transform = frame_marker_transform(profile.sketch, profile.frame, QUANTUM)?;
     let Some([native_start, native_end]) = native_endpoints else {
         return profile_generated_surface_axis(lane, profile, &markers, &transform, surfaces);
     };

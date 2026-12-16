@@ -3956,6 +3956,116 @@ pub(crate) mod compact_principal_plane_component_padded {
     pub(crate) const TRAILER_SENTINEL: usize = 130;
 }
 
+/// Byte offsets for the `compact_component_plane_frame` record.
+///
+/// Spec §2. Record length 138 B.
+///
+/// ```text
+/// A component frame record with one frame: the sketch frame.
+/// ```
+pub(crate) mod compact_component_plane_frame {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 138;
+    /// Offset of `source` (`u32`, little-endian). Spec §2.
+    pub(crate) const SOURCE: usize = 0;
+    /// Offset of `reserved` (`bytes[2]`). Spec §2.
+    pub(crate) const RESERVED: usize = 8;
+    /// Offset of `matrix_present` (`u8`). Spec §2.
+    pub(crate) const MATRIX_PRESENT: usize = 14;
+    /// Offset of `basis` (`f64[9]`, little-endian). Spec §2.
+    pub(crate) const BASIS: usize = 15;
+    /// Offset of `translation` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const TRANSLATION: usize = 87;
+    /// Offset of `scale` (`f64`, little-endian). Spec §2.
+    pub(crate) const SCALE: usize = 111;
+    /// Offset of `trailer_reserved` (`bytes[3]`). Spec §2.
+    pub(crate) const TRAILER_RESERVED: usize = 119;
+    /// Offset of `trailer_kind` (`u32`, little-endian). Spec §2.
+    pub(crate) const TRAILER_KIND: usize = 122;
+    /// Offset of `trailer_sentinel` (`u32`, little-endian). Spec §2.
+    pub(crate) const TRAILER_SENTINEL: usize = 126;
+}
+
+/// Byte offsets for the `compact_component_plane_second_translation` record.
+///
+/// Spec §2. Record length 164 B.
+///
+/// ```text
+/// A component frame record whose first frame is followed by a second frame with no rotation. The first frame is the sketch frame.
+/// ```
+pub(crate) mod compact_component_plane_second_translation {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 164;
+    /// Offset of `second_marker` (`bytes[3]`). Spec §2.
+    pub(crate) const SECOND_MARKER: usize = 119;
+    /// Offset of `second_flag` (`u8`). Spec §2.
+    pub(crate) const SECOND_FLAG: usize = 122;
+    /// Offset of `second_translation` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const SECOND_TRANSLATION: usize = 123;
+    /// Offset of `second_scale` (`f64`, little-endian). Spec §2.
+    pub(crate) const SECOND_SCALE: usize = 147;
+    /// Offset of `trailer_reserved` (`u8`). Spec §2.
+    pub(crate) const TRAILER_RESERVED: usize = 155;
+    /// Offset of `trailer_kind` (`u32`, little-endian). Spec §2.
+    pub(crate) const TRAILER_KIND: usize = 156;
+    /// Offset of `trailer_sentinel` (`u32`, little-endian). Spec §2.
+    pub(crate) const TRAILER_SENTINEL: usize = 160;
+}
+
+/// Byte offsets for the `compact_component_plane_second_rotation` record.
+///
+/// Spec §2. Record length 236 B.
+///
+/// ```text
+/// A component frame record whose first frame is followed by a second frame with a rotation. The first frame is the sketch frame.
+/// ```
+pub(crate) mod compact_component_plane_second_rotation {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 236;
+    /// Offset of `second_basis` (`f64[9]`, little-endian). Spec §2.
+    pub(crate) const SECOND_BASIS: usize = 123;
+    /// Offset of `second_translation` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const SECOND_TRANSLATION: usize = 195;
+    /// Offset of `second_scale` (`f64`, little-endian). Spec §2.
+    pub(crate) const SECOND_SCALE: usize = 219;
+    /// Offset of `trailer_reserved` (`u8`). Spec §2.
+    pub(crate) const TRAILER_RESERVED: usize = 227;
+    /// Offset of `trailer_kind` (`u32`, little-endian). Spec §2.
+    pub(crate) const TRAILER_KIND: usize = 228;
+    /// Offset of `trailer_sentinel` (`u32`, little-endian). Spec §2.
+    pub(crate) const TRAILER_SENTINEL: usize = 232;
+}
+
+/// Byte offsets for the `compact_offset_front_plane_component` record.
+///
+/// Spec §2. Record length 63 B.
+///
+/// ```text
+/// A component record with no matrix. The sketch frame has the Front axes and the origin -t.
+/// ```
+pub(crate) mod compact_offset_front_plane_component {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 63;
+    /// Offset of `source` (`u32`, little-endian). Spec §2.
+    pub(crate) const SOURCE: usize = 0;
+    /// Offset of `reserved` (`bytes[2]`). Spec §2.
+    pub(crate) const RESERVED: usize = 8;
+    /// Offset of `translation` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const TRANSLATION: usize = 15;
+    /// Offset of `scale` (`f64`, little-endian). Spec §2.
+    pub(crate) const SCALE: usize = 39;
+    /// Offset of `trailer_reserved` (`bytes[3]`). Spec §2.
+    pub(crate) const TRAILER_RESERVED: usize = 47;
+    /// Offset of `trailer_kind` (`u32`, little-endian). Spec §2.
+    pub(crate) const TRAILER_KIND: usize = 50;
+    /// Offset of `trailer_sentinel` (`bytes[4]`). Spec §2.
+    pub(crate) const TRAILER_SENTINEL: usize = 54;
+    /// Offset of `trailer_zero` (`bytes[4]`). Spec §2.
+    pub(crate) const TRAILER_ZERO: usize = 58;
+    /// Offset of `object_kind` (`u8`). Spec §2.
+    pub(crate) const OBJECT_KIND: usize = 62;
+}
+
 /// Byte offsets for the `extrusion_compact_operation_trailer` record.
 ///
 /// Spec §2. Record length 40 B.

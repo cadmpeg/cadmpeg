@@ -1847,7 +1847,6 @@ mod tests {
             suppressed: false,
             native_ref: String::new(),
             role: Role::Block(Some(definition.clone())),
-            component: None,
             references: Vec::new(),
             repeats: None,
         };
@@ -2083,7 +2082,6 @@ mod tests {
             suppressed: false,
             native_ref: "synthetic:native:feature#one".into(),
             role,
-            component: None,
             references: Vec::new(),
             repeats: None,
         };

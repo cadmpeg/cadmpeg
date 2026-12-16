@@ -42,7 +42,6 @@ fn fixture(coordinates_m: [f64; 2]) -> (Node, Vec<SketchEntity>, FeatureInputLan
         suppressed: false,
         native_ref: "feature-native".into(),
         role: Role::Sketch(Some(sketch.clone())),
-        component: None,
         references: Vec::new(),
         repeats: None,
     };

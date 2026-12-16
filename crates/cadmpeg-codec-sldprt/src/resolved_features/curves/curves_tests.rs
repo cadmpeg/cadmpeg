@@ -1468,7 +1468,6 @@ fn native_reference_index_matches_the_first_feature_scan() {
                         String::new()
                     },
                     role: Role::Sketch(None),
-                    component: None,
                     references: Vec::new(),
                     repeats: None,
                 }

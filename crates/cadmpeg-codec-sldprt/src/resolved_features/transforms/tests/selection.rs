@@ -968,7 +968,6 @@ fn circular_profile_binds_by_unique_diameter_signature() {
         suppressed: false,
         native_ref: format!("native-{id}"),
         role: Role::Sketch(sketch),
-        component: None,
         references: Vec::new(),
         repeats: None,
     };
