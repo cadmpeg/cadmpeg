@@ -5535,6 +5535,24 @@ Parsed by:
 | 0 | 8 | `marker` | `bytes[8]` | little | spec | existing eight-byte circular end marker |
 | 8 | 4 | `row_count` | `u32` | little | spec | a little-endian u32 row count |
 
+## `sheet_metal_convert_parameters_head`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 121 B
+
+The head of the parameters of a Convert to Sheet Metal, from the end of the `moCompSheetmetalFeat_c` declaration to the class of its fixed face.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/conversions.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 111 | 8 | `thickness` | `f64` | little | spec | Metres. |
+| 119 | 2 | `fixed_face_class` | `bytes[2]` | little | spec | The first two bytes of the class: a class token, or the start of the `moSingleFaceRef_w` declaration where the stream first writes it. |
+
+Unstated regions:
+
+- `0..111` (111 B): The specification states no field of the parameters before the thickness.
+
 ## Not tabulated
 
 | Area | Spec | Reason |
