@@ -18,7 +18,9 @@ use super::SKETCH_ANGLE_TOLERANCE;
 use crate::design_read::sketches::{Helper, SketchGeometry, SketchGeometryDefinition};
 use crate::layout::{
     profile_line_side_words as side_words, sketch_arc_record as arc,
-    sketch_arc_record_legacy as legacy_arc, sketch_line_record as line, sketch_record_head as head,
+    sketch_arc_record_legacy as legacy_arc, sketch_line_record as line,
+    sketch_line_record_42 as line42, sketch_record_head as head, sketch_record_head_42 as head42,
+    sketch_record_head_48 as head48,
 };
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputLane, SketchInputEntity};
@@ -67,8 +69,10 @@ const STATE_OUTSIDE_PROFILE: u16 = 0;
 /// The selectors of the curve records whose kind [`framed_curve`] and
 /// [`SketchRecordLists::listed_curve`] decide.
 const ROSTER_SELECTORS: [u16; 2] = [4, 12];
-/// The locus at +23 of a geometry curve record.
+/// The locus of a geometry curve record.
 const OBJECT_INDEX_LOCUS: [u8; 4] = [0x05, 0x00, 0x01, 0x00];
+/// The locus of a profile record.
+const PROFILE_LOCUS: [u8; 4] = [0x04, 0x00, 0x02, 0x00];
 /// Where a curve record's f64 `-1` stands after its fields start.
 const MINUS_ONE: usize = arc::MINUS_ONE - arc::START;
 /// Where a curve record's sense word stands after its fields start.
@@ -127,6 +131,172 @@ const SPLINE_KNOT_COUNT: usize = 62;
 const KNOT_PREFIX: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0];
 /// The length of one control point: f64 x, y and z in metres.
 const CONTROL_POINT_LEN: usize = 24;
+
+/// The head form of a sketch record (`docs/formats/sldprt.md`, "Sketch
+/// objects").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeadForm {
+    /// The 64-byte head, or 56 bytes without its eight zero bytes.
+    Head64,
+    /// The 48-byte head: schema `07 00` without the two f32 `-1`.
+    Head48,
+    /// The 42-byte head, whose lines write no curve type.
+    Head42,
+}
+
+/// Where the fields of one record head stand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RecordHead {
+    form: HeadForm,
+    kind: usize,
+    locus: usize,
+    role: usize,
+    state: usize,
+    pointer: usize,
+    selector: usize,
+}
+
+impl RecordHead {
+    const HEAD64: Self = Self {
+        form: HeadForm::Head64,
+        kind: head::KIND,
+        locus: head::LOCUS,
+        role: head::ROLE,
+        state: STATE,
+        pointer: head::OBJECT_POINTER,
+        selector: SELECTOR,
+    };
+
+    /// The head of the record at `offset`: the 48-byte or the 42-byte head
+    /// where [`Self::shorter`] finds one, the 64-byte head otherwise.
+    fn at(payload: &[u8], offset: usize) -> Self {
+        Self::shorter(payload, offset).unwrap_or(Self::HEAD64)
+    }
+
+    /// The 48-byte or 42-byte head of the record at `offset`: `ff ff`, schema
+    /// `07 00`, i32 `-1` at +5, no f32 `-1` at +13, u16 `0` at +17 and a locus
+    /// at +19. The 48-byte head holds f64 `1` at +40 or an object written at
+    /// +27.
+    fn shorter(payload: &[u8], offset: usize) -> Option<Self> {
+        let at = |start: usize, len: usize| {
+            let start = offset.checked_add(start)?;
+            payload.get(start..start.checked_add(len)?)
+        };
+        let u16_at = |field: usize| View::u16_le_at(payload, offset.checked_add(field)?);
+        if at(head48::TAG, 2)? != head48::TAG_VALUE
+            || u16_at(head48::SCHEMA)? != head48::SCHEMA_VALUE
+            || View::i32_le_at(payload, offset.checked_add(head48::ATTRIBUTE_WORD)?)?
+                != head48::ATTRIBUTE_WORD_VALUE
+            || at(head48::KIND, 4)? == F32_MINUS_ONE
+            || u16_at(head48::ZERO_WORD)? != head48::ZERO_WORD_VALUE
+            || ![PROFILE_LOCUS, OBJECT_INDEX_LOCUS]
+                .iter()
+                .any(|locus| at(head48::LOCUS, 4) == Some(&locus[..]))
+        {
+            return None;
+        }
+        let unit = at(head48::UNIT, 8) == Some(&head48::UNIT_VALUE.to_le_bytes()[..]);
+        let object = at(head48::OBJECT_POINTER, 2).is_some_and(|pointer| pointer != [0, 0]);
+        Some(if unit || object {
+            Self {
+                form: HeadForm::Head48,
+                kind: head48::KIND,
+                locus: head48::LOCUS,
+                role: head48::ROLE,
+                state: head48::STATE,
+                pointer: head48::OBJECT_POINTER,
+                selector: head48::SELECTOR,
+            }
+        } else {
+            Self {
+                form: HeadForm::Head42,
+                kind: head42::KIND,
+                locus: head42::LOCUS,
+                role: head42::ROLE,
+                state: head42::STATE,
+                pointer: head42::OBJECT_POINTER,
+                selector: head42::SELECTOR,
+            }
+        })
+    }
+
+    fn selector(self, payload: &[u8], offset: usize) -> Option<u16> {
+        View::u16_le_at(payload, offset.checked_add(self.selector)?)
+    }
+
+    fn state(self, payload: &[u8], offset: usize) -> Option<u16> {
+        View::u16_le_at(payload, offset.checked_add(self.state)?)
+    }
+
+    /// Whether the record writes an object (an `sgExtEnt_c`) at its object
+    /// pointer.
+    fn external(self, payload: &[u8], offset: usize) -> bool {
+        offset
+            .checked_add(self.pointer)
+            .and_then(|at| View::u16_le_at(payload, at))
+            .is_some_and(|pointer| pointer != 0)
+    }
+}
+
+/// Whether the record at `offset` opens with a 48-byte or a 42-byte head.
+pub(super) fn shorter_head_record(payload: &[u8], offset: usize) -> bool {
+    RecordHead::shorter(payload, offset).is_some()
+}
+
+/// Whether the record at `offset` opens with a 48-byte or a 42-byte head,
+/// writes no object, and is a point record with planar coordinates or a
+/// curve record whose selector has bit 0 clear. Such a record is a sketch
+/// marker; a point record whose selector has bit 0 set is a helper
+/// ([`helper_record`]).
+pub(super) fn shorter_head_marker(payload: &[u8], offset: usize) -> bool {
+    let Some(record_head) = RecordHead::shorter(payload, offset) else {
+        return false;
+    };
+    if record_head.external(payload, offset) {
+        return false;
+    }
+    if curve_record(payload, offset) {
+        record_head
+            .selector(payload, offset)
+            .is_some_and(|selector| selector & SELECTOR_OPEN_BIT == 0)
+    } else {
+        point_coordinates(payload, offset).is_some()
+    }
+}
+
+/// Whether the record at `offset` is a point record after a 48-byte or 42-byte
+/// head whose selector has bit 0 set: a helper.
+pub(super) fn shorter_head_helper_point(payload: &[u8], offset: usize) -> bool {
+    shorter_head_record(payload, offset)
+        && point_record(payload, offset)
+        && record_selector(payload, offset)
+            .is_some_and(|selector| selector & SELECTOR_OPEN_BIT != 0)
+}
+
+/// Where the record at `offset` writes its u32 kind: +13 after a 48-byte or
+/// 42-byte head, +17 after a 64-byte head.
+pub(super) fn kind_offset(payload: &[u8], offset: usize) -> usize {
+    RecordHead::at(payload, offset).kind
+}
+
+/// The u16 role of the record at `offset`.
+pub(super) fn record_role(payload: &[u8], offset: usize) -> Option<u16> {
+    View::u16_le_at(
+        payload,
+        offset.checked_add(RecordHead::at(payload, offset).role)?,
+    )
+}
+
+/// Where the three coordinates of the spatial point record at `offset` start:
+/// after its mask `0e 00` or `0f 00` at +64 past the eight zero bytes of a
+/// 64-byte head, or at +48 or +42 after a shorter head.
+pub(super) fn spatial_coordinates_at(payload: &[u8], offset: usize) -> Option<usize> {
+    let fields = field_starts(payload, offset)[0]?;
+    SPATIAL_POINT_MASKS
+        .contains(&View::u16_le_at(payload, fields)?)
+        .then(|| fields.checked_add(2))
+        .flatten()
+}
 
 /// A curve record's sense word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,8 +439,8 @@ impl SketchRecordLists {
         let &(_, RecordPlace::FirstCurveList) = self.records.get(&offset)? else {
             return None;
         };
-        let selector = View::u16_le_at(payload, offset.checked_add(SELECTOR)?)?;
-        if curve_fields(payload, offset)? != offset.checked_add(CURRENT_FIELDS)?
+        let selector = record_selector(payload, offset)?;
+        if !kind_layout(payload, offset, curve_fields(payload, offset)?)
             || !ROSTER_SELECTORS.contains(&selector)
         {
             return None;
@@ -336,8 +506,12 @@ pub(super) struct CurveSideTail {
 }
 
 /// Reads the raw side-face words of the line, arc, or circle record at
-/// `offset` in either the current (`+64`) or legacy (`+56`) head layout.
+/// `offset` in either the current (`+64`) or legacy (`+56`) layout of the
+/// 64-byte head.
 pub(super) fn curve_side_tail(payload: &[u8], offset: usize) -> Option<CurveSideTail> {
+    if RecordHead::at(payload, offset).form != HeadForm::Head64 {
+        return None;
+    }
     let fields = curve_fields(payload, offset)?;
     let sense_at = fields.checked_add(SENSE)?;
     let sense = View::i32_le_at(payload, sense_at)?;
@@ -351,12 +525,7 @@ pub(super) fn curve_side_tail(payload: &[u8], offset: usize) -> Option<CurveSide
         });
     }
     if sense == COUNTERCLOCKWISE || sense == CLOCKWISE {
-        let tail = fields.checked_add(MINUS_TWO)?;
-        if !payload
-            .get(tail..tail.checked_add(4 * I32_MINUS_TWO.len())?)?
-            .chunks_exact(4)
-            .all(|word| word == I32_MINUS_TWO)
-        {
+        if !arc_tail(payload, fields) {
             return None;
         }
         return Some(CurveSideTail {
@@ -388,8 +557,8 @@ pub(super) fn curve_list_header(payload: &[u8], offset: usize) -> Option<(u32, u
 
 /// The ids of the markers of `lane` whose record is a curve record or a
 /// point record of an `sgSketch` object ([`SketchRecordLists::is_entity`]).
-/// Such a marker is a curve or a point of its sketch, whatever its u32 at
-/// +17, and states no relation.
+/// Such a marker is a curve or a point of its sketch, whatever its u32 kind,
+/// and states no relation.
 pub(crate) fn record_markers(lane: &FeatureInputLane) -> HashSet<&str> {
     let lists = SketchRecordLists::new(&lane.native_payload);
     lane.sketch_entities
@@ -467,7 +636,7 @@ fn list_count(payload: &[u8], head: usize) -> Option<usize> {
 }
 
 /// The offsets of every record head: `ff ff`, the schema version `1f 00` or
-/// `07 00`, and f32 `-1` at +13 and at +31.
+/// `07 00`, and f32 `-1` at +13 and at +31; or a 48-byte or 42-byte head.
 fn record_heads(payload: &[u8]) -> Vec<usize> {
     let Some(end) = payload.len().checked_sub(1) else {
         return Vec::new();
@@ -482,53 +651,65 @@ fn record_head(payload: &[u8], offset: usize) -> bool {
         let start = offset.checked_add(start)?;
         payload.get(start..start.checked_add(len)?)
     };
-    matches!(at(head::SCHEMA, 2), Some([0x1f | 0x07, 0x00]))
+    let full = matches!(at(head::SCHEMA, 2), Some([0x1f | 0x07, 0x00]))
         && at(head::ATTRIBUTE_MINUS_ONE, 4) == Some(&F32_MINUS_ONE[..])
-        && at(head::MINUS_ONE, 4) == Some(&F32_MINUS_ONE[..])
+        && at(head::MINUS_ONE, 4) == Some(&F32_MINUS_ONE[..]);
+    full || shorter_head_record(payload, offset)
 }
 
-/// Whether the record at `offset` writes an `sgExtEnt_c` object at +35.
-fn external_record(payload: &[u8], offset: usize) -> bool {
-    offset
-        .checked_add(head::OBJECT_POINTER)
-        .and_then(|at| View::u16_le_at(payload, at))
-        .is_some_and(|pointer| pointer != 0)
+/// Whether the record at `offset` writes an `sgExtEnt_c` object at its object
+/// pointer: a record projected from outside the sketch.
+pub(super) fn external_record(payload: &[u8], offset: usize) -> bool {
+    RecordHead::at(payload, offset).external(payload, offset)
 }
 
-/// Where the fields of the record at `offset` start: +64 after the eight zero
-/// bytes at +56, or +56 when they are absent.
-fn record_fields(payload: &[u8], offset: usize, current: bool) -> Option<usize> {
-    if external_record(payload, offset) {
-        return None;
+/// Where the fields of the record at `offset` can start, in the order they
+/// are tried: after a 64-byte head +64, past the eight zero bytes at +56, and
+/// +56 where they are absent; +48 after a 48-byte head; +42 after a 42-byte
+/// head. None for a record that writes an object.
+fn field_starts(payload: &[u8], offset: usize) -> [Option<usize>; 2] {
+    let record_head = RecordHead::at(payload, offset);
+    if record_head.external(payload, offset) {
+        return [None, None];
     }
-    if current {
-        let zeros = offset.checked_add(head::ZERO_PAD)?;
-        (payload.get(zeros..zeros.checked_add(8)?)? == [0; 8])
-            .then(|| offset.checked_add(CURRENT_FIELDS))
-            .flatten()
-    } else {
-        offset.checked_add(LEGACY_FIELDS)
+    match record_head.form {
+        HeadForm::Head64 => {
+            let current = offset.checked_add(head::ZERO_PAD).and_then(|zeros| {
+                (payload.get(zeros..zeros.checked_add(8)?)? == [0; 8])
+                    .then(|| offset.checked_add(CURRENT_FIELDS))
+                    .flatten()
+            });
+            [current, offset.checked_add(LEGACY_FIELDS)]
+        }
+        HeadForm::Head48 => [offset.checked_add(head48::LEN), None],
+        HeadForm::Head42 => [offset.checked_add(head42::LEN), None],
     }
 }
 
 /// The fields of a point record: its coordinate mask stands first.
 fn point_fields(payload: &[u8], offset: usize) -> Option<(usize, u16)> {
-    [true, false].into_iter().find_map(|current| {
-        let fields = record_fields(payload, offset, current)?;
-        let mask = View::u16_le_at(payload, fields)?;
-        (PLANAR_POINT_MASKS.contains(&mask) || SPATIAL_POINT_MASKS.contains(&mask))
-            .then_some((fields, mask))
-    })
+    field_starts(payload, offset)
+        .into_iter()
+        .flatten()
+        .find_map(|fields| {
+            let mask = View::u16_le_at(payload, fields)?;
+            (PLANAR_POINT_MASKS.contains(&mask) || SPATIAL_POINT_MASKS.contains(&mask))
+                .then_some((fields, mask))
+        })
 }
 
 /// The fields of a curve record: two u16 endpoint indices, a u32, f64 `-1`
 /// and the u16 curve type.
 fn curve_fields(payload: &[u8], offset: usize) -> Option<usize> {
-    [true, false].into_iter().find_map(|current| {
-        let fields = record_fields(payload, offset, current)?;
-        let minus_one = fields.checked_add(MINUS_ONE)?;
-        (payload.get(minus_one..minus_one.checked_add(8)?)? == F64_MINUS_ONE).then_some(fields)
-    })
+    field_starts(payload, offset)
+        .into_iter()
+        .flatten()
+        .find(|&fields| {
+            fields
+                .checked_add(MINUS_ONE)
+                .and_then(|minus_one| payload.get(minus_one..minus_one.checked_add(8)?))
+                == Some(&F64_MINUS_ONE[..])
+        })
 }
 
 fn point_record(payload: &[u8], offset: usize) -> bool {
@@ -536,14 +717,62 @@ fn point_record(payload: &[u8], offset: usize) -> bool {
 }
 
 fn opaque_point_record(payload: &[u8], offset: usize) -> bool {
-    [true, false].into_iter().any(|current| {
-        record_fields(payload, offset, current).and_then(|fields| View::u16_le_at(payload, fields))
-            == Some(0x5e)
-    }) && !curve_record(payload, offset)
+    field_starts(payload, offset)
+        .into_iter()
+        .flatten()
+        .any(|fields| View::u16_le_at(payload, fields) == Some(0x5e))
+        && !curve_record(payload, offset)
 }
 
 fn curve_record(payload: &[u8], offset: usize) -> bool {
     curve_fields(payload, offset).is_some()
+}
+
+/// Whether four i32 `-2` follow the centre index of the arc fields that start
+/// at `fields`.
+fn arc_tail(payload: &[u8], fields: usize) -> bool {
+    fields
+        .checked_add(MINUS_TWO)
+        .and_then(|tail| payload.get(tail..tail.checked_add(4 * I32_MINUS_TWO.len())?))
+        .is_some_and(|words| words.chunks_exact(4).all(|word| word == I32_MINUS_TWO))
+}
+
+/// The sense word of the curve record at `offset` whose fields start at
+/// `fields`: the i32 after its f64 `-1`. After a 42-byte head a curve record
+/// is an arc when that i32 is `1` or `-1` and four i32 `-2` follow its centre
+/// index, and a text record when a class declaration or reference stands
+/// there; both keep the i32. Any other curve record of that head is a line,
+/// which writes no curve type: its sense word is `0` where its 68 bytes end
+/// at a record head (`ff ff`), at a curve list header or the zero bytes that
+/// close the list (`00 00`), or at a u32 count of the records of a list and
+/// u16 `0`, and `None` elsewhere.
+fn sense_word(payload: &[u8], offset: usize, fields: usize) -> Option<i32> {
+    let sense = View::i32_le_at(payload, fields.checked_add(SENSE)?)?;
+    let class = View::u16_le_at(payload, fields.checked_add(SENSE)?)?;
+    if RecordHead::at(payload, offset).form != HeadForm::Head42
+        || (matches!(sense, COUNTERCLOCKWISE | CLOCKWISE) && arc_tail(payload, fields))
+        || class & REFERENCE_BIT != 0
+    {
+        return Some(sense);
+    }
+    let next = offset.checked_add(line42::LEN)?;
+    let list_count = View::u32_le_at(payload, next)
+        .and_then(|count| usize::try_from(count).ok())
+        .is_some_and(|count| (1..=MAX_SKETCH_POINTS).contains(&count))
+        && View::u16_le_at(payload, next.checked_add(4)?) == Some(0);
+    (matches!(
+        payload.get(next..next.checked_add(2)?)?,
+        [0xff, 0xff] | [0, 0]
+    ) || list_count)
+        .then_some(0)
+}
+
+/// Whether the curve record at `offset` with fields at `fields` takes its
+/// entity kind from its curve type: the 64-byte head with its eight zero
+/// bytes, a 48-byte head or a 42-byte head.
+fn kind_layout(payload: &[u8], offset: usize, fields: usize) -> bool {
+    Some(fields) == offset.checked_add(CURRENT_FIELDS)
+        || RecordHead::at(payload, offset).form != HeadForm::Head64
 }
 
 /// The planar coordinates of the point record at `offset`, in metres.
@@ -573,25 +802,20 @@ pub(super) enum FramedCurve {
     Arc,
 }
 
-/// The kind of the curve record at `offset` in the current layout with a
-/// roster selector: a low sense half of `0` is a line; sense `1` or `-1`
-/// is an arc when four i32 `-2` follow the centre index.
+/// The kind of the curve record at `offset` in a layout of [`kind_layout`]
+/// with a roster selector: a low sense half of `0` is a line; sense `1` or
+/// `-1` is an arc when four i32 `-2` follow the centre index.
 fn framed_curve(payload: &[u8], offset: usize) -> Option<(usize, FramedCurve)> {
     let fields = curve_fields(payload, offset)?;
-    if fields != offset.checked_add(CURRENT_FIELDS)?
-        || !ROSTER_SELECTORS.contains(&View::u16_le_at(payload, offset.checked_add(SELECTOR)?)?)
+    if !kind_layout(payload, offset, fields)
+        || !ROSTER_SELECTORS.contains(&record_selector(payload, offset)?)
     {
         return None;
     }
-    match View::i32_le_at(payload, fields.checked_add(SENSE)?)? {
+    match sense_word(payload, offset, fields)? {
         sense if sense & LINE_TYPE_MASK == 0 => Some((fields, FramedCurve::Line)),
         COUNTERCLOCKWISE | CLOCKWISE => {
-            let tail = fields.checked_add(MINUS_TWO)?;
-            if !payload
-                .get(tail..tail.checked_add(4 * I32_MINUS_TWO.len())?)?
-                .chunks_exact(4)
-                .all(|word| word == I32_MINUS_TWO)
-            {
+            if !arc_tail(payload, fields) {
                 return None;
             }
             let start = View::u16_le_at(payload, fields)?;
@@ -615,13 +839,12 @@ fn framed_curve(payload: &[u8], offset: usize) -> Option<(usize, FramedCurve)> {
 /// and the centre index is followed by i32 `-2`.
 pub(super) fn curve_form(payload: &[u8], offset: usize) -> Option<CurveForm> {
     let fields = curve_fields(payload, offset)?;
-    let selector = View::u16_le_at(payload, offset.checked_add(SELECTOR)?)?;
-    if selector & SELECTOR_OPEN_BIT != 0 {
+    if record_selector(payload, offset)? & SELECTOR_OPEN_BIT != 0 {
         return None;
     }
     let start = usize::from(View::u16_le_at(payload, fields)?);
     let end = usize::from(View::u16_le_at(payload, fields.checked_add(2)?)?);
-    let sense = View::i32_le_at(payload, fields.checked_add(SENSE)?)?;
+    let sense = sense_word(payload, offset, fields)?;
     if sense == COUNTERCLOCKWISE || sense == CLOCKWISE {
         let center_at = fields.checked_add(CENTER)?;
         let tail = fields.checked_add(MINUS_TWO)?;
@@ -648,9 +871,7 @@ pub(super) fn unresolved_handle_reason(
         return "sketch-curve-record-not-listed";
     };
     if !external_record(payload, offset)
-        && offset
-            .checked_add(SELECTOR)
-            .and_then(|at| View::u16_le_at(payload, at))
+        && record_selector(payload, offset)
             .is_some_and(|selector| selector & SELECTOR_OPEN_BIT != 0)
     {
         return "curve-index-selector-bit-0-unresolved";
@@ -680,9 +901,10 @@ pub(super) fn unresolved_handle_reason(
     }
 }
 
-/// Whether the record at `offset` has locus `05 00 01 00` at +23.
+/// Whether the record at `offset` has locus `05 00 01 00`.
 fn object_index_locus(payload: &[u8], offset: usize) -> bool {
-    offset.checked_add(head::LOCUS).is_some_and(|at| {
+    let locus = RecordHead::at(payload, offset).locus;
+    offset.checked_add(locus).is_some_and(|at| {
         at.checked_add(OBJECT_INDEX_LOCUS.len())
             .and_then(|end| payload.get(at..end))
             == Some(&OBJECT_INDEX_LOCUS)
@@ -718,18 +940,22 @@ pub(super) fn identifier_trailer_line(payload: &[u8], offset: usize) -> bool {
 /// record is construction geometry.
 pub(super) fn construction_record(payload: &[u8], offset: usize) -> bool {
     !external_record(payload, offset)
-        && offset
-            .checked_add(SELECTOR)
-            .and_then(|at| View::u16_le_at(payload, at))
+        && record_selector(payload, offset)
             .is_some_and(|selector| selector & SELECTOR_CONSTRUCTION_BIT != 0)
 }
 
+/// The selector of the record at `offset`.
+pub(super) fn record_selector(payload: &[u8], offset: usize) -> Option<u16> {
+    RecordHead::at(payload, offset).selector(payload, offset)
+}
+
 /// Why the record at `offset` is no entity of its sketch: a text's record;
-/// a listed point record whose selector has bit 0 set; or a listed point
+/// a point record whose selector has bit 0 set, listed or after a 48-byte or
+/// 42-byte head, where every such record is a marker; or a listed point
 /// record of type 2 or 19, or of type 6 or 8 under [`Helper::PointType`]. A
 /// curve record is none: those with selector bit 0 set are open item EV-27.
-/// An external record (`sgExtEnt_c` at +35) is none. `classes` names the
-/// classes of the lane's archive by index.
+/// An external record (an `sgExtEnt_c` at its object pointer) is none.
+/// `classes` names the classes of the lane's archive by index.
 pub(crate) fn helper_record(
     payload: &[u8],
     lists: &SketchRecordLists,
@@ -742,11 +968,14 @@ pub(crate) fn helper_record(
     if text_record(payload, offset, classes) {
         return Some(Helper::Stated);
     }
-    lists.record(offset)?;
     if curve_fields(payload, offset).is_some() {
         return None;
     }
-    let open = View::u16_le_at(payload, offset.checked_add(SELECTOR)?)? & SELECTOR_OPEN_BIT != 0;
+    let open = record_selector(payload, offset)? & SELECTOR_OPEN_BIT != 0;
+    if open && point_fields(payload, offset).is_some() && shorter_head_record(payload, offset) {
+        return Some(Helper::Stated);
+    }
+    lists.record(offset)?;
     if open && point_fields(payload, offset).is_some() {
         return Some(Helper::Stated);
     }
@@ -817,7 +1046,7 @@ struct SplineRecord {
 /// control point off the sketch plane, a weight, or an empty domain.
 fn spline_record(payload: &[u8], offset: usize) -> Option<Result<SplineRecord, &'static str>> {
     let fields = curve_fields(payload, offset)?;
-    if View::i32_le_at(payload, fields.checked_add(SENSE)?)? != SPLINE_SENSE {
+    if sense_word(payload, offset, fields)? != SPLINE_SENSE {
         return None;
     }
     Some(read_spline(payload, fields))
@@ -976,7 +1205,7 @@ fn spline_failure(
     let ListedRecord::Curve { sketch, .. } = lists.record(offset)? else {
         return spline.err();
     };
-    let selector = View::u16_le_at(payload, offset.checked_add(SELECTOR)?)?;
+    let selector = record_selector(payload, offset)?;
     let metres = |[u, v]: [f64; 2]| Some(Point2::new(u, v));
     match read_spline_entity(
         payload,
@@ -1035,6 +1264,9 @@ pub(crate) enum ChordConflict {
     OtherSense(i32),
     /// The record's sense word is `2`, and its spline does not read.
     SplineUnread(&'static str),
+    /// The record is a line of the 42-byte head whose 68 bytes no record,
+    /// curve list header or closing zero bytes follow.
+    LineUnbounded,
     /// The record is an arc or a spline, and the line comes from a reading that does not
     /// compare the two.
     Unchecked,
@@ -1060,6 +1292,9 @@ impl std::fmt::Display for ChordConflict {
                 "has sense word {sense}, which reads as neither a line nor an arc"
             ),
             Self::SplineUnread(reason) => write!(f, "states a spline that does not read: {reason}"),
+            Self::LineUnbounded => f.write_str(
+                "states a line after a 42-byte head that no record, curve list header or closing zero bytes follow",
+            ),
             Self::Unchecked => f.write_str(
                 "states an arc or a spline, and the line comes from a reading that does not compare the record with it",
             ),
@@ -1068,7 +1303,7 @@ impl std::fmt::Display for ChordConflict {
 }
 
 /// The entity the listed record at `offset` gives its marker, read by
-/// point-record position: a point record's point, whatever its u32 at +17,
+/// point-record position: a point record's point, whatever its u32 kind,
 /// or the line, arc or full circle of a curve record whose selector has
 /// bit 0 clear, between the point records at its indices, with selector bit 3
 /// marking construction and state `0` a curve outside the profile. `owns`
@@ -1145,10 +1380,10 @@ fn read_listed_entity(
             index_basis_loss: None,
         }));
     };
-    let selector = View::u16_le_at(payload, offset.checked_add(SELECTOR)?)?;
+    let record_head = RecordHead::at(payload, offset);
+    let selector = record_head.selector(payload, offset)?;
     let construction = Some(selector & SELECTOR_CONSTRUCTION_BIT != 0);
-    let outside_profile =
-        View::u16_le_at(payload, offset.checked_add(STATE)?)? == STATE_OUTSIDE_PROFILE;
+    let outside_profile = record_head.state(payload, offset)? == STATE_OUTSIDE_PROFILE;
     let entity = |geometry, endpoints, center| {
         Some(Ok(ListedEntity {
             geometry,
@@ -1356,7 +1591,9 @@ fn unread_form_conflict(
     offset: usize,
 ) -> Option<ChordConflict> {
     let fields = curve_fields(payload, offset)?;
-    let sense = View::i32_le_at(payload, fields.checked_add(SENSE)?)?;
+    let Some(sense) = sense_word(payload, offset, fields) else {
+        return Some(ChordConflict::LineUnbounded);
+    };
     if sense & LINE_TYPE_MASK == 0 {
         return None;
     }
@@ -1369,12 +1606,13 @@ fn unread_form_conflict(
     if sense != COUNTERCLOCKWISE && sense != CLOCKWISE {
         return Some(ChordConflict::OtherSense(sense));
     }
-    let selector = View::u16_le_at(payload, offset.checked_add(SELECTOR)?)?;
-    Some(if selector & SELECTOR_OPEN_BIT != 0 {
-        ChordConflict::OpenSelector
-    } else {
-        ChordConflict::Ellipse
-    })
+    Some(
+        if record_selector(payload, offset)? & SELECTOR_OPEN_BIT != 0 {
+            ChordConflict::OpenSelector
+        } else {
+            ChordConflict::Ellipse
+        },
+    )
 }
 
 /// How an arc record runs from its start point to its end point.

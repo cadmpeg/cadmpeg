@@ -232,6 +232,11 @@ pub(crate) enum SldprtLossCode {
     /// read as a NURBS curve, or the curve does not match its fit and
     /// endpoint point records.
     SketchSplineRecordUnread,
+    /// A curve record of an `sgSketch` object that no sketch marker stands on
+    /// and that writes no object gives no sketch curve: its selector has bit 0
+    /// set (open item EV-27), its form does not read, or a point record it
+    /// indexes gives no point of the sketch.
+    SketchCurveRecordUnread,
     /// Native sketch relation has no projected neutral constraint.
     SketchRelationUnprojected,
     /// Native sketch relation is claimed by multiple neutral objects.
@@ -1013,6 +1018,7 @@ impl SldprtLossCode {
             Self::SketchBitmapOwnershipAssumed => "sketch.bitmap-ownership-assumed",
             Self::SketchListedCurveRelationDropped => "sketch.listed-curve-relation-dropped",
             Self::SketchSplineRecordUnread => "sketch.spline-record-unread",
+            Self::SketchCurveRecordUnread => "sketch.curve-record-unread",
             Self::SketchHandleUnresolved => "sketch.handle-unresolved",
             Self::SketchPlacementUnread => "sketch.placement-unread",
             Self::SketchLineDegenerate => "sketch.line-degenerate",
@@ -1441,6 +1447,7 @@ impl SldprtLossCode {
             | Self::SketchBitmapOwnershipAssumed
             | Self::SketchListedCurveRelationDropped
             | Self::SketchSplineRecordUnread
+            | Self::SketchCurveRecordUnread
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchRelationMultiplyProjected
@@ -1958,6 +1965,7 @@ impl SldprtLossCode {
             | Self::SketchBitmapOwnershipAssumed
             | Self::SketchListedCurveRelationDropped
             | Self::SketchSplineRecordUnread
+            | Self::SketchCurveRecordUnread
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchDimensionRepeated
@@ -2256,6 +2264,7 @@ mod tests {
                 "sketch.bitmap-ownership-assumed",
                 "sketch.listed-curve-relation-dropped",
                 "sketch.spline-record-unread",
+                "sketch.curve-record-unread",
                 "sketch.relation-unprojected",
                 "sketch.relation-multiply-projected",
                 "sketch.dimension-class-unknown",
