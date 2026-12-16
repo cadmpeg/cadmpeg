@@ -597,7 +597,7 @@ fn finalize_result(
         };
         let mut committed = 0;
         if workers > 1 && jobs.len() > 1 {
-            let outer_workers = (workers / 2).clamp(2, 4).min(jobs.len());
+            let outer_workers = (workers / 2).clamp(2, 8).min(jobs.len());
             let inner_workers = (workers / outer_workers).max(1);
             for wave in jobs.chunks(outer_workers) {
                 let wave_start = committed;
