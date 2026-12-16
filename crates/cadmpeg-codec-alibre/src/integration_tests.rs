@@ -21,6 +21,7 @@ use crate::loss::AlibreLossCode;
 use crate::AlibreCodec;
 
 mod history;
+mod robustness;
 mod selections;
 
 pub(crate) mod assembly;

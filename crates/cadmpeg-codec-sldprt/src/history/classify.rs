@@ -80,8 +80,33 @@ pub(crate) fn feature_tree_node_role(
 ) -> Option<TreeNodeRole> {
     reserved_feature_tree_node_role(feature, history_features)
         .or_else(|| native_object_class(feature.input_class.as_deref()?).tree_node())
+        .or_else(|| scene_type_role(feature))
         .or_else(|| equation_container_role(feature))
         .or_else(|| mate_reference_role(feature, history_features))
+}
+
+/// Whether only the type token of `feature` gives it a light role: no reserved
+/// source id and no bound class states one.
+pub(crate) fn scene_role_is_assumed(feature: &Feature, history_features: &[Feature]) -> bool {
+    scene_type_role(feature).is_some()
+        && reserved_feature_tree_node_role(feature, history_features).is_none()
+}
+
+/// The light role that the type token of a classless, empty record names.
+fn scene_type_role(feature: &Feature) -> Option<TreeNodeRole> {
+    if !classless_builtin_node(feature) || !feature.xml_tag.eq_ignore_ascii_case("Feature") {
+        return None;
+    }
+    let token = feature.kind.trim_end_matches(|c: char| c.is_ascii_digit());
+    match token {
+        "Ambient" | "AmbientLight" | "Umgebung" => Some(TreeNodeRole::AmbientLight),
+        "Directional" | "DirectionalLight" | "DirectionLight" | "Gerichtet" => {
+            Some(TreeNodeRole::DirectionalLight)
+        }
+        "Point" | "PointLight" | "Punkt" => Some(TreeNodeRole::PointLight),
+        "Spot" | "SpotLight" => Some(TreeNodeRole::SpotLight),
+        _ => None,
+    }
 }
 
 /// Keywords type token of the node that opens a mate-reference group.

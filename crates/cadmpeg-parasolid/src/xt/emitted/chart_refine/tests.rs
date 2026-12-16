@@ -46,7 +46,11 @@ fn a_closed_chart_refines_to_a_curve_with_one_closure_point() {
         NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false).unwrap(),
     ));
 
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let refined = super::refine(
+        &ctx,
         &chart,
         [Support::Analytic(&floor), Support::Analytic(&tube)],
     )
@@ -98,6 +102,7 @@ fn a_chart_where_its_supports_touch_stays_on_both() {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let refined = super::refine(
+        &ctx,
         &chart,
         [Support::Analytic(&floor), Support::Analytic(&tilted)],
     )
@@ -194,9 +199,69 @@ fn a_chart_on_a_plane_and_a_cylinder_refines_onto_their_circle() {
         NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false).unwrap(),
     ));
     let (plane, cylinder) = (floor(), tube());
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let refined = super::refine(
+        &ctx,
         &chart,
         [Support::Analytic(&plane), Support::Analytic(&cylinder)],
+    )
+    .unwrap()
+    .unwrap();
+    assert!(refined.chord_error_mm <= super::REFINED_CHORD_TOLERANCE_MM);
+    let [start, end] = assert_on_circle(refined.curve, 64, super::REFINED_CHORD_TOLERANCE_MM);
+    assert!(start.distance(Point3::new(10.0, 0.0, 0.0)) < 1.0e-9);
+    assert!(end.distance(Point3::new(0.0, 10.0, 0.0)) < 1.0e-9);
+}
+
+#[test]
+fn a_nurbs_and_plane_intersection_refines_onto_both() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
+
+    let (plane, _) = (floor(), tube());
+    let w = FRAC_1_SQRT_2;
+    let ring = [(10.0, 0.0, 1.0), (10.0, 10.0, w), (0.0, 10.0, 1.0)];
+    let rows = [-1.0, 1.0]
+        .into_iter()
+        .map(|z| ring.iter().map(|&(x, y, _)| Point3::new(x, y, z)).collect())
+        .collect();
+    let weights = (0..2)
+        .map(|_| ring.iter().map(|&(_, _, wt)| wt).collect())
+        .collect();
+    let nurbs_tube = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceAxis::new(
+                2,
+                vec![0.0, 0.0, 0.0, FRAC_PI_2, FRAC_PI_2, FRAC_PI_2],
+                false,
+            ),
+            NurbsSurfaceLanes::new(rows, Some(weights)),
+            false,
+        )
+        .unwrap(),
+    ));
+    let points = (0..=8)
+        .map(|k| {
+            let angle = FRAC_PI_2 * f64::from(k) / 8.0;
+            Point3::new(10.0 * angle.cos(), 10.0 * angle.sin(), 0.0)
+        })
+        .collect::<Vec<_>>();
+    let mut knots = vec![0.0];
+    knots.extend((0..=8).map(f64::from));
+    knots.push(8.0);
+    let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false).unwrap(),
+    ));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let refined = super::refine(
+        &ctx,
+        &chart,
+        [Support::Analytic(&plane), Support::Analytic(&nurbs_tube)],
     )
     .unwrap()
     .unwrap();
