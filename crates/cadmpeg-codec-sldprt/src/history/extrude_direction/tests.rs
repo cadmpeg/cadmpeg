@@ -206,17 +206,46 @@ fn the_solid_span_bounds_circles_and_refuses_unknown_edges() {
 }
 
 #[test]
-fn end_caps_confirm_a_two_direction_reversal() {
+fn end_caps_hold_or_contradict_a_two_direction_reversal() {
     let ir = model();
     let evidence = Evidence::new(&ir.geometry, &ir.model.tessellations);
-    for (start, first, second, expected) in [
-        (4.0, 4.0, 6.0, true),
-        (4.0, 6.0, 4.0, false),
-        (5.0, 5.0, 5.0, false),
+    for (reversed, first, second, expected) in [
+        (true, 4.0, 6.0, Some(true)),
+        (true, 6.0, 4.0, Some(false)),
+        (false, 4.0, 6.0, Some(false)),
+        (false, 6.0, 4.0, Some(true)),
+        (true, 5.0, 5.0, None),
     ] {
-        let mut swept = extrusion(start, 1.0, false);
-        swept.reach = Reach::TwoSided { first, second };
-        assert_eq!(evidence.confirms(&swept), expected);
+        let mut swept = extrusion(4.0, 1.0, false);
+        swept.reach = Reach::TwoSided {
+            reversed,
+            first,
+            second,
+        };
+        assert_eq!(evidence.verdict(&swept), expected, "{reversed} {first}");
+    }
+}
+
+#[test]
+fn the_floors_of_a_two_direction_cut_hold_or_contradict_its_reversal() {
+    let mut ir = model();
+    for face in &mut ir.geometry.faces {
+        face.sense = Sense::Reversed;
+    }
+    let evidence = Evidence::new(&ir.geometry, &ir.model.tessellations);
+    for (reversed, first, second, expected) in [
+        (true, 4.0, 6.0, Some(true)),
+        (false, 4.0, 6.0, Some(false)),
+        (true, 5.0, 5.0, None),
+    ] {
+        let mut swept = extrusion(4.0, 1.0, false);
+        swept.adds = false;
+        swept.reach = Reach::TwoSided {
+            reversed,
+            first,
+            second,
+        };
+        assert_eq!(evidence.verdict(&swept), expected, "{reversed} {first}");
     }
 }
 

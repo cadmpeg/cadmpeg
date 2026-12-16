@@ -1358,6 +1358,7 @@ fn pattern_seeds_name_map_indices_through_positions() {
         parameters: Vec::new(),
         axis: Some(([0.0; 7], 1)),
         body_sources: None,
+        axis_line: false,
         axis_reference: None,
         body_carrier: None,
         mirror_plane: None,

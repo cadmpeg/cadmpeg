@@ -1,0 +1,759 @@
+//! The sketch records that the design leaves out (`docs/formats/sldprt.md`,
+//! "Sketch objects"): helper records that no relation, profile, feature or
+//! name needs, state `0` curve records that repeat a state `1` curve
+//! record of the same sketch, and lines the decoder builds for a relation
+//! where a line record of the sketch runs between the same points.
+
+use std::collections::HashSet;
+
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
+use cadmpeg_ir::design::ops::sketch::{Planar, SketchConstraint, SketchEntity, SketchRelation};
+use cadmpeg_ir::document::Design;
+use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
+
+use crate::design_read::sketches::{self, Helper, SketchGeometryDefinition as Geometry};
+
+/// A state `0` curve that the design leaves out for the state `1` curve it
+/// repeats.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::design_v11) struct Repeated {
+    pub(in crate::design_v11) kept: SketchEntityId,
+    pub(in crate::design_v11) dropped: SketchEntityId,
+    /// The relations without a value that name only the two curves, which
+    /// state nothing once they are one curve and leave the design.
+    pub(in crate::design_v11) tied: Vec<SketchConstraintId>,
+}
+
+/// A line built for a relation that the design leaves out for the line
+/// record between the same points.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::design_v11) struct BuiltLine {
+    pub(in crate::design_v11) kept: SketchEntityId,
+    pub(in crate::design_v11) dropped: SketchEntityId,
+    /// The relations that named the built line and now name the line
+    /// record.
+    pub(in crate::design_v11) moved: Vec<SketchConstraintId>,
+}
+
+/// The state `0` curves of a sketch that repeat a state `1` curve record of
+/// the sketch that is no helper: the same geometry, end records, center
+/// record and construction flag. A curve that `keep` admits stays, as does
+/// a curve that a relation names other than a relation without a value that
+/// names the two curves. Those relations leave `constraints`.
+pub(super) fn repeats(
+    entities: &[&sketches::SketchEntity],
+    outside_profile: &HashSet<SketchEntityId>,
+    keep: impl Fn(&SketchEntityId) -> bool,
+    constraints: &mut Vec<SketchConstraint<Planar>>,
+) -> Vec<Repeated> {
+    let mut repeated = Vec::new();
+    let mut tied = HashSet::new();
+    for dropped in entities {
+        let id = dropped.id();
+        if !outside_profile.contains(id)
+            || keep(id)
+            || dropped.endpoint_refs.is_empty()
+            || matches!(dropped.geometry.definition(), Geometry::Point { .. })
+        {
+            continue;
+        }
+        let Some(kept) = entities.iter().find(|kept| {
+            kept.native_ref.is_some()
+                && kept.helper.is_none()
+                && !outside_profile.contains(kept.id())
+                && kept.geometry == dropped.geometry
+                && kept.endpoint_refs == dropped.endpoint_refs
+                && kept.center_ref == dropped.center_ref
+                && kept.construction == dropped.construction
+        }) else {
+            continue;
+        };
+        let naming = constraints
+            .iter()
+            .filter(|constraint| super::names(&constraint.relation, id))
+            .collect::<Vec<_>>();
+        if !naming.iter().all(|constraint| {
+            bare(&constraint.relation) && super::names(&constraint.relation, kept.id())
+        }) {
+            continue;
+        }
+        let ties = naming
+            .iter()
+            .map(|constraint| constraint.id.clone())
+            .collect::<Vec<_>>();
+        tied.extend(ties.iter().cloned());
+        repeated.push(Repeated {
+            kept: kept.id().clone(),
+            dropped: id.clone(),
+            tied: ties,
+        });
+    }
+    constraints.retain(|constraint| !tied.contains(&constraint.id));
+    repeated
+}
+
+/// The lines that the decoder builds for a relation between two points of
+/// a sketch where exactly one line record of the sketch, no helper, runs
+/// between the same two points. Each such line that `keep` does not admit
+/// leaves the design for the line record, and the relations of
+/// `constraints` that name it move to the line record. A built line stays
+/// where a relation names it and the line record both, and where an angle
+/// names it and the line record runs the other way.
+pub(super) fn built_lines(
+    entities: &[&sketches::SketchEntity],
+    keep: impl Fn(&SketchEntityId) -> bool,
+    constraints: &mut [SketchConstraint<Planar>],
+) -> Vec<BuiltLine> {
+    let close = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) <= LINEAR_RESOLUTION_MM;
+    let ends = |entity: &sketches::SketchEntity| match entity.geometry.definition() {
+        Geometry::Line { start, end } => {
+            Some([start, end].map(|point| [point.get().u, point.get().v]))
+        }
+        _ => None,
+    };
+    let mut built = Vec::new();
+    for dropped in entities {
+        let id = dropped.id();
+        let Some([start, end]) = ends(dropped) else {
+            continue;
+        };
+        if dropped.native_ref.is_some()
+            || !dropped
+                .geometry_ref
+                .as_deref()
+                .is_some_and(|reference| reference.contains(SOLVER_LINE))
+            || keep(id)
+        {
+            continue;
+        }
+        let mut stored = entities.iter().filter_map(|kept| {
+            let [first, last] = ends(kept)?;
+            let along = close(first, start) && close(last, end);
+            let against = close(first, end) && close(last, start);
+            (kept.native_ref.is_some() && kept.helper.is_none() && (along || against))
+                .then_some((kept, along))
+        });
+        let (Some((kept, along)), None) = (stored.next(), stored.next()) else {
+            continue;
+        };
+        let naming = constraints
+            .iter()
+            .enumerate()
+            .filter(|(_, constraint)| super::names(&constraint.relation, id))
+            .map(|(at, _)| at)
+            .collect::<Vec<_>>();
+        let moved = naming
+            .iter()
+            .map(|&at| {
+                let relation = &constraints[at].relation;
+                if super::names(relation, kept.id())
+                    || (!along && matches!(relation, SketchRelation::Angle { .. }))
+                {
+                    return None;
+                }
+                renamed(relation, id, kept.id())
+            })
+            .collect::<Option<Vec<_>>>();
+        let Some(moved) = moved else {
+            continue;
+        };
+        let mut relations = Vec::with_capacity(naming.len());
+        for (at, relation) in naming.into_iter().zip(moved) {
+            constraints[at].relation = relation;
+            relations.push(constraints[at].id.clone());
+        }
+        built.push(BuiltLine {
+            kept: kept.id().clone(),
+            dropped: id.clone(),
+            moved: relations,
+        });
+    }
+    built
+}
+
+/// `relation` with `to` in place of every operand `from`; `None` where the
+/// relation does not serialize and read back.
+fn renamed(
+    relation: &SketchRelation<Planar>,
+    from: &SketchEntityId,
+    to: &SketchEntityId,
+) -> Option<SketchRelation<Planar>> {
+    fn rename(value: &mut serde_json::Value, from: &str, to: &str) {
+        match value {
+            serde_json::Value::String(text) if text == from => to.clone_into(text),
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    rename(item, from, to);
+                }
+            }
+            serde_json::Value::Object(fields) => {
+                for item in fields.values_mut() {
+                    rename(item, from, to);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut value = cadmpeg_core::serde_erase::to_json_value(relation).ok()?;
+    rename(&mut value, from.as_str(), to.as_str());
+    cadmpeg_core::serde_erase::json::from_value(value).ok()
+}
+
+/// The part of a curve carrier id that marks a line the decoder builds for
+/// a relation between two points.
+const SOLVER_LINE: &str = ":solver-line:";
+
+/// The helpers of one sketch that the design can leave out.
+#[derive(Debug, Default)]
+pub(in crate::design_v11) struct Helpers {
+    /// The helper records that no profile curve and no relation but those
+    /// of [`Self::relations`] names.
+    pub(in crate::design_v11) records: Vec<SketchEntityId>,
+    /// Those of [`Self::records`] that are point records of type 6 or 8
+    /// ([`Helper::PointType`]).
+    pub(in crate::design_v11) point_types: Vec<SketchEntityId>,
+    /// The points the decoder derived whose roles are all on those helper
+    /// curves.
+    pub(in crate::design_v11) derived: Vec<SketchEntityId>,
+    /// The native relations without a value that name a helper entity.
+    pub(in crate::design_v11) relations: Vec<SketchConstraintId>,
+}
+
+/// The helpers of a sketch: its helper entities that no profile curve of
+/// `uses` and no relation of `constraints` names other than a native
+/// relation without a value, and the points of `derived` whose roles are all
+/// on those helper curves.
+pub(super) fn sketch_helpers<'a>(
+    entities: &[&sketches::SketchEntity],
+    derived: impl Iterator<Item = &'a SketchEntity<Planar>>,
+    uses: &HashSet<&SketchEntityId>,
+    constraints: &[SketchConstraint<Planar>],
+) -> Helpers {
+    let candidates = entities
+        .iter()
+        .filter(|entity| entity.helper.is_some() && !uses.contains(entity.id()))
+        .map(|entity| entity.id().as_str())
+        .collect::<HashSet<_>>();
+    if candidates.is_empty() {
+        return Helpers::default();
+    }
+    let mut named = HashSet::new();
+    let mut relations = Vec::new();
+    for constraint in constraints {
+        let Ok(value) = cadmpeg_core::serde_erase::to_json_value(&constraint.relation) else {
+            return Helpers::default();
+        };
+        let mut mentioned = HashSet::new();
+        strings(&value, &mut mentioned);
+        if bare(&constraint.relation)
+            && mentioned
+                .iter()
+                .any(|text| candidates.contains(text.as_str()))
+        {
+            relations.push(constraint.id.clone());
+        } else {
+            named.extend(mentioned);
+        }
+    }
+    let free = |id: &SketchEntityId| !uses.contains(id) && !named.contains(id.as_str());
+    let helpers = entities
+        .iter()
+        .filter(|entity| entity.helper.is_some() && free(entity.id()))
+        .collect::<Vec<_>>();
+    let records = helpers
+        .iter()
+        .map(|entity| entity.id().clone())
+        .collect::<Vec<_>>();
+    let point_types = helpers
+        .iter()
+        .filter(|entity| entity.helper == Some(Helper::PointType))
+        .map(|entity| entity.id().clone())
+        .collect();
+    let curves = records.iter().collect::<HashSet<_>>();
+    let derived = derived
+        .filter(|point| {
+            !point.roles.is_empty()
+                && point.roles.iter().all(|role| curves.contains(&role.of))
+                && free(&point.id)
+        })
+        .map(|point| point.id.clone())
+        .collect();
+    Helpers {
+        records,
+        point_types,
+        derived,
+        relations,
+    }
+}
+
+/// Whether `relation` is a native relation without a value.
+fn bare(relation: &SketchRelation<Planar>) -> bool {
+    matches!(relation, SketchRelation::Native { values, .. } if values.is_empty())
+}
+
+/// Leave out of `design` the helpers of `helpers` that it holds and that
+/// nothing else in it names, the relations of `helpers.relations` that name
+/// only entities left out, and the roles on those entities. A helper stays
+/// where a relation still names it, where it holds a role on a curve that
+/// stays, and, for a point record of type 6 or 8, where a hole, a pattern, a
+/// sweep or a sheet metal feature picks its sketch as a whole. The entities and the relations left out.
+pub(in crate::design_v11) fn leave_out(
+    design: &mut Design,
+    helpers: &Helpers,
+) -> (Vec<SketchEntityId>, Vec<SketchConstraintId>) {
+    if helpers.records.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let candidates = helpers.relations.iter().collect::<HashSet<_>>();
+    let entities = std::mem::take(&mut design.sketch_entities);
+    let constraints = std::mem::take(&mut design.sketch_constraints);
+    let (bare, rest): (Vec<_>, Vec<_>) = constraints
+        .iter()
+        .partition(|constraint| candidates.contains(&constraint.id));
+    let rest = cadmpeg_core::serde_erase::to_json_value(&rest);
+    let value = cadmpeg_core::serde_erase::to_json_value(&*design);
+    let mentions = bare
+        .iter()
+        .map(|constraint| {
+            let value = cadmpeg_core::serde_erase::to_json_value(&constraint.relation).ok()?;
+            let mut mentioned = HashSet::new();
+            strings(&value, &mut mentioned);
+            Some((constraint.id.clone(), mentioned))
+        })
+        .collect::<Option<Vec<_>>>();
+    design.sketch_entities = entities;
+    design.sketch_constraints = constraints;
+    let (Ok(rest), Ok(value), Some(mentions)) = (rest, value, mentions) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut named = HashSet::new();
+    strings(&rest, &mut named);
+    strings(&value, &mut named);
+    let mut whole = HashSet::new();
+    for feature in value
+        .get("features")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let operation = &feature["definition"]["operation"];
+        if operation["kind"]
+            .as_str()
+            .is_some_and(|kind| POINT_CONSUMERS.contains(&kind))
+        {
+            picked_sketches(operation, &mut whole);
+        }
+    }
+    let point_types = helpers
+        .point_types
+        .iter()
+        .map(SketchEntityId::as_str)
+        .collect::<HashSet<_>>();
+    let ids = design
+        .sketch_entities
+        .iter()
+        .map(|entity| entity.id.as_str())
+        .collect::<HashSet<_>>();
+    let listed = helpers
+        .records
+        .iter()
+        .chain(&helpers.derived)
+        .map(SketchEntityId::as_str)
+        .collect::<HashSet<_>>();
+    let mut gone = design
+        .sketch_entities
+        .iter()
+        .filter(|entity| {
+            !(point_types.contains(entity.id.as_str()) && whole.contains(entity.sketch.as_str()))
+        })
+        .map(|entity| entity.id.as_str())
+        .filter(|id| listed.contains(id) && !named.contains(*id))
+        .collect::<HashSet<_>>();
+    let mut dropped = HashSet::new();
+    loop {
+        dropped.clear();
+        let mut kept = HashSet::new();
+        for (id, mentioned) in &mentions {
+            let operands = mentioned
+                .iter()
+                .map(String::as_str)
+                .filter(|text| ids.contains(text))
+                .collect::<Vec<_>>();
+            if !operands.is_empty() && operands.iter().all(|text| gone.contains(text)) {
+                dropped.insert(id.clone());
+            } else {
+                kept.extend(operands);
+            }
+        }
+        for entity in &design.sketch_entities {
+            let id = entity.id.as_str();
+            if gone.contains(id)
+                && entity
+                    .roles
+                    .iter()
+                    .any(|role| !gone.contains(role.of.as_str()))
+            {
+                kept.insert(id);
+            }
+        }
+        let before = gone.len();
+        gone.retain(|id| !kept.contains(id));
+        if gone.len() == before {
+            break;
+        }
+    }
+    if gone.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let gone = gone.into_iter().map(str::to_owned).collect::<HashSet<_>>();
+    design
+        .sketch_entities
+        .retain(|entity| !gone.contains(entity.id.as_str()));
+    for entity in &mut design.sketch_entities {
+        entity.roles.retain(|role| !gone.contains(role.of.as_str()));
+    }
+    design
+        .sketch_constraints
+        .retain(|constraint| !dropped.contains(&constraint.id));
+    (
+        helpers
+            .records
+            .iter()
+            .chain(&helpers.derived)
+            .filter(|id| gone.contains(id.as_str()))
+            .cloned()
+            .collect(),
+        helpers
+            .relations
+            .iter()
+            .filter(|id| dropped.contains(*id))
+            .cloned()
+            .collect(),
+    )
+}
+
+/// The operations that take the points of a sketch they pick as a whole:
+/// a hole's positions, a pattern's sketch points, a sweep's path and a sheet
+/// metal flange's sketch.
+const POINT_CONSUMERS: [&str; 4] = ["hole", "pattern", "sweep", "sheet_metal"];
+
+/// The sketches that a pick of `value` targets as a whole: each `target`
+/// of kind `sketch`, into `into`.
+fn picked_sketches(value: &serde_json::Value, into: &mut HashSet<String>) {
+    match value {
+        serde_json::Value::Array(items) => {
+            for item in items {
+                picked_sketches(item, into);
+            }
+        }
+        serde_json::Value::Object(fields) => {
+            if let Some(serde_json::Value::Object(target)) = fields.get("target") {
+                if let (Some("sketch"), Some(serde_json::Value::String(sketch))) = (
+                    target.get("kind").and_then(serde_json::Value::as_str),
+                    target.get("value"),
+                ) {
+                    into.insert(sketch.clone());
+                }
+            }
+            for item in fields.values() {
+                picked_sketches(item, into);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Every string and object key of `value`, into `into`.
+fn strings(value: &serde_json::Value, into: &mut HashSet<String>) {
+    match value {
+        serde_json::Value::String(text) => {
+            into.insert(text.clone());
+        }
+        serde_json::Value::Array(items) => items.iter().for_each(|item| strings(item, into)),
+        serde_json::Value::Object(fields) => {
+            for (key, item) in fields {
+                into.insert(key.clone());
+                strings(item, into);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{built_lines, leave_out, picked_sketches, repeats, Helpers};
+    use crate::design_read::sketches::{
+        self as read, Helper, SketchGeometry, SketchGeometryDefinition as Geometry,
+    };
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ops::sketch::{
+        AngleOperands, DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve,
+        SketchConstraint, SketchEntity, SketchRelation,
+    };
+    use cadmpeg_ir::design::options::NativeOptions;
+    use cadmpeg_ir::document::Design;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::{Angle, Length};
+    use cadmpeg_ir::units::FinitePoint2;
+
+    fn sketch() -> SketchId {
+        SketchId::mint("synthetic:test:sketch#helpers").unwrap()
+    }
+
+    fn entity_id(key: &str) -> SketchEntityId {
+        SketchEntityId::mint(format!("synthetic:test:entity#{key}")).unwrap()
+    }
+
+    fn relation_id(key: &str) -> SketchConstraintId {
+        SketchConstraintId::mint(format!("synthetic:test:relation#{key}")).unwrap()
+    }
+
+    fn point(key: &str, roles: Vec<EntityRole<Planar>>) -> SketchEntity<Planar> {
+        SketchEntity {
+            id: entity_id(key),
+            sketch: sketch(),
+            definition: EntityDefinition::Free(PlanarCurve::Point(FinitePoint2::ZERO)),
+            roles,
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        }
+    }
+
+    fn bare(key: &str, operands: &[&str]) -> SketchConstraint<Planar> {
+        SketchConstraint {
+            id: relation_id(key),
+            sketch: sketch(),
+            relation: SketchRelation::Native {
+                kind: cadmpeg_core::nonblank_literal!("synthetic:relation"),
+                operands: operands
+                    .iter()
+                    .map(|key| Operand::Entity(entity_id(key)))
+                    .collect(),
+                values: Vec::new(),
+            },
+            name: None,
+            active: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        }
+    }
+
+    /// A helper leaves with the relations without a value that name only
+    /// helpers; a relation that also names a kept entity keeps its helper.
+    #[test]
+    fn helpers_leave_with_the_relations_that_name_only_helpers() {
+        let mut design = Design::default();
+        let end = EntityRole {
+            of: entity_id("helper-a"),
+            role: DefiningRole::End,
+        };
+        design.sketch_entities = vec![
+            point("kept", vec![end]),
+            point("helper-a", Vec::new()),
+            point("helper-b", Vec::new()),
+        ];
+        design.sketch_constraints = vec![
+            bare("only-a", &["helper-a"]),
+            bare("b-and-kept", &["helper-b", "kept"]),
+        ];
+        let helpers = Helpers {
+            records: vec![entity_id("helper-a"), entity_id("helper-b")],
+            point_types: Vec::new(),
+            derived: Vec::new(),
+            relations: vec![relation_id("only-a"), relation_id("b-and-kept")],
+        };
+        let (entities, relations) = leave_out(&mut design, &helpers);
+        assert_eq!(entities, [entity_id("helper-a")]);
+        assert_eq!(relations, [relation_id("only-a")]);
+        let kept = design
+            .sketch_entities
+            .iter()
+            .map(|entity| entity.id.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(kept, [entity_id("kept"), entity_id("helper-b")]);
+        assert!(design.sketch_entities[0].roles.is_empty());
+        assert_eq!(design.sketch_constraints.len(), 1);
+    }
+
+    fn distance(a: &str, b: &str) -> SketchConstraint<Planar> {
+        SketchConstraint {
+            relation: SketchRelation::Distance {
+                a: Operand::Entity(entity_id(a)),
+                b: Operand::Entity(entity_id(b)),
+                along: None,
+                doubled: None,
+                value: Dimension::Literal(Length::new(100.0).unwrap()),
+            },
+            ..bare("distance", &[])
+        }
+    }
+
+    fn line(key: &str, start: [f64; 2], end: [f64; 2]) -> read::SketchEntity {
+        let [start, end] = [start, end].map(|[u, v]| Point2::new(u, v));
+        let geometry = SketchGeometry::try_from(Geometry::Line { start, end }).unwrap();
+        read::SketchEntity::new(entity_id(key), sketch(), geometry)
+    }
+
+    /// A line built for a relation leaves for the line record between the
+    /// same points, and its relations name the line record; a relation that
+    /// names both lines keeps the built line.
+    #[test]
+    fn a_built_line_leaves_for_the_line_record_between_its_points() {
+        let mut built = line("built", [0.0, 0.0], [0.0, 30.0]);
+        built.geometry_ref = Some("synthetic:test:relation#1:solver-line:2".to_owned());
+        let mut record = line("record", [0.0, 30.0], [0.0, 0.0]);
+        record.native_ref = Some("synthetic:test:record#1".to_owned());
+        let mut other = line("other", [10.0, 0.0], [10.0, 30.0]);
+        other.native_ref = Some("synthetic:test:record#2".to_owned());
+        let entities = [&built, &record, &other];
+        let mut constraints = vec![bare("distance", &["built", "other"])];
+        let moved = built_lines(&entities, |_| false, &mut constraints);
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].dropped, entity_id("built"));
+        assert_eq!(moved[0].kept, entity_id("record"));
+        assert_eq!(moved[0].moved, vec![relation_id("distance")]);
+        assert_eq!(constraints, vec![bare("distance", &["record", "other"])]);
+
+        let mut constraints = vec![distance("built", "other")];
+        assert_eq!(built_lines(&entities, |_| false, &mut constraints).len(), 1);
+        assert_eq!(constraints, vec![distance("record", "other")]);
+
+        let mut constraints = vec![bare("both", &["built", "record"])];
+        assert!(built_lines(&entities, |_| false, &mut constraints).is_empty());
+        assert_eq!(constraints, vec![bare("both", &["built", "record"])]);
+        let mut constraints = vec![bare("distance", &["built", "other"])];
+        assert!(
+            built_lines(&entities, |id| id == &entity_id("built"), &mut constraints).is_empty()
+        );
+    }
+
+    fn angle(a: &str, b: &str) -> SketchConstraint<Planar> {
+        SketchConstraint {
+            relation: SketchRelation::Angle {
+                between: AngleOperands::Between([
+                    Operand::Entity(entity_id(a)),
+                    Operand::Entity(entity_id(b)),
+                ]),
+                sector: None,
+                value: Dimension::Literal(Angle::new(0.5).unwrap()),
+            },
+            ..bare("angle", &[])
+        }
+    }
+
+    /// An angle on a built line moves to a line record that runs the same
+    /// way, and keeps the built line where the record runs the other way.
+    #[test]
+    fn an_angle_moves_only_to_a_line_record_in_its_direction() {
+        let mut built = line("built", [0.0, 0.0], [0.0, 30.0]);
+        built.geometry_ref = Some("synthetic:test:relation#1:solver-line:2".to_owned());
+        let mut other = line("other", [10.0, 0.0], [20.0, 30.0]);
+        other.native_ref = Some("synthetic:test:record#2".to_owned());
+        for (record_ends, moves) in [
+            ([[0.0, 0.0], [0.0, 30.0]], true),
+            ([[0.0, 30.0], [0.0, 0.0]], false),
+        ] {
+            let mut record = line("record", record_ends[0], record_ends[1]);
+            record.native_ref = Some("synthetic:test:record#1".to_owned());
+            let entities = [&built, &record, &other];
+            let mut constraints = vec![angle("built", "other")];
+            let moved = built_lines(&entities, |_| false, &mut constraints);
+            assert_eq!(moved.len(), usize::from(moves));
+            let expected = if moves { "record" } else { "built" };
+            assert_eq!(constraints, vec![angle(expected, "other")]);
+        }
+    }
+
+    /// A state `0` line repeats a state `1` line record of the same ends,
+    /// but never a helper record.
+    #[test]
+    fn a_state_zero_line_repeats_no_helper() {
+        let ends = vec![
+            "synthetic:test:point#1".to_owned(),
+            "synthetic:test:point#2".to_owned(),
+        ];
+        let mut dropped = line("state-0", [0.0, 0.0], [0.0, 30.0]);
+        dropped.native_ref = Some("synthetic:test:record#1".to_owned());
+        dropped.endpoint_refs.clone_from(&ends);
+        let mut kept = line("state-1", [0.0, 0.0], [0.0, 30.0]);
+        kept.native_ref = Some("synthetic:test:record#2".to_owned());
+        kept.endpoint_refs = ends;
+        let outside = std::collections::HashSet::from([entity_id("state-0")]);
+        let repeated = repeats(&[&dropped, &kept], &outside, |_| false, &mut Vec::new());
+        assert_eq!(repeated.len(), 1);
+        assert_eq!(repeated[0].kept, entity_id("state-1"));
+        kept.helper = Some(Helper::Stated);
+        assert!(repeats(&[&dropped, &kept], &outside, |_| false, &mut Vec::new()).is_empty());
+    }
+
+    /// A helper point record that holds a role on a curve that stays stays
+    /// with it.
+    #[test]
+    fn a_helper_point_on_a_curve_that_stays_stays() {
+        let mut design = Design::default();
+        let end = EntityRole {
+            of: entity_id("curve"),
+            role: DefiningRole::End,
+        };
+        design.sketch_entities = vec![point("curve", Vec::new()), point("helper", vec![end])];
+        let helpers = Helpers {
+            records: vec![entity_id("helper")],
+            point_types: Vec::new(),
+            derived: Vec::new(),
+            relations: Vec::new(),
+        };
+        let (entities, _) = leave_out(&mut design, &helpers);
+        assert!(entities.is_empty());
+        assert_eq!(design.sketch_entities.len(), 2);
+    }
+
+    /// The targets of kind `sketch` are the sketches picked as a whole; a
+    /// sketch feature's own operation is no pick.
+    #[test]
+    fn picked_sketches_are_the_sketch_targets_of_picks() {
+        let value = cadmpeg_core::json!({
+            "features": [
+                {"operation": {"kind": "sketch", "value": "s1"}},
+                {"picks": [{"target": {"kind": "sketch", "value": "s2"}},
+                           {"target": {"kind": "sketch_entity", "value": "e1"}}]}
+            ]
+        });
+        let mut whole = std::collections::HashSet::new();
+        picked_sketches(&value, &mut whole);
+        assert_eq!(whole, std::collections::HashSet::from(["s2".to_owned()]));
+    }
+
+    /// A derived point on a helper curve that a relation keeps stays with
+    /// it.
+    #[test]
+    fn a_derived_point_stays_with_a_helper_curve_that_stays() {
+        let mut design = Design::default();
+        let on = |of: &str| EntityRole {
+            of: entity_id(of),
+            role: DefiningRole::End,
+        };
+        design.sketch_entities = vec![
+            point("helper-curve", Vec::new()),
+            point("derived", vec![on("helper-curve")]),
+            point("kept", Vec::new()),
+        ];
+        design.sketch_constraints = vec![bare("curve-and-kept", &["helper-curve", "kept"])];
+        let helpers = Helpers {
+            records: vec![entity_id("helper-curve")],
+            point_types: Vec::new(),
+            derived: vec![entity_id("derived")],
+            relations: vec![relation_id("curve-and-kept")],
+        };
+        let (entities, relations) = leave_out(&mut design, &helpers);
+        assert!(entities.is_empty() && relations.is_empty());
+        assert_eq!(design.sketch_entities.len(), 3);
+        assert_eq!(design.sketch_entities[1].roles.len(), 1);
+    }
+}

@@ -186,12 +186,20 @@ pub(crate) struct CachedLaneContext<'cache, 'frames> {
 }
 
 impl CachedLaneContext<'_, '_> {
-    /// The `sgSketch` plane pointers the archive walk of `lane` read.
-    pub(crate) fn sketch_planes(
-        &self,
-        lane: &FeatureInputLane,
-    ) -> &[crate::carchive::reader::SketchPlanePointer] {
-        self.exact.map_or(&[], |exact| exact.planes(&lane.id))
+    /// The `sgSketch` plane pointers and the map-index classes that the
+    /// archive walk of `lane` read, and where it stopped. A lane that no walk
+    /// read stops at its start.
+    pub(crate) fn walk(&self, lane: &FeatureInputLane) -> super::holes::LaneWalk<'_> {
+        let tags = self.exact.and_then(|exact| exact.known_tags(&lane.id));
+        let stop = if tags.is_some() {
+            self.exact.and_then(|exact| exact.walk_stop(&lane.id))
+        } else {
+            Some(crate::carchive::WalkStop::unread(&lane.native_payload))
+        };
+        super::holes::LaneWalk {
+            pointers: self.exact.map_or(&[][..], |exact| exact.planes(&lane.id)),
+            classes: super::reference_geometry::WalkedClasses { tags, stop },
+        }
     }
 }
 

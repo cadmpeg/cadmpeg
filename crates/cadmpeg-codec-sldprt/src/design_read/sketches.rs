@@ -215,6 +215,20 @@ pub(crate) struct SketchEntityUse {
     pub(crate) reversed: bool,
 }
 
+/// Why a record of a sketch is no entity of the sketch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Helper {
+    /// A text's record; a point record whose selector has bit 0 set; or a
+    /// point record of type 2 or 19. Such a point stays a point of the sketch
+    /// where a curve that stays ends or centres on it.
+    Stated,
+    /// A point record of type 6 or 8 (open item EV-253): no point of the
+    /// sketch where no curve that stays ends or centres on it, nothing names
+    /// it, and no hole, pattern, sweep or sheet metal feature picks the
+    /// whole sketch.
+    PointType,
+}
+
 /// A point or a curve of a planar sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchEntity {
@@ -231,6 +245,9 @@ pub(crate) struct SketchEntity {
     pub(crate) endpoint_refs: Vec<String>,
     /// The id of the center record of an arc or a circle.
     pub(crate) center_ref: Option<String>,
+    /// Whether the record states a helper that is no sketch entity of its
+    /// own (`docs/formats/sldprt.md` §2.3), and on what evidence.
+    pub(crate) helper: Option<Helper>,
     pub(crate) geometry: SketchGeometry,
 }
 
@@ -246,6 +263,7 @@ impl SketchEntity {
             geometry_ref: None,
             endpoint_refs: Vec::new(),
             center_ref: None,
+            helper: None,
             geometry,
         }
     }

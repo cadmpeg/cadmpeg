@@ -163,6 +163,7 @@ fn run_design(policy: &DecodePolicy) -> Result<(), CodecError> {
             pmi_dimensions: &[],
             length_unit: None,
             nodes: &[],
+            walked_starts: &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
         },
     )?;
     let configuration = &configurations[0];
@@ -319,6 +320,7 @@ fn configuration_projection_cap_leaves_later_configurations_empty() -> Result<()
         pmi_dimensions: &[],
         length_unit: None,
         nodes: &[],
+        walked_starts: &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
     };
 
     let uncapped = super::project_configuration_design_states_within(

@@ -2032,7 +2032,7 @@ pub(crate) mod reference_plane_data_head {
 /// Spec §2. Record length 121 B.
 ///
 /// ```text
-/// Offsets begin immediately after the `moConstraintCoincLineAtAnglePlaneRefplaneData_c`, `moConstraintCoincLinePerpPlaneRefplaneData_c`, `moFacePtRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name.
+/// Offsets begin immediately after the `moConstraintCoincLineAtAnglePlaneRefplaneData_c`, `moConstraintCoincLinePerpPlaneRefplaneData_c`, `moFacePtRefPlnData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name, or after the class token of a `moFaceRefPlnData_c` object.
 /// ```
 pub(crate) mod constructed_reference_plane_matrix_frame {
     /// Record length in bytes. Spec §2.
@@ -2052,7 +2052,7 @@ pub(crate) mod constructed_reference_plane_matrix_frame {
 /// Spec §2. Record length 81 B.
 ///
 /// ```text
-/// Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name.
+/// Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name, or after the class token of a `moFaceRefPlnData_c` object.
 /// ```
 pub(crate) mod constructed_reference_plane_minimal_frame {
     /// Record length in bytes. Spec §2.
@@ -2384,13 +2384,13 @@ pub(crate) mod revolution_turn_block {
 /// Spec §2. Record length 57 B.
 ///
 /// ```text
-/// Offsets begin at the tail, the last seven values of an moLineRef_w scalar record and the zero byte after them.
+/// Offsets begin at the tail, the last seven values of an moLineRef_w scalar record and the zero byte after them. The tail states a segment of the line: its length, its start and its direction.
 /// ```
 pub(crate) mod revolution_line_reference_record_tail {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 57;
-    /// Offset of `scalar` (`f64`, little-endian). Spec §2.
-    pub(crate) const SCALAR: usize = 0;
+    /// Offset of `length` (`f64`, little-endian). Spec §2.
+    pub(crate) const LENGTH: usize = 0;
     /// Offset of `point` (`f64[3]`, little-endian). Spec §2.
     pub(crate) const POINT: usize = 8;
     /// Offset of `direction` (`f64[3]`, little-endian). Spec §2.

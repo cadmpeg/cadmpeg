@@ -231,6 +231,11 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             match context.sweep_paths.get(&reader.record.id) {
                 Some(SweepPath::Planar(ids)) => {
                     let picks = ids.iter().map(|id| {
+                        let id = context
+                            .merged
+                            .iter()
+                            .find(|(dropped, _)| dropped.id == *id)
+                            .map_or(id, |(_, kept)| kept);
                         context
                             .entities
                             .iter()
