@@ -473,7 +473,8 @@ impl<'a> Object<'a> {
             .min();
         if let Some(declaration) = declaration {
             let word = usize::try_from(declaration)
-                .ok()?
+                .ok()
+                .filter(|declaration| *declaration < block)?
                 .checked_sub(reverse_flags::LEN)?;
             return flag_word(payload, word);
         }
@@ -486,21 +487,25 @@ impl<'a> Object<'a> {
     }
 
     /// The one or two directions of the linear pattern. One or two line
-    /// blocks in the interval give the lines of the directions in order, with
-    /// the reverse flags before the first direction's reference; otherwise
-    /// the line references or display dimensions give the directions without
-    /// a sense.
+    /// blocks in the interval, with the reverse flags and the head of the
+    /// first direction's reference before the first block, give the lines of
+    /// the directions in order and their flags. Otherwise the framed line
+    /// references or the display dimensions give the directions without a
+    /// flag.
     fn directions(&self) -> Vec<PatternDirection> {
         let payload = &self.lane.native_payload;
         let blocks = line_blocks(payload, self.start, self.end);
-        if let Some(first) = blocks.first().filter(|_| blocks.len() <= 2) {
-            let flags = self.reverse_flags(first.start);
+        let flags = blocks
+            .first()
+            .filter(|_| blocks.len() <= 2)
+            .and_then(|first| self.reverse_flags(first.start));
+        if let Some(flags) = flags {
             return blocks
                 .iter()
-                .zip([0, 1])
-                .map(|(block, index)| PatternDirection {
+                .zip(flags)
+                .map(|(block, reversed)| PatternDirection {
                     line: without_rounding(block.direction),
-                    reversed: flags.map(|flags| flags[index]),
+                    reversed: Some(reversed),
                 })
                 .collect();
         }

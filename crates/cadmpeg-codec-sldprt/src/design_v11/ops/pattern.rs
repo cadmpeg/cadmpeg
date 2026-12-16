@@ -217,7 +217,7 @@ impl Reader<'_> {
             }
             spaced.sides = Some(RunSides::One);
         }
-        if resolved.is_some() && self.out.assumed_senses.last() != Some(&self.feature.id) {
+        if reversed.is_some() && self.out.assumed_senses.last() != Some(&self.feature.id) {
             self.out.assumed_senses.push(self.feature.id.clone());
         }
         LinearRun {

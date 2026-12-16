@@ -152,7 +152,13 @@ fn pattern(
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.patterns = &walked;
     let record = &native.feature_histories[0].features[1];
-    let assumed_sense = matches!(stored.operands.directions.len(), 1 | 2);
+    let assumed_sense = matches!(stored.operands.directions.len(), 1 | 2)
+        && (stored.reverse.is_some()
+            || stored
+                .operands
+                .directions
+                .iter()
+                .any(|direction| direction.reversed.is_some()));
     let mut operands = stored.operands;
     if stored.plane_source {
         operands

@@ -319,40 +319,39 @@ fn a_declared_reference_anchors_the_flag_word() {
         .at(340, &block(2, 8, [1.0, 0.0, 0.0]))
         .directions();
     assert_eq!(directions, [direction(UnitVector3::X_AXIS, Some(true))]);
-    // Where no flag word precedes the declaration, no sense is read, though
-    // the interval holds a reference head.
+    // Where no flag word precedes the declaration, the line block gives no
+    // direction, though the interval holds a reference head.
     let directions = Part::new("moLPattern_c")
         .at(260, &declared_head(1, 1))
         .declared(270)
         .at(300, &head(1, 0))
-        .at(360, &block(2, 8, [1.0, 0.0, 0.0]))
+        .at(360, &block(3, 20, [0.0, 1.0, 0.0]))
         .directions();
-    assert_eq!(directions, [direction(UnitVector3::X_AXIS, None)]);
+    assert!(directions.is_empty());
 }
 
 #[test]
-fn the_flag_word_is_the_one_reference_head_before_the_first_line_block() {
-    let unread = [direction(UnitVector3::X_AXIS, None)];
+fn a_line_block_gives_a_direction_only_after_one_reference_head() {
     let directions = Part::new("moLPattern_c")
         .at(260, &head(1, 0))
         .at(320, &head(0, 0))
-        .at(390, &block(2, 8, [1.0, 0.0, 0.0]))
+        .at(390, &block(3, 20, [0.0, 1.0, 0.0]))
         .directions();
-    assert_eq!(directions, unread);
+    assert!(directions.is_empty());
     let directions = Part::new("moLPattern_c")
         .at(260, &head(1, 0))
-        .at(680, &block(2, 8, [1.0, 0.0, 0.0]))
+        .at(680, &block(3, 20, [0.0, 1.0, 0.0]))
         .directions();
-    assert_eq!(directions, unread);
+    assert!(directions.is_empty());
     let mut unequal = head(1, 0);
     let last = unequal.len() - 1;
     unequal[last] = 8;
     for bytes in [unequal, head(2, 0), head(0xff, 0)] {
         let directions = Part::new("moLPattern_c")
             .at(260, &bytes)
-            .at(340, &block(2, 8, [1.0, 0.0, 0.0]))
+            .at(340, &block(3, 20, [0.0, 1.0, 0.0]))
             .directions();
-        assert_eq!(directions, unread);
+        assert!(directions.is_empty());
     }
 }
 
@@ -379,6 +378,18 @@ fn more_than_two_line_blocks_leave_the_directions_to_the_other_readers() {
             direction(UnitVector3::Y_AXIS, None)
         ]
     );
+}
+
+#[test]
+fn a_line_block_before_the_reference_head_leaves_the_directions_to_the_framed_readers() {
+    // A handle run, zero bytes and a unit tail before the flag word and with
+    // no reference head of its own.
+    let directions = Part::new("moLPattern_c")
+        .at(260, &block(3, 20, [0.0, 1.0, 0.0]))
+        .at(360, &head(1, 0))
+        .at(440, &compact_block([1.0, 0.0, 0.0]))
+        .directions();
+    assert_eq!(directions, [direction(UnitVector3::X_AXIS, None)]);
 }
 
 #[test]

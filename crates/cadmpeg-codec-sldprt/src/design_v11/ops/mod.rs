@@ -52,8 +52,8 @@ pub(super) struct Out {
     /// The linear and mirror patterns whose seeds the copy identities of
     /// their seed faces name.
     copied_seeds: Vec<FeatureId>,
-    /// The linear patterns with a resolved direction, whose sense the decoder
-    /// assumes.
+    /// The linear patterns with a direction whose reverse flag the decoder
+    /// applies, under an assumed sense.
     assumed_senses: Vec<FeatureId>,
     /// The fields whose value no record of their feature stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
