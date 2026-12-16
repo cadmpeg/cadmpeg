@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_ir::design::construction::{
-    AxisValue, Construction, ConstructionKind, InputReference, PostStep,
+    kinds, AnyConstruction, AxisValue, Construction, ConstructionKind, CurveValue, InputReference,
+    PostStep, Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -50,8 +51,10 @@ struct Stored<'a> {
     operands: PatternOperands<'a>,
     /// The names of its seed list.
     seeds: Vec<Option<&'a str>>,
-    /// The tail of its axis: a value, a point in metres and a direction.
+    /// The tail of its axis: a length, a point in metres and a direction.
     axis: Option<[f64; 7]>,
+    /// Whether its axis reference is an `moLineRef_w`.
+    axis_line: bool,
     plane_source: bool,
     body_sources: Option<(usize, usize)>,
     body_carrier: Option<PatternBodyCarrier>,
@@ -143,6 +146,7 @@ fn pattern(
         axis: stored.axis.map(|tail| (tail, 0)),
         body_sources: stored.body_sources,
         body_carrier: stored.body_carrier,
+        axis_line: stored.axis_line,
         axis_reference: stored.axis_reference,
         mirror_plane: None,
         reverse: stored.reverse,
@@ -240,6 +244,78 @@ fn reference_unread<K: ConstructionKind>(construction: &Construction<K>) -> bool
 }
 
 const AXIS: [f64; 7] = [0.0, 0.0, 0.005, 0.0, 0.0, 0.0, 1.0];
+
+fn point(x: f64, y: f64, z: f64) -> FinitePoint3 {
+    FinitePoint3::new(Point3::new(x, y, z)).unwrap()
+}
+
+/// The relation, the line and the sense of a construction whose one input is
+/// a `Whole` relation to a built line.
+fn built_line<K: ConstructionKind>(
+    construction: &Construction<K>,
+) -> (&Relation, &Construction<kinds::Curve>, Option<bool>) {
+    let [input] = &construction.inputs[..] else {
+        panic!("one input");
+    };
+    let Some(InputReference::Built(built)) = &input.reference else {
+        panic!("a built reference");
+    };
+    let AnyConstruction::Curve(line) = &**built else {
+        panic!("a built line");
+    };
+    let role = input.role.as_ref().expect("a role");
+    assert_eq!(role.subject, Subject::Whole);
+    (&role.relation, line, input.reversed)
+}
+
+#[test]
+fn the_segment_of_an_axis_line_is_the_built_reference_of_a_circular_axis() {
+    let stored = Stored {
+        seeds: vec![Some("Sketch1")],
+        axis: Some([0.01, 0.0, 0.005, 0.0, 0.0, 0.0, 1.0]),
+        axis_line: true,
+        axis_reference: Some(88),
+        ..Stored::default()
+    };
+    let dimensions = [("D1", "6"), ("D3", "360°")];
+    pattern("moCirPattern_c", &dimensions, stored, |pattern, _, _| {
+        let PatternLayout::Circular(layout) = &pattern.layout else {
+            panic!("the layout is circular");
+        };
+        let (relation, line, reversed) = built_line(&layout.axis);
+        assert_eq!(relation, &Relation::Coincident);
+        assert_eq!(reversed, Some(false));
+        assert_eq!(
+            line.resolved,
+            Some(CurveValue::Segment {
+                start: point(0.0, 5.0, 0.0),
+                end: point(0.0, 5.0, 10.0),
+            })
+        );
+        let [input] = &line.inputs[..] else {
+            panic!("the line has one input");
+        };
+        assert_eq!(
+            input.role.as_ref().map(|role| &role.relation),
+            Some(&Relation::Coincident)
+        );
+        let Some(InputReference::Picks(selection)) = &input.reference else {
+            panic!("the line picks the axis reference");
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("the pick is named");
+        };
+        assert!(picks
+            .as_slice()
+            .iter()
+            .all(|picked| matches!(picked.target, PickTarget::Native { .. })
+                && picked.native.is_some()));
+        assert_eq!(
+            layout.axis.resolved.as_ref().map(|axis| axis.origin),
+            Some(point(0.0, 5.0, 0.0))
+        );
+    });
+}
 
 #[test]
 fn a_full_turn_spreads_the_count_of_a_circular_pattern_over_the_turn() {
@@ -364,6 +440,7 @@ fn the_dimensions_of_a_linear_pattern_hold_its_two_runs() {
             directions: vec![PatternDirection {
                 line: x(),
                 reversed: None,
+                segment: None,
             }],
             ..PatternOperands::default()
         },
@@ -777,6 +854,7 @@ fn a_mirror_plane_names_its_walked_datum_plane() {
         mirror_plane: Some(8),
         reverse: None,
         body_sources: None,
+        axis_line: false,
         axis_reference: None,
         body_carrier: None,
         other_sources: false,
@@ -835,6 +913,7 @@ fn a_reverse_flag_turns_the_run_against_its_line() {
     let direction = |reversed| PatternDirection {
         line: x(),
         reversed: Some(reversed),
+        segment: None,
     };
     let stored = Stored {
         operands: PatternOperands {
@@ -868,6 +947,81 @@ fn a_reverse_flag_turns_the_run_against_its_line() {
 }
 
 #[test]
+fn an_unread_flag_leaves_the_sense_to_the_line_of_a_run_unstated() {
+    let segment = (point(5.0, 2.0, 0.0), point(25.0, 2.0, 0.0));
+    let stored = Stored {
+        operands: PatternOperands {
+            directions: vec![PatternDirection {
+                line: x(),
+                reversed: None,
+                segment: Some(segment),
+            }],
+            ..PatternOperands::default()
+        },
+        ..Stored::default()
+    };
+    pattern(
+        "moLPattern_c",
+        &[("D1", "3"), ("D3", "10")],
+        stored,
+        |pattern, _, _| {
+            let [Some(first), None] = runs(pattern) else {
+                panic!("the layout has one run");
+            };
+            let (relation, _, reversed) = built_line(&first.direction);
+            assert_eq!(relation, &Relation::Parallel);
+            assert_eq!(reversed, None);
+            assert!(first.direction.after.is_empty());
+        },
+    );
+}
+
+#[test]
+fn the_segment_of_a_direction_line_is_the_built_reference_of_its_run() {
+    let segment = (point(5.0, 2.0, 0.0), point(25.0, 2.0, 0.0));
+    let stored = Stored {
+        operands: PatternOperands {
+            directions: vec![PatternDirection {
+                line: x(),
+                reversed: Some(true),
+                segment: Some(segment),
+            }],
+            ..PatternOperands::default()
+        },
+        ..Stored::default()
+    };
+    pattern(
+        "moLPattern_c",
+        &[("D1", "3"), ("D3", "10")],
+        stored,
+        |pattern, _, _| {
+            let [Some(first), None] = runs(pattern) else {
+                panic!("the layout has one run");
+            };
+            let (relation, line, reversed) = built_line(&first.direction);
+            assert_eq!(relation, &Relation::Parallel);
+            assert_eq!(reversed, Some(false));
+            assert_eq!(
+                line.resolved,
+                Some(CurveValue::Segment {
+                    start: segment.0,
+                    end: segment.1,
+                })
+            );
+            assert!(reference_unread(line));
+            assert_eq!(
+                first.direction.after,
+                [PostStep::Flip(Dimension::Literal(true))]
+            );
+            assert_eq!(
+                first.direction.resolved.map(Vector3::from),
+                Some(Vector3::new(-1.0, 0.0, 0.0))
+            );
+        },
+    );
+}
+
+#[test]
 fn the_walked_reverse_flags_take_precedence_over_the_lane_flags() {
     let stored = Stored {
         operands: PatternOperands {
@@ -875,10 +1029,12 @@ fn the_walked_reverse_flags_take_precedence_over_the_lane_flags() {
                 PatternDirection {
                     line: x(),
                     reversed: Some(false),
+                    segment: None,
                 },
                 PatternDirection {
                     line: x(),
                     reversed: None,
+                    segment: None,
                 },
             ],
             ..PatternOperands::default()

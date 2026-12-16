@@ -332,6 +332,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
                 parameters: Vec::new(),
                 axis: None,
                 body_sources: None,
+                axis_line: false,
                 axis_reference: None,
                 body_carrier: None,
                 other_sources: false,
@@ -515,7 +516,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
             if flag > 1 {
                 return Err(bad("cirpattern flag byte"));
             }
-            reader.note_pattern_axis(&tail, flag);
+            reader.note_pattern_axis(&tail, flag, ax.class() == Some("moLineRef_w"));
             if !ax.is_null() {
                 reader.note_pattern_axis_reference(axis_at);
             }

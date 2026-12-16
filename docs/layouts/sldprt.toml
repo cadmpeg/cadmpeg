@@ -9997,28 +9997,28 @@ section = "2"
 anchor = "The record ends with its tail"
 size = 57
 endianness = "little"
-note = "Offsets begin at the tail, the last seven values of an moLineRef_w scalar record and the zero byte after them."
+note = "Offsets begin at the tail, the last seven values of an moLineRef_w scalar record and the zero byte after them. The tail states a segment of the line: its length, its start and its direction."
 
 [[record.field]]
-name = "scalar"
+name = "length"
 offset = 0
 type = "f64"
 source = "spec"
-anchor = "one positive scalar at tail offset `+0`"
+anchor = "the length of a segment of the line in metres, a positive value, at tail offset `+0`"
 
 [[record.field]]
 name = "point"
 offset = 8
 type = "f64[3]"
 source = "spec"
-anchor = "a point on the axis in metres at tail offset `+8`"
+anchor = "the start of the segment, a point on the axis in metres, at tail offset `+8`"
 
 [[record.field]]
 name = "direction"
 offset = 32
 type = "f64[3]"
 source = "spec"
-anchor = "the unit axis direction at tail offset `+32`"
+anchor = "the unit axis direction, from the start of the segment to its end, at tail offset `+32`"
 
 [[record.field]]
 name = "zero"

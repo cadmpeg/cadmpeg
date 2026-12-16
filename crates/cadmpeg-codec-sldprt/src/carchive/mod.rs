@@ -122,6 +122,9 @@ pub(crate) struct PatternSeeds {
     pub(crate) parameters: Vec<reader::ParameterRecord>,
     /// A circular pattern's axis tail: its seven f64 and the byte after them.
     pub(crate) axis: Option<([f64; 7], u8)>,
+    /// Whether the circular pattern's axis reference is an `moLineRef_w`,
+    /// whose tail states a segment of its line.
+    pub(crate) axis_line: bool,
     /// Whether the pattern's object holds a seed identity record or a
     /// temporary-axis carrier.
     pub(crate) other_sources: bool,
@@ -161,6 +164,7 @@ fn pattern_seeds(
             axis: list.axis,
             other_sources: list.other_sources,
             body_sources: list.body_sources,
+            axis_line: list.axis_line,
             axis_reference: list.axis_reference,
             body_carrier: list.body_carrier.clone(),
             mirror_plane: list.mirror_plane.and_then(|plane| plane.feature),

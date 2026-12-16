@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::{mirror_plane_tail_end, pattern_operands, PatternDirection, PatternOperands};
 use crate::records::{
@@ -239,7 +239,8 @@ fn declared_head(first: u8, second: u8) -> Vec<u8> {
 }
 
 /// A line block with `handles` handle words and `lead` zero bytes before a
-/// tail whose line runs along `direction`, and the token after it.
+/// tail whose segment of 0.02 m starts at (0, 0.01, 0) m and runs along
+/// `direction`.
 fn block(handles: usize, lead: usize, direction: [f64; 3]) -> Vec<u8> {
     let mut bytes = HANDLE.repeat(handles);
     bytes.extend(0_u32.to_le_bytes());
@@ -253,7 +254,25 @@ fn block(handles: usize, lead: usize, direction: [f64; 3]) -> Vec<u8> {
 }
 
 fn direction(line: UnitVector3, reversed: Option<bool>) -> PatternDirection {
-    PatternDirection { line, reversed }
+    PatternDirection {
+        line,
+        reversed,
+        segment: None,
+    }
+}
+
+/// The direction of a line block of [`block`], with the segment of its tail
+/// in millimetres.
+fn lined(line: UnitVector3, reversed: Option<bool>) -> PatternDirection {
+    let point = |x: f64, y: f64, z: f64| FinitePoint3::new(Point3::new(x, y, z)).unwrap();
+    let Vector3 { x, y, z } = *line.as_raw();
+    PatternDirection {
+        segment: Some((
+            point(0.0, 10.0, 0.0),
+            point(20.0 * x, 10.0 + 20.0 * y, 20.0 * z),
+        )),
+        ..direction(line, reversed)
+    }
 }
 
 fn y_down() -> UnitVector3 {
@@ -270,10 +289,34 @@ fn the_line_blocks_give_the_directions_in_order_with_their_flags() {
     assert_eq!(
         directions,
         [
-            direction(UnitVector3::X_AXIS, Some(true)),
-            direction(y_down(), Some(false))
+            lined(UnitVector3::X_AXIS, Some(true)),
+            lined(y_down(), Some(false))
         ]
     );
+}
+
+#[test]
+fn a_line_block_keeps_the_segment_of_its_tail_after_one_or_two_zero_values() {
+    for lead in [8, 16] {
+        let directions = Part::new("moLPattern_c")
+            .at(260, &head(0, 0))
+            .at(340, &block(2, lead, [0.0, 0.0, -1.0]))
+            .directions();
+        let down = UnitVector3::new(Vector3::new(0.0, 0.0, -1.0)).unwrap();
+        assert_eq!(directions, [lined(down, Some(false))]);
+    }
+}
+
+#[test]
+fn lanes_that_disagree_on_a_segment_leave_it_unread() {
+    let mut known = vec![lined(UnitVector3::X_AXIS, Some(false))];
+    super::merge_directions(&mut known, vec![lined(UnitVector3::X_AXIS, Some(false))]);
+    assert_eq!(known, [lined(UnitVector3::X_AXIS, Some(false))]);
+    super::merge_directions(
+        &mut known,
+        vec![direction(UnitVector3::X_AXIS, Some(false))],
+    );
+    assert_eq!(known, [direction(UnitVector3::X_AXIS, Some(false))]);
 }
 
 #[test]
@@ -286,8 +329,8 @@ fn opposite_directions_on_one_line_stay_two_directions() {
     assert_eq!(
         directions,
         [
-            direction(UnitVector3::X_AXIS, Some(false)),
-            direction(UnitVector3::X_AXIS, Some(true))
+            lined(UnitVector3::X_AXIS, Some(false)),
+            lined(UnitVector3::X_AXIS, Some(true))
         ]
     );
 }
@@ -308,7 +351,7 @@ fn a_reference_head_can_hold_long_instance_tokens() {
         .at(260, &bytes)
         .at(340, &block(2, 8, [1.0, 0.0, 0.0]))
         .directions();
-    assert_eq!(directions, [direction(UnitVector3::X_AXIS, Some(true))]);
+    assert_eq!(directions, [lined(UnitVector3::X_AXIS, Some(true))]);
 }
 
 #[test]
@@ -318,7 +361,7 @@ fn a_declared_reference_anchors_the_flag_word() {
         .declared(266)
         .at(340, &block(2, 8, [1.0, 0.0, 0.0]))
         .directions();
-    assert_eq!(directions, [direction(UnitVector3::X_AXIS, Some(true))]);
+    assert_eq!(directions, [lined(UnitVector3::X_AXIS, Some(true))]);
     // Where no flag word precedes the declaration, the line block gives no
     // direction, though the interval holds a reference head.
     let directions = Part::new("moLPattern_c")
