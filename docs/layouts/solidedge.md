@@ -1249,10 +1249,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-
-Unstated regions:
-
-- `0..24` (24 B): Inserted fields.
+| 0 | 24 | `inserted` | `bytes[24]` | little | spec | The slots from offset 492 on are 24 bytes later |
 
 ## `flange_offset_extension`
 
@@ -1265,10 +1262,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-
-Unstated regions:
-
-- `0..44` (44 B): Inserted fields.
+| 0 | 44 | `inserted` | `bytes[44]` | little | spec | and 44 bytes later where the extent kind is |
 
 ## `hem_slots`
 
