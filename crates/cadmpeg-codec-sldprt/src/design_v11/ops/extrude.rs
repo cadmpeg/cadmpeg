@@ -316,6 +316,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     if stored.is_none()
         && spec.is_some_and(|spec| spec.reversed == Some(true))
         && !matches!(op, Some(BooleanOp::Join))
+        && sided
         && !cut
     {
         reader.unread("the side of a reversed cut");

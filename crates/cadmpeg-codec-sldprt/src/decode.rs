@@ -4858,6 +4858,7 @@ fn project_design_history(
             pmi_dimensions,
             length_unit,
             nodes: &nodes,
+            walked_starts,
         },
     )?;
     if projection.unprojected > 0 {

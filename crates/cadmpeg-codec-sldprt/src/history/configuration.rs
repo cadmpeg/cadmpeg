@@ -44,8 +44,9 @@ pub(crate) enum HistoryEnrichment<'a> {
     /// Decode path: includes `enrich_history_hole_constructions`, and reads
     /// the start objects by the start class tags of the lane walks.
     Read(&'a crate::resolved_features::extrusion_start::WalkedStartTags),
-    /// Write path and configuration reprojection: omits hole constructions.
-    Write,
+    /// Configuration reprojection: omits hole constructions, and reads the
+    /// start objects by the same walked start class tags as the decode path.
+    Write(&'a crate::resolved_features::extrusion_start::WalkedStartTags),
 }
 
 /// Semantic-projection mode of `resolved_features::parameters::enrich_history_parameters`
@@ -86,11 +87,7 @@ pub(crate) fn enrich_history_semantic(
     mode: HistoryEnrichment<'_>,
     length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
 ) -> Result<(Datums, Vec<cadmpeg_ir::report::loss::LossNote>), cadmpeg_core::CodecError> {
-    let unwalked = crate::resolved_features::extrusion_start::WalkedStartTags::default();
-    let walked = match mode {
-        HistoryEnrichment::Read(walked) => walked,
-        HistoryEnrichment::Write => &unwalked,
-    };
+    let (HistoryEnrichment::Read(walked) | HistoryEnrichment::Write(walked)) = mode;
     crate::resolved_features::terminations::enrich_history_extrusion_terminations(
         ctx, histories, lanes, walked,
     )?;
@@ -218,6 +215,8 @@ pub(crate) struct ConfigurationSources<'a> {
     pub(crate) length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
     /// The nodes of the histories that every lane enriches.
     pub(crate) nodes: &'a [Node],
+    /// The start class tags the lane walks read.
+    pub(crate) walked_starts: &'a crate::resolved_features::extrusion_start::WalkedStartTags,
 }
 
 fn project_configuration_design_states_within(
@@ -233,6 +232,7 @@ fn project_configuration_design_states_within(
         pmi_dimensions,
         length_unit,
         nodes,
+        walked_starts,
     } = sources;
     let assignments =
         configuration_lane_assignments(configurations.iter().map(Configuration::slot), lanes);
@@ -328,7 +328,7 @@ fn project_configuration_design_states_within(
             scoped_lanes,
             &[],
             pmi_dimensions,
-            HistoryEnrichment::Write,
+            HistoryEnrichment::Write(walked_starts),
             length_unit,
         )?;
         let mut configuration_nodes = design_nodes::read(&projection, &datums, scoped_lanes)?;
