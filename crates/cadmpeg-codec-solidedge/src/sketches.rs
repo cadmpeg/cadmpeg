@@ -96,12 +96,14 @@ fn profile_offsets(function: &str) -> &'static [usize] {
     }
 }
 
-pub(crate) fn extrusion_profiles(
+/// The profile identifiers of a protrusion or cutout, in stored order, up to
+/// the first entry that does not name a profile object.
+fn profile_run(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
-) -> Result<Vec<u32>, String> {
+) -> Vec<u32> {
     let mut profiles = Vec::new();
     let mut at = end.checked_add(PROFILE_AFTER_NAME);
     while let Some(id) = at.and_then(|at| View::u32_le_at(object.bytes, at)) {
@@ -110,14 +112,24 @@ pub(crate) fn extrusion_profiles(
         }) {
             break;
         }
-        if profiles.contains(&id) {
-            return Err("the extrusion lists a profile twice".to_owned());
-        }
         profiles.push(id);
         at = at.and_then(|at| at.checked_add(LOFT_SECTION_STRIDE));
     }
+    profiles
+}
+
+pub(crate) fn extrusion_profiles(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> Result<Vec<u32>, String> {
+    let profiles = profile_run(cluster, types, object, end);
     if profiles.is_empty() {
         return Err("the extrusion has no profile object".to_owned());
+    }
+    if profiles.iter().collect::<BTreeSet<_>>().len() != profiles.len() {
+        return Err("the extrusion lists a profile twice".to_owned());
     }
     Ok(profiles)
 }
@@ -459,10 +471,14 @@ fn profile_words(
         function.as_str(),
         "JMProtrusionFunction" | "JMCutoutFunction"
     ) {
-        return match extrusion_profiles(cluster, types, object, end) {
-            Ok(profiles) => profiles.into_iter().map(Ok).collect(),
-            Err(_) => vec![Err(())],
-        };
+        let run = profile_run(cluster, types, object, end);
+        if !run.is_empty() {
+            return run.into_iter().map(Ok).collect();
+        }
+        return vec![end
+            .checked_add(PROFILE_AFTER_NAME)
+            .and_then(|at| View::u32_le_at(object.bytes, at))
+            .ok_or(())];
     }
     if function == LOFT_FUNCTION {
         let mut words = loft_section_words(cluster, types, object, end);

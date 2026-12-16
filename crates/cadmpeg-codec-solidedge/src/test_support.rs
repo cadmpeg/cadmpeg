@@ -1152,7 +1152,11 @@ pub(crate) fn multi_profile_extent_document(
             &frame,
             1,
             set + 100,
-            &[Member2d::Circle([index as f64 * 0.01, 0.0, 0.001])],
+            &[Member2d::Circle([
+                f64::from(u32::try_from(index).unwrap()) * 0.01,
+                0.0,
+                0.001,
+            ])],
         ));
     }
     for (index, (after, slot)) in [
