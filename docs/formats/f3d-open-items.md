@@ -20,7 +20,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ## 1. Container, header, and design records
 
-### DR-1283. Current member pose of a rigid group with disagreeing members
+### DR-3806. Current member pose of a rigid group with disagreeing members
 
 **Question.** Which field states the current pose of a rigid-group member when the stored member poses disagree with the group frame?
 
