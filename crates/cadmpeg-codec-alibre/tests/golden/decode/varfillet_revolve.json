@@ -1459,7 +1459,15 @@
           "edge": "alibre:brep:entity#36",
           "id": "alibre:brep:entity#23",
           "owner_loop": "alibre:brep:entity#8",
-          "pcurves": [],
+          "pcurves": [
+            {
+              "parameter_range": [
+                -1.0000000001358904,
+                -7.31144797483374e-11
+              ],
+              "pcurve": "alibre:brep:entity#38"
+            }
+          ],
           "radial_next": "alibre:brep:entity#22",
           "sense": "forward"
         },
@@ -1467,7 +1475,15 @@
           "edge": "alibre:brep:entity#40",
           "id": "alibre:brep:entity#24",
           "owner_loop": "alibre:brep:entity#8",
-          "pcurves": [],
+          "pcurves": [
+            {
+              "parameter_range": [
+                4.4463731307953225e-11,
+                1.0000000000797844
+              ],
+              "pcurve": "alibre:brep:entity#41"
+            }
+          ],
           "radial_next": "alibre:brep:entity#39",
           "sense": "forward"
         },
@@ -2289,6 +2305,38 @@
             }
           },
           "id": "alibre:brep:entity#98"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "degree": 1,
+              "kind": "nurbs",
+              "knots": [
+                0.0,
+                0.0,
+                1.0,
+                1.0
+              ],
+              "periodic": false,
+              "poles": {
+                "kind": "polynomial",
+                "points": [
+                  {
+                    "x": 20.0,
+                    "y": 10.0,
+                    "z": 0.0
+                  },
+                  {
+                    "x": 20.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  }
+                ]
+              }
+            }
+          },
+          "id": "alibre:brep:procedural_surface#9:spine"
         }
       ],
       "edges": [
@@ -2804,6 +2852,78 @@
         },
         {
           "geometry": {
+            "degree": 1,
+            "kind": "nurbs",
+            "knots": [
+              -1.0000000001358904,
+              -1.0000000001358904,
+              -7.31144797483374e-11,
+              -7.31144797483374e-11
+            ],
+            "periodic": false,
+            "poles": {
+              "kind": "polynomial",
+              "points": [
+                {
+                  "u": 0.0,
+                  "v": 1.0000000001358904
+                },
+                {
+                  "u": 0.0,
+                  "v": 7.31144866872313e-11
+                }
+              ]
+            }
+          },
+          "id": "alibre:brep:entity#38",
+          "metadata": {
+            "form": {
+              "uv_offset": [
+                0.0,
+                0.0
+              ]
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "degree": 1,
+            "kind": "nurbs",
+            "knots": [
+              4.4463731307953225e-11,
+              4.4463731307953225e-11,
+              1.0000000000797844,
+              1.0000000000797844
+            ],
+            "periodic": false,
+            "poles": {
+              "kind": "polynomial",
+              "points": [
+                {
+                  "u": 1.0,
+                  "v": 4.446373824684713e-11
+                },
+                {
+                  "u": 1.0,
+                  "v": 1.0000000000797844
+                }
+              ]
+            }
+          },
+          "id": "alibre:brep:entity#41",
+          "metadata": {
+            "form": {
+              "uv_offset": [
+                0.0,
+                0.0
+              ]
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
             "degree": 3,
             "kind": "nurbs",
             "knots": [
@@ -3041,7 +3161,44 @@
           "id": "alibre:brep:procedural_curve#98"
         }
       ],
-      "procedural_surfaces": [],
+      "procedural_surfaces": [
+        {
+          "definition": {
+            "cache": {
+              "cache": {
+                "fit_tolerance": 0.043585092698356885
+              },
+              "kind": "legacy"
+            },
+            "cross_section": "circular",
+            "kind": "blend",
+            "radius": {
+              "end": 2.0,
+              "kind": "linear",
+              "start": 1.0
+            },
+            "spine": "alibre:brep:procedural_surface#9:spine",
+            "supports": [
+              {
+                "reversed": false,
+                "surface": "alibre:brep:procedural_surface#9:support0"
+              },
+              {
+                "reversed": false,
+                "surface": "alibre:brep:procedural_surface#9:support1"
+              }
+            ]
+          },
+          "id": "alibre:brep:procedural_surface#9",
+          "record_bounds": [
+            0.0,
+            1.0,
+            -0.004531444803440073,
+            1.0000027668075728
+          ],
+          "surface": "alibre:brep:entity#9"
+        }
+      ],
       "regions": [
         {
           "body": "alibre:brep:entity#0",
@@ -3210,11 +3367,658 @@
           "geometry": {
             "kind": "solved",
             "value": {
-              "kind": "unknown",
-              "record": "alibre:brep:spline#9"
+              "cache_fit_tolerance": 0.043585092698356885,
+              "kind": "nurbs",
+              "normal_reversed": false,
+              "poles": {
+                "kind": "polynomial",
+                "rows": [
+                  [
+                    {
+                      "x": 19.983611469231647,
+                      "y": 12.219999999999999,
+                      "z": -0.8094891270382851
+                    },
+                    {
+                      "x": 19.981243404075016,
+                      "y": 11.68,
+                      "z": -0.8679488301316192
+                    },
+                    {
+                      "x": 19.97859850002141,
+                      "y": 11.14,
+                      "z": -0.9269011868413546
+                    },
+                    {
+                      "x": 19.972726693819663,
+                      "y": 10.06,
+                      "z": -1.0458165466318874
+                    },
+                    {
+                      "x": 19.969499795310163,
+                      "y": 9.519999999999998,
+                      "z": -1.105779548474977
+                    },
+                    {
+                      "x": 19.962434058513363,
+                      "y": 8.44,
+                      "z": -1.2267424115207899
+                    },
+                    {
+                      "x": 19.958595224172132,
+                      "y": 7.9,
+                      "z": -1.2877422714169136
+                    },
+                    {
+                      "x": 19.950273932268253,
+                      "y": 6.819999999999999,
+                      "z": -1.410805977942608
+                    },
+                    {
+                      "x": 19.945791478990284,
+                      "y": 6.28,
+                      "z": -1.4728698231963087
+                    },
+                    {
+                      "x": 19.936149400673898,
+                      "y": 5.199999999999999,
+                      "z": -1.5980895824244514
+                    },
+                    {
+                      "x": 19.930989780293938,
+                      "y": 4.659999999999999,
+                      "z": -1.6612454949494304
+                    },
+                    {
+                      "x": 19.91995782013396,
+                      "y": 3.579999999999999,
+                      "z": -1.7886784676836354
+                    },
+                    {
+                      "x": 19.914085485425694,
+                      "y": 3.039999999999999,
+                      "z": -1.8529555263651716
+                    },
+                    {
+                      "x": 19.901590404075566,
+                      "y": 1.9599999999999986,
+                      "z": -1.9826609119909926
+                    },
+                    {
+                      "x": 19.894967662963257,
+                      "y": 1.4199999999999986,
+                      "z": -2.0480892373243904
+                    },
+                    {
+                      "x": 19.880931772538048,
+                      "y": 0.33999999999999897,
+                      "z": -2.180128365506216
+                    },
+                    {
+                      "x": 19.873518629262975,
+                      "y": -0.20000000000000115,
+                      "z": -2.24673916665345
+                    },
+                    {
+                      "x": 19.865689045235047,
+                      "y": -0.7400000000000007,
+                      "z": -2.313957380339623
+                    }
+                  ],
+                  [
+                    {
+                      "x": 19.991141523211557,
+                      "y": 12.200626659726785,
+                      "z": -0.6235969784489882
+                    },
+                    {
+                      "x": 19.989850255736812,
+                      "y": 11.659198655560735,
+                      "z": -0.6689208966648705
+                    },
+                    {
+                      "x": 19.988404406463744,
+                      "y": 11.117752164892478,
+                      "z": -0.7146900327825645
+                    },
+                    {
+                      "x": 19.985184442489633,
+                      "y": 10.03482064341111,
+                      "z": -0.8071458992535964
+                    },
+                    {
+                      "x": 19.98341033080432,
+                      "y": 9.493335612836646,
+                      "z": -0.853832627592664
+                    },
+                    {
+                      "x": 19.97951350825169,
+                      "y": 8.410325350244221,
+                      "z": -0.9481519734165144
+                    },
+                    {
+                      "x": 19.977390800672353,
+                      "y": 7.868800118490437,
+                      "z": -0.9957845887503658
+                    },
+                    {
+                      "x": 19.97277512067133,
+                      "y": 6.785707690101395,
+                      "z": -1.0920252061452955
+                    },
+                    {
+                      "x": 19.970282151839715,
+                      "y": 6.24414049375715,
+                      "z": -1.1406332059053286
+                    },
+                    {
+                      "x": 19.964902848716225,
+                      "y": 5.160962262290484,
+                      "z": -1.2388553591344096
+                    },
+                    {
+                      "x": 19.962016518349554,
+                      "y": 4.619351227489225,
+                      "z": -1.2884695101392536
+                    },
+                    {
+                      "x": 19.955825843984975,
+                      "y": 3.5360833255839266,
+                      "z": -1.3887360736662573
+                    },
+                    {
+                      "x": 19.952521504284697,
+                      "y": 2.9944264588349907,
+                      "z": -1.4393884835466153
+                    },
+                    {
+                      "x": 19.94546849233752,
+                      "y": 1.9110647697533008,
+                      "z": -1.54176508999138
+                    },
+                    {
+                      "x": 19.94171982480285,
+                      "y": 1.3693599478139569,
+                      "z": -1.593489283720375
+                    },
+                    {
+                      "x": 19.93375003255011,
+                      "y": 0.2859000841040337,
+                      "z": -1.698044482481226
+                    },
+                    {
+                      "x": 19.929528913006603,
+                      "y": -0.25585495722951757,
+                      "z": -1.7508754844654226
+                    },
+                    {
+                      "x": 19.92505652563738,
+                      "y": -0.7976363173017986,
+                      "z": -1.8042781982181704
+                    }
+                  ],
+                  [
+                    {
+                      "x": 19.92027513458526,
+                      "y": 12.185587544148625,
+                      "z": -0.39941068577798555
+                    },
+                    {
+                      "x": 19.914464220395452,
+                      "y": 11.64302918913702,
+                      "z": -0.42850860597439977
+                    },
+                    {
+                      "x": 19.908589590317963,
+                      "y": 11.100432897978639,
+                      "z": -0.4579076648666287
+                    },
+                    {
+                      "x": 19.896704535137253,
+                      "y": 10.015160865861523,
+                      "z": -0.5173279947974423
+                    },
+                    {
+                      "x": 19.89069411151219,
+                      "y": 9.472485125526413,
+                      "z": -0.5473492639489409
+                    },
+                    {
+                      "x": 19.87852853054965,
+                      "y": 8.387050385048928,
+                      "z": -0.6080348799634663
+                    },
+                    {
+                      "x": 19.87237337484028,
+                      "y": 7.844291385598484,
+                      "z": -0.6386992248010657
+                    },
+                    {
+                      "x": 19.859908766274216,
+                      "y": 6.758686063518145,
+                      "z": -0.7006928506000264
+                    },
+                    {
+                      "x": 19.853599315203336,
+                      "y": 6.215839741653355,
+                      "z": -0.7320221293717597
+                    },
+                    {
+                      "x": 19.84081587657075,
+                      "y": 5.130055436177782,
+                      "z": -0.7953685374422231
+                    },
+                    {
+                      "x": 19.834341890970737,
+                      "y": 4.587117453414578,
+                      "z": -0.8273856643705195
+                    },
+                    {
+                      "x": 19.82121841188887,
+                      "y": 3.5011451882289277,
+                      "z": -0.8921318074822355
+                    },
+                    {
+                      "x": 19.814568920565186,
+                      "y": 2.958110906747219,
+                      "z": -0.9248608210957718
+                    },
+                    {
+                      "x": 19.80108266488336,
+                      "y": 1.8719410800834413,
+                      "z": -0.9910559746603659
+                    },
+                    {
+                      "x": 19.794245902903313,
+                      "y": 1.328805535947588,
+                      "z": -1.024522111821109
+                    },
+                    {
+                      "x": 19.780372479045802,
+                      "y": 0.24242786405240196,
+                      "z": -1.0922180282348593
+                    },
+                    {
+                      "x": 19.773335819794184,
+                      "y": -0.3008142625404091,
+                      "z": -1.1264478044544182
+                    },
+                    {
+                      "x": 19.76619242883885,
+                      "y": -0.8441125354102301,
+                      "z": -1.1610733425702657
+                    }
+                  ],
+                  [
+                    {
+                      "x": 19.613427891529426,
+                      "y": 12.185587544148625,
+                      "z": -0.0798821371697234
+                    },
+                    {
+                      "x": 19.58616088298094,
+                      "y": 11.64302918913702,
+                      "z": -0.08570172120899319
+                    },
+                    {
+                      "x": 19.558799061326503,
+                      "y": 11.100432897978639,
+                      "z": -0.09158153297332591
+                    },
+                    {
+                      "x": 19.503880164092408,
+                      "y": 10.015160865861523,
+                      "z": -0.10346559895948848
+                    },
+                    {
+                      "x": 19.47632308918217,
+                      "y": 9.472485125526413,
+                      "z": -0.10946985278978724
+                    },
+                    {
+                      "x": 19.421007757648262,
+                      "y": 8.387050385048928,
+                      "z": -0.12160697599269218
+                    },
+                    {
+                      "x": 19.393249501807315,
+                      "y": 7.844291385598484,
+                      "z": -0.12773984496021284
+                    },
+                    {
+                      "x": 19.33752555716123,
+                      "y": 6.758686063518145,
+                      "z": -0.14013857012000486
+                    },
+                    {
+                      "x": 19.309559869213743,
+                      "y": 6.215839741653355,
+                      "z": -0.14640442587435287
+                    },
+                    {
+                      "x": 19.253414460974593,
+                      "y": 5.130055436177782,
+                      "z": -0.1590737074884455
+                    },
+                    {
+                      "x": 19.225234741624256,
+                      "y": 4.587117453414578,
+                      "z": -0.16547713287410426
+                    },
+                    {
+                      "x": 19.16865429612096,
+                      "y": 3.5011451882289277,
+                      "z": -0.17842636149644742
+                    },
+                    {
+                      "x": 19.14025357100297,
+                      "y": 2.958110906747219,
+                      "z": -0.1849721642191546
+                    },
+                    {
+                      "x": 19.083223734823395,
+                      "y": 1.8719410800834413,
+                      "z": -0.19821119493207331
+                    },
+                    {
+                      "x": 19.054594624901817,
+                      "y": 1.328805535947588,
+                      "z": -0.2049044223642217
+                    },
+                    {
+                      "x": 18.99710020271321,
+                      "y": 0.24242786405240196,
+                      "z": -0.2184436056469717
+                    },
+                    {
+                      "x": 18.968234891711425,
+                      "y": -0.3008142625404091,
+                      "z": -0.22528956089308214
+                    },
+                    {
+                      "x": 18.939247334739385,
+                      "y": -0.8441125354102301,
+                      "z": -0.232214668516249
+                    }
+                  ],
+                  [
+                    {
+                      "x": 19.39229358162571,
+                      "y": 12.200626659726785,
+                      "z": -9.940939150833967e-12
+                    },
+                    {
+                      "x": 19.34923048710423,
+                      "y": 11.659198655560735,
+                      "z": -9.925451064079933e-12
+                    },
+                    {
+                      "x": 19.305975187309457,
+                      "y": 11.117752164892478,
+                      "z": -1.347034159415037e-16
+                    },
+                    {
+                      "x": 19.219068856932335,
+                      "y": 10.03482064341111,
+                      "z": -5.56099328138346e-17
+                    },
+                    {
+                      "x": 19.175417827512796,
+                      "y": 9.493335612836646,
+                      "z": 6.512581982880376e-16
+                    },
+                    {
+                      "x": 19.087708159643288,
+                      "y": 8.410325350244221,
+                      "z": 7.376167654207293e-16
+                    },
+                    {
+                      "x": 19.04364952253608,
+                      "y": 7.868800118490437,
+                      "z": 1.9741653606688797e-16
+                    },
+                    {
+                      "x": 18.95511216273324,
+                      "y": 6.785707690101395,
+                      "z": 3.0511729435892736e-16
+                    },
+                    {
+                      "x": 18.910633441500714,
+                      "y": 6.24414049375715,
+                      "z": -6.59786768236405e-16
+                    },
+                    {
+                      "x": 18.821242796391186,
+                      "y": 5.160962262290484,
+                      "z": -5.901269340822746e-16
+                    },
+                    {
+                      "x": 18.776330874110897,
+                      "y": 4.619351227489225,
+                      "z": -2.79325349743402e-16
+                    },
+                    {
+                      "x": 18.68606002350855,
+                      "y": 3.5360833255839266,
+                      "z": -2.1801299453164928e-16
+                    },
+                    {
+                      "x": 18.640701096931863,
+                      "y": 2.9944264588349907,
+                      "z": -1.6395584601301109e-16
+                    },
+                    {
+                      "x": 18.54952169792795,
+                      "y": 1.9110647697533008,
+                      "z": -8.33692871055826e-17
+                    },
+                    {
+                      "x": 18.50370122741183,
+                      "y": 1.3693599478139569,
+                      "z": 9.664417304280114e-17
+                    },
+                    {
+                      "x": 18.41158340953078,
+                      "y": 0.2859000841040337,
+                      "z": 1.4930531676670255e-16
+                    },
+                    {
+                      "x": 18.36528606427354,
+                      "y": -0.25585495722951757,
+                      "z": -1.5225317217830166e-12
+                    },
+                    {
+                      "x": 18.318742189470548,
+                      "y": -0.7976363173017986,
+                      "z": -1.519516937948406e-12
+                    }
+                  ],
+                  [
+                    {
+                      "x": 19.206248983165047,
+                      "y": 12.219999999999999,
+                      "z": 0.0
+                    },
+                    {
+                      "x": 19.150017284776084,
+                      "y": 11.68,
+                      "z": 0.0
+                    },
+                    {
+                      "x": 19.09353865953209,
+                      "y": 11.14,
+                      "z": 0.0
+                    },
+                    {
+                      "x": 18.980074250198456,
+                      "y": 10.06,
+                      "z": 0.0
+                    },
+                    {
+                      "x": 18.923088467291233,
+                      "y": 9.519999999999998,
+                      "z": 0.0
+                    },
+                    {
+                      "x": 18.80859583118661,
+                      "y": 8.44,
+                      "z": 0.0
+                    },
+                    {
+                      "x": 18.751088979365647,
+                      "y": 7.8999999999999995,
+                      "z": 0.0
+                    },
+                    {
+                      "x": 18.6355396463877,
+                      "y": 6.819999999999999,
+                      "z": 0.0
+                    },
+                    {
+                      "x": 18.577497166725827,
+                      "y": 6.279999999999999,
+                      "z": 0.0
+                    },
+                    {
+                      "x": 18.460861328218307,
+                      "y": 5.2,
+                      "z": 0.0
+                    },
+                    {
+                      "x": 18.402267970999176,
+                      "y": 4.66,
+                      "z": 0.0
+                    },
+                    {
+                      "x": 18.284514389954747,
+                      "y": 3.579999999999999,
+                      "z": 0.0
+                    },
+                    {
+                      "x": 18.225354167901774,
+                      "y": 3.039999999999999,
+                      "z": 0.0
+                    },
+                    {
+                      "x": 18.106450081268125,
+                      "y": 1.9599999999999986,
+                      "z": 0.0
+                    },
+                    {
+                      "x": 18.046706218621896,
+                      "y": 1.4199999999999986,
+                      "z": 0.0
+                    },
+                    {
+                      "x": 17.926617230845487,
+                      "y": 0.33999999999999897,
+                      "z": 0.0
+                    },
+                    {
+                      "x": 17.866272107844242,
+                      "y": -0.200000000000001,
+                      "z": 0.0
+                    },
+                    {
+                      "x": 17.805617091257876,
+                      "y": -0.7400000000000007,
+                      "z": 0.0
+                    }
+                  ]
+                ]
+              },
+              "u_degree": 3,
+              "u_knots": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.5,
+                0.5,
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "u_periodic": false,
+              "v_degree": 3,
+              "v_knots": [
+                -0.22199999999999998,
+                -0.22199999999999998,
+                -0.22199999999999998,
+                -0.22199999999999998,
+                -0.05999999999999997,
+                -0.05999999999999997,
+                0.10200000000000004,
+                0.10200000000000004,
+                0.264,
+                0.264,
+                0.42600000000000005,
+                0.42600000000000005,
+                0.5880000000000001,
+                0.5880000000000001,
+                0.7500000000000001,
+                0.7500000000000001,
+                0.9120000000000001,
+                0.9120000000000001,
+                1.074,
+                1.074,
+                1.074,
+                1.074
+              ],
+              "v_periodic": false
             }
           },
           "id": "alibre:brep:entity#9"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "cylinder",
+              "origin": {
+                "x": 0.0,
+                "y": 5.0,
+                "z": 0.0
+              },
+              "radius": 20.0,
+              "ref_direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:brep:procedural_surface#9:support0"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 15.0,
+                "y": 5.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:brep:procedural_surface#9:support1"
         }
       ],
       "vertices": [
@@ -5720,12 +6524,6 @@
         "tolerant_edge_tails": [],
         "tolerant_vertex_tails": [],
         "transform_hints": [],
-        "unknowns": [
-          {
-            "id": "alibre:brep:spline#9",
-            "links": []
-          }
-        ],
         "vertex_ownerships": [],
         "wire_topologies": []
       }
@@ -5795,8 +6593,8 @@
   },
   "report": {
     "coverage": {
-      "unknown_records": 1,
-      "unknown_surface_faces": 1
+      "unknown_records": 0,
+      "unknown_surface_faces": 0
     },
     "identity": {
       "dialects": {
@@ -5859,30 +6657,6 @@
           }
         },
         "message": "the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "geometry.procedural-surface-untyped",
-            "kind": "geometry_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "1 face(s) rest on procedural surface constructions without a decoded carrier",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "geometry.pcurve-undecoded",
-            "kind": "geometry_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "2 coedge(s) name a pcurve record with no decodable 2D carrier; those coedges carry no pcurve. Source kinds: pcurve=2",
         "severity": "warning"
       },
       {
@@ -6610,6 +7384,11 @@
           "stream": "alibre:SAB_DATA",
           "tag": "coedge"
         },
+        "alibre:brep:entity#38": {
+          "offset": 7527,
+          "stream": "alibre:SAB_DATA",
+          "tag": "pcurve"
+        },
         "alibre:brep:entity#39": {
           "offset": 7583,
           "stream": "alibre:SAB_DATA",
@@ -6624,6 +7403,11 @@
           "offset": 7642,
           "stream": "alibre:SAB_DATA",
           "tag": "edge"
+        },
+        "alibre:brep:entity#41": {
+          "offset": 7769,
+          "stream": "alibre:SAB_DATA",
+          "tag": "pcurve"
         },
         "alibre:brep:entity#42": {
           "offset": 7825,
@@ -6875,32 +7659,33 @@
           "stream": "alibre:SAB_DATA",
           "tag": "procedural_curve"
         },
-        "alibre:brep:spline#9": {
+        "alibre:brep:procedural_surface#9": {
           "offset": 899,
           "stream": "alibre:SAB_DATA",
-          "tag": "spline-surface"
+          "tag": "procedural_surface"
+        },
+        "alibre:brep:procedural_surface#9:spine": {
+          "offset": 899,
+          "stream": "alibre:SAB_DATA",
+          "tag": "procedural_curve_child"
+        },
+        "alibre:brep:procedural_surface#9:support0": {
+          "offset": 899,
+          "stream": "alibre:SAB_DATA",
+          "tag": "procedural_support"
+        },
+        "alibre:brep:procedural_surface#9:support1": {
+          "offset": 899,
+          "stream": "alibre:SAB_DATA",
+          "tag": "procedural_support"
         }
       }
     },
     "codec_digests": {},
-    "content_digest": "3dc7363b74127571c29d2206afce6211e7c4256965222fc42dfee580238007f5",
+    "content_digest": "07ea44f87d55b02f715a6cd7b4becea6a4ec66d0c1269d7e2bb088186db1a272",
     "decode_digest": "3d546126b54b07fd2c03b5f3c9ba1f8a409d1dec335bffabd842ac08cdf42f57",
     "file_digests": {},
-    "retained_records": {
-      "alibre:brep:spline#9": {
-        "bytes": {
-          "data": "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",
-          "kind": "inline"
-        },
-        "offset": 899,
-        "stream": "alibre:SAB_DATA",
-        "untyped": [
-          "model"
-        ]
-      }
-    },
-    "unrepresented": [
-      "model"
-    ]
+    "retained_records": {},
+    "unrepresented": []
   }
 }

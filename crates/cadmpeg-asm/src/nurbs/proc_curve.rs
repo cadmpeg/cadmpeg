@@ -618,6 +618,63 @@ fn pcurve_for_selector_recursive(
     table: &SubtypeTable,
     seen: &mut crate::nurbs::toks::SmallSeen,
 ) -> Option<Result<(PcurveNurbs, bool), cadmpeg_core::CodecError>> {
+    if let Some(result) = pcurve_from_typed_routes(ctx, toks, slot, table, seen) {
+        return Some(result);
+    }
+    spring_tolerance_tail_pcurve(ctx, toks, slot, table)
+}
+
+/// The pcurve of a cache-first spring curve whose context tail stores two
+/// doubles before the solved interval and a double in the extension slot
+/// (`asm.md` §6.3). The shared context parse refuses that tail. The whole
+/// subtype must match the shape before the pcurve is used.
+fn spring_tolerance_tail_pcurve(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    toks: &[Token],
+    slot: usize,
+    table: &SubtypeTable,
+) -> Option<Result<(PcurveNurbs, bool), cadmpeg_core::CodecError>> {
+    let (marker, _) =
+        crate::nurbs::toks::find_owned_subtype_marker(toks, &["spring_int_cur", "blndsprngcur"])?;
+    let span = crate::nurbs::toks::subtype_span(toks, marker)?.tokens();
+    let mut cur = Cur::at(span, 2);
+    PositiveI64::new(cur.take_long()?)?;
+    (cur.take_enum()? == 0).then_some(())?;
+    let (_, end) = curve_block(cur.toks(), cur.pos())?;
+    cur.set_pos(end);
+    cur.take_f64()?;
+    let first = propagate_resource!(optional_embedded_surface_with_bounds(ctx, &mut cur, table)?);
+    let second = propagate_resource!(optional_embedded_surface_with_bounds(ctx, &mut cur, table)?);
+    let mut pcurves = [
+        nullable_embedded_pcurve(&mut cur)?.value(),
+        nullable_embedded_pcurve(&mut cur)?.value(),
+    ];
+    cur.take_f64()?;
+    cur.take_f64()?;
+    cur.take_optional_range_value()?;
+    cur.take_optional_range_value()?;
+    for _ in 0..3 {
+        cur.take_float_array()?;
+    }
+    cur.take_f64()?;
+    cur.take_enum()?;
+    cur.take_bool()?;
+    cur.take_bool()?;
+    cur.at_scope_end().then_some(())?;
+    let mut pcurve = pcurves.get_mut(slot)?.take()?;
+    [first.chart, second.chart]
+        .get(slot)?
+        .normalize(&mut pcurve)?;
+    Some(Ok((pcurve, false)))
+}
+
+fn pcurve_from_typed_routes(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    toks: &[Token],
+    slot: usize,
+    table: &SubtypeTable,
+    seen: &mut crate::nurbs::toks::SmallSeen,
+) -> Option<Result<(PcurveNurbs, bool), cadmpeg_core::CodecError>> {
     let _depth = propagate_resource!(ctx.enter_nested("resolve ASM pcurve reference"));
     // A record-level intcurve wrapper can carry only a compact `{ref N}`
     // scope. Follow that one construction reference before decoding the
@@ -4525,6 +4582,89 @@ mod cache_form_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cache-first spring curve with a two-double tolerance tail and one
+    /// line pcurve from `(0, 0)` to `(0, 1)`.
+    fn spring_tolerance_tail_tokens() -> Vec<Token> {
+        let ident = |value: &str| Token::Ident(value.into());
+        let mut toks = vec![
+            Token::SubtypeOpen,
+            ident("blndsprngcur"),
+            Token::Long(3),
+            Token::Enum(0),
+            ident("nubs"),
+            Token::Long(1),
+            Token::Enum(0),
+            Token::Long(2),
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Long(1),
+        ];
+        toks.extend([0.0, 0.0, 0.0, 1.0, 0.0, 0.0].map(Token::Double));
+        toks.extend([
+            Token::Double(0.004),
+            ident("null_surface"),
+            ident("null_surface"),
+            ident("nubs"),
+            Token::Long(1),
+            Token::Enum(0),
+            Token::Long(2),
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Long(1),
+        ]);
+        toks.extend([0.0, 0.0, 0.0, 1.0].map(Token::Double));
+        toks.extend([
+            ident("nullbs"),
+            Token::Double(-1.0),
+            Token::Double(-1.0),
+            Token::False,
+            Token::False,
+            Token::Long(0),
+            Token::Long(0),
+            Token::Long(0),
+            Token::Double(-1.0),
+            Token::Enum(2),
+            Token::False,
+            Token::True,
+            Token::SubtypeClose,
+        ]);
+        toks
+    }
+
+    fn spring_tail_pcurve(toks: &[Token], selector: i64) -> Option<PcurveNurbs> {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        let table = SubtypeTable::from_records(&[]);
+        pcurve_for_selector_with_chart(&ctx, toks, selector, &table)
+            .map(|result| result.expect("within decode limits").0)
+    }
+
+    #[test]
+    fn spring_tolerance_tail_names_its_first_pcurve() {
+        let pcurve = spring_tail_pcurve(&spring_tolerance_tail_tokens(), 1).expect("pcurve");
+        assert_eq!(pcurve.degree(), 1);
+        assert_eq!(pcurve.pole_rows().count(), 2);
+        assert!(spring_tail_pcurve(&spring_tolerance_tail_tokens(), 2).is_none());
+    }
+
+    #[test]
+    fn truncated_spring_tolerance_tail_names_no_pcurve() {
+        let whole = spring_tolerance_tail_tokens();
+        // Each cut drops at least one token before the closing marker.
+        for length in 2..whole.len() - 1 {
+            let mut cut = whole[..length].to_vec();
+            cut.push(Token::SubtypeClose);
+            assert!(
+                spring_tail_pcurve(&cut, 1).is_none(),
+                "truncated to {length} tokens"
+            );
+        }
+    }
 
     fn curve_nubs_tokens() -> Vec<Token> {
         vec![

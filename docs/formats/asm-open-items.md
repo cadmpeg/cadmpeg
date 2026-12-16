@@ -503,3 +503,26 @@ projection.
 **Known.** An interned identifier holds the text, the byte `%`, and a little-endian `u32` name id, and the 1-byte length counts all three parts. The `delta_state` marker of `asm.md` §3.2 "Each history node is a linked construction state" is therefore longer than its 11-byte class name in such a stream. A BREP stream takes the interned form when its kernel header declares a save format in `1100..10000` (`f3d.md` §2 "The BREP header selects the identifier encoding"). The solved record sequence of that stream frames through the header's selection, and the construction-history partition of the same stream frames with no name table. A partition that holds interned identifiers therefore gives no `delta_state` marker, and the stream decodes no construction history. No committed f3d BREP stream declares a save format in `1100..10000`, so no committed stream shows the encoding of the partition.
 
 **Need.** A BREP stream whose kernel header declares a save format in `1100..10000` and whose construction-history partition holds interned identifiers gives the encoding of that partition. Until one arrives, a stream whose header selects the intern table decodes its solved model and no history.
+
+### GC-52. Fields and other shapes of the revision-`0` variable blend
+
+**Question.** We must find three answers:
+
+- what the integer and double between the second side and the slice curve hold
+- the layout of the other variable-blend subtypes, slice curve types, radius laws, and cross-sections with serializer revision `0`
+- whether a side curve or side pcurve changes the side layout
+
+**Known.** `asm.md` §6.3 "**Variable blend with revision `0`.**" gives the one layout. `corpus/alibre/varfillet_revolve.AD_PRT` stores the integer `58` and the double `-1.0`, a `straight` slice, a single `two_ends` law, and a circular cross-section. The reader leaves every other shape undecoded.
+
+**Need.** A revision-`0` record with a curved edge, a multiple-edge chain, or a law other than `two_ends` shows the other shapes. **Settling specimen:** an Alibre part with a variable fillet on a circular edge.
+
+### GC-53. Tail of the save-format 3300 cache-first intcurve context
+
+**Question.** We must find two answers:
+
+- what the two doubles after the parameter curves and the double in the extension slot hold
+- what the two Booleans after the enum of a spring curve hold
+
+**Known.** `asm.md` §6.3 "**`spring_int_cur`**" gives the shape. `corpus/alibre/varfillet_revolve.AD_PRT` stores `-1.0` in all three doubles of both `blndsprngcur` records, and the enum `2`. The shared context parse refuses the shape, so the spring and surface intersection curves of this file transfer their solved cache with no construction. A ref-form `pcurve` reads its slot from the spring curve.
+
+**Need.** A record with a double other than `-1.0` shows what the field holds. **Settling specimen:** an Alibre part whose fillet edge curve has a nonzero tolerance.
