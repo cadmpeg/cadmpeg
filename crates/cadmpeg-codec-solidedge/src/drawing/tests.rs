@@ -1891,7 +1891,7 @@ fn presentation(annotation: &PmiAnnotation) -> &Presentation {
 fn a_note_and_a_balloon_are_placed_on_their_sheet() {
     use crate::test_support::drawing_text;
     let (ir, losses) = transfer_text(
-        &[&[50, 60, 0]],
+        &[&[50, 60]],
         vec![
             drawing_text(50, false, "Break edges"),
             drawing_text(60, true, "7"),
@@ -1921,7 +1921,7 @@ fn a_note_and_a_balloon_are_placed_on_their_sheet() {
 fn text_boxes_outside_one_working_sheet_are_counted_once() {
     use crate::test_support::drawing_text;
     let (ir, losses) = transfer_text(
-        &[&[50, 0], &[50, 0]],
+        &[&[50], &[50]],
         vec![
             drawing_text(50, false, "On two sheets"),
             drawing_text(51, false, "On no sheet"),
@@ -1937,7 +1937,7 @@ fn text_boxes_outside_one_working_sheet_are_counted_once() {
 fn a_text_box_with_a_position_that_is_not_finite_keeps_its_text() {
     let mut text = crate::test_support::drawing_text(50, false, "Note");
     text.body[..8].copy_from_slice(&f64::NAN.to_le_bytes());
-    let (ir, _) = transfer_text(&[&[50, 0]], vec![text]);
+    let (ir, _) = transfer_text(&[&[50]], vec![text]);
     assert!(matches!(
         presentation(&ir.model.pmi[0]).placement,
         Some(Placement::Drawing { at: None, .. })
