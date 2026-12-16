@@ -2756,8 +2756,8 @@ pub(super) struct FacePlane {
 /// index that class. Where the walk stopped before the class declaration, or
 /// no walk read the lane, a token at or after the stop whose index is at or
 /// above the map counter at the stop is taken for the class, with
-/// `class_assumed`. A body that reads
-/// no frame is skipped; the frames read must all be one frame.
+/// `class_assumed`, where no declared or named body reads a frame. A body
+/// that reads no frame is skipped; the frames read must all be one frame.
 pub(super) fn profile_face_plane_frame(
     payload: &[u8],
     [start, end]: [usize; 2],
@@ -2798,7 +2798,7 @@ pub(super) fn profile_face_plane_frame(
     };
     let named = read(&named);
     let class_assumed = named.is_empty();
-    let frames = [named, read(&unnamed)].concat();
+    let frames = if class_assumed { read(&unnamed) } else { named };
     let (first, rest) = frames.split_first()?;
     rest.iter()
         .all(|frame| frame == first)
