@@ -4,10 +4,9 @@
 //! Every lookup keeps the first record of an identity; a repeated identity is
 //! reported by the scope-and-linkage rules and does not stop the others.
 
-use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::design::configuration::{Arrangement, DesignConfiguration, FeatureStateOverride};
 use crate::design::container::{Container, Rollback};
@@ -137,30 +136,30 @@ pub(in crate::validate) struct DesignRecords<'a> {
     /// The first product definition that lists each occurrence id.
     occurrence_owners: HashMap<&'a str, &'a str>,
     /// Memoized `container -> (scope, hops_to_root)`.
-    container_scopes: OnceCell<HashMap<&'a str, (&'a str, usize)>>,
+    container_scopes: OnceLock<HashMap<&'a str, (&'a str, usize)>>,
     /// Memoized scopes holding a feature whose `component != scope`.
-    several_scopes: OnceCell<HashSet<&'a str>>,
+    several_scopes: OnceLock<HashSet<&'a str>>,
     /// Memoized prototypes placed by `self.occurrences`.
-    placed: OnceCell<BTreeSet<&'a str>>,
+    placed: OnceLock<BTreeSet<&'a str>>,
     /// Memoized prototypes placed by any `ir.model.occurrences` entry.
-    all_placed: OnceCell<HashSet<&'a str>>,
+    all_placed: OnceLock<HashSet<&'a str>>,
     /// Memoized `spanned_definitions` per scope.
-    spanned: RefCell<HashMap<&'a str, Rc<BTreeSet<&'a str>>>>,
-    empty_spanned: Rc<BTreeSet<&'a str>>,
+    spanned: Mutex<HashMap<&'a str, Arc<BTreeSet<&'a str>>>>,
+    empty_spanned: Arc<BTreeSet<&'a str>>,
     /// Memoized `moved_occurrences(ir)`.
-    moved: OnceCell<BTreeSet<&'a str>>,
+    moved: OnceLock<BTreeSet<&'a str>>,
     /// The occurrences whose prototype a configuration replaces.
-    replaced: OnceCell<BTreeSet<&'a str>>,
+    replaced: OnceLock<BTreeSet<&'a str>>,
     /// Memoized body ids in `ir.geometry.bodies` with `transform.is_some()`.
-    transformed_bodies: OnceCell<HashSet<&'a str>>,
+    transformed_bodies: OnceLock<HashSet<&'a str>>,
     /// Memoized evaluation ids with content keyed by `scope` then position.
-    evaluations_by_scope_position: OnceCell<HashMap<&'a str, ScopeEvaluations<'a>>>,
+    evaluations_by_scope_position: OnceLock<HashMap<&'a str, ScopeEvaluations<'a>>>,
     /// Memoized planar sketches keyed by `owner`.
-    sketches_by_owner: OnceCell<HashMap<&'a str, Vec<&'a Sketch>>>,
+    sketches_by_owner: OnceLock<HashMap<&'a str, Vec<&'a Sketch>>>,
     /// Memoized planar sketch constraints keyed by `sketch`.
-    constraints_by_sketch: OnceCell<HashMap<&'a str, Vec<&'a SketchConstraint<Planar>>>>,
+    constraints_by_sketch: OnceLock<HashMap<&'a str, Vec<&'a SketchConstraint<Planar>>>>,
     /// Memoized planar sketch entities keyed by `sketch`.
-    entities_by_sketch: OnceCell<HashMap<&'a str, Vec<&'a SketchEntity<Planar>>>>,
+    entities_by_sketch: OnceLock<HashMap<&'a str, Vec<&'a SketchEntity<Planar>>>>,
 }
 
 /// A container's members: in order for an ordered container.
@@ -270,19 +269,19 @@ impl<'a> DesignRecords<'a> {
             roots,
             scope_configurations,
             occurrence_owners,
-            container_scopes: OnceCell::new(),
-            several_scopes: OnceCell::new(),
-            placed: OnceCell::new(),
-            all_placed: OnceCell::new(),
-            spanned: RefCell::new(HashMap::new()),
-            empty_spanned: Rc::new(BTreeSet::new()),
-            moved: OnceCell::new(),
-            replaced: OnceCell::new(),
-            transformed_bodies: OnceCell::new(),
-            evaluations_by_scope_position: OnceCell::new(),
-            sketches_by_owner: OnceCell::new(),
-            constraints_by_sketch: OnceCell::new(),
-            entities_by_sketch: OnceCell::new(),
+            container_scopes: OnceLock::new(),
+            several_scopes: OnceLock::new(),
+            placed: OnceLock::new(),
+            all_placed: OnceLock::new(),
+            spanned: Mutex::new(HashMap::new()),
+            empty_spanned: Arc::new(BTreeSet::new()),
+            moved: OnceLock::new(),
+            replaced: OnceLock::new(),
+            transformed_bodies: OnceLock::new(),
+            evaluations_by_scope_position: OnceLock::new(),
+            sketches_by_owner: OnceLock::new(),
+            constraints_by_sketch: OnceLock::new(),
+            entities_by_sketch: OnceLock::new(),
         }
     }
 
@@ -608,12 +607,17 @@ impl<'a> DesignRecords<'a> {
     }
 
     /// The scope's definition and the definitions it spans (§5.1).
-    pub(in crate::validate) fn spanned_definitions(&self, scope: &str) -> Rc<BTreeSet<&'a str>> {
-        if let Some(cached) = self.spanned.borrow().get(scope) {
-            return Rc::clone(cached);
+    pub(in crate::validate) fn spanned_definitions(&self, scope: &str) -> Arc<BTreeSet<&'a str>> {
+        if let Some(cached) = self
+            .spanned
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(scope)
+        {
+            return Arc::clone(cached);
         }
         let Some((&scope, root)) = self.definitions.get_key_value(scope) else {
-            return Rc::clone(&self.empty_spanned);
+            return Arc::clone(&self.empty_spanned);
         };
         let mut spanned = BTreeSet::from([scope]);
         let several = self.holds_several_definitions(scope);
@@ -662,9 +666,10 @@ impl<'a> DesignRecords<'a> {
                 }
             }
         }
-        let spanned = Rc::new(spanned);
-        self.spanned.borrow_mut().insert(scope, Rc::clone(&spanned));
-        spanned
+        let spanned = Arc::new(spanned);
+        let mut guard = self.spanned.lock().unwrap_or_else(PoisonError::into_inner);
+        let entry = guard.entry(scope).or_insert(spanned);
+        Arc::clone(entry)
     }
 
     /// Whether the document lets the scope span `definition` (§5.1): it spans
@@ -845,7 +850,7 @@ impl CadIr {
     #[must_use]
     pub fn spanned_definitions(&self, scope: &crate::ids::ProductDefinitionId) -> BTreeSet<&str> {
         let spanned = DesignRecords::new(self).spanned_definitions(scope.as_str());
-        Rc::try_unwrap(spanned).unwrap_or_else(|rc| (*rc).clone())
+        Arc::try_unwrap(spanned).unwrap_or_else(|arc| (*arc).clone())
     }
 
     /// The span of every design scope, keyed by the scope's definition, from

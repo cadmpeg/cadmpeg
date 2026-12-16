@@ -3,7 +3,7 @@
 
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry, SpatialSketch};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use cadmpeg_ir::design::ids::SketchId;
@@ -479,17 +479,20 @@ fn profile(profile: &PlanarProfileRef, sources: &Sources<'_>) -> Option<DesignSe
         })),
         PlanarProfileRef::SketchProfiles { sketch, profiles } => {
             let held = held(sketch)?;
-            if held.profiles.len() != 1 || profiles.as_ref() != [0] {
+            let regions =
+                nested_regions(held, sources.entities, profiles, sources.linear_tolerance)?;
+            let mut seen = HashSet::new();
+            let all_leaf_unique = profiles.iter().all(|index| {
+                usize::try_from(*index)
+                    .ok()
+                    .is_some_and(|idx| seen.insert(idx))
+            }) && regions.iter().all(|region| region.holes.is_empty());
+            if !all_leaf_unique {
                 return None;
             }
             Some(DesignSelectedProfile::Regions(DesignSelectedRegions {
                 sketch: sketch.clone(),
-                regions: nested_regions(
-                    held,
-                    sources.entities,
-                    profiles,
-                    sources.linear_tolerance,
-                )?,
+                regions,
             }))
         }
         PlanarProfileRef::SketchEntities { entities, .. } => Some(DesignSelectedProfile::Entities(

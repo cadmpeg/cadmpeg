@@ -839,7 +839,13 @@ fn each_board_inserts_the_records_of_its_body(decoded: &CadIr, bytes: &[u8]) {
     let (first, head) = (inserted(3), inserted(4));
     assert!(first.is_disjoint(&head), "{first:?} {head:?}");
     let native = f3d_native(decoded);
-    let [history] = native.asm_histories.as_slice() else {
+    assert!(native
+        .asm_histories
+        .iter()
+        .flat_map(crate::history_records::AsmHistory::states)
+        .all(|state| state.transition.is_none()));
+    let histories = crate::test_support::design_facts::source_histories(bytes);
+    let [history] = histories.as_slice() else {
         panic!("one decoded history");
     };
     let topology = |state: i64| {
