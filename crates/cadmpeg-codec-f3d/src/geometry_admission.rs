@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Admit straight edge endpoint bounds and cache-first spring support relations.
 
+use crate::history_records::fast_map::FastMap;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -10,7 +11,6 @@ use cadmpeg_ir::geometry::surface_curves::SpringLayout;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
-use std::collections::HashMap;
 
 /// What the admission of one record leaves unstated.
 #[derive(Clone, Debug, PartialEq)]
@@ -181,6 +181,40 @@ pub(crate) fn support_notes(curve: &cadmpeg_ir::geometry::ProceduralCurve, notes
     }
 }
 
+fn check_spring_candidate(
+    ctx: &DecodeContext<'_>,
+    index: &ModelIndex<'_>,
+    slot: usize,
+    curve: &cadmpeg_ir::geometry::ProceduralCurve,
+    owner: &cadmpeg_ir::geometry::Curve,
+) -> Result<Option<(usize, SpringCurvePayload)>, CodecError> {
+    let ProceduralCurveDefinition::Spring(spring) = curve.definition() else {
+        return Ok(None);
+    };
+    let sides = cadmpeg_ir::validate::geometry_consistency::cache_support_endpoint_failures(
+        ctx,
+        index,
+        owner,
+        spring.support_context(),
+        curve
+            .cache_fit_tolerance()
+            .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+    )?;
+    if sides.is_empty() {
+        return Ok(None);
+    }
+    let mut layout = spring.layout().to_raw();
+    let SpringLayout::CacheFirst { context, .. } = &mut layout else {
+        return Ok(None);
+    };
+    for side in sides {
+        context.set_unmapped_pcurve(side, None);
+    }
+    let replacement =
+        SpringCurvePayload::try_new(layout, *spring.direction()).map_err(CodecError::malformed)?;
+    Ok(Some((slot, replacement)))
+}
+
 /// The slot and the replacement definition of each cache-first spring of
 /// `ir` whose support pcurves do not meet its cache endpoints.
 pub(crate) fn spring_supports(
@@ -188,7 +222,7 @@ pub(crate) fn spring_supports(
     ir: &CadIr,
 ) -> Result<Vec<(usize, SpringCurvePayload)>, CodecError> {
     let index = ModelIndex::new_model_only(ir);
-    let mut owners = HashMap::new();
+    let mut owners = FastMap::default();
     for curve in &ir.geometry.curves {
         if let Some(construction) = curve.geometry.procedural_construction() {
             owners
@@ -197,7 +231,7 @@ pub(crate) fn spring_supports(
                 .or_insert(Some(curve));
         }
     }
-    let mut replacements = Vec::new();
+    let mut candidates = Vec::new();
     for (slot, curve) in ir.geometry.procedural_curves.iter().enumerate() {
         let ProceduralCurveDefinition::Spring(spring) = curve.definition() else {
             continue;
@@ -208,28 +242,29 @@ pub(crate) fn spring_supports(
         let Some(owner) = owners.get(&curve.id).copied().flatten() else {
             continue;
         };
-        let sides = cadmpeg_ir::validate::geometry_consistency::cache_support_endpoint_failures(
-            ctx,
-            &index,
-            owner,
-            spring.support_context(),
-            curve
-                .cache_fit_tolerance()
-                .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-        )?;
-        if sides.is_empty() {
-            continue;
+        candidates.push((slot, curve, owner));
+    }
+    let mut replacements = Vec::new();
+    let workers = cadmpeg_core::parallelism().min(candidates.len());
+    let mut done = 0;
+    if workers > 1 && candidates.len() >= 2 {
+        let forks = ctx.fork_each(workers, &candidates, |local, &(slot, curve, owner)| {
+            Some(check_spring_candidate(local, &index, slot, curve, owner))
+        });
+        for forked in forks {
+            if !ctx.commit_fork(&forked) {
+                break;
+            }
+            done += 1;
+            if let Some(replacement) = forked.value? {
+                replacements.push(replacement);
+            }
         }
-        let mut layout = spring.layout().to_raw();
-        let SpringLayout::CacheFirst { context, .. } = &mut layout else {
-            continue;
-        };
-        for side in sides {
-            context.set_unmapped_pcurve(side, None);
+    }
+    for &(slot, curve, owner) in &candidates[done..] {
+        if let Some(replacement) = check_spring_candidate(ctx, &index, slot, curve, owner)? {
+            replacements.push(replacement);
         }
-        let replacement = SpringCurvePayload::try_new(layout, *spring.direction())
-            .map_err(CodecError::malformed)?;
-        replacements.push((slot, replacement));
     }
     Ok(replacements)
 }
@@ -257,35 +292,48 @@ fn project_edges(ir: &mut CadIr) -> Result<Vec<Projection>, CodecError> {
         .curves
         .iter()
         .filter_map(|curve| line(curve).map(|line| (curve.id.as_str(), line)))
-        .collect::<HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     let vertices = ir
         .geometry
         .vertices
         .iter()
         .map(|vertex| (vertex.id.as_str(), vertex))
-        .collect::<HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     let points = ir
         .geometry
         .points
         .iter()
         .map(|point| (point.id.as_str(), point))
-        .collect::<HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     let linear = ir.tolerances.linear.get();
-    ir.geometry
-        .edges
-        .iter_mut()
-        .map(|edge| {
-            let line = edge.curve().and_then(|id| curves.get(id.as_str()).copied());
-            let ends = edge.ends.as_ref().map(|ends| {
-                [&ends.start, &ends.end].map(|id| {
-                    vertices
-                        .get(id.as_str())
-                        .map(|vertex| (*vertex, points.get(vertex.point.as_str()).copied()))
-                })
-            });
-            project_edge(edge, linear, line, ends.unwrap_or_default())
+    let project_one = |edge: &cadmpeg_ir::topology::Edge| {
+        let line = edge.curve().and_then(|id| curves.get(id.as_str()).copied());
+        let ends = edge.ends.as_ref().map(|ends| {
+            [&ends.start, &ends.end].map(|id| {
+                vertices
+                    .get(id.as_str())
+                    .map(|vertex| (*vertex, points.get(vertex.point.as_str()).copied()))
+            })
+        });
+        compute_edge_projection(edge, linear, line, ends.unwrap_or_default())
+    };
+    let computed = if ir.geometry.edges.len() >= 256 && cadmpeg_core::parallelism() > 1 {
+        crate::scoped::ordered(ir.geometry.edges.len(), |idx| {
+            project_one(&ir.geometry.edges[idx])
         })
-        .collect()
+    } else {
+        ir.geometry.edges.iter().map(project_one).collect()
+    };
+    let mut projections = Vec::with_capacity(computed.len());
+    for (edge, (parameters, projection)) in ir.geometry.edges.iter_mut().zip(computed) {
+        if let Some(parameters) = parameters {
+            edge.carrier =
+                cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some(parameters))
+                    .map_err(CodecError::malformed)?;
+        }
+        projections.push(projection);
+    }
+    Ok(projections)
 }
 
 /// The line of `curve`, where it is a solved line.
@@ -321,17 +369,17 @@ const OFF_RANGE_FACTOR: f64 = 2.0;
 /// the projections would leave the range unordered, every stored parameter is
 /// kept. Each end whose vertex lies off the line beyond the tolerance is
 /// noted.
-pub(crate) fn project_edge(
-    edge: &mut cadmpeg_ir::topology::Edge,
+fn compute_edge_projection(
+    edge: &cadmpeg_ir::topology::Edge,
     linear: f64,
     line: Option<&cadmpeg_ir::geometry::analytic::LineCurve>,
     ends: [End<'_>; 2],
-) -> Result<Projection, CodecError> {
+) -> (Option<[f64; 2]>, Projection) {
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::scalar::PositiveLength;
     let mut out = Projection::default();
     let (Some(line), Some(range), Some(_)) = (line, edge.param_range(), edge.ends.as_ref()) else {
-        return Ok(out);
+        return (None, out);
     };
     let origin = line.origin().get();
     let d = *line.direction().as_raw();
@@ -383,8 +431,21 @@ pub(crate) fn project_edge(
                 retained: !(supersedes && ordered),
             }),
     );
-    edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some(parameters))
-        .map_err(CodecError::malformed)?;
+    (Some(parameters), out)
+}
+
+pub(crate) fn project_edge(
+    edge: &mut cadmpeg_ir::topology::Edge,
+    linear: f64,
+    line: Option<&cadmpeg_ir::geometry::analytic::LineCurve>,
+    ends: [End<'_>; 2],
+) -> Result<Projection, CodecError> {
+    let (parameters, out) = compute_edge_projection(edge, linear, line, ends);
+    if let Some(parameters) = parameters {
+        edge.carrier =
+            cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some(parameters))
+                .map_err(CodecError::malformed)?;
+    }
     Ok(out)
 }
 

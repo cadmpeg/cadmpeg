@@ -532,3 +532,123 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
         );
     }
 }
+
+#[test]
+fn rescope_record_zero_dom_fast_path_matches_dom_with_escapes_and_nested_transition() {
+    use cadmpeg_core::json;
+    use cadmpeg_ir::NativeRecord;
+    use serde_json::{Map, Value};
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let scope = |id: &str| -> Option<String> {
+        id.strip_prefix("f3d:")
+            .map(|rest| format!("f3d:member-1/{rest}"))
+    };
+
+    let delta_record = {
+        let mut m = Map::new();
+        m.insert(
+            "parent".to_owned(),
+            Value::String("f3d:history\"\\esc".to_owned()),
+        );
+        m.insert(
+            "transition".to_owned(),
+            json!({
+                "id": "f3d:should_not_rewrite_nested_id",
+                "parent": "f3d:should_not_rewrite_nested_parent",
+                "note": "quoted \"brace } and [ bracket\" \\\\ end",
+                "topology": { "faces": [1, 2, 3], "flags": [true, false, null] }
+            }),
+        );
+        NativeRecord::new(
+            "f3d:Design/BulkStream.dat:asm-delta-state#1"
+                .try_into()
+                .unwrap(),
+            m,
+        )
+        .unwrap()
+    };
+
+    let mut dom_delta = delta_record.fields().unwrap();
+    crate::f3z::merge::rescope_native_reference_fields(
+        &ctx,
+        "asm_delta_states",
+        &mut dom_delta,
+        &scope,
+    )
+    .unwrap();
+    let expected_delta = NativeRecord::new(
+        scope(delta_record.id()).unwrap().try_into().unwrap(),
+        dom_delta,
+    )
+    .unwrap();
+    let actual_delta =
+        crate::f3z::merge::rescope_record(&ctx, &delta_record, "asm_delta_states", &scope).unwrap();
+    assert_eq!(
+        cadmpeg_core::serde_erase::to_json_string(&actual_delta).unwrap(),
+        cadmpeg_core::serde_erase::to_json_string(&expected_delta).unwrap(),
+    );
+
+    // Typed scalar arena `body_visibilities` validates Identity and matches DOM byte-for-byte.
+    let vis_record = {
+        let mut m = Map::new();
+        m.insert(
+            "body".to_owned(),
+            Value::String("f3d:brep:entity#7".to_owned()),
+        );
+        m.insert("visible".to_owned(), Value::Bool(true));
+        NativeRecord::new(
+            "f3d:Design/BulkStream.dat:body-visibility#7"
+                .try_into()
+                .unwrap(),
+            m,
+        )
+        .unwrap()
+    };
+    let mut dom_vis = vis_record.fields().unwrap();
+    crate::f3z::merge::rescope_typed_fields(&ctx, "body_visibilities", &mut dom_vis, &scope)
+        .unwrap();
+    let expected_vis =
+        NativeRecord::new(scope(vis_record.id()).unwrap().try_into().unwrap(), dom_vis).unwrap();
+    let actual_vis =
+        crate::f3z::merge::rescope_record(&ctx, &vis_record, "body_visibilities", &scope).unwrap();
+    assert_eq!(
+        cadmpeg_core::serde_erase::to_json_string(&actual_vis).unwrap(),
+        cadmpeg_core::serde_erase::to_json_string(&expected_vis).unwrap(),
+    );
+
+    // Multi-field scalar arena `edge_ownerships` matches DOM byte-for-byte.
+    let edge_record = {
+        let mut m = Map::new();
+        m.insert("edge".to_owned(), Value::String("f3d:edge#1".to_owned()));
+        m.insert(
+            "owner_coedge".to_owned(),
+            Value::String("f3d:coedge#2".to_owned()),
+        );
+        NativeRecord::new(
+            "f3d:Design/BulkStream.dat:edge-ownership#1"
+                .try_into()
+                .unwrap(),
+            m,
+        )
+        .unwrap()
+    };
+    let mut dom_edge = edge_record.fields().unwrap();
+    crate::f3z::merge::rescope_native_reference_fields(
+        &ctx,
+        "edge_ownerships",
+        &mut dom_edge,
+        &scope,
+    )
+    .unwrap();
+    let expected_edge = NativeRecord::new(
+        scope(edge_record.id()).unwrap().try_into().unwrap(),
+        dom_edge,
+    )
+    .unwrap();
+    let actual_edge =
+        crate::f3z::merge::rescope_record(&ctx, &edge_record, "edge_ownerships", &scope).unwrap();
+    assert_eq!(
+        cadmpeg_core::serde_erase::to_json_string(&actual_edge).unwrap(),
+        cadmpeg_core::serde_erase::to_json_string(&expected_edge).unwrap(),
+    );
+}

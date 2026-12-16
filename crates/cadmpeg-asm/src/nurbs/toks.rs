@@ -698,7 +698,7 @@ pub fn payload_subtype_toks<'r>(
 }
 
 struct SubtypeDef {
-    tokens: std::sync::Arc<[Token]>,
+    tokens: crate::sab::TokenSlice,
     start: usize,
     /// Closing `SubtypeClose` token index (inclusive), or `0` when `from_definitions`
     /// skipped precomputation (a balanced scope never closes at index 0).
@@ -759,7 +759,7 @@ impl SubtypeTable {
                         Some(Token::Ident(name) | Token::SubIdent(name)) if name != "ref" => {
                             let idx = defs.len();
                             defs.push(SubtypeDef {
-                                tokens: std::sync::Arc::clone(&record.tokens),
+                                tokens: record.tokens.clone(),
                                 start: pos,
                                 end: 0,
                             });
@@ -781,7 +781,7 @@ impl SubtypeTable {
 
     /// Build from definition token positions in complete record-table order.
     /// Each pair names the owning payload and its opening subtype token.
-    pub fn from_definitions(defs: Vec<(std::sync::Arc<[Token]>, usize)>) -> Self {
+    pub fn from_definitions(defs: Vec<(crate::sab::TokenSlice, usize)>) -> Self {
         Self {
             defs: defs
                 .into_iter()
@@ -1037,7 +1037,7 @@ impl ReferenceReach {
 pub fn lex_test_span(
     bytes: &[u8],
     ref_width: RefWidth,
-) -> Result<std::sync::Arc<[Token]>, crate::stream_error::StreamError> {
+) -> Result<crate::sab::TokenSlice, crate::stream_error::StreamError> {
     let mut wrapped = vec![0x0d, 1, b'x'];
     wrapped.extend_from_slice(bytes);
     wrapped.push(0x11);
@@ -1240,7 +1240,7 @@ mod tests {
     fn supplied_definitions_preserve_global_order_and_admit_external_references() {
         use crate::sab::Record;
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-        let payload: std::sync::Arc<[Token]> = vec![
+        let payload: crate::sab::TokenSlice = vec![
             Token::SubtypeOpen,
             Token::Ident("first".into()),
             Token::SubtypeClose,
@@ -1287,7 +1287,7 @@ mod tests {
     }
 
     fn ident(name: &str) -> Token {
-        Token::Ident(name.to_string())
+        Token::Ident(name.into())
     }
 
     #[test]
@@ -1575,7 +1575,7 @@ mod tests {
 
     #[test]
     fn sparse_reference_reach_matches_dense_tarjan_on_cycles_and_large_tables() {
-        fn ref_def(refs: &[i64]) -> (std::sync::Arc<[Token]>, usize) {
+        fn ref_def(refs: &[i64]) -> (crate::sab::TokenSlice, usize) {
             let mut toks = vec![Token::SubtypeOpen, ident("holder")];
             for &r in refs {
                 toks.push(Token::SubtypeOpen);

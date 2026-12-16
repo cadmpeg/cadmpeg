@@ -10,6 +10,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::design::container::{Container, Rollback};
 use crate::design::feature::FeatureOperation;
@@ -49,7 +50,7 @@ impl<'a> StateKey<'a> {
 
 /// The design records by identity, container membership, and dependencies.
 pub(in crate::validate) struct DesignIndex<'a> {
-    pub(super) records: Rc<DesignRecords<'a>>,
+    pub(super) records: Arc<DesignRecords<'a>>,
     /// The container holding each member, and the member's index in an
     /// ordered container's list.
     places: BTreeMap<MemberKey<'a>, (&'a Container, usize)>,
@@ -65,7 +66,7 @@ pub(in crate::validate) struct DesignIndex<'a> {
 }
 
 impl<'a> DesignIndex<'a> {
-    pub(in crate::validate) fn with_records(records: Rc<DesignRecords<'a>>) -> Self {
+    pub(in crate::validate) fn with_records(records: Arc<DesignRecords<'a>>) -> Self {
         let design = &records.ir.design;
         let mut places = BTreeMap::new();
         for container in &design.containers {

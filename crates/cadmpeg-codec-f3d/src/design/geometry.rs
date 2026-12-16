@@ -7,6 +7,7 @@ use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 use crate::design::profile_select::historical_face_points;
+use crate::history_records::fast_map::FastMap;
 use crate::loss::F3dLossCode;
 use crate::records::{
     sketch_relations::SketchRelationOperand,
@@ -3600,9 +3601,17 @@ fn sketch_arrangement_faces_with_nodes(
             });
         }
     }
+    let mut entity_map: FastMap<
+        &cadmpeg_ir::design::ids::SketchEntityId,
+        &crate::design::sketches::SketchEntity,
+    > = FastMap::default();
+    for entity in work.sketch_members(sketch, entities) {
+        entity_map.entry(entity.id()).or_insert(entity);
+    }
     for use_ in candidate_uses {
         let index = geometric!(work.entity_position(entities, &use_.entity));
         let entity = &entities[index];
+        entity_map.entry(entity.id()).or_insert(entity);
         if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
             circles.push((use_, index, center.get(), radius));
             continue;
@@ -3813,7 +3822,7 @@ fn sketch_arrangement_faces_with_nodes(
                 if !arrangement_edges_meet_only_at_nodes(
                     left,
                     right,
-                    entities,
+                    &entity_map,
                     &nodes,
                     &shared_nodes[..shared_count],
                     tolerance,
@@ -3835,7 +3844,7 @@ fn sketch_arrangement_faces_with_nodes(
                 && !arrangement_edges_meet_only_at_nodes(
                     left,
                     right,
-                    entities,
+                    &entity_map,
                     &nodes,
                     &[],
                     tolerance,
@@ -4482,7 +4491,10 @@ fn merge_coincident(
 fn arrangement_edges_meet_only_at_nodes(
     left: &SketchArrangementEdge,
     right: &SketchArrangementEdge,
-    entities: &[crate::design::sketches::SketchEntity],
+    entities: &FastMap<
+        &cadmpeg_ir::design::ids::SketchEntityId,
+        &crate::design::sketches::SketchEntity,
+    >,
     nodes: &[Point2],
     shared_nodes: &[usize],
     tolerance: f64,
@@ -4522,12 +4534,11 @@ fn arrangement_edges_meet_only_at_nodes(
         return true;
     }
     if left.boundary.entity == right.boundary.entity
-        && entities.iter().any(|entity| {
-            entity.id() == &left.boundary.entity
-                && matches!(
-                    &entity.geometry,
-                    SketchGeometry::Curve(PlanarCurve::Line { .. })
-                )
+        && entities.get(&left.boundary.entity).is_some_and(|entity| {
+            matches!(
+                &entity.geometry,
+                SketchGeometry::Curve(PlanarCurve::Line { .. })
+            )
         })
     {
         let left = left.boundary.parameter_range.endpoints();
@@ -4545,10 +4556,10 @@ fn arrangement_edges_meet_only_at_nodes(
     ) {
         return nurbs_result;
     }
-    let Some(left_segment) = arrangement_analytic_segment(left, entities) else {
+    let Some(left_segment) = arrangement_analytic_segment_mapped(left, entities) else {
         return false;
     };
-    let Some(right_segment) = arrangement_analytic_segment(right, entities) else {
+    let Some(right_segment) = arrangement_analytic_segment_mapped(right, entities) else {
         return false;
     };
     if let Some(overlap) = collinear_line_segments(&left_segment, &right_segment, tolerance) {
@@ -4593,17 +4604,16 @@ fn arrangement_edges_meet_only_at_nodes(
 fn arrangement_nurbs_edges_meet_only_at_nodes(
     left: &SketchArrangementEdge,
     right: &SketchArrangementEdge,
-    entities: &[crate::design::sketches::SketchEntity],
+    entities: &FastMap<
+        &cadmpeg_ir::design::ids::SketchEntityId,
+        &crate::design::sketches::SketchEntity,
+    >,
     nodes: &[Point2],
     shared_nodes: &[usize],
     tolerance: f64,
 ) -> Option<bool> {
-    let left_entity = entities
-        .iter()
-        .find(|entity| entity.id() == &left.boundary.entity)?;
-    let right_entity = entities
-        .iter()
-        .find(|entity| entity.id() == &right.boundary.entity)?;
+    let left_entity = entities.get(&left.boundary.entity).copied()?;
+    let right_entity = entities.get(&right.boundary.entity).copied()?;
     let left_nurbs = match &left_entity.geometry {
         SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) => Some(curve),
         _ => None,
@@ -4639,7 +4649,7 @@ fn arrangement_nurbs_edges_meet_only_at_nodes(
             )
         }
         (Some(curve), None) => {
-            let Some(segment) = arrangement_analytic_segment(right, entities) else {
+            let Some(segment) = arrangement_analytic_segment_mapped(right, entities) else {
                 return Some(false);
             };
             let Some(spans) = nurbs_intersections::NurbsSpans::build(curve) else {
@@ -4653,7 +4663,7 @@ fn arrangement_nurbs_edges_meet_only_at_nodes(
             )
         }
         (None, Some(curve)) => {
-            let Some(segment) = arrangement_analytic_segment(left, entities) else {
+            let Some(segment) = arrangement_analytic_segment_mapped(left, entities) else {
                 return Some(false);
             };
             let Some(spans) = nurbs_intersections::NurbsSpans::build(curve) else {
@@ -4707,7 +4717,10 @@ fn angle_strictly_inside_arc(
 fn arrangement_arc_nurbs_meet_only_at_endpoint(
     arc: &SketchArrangementEdge,
     nurbs: &SketchArrangementEdge,
-    entities: &[crate::design::sketches::SketchEntity],
+    entities: &FastMap<
+        &cadmpeg_ir::design::ids::SketchEntityId,
+        &crate::design::sketches::SketchEntity,
+    >,
     nodes: &[Point2],
     shared_nodes: &[usize],
     tolerance: f64,
@@ -4715,16 +4728,10 @@ fn arrangement_arc_nurbs_meet_only_at_endpoint(
     if shared_nodes.len() != 1 {
         return false;
     }
-    let Some(arc_entity) = entities
-        .iter()
-        .find(|entity| entity.id() == &arc.boundary.entity)
-    else {
+    let Some(arc_entity) = entities.get(&arc.boundary.entity).copied() else {
         return false;
     };
-    let Some(nurbs_entity) = entities
-        .iter()
-        .find(|entity| entity.id() == &nurbs.boundary.entity)
-    else {
+    let Some(nurbs_entity) = entities.get(&nurbs.boundary.entity).copied() else {
         return false;
     };
     let (center, radius) = match arc_entity.geometry {
@@ -4739,6 +4746,14 @@ fn arrangement_arc_nurbs_meet_only_at_endpoint(
     if curve.periodic() {
         return false;
     }
+    let shared = nodes[shared_nodes[0]];
+    if shared.u < center.u - radius - tolerance
+        || shared.u > center.u + radius + tolerance
+        || shared.v < center.v - radius - tolerance
+        || shared.v > center.v + radius + tolerance
+    {
+        return false;
+    }
     if curve
         .weights()
         .is_some_and(|weights| weights.iter().any(|weight| weight.get() <= 0.0))
@@ -4747,7 +4762,6 @@ fn arrangement_arc_nurbs_meet_only_at_endpoint(
     {
         return false;
     }
-    let shared = nodes[shared_nodes[0]];
     if (point_distance(center, shared) - radius).abs() > tolerance {
         return false;
     }
@@ -4785,7 +4799,10 @@ fn arrangement_arc_nurbs_meet_only_at_endpoint(
 fn arrangement_line_nurbs_meet_only_at_endpoint(
     line: &SketchArrangementEdge,
     nurbs: &SketchArrangementEdge,
-    entities: &[crate::design::sketches::SketchEntity],
+    entities: &FastMap<
+        &cadmpeg_ir::design::ids::SketchEntityId,
+        &crate::design::sketches::SketchEntity,
+    >,
     nodes: &[Point2],
     shared_nodes: &[usize],
     tolerance: f64,
@@ -4793,16 +4810,10 @@ fn arrangement_line_nurbs_meet_only_at_endpoint(
     if shared_nodes.len() != 1 {
         return false;
     }
-    let Some(line_entity) = entities
-        .iter()
-        .find(|entity| entity.id() == &line.boundary.entity)
-    else {
+    let Some(line_entity) = entities.get(&line.boundary.entity).copied() else {
         return false;
     };
-    let Some(nurbs_entity) = entities
-        .iter()
-        .find(|entity| entity.id() == &nurbs.boundary.entity)
-    else {
+    let Some(nurbs_entity) = entities.get(&nurbs.boundary.entity).copied() else {
         return false;
     };
     let SketchGeometry::Curve(PlanarCurve::Line { start, end }) = line_entity.geometry else {
@@ -4813,6 +4824,14 @@ fn arrangement_line_nurbs_meet_only_at_endpoint(
         return false;
     };
     if curve.periodic() {
+        return false;
+    }
+    let shared = nodes[shared_nodes[0]];
+    if shared.u < start.u.min(end.u) - tolerance
+        || shared.u > start.u.max(end.u) + tolerance
+        || shared.v < start.v.min(end.v) - tolerance
+        || shared.v > start.v.max(end.v) + tolerance
+    {
         return false;
     }
     if curve
@@ -4827,7 +4846,6 @@ fn arrangement_line_nurbs_meet_only_at_endpoint(
     if nurbs.boundary.parameter_range.endpoints() != domain {
         return false;
     }
-    let shared = nodes[shared_nodes[0]];
     let control_points = curve.pole_rows().raw_points();
     let first_shared = point_distance(control_points[0], shared) <= tolerance;
     let last_shared = control_points
@@ -4851,6 +4869,32 @@ fn arrangement_line_nurbs_meet_only_at_endpoint(
     let threshold = tolerance * line_length;
     if side(control_points[endpoint]).abs() > threshold {
         return false;
+    }
+    let mut rest_min_u = f64::INFINITY;
+    let mut rest_max_u = f64::NEG_INFINITY;
+    let mut rest_min_v = f64::INFINITY;
+    let mut rest_max_v = f64::NEG_INFINITY;
+    for (idx, point) in control_points.iter().enumerate() {
+        if idx != endpoint {
+            rest_min_u = rest_min_u.min(point.u);
+            rest_max_u = rest_max_u.max(point.u);
+            rest_min_v = rest_min_v.min(point.v);
+            rest_max_v = rest_max_v.max(point.v);
+        }
+    }
+    let line_near = point_distance(start, shared).min(point_distance(end, shared));
+    let other_end = if point_distance(start, shared) >= point_distance(end, shared) {
+        start
+    } else {
+        end
+    };
+    if line_near <= tolerance
+        && ((other_end.u > shared.u + tolerance && rest_max_u < shared.u - tolerance)
+            || (other_end.u < shared.u - tolerance && rest_min_u > shared.u + tolerance)
+            || (other_end.v > shared.v + tolerance && rest_max_v < shared.v - tolerance)
+            || (other_end.v < shared.v - tolerance && rest_min_v > shared.v + tolerance))
+    {
+        return true;
     }
     let mut signs = control_points
         .iter()
@@ -5505,6 +5549,24 @@ fn arrangement_analytic_segment(
     let entity = entities
         .iter()
         .find(|entity| entity.id() == &edge.boundary.entity)?;
+    analytic_segment_for_entity(edge, entity)
+}
+
+fn arrangement_analytic_segment_mapped(
+    edge: &SketchArrangementEdge,
+    entities: &FastMap<
+        &cadmpeg_ir::design::ids::SketchEntityId,
+        &crate::design::sketches::SketchEntity,
+    >,
+) -> Option<ProfileBoundarySegment> {
+    let entity = entities.get(&edge.boundary.entity).copied()?;
+    analytic_segment_for_entity(edge, entity)
+}
+
+fn analytic_segment_for_entity(
+    edge: &SketchArrangementEdge,
+    entity: &crate::design::sketches::SketchEntity,
+) -> Option<ProfileBoundarySegment> {
     match &entity.geometry {
         SketchGeometry::Curve(PlanarCurve::Line { .. }) => Some(ProfileBoundarySegment::Line {
             start: edge.polyline[0],

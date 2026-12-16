@@ -899,3 +899,340 @@ fn explicit_measures_survive_unchanged_and_renaming_preserves_result() {
         doc_b.resolve_symmetric_extrude_measure(&feature(2), None, &limits)
     );
 }
+
+#[test]
+fn batch_resolve_matches_single_feature_across_branches_ambiguity_and_tight_budgets() {
+    use crate::design::edit::SymmetricStartPolicy;
+    use crate::design::evaluation::CurrentState;
+    use crate::design::ids::ConfigurationId;
+    use crate::design::refs::RecordRef;
+
+    let n = unit(0.0, 0.0, 1.0);
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let cfg_alt = ConfigurationId::mint("test:edit:configuration#2").unwrap();
+
+    // Features:
+    // 2: NewBody symmetric extrude (Total: amount=10, caps ±5)
+    // 3: stateless suppressed feature between 2 and 4
+    // 4: Boolean::Apply join symmetric extrude (PerSide: amount=6, caps ±6 + split plane at +5 from before!)
+    // 5: Boolean::Apply join symmetric extrude with off-center conflicting cap (None)
+    // 7: chain depth 4 -> resolves under default limits, fails under tight limit=3
+    // 6: duplicate After state (ambiguous -> None) at the end so it does not block 7
+    // 8: alt configuration branch in second scope rooted at StateBase::Empty (Total: amount=8, caps ±4)
+    let mut f3 =
+        symmetric_extrude_feature(3, Some("Suppressed"), 1, 10.0, None, None, Boolean::NewBody);
+    f3.suppressed = Some(Dimension::Literal(true));
+
+    let mut f6_dup_a = eval_snapshot(
+        60,
+        Position::After(Member::Feature(feature(6))),
+        Topology::default(),
+    );
+    f6_dup_a.content.as_mut().unwrap().base = StateBase::Evaluation(eval_id(5));
+    let mut f6_dup_b = eval_snapshot(
+        61,
+        Position::After(Member::Feature(feature(6))),
+        Topology::default(),
+    );
+    f6_dup_b.content.as_mut().unwrap().base = StateBase::Evaluation(eval_id(5));
+
+    let mut start_topo = Topology::default();
+    add_box_caps_to_topology(
+        &mut start_topo,
+        1,
+        Some("Base"),
+        None,
+        origin,
+        n,
+        &[(1, 5.0)],
+    );
+
+    let mut e1_delta = Topology::default();
+    add_box_caps_to_topology(
+        &mut e1_delta,
+        2,
+        Some("Ext2"),
+        None,
+        origin,
+        n,
+        &[(20, -5.0), (21, 5.0)],
+    );
+    let mut e2_delta = Topology::default();
+    add_box_caps_to_topology(
+        &mut e2_delta,
+        4,
+        Some("Ext4"),
+        None,
+        origin,
+        n,
+        &[(40, -6.0), (41, 6.0), (42, 5.0)],
+    );
+    let mut e3_delta = Topology::default();
+    add_box_caps_to_topology(
+        &mut e3_delta,
+        5,
+        Some("Ext5"),
+        None,
+        origin,
+        n,
+        &[(50, -4.0), (51, 4.0), (52, 99.0)],
+    );
+    let mut e7_delta = Topology::default();
+    add_box_caps_to_topology(
+        &mut e7_delta,
+        7,
+        Some("Ext7"),
+        None,
+        origin,
+        n,
+        &[(70, -7.0), (71, 7.0)],
+    );
+
+    let mut alt_after = Topology::default();
+    add_box_caps_to_topology(
+        &mut alt_after,
+        8,
+        Some("AltExt8"),
+        None,
+        origin,
+        n,
+        &[(80, -4.0), (81, 4.0)],
+    );
+
+    let chain_eval =
+        |eid: u32, base: StateBase, pos: Position, topo: Topology, cfg: Option<ConfigurationId>| {
+            Evaluation {
+                id: eval_id(eid),
+                scope: definition(),
+                configuration: cfg,
+                of: Evaluated::State(pos),
+                status: EvaluationStatus::Current,
+                content: Some(StateContent {
+                    base,
+                    delta: StateDelta {
+                        records: topo,
+                        removed: Vec::new(),
+                        ..StateDelta::default()
+                    },
+                }),
+                native_ref: None,
+            }
+        };
+
+    let mut e2_removal = StateDelta {
+        records: e2_delta,
+        removed: vec![RecordRef::Face(face_id(21))],
+        ..StateDelta::default()
+    };
+    // Re-add face_id(21) in the same delta so remove-before-upsert is also exercised.
+    e2_removal.records.faces.push(Face {
+        id: face_id(21),
+        shell: shell_id(2),
+        surface: surface_id(21),
+        sense: Sense::Forward,
+        loops: FaceLoops::unspecified(Vec::new()),
+        name: None,
+        color: None,
+        tolerance: None,
+    });
+
+    let def_alt: ProductDefinitionId = id("product-definition", 2);
+    let cid_alt = container_id(2);
+    let mut alt_start = chain_eval(
+        80,
+        StateBase::Empty,
+        Position::Start(cid_alt.clone()),
+        Topology::default(),
+        Some(cfg_alt.clone()),
+    );
+    alt_start.scope = def_alt.clone();
+    let mut alt_after_eval = chain_eval(
+        81,
+        StateBase::Evaluation(eval_id(80)),
+        Position::After(Member::Feature(feature(8))),
+        alt_after,
+        Some(cfg_alt.clone()),
+    );
+    alt_after_eval.scope = def_alt.clone();
+
+    let evaluations = vec![
+        chain_eval(
+            2,
+            StateBase::Current(Position::Start(container_id(1))),
+            Position::After(Member::Feature(feature(2))),
+            e1_delta,
+            None,
+        ),
+        Evaluation {
+            id: eval_id(4),
+            scope: definition(),
+            configuration: None,
+            of: Evaluated::State(Position::After(Member::Feature(feature(4)))),
+            status: EvaluationStatus::Current,
+            content: Some(StateContent {
+                base: StateBase::Evaluation(eval_id(2)),
+                delta: e2_removal,
+            }),
+            native_ref: None,
+        },
+        chain_eval(
+            5,
+            StateBase::Evaluation(eval_id(4)),
+            Position::After(Member::Feature(feature(5))),
+            e3_delta,
+            None,
+        ),
+        chain_eval(
+            7,
+            StateBase::Evaluation(eval_id(5)),
+            Position::After(Member::Feature(feature(7))),
+            e7_delta,
+            None,
+        ),
+        f6_dup_a,
+        f6_dup_b,
+        alt_start,
+        alt_after_eval,
+    ];
+
+    let mut doc = build_doc(
+        vec![
+            symmetric_extrude_feature(2, None, 1, 10.0, None, None, Boolean::NewBody),
+            f3,
+            symmetric_extrude_feature(
+                4,
+                None,
+                1,
+                6.0,
+                None,
+                None,
+                Boolean::Apply {
+                    op: BooleanOp::Join,
+                    targets: None,
+                },
+            ),
+            symmetric_extrude_feature(
+                5,
+                None,
+                1,
+                8.0,
+                None,
+                None,
+                Boolean::Apply {
+                    op: BooleanOp::Join,
+                    targets: None,
+                },
+            ),
+            symmetric_extrude_feature(7, None, 1, 14.0, None, None, Boolean::NewBody),
+            symmetric_extrude_feature(6, None, 1, 10.0, None, None, Boolean::NewBody),
+            symmetric_extrude_feature(8, None, 1, 8.0, None, None, Boolean::NewBody),
+        ],
+        vec![placed_sketch(1, feature(2), origin, n)],
+        evaluations,
+        vec![
+            Member::Feature(feature(2)),
+            Member::Feature(feature(3)),
+            Member::Feature(feature(4)),
+            Member::Feature(feature(5)),
+            Member::Feature(feature(7)),
+            Member::Feature(feature(6)),
+        ],
+    );
+    doc.design
+        .configurations
+        .push(crate::design::configuration::DesignConfiguration {
+            id: cfg_alt.clone(),
+            scope: def_alt.clone(),
+            name: None,
+            position: None,
+            parent: None,
+            comment: None,
+            overrides: crate::design::configuration::Overrides::default(),
+            active_arrangements: BTreeSet::new(),
+            materials: Vec::new(),
+            unstated: None,
+            native_ref: None,
+        });
+    doc.design.scopes.push(DesignScope {
+        definition: def_alt,
+        roots: vec![cid_alt.clone()],
+        active_configuration: Some(cfg_alt.clone()),
+        active_arrangements: BTreeSet::new(),
+        occurrences: BTreeMap::new(),
+        current: Vec::new(),
+        unproduced: BTreeSet::new(),
+        unstated: None,
+    });
+    doc.design.containers.push(Container::Ordered {
+        id: cid_alt,
+        name: None,
+        kind: OrderedKind::Timeline,
+        members: vec![Member::Feature(feature(8))],
+        folders: Vec::new(),
+        rollback: Some(Rollback::End),
+        placement: None,
+    });
+    doc.geometry = start_topo;
+    doc.design.scopes[0].current.push(CurrentState {
+        at: Position::Start(container_id(1)),
+        bodies: vec![body_id(1)],
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
+    });
+
+    let requests = [
+        (&feature(2), None, SymmetricStartPolicy::RequireStoredState),
+        (&feature(3), None, SymmetricStartPolicy::RequireStoredState),
+        (&feature(4), None, SymmetricStartPolicy::RequireStoredState),
+        (&feature(5), None, SymmetricStartPolicy::RequireStoredState),
+        (&feature(6), None, SymmetricStartPolicy::RequireStoredState),
+        (&feature(7), None, SymmetricStartPolicy::RequireStoredState),
+        (
+            &feature(8),
+            Some(&cfg_alt),
+            SymmetricStartPolicy::RequireStoredState,
+        ),
+        (
+            &feature(8),
+            Some(&cfg_alt),
+            SymmetricStartPolicy::VerifiedEmptyStart,
+        ),
+    ];
+
+    let desktop = DecodeLimits::desktop();
+    let batch_desktop = doc.resolve_symmetric_extrude_measures_with_policy(&requests, &desktop);
+    let single_desktop: Vec<_> = requests
+        .iter()
+        .map(|&(fid, cfg, policy)| {
+            doc.resolve_symmetric_extrude_measure_with_policy(fid, cfg, &desktop, policy)
+        })
+        .collect();
+    assert_eq!(batch_desktop, single_desktop);
+    assert_eq!(
+        batch_desktop,
+        vec![
+            Some(SymmetricMeasure::Total),
+            None,
+            Some(SymmetricMeasure::PerSide),
+            None,
+            None,
+            Some(SymmetricMeasure::Total),
+            Some(SymmetricMeasure::Total),
+            Some(SymmetricMeasure::Total),
+        ]
+    );
+
+    let mut tight = DecodeLimits::desktop();
+    tight.max_state_chain_depth = 3;
+    let batch_tight = doc.resolve_symmetric_extrude_measures_with_policy(&requests, &tight);
+    let single_tight: Vec<_> = requests
+        .iter()
+        .map(|&(fid, cfg, policy)| {
+            doc.resolve_symmetric_extrude_measure_with_policy(fid, cfg, &tight, policy)
+        })
+        .collect();
+    assert_eq!(batch_tight, single_tight);
+    assert_eq!(batch_tight[5], None);
+    assert_eq!(batch_tight[2], Some(SymmetricMeasure::PerSide));
+}
