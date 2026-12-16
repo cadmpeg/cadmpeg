@@ -143,6 +143,7 @@ The reference entities of a primitive are:
 |---|---|---|
 | 6 | two `REFERENCEPOINTUV` | The two points coincide. |
 | 6 | `REFERENCEAXISUV` of a line, `REFERENCEPOINTUV` of an end point of that line | The point is an end point of the line. |
+| 6 | `REFERENCECIRCLEUV` of an arc, `REFERENCEPOINTUV` of an end point of that arc | The point is an end point of the arc. |
 | 2 | `REFERENCECIRCLEUV`, `REFERENCEPOINTUV` of its centre | The point is the centre of the circle. |
 | 4 | sketch axis, `REFERENCEAXISUV` of a line | The line is parallel to the sketch axis. |
 
