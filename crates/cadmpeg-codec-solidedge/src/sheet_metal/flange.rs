@@ -90,8 +90,15 @@ const RELIEF_NONE: f64 = 53.0;
 const RELIEF_SQUARE: f64 = 51.0;
 const RELIEF_ROUND: f64 = 52.0;
 
+/// The losses of one flange.
+struct Losses<'a> {
+    notes: &'a mut Vec<LossNote>,
+    /// Whether the flange states a field that the feature does not.
+    dropped: bool,
+}
+
 /// The value of `result`, or `None` and a loss for its reason.
-fn take<T>(losses: &mut Vec<LossNote>, object: u32, result: Result<T, String>) -> Option<T> {
+fn take<T>(losses: &mut Losses<'_>, object: u32, result: Result<T, String>) -> Option<T> {
     match result {
         Ok(value) => Some(value),
         Err(reason) => {
@@ -101,10 +108,19 @@ fn take<T>(losses: &mut Vec<LossNote>, object: u32, result: Result<T, String>) -
     }
 }
 
-fn unread(losses: &mut Vec<LossNote>, object: u32, reason: &str) {
-    losses.push(SolidEdgeLossCode::SheetMetalFlangeFieldUnread.note(format!(
-        "the flange of feature object {object:#x} does not state a field: {reason}"
-    )));
+/// Report a stated field that the feature does not hold.
+fn unread(losses: &mut Losses<'_>, object: u32, reason: &str) {
+    losses.dropped = true;
+    reported(losses, object, reason);
+}
+
+/// Report a stated field that the feature holds in another form.
+fn reported(losses: &mut Losses<'_>, object: u32, reason: &str) {
+    losses
+        .notes
+        .push(SolidEdgeLossCode::SheetMetalFlangeFieldUnread.note(format!(
+            "the flange of feature object {object:#x} does not state a field: {reason}"
+        )));
 }
 
 /// The flange object identifiers that a relation binds to a document
@@ -233,7 +249,7 @@ fn relief(
     overrides: &mut Vec<&'static str>,
     bound: &BTreeSet<u32>,
     governed: bool,
-    losses: &mut Vec<LossNote>,
+    losses: &mut Losses<'_>,
 ) -> Option<(Relief, Vec<&'static str>)> {
     let after = RELIEF_TYPE_AFTER_NAME + shift;
     let code = match slots.double(after, "relief type") {
@@ -279,7 +295,7 @@ fn relief(
         }
         if metres == 0.0 {
             zeros.push(name);
-            unread(
+            reported(
                 losses,
                 object,
                 &format!(
@@ -311,7 +327,7 @@ fn bend_method(
     bound: &BTreeSet<u32>,
     governed: bool,
     options: &mut NativeOptions,
-    losses: &mut Vec<LossNote>,
+    losses: &mut Losses<'_>,
 ) {
     let method_at = BEND_METHOD_AFTER_NAME + shift;
     let Some(code) = take(losses, object, slots.double(method_at, "bend method")) else {
@@ -372,9 +388,11 @@ fn bend_method(
     } else {
         "the document states no rule for the bend method of the flange"
     };
-    losses.push(SolidEdgeLossCode::SheetMetalBendValueUnstated.note(format!(
-        "{source}; feature object {object:#x} states the {what} method only as native options"
-    )));
+    losses
+        .notes
+        .push(SolidEdgeLossCode::SheetMetalBendValueUnstated.note(format!(
+            "{source}; feature object {object:#x} states the {what} method only as native options"
+        )));
 }
 
 /// The setbacks of an offset and a width along the edge (§15.3): the offset
@@ -384,7 +402,7 @@ fn offset_width(
     slots: &Slots<'_, '_>,
     from_end: bool,
     object: u32,
-    losses: &mut Vec<LossNote>,
+    losses: &mut Losses<'_>,
 ) -> Option<FlangeWidth> {
     let offset = take(
         losses,
@@ -430,9 +448,12 @@ fn flange(
     object: u32,
     ir: &CadIr,
     bound: &BTreeSet<u32>,
-    losses: &mut Vec<LossNote>,
+    losses: &mut Losses<'_>,
 ) -> SheetMetal {
-    let edges = take(losses, object, slots.edges()).unwrap_or_else(unread_edges);
+    let edges = slots.edges().unwrap_or_else(|reason| {
+        reported(losses, object, &reason);
+        unread_edges()
+    });
     let height = take(
         losses,
         object,
@@ -629,7 +650,8 @@ fn flange(
 }
 
 /// State each flange feature. A slot that does not read adds
-/// `sheet-metal.flange-field-unread`.
+/// `sheet-metal.flange-field-unread`. The feature is marked as incomplete
+/// where it does not hold a stated field in any form.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -660,16 +682,24 @@ pub(crate) fn project(
             object: &object,
             end,
         };
+        let mut found = Losses {
+            notes: losses,
+            dropped: false,
+        };
         let operation = FeatureOperation::SheetMetal(Box::new(flange(
             &slots,
             entry.object,
             ir,
             &bound,
-            losses,
+            &mut found,
         )));
+        let dropped = found.dropped;
         let id = feature_id(entry.object);
         if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
             feature.definition.operation = operation;
+            if dropped {
+                feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+            }
         }
     }
 }
