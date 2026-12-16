@@ -640,10 +640,12 @@ fn a_bare_display_takes_the_class_and_value_its_scalar_record_states() {
     let driving = |stated| NamedScalar {
         stated: Some(Statement::Parameter(stated)),
         driving: true,
+        value: None,
     };
     let shown = |stated| NamedScalar {
         stated: Some(Statement::Parameter(stated)),
         driving: false,
+        value: None,
     };
     let named = [
         ("Sketch1", "D1", shown(StatedParameter::Length(0.009_156))),
@@ -656,6 +658,7 @@ fn a_bare_display_takes_the_class_and_value_its_scalar_record_states() {
             NamedScalar {
                 stated: None,
                 driving: true,
+                value: None,
             },
         ),
         (
@@ -670,6 +673,7 @@ fn a_bare_display_takes_the_class_and_value_its_scalar_record_states() {
             NamedScalar {
                 stated: Some(Statement::Contested),
                 driving: true,
+                value: None,
             },
         ),
     ];
@@ -959,6 +963,7 @@ fn a_bare_length_display_shows_its_scalar_at_the_part_length_precision() {
     let shown = |stated| NamedScalar {
         stated: Some(Statement::Parameter(stated)),
         driving: false,
+        value: None,
     };
     let named = [
         ("Sketch1", "D1", shown(StatedParameter::Length(0.006_418_3))),
@@ -1407,6 +1412,7 @@ fn scalars_one_number_apart_state_one_length_and_further_apart_none() {
     let shown = |metres| NamedScalar {
         stated: Some(Statement::Parameter(StatedParameter::Length(metres))),
         driving: false,
+        value: None,
     };
     // D1's scalars differ in the last bit; D2's by 5e-6 relative, though
     // the display shows both.
@@ -1476,4 +1482,5 @@ mod outside_timeline;
 mod pmi_bounds;
 mod sheet_metal_thickness;
 mod text;
+mod unclassed;
 mod unread;

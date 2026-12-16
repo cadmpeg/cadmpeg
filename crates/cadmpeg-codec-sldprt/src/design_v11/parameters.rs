@@ -38,7 +38,10 @@
 //! the equation manager stores beside the dimension at that precision takes
 //! that length where the line that drives the dimension, evaluated over the
 //! values stored beside its names, gives it, unless the decoder bound it to a
-//! PMI record. A
+//! PMI record. A bare length or angle display that none of these values takes
+//! the real of the scalar its feature holds under its name whose record
+//! states no class, read in metres or radians, where that real shows the
+//! display; the `design.parameter-class-unread` note names it. A
 //! dimension whose kind no record states keeps the number its bound scalar
 //! stores, as a `Native` kind holds it (§5.12). The
 //! `design.parameter-value-unread` note names each dimension whose text is a
@@ -120,11 +123,13 @@ pub(super) struct Decoded<'a> {
 }
 
 /// A scalar a history feature holds under a dimension's name: what its
-/// record states of its parameter, and whether it drives the model.
+/// record states of its parameter, whether it drives the model, and the real
+/// its value cell stores.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct NamedScalar {
     pub(super) stated: Option<Statement>,
     pub(super) driving: bool,
+    pub(super) value: Option<f64>,
 }
 
 impl<'a> Decoded<'a> {
@@ -166,6 +171,7 @@ impl<'a> Decoded<'a> {
                 named.entry((feature, name)).or_default().push(NamedScalar {
                     stated: lane_stated.get(scalar.id.as_str()).copied(),
                     driving: scalar.role == FeatureInputScalarRole::Driving,
+                    value: scalar.value.map(FiniteReal::get),
                 });
             }
             stated.extend(lane_stated);
@@ -321,6 +327,42 @@ impl<'a> Decoded<'a> {
                 .iter()
                 .all(|scalar| matches!(scalar.stated, Some(Statement::Assumed(_)))),
         })
+    }
+
+    /// The value of a length or angle dimension `kind` of the history feature
+    /// `feature` named `name` whose bare display is `display`, from the
+    /// scalars the feature holds under that name whose records state no
+    /// parameter class the decoder reads: the real each stores, read in
+    /// metres or radians, where it shows `display` in the part's length unit
+    /// `unit` at its length precision `places` or in degrees, and the reals
+    /// that show it are one number (see [`same_stored`]). `None` for another
+    /// kind, or where no such real shows the display.
+    fn unclassed(
+        &self,
+        feature: &str,
+        name: &str,
+        kind: &ValueKind,
+        display: Shown,
+        unit: Option<UnitSymbol>,
+        places: Option<u32>,
+    ) -> Option<ParameterValue> {
+        let reading: fn(f64) -> StatedParameter = match kind {
+            ValueKind::Quantity(Quantity::LENGTH) => StatedParameter::Length,
+            ValueKind::Quantity(Quantity::ANGLE) => StatedParameter::Angle,
+            _ => return None,
+        };
+        let mut shown = self
+            .named
+            .get(&(feature, name))?
+            .iter()
+            .filter(|scalar| scalar.stated.is_none())
+            .filter_map(|scalar| scalar.value.map(reading))
+            .filter(|stated| agrees(*stated, display, unit, places) == Some(true));
+        let first = shown.next()?;
+        if !shown.all(|other| same_parameter(other, first)) {
+            return None;
+        }
+        typed(first).map(|(_, value)| value)
     }
 
     /// The cache of a dimension whose kind no record states: the value of the
@@ -1032,6 +1074,7 @@ impl<'a> Entries<'a> {
         }
         let as_text = link_bare_references(&self.list, &mut read_entries, &readings.driven);
         let mut rounded = NamedCount::default();
+        let mut class_unread = NamedCount::default();
         let mut assumed = NamedCount::default();
         let mut decided = NamedCount::default();
         let mut configuration_only = NamedCount::default();
@@ -1043,8 +1086,10 @@ impl<'a> Entries<'a> {
             .iter()
             .zip(read_entries)
             .map(|(entry, reading)| {
-                if reading.rounded {
-                    rounded.push(entry.id.as_str());
+                match reading.origin {
+                    Origin::Rounded => rounded.push(entry.id.as_str()),
+                    Origin::ClassUnread => class_unread.push(entry.id.as_str()),
+                    Origin::Records => {}
                 }
                 if reading.assumed {
                     assumed.push(entry.id.as_str());
@@ -1105,6 +1150,15 @@ impl<'a> Entries<'a> {
                 "{} parameters hold their dimension's displayed number, rounded to the display \
                  precision, as their literal and value: {rounded}",
                 rounded.count()
+            )));
+        }
+        if !class_unread.is_empty() {
+            losses.push(SldprtLossCode::DesignParameterClassUnread.note(format!(
+                "{} parameters take as their value the real of the scalar under their \
+                 dimension's name that shows their display, read in metres or radians: no \
+                 record states a parameter class of that scalar that the decoder reads: \
+                 {class_unread}",
+                class_unread.count()
             )));
         }
         if !assumed.is_empty() {
@@ -1337,8 +1391,8 @@ struct Reading {
     expression: Expression,
     value: Option<ParameterValue>,
     display: Option<DimensionDisplay>,
-    /// The literal and value are a display's rounded number.
-    rounded: bool,
+    /// Where the value comes from.
+    origin: Origin,
     /// The kind is a class a compound-file lane's own declarations alone
     /// give the scalar's class token.
     assumed: bool,
@@ -1348,6 +1402,19 @@ struct Reading {
     decided: bool,
     /// Why a dimension whose text is a bare number has no value.
     unvalued: Option<Unvalued>,
+}
+
+/// Where a reading's value comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    /// The records the reading names, or no value.
+    Records,
+    /// The literal and value are a display's rounded number.
+    Rounded,
+    /// The value is the real of a scalar whose record states no parameter
+    /// class the decoder reads, which shows the display (see
+    /// [`Decoded::unclassed`]).
+    ClassUnread,
 }
 
 /// Why a dimension whose text is a bare number has no value. Of the reasons
@@ -1436,7 +1503,7 @@ fn read(
             expression: Expression::Neutral(Neutral(node)),
             value: Some(value),
             display: None,
-            rounded: false,
+            origin: Origin::Records,
             assumed: false,
             decided: false,
             unvalued: None,
@@ -1459,7 +1526,7 @@ fn read(
             expression: Expression::Neutral(Neutral(Node::Text(text.to_owned()))),
             value: Some(ParameterValue::Text(text.to_owned())),
             display: None,
-            rounded: false,
+            origin: Origin::Records,
             assumed: false,
             decided: false,
             unvalued: None,
@@ -1502,26 +1569,14 @@ fn read(
         }
         None if user => (ValueKind::Quantity(Quantity::REAL), None),
         None if count.is_some() => (ValueKind::Integer, count.map(ParameterValue::Integer)),
-        None => match decoded
-            .dimension(
-                &entry.id,
-                name,
-                shown,
-                readings.length_unit,
-                readings.length_places,
-            )
-            .transpose()
-            .or_else(|| {
-                shown.filter(|_| !references).map(|shown| {
-                    decoded.named_dimension(
-                        &feature.id,
-                        name,
-                        shown,
-                        readings.length_unit,
-                        readings.length_places,
-                    )
-                })
-            }) {
+        None => match dimension_reading(
+            readings,
+            &entry.id,
+            &feature.id,
+            name,
+            shown,
+            shown.filter(|_| !references),
+        ) {
             Some(Ok(reading)) => {
                 assumed = reading.assumed;
                 (reading.kind, reading.value)
@@ -1604,6 +1659,26 @@ fn read(
         }
         (kind, value, _) => (kind, value),
     };
+    let unclassed = value
+        .is_none()
+        .then_some(shown.filter(|_| !user && !references))
+        .flatten()
+        .and_then(|shown| {
+            decoded.unclassed(
+                &feature.id,
+                name,
+                &kind,
+                shown,
+                readings.length_unit,
+                readings.length_places,
+            )
+        });
+    let origin = if unclassed.is_some() {
+        Origin::ClassUnread
+    } else {
+        Origin::Records
+    };
+    let value = value.or(unclassed);
     let display = display
         .filter(|_| kind == ValueKind::Quantity(Quantity::LENGTH))
         .map(|display| match display {
@@ -1621,7 +1696,11 @@ fn read(
             return Reading {
                 kind,
                 expression: Expression::Neutral(Neutral(node)),
-                rounded: value.is_none(),
+                origin: if value.is_none() {
+                    Origin::Rounded
+                } else {
+                    origin
+                },
                 value: Some(literal),
                 display,
                 assumed,
@@ -1646,10 +1725,36 @@ fn read(
         },
         value,
         display,
-        rounded: false,
+        origin,
         assumed,
         decided,
         unvalued,
+    }
+}
+
+/// The kind and cache of the dimension of the history feature `feature`
+/// named `name` whose display is `shown`: what the decoder's parameter of
+/// the same id and name gives (see [`Decoded::dimension`]), else what the
+/// scalars the feature holds under that name give for the bare display
+/// `bare` (see [`Decoded::named_dimension`]). A kind that the parameter
+/// gives without a value takes the value those scalars give for that kind.
+fn dimension_reading(
+    readings: &Readings<'_>,
+    id: &ParameterId,
+    feature: &str,
+    name: &str,
+    shown: Option<Shown>,
+    bare: Option<Shown>,
+) -> Option<Result<Typed, Unvalued>> {
+    let decoded = &readings.decoded;
+    let (unit, places) = (readings.length_unit, readings.length_places);
+    let named = || bare.map(|shown| decoded.named_dimension(feature, name, shown, unit, places));
+    match decoded.dimension(id, name, shown, unit, places) {
+        Ok(Some(typed)) if typed.value.is_none() => Some(Ok(match named() {
+            Some(Ok(named)) if named.kind == typed.kind => named,
+            _ => typed,
+        })),
+        dimension => dimension.transpose().or_else(named),
     }
 }
 
@@ -1738,7 +1843,7 @@ fn added(entry: &Entry<'_>, readings: &Readings<'_>) -> Reading {
         expression,
         value,
         display,
-        rounded: false,
+        origin: Origin::Records,
         assumed,
         decided: false,
         unvalued: None,
