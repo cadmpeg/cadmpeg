@@ -277,24 +277,33 @@ fn extrusion_form_codes_are_scoped_to_their_native_classes() {
     for code in [1, 2, 4, 11, 82, u32::MAX] {
         assert_eq!(
             extrusion_operation(Some("moExtrusion_c"), code),
-            Some(Stated::Join)
+            Some((Stated::Join, false))
         );
     }
     assert_eq!(extrusion_operation(Some("moICE_c"), 82), None);
     for code in [3, 0x3ee4_f8b5] {
         assert_eq!(
             extrusion_operation(Some("moICE_c"), code),
-            Some(Stated::Join)
+            Some((Stated::Join, false))
         );
     }
     for code in [0, 2, 5, 7, 10, 11, 14, 15, 22_993] {
         assert_eq!(
             extrusion_operation(Some("moICE_c"), code),
-            Some(Stated::Cut)
+            Some((Stated::Cut, false))
         );
     }
-    assert_eq!(extrusion_operation(None, 11), Some(Stated::Cut));
-    for code in [1, 6, 21, u32::MAX] {
+    for class in [None, Some("moCut_c")] {
+        assert_eq!(extrusion_operation(class, 11), Some((Stated::Cut, false)));
+    }
+    for class in ["moCutThin_c", "moBossThin_c", "moExtruRefSurface_c"] {
+        assert_eq!(extrusion_operation(Some(class), 11), None);
+    }
+    assert_eq!(
+        extrusion_operation(Some("moICE_c"), 1),
+        Some((Stated::Cut, true))
+    );
+    for code in [6, 21, u32::MAX] {
         assert_eq!(extrusion_operation(Some("moICE_c"), code), None);
     }
 }

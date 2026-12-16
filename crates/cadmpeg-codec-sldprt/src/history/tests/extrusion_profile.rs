@@ -845,6 +845,7 @@ fn decode_projects_feature_input_extrusion_operations() {
     }
 
     for code in [1, 6, 21] {
+        let expected = (code == 1).then_some(cadmpeg_ir::design::options::BooleanOp::Cut);
         let mut source = sldprt_with_body(&triangle_body());
         add_solidworks_version(&mut source, 17_000);
         source.extend(make_block(
@@ -860,14 +861,20 @@ fn decode_projects_feature_input_extrusion_operations() {
         let decoded = SldprtCodec
             .decode(&mut Cursor::new(source), &DecodeOptions::default())
             .unwrap();
-        assert_input_operation(decoded.ir(), None, &format!("code {code}"));
-        if code == 1 {
-            assert!(decoded
+        assert_input_operation(decoded.ir(), expected.clone(), &format!("code {code}"));
+        let charged = if expected.is_some() {
+            crate::loss::SldprtLossCode::DesignExtrudeOperationAssumed
+        } else {
+            crate::loss::SldprtLossCode::DesignOperandUnread
+        };
+        assert!(
+            decoded
                 .report()
                 .losses
                 .iter()
-                .any(|loss| loss.code == crate::loss::SldprtLossCode::DesignOperandUnread.kind()));
-        }
+                .any(|loss| loss.code == charged.kind()),
+            "code {code}"
+        );
     }
 
     for (kind, expected) in [
@@ -887,7 +894,7 @@ fn decode_projects_feature_input_extrusion_operations() {
         source.extend(make_block(
             0x45,
             "Contents/Config-0-ResolvedFeatures",
-            &operation_payload(11, 8, "Extrude1", "moICE_c", true, 8),
+            &operation_payload(6, 8, "Extrude1", "moICE_c", true, 8),
         ));
         let decoded = SldprtCodec
             .decode(&mut Cursor::new(source), &DecodeOptions::default())

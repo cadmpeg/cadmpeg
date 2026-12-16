@@ -747,6 +747,13 @@ pub(crate) enum SldprtLossCode {
     /// Extrudes whose blind depth is bound to their record's only dimension,
     /// whose name is neither `Depth` nor `D1`.
     DesignExtrudeDepthAssumed,
+    /// Extrudes whose Boolean operation is the subtraction that form code 1
+    /// of their `moICE_c` object states on most objects; objects that add
+    /// material also store that code.
+    DesignExtrudeOperationAssumed,
+    /// Extrudes that start on their profile plane where no start object of
+    /// their feature-input object has its written form.
+    DesignExtrudeStartAssumed,
     /// Dimensions whose kind is the parameter class a compound-file lane's
     /// own declarations alone give their scalar's class token, which assumes
     /// the token is the lane's own.
@@ -1180,6 +1187,8 @@ impl SldprtLossCode {
             Self::DesignParameterReferenceUnbound => "design.parameter-reference-unbound",
             Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
             Self::DesignExtrudeDepthAssumed => "design.extrude-depth-assumed",
+            Self::DesignExtrudeOperationAssumed => "design.extrude-operation-assumed",
+            Self::DesignExtrudeStartAssumed => "design.extrude-start-assumed",
             Self::DesignHopClassJoinContradicted => "design.hop-class-join-contradicted",
             Self::DesignParameterClassAssumed => "design.parameter-class-assumed",
             Self::DesignParameterClassesDisagree => "design.parameter-classes-disagree",
@@ -1483,6 +1492,8 @@ impl SldprtLossCode {
             | Self::DesignParameterReferenceUnbound
             | Self::DesignParameterReferenceAsText
             | Self::DesignExtrudeDepthAssumed
+            | Self::DesignExtrudeOperationAssumed
+            | Self::DesignExtrudeStartAssumed
             | Self::DesignHopClassJoinContradicted
             | Self::DesignParameterClassAssumed
             | Self::DesignParameterClassesDisagree
@@ -1659,6 +1670,8 @@ impl SldprtLossCode {
             | Self::DesignParameterDisplayRounded
             | Self::DesignParameterValueUnread
             | Self::DesignExtrudeDepthAssumed
+            | Self::DesignExtrudeOperationAssumed
+            | Self::DesignExtrudeStartAssumed
             | Self::DesignHopClassJoinContradicted
             | Self::DesignParameterClassAssumed
             | Self::DesignParameterClassesDisagree
@@ -2308,6 +2321,8 @@ mod tests {
                 "design.parameter-reference-unbound",
                 "design.parameter-reference-as-text",
                 "design.extrude-depth-assumed",
+                "design.extrude-operation-assumed",
+                "design.extrude-start-assumed",
                 "design.parameter-class-assumed",
                 "design.hop-class-join-contradicted",
                 "design.parameter-classes-disagree",

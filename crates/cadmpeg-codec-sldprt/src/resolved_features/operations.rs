@@ -120,12 +120,17 @@ fn revolution_operation(class: Option<&str>, code: u32) -> Option<BooleanOp> {
     }
 }
 
-fn extrusion_operation(class: Option<&str>, code: u32) -> Option<BooleanOp> {
+/// The operation that the form `code` of an extrusion object of `class`
+/// states, and whether the code also occurs on objects of the other
+/// operation, so that the operation is the likely reading only.
+fn extrusion_operation(class: Option<&str>, code: u32) -> Option<(BooleanOp, bool)> {
     match (class, code) {
         (Some("moExtrusion_c"), _) | (Some("moICE_c"), 0x3ee4_f8b5) | (_, 3) => {
-            Some(BooleanOp::Join)
+            Some((BooleanOp::Join, false))
         }
-        (_, 11) | (Some("moICE_c"), 0 | 2 | 5 | 7 | 10 | 14 | 15 | 22_993) => Some(BooleanOp::Cut),
+        (None | Some("moCut_c" | "moICE_c"), 11)
+        | (Some("moICE_c"), 0 | 2 | 5 | 7 | 10 | 14 | 15 | 22_993) => Some((BooleanOp::Cut, false)),
+        (Some("moICE_c"), 1) => Some((BooleanOp::Cut, true)),
         _ => None,
     }
 }
@@ -365,15 +370,14 @@ pub(crate) fn ambiguous_thin_join_operation(
 }
 
 /// The operation that the lanes state of the extrusion `record`, which
-/// replaces a join by default only where its trailer is complete. The form
-/// code yields to the operation that the record's class or Keywords type
-/// states.
+/// replaces a join by default only where its trailer is complete, and whether
+/// a lane states it by a form code that also occurs on the other operation.
 fn lane_operation(
     record: &Feature,
     lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
     form_padding: Option<usize>,
     default_join: bool,
-) -> Option<BooleanOp> {
+) -> Option<(BooleanOp, bool)> {
     if ambiguous_thin_join_operation(record, lane_names) {
         return None;
     }
@@ -385,9 +389,9 @@ fn lane_operation(
         if let Some(operation) = feature_inline_operation(lane, name).filter(|operation| {
             *operation != BooleanOp::Join || inline_join_has_class_scope(record, lane, name)
         }) {
-            return Some(operation);
+            return Some((operation, false));
         }
-        if default_join || extrude_feature_op(record).is_some() {
+        if default_join {
             return None;
         }
         let class = record.input_class.as_deref();
@@ -396,10 +400,13 @@ fn lane_operation(
             feature_operation_code(lane, name, class, form_padding)?,
         )
     });
-    let first = operations.next()?;
+    let (first, mut assumed) = operations.next()?;
     operations
-        .all(|operation| operation == first)
-        .then_some(first)
+        .all(|(operation, lane_assumed)| {
+            assumed |= lane_assumed;
+            operation == first
+        })
+        .then_some((first, assumed))
 }
 
 /// The operation that the extrusion `record` of the history `records`, or its
@@ -410,17 +417,20 @@ pub(crate) fn extrusion_operation_of(
     lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
     form_padding: Option<usize>,
 ) -> Option<BooleanOp> {
-    extrude_feature_op(record)
-        .or_else(|| extrusion_lane_operation_of(record, records, lane_names, form_padding))
+    extrude_feature_op(record).or_else(|| {
+        extrusion_lane_operation_of(record, records, lane_names, form_padding)
+            .map(|(operation, _)| operation)
+    })
 }
 
-/// An operation established by a lane, excluding the history type token.
+/// An operation established by a lane, excluding the history type token, and
+/// whether a form code that also occurs on the other operation states it.
 pub(crate) fn extrusion_lane_operation_of(
     record: &Feature,
     records: &[Feature],
     lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
     form_padding: Option<usize>,
-) -> Option<BooleanOp> {
+) -> Option<(BooleanOp, bool)> {
     lane_operation(
         record,
         lane_names,

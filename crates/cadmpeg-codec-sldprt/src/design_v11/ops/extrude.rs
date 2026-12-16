@@ -53,6 +53,12 @@ pub(super) struct Losses {
     overruled: Vec<String>,
     /// The extrudes whose reversal rests on their record alone.
     reversal_assumed: Vec<String>,
+    /// The extrudes whose operation rests on a form code that also occurs
+    /// on the other operation.
+    operation_assumed: Vec<FeatureId>,
+    /// The extrudes that start on their profile plane with no start object
+    /// in their lane object.
+    start_assumed: Vec<FeatureId>,
 }
 
 impl Losses {
@@ -120,6 +126,22 @@ impl Losses {
                  material.",
                 self.reversal_assumed.len(),
                 listed(self.reversal_assumed.iter().cloned()),
+            )));
+        }
+        if !self.operation_assumed.is_empty() {
+            notes.push(SldprtLossCode::DesignExtrudeOperationAssumed.note(format!(
+                "{} extrudes subtract on form code 1 of their moICE_c object, which objects \
+                 that add material also store: {}",
+                self.operation_assumed.len(),
+                listed(self.operation_assumed.iter().map(|id| id.as_str().to_owned())),
+            )));
+        }
+        if !self.start_assumed.is_empty() {
+            notes.push(SldprtLossCode::DesignExtrudeStartAssumed.note(format!(
+                "{} extrudes start on their profile plane, which no start object of their \
+                 feature-input object states: {}",
+                self.start_assumed.len(),
+                listed(self.start_assumed.iter().map(|id| id.as_str().to_owned())),
             )));
         }
         notes.extend(profile_differs(
@@ -229,6 +251,12 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             .or(explicit)
             .or_else(|| context.read.extrusion_operation(record))
     };
+    if lane_op.is_some_and(|lane| op.as_ref() == Some(lane))
+        && objects.assumed_operations.contains(&record.id)
+    {
+        let feature = reader.feature.id.clone();
+        reader.out.extrudes.operation_assumed.push(feature);
+    }
     let sheet = record.input_class.as_deref().map(native_object_class)
         == Some(NativeClassKind::SurfaceExtrusion);
     let mut native_options = NativeOptions::new();
@@ -316,7 +344,14 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             reader.unread("where an extrude starts");
             None
         }
-        Some(StartCondition::ProfilePlane) | None => Some(ExtrudeOrigin::ProfilePlane),
+        Some(StartCondition::ProfilePlane) => Some(ExtrudeOrigin::ProfilePlane),
+        None => {
+            if spec.is_some() {
+                let feature = reader.feature.id.clone();
+                reader.out.extrudes.start_assumed.push(feature);
+            }
+            Some(ExtrudeOrigin::ProfilePlane)
+        }
     };
     let profile = sketch
         .and_then(|sketch| reader.profile(&sketch, solid, |out| &mut out.extrudes.profiles))
