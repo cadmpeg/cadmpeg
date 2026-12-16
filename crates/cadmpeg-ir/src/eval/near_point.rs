@@ -67,8 +67,8 @@ pub(super) fn nurbs_surface_parameter_near_point_keeping<'a>(
                 accepted_local = start;
                 let [seed_u, seed_v] = seed.coordinates();
                 FinitePoint2::from_coordinates(
-                    u_domain.project(ExtendedReal::from_finite(seed_u)),
-                    v_domain.project(ExtendedReal::from_finite(seed_v)),
+                    u_domain.project_axis(surface.u_periodic(), ExtendedReal::from_finite(seed_u)),
+                    v_domain.project_axis(surface.v_periodic(), ExtendedReal::from_finite(seed_v)),
                 )
             }
             None => {
@@ -199,8 +199,14 @@ pub(super) fn nurbs_surface_parameter_near_point_keeping<'a>(
             let mut accepted = false;
             for _ in 0..MAX_LINE_SEARCH_STEPS {
                 let candidate = FinitePoint2::from_coordinates(
-                    u_domain.project(ExtendedReal::stepped(u, scale, step_u)),
-                    v_domain.project(ExtendedReal::stepped(v, scale, step_v)),
+                    u_domain.project_axis(
+                        surface.u_periodic(),
+                        ExtendedReal::stepped(u, scale, step_u),
+                    ),
+                    v_domain.project_axis(
+                        surface.v_periodic(),
+                        ExtendedReal::stepped(v, scale, step_v),
+                    ),
                 );
                 if !sliced
                     && candidate.u.to_bits() == parameters.u.to_bits()

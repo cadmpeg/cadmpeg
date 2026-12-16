@@ -137,46 +137,34 @@ pub(crate) struct DerivedKind {
 /// Append the site qualifier to one typed identity's key.
 ///
 /// The admitted tail preserves the key grammar.
-fn qualified<T>(
-    id: &T,
-    site: &cadmpeg_ir::ids::IdentityKeyTail,
-) -> Result<T, cadmpeg_core::CodecError>
+fn qualified<T>(id: &T, site: &cadmpeg_ir::ids::IdentityKeyTail) -> T
 where
-    T: std::fmt::Display + From<cadmpeg_ir::ids::Identity>,
+    T: AsRef<cadmpeg_ir::ids::Identity> + From<cadmpeg_ir::ids::Identity>,
 {
-    let text = format!("{id}{}", site.as_str());
-    let identity =
-        cadmpeg_ir::ids::Identity::new(text).map_err(cadmpeg_core::CodecError::malformed)?;
-    Ok(T::from(identity))
+    T::from(id.as_ref().clone().with_key_tail(site))
 }
 
 fn qualified_ids<'a, T>(
     ids: impl IntoIterator<Item = &'a T>,
     site: &cadmpeg_ir::ids::IdentityKeyTail,
-) -> Result<Vec<T>, cadmpeg_core::CodecError>
+) -> Vec<T>
 where
-    T: std::fmt::Display + From<cadmpeg_ir::ids::Identity> + 'a,
+    T: AsRef<cadmpeg_ir::ids::Identity> + From<cadmpeg_ir::ids::Identity> + 'a,
 {
-    let mut qualified_ids = Vec::new();
-    for id in ids {
-        qualified_ids.push(qualified(id, site)?);
-    }
-    Ok(qualified_ids)
+    ids.into_iter().map(|id| qualified(id, site)).collect()
 }
 
 fn qualified_pcurve_uses(
     uses: &[cadmpeg_ir::topology::PcurveUse],
     site: &cadmpeg_ir::ids::IdentityKeyTail,
-) -> Result<Vec<cadmpeg_ir::topology::PcurveUse>, cadmpeg_core::CodecError> {
-    let mut qualified_uses = Vec::new();
-    for use_ in uses {
-        qualified_uses.push(cadmpeg_ir::topology::PcurveUse {
-            pcurve: qualified(&use_.pcurve, site)?,
+) -> Vec<cadmpeg_ir::topology::PcurveUse> {
+    uses.iter()
+        .map(|use_| cadmpeg_ir::topology::PcurveUse {
+            pcurve: qualified(&use_.pcurve, site),
             isoparametric: use_.isoparametric,
             parameter_range: use_.parameter_range,
-        });
-    }
-    Ok(qualified_uses)
+        })
+        .collect()
 }
 
 fn qualified_reference(value: &str, site: &str) -> String {
@@ -552,6 +540,22 @@ impl Brep {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         site: &str,
     ) -> Result<(), cadmpeg_core::CodecError> {
+        enum QualifyTask<'a> {
+            Faces(&'a mut [Face]),
+            Loops(&'a mut [Loop]),
+            Coedges(&'a mut [Coedge]),
+            Edges(&'a mut [Edge]),
+            Vertices(&'a mut [Vertex]),
+            Points(&'a mut [Point]),
+            Surfaces(&'a mut [Surface]),
+            ProceduralSurfaces(&'a mut [ProceduralSurface]),
+            Curves(&'a mut [Curve]),
+            ProceduralCurves(&'a mut [ProceduralCurve]),
+            Pcurves(&'a mut [Pcurve]),
+            Attributes(&'a mut [cadmpeg_ir::attributes::SourceAttribute]),
+            Annotations(&'a mut Annotations),
+        }
+
         // The site qualifier is admitted once, here, as a key tail. Appending
         // an admitted tail to an admitted key cannot leave the grammar, so no
         // identity below is rebuilt from text.
@@ -561,249 +565,255 @@ impl Brep {
                     "SLDPRT site qualifier is not identity key text: {error}"
                 ))
             })?;
+
+        let qualify_face_chunk = |faces: &mut [Face]| {
+            for face in faces {
+                face.id = qualified(&face.id, &tail);
+                face.shell = qualified(&face.shell, &tail);
+                face.surface = qualified(&face.surface, &tail);
+                face.loops = match &face.loops {
+                    cadmpeg_ir::topology::FaceLoops::Unspecified { loops } => {
+                        cadmpeg_ir::topology::FaceLoops::unspecified(qualified_ids(loops, &tail))
+                    }
+                    cadmpeg_ir::topology::FaceLoops::Classified { outer, inner } => {
+                        cadmpeg_ir::topology::FaceLoops::classified(
+                            qualified(outer, &tail),
+                            qualified_ids(inner, &tail),
+                        )
+                    }
+                    cadmpeg_ir::topology::FaceLoops::PartialUnspecified { loops } => {
+                        cadmpeg_ir::topology::FaceLoops::PartialUnspecified {
+                            loops: qualified_ids(loops, &tail),
+                        }
+                    }
+                    cadmpeg_ir::topology::FaceLoops::PartialClassified { outer, inner } => {
+                        cadmpeg_ir::topology::FaceLoops::PartialClassified {
+                            outer: outer.as_ref().map(|outer| qualified(outer, &tail)),
+                            inner: qualified_ids(inner, &tail),
+                        }
+                    }
+                };
+            }
+        };
+        let qualify_loop_chunk = |loops: &mut [Loop]| -> Result<(), cadmpeg_core::CodecError> {
+            for loop_ in loops {
+                loop_.id = qualified(&loop_.id, &tail);
+                loop_.face = qualified(&loop_.face, &tail);
+                match &mut loop_.boundary {
+                    cadmpeg_ir::topology::LoopBoundary::Vertex { vertex, pcurves } => {
+                        *vertex = qualified(vertex, &tail);
+                        for pcurve in pcurves {
+                            pcurve.pcurve = qualified(&pcurve.pcurve, &tail);
+                        }
+                    }
+                    cadmpeg_ir::topology::LoopBoundary::Ring(ring) => {
+                        let coedges = qualified_ids(ring.coedges(), &tail);
+                        let mut vertex_uses = Vec::with_capacity(ring.vertex_uses().len());
+                        for vertex_use in ring.vertex_uses() {
+                            vertex_uses.push(cadmpeg_ir::topology::AnchoredVertexUse {
+                                vertex: qualified(&vertex_use.vertex, &tail),
+                                after: qualified(&vertex_use.after, &tail),
+                                pcurves: qualified_pcurve_uses(&vertex_use.pcurves, &tail),
+                            });
+                        }
+                        *ring = cadmpeg_ir::topology::LoopRing::new(coedges, vertex_uses).map_err(
+                            |error| {
+                                cadmpeg_core::CodecError::malformed(format_args!(
+                                    "qualified loop ring is invalid: {error}"
+                                ))
+                            },
+                        )?;
+                    }
+                }
+            }
+            Ok(())
+        };
+        let qualify_coedge_chunk = |coedges: &mut [Coedge]| {
+            for coedge in coedges {
+                coedge.id = qualified(&coedge.id, &tail);
+                coedge.owner_loop = qualified(&coedge.owner_loop, &tail);
+                coedge.edge = qualified(&coedge.edge, &tail);
+                coedge.radial_next = qualified(&coedge.radial_next, &tail);
+                for use_ in &mut coedge.pcurves {
+                    use_.pcurve = qualified(&use_.pcurve, &tail);
+                }
+            }
+        };
+        let qualify_edge_chunk = |edges: &mut [Edge]| {
+            for edge in edges {
+                edge.id = qualified(&edge.id, &tail);
+                if let Some(curve) = edge.curve() {
+                    let curve = qualified(curve, &tail);
+                    edge.map_curve(|_| curve);
+                }
+                if let Some(ends) = &mut edge.ends {
+                    ends.start = qualified(&ends.start, &tail);
+                    ends.end = qualified(&ends.end, &tail);
+                }
+            }
+        };
+        let qualify_vertex_chunk = |vertices: &mut [Vertex]| {
+            for vertex in vertices {
+                vertex.id = qualified(&vertex.id, &tail);
+                vertex.point = qualified(&vertex.point, &tail);
+            }
+        };
+        let qualify_point_chunk = |points: &mut [Point]| {
+            for point in points {
+                point.id = qualified(&point.id, &tail);
+            }
+        };
+        let qualify_surface_chunk = |surfaces: &mut [Surface]| {
+            for surface in surfaces {
+                surface.id = qualified(&surface.id, &tail);
+                if let SurfaceGeometry::Procedural { construction, .. } = &mut surface.geometry {
+                    *construction = qualified(construction, &tail);
+                }
+                if let Some(Some(record)) = surface_opaque_record(&mut surface.geometry) {
+                    *record = qualified(record, &tail);
+                }
+            }
+        };
+        let qualify_proc_surface_chunk =
+            |surfaces: &mut [ProceduralSurface]| -> Result<(), cadmpeg_core::CodecError> {
+                for procedural in surfaces {
+                    procedural.id = qualified(&procedural.id, &tail);
+                    procedural.edit_definition(|definition| {
+                        match definition {
+                            ProceduralSurfaceDefinition::Blend(definition_payload) => {
+                                let [first, second] =
+                                    definition_payload.supports().each_ref().map(|support| {
+                                        support.as_ref().map(|support| {
+                                            cadmpeg_ir::geometry::blends::BlendSupport {
+                                                surface: qualified(&support.surface, &tail),
+                                                reversed: support.reversed,
+                                            }
+                                        })
+                                    });
+                                let spine = definition_payload
+                                    .spine()
+                                    .as_ref()
+                                    .map(|spine| qualified(spine, &tail));
+                                definition_payload.set_supports([first, second]);
+                                definition_payload.set_spine(spine);
+                            }
+                            ProceduralSurfaceDefinition::Offset(definition_payload) => {
+                                definition_payload
+                                    .set_support(qualified(definition_payload.support(), &tail));
+                            }
+                            ProceduralSurfaceDefinition::LinearSweep(definition_payload) => {
+                                definition_payload
+                                    .set_directrix(qualified(definition_payload.directrix(), &tail));
+                            }
+                            ProceduralSurfaceDefinition::AxisRevolution(definition_payload) => {
+                                *definition_payload = cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction::from_parts(
+                                    qualified(definition_payload.directrix(), &tail),
+                                    definition_payload.axis_origin(),
+                                    definition_payload.axis_direction(),
+                                );
+                            }
+                            _ => {}
+                        }
+                        Ok::<_, cadmpeg_core::CodecError>(())
+                    })?;
+                }
+                Ok(())
+            };
+        let qualify_curve_chunk = |curves: &mut [Curve]| {
+            for curve in curves {
+                curve.id = qualified(&curve.id, &tail);
+                if let CurveGeometry::Procedural { construction, .. } = &mut curve.geometry {
+                    *construction = qualified(construction, &tail);
+                }
+                if let Some(Some(record)) = curve_opaque_record(&mut curve.geometry) {
+                    *record = qualified(record, &tail);
+                }
+            }
+        };
+        let qualify_proc_curve_chunk =
+            |curves: &mut [ProceduralCurve]| -> Result<(), cadmpeg_core::CodecError> {
+                for procedural in curves {
+                    procedural.id = qualified(&procedural.id, &tail);
+                    procedural.edit_definition(|definition| {
+                        if let ProceduralCurveDefinition::TolerantIntersection {
+                            construction, ..
+                        } = definition
+                        {
+                            let [first, second] = construction.supports();
+                            *construction = cadmpeg_ir::geometry::intersection_curves::TolerantIntersectionConstruction::from_parts(
+                                [qualified(first, &tail), qualified(second, &tail)],
+                                *construction.endpoints(),
+                                construction.tolerance(),
+                            )
+                            .map_err(cadmpeg_core::CodecError::malformed)?;
+                        }
+                        let context = match definition {
+                            ProceduralCurveDefinition::SurfaceCurve {
+                                family: SurfaceCurveFamily::Parametric { context, .. },
+                                ..
+                            }
+                            | ProceduralCurveDefinition::Intersection { context, .. } => Some(context),
+                            _ => None,
+                        };
+                        if let Some(context) = context {
+                            for side in 0..context.sides().len() {
+                                if let Some(surface) = &context.sides()[side].surface {
+                                    let surface = qualified(surface, &tail);
+                                    context.set_surface(side, Some(surface));
+                                }
+                            }
+                        }
+                        Ok::<_, cadmpeg_core::CodecError>(())
+                    })?;
+                }
+                Ok(())
+            };
+        let qualify_pcurve_chunk = |pcurves: &mut [Pcurve]| {
+            for pcurve in pcurves {
+                pcurve.id = qualified(&pcurve.id, &tail);
+            }
+        };
+        let qualify_attr_chunk = |attributes: &mut [cadmpeg_ir::attributes::SourceAttribute]| {
+            use cadmpeg_ir::attributes::AttributeTarget;
+            for attribute in attributes {
+                attribute.id = qualified(&attribute.id, &tail);
+                attribute.target.entity = match &attribute.target.entity {
+                    AttributeTarget::Document => AttributeTarget::Document,
+                    AttributeTarget::Body(id) => AttributeTarget::Body(qualified(id, &tail)),
+                    AttributeTarget::Face(id) => AttributeTarget::Face(qualified(id, &tail)),
+                    AttributeTarget::Shell(id) => AttributeTarget::Shell(qualified(id, &tail)),
+                    AttributeTarget::Loop(id) => AttributeTarget::Loop(qualified(id, &tail)),
+                    AttributeTarget::Coedge(id) => AttributeTarget::Coedge(qualified(id, &tail)),
+                    AttributeTarget::Edge(id) => AttributeTarget::Edge(qualified(id, &tail)),
+                    AttributeTarget::Vertex(id) => AttributeTarget::Vertex(qualified(id, &tail)),
+                    AttributeTarget::Region(id) => AttributeTarget::Region(qualified(id, &tail)),
+                    AttributeTarget::Surface(id) => AttributeTarget::Surface(qualified(id, &tail)),
+                    AttributeTarget::Curve(id) => AttributeTarget::Curve(qualified(id, &tail)),
+                    AttributeTarget::Point(id) => AttributeTarget::Point(qualified(id, &tail)),
+                    other => other.clone(),
+                };
+            }
+        };
+
         for body in &mut self.bodies {
-            body.id = qualified(&body.id, &tail)?;
+            body.id = qualified(&body.id, &tail);
         }
         for region in &mut self.regions {
-            region.id = qualified(&region.id, &tail)?;
-            region.body = qualified(&region.body, &tail)?;
+            region.id = qualified(&region.id, &tail);
+            region.body = qualified(&region.body, &tail);
             for id in region.stated_shells_mut() {
-                *id = qualified(id, &tail)?;
+                *id = qualified(id, &tail);
             }
         }
         for shell in &mut self.shells {
-            let id = qualified(&shell.id, &tail)?;
-            let region = qualified(&shell.region, &tail)?;
-            let wire_edges = qualified_ids(shell.wire_edges(), &tail)?;
-            let free_vertices = qualified_ids(shell.free_vertices(), &tail)?;
+            let id = qualified(&shell.id, &tail);
+            let region = qualified(&shell.region, &tail);
+            let wire_edges = qualified_ids(shell.wire_edges(), &tail);
+            let free_vertices = qualified_ids(shell.free_vertices(), &tail);
             *shell = Shell {
                 unstated: shell.unstated,
                 ..Shell::with_members(id, region, wire_edges, free_vertices)
             };
-        }
-        for face in &mut self.faces {
-            face.id = qualified(&face.id, &tail)?;
-            face.shell = qualified(&face.shell, &tail)?;
-            face.surface = qualified(&face.surface, &tail)?;
-            face.loops = match &face.loops {
-                cadmpeg_ir::topology::FaceLoops::Unspecified { loops } => {
-                    cadmpeg_ir::topology::FaceLoops::unspecified(qualified_ids(loops, &tail)?)
-                }
-                cadmpeg_ir::topology::FaceLoops::Classified { outer, inner } => {
-                    cadmpeg_ir::topology::FaceLoops::classified(
-                        qualified(outer, &tail)?,
-                        qualified_ids(inner, &tail)?,
-                    )
-                }
-                cadmpeg_ir::topology::FaceLoops::PartialUnspecified { loops } => {
-                    cadmpeg_ir::topology::FaceLoops::PartialUnspecified {
-                        loops: qualified_ids(loops, &tail)?,
-                    }
-                }
-                cadmpeg_ir::topology::FaceLoops::PartialClassified { outer, inner } => {
-                    cadmpeg_ir::topology::FaceLoops::PartialClassified {
-                        outer: outer
-                            .as_ref()
-                            .map(|outer| qualified(outer, &tail))
-                            .transpose()?,
-                        inner: qualified_ids(inner, &tail)?,
-                    }
-                }
-            };
-        }
-        for loop_ in &mut self.loops {
-            loop_.id = qualified(&loop_.id, &tail)?;
-            loop_.face = qualified(&loop_.face, &tail)?;
-            match &mut loop_.boundary {
-                cadmpeg_ir::topology::LoopBoundary::Vertex { vertex, pcurves } => {
-                    *vertex = qualified(vertex, &tail)?;
-                    for pcurve in pcurves {
-                        pcurve.pcurve = qualified(&pcurve.pcurve, &tail)?;
-                    }
-                }
-                cadmpeg_ir::topology::LoopBoundary::Ring(ring) => {
-                    let coedges = qualified_ids(ring.coedges(), &tail)?;
-                    let mut vertex_uses = Vec::new();
-                    for vertex_use in ring.vertex_uses() {
-                        vertex_uses.push(cadmpeg_ir::topology::AnchoredVertexUse {
-                            vertex: qualified(&vertex_use.vertex, &tail)?,
-                            after: qualified(&vertex_use.after, &tail)?,
-                            pcurves: qualified_pcurve_uses(&vertex_use.pcurves, &tail)?,
-                        });
-                    }
-                    *ring = cadmpeg_ir::topology::LoopRing::new(coedges, vertex_uses).map_err(
-                        |error| {
-                            cadmpeg_core::CodecError::malformed(format_args!(
-                                "qualified loop ring is invalid: {error}"
-                            ))
-                        },
-                    )?;
-                }
-            }
-        }
-        for coedge in &mut self.coedges {
-            coedge.id = qualified(&coedge.id, &tail)?;
-            coedge.owner_loop = qualified(&coedge.owner_loop, &tail)?;
-            coedge.edge = qualified(&coedge.edge, &tail)?;
-            coedge.radial_next = qualified(&coedge.radial_next, &tail)?;
-            for use_ in &mut coedge.pcurves {
-                use_.pcurve = qualified(&use_.pcurve, &tail)?;
-            }
-        }
-        for edge in &mut self.edges {
-            edge.id = qualified(&edge.id, &tail)?;
-            if let Some(curve) = edge.curve() {
-                let curve = qualified(curve, &tail)?;
-                edge.map_curve(|_| curve);
-            }
-            if let Some(ends) = &mut edge.ends {
-                ends.start = qualified(&ends.start, &tail)?;
-                ends.end = qualified(&ends.end, &tail)?;
-            }
-        }
-        for vertex in &mut self.vertices {
-            vertex.id = qualified(&vertex.id, &tail)?;
-            vertex.point = qualified(&vertex.point, &tail)?;
-        }
-        for point in &mut self.points {
-            point.id = qualified(&point.id, &tail)?;
-        }
-        for surface in &mut self.surfaces {
-            surface.id = qualified(&surface.id, &tail)?;
-            if let SurfaceGeometry::Procedural { construction, .. } = &mut surface.geometry {
-                *construction = qualified(construction, &tail)?;
-            }
-            if let Some(Some(record)) = surface_opaque_record(&mut surface.geometry) {
-                *record = qualified(record, &tail)?;
-            }
-        }
-        for procedural in &mut self.procedural_surfaces {
-            procedural.id = qualified(&procedural.id, &tail)?;
-            procedural.edit_definition(|definition| {
-                match definition {
-                    ProceduralSurfaceDefinition::Blend(definition_payload) => {
-                        let [first, second] =
-                            definition_payload.supports().each_ref().map(|support| {
-                                support
-                                    .as_ref()
-                                    .map(|support| {
-                                        qualified(&support.surface, &tail).map(|surface| {
-                                            cadmpeg_ir::geometry::blends::BlendSupport {
-                                                surface,
-                                                reversed: support.reversed,
-                                            }
-                                        })
-                                    })
-                                    .transpose()
-                            });
-                        let spine = definition_payload
-                            .spine()
-                            .as_ref()
-                            .map(|spine| qualified(spine, &tail))
-                            .transpose()?;
-                        definition_payload.set_supports([first?, second?]);
-                        definition_payload.set_spine(spine);
-                    }
-                    ProceduralSurfaceDefinition::Offset(definition_payload) => {
-                        definition_payload
-                            .set_support(qualified(definition_payload.support(), &tail)?);
-                    }
-                    ProceduralSurfaceDefinition::LinearSweep(definition_payload) => {
-                        definition_payload
-                            .set_directrix(qualified(definition_payload.directrix(), &tail)?);
-                    }
-                    ProceduralSurfaceDefinition::AxisRevolution(definition_payload) => {
-                        *definition_payload =
-                            cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction::from_parts(
-                                qualified(definition_payload.directrix(), &tail)?,
-                                definition_payload.axis_origin(),
-                                definition_payload.axis_direction(),
-                            );
-                    }
-                    _ => {}
-                }
-                Ok::<_, cadmpeg_core::CodecError>(())
-            })?;
-        }
-        for curve in &mut self.curves {
-            curve.id = qualified(&curve.id, &tail)?;
-            if let CurveGeometry::Procedural { construction, .. } = &mut curve.geometry {
-                *construction = qualified(construction, &tail)?;
-            }
-            if let Some(Some(record)) = curve_opaque_record(&mut curve.geometry) {
-                *record = qualified(record, &tail)?;
-            }
-        }
-        for procedural in &mut self.procedural_curves {
-            procedural.id = qualified(&procedural.id, &tail)?;
-            procedural.edit_definition(|definition| {
-                if let ProceduralCurveDefinition::TolerantIntersection { construction, .. } =
-                    definition
-                {
-                    let [first, second] = construction.supports();
-                    *construction =
-                        cadmpeg_ir::geometry::intersection_curves::TolerantIntersectionConstruction::from_parts(
-                            [qualified(first, &tail)?, qualified(second, &tail)?],
-                            *construction.endpoints(),
-                            construction.tolerance(),
-                        )
-                        .map_err(cadmpeg_core::CodecError::malformed)?;
-                }
-                let context = match definition {
-                    ProceduralCurveDefinition::SurfaceCurve {
-                        family: SurfaceCurveFamily::Parametric { context, .. },
-                        ..
-                    }
-                    | ProceduralCurveDefinition::Intersection { context, .. } => Some(context),
-                    _ => None,
-                };
-                if let Some(context) = context {
-                    for side in 0..context.sides().len() {
-                        if let Some(surface) = &context.sides()[side].surface {
-                            let surface = qualified(surface, &tail)?;
-                            context.set_surface(side, Some(surface));
-                        }
-                    }
-                }
-                Ok::<_, cadmpeg_core::CodecError>(())
-            })?;
-        }
-        for pcurve in &mut self.pcurves {
-            pcurve.id = qualified(&pcurve.id, &tail)?;
-        }
-        for attribute in &mut self.attributes {
-            use cadmpeg_ir::attributes::AttributeTarget;
-            attribute.id = qualified(&attribute.id, &tail)?;
-            attribute.target.entity = match &attribute.target.entity {
-                AttributeTarget::Document => AttributeTarget::Document,
-                AttributeTarget::Body(id) => AttributeTarget::Body(qualified(id, &tail)?),
-                AttributeTarget::Face(id) => AttributeTarget::Face(qualified(id, &tail)?),
-                AttributeTarget::Shell(id) => AttributeTarget::Shell(qualified(id, &tail)?),
-                AttributeTarget::Loop(id) => AttributeTarget::Loop(qualified(id, &tail)?),
-                AttributeTarget::Coedge(id) => AttributeTarget::Coedge(qualified(id, &tail)?),
-                AttributeTarget::Edge(id) => AttributeTarget::Edge(qualified(id, &tail)?),
-                AttributeTarget::Vertex(id) => AttributeTarget::Vertex(qualified(id, &tail)?),
-                AttributeTarget::Region(id) => AttributeTarget::Region(qualified(id, &tail)?),
-                AttributeTarget::Surface(id) => AttributeTarget::Surface(qualified(id, &tail)?),
-                AttributeTarget::Curve(id) => AttributeTarget::Curve(qualified(id, &tail)?),
-                AttributeTarget::Point(id) => AttributeTarget::Point(qualified(id, &tail)?),
-                other => other.clone(),
-            };
-        }
-        for part in &mut self.given_up {
-            part.rename_released(ctx, |id| qualified_reference(id, site))?;
-        }
-        for loss in &mut self.losses {
-            cadmpeg_ir::unknown::part::rescope_give_up(loss, |id| {
-                Ok(qualified_reference(id, site))
-            })?;
-        }
-        for record in &mut self.unknowns {
-            let id = qualified(record.id(), &tail)?;
-            record.set_id(id);
-            for link in record.links_mut() {
-                *link = qualified_reference(link, site);
-            }
         }
         for color in &mut self.face_colors {
             if let Some(target) = &mut color.value.target {
@@ -812,33 +822,33 @@ impl Brep {
             color.site_key = Some(site.to_owned());
         }
         for atom in &mut self.face_atoms {
-            atom.face = qualified(&atom.face, &tail)?;
+            atom.face = qualified(&atom.face, &tail);
         }
         for identity in &mut self.native_face_identities {
-            identity.target = qualified(&identity.target, &tail)?;
+            identity.target = qualified(&identity.target, &tail);
         }
         for (face, _) in &mut self.face_keys {
-            *face = qualified(face, &tail)?;
+            *face = qualified(face, &tail);
         }
         for identity in &mut self.native_body_identities {
-            identity.target = qualified(&identity.target, &tail)?;
+            identity.target = qualified(&identity.target, &tail);
         }
         let existing_tessellations = std::mem::take(&mut self.tessellations);
         for mut mesh in existing_tessellations {
-            mesh.id = qualified(&mesh.id, &tail)?;
+            mesh.id = qualified(&mesh.id, &tail);
             match &mut mesh.of {
                 cadmpeg_ir::tessellation::Meshed::Body { body, faces } => {
-                    *body = qualified(body, &tail)?;
+                    *body = qualified(body, &tail);
                     for face in faces {
-                        *face = qualified(face, &tail)?;
+                        *face = qualified(face, &tail);
                     }
                 }
                 cadmpeg_ir::tessellation::Meshed::Definition { definition, .. }
                 | cadmpeg_ir::tessellation::Meshed::Display { definition } => {
-                    *definition = qualified(definition, &tail)?;
+                    *definition = qualified(definition, &tail);
                 }
                 cadmpeg_ir::tessellation::Meshed::Presentation { presentation } => {
-                    *presentation = qualified(presentation, &tail)?;
+                    *presentation = qualified(presentation, &tail);
                 }
                 cadmpeg_ir::tessellation::Meshed::Unresolved => {}
             }
@@ -846,7 +856,7 @@ impl Brep {
                 let mut groups = mesh.triangle_groups().to_vec();
                 for group in &mut groups {
                     if let Some(face) = &mut group.face {
-                        *face = qualified(face, &tail)?;
+                        *face = qualified(face, &tail);
                     }
                 }
                 mesh = mesh
@@ -860,9 +870,173 @@ impl Brep {
                 *target = qualified_reference(target, site);
             }
         }
-        self.annotations
-            .map_ids(|value| Ok(qualified_reference(value, site)))?
-            .map_err(cadmpeg_core::CodecError::from)?;
+        for record in &mut self.unknowns {
+            let id = qualified(record.id(), &tail);
+            record.set_id(id);
+            for link in record.links_mut() {
+                *link = qualified_reference(link, site);
+            }
+        }
+
+        let workers = cadmpeg_core::parallelism();
+        let bulk_items = self.faces.len()
+            + self.loops.len()
+            + self.coedges.len()
+            + self.edges.len()
+            + self.vertices.len()
+            + self.points.len()
+            + self.surfaces.len()
+            + self.procedural_surfaces.len()
+            + self.curves.len()
+            + self.procedural_curves.len()
+            + self.pcurves.len()
+            + self.attributes.len();
+
+        if workers > 1 && bulk_items >= 2048 {
+            const CHUNK: usize = 1024;
+            let mut tasks: Vec<QualifyTask<'_>> = Vec::new();
+            tasks.push(QualifyTask::Annotations(&mut self.annotations));
+            for chunk in self.loops.chunks_mut(CHUNK) {
+                tasks.push(QualifyTask::Loops(chunk));
+            }
+            for chunk in self.coedges.chunks_mut(CHUNK) {
+                tasks.push(QualifyTask::Coedges(chunk));
+            }
+            for chunk in self.edges.chunks_mut(CHUNK) {
+                tasks.push(QualifyTask::Edges(chunk));
+            }
+            for chunk in self.faces.chunks_mut(CHUNK) {
+                tasks.push(QualifyTask::Faces(chunk));
+            }
+            for chunk in self.vertices.chunks_mut(CHUNK) {
+                tasks.push(QualifyTask::Vertices(chunk));
+            }
+            for chunk in self.points.chunks_mut(CHUNK) {
+                tasks.push(QualifyTask::Points(chunk));
+            }
+            for chunk in self.surfaces.chunks_mut(CHUNK) {
+                tasks.push(QualifyTask::Surfaces(chunk));
+            }
+            for chunk in self.procedural_surfaces.chunks_mut(CHUNK) {
+                tasks.push(QualifyTask::ProceduralSurfaces(chunk));
+            }
+            for chunk in self.curves.chunks_mut(CHUNK) {
+                tasks.push(QualifyTask::Curves(chunk));
+            }
+            for chunk in self.procedural_curves.chunks_mut(CHUNK) {
+                tasks.push(QualifyTask::ProceduralCurves(chunk));
+            }
+            for chunk in self.pcurves.chunks_mut(CHUNK) {
+                tasks.push(QualifyTask::Pcurves(chunk));
+            }
+            for chunk in self.attributes.chunks_mut(CHUNK) {
+                tasks.push(QualifyTask::Attributes(chunk));
+            }
+            let queue = std::sync::Mutex::new(tasks);
+            let first_error: std::sync::Mutex<Option<cadmpeg_core::CodecError>> =
+                std::sync::Mutex::new(None);
+            let run_tasks = || loop {
+                if first_error
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .is_some()
+                {
+                    return;
+                }
+                let next = queue
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .pop();
+                let Some(task) = next else {
+                    return;
+                };
+                let res: Result<(), cadmpeg_core::CodecError> = match task {
+                    QualifyTask::Faces(slice) => {
+                        qualify_face_chunk(slice);
+                        Ok(())
+                    }
+                    QualifyTask::Loops(slice) => qualify_loop_chunk(slice),
+                    QualifyTask::Coedges(slice) => {
+                        qualify_coedge_chunk(slice);
+                        Ok(())
+                    }
+                    QualifyTask::Edges(slice) => {
+                        qualify_edge_chunk(slice);
+                        Ok(())
+                    }
+                    QualifyTask::Vertices(slice) => {
+                        qualify_vertex_chunk(slice);
+                        Ok(())
+                    }
+                    QualifyTask::Points(slice) => {
+                        qualify_point_chunk(slice);
+                        Ok(())
+                    }
+                    QualifyTask::Surfaces(slice) => {
+                        qualify_surface_chunk(slice);
+                        Ok(())
+                    }
+                    QualifyTask::ProceduralSurfaces(slice) => qualify_proc_surface_chunk(slice),
+                    QualifyTask::Curves(slice) => {
+                        qualify_curve_chunk(slice);
+                        Ok(())
+                    }
+                    QualifyTask::ProceduralCurves(slice) => qualify_proc_curve_chunk(slice),
+                    QualifyTask::Pcurves(slice) => {
+                        qualify_pcurve_chunk(slice);
+                        Ok(())
+                    }
+                    QualifyTask::Attributes(slice) => {
+                        qualify_attr_chunk(slice);
+                        Ok(())
+                    }
+                    QualifyTask::Annotations(annotations) => annotations
+                        .map_ids(|value| Ok(qualified_reference(value, site)))
+                        .and_then(|res| res.map_err(cadmpeg_core::CodecError::from)),
+                };
+                if let Err(err) = res {
+                    let mut guard = first_error
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if guard.is_none() {
+                        *guard = Some(err);
+                    }
+                    return;
+                }
+            };
+            cadmpeg_core::parallelism::join_pool(workers - 1, &run_tasks, run_tasks);
+            if let Some(err) = first_error
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+            {
+                return Err(err);
+            }
+        } else {
+            qualify_face_chunk(&mut self.faces);
+            qualify_loop_chunk(&mut self.loops)?;
+            qualify_coedge_chunk(&mut self.coedges);
+            qualify_edge_chunk(&mut self.edges);
+            qualify_vertex_chunk(&mut self.vertices);
+            qualify_point_chunk(&mut self.points);
+            qualify_surface_chunk(&mut self.surfaces);
+            qualify_proc_surface_chunk(&mut self.procedural_surfaces)?;
+            qualify_curve_chunk(&mut self.curves);
+            qualify_proc_curve_chunk(&mut self.procedural_curves)?;
+            qualify_pcurve_chunk(&mut self.pcurves);
+            qualify_attr_chunk(&mut self.attributes);
+            self.annotations
+                .map_ids(|value| Ok(qualified_reference(value, site)))?
+                .map_err(cadmpeg_core::CodecError::from)?;
+        }
+
+        for part in &mut self.given_up {
+            part.rename_released(ctx, |id| qualified_reference(id, site))?;
+        }
+        for loss in &mut self.losses {
+            cadmpeg_ir::unknown::part::rescope_give_up(loss, |id| {
+                Ok(qualified_reference(id, site))
+            })?;
+        }
         Ok(())
     }
 }
