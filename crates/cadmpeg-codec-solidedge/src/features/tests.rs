@@ -658,3 +658,19 @@ fn current_state_sits_at_the_rollback_position() {
     );
     assert_eq!(super::current_position(&id, None, &members), None);
 }
+
+#[test]
+fn navigator_with_extended_tail_keeps_entry_order() {
+    let mut bytes = vec![0; 8];
+    bytes.extend_from_slice(&navigator_body([1, 2, 3], &[5, 4]));
+    let original = super::entries(&bytes).unwrap();
+    let mut one_word = bytes.clone();
+    one_word.extend_from_slice(&0_u32.to_le_bytes());
+    assert_eq!(super::entries(&one_word).unwrap().objects, original.objects);
+    bytes.extend_from_slice(&[0x5a; 32]);
+    let extended = super::entries(&bytes).unwrap();
+    assert_eq!(extended.last, original.last);
+    assert_eq!(extended.objects, vec![5, 4]);
+    bytes.push(0);
+    assert!(super::entries(&bytes).is_none());
+}

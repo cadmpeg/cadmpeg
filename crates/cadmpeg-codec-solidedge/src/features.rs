@@ -221,12 +221,40 @@ fn entries(bytes: &[u8]) -> Option<Entries> {
             features.push(object);
         }
     }
-    // The final word, then at most one more word.
     word(bytes, &mut at)?;
-    matches!(bytes.len().checked_sub(at)?, 0 | 4).then_some(Entries {
+    matches!(bytes.len().checked_sub(at)?, 0 | 4 | 32).then_some(Entries {
         last,
         objects: features,
     })
+}
+
+fn unread_form(cluster: &Cluster<'_>) -> String {
+    for object in cluster.objects() {
+        let bytes = object.bytes;
+        if !names_navigator(bytes) {
+            continue;
+        }
+        if entries(bytes).is_some() {
+            return "unresolved or duplicate entry form".to_owned();
+        }
+        let position = || {
+            let mut at = navigator_prefix::GUID + NAVIGATOR_GUID.len();
+            skip_list(bytes, &mut at)?;
+            skip_list(bytes, &mut at)?;
+            skip(bytes, &mut at, BLOCK_BEFORE_NAME)?;
+            let length = usize::try_from(word(bytes, &mut at)?).ok()?;
+            skip(bytes, &mut at, length)?;
+            skip(bytes, &mut at, BLOCK_AFTER_NAME + WORDS_BEFORE_COUNT)?;
+            Some(at)
+        };
+        if let Some(at) = position() {
+            return format!(
+                "unsupported entry form at object offset {at}, object length {}",
+                bytes.len()
+            );
+        }
+    }
+    "unresolved or duplicate entry form".to_owned()
 }
 
 /// The kind of each listed object. An identifier listed twice makes the list
@@ -722,9 +750,10 @@ pub(crate) fn project<'a>(
             return Ok(());
         }
         Navigator::Unread => {
-            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
-                "the feature navigator does not parse; the feature order is not transferred",
-            ));
+            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
+                "the feature navigator does not parse ({}); the feature order is not transferred",
+                unread_form(&cluster),
+            )));
             return Ok(());
         }
     };

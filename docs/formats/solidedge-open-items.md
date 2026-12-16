@@ -54,11 +54,13 @@
 
 ### DR-1259. Navigator final state word
 
-**Question.** How does the final word encode saved feature state?
+**Question.** How does the final word encode saved feature state, and what does
+the optional 32-byte tail store?
 
 **Known.** The final word follows the counted navigator entry pairs. The proposed reading uses a baseline of non-folder item count plus one, adds following items for suppression, subtracts recompute failures, and retains increments after unsuppression. Its relation to rollback and repeated saves needs confirmation.
 
-**Need.** Save a document with one feature suppressed, move the rollback position, then save each without an edit. Compare the final words before and after unsuppression, repeated suppression, SaveAs and save in place.
+**Need.** Establish the fields of the optional tail with controlled saves.
+Save a document with one feature suppressed, move the rollback position, then save each without an edit. Compare the final words before and after unsuppression, repeated suppression, SaveAs and save in place.
 
 ### DR-1258. Type declaration relation word
 
