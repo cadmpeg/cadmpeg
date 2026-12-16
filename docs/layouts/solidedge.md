@@ -401,7 +401,7 @@ Unstated regions:
 
 ## `hole_prop_data`
 
-Spec §7.2 · layout: byte offsets · size: 80 B
+Spec §7.2 · layout: byte offsets · size: 100 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/dressup.rs`
@@ -414,11 +414,13 @@ Parsed by:
 | 28 | 8 | `head_depth` | `f64` | little | spec | \| 28 \| `f64` counterbore depth \| |
 | 36 | 8 | `sink_angle` | `f64` | little | spec | \| 36 \| `f64` countersink angle, in degrees \| |
 | 72 | 8 | `depth` | `f64` | little | spec | \| 72 \| `f64` hole depth \| |
+| 92 | 8 | `thread_depth` | `f64` | little | spec | \| 92 \| `f64` thread depth, in millimetres \| |
 
 Unstated regions:
 
 - `0..8` (8 B): §7.2 states no field before the hole type.
 - `44..72` (28 B): §7.2 states no field between the countersink angle and the hole depth.
+- `80..92` (12 B): §7.2 states no field between the hole depth and the thread depth.
 
 ## `hole_2d`
 
@@ -435,6 +437,23 @@ Parsed by:
 Unstated regions:
 
 - `0..8` (8 B): §7.2 states no field before the position x.
+
+## `hole_thread`
+
+Spec §7.2 · layout: byte offsets · size: 1073 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dressup.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 1053 | 8 | `minor_diameter` | `f64` | little | spec | \| 1053 \| `f64` thread minor diameter, in millimetres \| |
+| 1061 | 8 | `major_diameter` | `f64` | little | spec | \| 1061 \| `f64` thread major diameter, in millimetres \| |
+| 1069 | 4 | `designation_length` | `u32` | little | spec | \| 1069 \| `u32` thread designation length `k`, in UTF-16 code units \| |
+
+Unstated regions:
+
+- `0..1053` (1053 B): §7.2 states the fields before the thread in the hole_prop_data record.
 
 ## `ref_axis`
 
@@ -472,7 +491,7 @@ Unstated regions:
 
 ## `mirror_group`
 
-Spec §8.2 · layout: byte offsets · size: 333 B
+Spec §8.2 · layout: byte offsets · size: 329 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/patterns.rs`
@@ -481,12 +500,11 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 92 | 4 | `seed_count` | `u32` | little | spec | \| 92 \| `u32` seed count `c` \| |
 | 96 | 4 | `first_seed` | `u32` | little | spec | \| 96 \| `c` `u32` seed feature identifiers \| |
-| 329 | 4 | `plane` | `u32` | little | spec | \| 329 \| for `c` = 1, `u32` identifier of the mirror plane \| |
 
 Unstated regions:
 
 - `0..92` (92 B): §8.2 states no field before the seed count.
-- `100..329` (229 B): §8.2 states no field between the seed list's first word and the mirror plane.
+- `100..329` (229 B): §8.2 states the mirror plane identifier at 325 + 4·c, after the seed list, and no other field.
 
 ## `reference_plane`
 
@@ -971,6 +989,9 @@ Spec §14.2 · layout: byte offsets · size: 12 B
 
 The size ends after the first reference. Further references follow.
 
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 8 | 4 | `first_reference` | `u32` | little | spec | sheet, the initial sequence of four-byte object references starts at object |
@@ -1102,6 +1123,93 @@ Spec §14.2 · layout: byte offsets · size: 79 B
 Unstated regions:
 
 - `0..75` (75 B): Dimension pair, name-prefix selector, 18-byte extension, and unresolved properties. Relative to D.
+
+## `drawing_view_623_prefix`
+
+Spec §14.4 · layout: byte offsets · size: 291 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 50 | 8 | `diagonal_x` | `f64` | little | spec | 50, 82 and 114. |
+| 82 | 8 | `diagonal_y` | `f64` | little | spec | 50, 82 and 114. |
+| 114 | 8 | `diagonal_z` | `f64` | little | spec | 50, 82 and 114. |
+| 122 | 8 | `x` | `f64` | little | spec | in metres at body offsets 122 and 130. |
+| 130 | 8 | `y` | `f64` | little | spec | in metres at body offsets 122 and 130. |
+| 146 | 8 | `scale` | `f64` | little | spec | The scale factor at body offset 146 |
+| 267 | 8 | `later_numeric_1` | `f64` | little | spec | offsets 267, 275 and 283 have unresolved meanings |
+| 275 | 8 | `later_numeric_2` | `f64` | little | spec | offsets 267, 275 and 283 have unresolved meanings |
+| 283 | 8 | `later_numeric_3` | `f64` | little | spec | offsets 267, 275 and 283 have unresolved meanings |
+
+Unstated regions:
+
+- `0..50` (50 B): Unresolved view prefix.
+- `58..82` (24 B): Unresolved matrix entries.
+- `90..114` (24 B): Unresolved matrix entries.
+- `138..146` (8 B): Unresolved coordinate.
+- `154..267` (113 B): Unresolved view properties.
+
+## `drawing_view_header`
+
+Spec §14.4 · layout: byte offsets · size: 34 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 1 | 1 | `kind` | `u8` | little | spec | The view header stores |
+| 9 | 4 | `related_kind` | `u32` | little | spec | The view header stores |
+| 30 | 4 | `label_bytes` | `u32` | little | spec | The view header stores |
+
+Unstated regions:
+
+- `0..1` (1 B): Unresolved view properties.
+- `2..9` (7 B): Unresolved view properties.
+- `13..30` (17 B): Unresolved view properties.
+
+## `drawing_view_numeric`
+
+Spec §14.4 · layout: byte offsets · size: 104 B
+
+Offsets are relative to the numeric base after the two counted UTF-16LE strings and four unresolved bytes.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `diagonal_x` | `f64` | little | spec | The numeric base follows |
+| 32 | 8 | `diagonal_y` | `f64` | little | spec | The numeric base follows |
+| 64 | 8 | `diagonal_z` | `f64` | little | spec | The numeric base follows |
+| 72 | 8 | `x` | `f64` | little | spec | The numeric base follows |
+| 80 | 8 | `y` | `f64` | little | spec | The numeric base follows |
+| 96 | 8 | `scale` | `f64` | little | spec | The numeric base follows |
+
+Unstated regions:
+
+- `8..32` (24 B): Unresolved numeric fields.
+- `40..64` (24 B): Unresolved numeric fields.
+- `88..96` (8 B): Unresolved numeric fields.
+
+## `drawing_view_orientation`
+
+Spec §14.4 · layout: byte offsets · size: 373 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 50 | 8 | `numeric_base` | `f64` | little | spec | the numeric base is at body offset 50 |
+| 365 | 8 | `rotation` | `f64` | little | spec | body offset 365, in radians |
+
+Unstated regions:
+
+- `0..50` (50 B): View prefix.
+- `58..365` (307 B): Numeric prefix and unresolved view fields.
 
 ## Not tabulated
 

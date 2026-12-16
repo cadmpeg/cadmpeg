@@ -266,3 +266,218 @@ fn tolerant_pcurves_recover_and_parse_on_plane_cylinder_and_nurbs() {
         }
     }
 }
+
+#[test]
+fn recover_tolerant_edges_hoisted_index_handles_mixed_restored_kept_and_sampled_fits() {
+    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+    use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
+    use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
+    use cadmpeg_ir::geometry::{CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::{PcurveId, ProceduralCurveId};
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let tolerance = 1.0e-5;
+
+    // Attach pcurves and set tolerance on edges 0 (Unknown), 1 (agrees -> restored), and 2 (disagrees -> kept).
+    let setup_edge = |ir: &mut cadmpeg_ir::CadIr, edge_idx: usize, tag: &str| {
+        let edge_id = ir.geometry.edges[edge_idx].id.clone();
+        let coedge_idx = ir
+            .geometry
+            .coedges
+            .iter()
+            .position(|c| c.edge == edge_id)
+            .unwrap();
+        let lp_face = ir
+            .geometry
+            .loops
+            .iter()
+            .find(|lp| lp.id == ir.geometry.coedges[coedge_idx].owner_loop)
+            .unwrap()
+            .face
+            .clone();
+        let surface_id = ir
+            .geometry
+            .faces
+            .iter()
+            .find(|face| face.id == lp_face)
+            .unwrap()
+            .surface
+            .clone();
+        let ends = ir.geometry.edges[edge_idx].ends.clone().unwrap();
+        let start_pt = {
+            let v = ir
+                .geometry
+                .vertices
+                .iter()
+                .find(|v| v.id == ends.start)
+                .unwrap();
+            ir.geometry
+                .points
+                .iter()
+                .find(|p| p.id == v.point)
+                .unwrap()
+                .position()
+                .get()
+        };
+        let end_pt = {
+            let v = ir
+                .geometry
+                .vertices
+                .iter()
+                .find(|v| v.id == ends.end)
+                .unwrap();
+            ir.geometry
+                .points
+                .iter()
+                .find(|p| p.id == v.point)
+                .unwrap()
+                .position()
+                .get()
+        };
+        let surface = ir
+            .geometry
+            .surfaces
+            .iter()
+            .find(|s| s.id == surface_id)
+            .unwrap();
+        let SolvedSurfaceGeometry::Plane(plane) = surface.geometry.solved().unwrap() else {
+            panic!("unit_cube uses plane faces");
+        };
+        let project = |pt: Point3| {
+            let orig = plane.origin().get();
+            let delta = Vector3::new(pt.x - orig.x, pt.y - orig.y, pt.z - orig.z);
+            let u_dir = *plane.frame().reference().as_raw();
+            let n_dir = *plane.frame().axis().as_raw();
+            let v_dir = Vector3::new(
+                n_dir.y * u_dir.z - n_dir.z * u_dir.y,
+                n_dir.z * u_dir.x - n_dir.x * u_dir.z,
+                n_dir.x * u_dir.y - n_dir.y * u_dir.x,
+            );
+            Point2::new(delta.dot(u_dir), delta.dot(v_dir))
+        };
+        let uv0 = project(start_pt);
+        let uv1 = project(end_pt);
+        let range = ir.geometry.edges[edge_idx].param_range().unwrap().get();
+        let span = range[1] - range[0];
+        let dir = Point2::new((uv1.u - uv0.u) / span, (uv1.v - uv0.v) / span);
+        let orig = Point2::new(uv0.u - range[0] * dir.u, uv0.v - range[0] * dir.v);
+        let pcurve_geom = PcurveGeometry::Line(LinePcurve::try_new(orig, dir).unwrap());
+        let pcurve_id = PcurveId::mint(format!("test:tolerant:pcurve#{tag}")).unwrap();
+        ir.geometry.pcurves.push(Pcurve {
+            id: pcurve_id.clone(),
+            geometry: pcurve_geom.clone(),
+            metadata: PcurveMetadata::default(),
+        });
+        let dir_range =
+            if ir.geometry.coedges[coedge_idx].sense == cadmpeg_ir::topology::Sense::Forward {
+                [range[0], range[1]]
+            } else {
+                [range[1], range[0]]
+            };
+        ir.geometry.coedges[coedge_idx].pcurves.push(PcurveUse {
+            pcurve: pcurve_id,
+            isoparametric: None,
+            parameter_range: Some(DirectedParameterRange::new(dir_range).unwrap()),
+        });
+        ir.geometry.edges[edge_idx].tolerance = cadmpeg_ir::scalar::PositiveLength::new(tolerance);
+        (surface_id, pcurve_geom, start_pt, end_pt, range, dir_range)
+    };
+
+    let _ = setup_edge(&mut ir, 0, "e0");
+    let c0 = ir.geometry.edges[0].curve().unwrap().clone();
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|c| c.id == c0)
+        .unwrap()
+        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
+
+    let (surf1, pc1, s1, e1, r1, dr1) = setup_edge(&mut ir, 1, "e1");
+    let (surf2, pc2, s2, _e2, r2, dr2) = setup_edge(&mut ir, 2, "e2");
+
+    for (edge_idx, surf_id, pc_geom, cache_pts, range, dir_range, tag) in [
+        (1_usize, surf1, pc1, [s1, e1], r1, dr1, "e1"),
+        (
+            2_usize,
+            surf2,
+            pc2,
+            [
+                Point3::new(s2.x + 10.0, s2.y + 10.0, s2.z + 10.0),
+                Point3::new(s2.x + 11.0, s2.y + 10.0, s2.z + 10.0),
+            ],
+            r2,
+            dr2,
+            "e2",
+        ),
+    ] {
+        let proc_id = ProceduralCurveId::mint(format!("test:tolerant:construction#{tag}")).unwrap();
+        let context = IntcurveSupportContext::without_discontinuities(
+            [
+                IntcurveSupportSide {
+                    surface: Some(surf_id),
+                    pcurve: Some(SupportPcurve::new(
+                        pc_geom,
+                        Some(DirectedParameterRange::new(dir_range).unwrap()),
+                    )),
+                },
+                IntcurveSupportSide {
+                    surface: None,
+                    pcurve: None,
+                },
+            ],
+            range,
+        )
+        .unwrap();
+        ir.geometry.procedural_curves.push(ProceduralCurve::new(
+            proc_id.clone(),
+            ProceduralCurveDefinition::SurfaceCurve {
+                family: SurfaceCurveFamily::Parametric {
+                    context,
+                    tail: None,
+                },
+                fit_tolerance: Some(
+                    cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.1).unwrap(),
+                ),
+            },
+        ));
+        let cid = ir.geometry.edges[edge_idx].curve().unwrap().clone();
+        let cache = SolvedCurveGeometry::Nurbs(
+            NurbsCurve::new(
+                1,
+                vec![range[0], range[0], range[1], range[1]],
+                NurbsPoles3::Polynomial {
+                    points: cache_pts.to_vec(),
+                },
+                false,
+            )
+            .unwrap(),
+        );
+        ir.geometry
+            .curves
+            .iter_mut()
+            .find(|c| c.id == cid)
+            .unwrap()
+            .geometry = CurveGeometry::Procedural {
+            construction: proc_id,
+            cache: Some(cache),
+        };
+    }
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let context = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    let recovered = crate::writer::target::recover_tolerant_edges(&ir, &context).unwrap();
+
+    assert!(recovered.recovered_edges.contains(&ir.geometry.edges[0].id));
+    assert!(!recovered.recovered_edges.contains(&ir.geometry.edges[1].id));
+    assert!(recovered.recovered_edges.contains(&ir.geometry.edges[2].id));
+    assert_eq!(
+        recovered.document.geometry.edges[1].carrier,
+        ir.geometry.edges[1].carrier
+    );
+    assert_ne!(
+        recovered.document.geometry.edges[2].carrier,
+        ir.geometry.edges[2].carrier
+    );
+}
