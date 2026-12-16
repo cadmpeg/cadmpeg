@@ -256,17 +256,17 @@ pub(in crate::xt::carrier) fn solve(
                     .filter(|entry| entry.work <= budget.remaining())
             }) {
                 Lookup::Hit(entry.clone())
-            } else if let Some(flight) = surface.running.get(&query) {
+            } else if let Some(flight) = surface.running.get(&completed) {
                 if flight.runner == std::thread::current().id() {
                     Lookup::Direct
                 } else {
                     Lookup::Wait(Arc::clone(flight))
                 }
             } else {
-                store.start(key.words(), query)
+                store.start(key.words(), completed)
             }
         } else {
-            store.start(key.words(), query)
+            store.start(key.words(), completed)
         }
     };
     let (flight, surface) = match lookup {
@@ -285,7 +285,7 @@ pub(in crate::xt::carrier) fn solve(
                     .unwrap_or_else(PoisonError::into_inner);
             }
             if let FlightResult::Finished(Some(entry)) = &*result {
-                if replay(ctx, budget, entry) {
+                if !entry.exhausted && replay(ctx, budget, entry) {
                     return Ok(entry.value);
                 }
             }
@@ -297,7 +297,7 @@ pub(in crate::xt::carrier) fn solve(
     let mut landing = Landing {
         shared: Arc::clone(&shared),
         surface,
-        query,
+        query: completed,
         flight,
         result: None,
     };
@@ -693,5 +693,91 @@ mod tests {
                 assert!(result.is_err());
             },
         );
+    }
+
+    #[test]
+    fn an_exhausted_in_flight_projection_is_never_replayed_to_a_waiter() {
+        for waiter_limit in [2usize, 10] {
+            let shared = Arc::new(Projections::default());
+            let calls = AtomicUsize::new(0);
+            let runner_entered = std::sync::Barrier::new(2);
+            let point = Point3::new(0.2, 0.3, 0.0);
+
+            let shared_ref = &shared;
+            let calls_ref = &calls;
+            let entered_ref = &runner_entered;
+            std::thread::scope(|scope| {
+                let runner = scope.spawn(move || {
+                    crate::test_support::with_decode_context(|ctx| {
+                        let surface = surface();
+                        let parent = WorkBudget::new(100);
+                        let slice = parent.charging_slice(4);
+                        let result = shared_ref
+                            .scope(|| {
+                                solve(ctx, &surface, point, None, 0.01, &slice, |work| {
+                                    calls_ref.fetch_add(1, Ordering::SeqCst);
+                                    entered_ref.wait();
+                                    let key = SurfaceKey::new(&surface).unwrap();
+                                    loop {
+                                        let waiting = {
+                                            let store = shared_ref
+                                                .store
+                                                .lock()
+                                                .unwrap_or_else(PoisonError::into_inner);
+                                            store
+                                                .surfaces
+                                                .get(key.words())
+                                                .and_then(|s| s.running.values().next())
+                                                .is_some_and(|flight| {
+                                                    Arc::strong_count(flight) >= 3
+                                                })
+                                        };
+                                        if waiting {
+                                            break;
+                                        }
+                                        std::thread::yield_now();
+                                    }
+                                    assert!(work.charge_by(2));
+                                    assert!(!work.charge_by(3));
+                                    Ok(None)
+                                })
+                            })
+                            .unwrap();
+                        assert!(result.is_none());
+                        assert!(slice.exhausted());
+                        assert_eq!(parent.consumed(), 2);
+                    });
+                });
+
+                let waiter = scope.spawn(move || {
+                    crate::test_support::with_decode_context(|ctx| {
+                        let surface = surface();
+                        let parent = WorkBudget::new(100);
+                        let slice = parent.charging_slice(waiter_limit);
+                        entered_ref.wait();
+                        let result = shared_ref
+                            .scope(|| {
+                                solve(ctx, &surface, point, None, 0.01, &slice, |work| {
+                                    calls_ref.fetch_add(1, Ordering::SeqCst);
+                                    if work.charge_by(5) {
+                                        Ok(FinitePoint2::new(Point2::new(0.2, 0.3)))
+                                    } else {
+                                        Ok(None)
+                                    }
+                                })
+                            })
+                            .unwrap();
+                        assert_eq!(result.is_some(), waiter_limit >= 5);
+                        assert_eq!(slice.exhausted(), waiter_limit < 5);
+                        assert_eq!(parent.consumed(), if waiter_limit >= 5 { 5 } else { 0 });
+                    });
+                });
+
+                runner.join().unwrap();
+                waiter.join().unwrap();
+            });
+
+            assert_eq!(calls.load(Ordering::SeqCst), 2);
+        }
     }
 }

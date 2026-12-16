@@ -8,25 +8,42 @@ use super::bundle::{design_kinds, read};
 use super::projection::replace_query;
 use crate::reader::query;
 use crate::test_support::projection::{changed, selected};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picks, SketchRegion};
 
-fn assert_unresolved_ellipse_region(
+fn extrude_region(model: &crate::reader::Model) -> &SketchRegion {
+    let FeatureOperation::Extrude(extrude) = &model.ir.design.features[1].definition.operation
+    else {
+        panic!("expected extrude feature");
+    };
+    let Picks::Named(picks) = &extrude.profile.picks else {
+        panic!("expected named picks");
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("expected one pick, got {}", picks.as_slice().len());
+    };
+    match &pick.target {
+        PickTarget::SketchRegion { region, .. } => region,
+        other => panic!("expected SketchRegion, got {other:?}"),
+    }
+}
+
+fn assert_resolved_ellipse_region(
     model: &crate::reader::Model,
     report: &crate::test_support::Report,
 ) {
     assert_eq!(
         design_kinds(model),
-        ["sketch", "unresolved:extrude"],
+        ["sketch", "extrude"],
         "{:?}",
         report.losses()
     );
     assert!(
-        report.losses().iter().any(|loss| {
-            loss.code.as_deref() == Some("onshape/history.design-operation-unresolved")
-                && loss
-                    .detail
-                    .contains("curve that is not a line, arc, or circle")
-        }),
+        !report
+            .losses()
+            .iter()
+            .any(|loss| loss.code.as_deref() == Some("onshape/history.design-operation-unresolved")),
         "{:?}",
         report.losses()
     );
@@ -54,7 +71,15 @@ fn ellipse_regions_keep_both_curves_and_report_unresolved() {
         replace_query(query, &value);
     });
     let (model, report) = read(&bytes).unwrap();
-    assert_unresolved_ellipse_region(&model, &report);
+    assert_resolved_ellipse_region(&model, &report);
+    let region = extrude_region(&model);
+    assert_eq!(region.outer.len(), 1);
+    assert!(region.outer[0].entity.as_str().ends_with("/outer"));
+    assert_eq!(region.outer[0].fragment, None);
+    assert_eq!(region.holes.len(), 1);
+    assert_eq!(region.holes[0].len(), 1);
+    assert!(region.holes[0][0].entity.as_str().ends_with("/inner"));
+    assert_eq!(region.holes[0][0].fragment, None);
     let ellipses = model
         .ir
         .design
@@ -94,7 +119,22 @@ fn elliptical_arc_regions_keep_the_source_interval_and_closing_chord() {
         replace_query(query, &value);
     });
     let (model, report) = read(&bytes).unwrap();
-    assert_unresolved_ellipse_region(&model, &report);
+    assert_resolved_ellipse_region(&model, &report);
+    let region = extrude_region(&model);
+    assert!(region.holes.is_empty());
+    assert_eq!(region.outer.len(), 2);
+    assert!(region
+        .outer
+        .iter()
+        .all(|u| u.fragment.is_none() && u.reversed == Some(false)));
+    assert!(region
+        .outer
+        .iter()
+        .any(|u| u.entity.as_str().ends_with("/outer")));
+    assert!(region
+        .outer
+        .iter()
+        .any(|u| u.entity.as_str().ends_with("/chord")));
     assert!(model
         .ir
         .design
@@ -197,7 +237,7 @@ fn an_ellipse_stored_smaller_radius_first_keeps_its_geometry() {
             cut_ellipse_region(response, &oval, left, right);
         }))
         .unwrap();
-        assert_unresolved_ellipse_region(&model, &report);
+        assert_resolved_ellipse_region(&model, &report);
         let ellipse = model
             .ir
             .design
@@ -219,7 +259,24 @@ fn an_ellipse_stored_smaller_radius_first_keeps_its_geometry() {
 fn repeated_ellipse_carrier_keeps_its_curves_and_reports_unresolved() {
     let bytes = changed(repeated_ellipse_region);
     let (model, report) = read(&bytes).unwrap();
-    assert_unresolved_ellipse_region(&model, &report);
+    assert_resolved_ellipse_region(&model, &report);
+    let region = extrude_region(&model);
+    assert!(region.holes.is_empty());
+    let oval_uses: Vec<&BoundaryUse> = region
+        .outer
+        .iter()
+        .filter(|u| u.entity.as_str().ends_with("/oval"))
+        .collect();
+    assert_eq!(oval_uses.len(), 2);
+    let mut fragments: Vec<(u32, u32)> = oval_uses
+        .iter()
+        .map(|u| {
+            let f = u.fragment.expect("cut ellipse fragment");
+            (f.index, f.count)
+        })
+        .collect();
+    fragments.sort_unstable();
+    assert_eq!(fragments, [(1, 4), (3, 4)]);
     for name in ["/oval", "/upper", "/lower"] {
         assert!(model
             .ir

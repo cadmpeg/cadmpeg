@@ -179,7 +179,7 @@ fn combine_prologues(
     scope: &DesignParameterScope,
 ) -> Vec<CombinePrologue> {
     let compact = parameter_scope_payload_length(scope) == Some(314);
-    let extended_reference = scope.frame_length() == 363;
+    let extended_reference = scope.canonical_name_frame_length() == Some(363);
     if compact && scope.combine_named_tail().is_none() {
         return compact_prologue(bytes, start).into_iter().collect();
     }
