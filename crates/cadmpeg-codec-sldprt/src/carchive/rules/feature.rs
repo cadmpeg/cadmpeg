@@ -9033,7 +9033,7 @@ pub(crate) fn combine(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("combine id count"));
     }
     u32s(r, k)?;
-    let op = r.u32()?;
+    let word = r.u32()?;
     r.expect_zeros(8, "combine 8 zero")?;
     let nt = r.u16()?;
     let mut handled = false;
@@ -9060,7 +9060,7 @@ pub(crate) fn combine(r: &mut Reader<'_>) -> Res<V> {
         // The tools hold the handle blocks; the closing word follows them.
         return Ok(V::map([
             ("n", n),
-            ("op", V::from(op)),
+            ("word", V::from(word)),
             ("tools", V::from(nt)),
         ]));
     }
@@ -9092,7 +9092,7 @@ pub(crate) fn combine(r: &mut Reader<'_>) -> Res<V> {
     }
     Ok(V::map([
         ("n", n),
-        ("op", V::from(op)),
+        ("word", V::from(word)),
         ("tools", V::from(nt)),
     ]))
 }
