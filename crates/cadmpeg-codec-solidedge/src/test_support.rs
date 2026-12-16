@@ -395,8 +395,15 @@ pub(crate) struct Object {
     pub(crate) body: Vec<u8>,
 }
 
+/// The form of an [`Object`] that the document deleted: the space map lists
+/// its serial as free and the cluster does not hold it.
+const DELETED_FORM: u16 = u16::MAX;
+
 /// The cluster stream and the space-map stream of `objects`, in order.
 pub(crate) fn cluster_and_map(objects: &[Object]) -> (Vec<u8>, Vec<u8>) {
+    let (deleted, objects): (Vec<&Object>, Vec<&Object>) = objects
+        .iter()
+        .partition(|object| object.form == DELETED_FORM);
     let count = u32::try_from(objects.len()).unwrap();
     let mut cluster = Vec::new();
     cluster.extend_from_slice(&0x6C90_F544_u32.to_le_bytes());
@@ -405,7 +412,10 @@ pub(crate) fn cluster_and_map(objects: &[Object]) -> (Vec<u8>, Vec<u8>) {
     map.extend_from_slice(&u16::try_from(objects.len()).unwrap().to_le_bytes());
     map.extend_from_slice(&0_u16.to_le_bytes());
     map.extend_from_slice(&u16::try_from(objects.len() + 1).unwrap().to_le_bytes());
-    map.extend_from_slice(&0_u16.to_le_bytes());
+    map.extend_from_slice(&u16::try_from(deleted.len()).unwrap().to_le_bytes());
+    for object in deleted {
+        map.extend_from_slice(&u16::try_from(object.id & 0x1FFF).unwrap().to_le_bytes());
+    }
     for object in objects {
         let offset = u32::try_from(cluster.len()).unwrap();
         cluster.extend_from_slice(&0x5151_u16.to_le_bytes());
@@ -669,6 +679,8 @@ pub(crate) enum Member2d {
     None,
     /// The identifier `0xFFFFFFFD`.
     AssumedEmpty,
+    /// A member whose object the document deleted.
+    Deleted,
     /// The identifier of the member at this earlier index, listed again.
     Repeat(usize),
     /// A hole position by x and y.
@@ -779,6 +791,7 @@ pub(crate) fn profile_group(
             Member2d::Circle(values) => (9, curve_body(&values[..3], 34)),
             Member2d::Arc(values) => (10, arc_body(values)),
             Member2d::Keypoint => (11, vec![0; 8]),
+            Member2d::Deleted => (DELETED_FORM, Vec::new()),
             Member2d::Constraint => (12, vec![0; 8]),
             Member2d::Hole(values) => {
                 let mut bytes = vec![0_u8; 24 - 8];

@@ -366,7 +366,11 @@ A member identifier `0xFFFFFFFF` names no object; the profile of a revolved
 protrusion lists one.
 The identifier `0xFFFFFFFD` is read as an empty entry too, because its
 cluster bits name no cluster of the document. The decoder charges
-`sketch.empty-member-assumed`. Any other identifier that the cluster does
+`sketch.empty-member-assumed`.
+An identifier that the cluster does not hold and whose serial is in the free
+list of the space map (§3.1) names an object that the document deleted. The
+decoder reads it as a member that no longer exists and charges
+`sketch.deleted-member-assumed`. Any other identifier that the cluster does
 not hold is an unread curve with `sketch.unread`.
 
 ### 5.2 Profile curves

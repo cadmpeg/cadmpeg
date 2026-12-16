@@ -330,6 +330,8 @@ struct Profile {
     unread: usize,
     /// Entries that hold [`ASSUMED_EMPTY_MEMBER`].
     assumed_empty: usize,
+    /// Entries that name a deleted object.
+    deleted: usize,
 }
 
 /// Read profile `id`. The error is the reason it does not read.
@@ -356,6 +358,7 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         unstated: 0,
         unread: 0,
         assumed_empty: 0,
+        deleted: 0,
     };
     let mut seen = BTreeSet::new();
     for member_id in ids {
@@ -369,6 +372,10 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         if !seen.insert(member_id) {
             // A member listed twice states its curve once.
             profile.unread += 1;
+            continue;
+        }
+        if cluster.is_freed(member_id) {
+            profile.deleted += 1;
             continue;
         }
         match member(cluster, types, member_id) {
@@ -611,6 +618,13 @@ pub(crate) fn project(
                     "profile object {profile_id:#x} has {} curve member(s) that do not read; they \
                      are not stated",
                     profile.unread
+                )));
+            }
+            if profile.deleted > 0 {
+                losses.push(SolidEdgeLossCode::SketchDeletedMemberAssumed.note(format!(
+                    "profile object {profile_id:#x} has {} member entries whose objects are in the \
+                     free list of the space map; they are read as deleted members",
+                    profile.deleted
                 )));
             }
             if profile.assumed_empty > 0 {

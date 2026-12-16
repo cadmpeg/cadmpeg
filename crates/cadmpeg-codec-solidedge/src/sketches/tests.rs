@@ -460,3 +460,40 @@ fn an_assumed_empty_member_is_not_an_unread_curve() {
     assert_eq!(messages(&result, "sketch.empty-member-assumed").len(), 1);
     assert_eq!(result.ir().design.sketch_entities.len(), 1);
 }
+
+#[test]
+fn a_deleted_member_is_not_an_unread_curve() {
+    let result = decode(sketch_document(
+        EXTRUDE,
+        72,
+        SET + 1,
+        vec![profile_group(
+            SET,
+            &XY,
+            1,
+            200,
+            &[Member2d::Line([0.0, 0.0, 0.01, 0.0]), Member2d::Deleted],
+        )],
+    ));
+    assert!(messages(&result, "sketch.unread").is_empty());
+    assert_eq!(messages(&result, "sketch.deleted-member-assumed").len(), 1);
+    assert_eq!(result.ir().design.sketch_entities.len(), 1);
+}
+
+#[test]
+fn a_member_that_is_neither_held_nor_free_is_unread() {
+    let mut group = profile_group(
+        SET,
+        &XY,
+        1,
+        200,
+        &[
+            Member2d::Line([0.0, 0.0, 0.01, 0.0]),
+            Member2d::Line([0.01, 0.0, 0.0, 0.0]),
+        ],
+    );
+    group.retain(|object| object.id != 201);
+    let result = decode(sketch_document(EXTRUDE, 72, SET + 1, vec![group]));
+    assert_eq!(messages(&result, "sketch.unread").len(), 1);
+    assert!(messages(&result, "sketch.deleted-member-assumed").is_empty());
+}
