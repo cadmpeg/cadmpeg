@@ -6,11 +6,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
 use super::state_member_poses;
+use crate::loss::F3dLossCode;
 use crate::records::feature::assembly::{
     DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
     DesignAssemblyOperandPath, DesignAssemblyOperandPathLink, DesignAssemblyOperandQualifier,
@@ -505,5 +507,158 @@ fn rigid_group_respects_explicit_poses_suppression_and_non_rigid_groups() {
     assert_eq!(changed, 0);
     for occ in &ir.model.occurrences {
         assert_eq!(occ.transform, Some(Transform::identity()));
+    }
+}
+
+/// A root that places the parts `a` and `b` and a linked holder of `child`,
+/// with one active rigid group scope.
+fn linked_group(linked: ProductDefinitionId, holder: Transform) -> (CadIr, String) {
+    let ctx = service_decode_context();
+    let mut ir = CadIr::empty();
+    let part = def_id("part");
+    let mut root = ProductDefinition::new(def_id("root"), Storage::Embedded);
+    root.occurrences = vec![occ_id("a"), occ_id("b"), occ_id("holder")];
+    let mut document = ProductDefinition::new(linked.clone(), Storage::Embedded);
+    document.occurrences = vec![occ_id("child")];
+    ir.model.product_definitions = vec![
+        root,
+        document,
+        ProductDefinition::new(part.clone(), Storage::Embedded),
+    ];
+    ir.model.occurrences = vec![
+        Occurrence::new(occ_id("a"), part.clone(), Some(translate(10.0, 0.0, 0.0))),
+        Occurrence::new(occ_id("b"), part.clone(), Some(translate(20.0, 0.0, 0.0))),
+        Occurrence::new(occ_id("holder"), linked, Some(holder)),
+        Occurrence::new(occ_id("child"), part, Some(translate(0.0, 7.0, 0.0))),
+    ];
+    let scope_id = format!("{STREAM}:design-parameter-scope#100");
+    ir.native
+        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .set_arena(
+            &ctx,
+            "design_parameter_scopes",
+            &[rigid_scope(&scope_id, None)],
+        )
+        .unwrap();
+    (ir, scope_id)
+}
+
+fn member(name: &str, frame: Transform) -> Connector {
+    connector(
+        Operand::occurrence(occ_id(name), name.into(), Vec::new()),
+        frame,
+    )
+}
+
+/// One group whose first member is `first` and whose other members follow it.
+fn group(scope_id: &str, first: &Connector, others: &[Connector]) -> Vec<ScopeJoint> {
+    others
+        .iter()
+        .enumerate()
+        .map(|(at, other)| joint_pair(&format!("g{at}"), scope_id, first.clone(), other.clone()))
+        .collect()
+}
+
+fn state(ir: &mut CadIr, joints: &[ScopeJoint], losses: &mut Vec<LossNote>) -> usize {
+    state_member_poses(
+        &service_decode_context(),
+        ir,
+        joints,
+        &BTreeSet::new(),
+        &BTreeMap::new(),
+        losses,
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_linked_holder_outside_the_shared_frame_takes_it_for_its_contained_occurrence() {
+    for linked in [
+        crate::xref::document_definition_id("linked.f3d"),
+        ProductDefinitionId::mint("f3d:xref:product-definition#linked.f3d").unwrap(),
+    ] {
+        let (mut ir, scope_id) = linked_group(linked, translate(500.0, 0.0, 0.0));
+        let joints = group(
+            &scope_id,
+            &member("holder", Transform::identity()),
+            &[
+                member("a", translate(20.0, 0.0, 0.0)),
+                member("b", translate(10.0, 0.0, 0.0)),
+            ],
+        );
+        let mut losses = Vec::new();
+        assert_eq!(state(&mut ir, &joints, &mut losses), 1);
+        let holder = ir.model.occurrences[2].transform.unwrap();
+        let child = ir.model.occurrences[3].transform.unwrap();
+        assert_transform_close(holder.compose(child).unwrap(), translate(30.0, 0.0, 0.0));
+        assert_transform_close(child, translate(0.0, 7.0, 0.0));
+        assert_eq!(
+            losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+            [&F3dLossCode::AssemblyRigidGroupMajorityAssumed.kind()]
+        );
+        losses.clear();
+        assert_eq!(state(&mut ir, &joints, &mut losses), 0);
+        assert!(losses.is_empty());
+    }
+}
+
+#[test]
+fn a_linked_holder_keeps_its_pose_where_its_contained_occurrence_is_a_member() {
+    let linked = crate::xref::document_definition_id("linked.f3d");
+    let placed = translate(500.0, 0.0, 0.0);
+    let inner = [
+        member("child", translate(-470.0, -7.0, 0.0)),
+        connector(
+            Operand::occurrence(
+                occ_id("unread"),
+                "child".into(),
+                vec!["holder".into(), "child".into()],
+            ),
+            Transform::identity(),
+        ),
+    ];
+    for inner in inner {
+        let (mut ir, scope_id) = linked_group(linked.clone(), placed);
+        let joints = group(
+            &scope_id,
+            &member("a", translate(20.0, 0.0, 0.0)),
+            &[
+                member("b", translate(10.0, 0.0, 0.0)),
+                member("holder", Transform::identity()),
+                inner,
+            ],
+        );
+        let mut losses = Vec::new();
+        assert_eq!(state(&mut ir, &joints, &mut losses), 0);
+        assert_transform_close(ir.model.occurrences[2].transform.unwrap(), placed);
+        assert!(losses.is_empty());
+    }
+}
+
+#[test]
+fn disagreeing_members_keep_their_poses_without_one_largest_shared_frame() {
+    let linked = crate::xref::document_definition_id("linked.f3d");
+    for (others, moved) in [
+        (vec![member("b", Transform::identity())], 0),
+        (
+            vec![
+                member("b", Transform::identity()),
+                member("holder", Transform::identity()),
+            ],
+            0,
+        ),
+        (
+            vec![
+                member("b", translate(-10.0, 0.0, 0.0)),
+                member("holder", Transform::identity()),
+            ],
+            1,
+        ),
+    ] {
+        let (mut ir, scope_id) = linked_group(linked.clone(), translate(500.0, 0.0, 0.0));
+        let joints = group(&scope_id, &member("a", Transform::identity()), &others);
+        let mut losses = Vec::new();
+        assert_eq!(state(&mut ir, &joints, &mut losses), moved);
+        assert_eq!(losses.len(), moved);
     }
 }

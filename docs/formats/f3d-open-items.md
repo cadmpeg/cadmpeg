@@ -20,6 +20,14 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ## 1. Container, header, and design records
 
+### DR-1283. Current member pose of a rigid group with disagreeing members
+
+**Question.** Which field states the current pose of a rigid-group member when the stored member poses disagree with the group frame?
+
+**Known.** A linked holder can keep an occurrence pose that the group frame contradicts while the other members agree with that frame. The decoder assumes that the frame shared by the most members is current and charges `assembly.rigid-group-majority-assumed`.
+
+**Need.** Build a rigid group of three members, one of them a linked design whose contained occurrence has a pose other than the identity. Save it, move one member, save again, and save after a rebuild. Export each state to STEP. Compare the stored occurrence, operation and locator frames with the exported world poses.
+
 ### DR-1197. Control words of a tapered two-sided through-all Extrude
 
 **Question.** Do the two control words `2` or target option `1` change the through-all termination or the independent side taper laws?

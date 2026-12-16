@@ -29,6 +29,9 @@ const ZERO_GUID: &str = "00000000-0000-0000-0000-000000000000";
 /// Explicit carriers (`current_pose`, `contained_poses`, `owned_poses`,
 /// `operation_pose`, `XrefReference.transform`, `protected`, or an already
 /// non-identity `Occurrence.transform`) take precedence and act as anchors.
+///
+/// Where the anchors disagree, the members that share a frame carry along each
+/// member outside it ([`majority_targets`]).
 pub(crate) fn state_member_poses(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -95,6 +98,7 @@ pub(crate) fn state_member_poses(
         .collect::<HashMap<_, _>>();
     let identity = Transform::identity();
     let mut candidates: BTreeMap<usize, Vec<Transform>> = BTreeMap::new();
+    let mut moved: BTreeMap<usize, Vec<(&str, Transform)>> = BTreeMap::new();
 
     for (scope_id, scope_joints) in by_scope {
         let Some(&first) = primary.get(scope_id) else {
@@ -112,7 +116,7 @@ pub(crate) fn state_member_poses(
             }
         }
         let mut resolved = Vec::with_capacity(connectors.len());
-        for connector in connectors {
+        for connector in connectors.iter().copied() {
             if is_owner_root_operand(connector) {
                 resolved.push(ResolvedMember {
                     occ_idx: None,
@@ -165,6 +169,9 @@ pub(crate) fn state_member_poses(
         }
 
         let Some(group_frame) = agreed_group_frame(&resolved)? else {
+            for (idx, local) in majority_targets(ir, &resolved, &connectors, &parents)? {
+                moved.entry(idx).or_default().push((scope_id, local));
+            }
             continue;
         };
         for member in resolved {
@@ -215,8 +222,197 @@ pub(crate) fn state_member_poses(
             }
         }
     }
+    let mut assumed = BTreeMap::<&str, usize>::new();
+    for (idx, proposed) in moved {
+        let Some(&(scope_id, local)) = proposed.first() else {
+            continue;
+        };
+        if !proposed
+            .iter()
+            .all(|(_, other)| frames_agree(local, *other))
+        {
+            continue;
+        }
+        if let Some(occ) = ir.model.occurrences.get_mut(idx) {
+            if is_identity(occ.transform.unwrap_or(identity)) && places_linked_design(occ) {
+                left_identity += 1;
+            }
+            occ.transform = Some(local);
+            updated += 1;
+            *assumed.entry(scope_id).or_default() += 1;
+        }
+    }
+    for (scope_id, count) in assumed {
+        losses.push(
+            crate::loss::F3dLossCode::AssemblyRigidGroupMajorityAssumed.note(format!(
+                "{scope_id}: {count} rigid-group member(s) store a pose outside the frame that the other members share; they are placed in the shared frame"
+            )),
+        );
+    }
     release_joint_placed(losses, left_identity);
     Ok(updated)
+}
+
+/// The poses that the members of a group with disagreeing anchors take from the
+/// frame that more members share than any other.
+///
+/// The sharing members number at least two and include an explicit anchor. A
+/// linked holder whose contained occurrence has a connector of its own in the
+/// group takes no part: that connector states its place, and the holder's
+/// locator dates from the insertion.
+fn majority_targets(
+    ir: &CadIr,
+    resolved: &[ResolvedMember],
+    connectors: &[&Connector],
+    parents: &BTreeMap<OccurrenceId, OccurrenceId>,
+) -> Result<Vec<(usize, Transform)>, CodecError> {
+    let overflow = |_| CodecError::malformed("F3D rigid-group majority frame overflow");
+    let direct = resolved
+        .iter()
+        .filter_map(|member| member.occ_idx)
+        .map(|idx| &ir.model.occurrences[idx].id)
+        .collect::<BTreeSet<_>>();
+    let mut voters = Vec::new();
+    for member in resolved {
+        let contained = match member.occ_idx {
+            None => Transform::identity(),
+            Some(idx) => {
+                let occ = &ir.model.occurrences[idx];
+                if ancestors(&occ.id, parents).any(|id| direct.contains(id)) {
+                    continue;
+                }
+                if places_linked_design(occ) {
+                    if connectors
+                        .iter()
+                        .any(|connector| reaches_into(&connector.operand, &occ.id, parents))
+                    {
+                        continue;
+                    }
+                    let Some(contained) = contained_local(ir, &occ.id, parents) else {
+                        continue;
+                    };
+                    contained
+                } else {
+                    Transform::identity()
+                }
+            }
+        };
+        let locator = contained.compose(member.locator).map_err(overflow)?;
+        let frames = [
+            member
+                .member_world
+                .compose(member.locator)
+                .map_err(overflow)?,
+            member.member_world.compose(locator).map_err(overflow)?,
+        ];
+        voters.push((member, locator, frames));
+    }
+    let shares = |frames: &[Transform; 2], frame: Transform| {
+        frames.iter().any(|&other| frames_agree(other, frame))
+    };
+    let votes = |frame: Transform| {
+        voters
+            .iter()
+            .filter(|(_, _, frames)| shares(frames, frame))
+            .count()
+    };
+    let Some((count, shared)) = voters
+        .iter()
+        .flat_map(|(_, _, frames)| frames)
+        .map(|&frame| (votes(frame), frame))
+        .max_by_key(|(count, _)| *count)
+    else {
+        return Ok(Vec::new());
+    };
+    let rivalled = voters
+        .iter()
+        .flat_map(|(_, _, frames)| frames)
+        .any(|&frame| !frames_agree(frame, shared) && votes(frame) == count);
+    let anchored = voters
+        .iter()
+        .any(|(member, _, frames)| member.anchor_explicit && shares(frames, shared));
+    if count < 2 || rivalled || !anchored {
+        return Ok(Vec::new());
+    }
+    let mut targets = Vec::new();
+    for (member, locator, frames) in &voters {
+        let Some(idx) = member.occ_idx else {
+            continue;
+        };
+        if shares(frames, shared) {
+            continue;
+        }
+        let (Ok(inv_locator), Ok(inv_parent)) = (
+            locator.try_inverse_affine(),
+            member.parent_world.try_inverse_affine(),
+        ) else {
+            continue;
+        };
+        let world = shared.compose(inv_locator).map_err(overflow)?;
+        targets.push((idx, inv_parent.compose(world).map_err(overflow)?));
+    }
+    Ok(targets)
+}
+
+/// The occurrences that hold `id`, innermost first.
+fn ancestors<'a>(
+    id: &'a OccurrenceId,
+    parents: &'a BTreeMap<OccurrenceId, OccurrenceId>,
+) -> impl Iterator<Item = &'a OccurrenceId> {
+    std::iter::successors(parents.get(id), move |id| parents.get(*id)).take(parents.len())
+}
+
+/// Whether `operand` names an object inside `holder`.
+fn reaches_into(
+    operand: &Operand,
+    holder: &OccurrenceId,
+    parents: &BTreeMap<OccurrenceId, OccurrenceId>,
+) -> bool {
+    let OperandContainer::Occurrence {
+        occurrence,
+        occurrence_path,
+    } = &operand.container
+    else {
+        return false;
+    };
+    if ancestors(occurrence, parents).any(|id| id == holder) {
+        return true;
+    }
+    let segments = std::iter::once(occurrence.as_str())
+        .chain(occurrence_path.iter().map(String::as_str))
+        .chain(operand.subelements.iter().map(String::as_str))
+        .collect::<Vec<_>>();
+    segments
+        .iter()
+        .position(|segment| {
+            *segment == holder.as_str() || *segment == crate::tree::identity_segment(holder)
+        })
+        .is_some_and(|at| at + 1 < segments.len())
+}
+
+/// Whether `occurrence` places a linked design, before or after the archive
+/// member that stores the design is merged.
+fn places_linked_design(occurrence: &cadmpeg_ir::products::Occurrence) -> bool {
+    crate::xref::is_document_definition(&occurrence.prototype)
+        || crate::ids::member_definition_key(occurrence.prototype.as_str()).is_some()
+}
+
+/// The pose that a linked holder's only contained occurrence has in it.
+fn contained_local(
+    ir: &CadIr,
+    holder: &OccurrenceId,
+    parents: &BTreeMap<OccurrenceId, OccurrenceId>,
+) -> Option<Transform> {
+    let mut children = ir
+        .model
+        .occurrences
+        .iter()
+        .filter(|occurrence| parents.get(&occurrence.id) == Some(holder));
+    let child = children.next()?;
+    children
+        .next()
+        .is_none()
+        .then(|| child.transform.unwrap_or_default())
 }
 
 struct ResolvedMember {
