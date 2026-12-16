@@ -832,6 +832,12 @@ fn a_validated_arena_refuses_a_forged_record() {
             .collect::<Vec<_>>()
     };
     assert!(selected(&records).is_empty());
+    let mut stored_result = records.clone();
+    stored_result[0].body_key = Some(7);
+    assert!(selected(&stored_result).is_empty());
+    let mut unchecked_split = records.clone();
+    unchecked_split[0].kind = SPLIT_TAG.to_owned();
+    assert_eq!(selected(&unchecked_split).len(), 1);
     let mut wrong_source = records.clone();
     wrong_source[0].source_index = 6;
     assert_eq!(selected(&wrong_source).len(), 1);

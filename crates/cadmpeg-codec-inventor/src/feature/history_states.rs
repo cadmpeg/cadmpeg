@@ -1149,16 +1149,12 @@ pub(crate) fn validate(
                 record.id
             ));
         }
-        if bound && body_checked(&record.kind) {
-            if record.body_key.is_none() || record.state_before.is_none() {
-                findings.push(format!(
-                    "bound feature history state {} lacks its checked body key",
-                    record.id
-                ));
-            }
-        } else if bound && record.body_key.is_some() {
+        if bound
+            && body_checked(&record.kind)
+            && (record.body_key.is_none() || record.state_before.is_none())
+        {
             findings.push(format!(
-                "feature history state {} has a body key without a body check",
+                "bound feature history state {} lacks its checked body key",
                 record.id
             ));
         }
