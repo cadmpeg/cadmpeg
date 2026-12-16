@@ -565,24 +565,6 @@ pub(crate) fn assembly_document_with_relation_classes(
     assembly_document_with_classes(&ids, occurrences, sites, None, extra, None, &classes)
 }
 
-fn assembly_document_full(
-    listed: &[u32],
-    occurrences: &[OccurrenceSpec],
-    sites: &[SiteSpec<'_>],
-    structure: Option<Vec<u8>>,
-    extra: Vec<Object>,
-) -> Vec<u8> {
-    assembly_document_with_classes(
-        listed,
-        occurrences,
-        sites,
-        structure,
-        extra,
-        None,
-        &ASSEMBLY_CLASSES,
-    )
-}
-
 pub(crate) fn assembly_document_unprefixed(
     listed: &[u32],
     occurrences: &[OccurrenceSpec],
