@@ -228,4 +228,3 @@ Need: Create text with flat capital letters and ascenders. Change its font, heig
 Conflict: Font ascent and cap height can differ.
 
 Note: The decoder reads ascent in metres as cap height, the baseline vector in the text advance direction, and the font name as the IR font identifier. It charges `sketch.text-assumed`.
-||||||| 8f1c8ef9be

@@ -36,10 +36,16 @@ impl<'a> PrimaryRecords<'a> {
         let mut view = View::over_retained(stream);
         view.seek(start)?;
         let mut schemas = std::collections::BTreeMap::new();
+        let slot_count = usize::from(header.maximum).checked_add(1)?;
+        let mut schema_slots: Vec<Option<std::rc::Rc<SchemaPlan>>> = Vec::new();
+        schema_slots.try_reserve_exact(slot_count).ok()?;
+        schema_slots.resize_with(slot_count, || None);
         let mut records = Vec::with_capacity(expected.len());
         for image in expected {
             let start = view.position();
-            if let (Some(definition), Some(fields)) = (schemas.get(&image.kind), image.layout.get())
+            let slot = usize::from(image.kind);
+            if let (Some(Some(definition)), Some(fields)) =
+                (schema_slots.get(slot), image.layout.get())
             {
                 let payload = start.checked_add(std::mem::size_of::<u16>())?;
                 let identity_at =
@@ -64,7 +70,7 @@ impl<'a> PrimaryRecords<'a> {
                     fields: ranges,
                 });
             } else {
-                let first = !schemas.contains_key(&image.kind);
+                let first = schema_slots.get(slot).and_then(Option::as_ref).is_none();
                 let Step::Record(record) = super::step(&mut view, header, &mut schemas).ok()?
                 else {
                     return None;
@@ -75,6 +81,9 @@ impl<'a> PrimaryRecords<'a> {
                     || (first && record.definition.as_ref() != plans.get(&image.kind)?)
                 {
                     return None;
+                }
+                if first && slot < schema_slots.len() {
+                    schema_slots[slot] = Some(std::rc::Rc::clone(&record.definition));
                 }
                 if image.layout.get().is_none() {
                     let layout = FieldLayout {

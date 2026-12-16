@@ -4589,16 +4589,18 @@ fn decode_sketch_curve_identities_with_frames(
         } else {
             None
         };
-        let (geometry, geometry_offset, planar_z_noise) = parsed_geometry.map_or(
+        let (geometry, geometry_offset, tail_payload_len, planar_z_noise) = parsed_geometry.map_or(
             (
                 None,
                 unread_geometry_offset(payload, geometry_shift, curve_class),
+                PLANAR_ANALYTIC_PAYLOAD_LEN,
                 None,
             ),
             |parsed| {
                 (
                     Some(parsed.geometry),
                     parsed.geometry_offset,
+                    parsed.tail_payload_len,
                     parsed.planar_z_noise,
                 )
             },
@@ -4612,7 +4614,9 @@ fn decode_sketch_curve_identities_with_frames(
                     SketchCurveGeometry::Line { .. } | SketchCurveGeometry::Arc { .. }
                 )
             })
-            .and_then(|_| planar_curve_tail(payload, geometry_offset));
+            .and_then(|_| {
+                planar_curve_tail_for_payload(payload, geometry_offset, tail_payload_len)
+            });
         if planar_tail.is_some_and(|tail| tail.short) {
             short_tails += 1;
         }
@@ -5219,8 +5223,17 @@ pub(crate) struct PlanarCurveTail {
 /// three or two opaque bytes, the marker, the u32 lane, and the construction
 /// flag. The two-byte form has a u32 lane of `0` or `1` and a flag byte of
 /// `1`. `None` for a tail of another shape.
+#[cfg(test)]
 pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Option<PlanarCurveTail> {
-    let start = geometry_offset.checked_add(PLANAR_ANALYTIC_PAYLOAD_LEN)?;
+    planar_curve_tail_for_payload(payload, geometry_offset, PLANAR_ANALYTIC_PAYLOAD_LEN)
+}
+
+fn planar_curve_tail_for_payload(
+    payload: &[u8],
+    geometry_offset: usize,
+    payload_len: usize,
+) -> Option<PlanarCurveTail> {
+    let start = geometry_offset.checked_add(payload_len)?;
     let end = start
         .checked_add(PLANAR_TAIL_WINDOW_LEN)?
         .min(payload.len());
@@ -5367,6 +5380,7 @@ fn conic_curve_construction(
 struct DecodedSketchCurveGeometry {
     geometry: SketchCurveGeometry,
     geometry_offset: usize,
+    tail_payload_len: usize,
     planar_z_noise: Option<[f64; 3]>,
 }
 
@@ -5380,11 +5394,13 @@ fn decode_sketch_curve_geometry(
     let Some(geometry_payload) = payload.get(geometry_shift..) else {
         return Ok(None);
     };
+    let mut tail_payload_len = PLANAR_ANALYTIC_PAYLOAD_LEN;
     let mut planar_z_noise = None;
     let decoded = match class {
         SketchCurveClass::Line => {
             if let Some((geometry, form)) = decode_line_family(geometry_payload, record_at)? {
                 if form == COMPACT_PLANAR_LINE_VALUES {
+                    tail_payload_len = COMPACT_PLANAR_LINE_VALUES * 8;
                     planar_z_noise = compact_planar_line_z_noise(geometry_payload);
                 }
                 Some((geometry, 133))
@@ -5394,6 +5410,7 @@ fn decode_sketch_curve_geometry(
                     .as_ref()
                     .is_some_and(|(_, form)| *form == COMPACT_PLANAR_LINE_VALUES)
                 {
+                    tail_payload_len = COMPACT_PLANAR_LINE_VALUES * 8;
                     planar_z_noise = compact_planar_line_z_noise(referenced);
                 }
                 decoded.map(|(geometry, _)| (geometry, 11 + 133))
@@ -5443,6 +5460,7 @@ fn decode_sketch_curve_geometry(
         decoded.map(|(geometry, offset)| DecodedSketchCurveGeometry {
             geometry,
             geometry_offset: geometry_shift + offset,
+            tail_payload_len,
             planar_z_noise,
         }),
     )

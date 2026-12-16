@@ -2080,6 +2080,207 @@ pub(super) fn arrangement_regions_matching_counted_rings(
     )
 }
 
+/// Whether two or more non-construction sketch entities lie on the same
+/// geometric line or circle within `tolerance`.
+pub(super) fn entities_share_carrier(
+    entities: &[&crate::design::sketches::SketchEntity],
+    tolerance: f64,
+) -> bool {
+    let Some((first, rest)) = entities.split_first() else {
+        return false;
+    };
+    if rest.is_empty() || first.construction || rest.iter().any(|entity| entity.construction) {
+        return false;
+    }
+    match &first.geometry {
+        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
+            let first_seg = ProfileBoundarySegment::Line {
+                start: start.get(),
+                end: end.get(),
+            };
+            if point_distance(start.get(), end.get()) <= tolerance {
+                return false;
+            }
+            rest.iter().all(|other| {
+                matches!(
+                    &other.geometry,
+                    SketchGeometry::Curve(PlanarCurve::Line { start, end })
+                        if point_distance(start.get(), end.get()) > tolerance
+                            && collinear_line_segments(
+                                &first_seg,
+                                &ProfileBoundarySegment::Line {
+                                    start: start.get(),
+                                    end: end.get(),
+                                },
+                                tolerance,
+                            )
+                            .is_some()
+                )
+            })
+        }
+        SketchGeometry::Curve(
+            PlanarCurve::Arc { center, radius, .. } | PlanarCurve::Circle { center, radius },
+        ) => rest.iter().all(|other| {
+            matches!(
+                &other.geometry,
+                SketchGeometry::Curve(
+                    PlanarCurve::Arc {
+                        center: c2,
+                        radius: r2,
+                        ..
+                    } | PlanarCurve::Circle {
+                        center: c2,
+                        radius: r2,
+                    }
+                ) if point_distance(center.get(), c2.get()) <= tolerance
+                    && (radius.get() - r2.get()).abs() <= tolerance
+            )
+        }),
+        _ => false,
+    }
+}
+
+/// One member ring where curves split from a single primary identity are
+/// represented as their shared geometric carrier set.
+pub(super) struct SplitMemberRing {
+    pub(super) concrete: Vec<cadmpeg_ir::design::ids::SketchEntityId>,
+    pub(super) split_carriers: Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>,
+}
+
+fn ring_matches_split_spec(ring: &ArrangementRing, spec: &SplitMemberRing) -> bool {
+    if ring.fragments.iter().any(|fragment| fragment.crossing_join) {
+        return false;
+    }
+    let ring_entities: Vec<&cadmpeg_ir::design::ids::SketchEntityId> = ring.curves().collect();
+    let split_set: HashSet<&cadmpeg_ir::design::ids::SketchEntityId> =
+        spec.split_carriers.iter().flatten().collect();
+    if !spec.concrete.iter().all(|id| {
+        if split_set.contains(id) {
+            ring_entities.contains(&id)
+        } else {
+            ring_entities
+                .iter()
+                .filter(|candidate| **candidate == id)
+                .count()
+                == spec
+                    .concrete
+                    .iter()
+                    .filter(|candidate| *candidate == id)
+                    .count()
+        }
+    }) {
+        return false;
+    }
+    if !spec
+        .split_carriers
+        .iter()
+        .all(|group| group.iter().any(|id| ring_entities.contains(&id)))
+    {
+        return false;
+    }
+    ring_entities
+        .iter()
+        .all(|id| spec.concrete.contains(id) || split_set.contains(id))
+}
+
+/// Resolve member rings where at least one curve primary identity was split
+/// into same-carrier sub-curves in the current sketch.
+pub(super) fn arrangement_regions_matching_split_rings(
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
+    split_rings: &[SplitMemberRing],
+    unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<Vec<crate::design::profiles::SketchProfileRegion>>, CodecError> {
+    if split_rings.is_empty() {
+        return Ok(None);
+    }
+    let focus = split_rings
+        .iter()
+        .flat_map(|spec| {
+            spec.concrete
+                .iter()
+                .chain(spec.split_carriers.iter().flatten())
+                .cloned()
+        })
+        .chain(unnamed.iter().cloned())
+        .collect::<HashSet<_>>();
+    let focused = arrangement_focus(sketch, entities, &focus, tolerance);
+    let (sketch, entities) = match &focused {
+        Some((sketch, entities)) => (sketch, entities.as_slice()),
+        None => (sketch, entities),
+    };
+    let Some(faces) = curve_arrangement_faces_with_mode(
+        sketch,
+        entities,
+        tolerance,
+        work,
+        ctx,
+        ArrangementMode::CrossingRuns,
+    )?
+    else {
+        return Ok(None);
+    };
+    let mut outers = Vec::new();
+    let mut holes = Vec::new();
+    for spec in split_rings {
+        let mut matched: Vec<(usize, Option<usize>)> = Vec::new();
+        for (face_index, face) in faces.iter().enumerate() {
+            if ring_matches_split_spec(&face.ring, spec) {
+                matched.push((face_index, None));
+            }
+            if let Some(islands) = &face.holes {
+                for (hole_index, hole_ring) in islands.iter().enumerate() {
+                    if ring_matches_split_spec(hole_ring, spec) {
+                        matched.push((face_index, Some(hole_index)));
+                    }
+                }
+            }
+        }
+        let [(face, hole)] = matched.as_slice() else {
+            return Ok(None);
+        };
+        match hole {
+            None if !outers.contains(face) => outers.push(*face),
+            Some(hole_idx) if !holes.contains(&(*face, *hole_idx)) => {
+                holes.push((*face, *hole_idx));
+            }
+            _ => return Ok(None),
+        }
+    }
+    if holes.iter().any(|(face, _)| !outers.contains(face)) {
+        return Ok(None);
+    }
+    let mut regions = Vec::new();
+    for face_index in outers {
+        let face = &faces[face_index];
+        if face.excluded_island != ExcludedIsland::Absent {
+            return Ok(None);
+        }
+        let Some(islands) = face.holes.as_ref() else {
+            return Ok(None);
+        };
+        let named = holes
+            .iter()
+            .filter(|(face, _)| *face == face_index)
+            .map(|(_, hole)| islands[*hole].boundary.clone())
+            .collect::<Vec<_>>();
+        if named.len() != islands.len() {
+            return Ok(None);
+        }
+        let Ok(region) = crate::design::profiles::SketchProfileRegion::trimmed(
+            face.ring.boundary.clone(),
+            named,
+        ) else {
+            return Ok(None);
+        };
+        regions.push(region);
+    }
+    Ok(Some(regions))
+}
+
 /// Resolve named boundaries only when unnamed curves split their faces and
 /// the full arrangement has no walk on the same boundary curves.
 pub(super) fn arrangement_regions_matching_counted_named_rings(

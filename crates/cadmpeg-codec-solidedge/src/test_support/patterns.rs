@@ -94,7 +94,12 @@ fn group_body() -> Vec<u8> {
 
 /// The document of `objects` plus the seed feature, the group `group` and the
 /// base planes, whose navigator lists the seed and the group.
-fn assemble(group: Vec<u8>, mut extra: Vec<Object>) -> Vec<u8> {
+fn assemble(group: Vec<u8>, extra: Vec<Object>) -> Vec<u8> {
+    assemble_listed(group, extra, &[SEED, GROUP])
+}
+
+/// As [`assemble`], with a navigator that lists `listed`.
+fn assemble_listed(group: Vec<u8>, mut extra: Vec<Object>, listed: &[u32]) -> Vec<u8> {
     let mut objects = Vec::new();
     for id in 1..=3 {
         objects.push(Object {
@@ -126,7 +131,7 @@ fn assemble(group: Vec<u8>, mut extra: Vec<Object>) -> Vec<u8> {
         id: 5000,
         form: 4,
         flags: 0,
-        body: navigator_body([1, 2, 3], &[SEED, GROUP]),
+        body: navigator_body([1, 2, 3], listed),
     });
     objects.append(&mut extra);
     objects.sort_by_key(|object| object.id);
@@ -179,6 +184,11 @@ pub(crate) struct MirrorSpec {
 
 /// A document with a mirror group over the seed feature.
 pub(crate) fn mirror_document(spec: &MirrorSpec) -> Vec<u8> {
+    mirror_document_listing(spec, &[SEED, GROUP])
+}
+
+/// As [`mirror_document`], with a navigator that lists `listed`.
+pub(crate) fn mirror_document_listing(spec: &MirrorSpec, listed: &[u32]) -> Vec<u8> {
     let mut group = group_body();
     put_words(&mut group, 92, &[spec.count, spec.seed]);
     let mut extra = Vec::new();
@@ -194,5 +204,5 @@ pub(crate) fn mirror_document(spec: &MirrorSpec) -> Vec<u8> {
             body,
         });
     }
-    assemble(group, extra)
+    assemble_listed(group, extra, listed)
 }
