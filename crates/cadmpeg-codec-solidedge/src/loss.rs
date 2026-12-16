@@ -154,6 +154,10 @@ impl SolidEdgeLossCode {
                 "feature.folder-unread",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
+            Self::SketchUnread => ("sketch.unread", LossTaxonomy::FeatureHistoryRetained),
+            Self::SketchRelationsUnread => {
+                ("sketch.relations-unread", LossTaxonomy::RecordNotTyped)
+            }
             Self::FeatureFolderNameUnread => (
                 "feature.folder-name-unread",
                 LossTaxonomy::MetadataNotTransferred,
