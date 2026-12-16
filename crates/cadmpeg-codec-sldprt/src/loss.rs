@@ -683,6 +683,9 @@ pub(crate) enum SldprtLossCode {
     DesignSheetWallFirstFlagUnread,
     /// A sheet-metal edge flange stays native.
     DesignSheetFlangeUnread,
+    /// A Convert to Sheet Metal stays native, or holds operands the decoder
+    /// does not read.
+    DesignSheetConvertUnread,
     /// A display folder spans the folded and flat histories.
     DesignFlatPatternFolderSplit,
     /// User datums state neither what they follow nor their geometry: the
@@ -844,6 +847,9 @@ pub(crate) enum SldprtLossCode {
     /// u-axis of their angular frame; offset planes on them can store
     /// another u-axis for it (open item DI-82).
     DesignDatumPlaneAxisAngled,
+    /// Fillet or chamfer edges selected by generated identity that carry no
+    /// source curve or midpoint geometry.
+    DesignBlendEdgeGeometryUnavailable,
 }
 }
 
@@ -1153,6 +1159,7 @@ impl SldprtLossCode {
             Self::DesignSheetWallUnread => "design.sheet-wall-unread",
             Self::DesignSheetWallFirstFlagUnread => "design.sheet-wall-first-flag-unread",
             Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
+            Self::DesignSheetConvertUnread => "design.sheet-convert-unread",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
             Self::DesignFolderDropped => "design.folder-dropped",
@@ -1197,6 +1204,7 @@ impl SldprtLossCode {
             Self::DesignRevolveSenseAssumed => "design.revolve-sense-assumed",
             Self::DesignDatumPlaneAxisConstructed => "design.datum-plane-axis-constructed",
             Self::DesignDatumPlaneAxisAngled => "design.datum-plane-axis-angled",
+            Self::DesignBlendEdgeGeometryUnavailable => "design.blend-edge-geometry-unavailable",
             Self::DesignSketchDimensionCircle => "design.sketch-dimension-circle",
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
             Self::DesignSketchLocusAmbiguous => "design.sketch-locus-ambiguous",
@@ -1507,6 +1515,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
+            | Self::DesignBlendEdgeGeometryUnavailable
             | Self::AssemblyFlexiblePlacementsNotTransferred => Severity::Warning,
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
             Self::AssemblyPlacementUnresolved => Severity::Error,
@@ -1520,6 +1529,7 @@ impl SldprtLossCode {
             | Self::DesignSheetWallUnread
             | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
+            | Self::DesignSheetConvertUnread
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
             | Self::DesignExtrudeProfileUnchecked
@@ -1642,6 +1652,7 @@ impl SldprtLossCode {
             | Self::DesignSheetWallUnread
             | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
+            | Self::DesignSheetConvertUnread
             | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
             Self::DesignConfigurationBodyUnplaced
@@ -1679,6 +1690,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
+            | Self::DesignBlendEdgeGeometryUnavailable
             | Self::TopologyFaceSenseInvalid => LossTaxonomy::DecodeDiagnostic,
             Self::TopologyBodyHierarchyDerived | Self::TopologyFinLinkUnpairedAssumed => {
                 LossTaxonomy::TopologyGaugeSubstituted
@@ -2277,6 +2289,7 @@ mod tests {
                 "design.sheet-wall-unread",
                 "design.sheet-wall-first-flag-unread",
                 "design.sheet-flange-unread",
+                "design.sheet-convert-unread",
                 "design.flat-pattern-folder-split",
                 "design.datum-unresolved",
                 "design.folder-dropped",
@@ -2327,6 +2340,7 @@ mod tests {
                 "design.revolve-sense-assumed",
                 "design.datum-plane-axis-constructed",
                 "design.datum-plane-axis-angled",
+                "design.blend-edge-geometry-unavailable",
             ]
         );
     }

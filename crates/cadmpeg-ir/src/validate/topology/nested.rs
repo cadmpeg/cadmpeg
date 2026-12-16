@@ -58,7 +58,6 @@ pub(in crate::validate) fn check_with_schedule(
     alone.tolerances = document.ir.tolerances;
     alone.geometry = topology;
     let index = ModelIndex::build(&alone);
-    index.warm_procedural();
     let mut findings = Vec::new();
     if let Some(file_keys) = closed {
         check_identity_and_order(&index, file_keys, &mut findings)?;
@@ -70,7 +69,7 @@ pub(in crate::validate) fn check_with_schedule(
             super::graphs::check_coedge_pairing(&alone, &mut findings)?;
             super::graphs::check_shell_connectivity(&index, &mut findings);
             super::graphs::check_wire_topology(&alone, &mut findings);
-            check_edge_endpoint_consistency(ctx, &index, &mut findings)?;
+            check_edge_endpoint_consistency(ctx, &index, &mut findings, None)?;
         }
         NestRules::All { caches } => {
             super::super::check_topology_rules(

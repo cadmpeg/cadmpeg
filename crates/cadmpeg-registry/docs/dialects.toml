@@ -1791,7 +1791,7 @@ witness = "code:crates/cadmpeg-parasolid/src/lib.rs"
 
 [format.solidedge]
 complete = false
-aliases = ["par", "psm", "asm"]
+aliases = ["par", "psm", "asm", "dft"]
 
 [[dialect]]
 id = "solidedge:cfb"

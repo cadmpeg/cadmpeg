@@ -1123,7 +1123,7 @@ An `moPLine_c` feature-input object containing exactly one `moPLineProject_c` cl
 
 `moExtrusion_c` and `moICE_c` are extrusion feature classes. `moProfileFeature_c` and `mo3DProfileFeature_c` are planar and spatial sketch feature classes. `moOriginProfileFeature_c` is the built-in model-origin tree node and carries no sketch geometry. A tree-node class takes no part in feature-input operation binding. `moCombineBodies_c` is the body-Boolean feature class. `moConstSurfRef_w`, `moEndPointRef_w`, `moGeneralCurveRef_w`, `moLineRef_w`, `moSingleFaceRef_w`, `moSolidRef_w`, `moCompReferenceCurve_c`, and `moCompSurfaceBody_c` identify reference objects rather than feature operations.
 
-A spatial point with the shared sketch-record head and a null object pointer reads construction from bit 3 of the u16 selector at marker +37: set is construction and clear is ordinary. An absent shared head leaves construction unread.
+A spatial point or framed spatial line with the shared sketch-record head and a null object pointer reads construction from bit 3 of the u16 selector at marker +37: set is construction and clear is ordinary. A legacy `ff ff 07 00 01` spatial point with `0e 00` coordinates reads construction from bit 3 of the byte selector at marker +29 in the packed form (f64 `1` at marker +40) or marker +31 in the compact form (four zero bytes at marker +27). Absent heads and vertex-backed spatial lines leave construction unread.
 
 A spatial-sketch vertex record begins with `ff fe ff 06` followed by the UTF-16LE string `Vertex`. At record offset `+43`, `0e 00` identifies three little-endian f64 model-space coordinates at offsets `+45`, `+53`, and `+61`. A vertex-record run contains a positive even number of records. Each consecutive pair owns one bounded line in stored vertex order. An object-indexed marker-backed spatial point begins with `ff ff 07 00 01`, `ff ff 1f 00 01`, or `ff ff 1f 00 03`, eight `ff` bytes, little-endian f32 `-1.0`, role bytes `04 00 02 00`, and profile role u16 `1`. Its non-sentinel little-endian u32 feature-local object ID immediately precedes the marker. In the `ff ff 07 00 01` form, marker +56 contains `0e 00` and the three little-endian f64 model-space coordinates begin at marker +58. In either `ff ff 1f` form, the native kind is at marker +17, marker +48 stores f64 `1`, marker +56 through +63 are zero, marker +64 contains `0e 00`, and the coordinates begin at marker +66. A current-prefix indexed XYZ spatial point has the same fixed prefix through xyz coordinates at marker +58. A continuation-bounded point stores u16 `8` at marker +82, u16 `1` at marker +84, six zero bytes at marker +86, and `fe ff ff ff` at marker +92; its admitted native-kind/locus pairs are `(0, 04 00 02 00)`, `(0, 05 00 01 00)`, and `(1, 04 00 02 00)`, and its following marker starts at marker +158 or at marker +162 after a four-byte separator at marker +158. A terminal geometry-locus kind-0 point stores u16 `1` at marker +82, u16 `0` at marker +84, six zero bytes at marker +86, and `fe ff ff ff` at marker +92, followed by zero bytes from marker +96 through +219, `08 80` at marker +220, either ten or fourteen zero alignment bytes, and the table header `01 00 01 00`. The short alignment form has ten zero alignment bytes at marker +222 through +231 and places that header at marker +232; the long form has fourteen zero alignment bytes at marker +222 through +235 and places it at marker +236. Both forms then store u32 values `1`, `2`, twelve u32 values `1`, u32 `0`, u32 `1`, u32 `0`, two zero bytes, and the fixed terminal control sequence `00 00 ff fe ff 00 ff ff 00 00 80 bf ff ff ff ff 01 00 00 00 ff ff ff ff` at marker +306 or +310. An unindexed zero-valued geometry-locus marker is an anchor and does not enter the spatial-sketch point roster. The wide forms use native kind zero for a point or a constraint-taxonomy kind from 1 through 85 for a relation handle. Each coordinate is zero or a normal finite f64. Point and line records retain their byte order within one spatial-sketch feature object. These spatial point records identify a spatial profile independently of its feature-class declaration. Spatial geometry is not projected into a planar sketch coordinate system.
 
@@ -2629,6 +2629,47 @@ charges the loss `design.sheet-wall-first-flag-unread` for it, because the
 first flag, which a flange of two thicknesses may set, is unread; the pairs
 `0`, `1` and `0`, `0` carry no such loss.
 
+A Convert to Sheet Metal (`moSolidToSheetMetal_c`) writes its bend features
+(`moOneBend_c`) after it, and its parameters in a `moCompSheetmetalFeat_c`
+after them. The parameters lie in the bytes from the object of the conversion
+to the next object of a feature that is not a bend or a profile feature. An
+object name that names no feature does not end these bytes. From the end of the
+`moCompSheetmetalFeat_c` declaration, the parameters hold:
+
+- at +111, an f64: the thickness in metres;
+- at +119, the class of the fixed face (`moSingleFaceRef_w`) and its
+  reference, which ends in the component path of the face;
+- after the reference, the four f64 `-1`, `1`, `1`, `-1`;
+- two u32 `0` and a u32 whose role is open;
+- an f64: the relief ratio (`0.5` in the files known to the project);
+- an f64: the default inner bend radius in metres, which is the value of the
+  feature's `D1`;
+- an f64: the default gap in metres;
+- u32 `0` and a u32 count of bends;
+- that many bend elements.
+
+The head of the parameters, up to the class of the fixed face, is the record
+[sheet_metal_convert_parameters_head](../layouts/sldprt.md#sheet_metal_convert_parameters_head).
+
+A bend element is the class of `moSingleBendData_c`, an f64 radius, a u32 flag,
+the class of `moLineRef_w` and the line reference. Flag `1` with radius `-1.0`
+takes the default radius, and flag `0` holds the bend's own radius in metres.
+In each line reference the record opens with the same two bytes after the
+class. A class is its declaration where the stream first writes it, and a
+class token after that, in each of these slots. The line reference holds a
+point and a direction, but they do not share the body's frame (CADIR v11
+part 11, item 56), so the decoder does not read the bend's edge from them.
+
+The decoder types the conversion as `SheetMetal::Convert` from `Faces` where
+every lane that holds the object reads it the same way and every bend takes
+the default radius: the thickness as a literal, the default radius bound to
+`D1` with `radius_side: Inside`, the fixed face from its component path, the
+body as the body of the fixed face, and one `Edge` bend per element whose edge
+is `Unread` and whose radius is `None`. The side, the relief and the rips are
+not read: the feature is marked `unstated: members` and charges
+`design.sheet-convert-unread`. A conversion with a bend of its own radius, or
+whose parameters are not read, stays native with the same loss.
+
 
 Sheet-metal dimensions (`swVersion` 19000). The Keywords history of a `moTemplateSheetMetal_c` feature (tag `Sheet-Metal`) holds `D1`, the bend radius (displayed `R<number>`), `D2`, the K-factor, and `Thickness`; the feature's scalar records give `D1`, `D2`, `D3` and `D6`, and have no record for `Thickness`. `D1` and `D2` are the sheet-metal feature's own bend radius and K-factor; `Thickness` is its thickness, a length rather than a dimensionless ratio. The `PMISemanticDataDB` records `D1@Sheet-Metal` (`Radial`), `D2@Sheet-Metal` (empty subtype), `D3@Sheet-Metal` (`Linear`), `D6@Sheet-Metal` (empty subtype) and `Thickness@Sheet-Metal` (`Linear`) state them, the lengths as f64 metres and the ratios as themselves.
 
@@ -3580,6 +3621,13 @@ side-class generated-surface identities that no +84 value of the profile
 names. The identifiers are not in record order, they can start above 1, and
 each piece of a side face that a later feature cuts keeps its identifier. A
 line after a record whose u32 at +80 is nonzero is not named by the profile.
+
+When the extrusion's curves form a sketch list in an `sgSketch` object (§ *Sketch objects*), the join reads both current-head (`+64`) and legacy-head (`+56`) records across lines and arcs or circles:
+
+- In legacy 84-byte line records, every tail offset stands eight bytes earlier (`+72` state, `+76` next-side word, `+80` identity word).
+- In 112-byte current (or 104-byte legacy) arc and circle records (sense `1` or `-1` and four `i32` `-2` words), the active state is zero and the next-side and identity words stand at `+104` and `+108` (`+96` and `+100` legacy), joining each profile arc or circle to its cylindrical side face.
+- A terminal line before another curve list can end at `+90` current (`+82` legacy) with a 2-byte zero word in place of its identity word, followed immediately by the next list's 14-byte header (`u32 count` in `1..=4096`, `u16 0`, `u32 first_side`, `u32 first_id`). Where a list opens with that 14-byte header and `first_side` is a valid side identifier of the extrusion (including `1` when `first_id` is nonzero and not `u32::MAX`), `first_side` names the first curve in the list directly.
+- Curve records marked construction geometry or state `0` (`outside_profile` at `+29`) claim no side face, but pass their `next_side` word to the contiguous curve record immediately after them in stream order. A candidate identifier absent from the extrusion's side-class identities claims no face for that curve while leaving valid joins elsewhere in the sketch intact; one remaining side face is assigned to an unnamed boundary curve only when every active curve maps to one closed contour or single circle without ambiguity.
 
 An inline surface identity and a later one-cell identity with the same type
 prefix, feature source, local identifier and component signature bind that

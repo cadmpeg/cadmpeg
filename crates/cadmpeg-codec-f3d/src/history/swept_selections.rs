@@ -239,7 +239,7 @@ impl OperandSources<'_> {
                 sketch: sketch.clone(),
                 regions: regions(
                     held(sketch)?,
-                    (self.entities, self.arrangements),
+                    (self.entities, self.arrangements, self.linear_tolerance),
                     selected.iter(),
                 )?,
             })),
@@ -315,7 +315,11 @@ impl OperandSources<'_> {
         Some(DesignProfileRegions {
             record_index: operand.record_index,
             selected: DesignSelectedRegions {
-                regions: self::regions(held, (self.entities, self.arrangements), regions.iter())?,
+                regions: self::regions(
+                    held,
+                    (self.entities, self.arrangements, self.linear_tolerance),
+                    regions.iter(),
+                )?,
                 sketch: sketch.clone(),
             },
         })
@@ -348,7 +352,11 @@ impl OperandSources<'_> {
         Some(DesignProfileRegions {
             record_index: operand.record_index,
             selected: DesignSelectedRegions {
-                regions: regions(sketch, (self.entities, self.arrangements), &loops)?,
+                regions: regions(
+                    sketch,
+                    (self.entities, self.arrangements, self.linear_tolerance),
+                    &loops,
+                )?,
                 sketch: id,
             },
         })
@@ -461,7 +469,11 @@ fn profile(profile: &PlanarProfileRef, sources: &Sources<'_>) -> Option<DesignSe
             sketch: sketch.clone(),
             regions: regions(
                 held(sketch)?,
-                (sources.entities, sources.arrangements),
+                (
+                    sources.entities,
+                    sources.arrangements,
+                    sources.linear_tolerance,
+                ),
                 selected.iter(),
             )?,
         })),
@@ -490,7 +502,7 @@ fn profile(profile: &PlanarProfileRef, sources: &Sources<'_>) -> Option<DesignSe
 /// The regions of `sketch` that `selected` bounds.
 fn regions<'a>(
     sketch: &Sketch,
-    (entities, arrangements): (&[SketchEntity], &Arrangements),
+    (entities, arrangements, tolerance): (&[SketchEntity], &Arrangements, f64),
     selected: impl IntoIterator<Item = &'a SketchProfileRegion>,
 ) -> Option<Vec<SketchRegion>> {
     selected
@@ -511,13 +523,20 @@ fn regions<'a>(
                 outer_boundary,
                 hole_boundaries,
             } => {
-                let arrangement = arrangements.get(entities, &sketch.id).ok()?;
                 let outer = whole_circle_boundary(outer_boundary, entities);
                 let holes = hole_boundaries
                     .iter()
                     .map(|hole| whole_circle_boundary(hole, entities))
                     .collect::<Vec<_>>();
-                arrangement.region(&outer, &holes).ok()
+                arrangements
+                    .get(entities, &sketch.id)
+                    .ok()
+                    .and_then(|arrangement| arrangement.region(&outer, &holes).ok())
+                    .or_else(|| {
+                        crate::design::geometry::trimmed_sketch_region(
+                            sketch, entities, &outer, &holes, tolerance,
+                        )
+                    })
             }
         })
         .collect()

@@ -60,6 +60,7 @@ pub mod helix_nurbs;
 mod analytic_partials;
 mod basis;
 mod bezier;
+pub(crate) mod composition_bounds;
 mod depth;
 mod fast_nurbs;
 mod model_surface_point;
@@ -724,8 +725,8 @@ fn refine_nurbs_surface_parameters<'a>(
     let distance = |position: Point3| position.distance(point);
     let [start_u, start_v] = start.coordinates();
     let mut parameters = FinitePoint2::from_coordinates(
-        u_domain.project(ExtendedReal::from_finite(start_u)),
-        v_domain.project(ExtendedReal::from_finite(start_v)),
+        u_domain.project_axis(surface.u_periodic(), ExtendedReal::from_finite(start_u)),
+        v_domain.project_axis(surface.v_periodic(), ExtendedReal::from_finite(start_v)),
     );
     let mut last_position: Option<FinitePoint3> = None;
     let mut accepted_local = known;
@@ -766,8 +767,14 @@ fn refine_nurbs_surface_parameters<'a>(
         let mut accepted = None;
         for _ in 0..16 {
             let candidate = FinitePoint2::from_coordinates(
-                u_domain.project(ExtendedReal::stepped(u, scale, step_u)),
-                v_domain.project(ExtendedReal::stepped(v, scale, step_v)),
+                u_domain.project_axis(
+                    surface.u_periodic(),
+                    ExtendedReal::stepped(u, scale, step_u),
+                ),
+                v_domain.project_axis(
+                    surface.v_periodic(),
+                    ExtendedReal::stepped(v, scale, step_v),
+                ),
             );
             let mut candidate_local = None;
             let Some(candidate_position) = finite_or_refusal(
@@ -1146,8 +1153,8 @@ fn solve_nurbs_surface_parameter(
     if let (Some(seed), Some(tolerance)) = (seed, fit_tolerance) {
         let [seed_u, seed_v] = seed.coordinates();
         let parameters = FinitePoint2::from_coordinates(
-            u_domain.project(ExtendedReal::from_finite(seed_u)),
-            v_domain.project(ExtendedReal::from_finite(seed_v)),
+            u_domain.project_axis(surface.u_periodic(), ExtendedReal::from_finite(seed_u)),
+            v_domain.project_axis(surface.v_periodic(), ExtendedReal::from_finite(seed_v)),
         );
         let mut seed_local = None;
         let Some(position) = finite_or_refusal(
