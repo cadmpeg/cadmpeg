@@ -94,11 +94,19 @@ This document uses ASD-STE100 Simplified Technical English.
 
 ### ALB-03. Other streams
 
-**Question.** What do `PROP_DATA`, `VERSION`, `AUTOGRAPH_DATA`, `DESIGN_PARAMETER_DATA`, `HOLE_OPERATIONS_DATA`, `EXTERNAL_THREAD_OPERATIONS_DATA`, `CUSTOM_ITEM_PROP_DATA`, `STANDARD_DESIGN_PROP_DATA`, `GLOBAL_PARAMETER_DATA_CACHE`, and `LIGHT_CONFIGURATION_DATA` hold?
+**Question.** What do `PROP_DATA`, `VERSION`, `AUTOGRAPH_DATA`, `HOLE_OPERATIONS_DATA`, `EXTERNAL_THREAD_OPERATIONS_DATA`, `CUSTOM_ITEM_PROP_DATA`, `STANDARD_DESIGN_PROP_DATA`, `GLOBAL_PARAMETER_DATA_CACHE`, and `LIGHT_CONFIGURATION_DATA` hold?
 
 **Known.** A part stores all of these streams. `AUTOGRAPH_DATA` holds the face, fillet-face, piece, and signature records of `alibre.md` §4.7, whose fields are all stated there except the zeros: the second and fourth fields of a face record and the two fields of an edge record after its class hold 0 in every record read, and the decoder does not interpret them. The streams other than `PROP_DATA`, `VERSION`, and `AUTOGRAPH_DATA` hold at most 48 bytes.
 
 **Need.** Parts that change one document property, one hole operation, or one thread at a time, with the stream changes compared.
+
+### ALB-21. Design parameter stream with more than one set of values
+
+**Question.** What do the two integers between the entries and the values of `DESIGN_PARAMETER_DATA` state, and how does the stream hold the parameters of a part with more than one configuration?
+
+**Known.** `alibre.md` §4.4.2 gives the form with one set of values. The two integers are 1 and 0 in every corpus part, and each corpus part has one configuration. A stream with other integers is listed by `alibre/source.streams-undecoded`.
+
+**Need.** Save a part with two configurations that give one parameter two values. Then change only the active configuration and save again. Compare the two integers and the values with the configuration records of `STEP_DATA`.
 
 ## 3. Documents other than parts
 
