@@ -981,9 +981,11 @@ Direction vectors are dimensionless.
 After topology is complete, a spindle torus receives a
 `DegenerateTorus` construction when the boundary vertices and interior
 edge samples of every face select the same sheet. Existing constructions
-are retained. Faces on different sheets, a face with samples on both
-sheets, a boundary only at the poles, or samples that fit neither sheet
-leave the plain torus and charge `surface.torus-sheet-unresolved` with the
+are retained. A sample outside its tolerance of both sheets selects the
+nearer sheet when the other sheet is at least ten times farther, and
+charges `surface.torus-sheet-assumed`. Faces on different sheets, a face
+with samples on both sheets, a boundary only at the poles, or an
+out-of-tolerance sample without a clearly nearer sheet leave the plain torus and charge `surface.torus-sheet-unresolved` with the
 reason. Ring tori are unchanged. Parasolid can store a negative major
 radius. The shared Parasolid reader maps it to a positive radius; sheet
 selection uses geometry and does not use the stored sign.

@@ -1407,6 +1407,11 @@ fn select_spindle_sheets(
             losses.push(SolidEdgeLossCode::SurfaceTorusSheetUnresolved.note(format!(
                 "torus surface {surface}: sheet selection was refused: {error}"
             )));
+        } else if let Some(reason) = selection.assumption {
+            losses.push(SolidEdgeLossCode::SurfaceTorusSheetAssumed.note(format!(
+                "torus surface {surface} is assumed to be the nearer, {} sheet: {reason}",
+                sheet.name()
+            )));
         }
     }
     Ok(())

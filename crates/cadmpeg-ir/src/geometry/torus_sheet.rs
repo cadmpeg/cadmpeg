@@ -92,8 +92,17 @@ impl Spindle {
 /// The sheet one face states, or why it states none.
 enum FaceSheet {
     Selected(Sheet),
+    /// The nearer sheet of a sample outside its tolerance of both.
+    Assumed {
+        sheet: Sheet,
+        point: Point3,
+        residuals: [f64; 2],
+    },
     NoOffPolePoint,
-    FitsNeither { point: Point3, residuals: [f64; 2] },
+    FitsNeither {
+        point: Point3,
+        residuals: [f64; 2],
+    },
     Mixed,
 }
 
@@ -179,9 +188,11 @@ fn face_samples(
 /// `SHEET_SEPARATION_RATIO` times farther.
 fn classify(spindle: &Spindle, samples: &[Sample]) -> FaceSheet {
     let mut found = None;
+    let mut outside = None;
     for sample in samples {
         let residuals = spindle.residuals(sample.point);
-        let sheet = match residuals.map(|residual| residual <= sample.tolerance) {
+        let fits = residuals.map(|residual| residual <= sample.tolerance);
+        let sheet = match fits {
             [true, true] => continue,
             [true, false] => Sheet::Outer,
             [false, true] => Sheet::Inner,
@@ -199,8 +210,19 @@ fn classify(spindle: &Spindle, samples: &[Sample]) -> FaceSheet {
             Some(previous) if previous != sheet => return FaceSheet::Mixed,
             Some(_) => {}
         }
+        if fits == [false, false] && outside.is_none() {
+            outside = Some((sample.point, residuals));
+        }
     }
-    found.map_or(FaceSheet::NoOffPolePoint, FaceSheet::Selected)
+    match (found, outside) {
+        (None, _) => FaceSheet::NoOffPolePoint,
+        (Some(sheet), None) => FaceSheet::Selected(sheet),
+        (Some(sheet), Some((point, residuals))) => FaceSheet::Assumed {
+            sheet,
+            point,
+            residuals,
+        },
+    }
 }
 
 /// The sheet every face on one surface selects, or the reason for the loss.
@@ -208,7 +230,7 @@ fn surface_sheet(faces: &[(&FaceId, FaceSheet)]) -> Result<Sheet, String> {
     let mut selected: Option<(&FaceId, Sheet)> = None;
     for (face, sheet) in faces {
         let sheet = match sheet {
-            FaceSheet::Selected(sheet) => *sheet,
+            FaceSheet::Selected(sheet) | FaceSheet::Assumed { sheet, .. } => *sheet,
             FaceSheet::NoOffPolePoint => {
                 return Err(format!(
                     "face {face} has no boundary point away from the poles"
@@ -254,6 +276,9 @@ pub struct SpindleSheetSelection {
     pub minor: f64,
     /// Agreed sheet, or the reason that the faces do not select one.
     pub sheet: Result<Sheet, String>,
+    /// Why the sheet is an assumption: a boundary point outside its tolerance
+    /// of both sheets. `None` where every sample fits the sheet.
+    pub assumption: Option<String>,
 }
 
 /// Select the sheet shared by all faces of each plain spindle torus.
@@ -300,12 +325,23 @@ pub fn spindle_sheet_selections(
                 major: spindle.major,
                 minor: spindle.minor,
                 sheet: Ok(sheet),
+                assumption: on_surface.iter().find_map(|(face, sheet)| match sheet {
+                    FaceSheet::Assumed {
+                        point, residuals, ..
+                    } => Some(format!(
+                        "a boundary point ({:.6e}, {:.6e}, {:.6e}) of face {face} lies \
+                         {:.6e} from the outer sheet and {:.6e} from the inner sheet",
+                        point.x, point.y, point.z, residuals[0], residuals[1]
+                    )),
+                    _ => None,
+                }),
             }),
             Err(reason) => selections.push(SpindleSheetSelection {
                 surface: surface_id.clone(),
                 major: spindle.major,
                 minor: spindle.minor,
                 sheet: Err(reason),
+                assumption: None,
             }),
         }
     }

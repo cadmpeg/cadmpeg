@@ -60,7 +60,26 @@ fn outer_and_inner_spindle_faces_select_their_sheet() {
             &result,
             SolidEdgeLossCode::SurfaceTorusSheetUnresolved
         ));
+        assert!(!charged(
+            &result,
+            SolidEdgeLossCode::SurfaceTorusSheetAssumed
+        ));
     }
+}
+
+#[test]
+fn a_point_outside_both_tolerances_reports_the_assumed_sheet() {
+    let result = torus(0.003, &[[0.0081, 0.0, 0.0]]);
+    let constructions = &result.ir().geometry.procedural_surfaces;
+    assert_eq!(constructions.len(), 1);
+    assert!(matches!(
+        constructions[0].definition(),
+        ProceduralSurfaceDefinition::DegenerateTorus { select_outer: true }
+    ));
+    assert!(charged(
+        &result,
+        SolidEdgeLossCode::SurfaceTorusSheetAssumed
+    ));
 }
 
 #[test]
