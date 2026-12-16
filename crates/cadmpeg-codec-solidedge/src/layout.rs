@@ -382,6 +382,9 @@ pub(crate) mod mirror_group {
 ///
 /// Spec §8.2. Record length 61 B.
 pub(crate) mod reference_plane {
+    /// Record length in bytes. Spec §8.2.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 61;
     /// Offset of `point` (`f64[3]`, little-endian). Spec §8.2.
     pub(crate) const POINT: usize = 13;
     /// Offset of `normal` (`f64[3]`, little-endian). Spec §8.2.
@@ -861,4 +864,18 @@ pub(crate) mod sheet_long_name_prefix {
 pub(crate) mod fast_mirror_slots {
     /// Offset of `plane` (`u32`, little-endian). Spec §8.2.
     pub(crate) const PLANE: usize = 68;
+}
+
+/// Byte offsets for the `reference_plane_construction` record.
+///
+/// Spec §8.2. Record length 526 B.
+pub(crate) mod reference_plane_construction {
+    /// Offset of `kind` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const KIND: usize = 438;
+    /// Offset of `first_parent` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const FIRST_PARENT: usize = 466;
+    /// Offset of `second_parent` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const SECOND_PARENT: usize = 494;
+    /// Offset of `third_parent` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const THIRD_PARENT: usize = 522;
 }

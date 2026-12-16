@@ -1160,7 +1160,7 @@ note = "§8.2 states the mirror plane identifier at 325 + 4·c, after the seed l
 [[record]]
 name = "reference_plane"
 kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/patterns.rs"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/reference_planes.rs"
 section = "8.2"
 anchor = "The mirror plane is a `ReferencePlaneObject`, the plane about which the seed"
 size = 61
@@ -2637,3 +2637,59 @@ offset = 68
 type = "u32"
 source = "spec"
 anchor = "stores the `ReferencePlaneObject` identifier 68 bytes after the end of its"
+
+[[record]]
+name = "reference_plane_construction"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/reference_planes.rs"
+section = "8.2"
+anchor = "A reference plane stores a `Double Value Object` identifier at offset 438."
+size = 526
+
+[[record.gap]]
+offset = 0
+size = 438
+note = "Resolved plane and other object data."
+
+[[record.field]]
+name = "kind"
+offset = 438
+type = "u32"
+source = "spec"
+anchor = "The referenced scalar is the construction selector."
+
+[[record.gap]]
+offset = 442
+size = 24
+note = "Other construction fields."
+
+[[record.field]]
+name = "first_parent"
+offset = 466
+type = "u32"
+source = "spec"
+anchor = "Object identifiers at offsets 466, 494"
+
+[[record.gap]]
+offset = 470
+size = 24
+note = "Other construction fields."
+
+[[record.field]]
+name = "second_parent"
+offset = 494
+type = "u32"
+source = "spec"
+anchor = "Object identifiers at offsets 466, 494"
+
+[[record.gap]]
+offset = 498
+size = 24
+note = "Other construction fields."
+
+[[record.field]]
+name = "third_parent"
+offset = 522
+type = "u32"
+source = "spec"
+anchor = "and 522 select construction parents."

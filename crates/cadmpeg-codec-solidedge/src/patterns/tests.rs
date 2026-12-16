@@ -286,6 +286,20 @@ fn mirror_about_x_20() {
         plane: Some(([0.020, 0.0, 0.0], [1.0, 0.0, 0.0])),
     }));
     assert_seed(pattern(&result));
+    let feature = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|f| f.id == feature_id(20))
+        .unwrap();
+    let FeatureOperation::Datum(datum) = &feature.definition.operation else {
+        panic!("expected datum plane")
+    };
+    let cadmpeg_ir::design::ops::datum::DatumElement::Plane(plane) = &datum.element else {
+        panic!("expected plane")
+    };
+    assert_eq!(plane.resolved.as_ref().unwrap().origin.get().x, 20.0);
     let (origin, normal) = plane_of(&result);
     assert!(near3(origin, [20.0, 0.0, 0.0]));
     assert!(near3(normal, [1.0, 0.0, 0.0]));
