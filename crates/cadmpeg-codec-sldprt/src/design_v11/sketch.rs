@@ -168,6 +168,9 @@ pub(super) struct Sketches {
 pub(super) struct Stored {
     pub(super) configuration: Option<String>,
     pub(super) frame: Option<Frame>,
+    /// Whether the record of the frame marks a normal that points into the
+    /// face the sketch lies on.
+    pub(super) inward: bool,
     pub(super) loops: Vec<Vec<SketchEntityId>>,
 }
 
@@ -1279,6 +1282,7 @@ fn restate(
         Stored {
             configuration: record.configuration.clone(),
             frame: record.resolved_placement(),
+            inward: record.placement.inward_normal(),
             loops: record
                 .profiles
                 .iter()
@@ -1858,7 +1862,6 @@ mod tests {
             suppressed: false,
             native_ref: String::new(),
             role: Role::Block(Some(definition.clone())),
-            component: None,
             references: Vec::new(),
             repeats: None,
         };
@@ -2094,7 +2097,6 @@ mod tests {
             suppressed: false,
             native_ref: "synthetic:native:feature#one".into(),
             role,
-            component: None,
             references: Vec::new(),
             repeats: None,
         };

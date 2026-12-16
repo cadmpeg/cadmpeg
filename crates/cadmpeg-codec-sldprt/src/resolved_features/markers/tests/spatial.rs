@@ -410,7 +410,6 @@ fn compact_spatial_profile_points_project_and_ignore_unindexed_anchors() {
         suppressed: false,
         native_ref: native_ref.into(),
         role: Role::SpatialSketch(None),
-        component: None,
         references: Vec::new(),
         repeats: None,
     }];
@@ -510,7 +509,6 @@ fn current_indexed_profile_spatial_points_project_from_indexed_markers() {
         suppressed: false,
         native_ref: native_ref.into(),
         role: Role::SpatialSketch(None),
-        component: None,
         references: Vec::new(),
         repeats: None,
     }];

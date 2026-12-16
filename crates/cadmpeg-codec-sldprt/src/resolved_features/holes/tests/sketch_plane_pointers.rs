@@ -283,3 +283,48 @@ fn feature_number_of_the_named_object_names_the_plane() {
         ))
     );
 }
+
+/// A component frame record of the profile object without a feature number
+/// binds the profile over the preceding object's plane, and the plane object
+/// that the profile's pointer names decides over the record.
+#[test]
+fn plane_pointer_decides_over_an_own_component_frame() {
+    let (mut payload, [front, datum, (start, _)]) = lane();
+    let mut record = [0u8; 138];
+    record[14] = 1;
+    let fields = [
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, -0.031, 1.0,
+    ];
+    for (index, value) in fields.into_iter().enumerate() {
+        let at = 15 + index * 8;
+        record[at..at + 8].copy_from_slice(&f64::to_le_bytes(value));
+    }
+    record[122..126].copy_from_slice(&4u32.to_le_bytes());
+    record[126..130].copy_from_slice(&[0xff; 4]);
+    payload.extend(record);
+    payload.extend([0u8; 16]);
+    let end = payload.len();
+    let frames = frames();
+    let interval = [datum.0, start, end];
+    let component = (
+        Point3::new(0.0, 31.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
+    assert_eq!(
+        bind(&payload, &frames, &[], interval),
+        Some((component, PlaneBinding::Stored))
+    );
+    assert_eq!(
+        bind(
+            &payload,
+            &frames,
+            &[pointer(start + 8, Some(front))],
+            interval
+        ),
+        Some((
+            principal_sketch_frame(PrincipalPlane::Front),
+            PlaneBinding::Stored
+        ))
+    );
+}

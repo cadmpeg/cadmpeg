@@ -529,7 +529,6 @@ fn a_record_that_repeats_a_sketch_feature_names_its_sketch() {
         suppressed: false,
         native_ref: key.to_owned(),
         role,
-        component: None,
         references: Vec::new(),
         repeats,
     };

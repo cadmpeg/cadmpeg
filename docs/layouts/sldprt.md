@@ -2334,8 +2334,8 @@ Parsed by:
 | 4 | 2 | `name_length` | `u16` | little | spec | name length `15` at `+4` · value `15` |
 | 6 | 15 | `name` | `bytes[15]` | little | spec | class name `moTempAxisRef_w` at `+6` · value `[109, 111, 84, 101, 109, 112, 65, 120, 105, 115, 82, 101, 102, 95, 119]` |
 | 223 | 8 | `handles` | `bytes[8]` | little | spec | two `c7 cf ff ff` handle words at declaration offsets `+223` and `+227` · value `[199, 207, 255, 255, 199, 207, 255, 255]` |
-| 231 | 4 | `zero_before_address` | `bytes[4]` | little | spec | followed by a zero u32 and a stream-address word · value `[0, 0, 0, 0]` |
-| 235 | 4 | `stream_address` | `u32` | little | spec | followed by a zero u32 and a stream-address word |
+| 231 | 4 | `zero_before_version` | `bytes[4]` | little | spec | followed by a zero u32 and a version-number word · value `[0, 0, 0, 0]` |
+| 235 | 4 | `version` | `u32` | little | spec | followed by a zero u32 and a version-number word |
 | 239 | 72 | `axis_frame` | `f64[9]` | little | spec | Nine little-endian f64 values begin at declaration offset `+239`. |
 
 Unstated regions:
@@ -2516,6 +2516,23 @@ Parsed by:
 | 32 | 24 | `direction` | `f64[3]` | little | spec | the unit axis direction at tail offset `+32` |
 | 56 | 1 | `zero` | `bytes[1]` | little | spec | one zero byte at tail offset `+56` · value `[0]` |
 
+## `revolution_line_reference_source_cell`
+
+Spec §2 · layout: byte offsets · size: 16 B
+
+Offsets begin at the source cell; the handle words follow at +44 or +48 in the declared and addressed variants.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `source` | `u32` | little | spec | the u32 source identifier of one profile object |
+| 4 | 4 | `identity` | `u32` | little | spec | a nonzero opaque u32 identity |
+| 8 | 2 | `token` | `u16` | little | spec | a non-null high-bit u16 class token of the line handle |
+| 10 | 2 | `line` | `u16` | little | spec | the u16 position of the axis line |
+| 12 | 4 | `marker` | `bytes[4]` | little | spec | and `ff ff ff ff` · value `[255, 255, 255, 255]` |
+
 ## `revolution_line_reference_versioned_prefix`
 
 Spec §2 · layout: byte offsets · size: 32 B
@@ -2532,6 +2549,24 @@ Parsed by:
 | 8 | 12 | `zero_run` | `bytes[12]` | little | spec | twelve zero bytes at +8 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 20 | 4 | `marker` | `bytes[4]` | little | spec | four `ff` bytes at +20 · value `[255, 255, 255, 255]` |
 | 24 | 8 | `zero_scalar` | `bytes[8]` | little | spec | a zero f64 at +24 · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+
+## `revolution_end_spec`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 52 B
+
+Offsets begin after the class declaration or class token. An end at a face replaces the bytes from +16 with four zero bytes and the face reference.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `lead` | `u32` | little | spec | A `moRevEndSpec_c` body writes a little-endian u32 `1` · value `1` |
+| 4 | 8 | `zero_run` | `bytes[8]` | little | spec | eight zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+| 12 | 4 | `condition` | `u32` | little | spec | the little-endian u32 end condition at body +12 |
+| 16 | 12 | `zero_gap` | `bytes[12]` | little | spec | twelve zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 28 | 16 | `values` | `f64[2]` | little | spec | two f64 (`0.01`) |
+| 44 | 8 | `zero_tail` | `bytes[8]` | little | spec | eight zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
 
 ## `linear_pattern_reverse_flags`
 
@@ -4200,7 +4235,7 @@ Parsed by:
 | 8 | 2 | `reserved` | `bytes[2]` | little | spec | A principal-plane component record has the 138-byte extent |
 | 10 | 4 | `selector` | `u32` | little | spec | Its selector is the principal-plane selector |
 | 14 | 1 | `matrix_present` | `u8` | little | spec | Its f64 matrix is row-major |
-| 15 | 72 | `basis` | `f64[9]` | little | spec | Its f64 matrix is row-major |
+| 15 | 72 | `basis` | `f64[9]` | little | spec | Row-major; the columns are the frame's u-axis, v-axis and normal. |
 | 87 | 24 | `translation` | `f64[3]` | little | spec | Its translation is zero |
 | 111 | 8 | `scale` | `f64` | little | spec | its homogeneous scale is `1` |
 | 119 | 3 | `trailer_reserved` | `bytes[3]` | little | spec | A principal-plane component record has the 138-byte extent |
@@ -4238,6 +4273,112 @@ Parsed by:
 Unstated regions:
 
 - `134..142` (8 B): Opaque continuation.
+
+## `compact_component_plane_frame`
+
+Spec §2 · layout: byte offsets · size: 138 B
+
+A component frame record with one frame: the sketch frame.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/compact_reference_planes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `source` | `u32` | little | spec | The u32 at +0 is the feature number of the datum plane that the profile lies on, or zero |
+| 4 | 4 | `time_stamp` | `u32` | little | spec | the u32 at +4 is a time stamp |
+| 8 | 2 | `reserved` | `bytes[2]` | little | spec | has the fields of `compact_component_plane_frame` · value `[0, 0]` |
+| 10 | 4 | `selector` | `u32` | little | spec | has the fields of `compact_component_plane_frame` · value `0` |
+| 14 | 1 | `matrix_present` | `u8` | little | spec | has the fields of `compact_component_plane_frame` · value `1` |
+| 15 | 72 | `basis` | `f64[9]` | little | spec | Row-major; the columns are the sketch's u-axis, v-axis and normal. |
+| 87 | 24 | `translation` | `f64[3]` | little | spec | Metres; the sketch origin is -M*t. |
+| 111 | 8 | `scale` | `f64` | little | spec | has the fields of `compact_component_plane_frame` · value `1.0` |
+| 119 | 3 | `trailer_reserved` | `bytes[3]` | little | spec | Three zero bytes, the trailer-kind word `4`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1` · value `[0, 0, 0]` |
+| 122 | 4 | `trailer_kind` | `u32` | little | spec | Three zero bytes, the trailer-kind word `4`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1` · value `4` |
+| 126 | 4 | `trailer_sentinel` | `u32` | little | spec | Three zero bytes, the trailer-kind word `4`, and the trailer-sentinel word `0xffffffff` follow the homogeneous scale `1` · value `4294967295` |
+
+Unstated regions:
+
+- `130..138` (8 B): Opaque continuation.
+
+## `compact_component_plane_second_translation`
+
+Spec §2 · layout: byte offsets · size: 164 B
+
+A component frame record whose first frame is followed by a second frame with no rotation. The first frame is the sketch frame.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/compact_reference_planes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `source` | `u32` | little | spec | The u32 at +0 is the feature number of the datum plane that the profile lies on, or zero |
+| 4 | 4 | `time_stamp` | `u32` | little | spec | the u32 at +4 is a time stamp |
+| 8 | 2 | `reserved` | `bytes[2]` | little | spec | has the fields of `compact_component_plane_frame` |
+| 10 | 4 | `selector` | `u32` | little | spec | has the fields of `compact_component_plane_frame` · value `0` |
+| 14 | 1 | `matrix_present` | `u8` | little | spec | its row-major matrix `M` has the sketch's u-axis, v-axis, and normal as columns · value `1` |
+| 15 | 72 | `basis` | `f64[9]` | little | spec | Row-major; the columns are the sketch's u-axis, v-axis and normal. |
+| 87 | 24 | `translation` | `f64[3]` | little | spec | Metres; the sketch origin is -M * t. |
+| 111 | 8 | `scale` | `f64` | little | spec | follow the homogeneous scale `1` |
+| 119 | 3 | `second_marker` | `bytes[3]` | little | spec | the frame is followed by `00 01 00` and a second frame before the trailer |
+| 122 | 1 | `second_flag` | `u8` | little | spec | in `compact_component_plane_second_translation` the second frame is the flag byte `0`, a zero translation and f64 `1` · value `0` |
+| 123 | 24 | `second_translation` | `f64[3]` | little | spec | Zero. |
+| 147 | 8 | `second_scale` | `f64` | little | spec | in `compact_component_plane_second_translation` the second frame is the flag byte `0`, a zero translation and f64 `1` |
+| 155 | 1 | `trailer_reserved` | `u8` | little | spec | One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame |
+| 156 | 4 | `trailer_kind` | `u32` | little | spec | One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame |
+| 160 | 4 | `trailer_sentinel` | `u32` | little | spec | One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame |
+
+## `compact_component_plane_second_rotation`
+
+Spec §2 · layout: byte offsets · size: 236 B
+
+A component frame record whose first frame is followed by a second frame with a rotation. The first frame is the sketch frame.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/compact_reference_planes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `source` | `u32` | little | spec | The u32 at +0 is the feature number of the datum plane that the profile lies on, or zero |
+| 4 | 4 | `time_stamp` | `u32` | little | spec | the u32 at +4 is a time stamp |
+| 8 | 2 | `reserved` | `bytes[2]` | little | spec | has the fields of `compact_component_plane_frame` |
+| 10 | 4 | `selector` | `u32` | little | spec | has the fields of `compact_component_plane_frame` · value `0` |
+| 14 | 1 | `matrix_present` | `u8` | little | spec | its row-major matrix `M` has the sketch's u-axis, v-axis, and normal as columns · value `1` |
+| 15 | 72 | `basis` | `f64[9]` | little | spec | Row-major; the columns are the sketch's u-axis, v-axis and normal. |
+| 87 | 24 | `translation` | `f64[3]` | little | spec | Metres; the sketch origin is -M * t. |
+| 111 | 8 | `scale` | `f64` | little | spec | follow the homogeneous scale `1` |
+| 119 | 3 | `second_marker` | `bytes[3]` | little | spec | the frame is followed by `00 01 00` and a second frame before the trailer |
+| 122 | 1 | `second_flag` | `u8` | little | spec | in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a zero translation and f64 `1` · value `1` |
+| 123 | 72 | `second_basis` | `f64[9]` | little | spec | The identity or a half turn about one axis of the first frame. |
+| 195 | 24 | `second_translation` | `f64[3]` | little | spec | Zero. |
+| 219 | 8 | `second_scale` | `f64` | little | spec | in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a zero translation and f64 `1` |
+| 227 | 1 | `trailer_reserved` | `u8` | little | spec | One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame |
+| 228 | 4 | `trailer_kind` | `u32` | little | spec | One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame |
+| 232 | 4 | `trailer_sentinel` | `u32` | little | spec | One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame |
+
+## `compact_offset_front_plane_component`
+
+Spec §2 · layout: byte offsets · size: 63 B
+
+A component record with no matrix. The sketch frame has the Front axes and the origin -t.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/compact_reference_planes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `source` | `u32` | little | spec | The feature number. |
+| 4 | 4 | `time_stamp` | `u32` | little | spec | the u32 at +4 is a time stamp |
+| 8 | 2 | `reserved` | `bytes[2]` | little | spec | In the matrix-free form, `compact_offset_front_plane_component` |
+| 10 | 4 | `selector` | `u32` | little | spec | In the matrix-free form, `compact_offset_front_plane_component` · value `0` |
+| 14 | 1 | `matrix_present` | `u8` | little | spec | the matrix-present byte is `0` · value `0` |
+| 15 | 24 | `translation` | `f64[3]` | little | spec | Metres; nonzero. The sketch origin is -t. |
+| 39 | 8 | `scale` | `f64` | little | spec | stores a nonzero feature number, a nonzero translation `t` and the scale `1` before the trailer of the declared record |
+| 47 | 3 | `trailer_reserved` | `bytes[3]` | little | spec | stores a nonzero feature number, a nonzero translation `t` and the scale `1` before the trailer of the declared record |
+| 50 | 4 | `trailer_kind` | `u32` | little | spec | 2, 3 or 4. |
+| 54 | 4 | `trailer_sentinel` | `bytes[4]` | little | spec | f9, fb or ff, then three ff bytes. |
+| 58 | 4 | `trailer_zero` | `bytes[4]` | little | spec | stores a nonzero feature number, a nonzero translation `t` and the scale `1` before the trailer of the declared record |
+| 62 | 1 | `object_kind` | `u8` | little | spec | At least 0x65. |
 
 ## `sketch_array_first_entry_prefix`
 
