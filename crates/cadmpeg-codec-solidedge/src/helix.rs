@@ -34,6 +34,7 @@ use crate::extents::{
     slot, Profile, KIND_FINITE, MM_PER_M, PART_CLASS,
 };
 use crate::features::{feature_id, function_span, Kind, Listed};
+use crate::layout::helix_options;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 
@@ -44,45 +45,25 @@ fn pitch_increment(pitch: f64, ratio: f64, turns: f64) -> f64 {
 /// The function of a helical protrusion.
 const HELIX_FUNCTION: &str = "JMHelixProtrusionFunction";
 
-/// Bytes from the end of the function name to each slot (§6.5).
-const AXIS_AFTER_NAME: usize = crate::layout::helix_options::AXIS;
-const FROM_AFTER_NAME: usize = crate::layout::helix_options::START_END;
-const KIND_AFTER_NAME: usize = crate::layout::helix_options::EXTENT_KIND;
-const HEIGHT_AFTER_NAME: usize = crate::layout::helix_options::HEIGHT;
-const PITCH_AFTER_NAME: usize = crate::layout::helix_options::PITCH;
-const TURNS_AFTER_NAME: usize = crate::layout::helix_options::TURNS;
-const HAND_AFTER_NAME: usize = crate::layout::helix_options::HAND;
 /// The additional stored options (§6.5).
 const OPTION_SLOTS: [(usize, &str); 6] = [
-    (crate::layout::helix_options::TAPER_ANGLE, "taper_angle"),
-    (crate::layout::helix_options::END_PITCH, "end_pitch"),
-    (crate::layout::helix_options::PITCH_INCREMENT, "delta_pitch"),
-    (crate::layout::helix_options::START_RADIUS, "start_radius"),
-    (crate::layout::helix_options::END_RADIUS, "end_radius"),
-    (crate::layout::helix_options::OPTION_SELECTOR, "slot_520"),
+    (helix_options::TAPER_ANGLE, "taper_angle"),
+    (helix_options::END_PITCH, "end_pitch"),
+    (helix_options::PITCH_INCREMENT, "delta_pitch"),
+    (helix_options::START_RADIUS, "start_radius"),
+    (helix_options::END_RADIUS, "end_radius"),
+    (helix_options::OPTION_SELECTOR, "slot_520"),
 ];
 
 const THIN_WALL_SLOTS: [(usize, &str); 5] = [
+    (helix_options::THIN_WALL_ENABLED, "thin_wall_enabled"),
+    (helix_options::THIN_WALL_END_CAPS, "thin_wall_end_caps"),
     (
-        crate::layout::helix_options::THIN_WALL_ENABLED,
-        "thin_wall_enabled",
-    ),
-    (
-        crate::layout::helix_options::THIN_WALL_END_CAPS,
-        "thin_wall_end_caps",
-    ),
-    (
-        crate::layout::helix_options::THIN_WALL_REMOVE_INSIDE,
+        helix_options::THIN_WALL_REMOVE_INSIDE,
         "thin_wall_remove_inside",
     ),
-    (
-        crate::layout::helix_options::THIN_WALL_THICKNESS,
-        "thin_wall_thickness",
-    ),
-    (
-        crate::layout::helix_options::THIN_WALL_SIDE,
-        "thin_wall_side",
-    ),
+    (helix_options::THIN_WALL_THICKNESS, "thin_wall_thickness"),
+    (helix_options::THIN_WALL_SIDE, "thin_wall_side"),
 ];
 
 /// The values of the slot that names the end of the profile plane the helix
@@ -171,14 +152,28 @@ fn helix(
     end: usize,
     profile: &Profile,
 ) -> Result<(FeatureOperation, TaperSide), String> {
-    let kind = double_slot(cluster, types, object, end, KIND_AFTER_NAME, "extent kind")?;
+    let kind = double_slot(
+        cluster,
+        types,
+        object,
+        end,
+        helix_options::EXTENT_KIND,
+        "extent kind",
+    )?;
     if is(kind, 15.0) {
         return Err("From/To limits remain native: the reverse-side parallel plane sets the extent; turns follow the extent at the stored pitch. The normal-side plane gives no body".to_owned());
     }
     if !is(kind, KIND_FINITE) {
         return Err(format!("the extent kind {kind} of a helix is not 13"));
     }
-    let from = double_slot(cluster, types, object, end, FROM_AFTER_NAME, "start end")?;
+    let from = double_slot(
+        cluster,
+        types,
+        object,
+        end,
+        helix_options::START_END,
+        "start end",
+    )?;
     let reversed = if is(from, FROM_START) {
         false
     } else if is(from, FROM_END) {
@@ -186,7 +181,7 @@ fn helix(
     } else {
         return Err(format!("the start-end value {from} is not 29 or 30"));
     };
-    let hand = double_slot(cluster, types, object, end, HAND_AFTER_NAME, "hand")?;
+    let hand = double_slot(cluster, types, object, end, helix_options::HAND, "hand")?;
     let hand = if is(hand, HAND_RIGHT) {
         Hand::Left
     } else if is(hand, HAND_LEFT) {
@@ -194,9 +189,16 @@ fn helix(
     } else {
         return Err(format!("the hand value {hand} is not 1 or 2"));
     };
-    let height = double_slot(cluster, types, object, end, HEIGHT_AFTER_NAME, "height")?;
-    let pitch = double_slot(cluster, types, object, end, PITCH_AFTER_NAME, "pitch")?;
-    let turns = double_slot(cluster, types, object, end, TURNS_AFTER_NAME, "revolutions")?;
+    let height = double_slot(cluster, types, object, end, helix_options::HEIGHT, "height")?;
+    let pitch = double_slot(cluster, types, object, end, helix_options::PITCH, "pitch")?;
+    let turns = double_slot(
+        cluster,
+        types,
+        object,
+        end,
+        helix_options::TURNS,
+        "revolutions",
+    )?;
     if !(height > 0.0 && pitch > 0.0 && turns > 0.0) {
         return Err("the height, pitch or revolutions is not positive".to_owned());
     }
@@ -205,7 +207,7 @@ fn helix(
         types,
         object,
         end,
-        crate::layout::helix_options::END_PITCH,
+        helix_options::END_PITCH,
         "end pitch",
     )
     .unwrap_or(0.0);
@@ -214,7 +216,7 @@ fn helix(
         types,
         object,
         end,
-        crate::layout::helix_options::PITCH_INCREMENT,
+        helix_options::PITCH_INCREMENT,
         "delta pitch",
     )
     .unwrap_or(0.0);
@@ -227,7 +229,7 @@ fn helix(
     if end_pitch == 0.0 && delta_pitch == 0.0 && (pitch * turns - height).abs() > EPS_LAW * height {
         return Err("the pitch times the revolutions is not the height".to_owned());
     }
-    let axis = axis_at(cluster, types, object, end, AXIS_AFTER_NAME)?;
+    let axis = axis_at(cluster, types, object, end, helix_options::AXIS)?;
     let placement = frame(&axis, reversed, profile)?;
     let mut native_options = NativeOptions::new();
     let revolutions =
@@ -251,7 +253,7 @@ fn helix(
     }
     for (after, name) in THIN_WALL_SLOTS {
         if let Ok(value) = measure_slot(cluster, types, object, end, after, name) {
-            let value = if after == crate::layout::helix_options::THIN_WALL_THICKNESS {
+            let value = if after == helix_options::THIN_WALL_THICKNESS {
                 Length::new(value * MM_PER_M)
                     .map(|value| NativeOption::Length(Dimension::Literal(value)))
             } else {
@@ -267,7 +269,7 @@ fn helix(
         types,
         object,
         end,
-        crate::layout::helix_options::TAPER_ANGLE,
+        helix_options::TAPER_ANGLE,
         "taper angle",
     )
     .unwrap_or(0.0);
@@ -276,7 +278,7 @@ fn helix(
         types,
         object,
         end,
-        crate::layout::helix_options::START_RADIUS,
+        helix_options::START_RADIUS,
         "start radius",
     )
     .unwrap_or(0.0);
@@ -285,7 +287,7 @@ fn helix(
         types,
         object,
         end,
-        crate::layout::helix_options::END_RADIUS,
+        helix_options::END_RADIUS,
         "end radius",
     )
     .unwrap_or(0.0);
@@ -394,7 +396,7 @@ fn taper_side(
     object: &Object<'_>,
     end: usize,
 ) -> Result<Option<FiniteReal>, String> {
-    let after = crate::layout::helix_options::TAPER_SIDE;
+    let after = helix_options::TAPER_SIDE;
     if !slot(object, end, after).is_ok_and(|id| id != 0) {
         return Ok(None);
     }
@@ -540,7 +542,7 @@ pub(crate) fn project(
                     types,
                     &object,
                     end,
-                    crate::layout::helix_options::PITCH_INCREMENT,
+                    helix_options::PITCH_INCREMENT,
                     "delta pitch",
                 )
                 .is_ok_and(|ratio| {
@@ -549,7 +551,7 @@ pub(crate) fn project(
                         types,
                         &object,
                         end,
-                        TURNS_AFTER_NAME,
+                        helix_options::TURNS,
                         "revolutions",
                     )
                     .is_ok_and(|turns| ratio * turns / 2.0 >= 1.0)
@@ -565,8 +567,15 @@ pub(crate) fn project(
                 )),
             ),
         }
-        if double_slot(cluster, types, &object, end, KIND_AFTER_NAME, "extent kind")
-            .is_ok_and(|kind| is(kind, 15.0))
+        if double_slot(
+            cluster,
+            types,
+            &object,
+            end,
+            helix_options::EXTENT_KIND,
+            "extent kind",
+        )
+        .is_ok_and(|kind| is(kind, 15.0))
         {
             if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
                 let native_options = match &mut feature.definition.operation {
@@ -576,8 +585,8 @@ pub(crate) fn project(
                     _ => continue,
                 };
                 for (after, name) in [
-                    (crate::layout::helix_options::FIRST_LIMIT, "first_limit"),
-                    (crate::layout::helix_options::SECOND_LIMIT, "second_limit"),
+                    (helix_options::FIRST_LIMIT, "first_limit"),
+                    (helix_options::SECOND_LIMIT, "second_limit"),
                 ] {
                     let Ok(target) = slot(&object, end, after) else {
                         continue;
@@ -591,7 +600,7 @@ pub(crate) fn project(
                         name,
                         NativeOption::Integer(Dimension::Literal(i64::from(target))),
                     );
-                    if after != crate::layout::helix_options::FIRST_LIMIT {
+                    if after != helix_options::FIRST_LIMIT {
                         continue;
                     }
                     match first_limit_offset(&limit) {

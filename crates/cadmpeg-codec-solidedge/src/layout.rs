@@ -911,6 +911,8 @@ pub(crate) mod helix_options {
     pub(crate) const AXIS: usize = 68;
     /// Offset of `start_end` (`u32`, little-endian). Spec §6.5.
     pub(crate) const START_END: usize = 96;
+    /// Offset of `profile` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const PROFILE: usize = 128;
     /// Offset of `extent_kind` (`u32`, little-endian). Spec §6.5.
     pub(crate) const EXTENT_KIND: usize = 156;
     /// Offset of `height` (`u32`, little-endian). Spec §6.5.
