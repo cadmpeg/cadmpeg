@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::AxisValue;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::axes::{
     compact_line_reference_directions, declared_line_reference_directions, line_blocks,
@@ -47,6 +47,9 @@ pub(crate) struct PatternDirection {
     /// The reverse flag of the direction; `None` where the lane stores no
     /// reverse flag.
     pub(crate) reversed: Option<bool>,
+    /// The start and the end of the segment of the line, in millimetres;
+    /// `None` where the lane stores no line block.
+    pub(crate) segment: Option<(FinitePoint3, FinitePoint3)>,
 }
 
 /// The operands that the lane objects of a pattern store, each with the
@@ -179,7 +182,8 @@ pub(crate) fn pattern_operands<'a>(
 
 /// Add the directions that one lane gives to those of the other lanes. Lanes
 /// whose directions lie on the same lines in the same order give one set of
-/// directions, whose sense is unread where the lanes disagree on it.
+/// directions, whose sense and segment are unread where the lanes disagree on
+/// them.
 fn merge_directions(known: &mut Vec<PatternDirection>, lane: Vec<PatternDirection>) {
     let same_lines = known.len() == lane.len()
         && known
@@ -190,6 +194,9 @@ fn merge_directions(known: &mut Vec<PatternDirection>, lane: Vec<PatternDirectio
         for (known, lane) in known.iter_mut().zip(lane) {
             if known.reversed != lane.reversed {
                 known.reversed = None;
+            }
+            if known.segment != lane.segment {
+                known.segment = None;
             }
         }
     } else if known.is_empty() {
@@ -489,9 +496,9 @@ impl<'a> Object<'a> {
     /// The one or two directions of the linear pattern. One or two line
     /// blocks in the interval, with the reverse flags and the head of the
     /// first direction's reference before the first block, give the lines of
-    /// the directions in order and their flags. Otherwise the framed line
-    /// references or the display dimensions give the directions without a
-    /// flag.
+    /// the directions in order, their segments and their flags. Otherwise the
+    /// framed line references or the display dimensions give the directions
+    /// without a segment or a flag.
     fn directions(&self) -> Vec<PatternDirection> {
         let payload = &self.lane.native_payload;
         let blocks = line_blocks(payload, self.start, self.end);
@@ -504,8 +511,9 @@ impl<'a> Object<'a> {
                 .iter()
                 .zip(flags)
                 .map(|(block, reversed)| PatternDirection {
-                    line: without_rounding(block.direction),
+                    line: without_rounding(block.line.direction),
                     reversed: Some(reversed),
+                    segment: block.line.segment(),
                 })
                 .collect();
         }
@@ -561,6 +569,7 @@ impl<'a> Object<'a> {
             .map(|line| PatternDirection {
                 line,
                 reversed: None,
+                segment: None,
             })
             .collect()
     }

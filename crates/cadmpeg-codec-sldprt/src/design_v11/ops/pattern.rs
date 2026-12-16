@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operations of patterns and mirrors.
 
+use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
 use cadmpeg_core::convert::truncate_f64_to_u32;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::construction::{AxisValue, Construction, ConstructionKind, PostStep};
+use cadmpeg_ir::design::construction::{
+    kinds, AnyConstruction, AxisValue, Construction, ConstructionInput, ConstructionKind,
+    CurveValue, InputReference, InputRole, PostStep, Relation, Subject,
+};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
@@ -18,6 +22,7 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{NativeOwner, OrderedSelection, PickTarget, Picked};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::super::sketch::pick;
 use super::sizes::{ANGLE, LENGTH};
@@ -43,6 +48,36 @@ fn length(value: f64) -> Option<Length> {
 
 fn count(value: f64) -> Option<u32> {
     truncate_f64_to_u32(value).filter(|count| *count > 0 && f64::from(*count) == value)
+}
+
+/// `construction` with its inputs moved to a line that they pick and whose
+/// stored segment runs from the first to the second point of `segment`. The
+/// construction takes the line by `relation` in the line's own sense.
+fn on_segment<K: ConstructionKind>(
+    mut construction: Construction<K>,
+    relation: Relation,
+    (start, end): (FinitePoint3, FinitePoint3),
+) -> Construction<K> {
+    let line = Construction::<kinds::Curve> {
+        inputs: std::mem::take(&mut construction.inputs),
+        after: Vec::new(),
+        solution: None,
+        mode: None,
+        resolved: Some(CurveValue::Segment { start, end }),
+        resolved_in: BTreeMap::new(),
+    };
+    construction.inputs = vec![ConstructionInput {
+        role: Some(InputRole {
+            subject: Subject::Whole,
+            relation,
+        }),
+        reference: Some(InputReference::Built(Box::new(AnyConstruction::Curve(
+            line,
+        )))),
+        value: None,
+        reversed: Some(false),
+    }];
+    construction
 }
 
 /// The run of `spacing`, its seed first.
@@ -210,6 +245,9 @@ impl Reader<'_> {
         });
         let mut construction =
             self.placed("the direction references of a linear pattern", resolved);
+        if let Some(segment) = direction.and_then(|direction| direction.segment) {
+            construction = on_segment(construction, Relation::Parallel, segment);
+        }
         let mut spaced = run(self.pitch(count, pitch));
         if let Some(reversed) = reversed {
             if reversed {
@@ -266,7 +304,9 @@ impl Reader<'_> {
                 |name| self.record.parameters.contains_key(name),
             )
         });
+        let segment = walked.as_ref().and_then(|walked| walked.segment);
         let axis = walked
+            .as_ref()
             .and_then(|walked| walked.axis)
             .map(|(origin, direction)| AxisValue { origin, direction })
             .or_else(|| one(&operands.axes));
@@ -287,6 +327,10 @@ impl Reader<'_> {
             construction
         } else {
             self.placed("the axis reference of a circular pattern", axis)
+        };
+        let axis = match segment {
+            Some(segment) => on_segment(axis, Relation::Coincident, segment),
+            None => axis,
         };
         let dimensions = self.dimensions();
         let held = |holds: &dyn Fn(&str) -> bool| {

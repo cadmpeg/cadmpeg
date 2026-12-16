@@ -41,6 +41,7 @@ fn pattern(name: &str, angle: f64) -> PatternSeeds {
         ],
         axis: Some(([0.001, 0.0, 0.0005, 0.0, 0.0, 1.0, 0.0], 1)),
         body_sources: None,
+        axis_line: false,
         axis_reference: None,
         body_carrier: None,
         mirror_plane: None,
@@ -72,6 +73,24 @@ fn the_listed_parameters_give_the_count_and_angle() {
     let (origin, direction) = found.axis.expect("an axis");
     assert_eq!(origin.get(), Point3::new(0.0, 0.5, 0.0));
     assert_eq!(*direction.as_raw(), Vector3::new(0.0, 1.0, 0.0));
+}
+
+#[test]
+fn an_axis_line_reference_states_the_segment_of_its_tail() {
+    let mut line = pattern("CirPattern1", TAU);
+    line.axis_line = true;
+    let found = walked_circular(&walked(vec![line]), "lane", "CirPattern1", listed).unwrap();
+    let (start, end) = found.segment.expect("a segment");
+    assert_eq!(start.get(), Point3::new(0.0, 0.5, 0.0));
+    assert_eq!(end.get(), Point3::new(0.0, 1.5, 0.0));
+    let found = walked_circular(
+        &walked(vec![pattern("CirPattern1", TAU)]),
+        "lane",
+        "CirPattern1",
+        listed,
+    )
+    .unwrap();
+    assert_eq!(found.segment, None);
 }
 
 #[test]

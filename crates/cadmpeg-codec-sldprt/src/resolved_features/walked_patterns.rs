@@ -43,6 +43,9 @@ pub(crate) struct WalkedCircular {
     pub(crate) seeds: Option<Vec<String>>,
     /// A point on the axis, in millimetres, and the unit axis direction.
     pub(crate) axis: Option<(FinitePoint3, UnitVector3)>,
+    /// The start and the end of the segment of the axis line, in
+    /// millimetres, where the axis reference is an `moLineRef_w`.
+    pub(crate) segment: Option<(FinitePoint3, FinitePoint3)>,
     /// The name of the dimension that holds the instance count, and the count.
     pub(crate) count: Option<(String, u32)>,
     /// The name of the dimension that holds the angle, and the angle in
@@ -86,6 +89,19 @@ pub(crate) fn walked_circular(
         }
         Some((origin, UnitVector3::normalized(raw)?))
     });
+    let segment = pattern.axis.zip(axis).and_then(|((tail, _), (origin, _))| {
+        let length = tail[0] * NATIVE_TO_IR;
+        if !pattern.axis_line || !length.is_finite() || length <= 0.0 {
+            return None;
+        }
+        let start = origin.get();
+        let end = FinitePoint3::new(Point3::new(
+            start.x + length * tail[4],
+            start.y + length * tail[5],
+            start.z + length * tail[6],
+        ))?;
+        Some((origin, end))
+    });
     let listed_value = |class: &str| {
         let mut values = pattern
             .parameters
@@ -110,6 +126,7 @@ pub(crate) fn walked_circular(
     Some(WalkedCircular {
         seeds,
         axis,
+        segment,
         count,
         angle,
     })

@@ -126,10 +126,10 @@ pub(super) fn framed_axis_tail(r: &Reader<'_>) -> bool {
                 && isclass(r, r.p + record_tail::LEN + 1, DISPLAY).unwrap_or(false)))
 }
 
-/// Whether the seven f64 at `at` are a positive scalar, a finite point and a
+/// Whether the seven f64 at `at` are a positive length, a finite point and a
 /// unit direction, followed by a zero byte.
 fn tail_at(r: &Reader<'_>, at: usize) -> bool {
-    r.pf64(at + record_tail::SCALAR)
+    r.pf64(at + record_tail::LENGTH)
         .is_ok_and(|value| value.is_finite() && value > 0.0)
         && (0..3).all(|index| {
             r.pf64(at + record_tail::POINT + 8 * index)
