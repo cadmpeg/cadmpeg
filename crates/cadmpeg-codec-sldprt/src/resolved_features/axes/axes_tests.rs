@@ -355,6 +355,31 @@ fn ten_scalar_axis_reference_rejects_invalid_records() {
     }
 }
 
+/// The axis line ends at the start plus the length times the direction; two
+/// records of one axis with different lengths state no end.
+#[test]
+fn axis_reference_states_the_end_of_its_line_where_its_records_agree() {
+    use crate::test_support::history::revolution_axis_reference;
+
+    let sources = HashSet::from([SOURCE]);
+    let end = |payload: &[u8]| {
+        typed_revolution_line_reference_inputs(payload, 0, payload.len(), &sources)
+            .map(|reference| reference.end.map(FinitePoint3::get))
+    };
+    let one = revolution_axis_reference(SOURCE, 2, 0, &TEN_SCALAR_VALUES, 8, false);
+    assert_eq!(end(&one), Some(Some(Point3::new(10.0, -20.0, 5.0))));
+
+    let mut longer = TEN_SCALAR_VALUES;
+    longer[3] = 0.05;
+    let mut two_lengths = one;
+    two_lengths.extend(revolution_axis_reference(SOURCE, 3, 0, &longer, 8, false));
+    assert_eq!(end(&two_lengths), Some(None));
+    assert_eq!(
+        revolution_line_reference_inputs(&two_lengths, 0, two_lengths.len(), &sources),
+        Some(ten_scalar_axis())
+    );
+}
+
 #[test]
 fn axis_record_boundary_may_lie_past_the_object_end() {
     use crate::test_support::history::revolution_axis_reference;
