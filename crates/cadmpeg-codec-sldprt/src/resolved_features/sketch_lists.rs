@@ -58,8 +58,12 @@ const CURRENT_FIELDS: usize = arc::START;
 const LEGACY_FIELDS: usize = legacy_arc::START;
 /// Where a record's u16 selector stands.
 const SELECTOR: usize = head::SELECTOR;
-/// The selector bit of the curve records of open item EV-27.
+/// The selector bit of a helper record. What the indices of a curve record
+/// with this bit set select is open item EV-27.
 const SELECTOR_OPEN_BIT: u16 = 1;
+/// The selector bits a helper line, arc or circle record can set: bit 0,
+/// bit 2 and the construction bit 3 (`1`, `5`, `13`).
+const HELPER_CURVE_SELECTOR_BITS: u16 = 0b1101;
 /// The selector bit of a construction curve.
 const SELECTOR_CONSTRUCTION_BIT: u16 = 8;
 /// Where a record's u16 state stands.
@@ -951,11 +955,13 @@ pub(super) fn record_selector(payload: &[u8], offset: usize) -> Option<u16> {
 
 /// Why the record at `offset` is no entity of its sketch: a text's record;
 /// a point record whose selector has bit 0 set, listed or after a 48-byte or
-/// 42-byte head, where every such record is a marker; a curve record whose
-/// selector has bit 0 set, listed or after those heads; or a listed point
-/// record of type 2 or 19, or of type 6 or 8 under [`Helper::PointType`].
-/// An external record (an `sgExtEnt_c` at its object pointer) is none.
-/// `classes` names the classes of the lane's archive by index.
+/// 42-byte head, where every such record is a marker; a line, arc or circle
+/// record ([`line_or_arc_record`]), listed or after those heads, whose
+/// selector has bit 0 set and no bit but 0, 2 and 3; or a listed point record
+/// of type 2 or 19, or of type 6 or 8 under [`Helper::PointType`]. Another
+/// curve record, such as a spline, is none. An external record (an
+/// `sgExtEnt_c` at its object pointer) is none. `classes` names the classes
+/// of the lane's archive by index.
 pub(crate) fn helper_record(
     payload: &[u8],
     lists: &SketchRecordLists,
@@ -968,10 +974,14 @@ pub(crate) fn helper_record(
     if text_record(payload, offset, classes) {
         return Some(Helper::Stated);
     }
-    let open = record_selector(payload, offset)? & SELECTOR_OPEN_BIT != 0;
+    let selector = record_selector(payload, offset)?;
+    let open = selector & SELECTOR_OPEN_BIT != 0;
     if curve_fields(payload, offset).is_some() {
-        return (open && (shorter_head_record(payload, offset) || lists.record(offset).is_some()))
-            .then_some(Helper::Stated);
+        let helper = open
+            && selector & !HELPER_CURVE_SELECTOR_BITS == 0
+            && line_or_arc_record(payload, offset)
+            && (shorter_head_record(payload, offset) || lists.record(offset).is_some());
+        return helper.then_some(Helper::Stated);
     }
     if open && point_fields(payload, offset).is_some() && shorter_head_record(payload, offset) {
         return Some(Helper::Stated);
@@ -985,6 +995,18 @@ pub(crate) fn helper_record(
         kind @ (6 | 8) => Some(Helper::PointType(kind)),
         _ => None,
     }
+}
+
+/// Whether the curve record at `offset` is a line or an arc or a full circle:
+/// the low half of its sense word is `0`, or the word is `1` or `-1` and four
+/// i32 `-2` follow its centre index.
+fn line_or_arc_record(payload: &[u8], offset: usize) -> bool {
+    curve_fields(payload, offset)
+        .and_then(|fields| Some((fields, sense_word(payload, offset, fields)?)))
+        .is_some_and(|(fields, sense)| {
+            sense & LINE_TYPE_MASK == 0
+                || (matches!(sense, COUNTERCLOCKWISE | CLOCKWISE) && arc_tail(payload, fields))
+        })
 }
 
 /// Whether the curve record at `offset` is a text's record: in place of its

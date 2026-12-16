@@ -233,9 +233,9 @@ pub(crate) enum SldprtLossCode {
     /// endpoint point records.
     SketchSplineRecordUnread,
     /// A curve record of an `sgSketch` object that no sketch marker stands on
-    /// and that writes no object gives no sketch curve: its selector has bit 0
-    /// set (open item EV-27), its form does not read, or a point record it
-    /// indexes gives no point of the sketch.
+    /// and that writes no object and is no helper gives no sketch curve: its
+    /// selector has bit 0 set (open item EV-27), its form does not read, or a
+    /// point record it indexes gives no point of the sketch.
     SketchCurveRecordUnread,
     /// Native sketch relation has no projected neutral constraint.
     SketchRelationUnprojected,
@@ -874,12 +874,16 @@ pub(crate) enum SldprtLossCode {
     /// no relation record for it.
     DesignSketchRelationSinglePoint,
     /// Sketch points, curves and text records that state a helper (a text's
-    /// record, a point or curve record with selector bit 0 set, or a point
-    /// record of type 2, 6 or 8, or 19), and the points the decoder derived
-    /// on such records, that no relation, profile, feature or name names and
-    /// on which no curve that stays ends or centres: the design leaves them
-    /// out. A point of type 6 or 8 also stays where a hole, a pattern, a
-    /// sweep or a sheet metal feature picks its whole sketch.
+    /// record, a point record with selector bit 0 set, a line, arc or circle
+    /// record of selector 1, 5 or 13, or a point record of type 2, 6, 8 or
+    /// 19), and the points the decoder derived on such records, that the
+    /// design leaves out: no profile loop uses them, no feature or name names
+    /// them, every relation that names them has no value and names only
+    /// helpers that leave, and no curve that stays ends or centres on them. A
+    /// point of type 6 or 8 also stays where an operation that keeps the type
+    /// picks its whole sketch, and a helper curve where a rib, a sweep, a
+    /// sheet metal flange or an operation with a thin-wall or sheet result
+    /// does.
     DesignSketchHelperLeftOut,
     /// Sketch curves that repeat a curve record of the same sketch: a state
     /// `0` record that repeats a state `1` curve record, where the design

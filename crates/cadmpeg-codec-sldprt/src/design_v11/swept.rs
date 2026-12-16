@@ -49,6 +49,8 @@ pub(super) struct Context<'a> {
     /// The point records that are no position of a hole, each with its
     /// helper kind ([`crate::design_read::sketches::Helper::no_position`]).
     pub(super) helper_points: &'a HashMap<SketchEntityId, crate::design_read::sketches::Helper>,
+    /// The helper curves that no profile of a feature takes.
+    pub(super) helper_curves: &'a HashSet<SketchEntityId>,
     /// What the decoder read of those sketches besides their records.
     pub(super) stored: &'a HashMap<SketchId, Stored>,
     pub(super) surfaces: &'a [Surface],
@@ -136,6 +138,7 @@ fn check(sketch: &SketchId, context: &Context<'_>, solid: bool) -> Profiled {
     let loops = stored.map_or(&[][..], |stored| &stored.loops[..]);
     let inspection = (|| {
         let mut curves = profile_check::curves(sketch, context.entities)?;
+        curves.retain(|id, _| !context.helper_curves.contains(*id));
         let differences = profile_check::check(sketch, loops, &curves)?;
         if !solid || differences.is_empty() || context.outside_profile.is_empty() {
             return Ok((differences, None));

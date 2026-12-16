@@ -218,8 +218,9 @@ pub(crate) struct SketchEntityUse {
 /// Why a record of a sketch is no entity of the sketch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Helper {
-    /// A text's record; a point record whose selector has bit 0 set; or a
-    /// point record of type 2 or 19. Such a point stays a point of the sketch
+    /// A text's record; a point record whose selector has bit 0 set; a line,
+    /// arc or circle record of selector 1, 5 or 13; or a point record of
+    /// type 2 or 19. Such a point stays a point of the sketch
     /// where a curve that stays ends or centres on it, and is no position of
     /// a hole.
     Stated,
