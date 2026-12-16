@@ -1378,7 +1378,7 @@ impl ReplaySolves {
         chart: &CurveGeometry,
         supports: [Support<'_, '_, '_>; 2],
     ) -> Result<Option<RefinedChart>, CodecError> {
-        let run = || chart_refine::refine(chart, supports);
+        let run = || chart_refine::refine(ctx, chart, supports);
         let Some(solves) = solves else {
             return run();
         };

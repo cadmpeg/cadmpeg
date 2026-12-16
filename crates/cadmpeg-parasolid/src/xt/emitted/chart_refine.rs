@@ -25,7 +25,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 /// Departure from the intersection that a refined chart admits: the linear
 /// resolution (spec §7.2).
@@ -53,6 +53,8 @@ const SUPPORT_SPLIT_CONVERGENCE: f64 = 0.5;
 const MAX_REFINED_PIECES: usize = 1 << 10;
 /// Interior fractions of a piece at which its departure is checked.
 const CHECK_FRACTIONS: [f64; 7] = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875];
+/// Interior check fractions excluding the midpoint (evaluated first for early bailout).
+const NON_MIDPOINT_CHECK_FRACTIONS: [f64; 6] = [0.125, 0.25, 0.375, 0.625, 0.75, 0.875];
 
 /// A refined chart and the largest departure of a checked interior point
 /// from the intersection.
@@ -81,27 +83,92 @@ struct Node {
 ///
 /// Propagates an evaluator's resource refusal.
 pub(crate) fn refine(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     chart: &CurveGeometry,
     supports: [Support<'_, '_, '_>; 2],
 ) -> Result<Option<RefinedChart>, CodecError> {
-    let hoisted_feet = supports.map(|support| match support {
-        Support::Analytic(surface) => evaluate::HoistedFoot::new(surface),
-        Support::Pipe(_) | Support::Track(..) => None,
-    });
     let refiner = Refiner {
+        ctx,
         supports,
-        hoisted_feet,
+        hoisted_feet: hoist_feet(supports),
+        seeds: RefCell::new([None, None]),
         refusal: RefCell::new(None),
     };
     let refined = refine_with(&refiner, chart);
     finish(refiner, refined)
 }
 
+/// Whether every stored point and chord sample of a degree-one `chart` already
+/// lies within [`REFINED_CHORD_TOLERANCE_MM`] of both `supports`.
+///
+/// # Errors
+///
+/// Propagates an evaluator's resource refusal.
+pub(crate) fn stored_on_supports(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    chart: &CurveGeometry,
+    supports: [Support<'_, '_, '_>; 2],
+) -> Result<bool, CodecError> {
+    let refiner = Refiner {
+        ctx,
+        supports,
+        hoisted_feet: hoist_feet(supports),
+        seeds: RefCell::new([None, None]),
+        refusal: RefCell::new(None),
+    };
+    let within = (|| -> Option<bool> {
+        let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = chart else {
+            return Some(false);
+        };
+        if nurbs.degree() != 1 || nurbs.periodic() {
+            return Some(false);
+        }
+        let NurbsPoles3::Polynomial { points } = nurbs.pole_rows() else {
+            return Some(false);
+        };
+        if points.len() < 2
+            || supports
+                .iter()
+                .any(|support| matches!(support, Support::Analytic(surface) if !supported(surface)))
+        {
+            return Some(false);
+        }
+        if !point_within_supports(&refiner, points[0].get(), REFINED_CHORD_TOLERANCE_MM)? {
+            return Some(false);
+        }
+        // Check segment midpoints first: any curved segment rejects immediately
+        // without evaluating the remaining points and interior samples.
+        for pair in points.windows(2) {
+            let (a, b) = (pair[0].get(), pair[1].get());
+            let midpoint = Point3::new(
+                a.x + (b.x - a.x) * 0.5,
+                a.y + (b.y - a.y) * 0.5,
+                a.z + (b.z - a.z) * 0.5,
+            );
+            if !point_within_supports(&refiner, midpoint, REFINED_CHORD_TOLERANCE_MM)? {
+                return Some(false);
+            }
+            for fraction in NON_MIDPOINT_CHECK_FRACTIONS {
+                let sample = Point3::new(
+                    a.x + (b.x - a.x) * fraction,
+                    a.y + (b.y - a.y) * fraction,
+                    a.z + (b.z - a.z) * fraction,
+                );
+                if !point_within_supports(&refiner, sample, REFINED_CHORD_TOLERANCE_MM)? {
+                    return Some(false);
+                }
+            }
+            if !point_within_supports(&refiner, b, REFINED_CHORD_TOLERANCE_MM)? {
+                return Some(false);
+            }
+        }
+        Some(true)
+    })();
+    Ok(finish(refiner, within)?.unwrap_or(false))
+}
+
 /// `result`, or the first refusal the refiner or a rolling-ball support met.
-fn finish(
-    refiner: Refiner<'_, '_>,
-    result: Option<RefinedChart>,
-) -> Result<Option<RefinedChart>, CodecError> {
+fn finish<T>(refiner: Refiner<'_, '_>, result: Option<T>) -> Result<Option<T>, CodecError> {
     for support in refiner.supports {
         if let Support::Pipe(blend) | Support::Track(blend, _) = support {
             if let Some(error) = blend.take_refusal() {
@@ -118,9 +185,18 @@ fn finish(
 /// The evaluation context and supports of one refinement, and the first
 /// resource refusal an evaluation met.
 struct Refiner<'a, 'ctx> {
+    ctx: &'a cadmpeg_core::decode::DecodeContext<'ctx>,
     supports: [Support<'a, 'a, 'ctx>; 2],
     hoisted_feet: [Option<evaluate::HoistedFoot>; 2],
+    seeds: RefCell<[Option<Point2>; 2]>,
     refusal: RefCell<Option<CodecError>>,
+}
+
+fn hoist_feet(supports: [Support<'_, '_, '_>; 2]) -> [Option<evaluate::HoistedFoot>; 2] {
+    supports.map(|support| match support {
+        Support::Analytic(surface) => evaluate::HoistedFoot::new(surface),
+        Support::Pipe(_) | Support::Track(..) => None,
+    })
 }
 
 /// One support of a chart: an analytic surface, the pipe surface of a
@@ -149,7 +225,7 @@ fn refine_with(refiner: &Refiner<'_, '_>, chart: &CurveGeometry) -> Option<Refin
     };
     if supports
         .iter()
-        .any(|support| matches!(support, Support::Analytic(surface) if !analytic(surface)))
+        .any(|support| matches!(support, Support::Analytic(surface) if !supported(surface)))
     {
         return None;
     }
@@ -157,20 +233,19 @@ fn refine_with(refiner: &Refiner<'_, '_>, chart: &CurveGeometry) -> Option<Refin
     if knots.len() != points.len() + 2 || points.len() < 2 {
         return None;
     }
-    let pure_analytic = supports
-        .iter()
-        .all(|support| matches!(support, Support::Analytic(_)));
     let mut stored = Vec::with_capacity(points.len());
+    let mut stored_seeds = Vec::with_capacity(points.len());
     for (index, point) in points.iter().enumerate() {
         let parameter = *knots.get(index + 1)?;
         let (point, tangent) = match project(refiner, point.get()) {
             Some((point, tangent)) => (point, Some(tangent)),
-            None if on_supports(refiner, point.get())? <= REFINED_CHORD_TOLERANCE_MM => {
+            None if point_within_supports(refiner, point.get(), REFINED_CHORD_TOLERANCE_MM)? => {
                 (point.get(), None)
             }
             None => return None,
         };
         stored.push((parameter, point, tangent));
+        stored_seeds.push(*refiner.seeds.borrow());
     }
     // A closed chart stays closed: its two ends are one stored point.
     if points.first() == points.last() {
@@ -206,20 +281,28 @@ fn refine_with(refiner: &Refiner<'_, '_>, chart: &CurveGeometry) -> Option<Refin
     let mut from = 0;
     while from < last {
         // The farthest stored node one piece reaches within the tolerance.
-        let mut reach: Option<(usize, f64)> = None;
+        let mut reach = None;
+        let mut first_departure = None;
         for to in from + 1..=last {
-            if pure_analytic {
-                if !reach_within(refiner, nodes[from], nodes[to]) {
-                    break;
-                }
-                let Some((Departure { error, .. }, _)) = departure(refiner, nodes[from], nodes[to])
-                else {
+            *refiner.seeds.borrow_mut() = stored_seeds[from];
+            if to == from + 1 {
+                let Some(dep) = departure(refiner, nodes[from], nodes[to], None) else {
                     break;
                 };
-                reach = Some((to, error));
+                if dep.error <= REFINED_CHORD_TOLERANCE_MM {
+                    reach = Some((to, dep.error));
+                } else {
+                    first_departure = Some(dep);
+                    break;
+                }
             } else {
-                match departure(refiner, nodes[from], nodes[to]) {
-                    Some((Departure { error, .. }, _)) if error <= REFINED_CHORD_TOLERANCE_MM => {
+                match departure(
+                    refiner,
+                    nodes[from],
+                    nodes[to],
+                    Some(REFINED_CHORD_TOLERANCE_MM),
+                ) {
+                    Some(Departure { error, .. }) if error <= REFINED_CHORD_TOLERANCE_MM => {
                         reach = Some((to, error));
                     }
                     _ => break,
@@ -236,11 +319,14 @@ fn refine_with(refiner: &Refiner<'_, '_>, chart: &CurveGeometry) -> Option<Refin
                 let (start, end) = (nodes[from], nodes[from + 1]);
                 split(
                     refiner,
-                    pure_analytic,
-                    start,
-                    end,
-                    0,
-                    None,
+                    &SplitSpan {
+                        start,
+                        start_seed: stored_seeds[from],
+                        end,
+                        depth: 0,
+                        parent: None,
+                        known: first_departure,
+                    },
                     &mut refined,
                     &mut chord_error_mm,
                 )?;
@@ -303,51 +389,29 @@ fn bezier(control: &[Point3; 4], fraction: f64) -> Point3 {
     point
 }
 
-/// Whether every checked interior point of the piece between `start` and
-/// `end` lies within [`REFINED_CHORD_TOLERANCE_MM`], stopping as soon as one
-/// exceeds it.
-fn reach_within(refiner: &Refiner<'_, '_>, start: Node, end: Node) -> bool {
-    let Some(control) = piece(start, end) else {
-        return false;
-    };
-    for fraction in [0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875] {
-        let sample = bezier(&control, fraction);
-        let error = match project(refiner, sample) {
-            Some((exact, _)) => exact.distance(sample),
-            None => {
-                let Some(error) = on_supports(refiner, sample) else {
-                    return false;
-                };
-                error
-            }
-        };
-        if error > REFINED_CHORD_TOLERANCE_MM {
-            return false;
-        }
-    }
-    true
-}
-
 /// The largest distance of a checked interior point of the piece between two
-/// nodes from the intersection, along with the projection at midpoint `0.5`
-/// if computed.
+/// nodes from the intersection. When `abort_above` is `Some(limit)`, returns
+/// early as soon as any checked point exceeds `limit`.
 fn departure(
     refiner: &Refiner<'_, '_>,
     start: Node,
     end: Node,
-) -> Option<(Departure, Option<(Point3, Vector3)>)> {
+    abort_above: Option<f64>,
+) -> Option<Departure> {
     let control = piece(start, end)?;
     let mut departure: f64 = 0.0;
     let mut measured_on_supports = false;
     let mut midpoint = None;
+    let mut midpoint_seed = None;
     for fraction in CHECK_FRACTIONS {
         let sample = bezier(&control, fraction);
         let error = match project(refiner, sample) {
-            Some((exact, tangent)) => {
+            Some(exact) => {
                 if fraction == 0.5 {
-                    midpoint = Some((exact, tangent));
+                    midpoint = Some(exact);
+                    midpoint_seed = Some(*refiner.seeds.borrow());
                 }
-                exact.distance(sample)
+                exact.0.distance(sample)
             }
             None => {
                 measured_on_supports = true;
@@ -355,33 +419,54 @@ fn departure(
             }
         };
         departure = departure.max(error);
+        if abort_above.is_some_and(|limit| departure > limit) {
+            return Some(Departure {
+                error: departure,
+                measured_on_supports,
+                midpoint,
+                midpoint_seed,
+            });
+        }
     }
-    Some((
-        Departure {
-            error: departure,
-            measured_on_supports,
-        },
+    Some(Departure {
+        error: departure,
+        measured_on_supports,
         midpoint,
-    ))
+        midpoint_seed,
+    })
 }
 
-/// The departure of a piece, and whether a checked point was measured
-/// against the supports.
+/// The departure of a piece, whether a checked point was measured against
+/// the supports, and the projected midpoint if computed.
 #[derive(Clone, Copy)]
 struct Departure {
     error: f64,
     measured_on_supports: bool,
+    midpoint: Option<(Point3, Vector3)>,
+    midpoint_seed: Option<[Option<Point2>; 2]>,
+}
+
+/// Whether `point` lies within `tolerance` of both supports.
+fn point_within_supports(refiner: &Refiner<'_, '_>, point: Point3, tolerance: f64) -> Option<bool> {
+    for (slot, support) in refiner.supports.into_iter().enumerate() {
+        let (foot, _) = match support {
+            Support::Analytic(_) | Support::Pipe(_) => support_foot(refiner, slot, support, point)?,
+            Support::Track(blend, _) => blend.pipe_foot(point)?,
+        };
+        if foot.distance(point) > tolerance {
+            return Some(false);
+        }
+    }
+    Some(true)
 }
 
 /// The larger distance of `point` from the two supports' surfaces.
 fn on_supports(refiner: &Refiner<'_, '_>, point: Point3) -> Option<f64> {
     let mut distance: f64 = 0.0;
-    for (slot, support) in refiner.supports.iter().enumerate() {
+    for (slot, support) in refiner.supports.into_iter().enumerate() {
         let (foot, _) = match support {
-            Support::Analytic(surface) => {
-                refiner.hoisted_feet[slot].as_ref()?.foot(surface, point)?
-            }
-            Support::Pipe(blend) | Support::Track(blend, _) => blend.pipe_foot(point)?,
+            Support::Analytic(_) | Support::Pipe(_) => support_foot(refiner, slot, support, point)?,
+            Support::Track(blend, _) => blend.pipe_foot(point)?,
         };
         distance = distance.max(foot.distance(point));
     }
@@ -410,27 +495,45 @@ fn arc_tangent(point: Point3, neighbour: Point3, tangent: Option<Vector3>) -> Op
     ))
 }
 
-/// Append the nodes after `start` up to and including `end`. `parent` is the
-/// departure of the piece this one halves.
-#[allow(clippy::too_many_arguments)]
-fn split(
-    refiner: &Refiner<'_, '_>,
-    pure_analytic: bool,
+/// Inputs describing one span to subdivide in `split`.
+#[derive(Clone, Copy)]
+struct SplitSpan {
     start: Node,
+    start_seed: [Option<Point2>; 2],
     end: Node,
     depth: usize,
     parent: Option<f64>,
+    known: Option<Departure>,
+}
+
+/// Append the nodes after `span.start` up to and including `span.end`.
+fn split(
+    refiner: &Refiner<'_, '_>,
+    span: &SplitSpan,
     out: &mut Vec<Node>,
     chord_error_mm: &mut f64,
 ) -> Option<()> {
+    let SplitSpan {
+        start,
+        start_seed,
+        end,
+        depth,
+        parent,
+        known,
+    } = *span;
     let control = piece(start, end)?;
-    let (
-        Departure {
-            error: departure,
-            measured_on_supports,
-        },
-        midpoint_projection,
-    ) = departure(refiner, start, end)?;
+    let Departure {
+        error: departure,
+        measured_on_supports,
+        midpoint,
+        midpoint_seed,
+    } = match known {
+        Some(known) => known,
+        None => {
+            *refiner.seeds.borrow_mut() = start_seed;
+            departure(refiner, start, end, None)?
+        }
+    };
     let stalled = measured_on_supports
         && parent.is_some_and(|parent| departure > parent * SUPPORT_SPLIT_CONVERGENCE);
     if departure <= REFINED_CHORD_TOLERANCE_MM
@@ -443,19 +546,21 @@ fn split(
     if stalled || depth >= MAX_SUBDIVISION_DEPTH || out.len() >= MAX_REFINED_PIECES {
         return None;
     }
-    let projected_midpoint = if pure_analytic {
-        midpoint_projection
-    } else {
-        project(refiner, bezier(&control, 0.5))
-    };
-    let (point, tangent) = match projected_midpoint {
-        Some(exact) => exact,
+    let (point, tangent, mid_seed) = match midpoint {
+        Some((point, tangent)) => (point, tangent, midpoint_seed.unwrap_or(start_seed)),
         None => {
-            let middle = bezier(&control, 0.5);
-            (
-                middle,
-                arc_tangent(middle, start.point, Some(start.tangent))?,
-            )
+            *refiner.seeds.borrow_mut() = start_seed;
+            let (point, tangent) = match project(refiner, bezier(&control, 0.5)) {
+                Some(exact) => exact,
+                None => {
+                    let middle = bezier(&control, 0.5);
+                    (
+                        middle,
+                        arc_tangent(middle, start.point, Some(start.tangent))?,
+                    )
+                }
+            };
+            (point, tangent, *refiner.seeds.borrow())
         }
     };
     let toward = end.point.vector_from(start.point);
@@ -467,21 +572,27 @@ fn split(
     };
     split(
         refiner,
-        pure_analytic,
-        start,
-        middle,
-        depth + 1,
-        Some(departure),
+        &SplitSpan {
+            start,
+            start_seed,
+            end: middle,
+            depth: depth + 1,
+            parent: Some(departure),
+            known: None,
+        },
         out,
         chord_error_mm,
     )?;
     split(
         refiner,
-        pure_analytic,
-        middle,
-        end,
-        depth + 1,
-        Some(departure),
+        &SplitSpan {
+            start: middle,
+            start_seed: mid_seed,
+            end,
+            depth: depth + 1,
+            parent: Some(departure),
+            known: None,
+        },
         out,
         chord_error_mm,
     )
@@ -505,7 +616,7 @@ fn hermite_curve(nodes: &[Node]) -> Option<NurbsCurve> {
     NurbsCurve::new(3, knots, NurbsPoles3::Polynomial { points: poles }, false).ok()
 }
 
-const fn analytic(surface: &SurfaceGeometry) -> bool {
+const fn supported(surface: &SurfaceGeometry) -> bool {
     matches!(
         surface,
         SurfaceGeometry::Solved(
@@ -514,6 +625,7 @@ const fn analytic(surface: &SurfaceGeometry) -> bool {
                 | SolvedSurfaceGeometry::Cone(_)
                 | SolvedSurfaceGeometry::Sphere(_)
                 | SolvedSurfaceGeometry::Torus(_)
+                | SolvedSurfaceGeometry::Nurbs(_)
         )
     )
 }
@@ -528,20 +640,8 @@ fn project(refiner: &Refiner<'_, '_>, point: Point3) -> Option<(Point3, Vector3)
     }
     let mut current = point;
     for _ in 0..MAX_NEWTON_STEPS {
-        let (a, na) = match refiner.supports[0] {
-            Support::Analytic(surface) => {
-                refiner.hoisted_feet[0].as_ref()?.foot(surface, current)?
-            }
-            Support::Pipe(blend) => blend.pipe_foot(current)?,
-            Support::Track(..) => return None,
-        };
-        let (b, nb) = match refiner.supports[1] {
-            Support::Analytic(surface) => {
-                refiner.hoisted_feet[1].as_ref()?.foot(surface, current)?
-            }
-            Support::Pipe(blend) => blend.pipe_foot(current)?,
-            Support::Track(..) => return None,
-        };
+        let (a, na) = support_foot(refiner, 0, refiner.supports[0], current)?;
+        let (b, nb) = support_foot(refiner, 1, refiner.supports[1], current)?;
         let cross = na.cross(nb);
         if cross.dot(cross) < MIN_TRANSVERSALITY {
             return None;
@@ -573,6 +673,39 @@ fn project(refiner: &Refiner<'_, '_>, point: Point3) -> Option<(Point3, Vector3)
         }
     }
     None
+}
+
+/// The point of `support` at or nearest `point` and its unit normal there.
+fn support_foot(
+    refiner: &Refiner<'_, '_>,
+    slot: usize,
+    support: Support<'_, '_, '_>,
+    point: Point3,
+) -> Option<(Point3, Vector3)> {
+    match support {
+        Support::Analytic(surface) => {
+            if let Some(foot) = refiner.hoisted_feet[slot]
+                .as_ref()
+                .and_then(|hoisted| hoisted.foot(surface, point))
+            {
+                return Some(foot);
+            }
+            let seed = refiner.seeds.borrow()[slot];
+            match evaluate::nurbs_surface_foot_seeded(refiner.ctx, surface, point, seed) {
+                Ok(Some((foot, normal, uv))) => {
+                    refiner.seeds.borrow_mut()[slot] = Some(uv);
+                    Some((foot, normal))
+                }
+                Ok(None) => None,
+                Err(limit) => {
+                    refiner.refusal.borrow_mut().get_or_insert(limit);
+                    None
+                }
+            }
+        }
+        Support::Pipe(blend) => blend.pipe_foot(point),
+        Support::Track(..) => None,
+    }
 }
 
 #[cfg(test)]
