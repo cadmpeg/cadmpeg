@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -1030,7 +1031,7 @@ pub(crate) fn project(
                                 Ok(context) => {
                                     definition = Some(cadmpeg_ir::geometry::ProceduralCurve::new(
                                         construction_id(stream, curve_index),
-                                        cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
+                                        ProceduralCurveDefinition::Intersection {
                                             context,
                                             asm: None,
                                             cache: chart.fit,
@@ -1368,9 +1369,11 @@ pub(crate) fn project(
     Ok((ir, stored_resolutions))
 }
 
-/// Drops the surface of each face of `dropped` that no stated face uses and
-/// no intersection carrier names as a support, with its construction, and
-/// the section curve of that construction where nothing else uses it.
+/// Drops the surface of each face of `dropped`, and each surface of
+/// `supports`, that no stated face uses and no stated intersection
+/// construction names. Its construction leaves with it, and the section curve
+/// of that construction where nothing else uses it. An intersection curve
+/// that is stated without its construction names no support.
 fn drop_unused_surfaces(
     nodes: &Nodes<'_>,
     ir: &mut CadIr,
@@ -1379,10 +1382,26 @@ fn drop_unused_surfaces(
     dropped: Vec<(FaceId, u32)>,
     losses: &mut Vec<LossNote>,
 ) {
-    for (face, index) in dropped {
+    let mut named: BTreeSet<SurfaceId> = ir
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.surface.clone())
+        .collect();
+    for procedural in &ir.geometry.procedural_curves {
+        if let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition() {
+            named.extend(
+                context
+                    .sides()
+                    .iter()
+                    .filter_map(|side| side.surface.clone()),
+            );
+        }
+    }
+    let faces = dropped.into_iter().map(|(face, index)| (Some(face), index));
+    for (face, index) in faces.chain(supports.iter().map(|index| (None, *index))) {
         let surface = surface_id(stream, index);
-        if supports.contains(&index) || ir.geometry.faces.iter().any(|kept| kept.surface == surface)
-        {
+        if named.contains(&surface) {
             continue;
         }
         let Some(slot) = ir
@@ -1394,7 +1413,13 @@ fn drop_unused_surfaces(
             continue;
         };
         let record = ir.geometry.surfaces.remove(slot);
-        losses.push(dropped_with(&surface, &face));
+        losses.push(match face {
+            Some(face) => dropped_with(&surface, &face),
+            None => SolidEdgeLossCode::IntersectionSupportDropped.note(format!(
+                "surface {} supports only intersection curves that are stated without their construction",
+                surface.as_str()
+            )),
+        });
         let Some(construction) = record.geometry.procedural_construction() else {
             continue;
         };

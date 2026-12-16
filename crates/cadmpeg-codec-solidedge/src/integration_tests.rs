@@ -1159,6 +1159,33 @@ fn vertexless_ring_edge_is_bounded_by_one_vertex_on_its_carrier() {
     assert_geometry_valid(ir);
 }
 
+/// The plane and the cylinder solve to a circle, so no construction names the
+/// cylinder, and no face uses it.
+#[test]
+fn a_support_that_only_a_solved_intersection_names_leaves_the_body_stated() {
+    let bytes = test_support::with_partitions(&[test_support::intersection_ring_partition()]);
+    let result = SolidEdgeCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let ir = result.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(ir.geometry.faces.len(), 1);
+    assert_eq!(ir.geometry.edges.len(), 1);
+    assert!(ir.geometry.procedural_curves.is_empty());
+    assert_eq!(ir.geometry.surfaces.len(), 1);
+    assert_eq!(ir.geometry.surfaces[0].id, ir.geometry.faces[0].surface);
+    assert_eq!(
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "curve.intersection-support-dropped")
+            .count(),
+        1
+    );
+    assert_geometry_valid(ir);
+}
+
 /// A vertexless edge with no carrier is given up with its node's span in the
 /// partition stream, from the start of the node sequence after any text
 /// header, and drops its loop, coedge, and face.
