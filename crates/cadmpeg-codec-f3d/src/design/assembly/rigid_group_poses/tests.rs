@@ -560,11 +560,20 @@ fn group(scope_id: &str, first: &Connector, others: &[Connector]) -> Vec<ScopeJo
 }
 
 fn state(ir: &mut CadIr, joints: &[ScopeJoint], losses: &mut Vec<LossNote>) -> usize {
+    state_kept(ir, joints, &BTreeSet::new(), losses)
+}
+
+fn state_kept(
+    ir: &mut CadIr,
+    joints: &[ScopeJoint],
+    protected: &BTreeSet<OccurrenceId>,
+    losses: &mut Vec<LossNote>,
+) -> usize {
     state_member_poses(
         &service_decode_context(),
         ir,
         joints,
-        &BTreeSet::new(),
+        protected,
         &BTreeMap::new(),
         losses,
     )
@@ -577,10 +586,16 @@ fn a_contained_occurrence_outside_the_shared_frame_carries_its_linked_holder_int
         crate::xref::document_definition_id("linked.f3d"),
         ProductDefinitionId::mint("f3d:xref:product-definition#linked.f3d").unwrap(),
     ];
-    for (linked, nested) in documents
+    for ((linked, nested), operation_placed) in documents
         .into_iter()
         .flat_map(|linked| [(linked.clone(), false), (linked, true)])
+        .flat_map(|case| [(case.clone(), false), (case, true)])
     {
+        let protected = if operation_placed {
+            BTreeSet::from([occ_id("holder")])
+        } else {
+            BTreeSet::new()
+        };
         let (mut ir, scope_id) = linked_group(linked, translate(500.0, 0.0, 0.0));
         let mut between = Transform::identity();
         if nested {
@@ -605,7 +620,7 @@ fn a_contained_occurrence_outside_the_shared_frame_carries_its_linked_holder_int
             ],
         );
         let mut losses = Vec::new();
-        assert_eq!(state(&mut ir, &joints, &mut losses), 1);
+        assert_eq!(state_kept(&mut ir, &joints, &protected, &mut losses), 1);
         let holder = ir.model.occurrences[2].transform.unwrap();
         let child = ir.model.occurrences[3].transform.unwrap();
         assert_transform_close(
@@ -618,7 +633,7 @@ fn a_contained_occurrence_outside_the_shared_frame_carries_its_linked_holder_int
             [&F3dLossCode::AssemblyRigidGroupMajorityAssumed.kind()]
         );
         losses.clear();
-        assert_eq!(state(&mut ir, &joints, &mut losses), 0);
+        assert_eq!(state_kept(&mut ir, &joints, &protected, &mut losses), 0);
         assert!(losses.is_empty());
     }
 }

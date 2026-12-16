@@ -175,10 +175,9 @@ pub(crate) fn state_member_poses(
                     .is_some_and(|&idx| places_linked_design(&ir.model.occurrences[idx]))
                     && (scope_member.is_none() || instance_scopes.get(id) != scope_member.as_ref())
             };
-            for (idx, local) in majority_targets(ir, &resolved, &connectors, &parents, foreign)? {
-                if protected.contains(&ir.model.occurrences[idx].id) {
-                    continue;
-                }
+            for (idx, local) in
+                majority_targets(ir, &resolved, &connectors, &parents, protected, foreign)?
+            {
                 moved.entry(idx).or_default().push((scope_id, local));
             }
             continue;
@@ -274,6 +273,9 @@ struct Vote {
     /// The connector's frame in world coordinates.
     frame: Transform,
     explicit: bool,
+    /// Whether the pose of `carrier` is stated by an operation and `carrier`
+    /// is the member itself, not a holder that a contained member carries.
+    kept: bool,
 }
 
 /// The poses that the members of a group with disagreeing anchors take from the
@@ -289,6 +291,7 @@ fn majority_targets(
     resolved: &[ResolvedMember],
     connectors: &[&Connector],
     parents: &BTreeMap<OccurrenceId, OccurrenceId>,
+    protected: &BTreeSet<OccurrenceId>,
     foreign: impl Fn(&OccurrenceId) -> bool,
 ) -> Result<Vec<(usize, Transform)>, CodecError> {
     let overflow = |_| CodecError::malformed("F3D rigid-group majority frame overflow");
@@ -308,6 +311,9 @@ fn majority_targets(
                 .compose(member.locator)
                 .map_err(overflow)?,
             explicit: member.anchor_explicit,
+            kept: member
+                .occ_idx
+                .is_some_and(|idx| protected.contains(&ir.model.occurrences[idx].id)),
         };
         if let Some(idx) = member.occ_idx {
             let occ = &ir.model.occurrences[idx];
@@ -335,6 +341,7 @@ fn majority_targets(
                 };
                 carrier = id;
                 vote.carrier = Some(at);
+                vote.kept = false;
                 vote.locator = inner.compose(member.locator).map_err(overflow)?;
                 vote.parent_world = member.member_world.compose(inv_pose).map_err(overflow)?;
                 break;
@@ -373,7 +380,7 @@ fn majority_targets(
         let Some(carrier) = vote.carrier else {
             continue;
         };
-        if members.contains(&vote.carrier) {
+        if vote.kept || members.contains(&vote.carrier) {
             continue;
         }
         let (Ok(inv_locator), Ok(inv_parent)) = (
