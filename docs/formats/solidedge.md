@@ -1504,6 +1504,9 @@ numeric base plus 244: form byte 3, a u32 count, one unresolved byte, then
 entries from base plus 250. Form 2 stores no list. Each view entry names a
 view member association and a `CLSID_ViewTable`. The drawing view that lists
 the view member association owns the dimension.
+An invalid member-entry tag skips that entry. A truncated list retains its
+complete entries. Both cases charge `drawing.member-list-unread`. An unread
+list header charges the same loss.
 
 The edge broker stores a u32 model occurrence reference at offset 73, a u32
 identifier count at offset 78, and the u32 model identifiers from offset 82.

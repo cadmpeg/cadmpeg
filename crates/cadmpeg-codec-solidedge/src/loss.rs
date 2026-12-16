@@ -23,6 +23,7 @@ pub(crate) enum SolidEdgeLossCode {
     DrawingCurveOwnerUnread,
     DrawingCurveOwnerAssumed,
 
+    DrawingMemberListUnread,
     DrawingDimensionUnread,
     DrawingDimensionAssumed,
     DrawingDimensionOwnerUnread,
@@ -133,6 +134,10 @@ impl SolidEdgeLossCode {
             ),
             Self::DrawingDimensionViewUnread => (
                 "drawing.dimension-view-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DrawingMemberListUnread => (
+                "drawing.member-list-unread",
                 LossTaxonomy::MetadataNotTransferred,
             ),
             Self::DrawingDimensionTargetUnread => (
