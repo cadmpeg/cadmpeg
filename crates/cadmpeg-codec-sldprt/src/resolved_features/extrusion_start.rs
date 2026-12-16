@@ -20,6 +20,7 @@ const START_PROFILE_PLANE: u32 = 0;
 /// The start type that names a plane offset from the profile plane.
 const START_OFFSET: u32 = 5;
 /// The largest start type word; a larger word is not a start type.
+// resource-cap: MAX_START_TYPE = 1
 const MAX_START_TYPE: u32 = 0xff;
 /// The bytes at +2 of the extrusion's block. The 74-byte block opens with
 /// them, and the 72-byte and 76-byte blocks write them after two bytes.
