@@ -1,4 +1,8 @@
 use super::*;
+use crate::test_support::sketch_records::{
+    sgsketch_header, shorter_arc_record, shorter_line_record, shorter_point_record,
+    shorter_record_head, ShorterHead,
+};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 /// Agreement of computed lengths and angles.
@@ -1187,78 +1191,6 @@ fn a_curve_record_that_holds_a_text_object_is_a_helper() {
     assert_eq!(helper(&sample.payload, sample.line), None);
 }
 
-/// The two shorter record heads (`docs/formats/sldprt.md`, "Sketch
-/// objects"): the 48-byte head with f64 `1` at +40, or the 42-byte head.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Shorter {
-    Bytes48,
-    Bytes42,
-}
-
-/// A record head of schema `07 00` with kind `kind` at +13, state `state` and
-/// selector `selector`.
-fn shorter_head(out: &mut Vec<u8>, form: Shorter, kind: u32, state: u16, selector: u16) {
-    out.extend_from_slice(&[0xff, 0xff, 0x07, 0x00, 0x01]);
-    out.extend_from_slice(&[0xff; 8]);
-    out.extend_from_slice(&kind.to_le_bytes());
-    out.extend_from_slice(&[0, 0]);
-    out.extend_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&state.to_le_bytes());
-    match form {
-        Shorter::Bytes48 => {
-            out.extend_from_slice(&[0, 0]);
-            out.extend_from_slice(&selector.to_le_bytes());
-            out.extend_from_slice(&[0; 9]);
-            out.extend_from_slice(&1.0f64.to_le_bytes());
-        }
-        Shorter::Bytes42 => {
-            out.extend_from_slice(&[0; 4]);
-            out.extend_from_slice(&selector.to_le_bytes());
-            out.extend_from_slice(&[0; 9]);
-        }
-    }
-}
-
-fn shorter_point(out: &mut Vec<u8>, form: Shorter, kind: u32, u: f64, v: f64) -> usize {
-    let at = out.len();
-    shorter_head(out, form, kind, 0, 4);
-    out.extend_from_slice(&0x1eu16.to_le_bytes());
-    out.extend_from_slice(&u.to_le_bytes());
-    out.extend_from_slice(&v.to_le_bytes());
-    out.extend_from_slice(&[0; 4]);
-    out.extend_from_slice(&[0; 6]);
-    out.extend_from_slice(&I32_MINUS_TWO);
-    out.extend_from_slice(&[0; 36]);
-    out.extend_from_slice(&[0; 10]);
-    at
-}
-
-/// A line: after the 48-byte head its curve type `0` follows its f64 `-1`;
-/// after the 42-byte head no curve type stands there, and the u16 `tail`
-/// that ends the record follows at once.
-fn shorter_line(out: &mut Vec<u8>, form: Shorter, start: u16, end: u16, tail: u16) -> usize {
-    let at = out.len();
-    shorter_head(out, form, 2, 1, 4);
-    out.extend_from_slice(&start.to_le_bytes());
-    out.extend_from_slice(&end.to_le_bytes());
-    out.extend_from_slice(&1u32.to_le_bytes());
-    out.extend_from_slice(&F64_MINUS_ONE);
-    if form == Shorter::Bytes48 {
-        out.extend_from_slice(&0u16.to_le_bytes());
-    }
-    out.extend_from_slice(&tail.to_le_bytes());
-    out.extend_from_slice(&[0; 8]);
-    at
-}
-
-fn shorter_arc(out: &mut Vec<u8>, form: Shorter, start: u16, end: u16, center: u16) -> usize {
-    let at = out.len();
-    shorter_head(out, form, 1, 1, 4);
-    write_curve_fields(out, start, end, COUNTERCLOCKWISE, Some(center));
-    at
-}
-
 /// Points 0 (the centre, kind `3`), 1 (kind `2`) and 2, lines 1-2 and 2-1
 /// whose u16 after the f64 `-1` is `2` and `1`, an arc 1-2 about 0 and a full
 /// circle through 1 about 0.
@@ -1270,21 +1202,21 @@ struct ShorterSample {
     circle: usize,
 }
 
-fn shorter_sample(form: Shorter) -> ShorterSample {
+fn shorter_sample(form: ShorterHead) -> ShorterSample {
     let mut payload = vec![0; 7];
-    header(&mut payload, 3);
+    sgsketch_header(&mut payload, 3);
     let points = [
-        shorter_point(&mut payload, form, 3, 0.0, 0.0),
-        shorter_point(&mut payload, form, 2, 0.01, 0.0),
-        shorter_point(&mut payload, form, 0, 0.0, 0.01),
+        shorter_point_record(&mut payload, form, 3, 4, [0.0, 0.0]),
+        shorter_point_record(&mut payload, form, 2, 4, [0.01, 0.0]),
+        shorter_point_record(&mut payload, form, 0, 4, [0.0, 0.01]),
     ];
     payload.extend_from_slice(&0u32.to_le_bytes());
     let lines = [
-        shorter_line(&mut payload, form, 1, 2, 2),
-        shorter_line(&mut payload, form, 2, 1, 1),
+        shorter_line_record(&mut payload, form, 4, [1, 2], 2),
+        shorter_line_record(&mut payload, form, 4, [2, 1], 1),
     ];
-    let arc = shorter_arc(&mut payload, form, 1, 2, 0);
-    let circle = shorter_arc(&mut payload, form, 1, 1, 0);
+    let arc = shorter_arc_record(&mut payload, form, [1, 2], 0);
+    let circle = shorter_arc_record(&mut payload, form, [1, 1], 0);
     payload.extend_from_slice(&[0; 36]);
     ShorterSample {
         payload,
@@ -1297,16 +1229,16 @@ fn shorter_sample(form: Shorter) -> ShorterSample {
 
 #[test]
 fn shorter_heads_hold_point_and_curve_records() {
-    for form in [Shorter::Bytes48, Shorter::Bytes42] {
+    for form in [ShorterHead::Bytes48, ShorterHead::Bytes42] {
         let sample = shorter_sample(form);
         let lists = SketchRecordLists::new(&sample.payload);
         for point in sample.points {
             assert_eq!(lists.record(point), Some(ListedRecord::Point), "{form:?}");
-            assert!(compact_marker(&sample.payload, point), "{form:?}");
+            assert!(shorter_head_marker(&sample.payload, point), "{form:?}");
         }
         for curve in [sample.lines[0], sample.lines[1], sample.arc, sample.circle] {
             assert!(lists.is_curve(&sample.payload, curve), "{form:?}");
-            assert!(compact_marker(&sample.payload, curve), "{form:?}");
+            assert!(shorter_head_marker(&sample.payload, curve), "{form:?}");
         }
         assert_eq!(
             listed_geometry(&sample.payload, sample.points[0], &millimetres),
@@ -1322,7 +1254,7 @@ fn shorter_heads_hold_point_and_curve_records() {
 /// f64 `-1`: `2` is no spline and `1` no arc without the four i32 `-2`.
 #[test]
 fn shorter_head_lines_join_their_point_records() {
-    for form in [Shorter::Bytes48, Shorter::Bytes42] {
+    for form in [ShorterHead::Bytes48, ShorterHead::Bytes42] {
         let sample = shorter_sample(form);
         assert_eq!(
             listed_geometry(&sample.payload, sample.lines[0], &millimetres),
@@ -1345,7 +1277,7 @@ fn shorter_head_lines_join_their_point_records() {
 
 #[test]
 fn shorter_head_arcs_and_circles_read_about_their_centre() {
-    for form in [Shorter::Bytes48, Shorter::Bytes42] {
+    for form in [ShorterHead::Bytes48, ShorterHead::Bytes42] {
         let sample = shorter_sample(form);
         let (center, radius, start_angle, end_angle) =
             arc_parts(listed_geometry(&sample.payload, sample.arc, &millimetres));
@@ -1363,30 +1295,78 @@ fn shorter_head_arcs_and_circles_read_about_their_centre() {
     }
 }
 
-/// A 42-byte-head line that neither a record head nor zero bytes follow
-/// states no form the decoder reads.
+/// A 42-byte-head line ends where a record head, a curve list header, the
+/// zero bytes that close the list, or a list's u32 count and u16 `0` follow
+/// its 68 bytes; elsewhere it states no form the decoder reads.
 #[test]
-fn a_shorter_head_line_ends_at_a_record_or_zero_bytes() {
-    let mut sample = shorter_sample(Shorter::Bytes42);
+fn a_shorter_head_line_ends_at_a_record_a_list_header_or_zero_bytes() {
+    let sample = shorter_sample(ShorterHead::Bytes42);
     let line = sample.lines[1];
     let after = line + 68;
     assert_eq!(&sample.payload[after..after + 2], &[0xff, 0xff]);
-    sample.payload[after..after + 2].copy_from_slice(&[0x10, 0x00]);
-    assert_eq!(curve_form(&sample.payload, line), None);
+    for (bytes, read) in [
+        ([0, 0, 1, 0, 0, 0], true),
+        ([3, 0, 0, 0, 0, 0], true),
+        ([0x10, 0x10, 0, 0, 0, 0], false),
+        ([3, 0, 0, 0, 1, 0], false),
+    ] {
+        let mut payload = sample.payload.clone();
+        payload[after..after + 6].copy_from_slice(&bytes);
+        assert_eq!(
+            matches!(curve_form(&payload, line), Some(CurveForm::Line { .. })),
+            read,
+            "{bytes:?}"
+        );
+        if !read {
+            let lists = SketchRecordLists::new(&payload);
+            assert_eq!(
+                unread_form_conflict(&payload, &lists, line),
+                Some(ChordConflict::LineUnbounded)
+            );
+        }
+    }
 }
 
-/// A record with selector bit 0 set is no marker; a record that writes an
-/// object at its object pointer is none either.
+/// A curve record with selector bit 0 set is no marker, nor is a record that
+/// writes an object at its object pointer. A point record with selector bit 0
+/// set is a marker and a helper, listed or not.
 #[test]
-fn shorter_head_markers_leave_open_and_external_records_out() {
-    let mut sample = shorter_sample(Shorter::Bytes42);
+fn shorter_head_markers_leave_open_curves_and_external_records_out() {
+    let mut sample = shorter_sample(ShorterHead::Bytes42);
     let line = sample.lines[0];
     sample.payload[line + 31] = 5;
-    assert!(!compact_marker(&sample.payload, line));
+    assert!(!shorter_head_marker(&sample.payload, line));
     let point = sample.points[2];
     sample.payload[point + 31] = 5;
-    assert!(!compact_marker(&sample.payload, point));
+    assert!(shorter_head_marker(&sample.payload, point));
+    assert!(shorter_head_helper_point(&sample.payload, point));
+    let unlisted = SketchRecordLists::default();
+    assert_eq!(
+        helper_record(&sample.payload, &unlisted, point, None),
+        Some(Helper::Stated)
+    );
     let point = sample.points[1];
     sample.payload[point + 29..point + 31].copy_from_slice(&[0xff, 0xff]);
-    assert!(!compact_marker(&sample.payload, point));
+    assert!(!shorter_head_marker(&sample.payload, point));
+}
+
+/// A curve record after a 42-byte head whose curve type place holds a
+/// `moDimText_c` class declaration is a text's record, no line.
+#[test]
+fn a_shorter_head_text_record_is_a_helper() {
+    let mut payload = vec![0; 7];
+    let at = payload.len();
+    shorter_record_head(&mut payload, ShorterHead::Bytes42, 1, 1, 4);
+    payload.extend_from_slice(&[0; 8]);
+    payload.extend_from_slice(&F64_MINUS_ONE);
+    payload.extend_from_slice(&[0xff, 0xff, 0x01, 0x00]);
+    payload.extend_from_slice(&u16::try_from(TEXT_CLASS.len()).unwrap().to_le_bytes());
+    payload.extend_from_slice(TEXT_CLASS);
+    payload.extend_from_slice(&[0; 16]);
+    let lists = SketchRecordLists::default();
+    assert_eq!(
+        helper_record(&payload, &lists, at, None),
+        Some(Helper::Stated)
+    );
+    assert_eq!(curve_form(&payload, at), None);
 }

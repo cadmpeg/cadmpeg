@@ -1416,13 +1416,13 @@ Endpoint values are zero-based indices in the feature-owned sketch-marker roster
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 5 | `marker` | `bytes[5]` | little | spec | The compact `ff ff 07 00 01` generation |
 | 5 | 8 | `header` | `bytes[8]` | little | spec | Its header at marker +5 is either eight `ff` bytes |
-| 13 | 4 | `native_kind` | `u32` | little | spec | The geometry-locus 90-byte line form has native value `1` |
+| 13 | 4 | `native_kind` | `u32` | little | spec | The geometry-locus 90-byte form has native value `1` |
 | 19 | 4 | `geometry_locus` | `bytes[4]` | little | spec | locus `05 00 01 00` at marker +19 |
 | 23 | 2 | `role` | `u16` | little | spec | role u16 `1` |
 | 25 | 2 | `state` | `u16` | little | spec | state u16 `1` |
 | 31 | 11 | `body` | `bytes[11]` | little | spec | the same byte `04` body at marker +31 |
-| 42 | 2 | `endpoint_first` | `u16` | little | spec | Its endpoint values are zero-based ordinals |
-| 44 | 2 | `endpoint_second` | `u16` | little | spec | Its endpoint values are zero-based ordinals |
+| 42 | 2 | `endpoint_first` | `u16` | little | spec | reads its endpoint values as zero-based ordinals |
+| 44 | 2 | `endpoint_second` | `u16` | little | spec | reads its endpoint values as zero-based ordinals |
 | 46 | 4 | `selector_value` | `u32` | little | spec | u32 `1` at marker +46 |
 | 50 | 8 | `signed_selector` | `f64` | little | spec | f64 `-1` at marker +50 |
 | 58 | 4 | `tail_value` | `u32` | little | spec | u32 `1` at marker +58 |
@@ -1539,7 +1539,7 @@ The radial ordinal is zero-based in the feature-owned raw coordinate roster, inc
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 5 | `marker` | `bytes[5]` | little | spec | A terminal compact legacy diameter-circle record has kind u32 `1` |
-| 5 | 8 | `header` | `bytes[8]` | little | spec | Each prefix is followed by eight `ff` bytes |
+| 5 | 8 | `header` | `bytes[8]` | little | spec | follows its prefix with eight `ff` bytes |
 | 13 | 4 | `native_kind` | `u32` | little | spec | kind u32 `1` |
 | 17 | 2 | `zero_prefix` | `bytes[2]` | little | spec | Bytes +17 through +18 are zero |
 | 19 | 4 | `geometry_locus` | `bytes[4]` | little | spec | geometry locus `04 00 02 00` |
@@ -3657,7 +3657,7 @@ Parsed by:
 | 48 | 8 | `unit` | `f64` | little | spec | \| +48 \| little-endian f64 `1` \| |
 | 56 | 8 | `zero_pad` | `bytes[8]` | little | spec | \| +56 \| eight zero bytes \| |
 
-## `sketch_record_head_compact`
+## `sketch_record_head_48`
 
 Spec §Sketch objects · layout: byte offsets · size: 48 B
 
@@ -3683,7 +3683,7 @@ Parsed by:
 | 31 | 9 | `opaque` | `bytes[9]` | little | spec | nine bytes of the 48-byte head |
 | 40 | 8 | `unit` | `f64` | little | spec | \| +40 \| little-endian f64 `1` \| · value `1.0` |
 
-## `sketch_record_head_short`
+## `sketch_record_head_42`
 
 Spec §Sketch objects · layout: byte offsets · size: 42 B
 
@@ -3709,7 +3709,7 @@ Parsed by:
 | 31 | 2 | `selector` | `u16` | little | spec | little-endian u16 selector of the 42-byte head |
 | 33 | 9 | `opaque` | `bytes[9]` | little | spec | nine bytes of the 42-byte head |
 
-## `sketch_line_record_short`
+## `sketch_line_record_42`
 
 Spec §Sketch objects · layout: byte offsets · size: 68 B
 

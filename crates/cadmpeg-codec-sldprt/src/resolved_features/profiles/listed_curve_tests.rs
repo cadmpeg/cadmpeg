@@ -23,6 +23,9 @@ use crate::records::{
 use crate::resolved_features::markers::{
     report_listed_curve_relation_drops, sketch_input_entities,
 };
+use crate::test_support::sketch_records::{
+    sgsketch_header, shorter_line_record, shorter_point_record, ShorterHead,
+};
 
 const F32_MINUS_ONE: [u8; 4] = [0x00, 0x00, 0x80, 0xbf];
 const F64_MINUS_ONE: [u8; 8] = [0, 0, 0, 0, 0, 0, 0xf0, 0xbf];
@@ -602,59 +605,19 @@ fn an_unmarked_open_curve_record_is_charged() {
     );
 }
 
-/// A 42-byte record head (`docs/formats/sldprt.md`, "Sketch objects"): kind
-/// at +13, state at +25, selector at +31.
-fn short_head(out: &mut Vec<u8>, kind: u32, state: u16, selector: u16) {
-    out.extend_from_slice(&[0xff, 0xff, 0x07, 0x00, 0x01]);
-    out.extend_from_slice(&[0xff; 8]);
-    out.extend_from_slice(&kind.to_le_bytes());
-    out.extend_from_slice(&[0, 0]);
-    out.extend_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&state.to_le_bytes());
-    out.extend_from_slice(&[0; 4]);
-    out.extend_from_slice(&selector.to_le_bytes());
-    out.extend_from_slice(&[0; 9]);
-}
-
-fn short_point(out: &mut Vec<u8>, kind: u32, u: f64, v: f64) {
-    short_head(out, kind, 0, 4);
-    out.extend_from_slice(&0x1eu16.to_le_bytes());
-    out.extend_from_slice(&u.to_le_bytes());
-    out.extend_from_slice(&v.to_le_bytes());
-    out.extend_from_slice(&[0; 10]);
-    out.extend_from_slice(&0xffff_fffeu32.to_le_bytes());
-    out.extend_from_slice(&[0; 46]);
-}
-
-/// A 68-byte line after a 42-byte head: no curve type follows its f64 `-1`,
-/// and the u16 `tail` opens its closing ten bytes.
-fn short_line(out: &mut Vec<u8>, selector: u16, indices: [u16; 2], tail: u16) -> usize {
-    let at = out.len();
-    short_head(out, 2, 1, selector);
-    out.extend_from_slice(&indices[0].to_le_bytes());
-    out.extend_from_slice(&indices[1].to_le_bytes());
-    out.extend_from_slice(&1u32.to_le_bytes());
-    out.extend_from_slice(&F64_MINUS_ONE);
-    out.extend_from_slice(&tail.to_le_bytes());
-    out.extend_from_slice(&[0; 8]);
-    at
-}
-
 /// `docs/formats/sldprt.md` §2.3: after a 42-byte head the point records
 /// (kinds `3` and `2` at +13) and the line with selector bit 0 clear are
 /// read by position; the line with bit 0 set gives no curve and is charged.
 #[test]
 fn a_short_head_sketch_reads_its_records_by_position() {
+    let form = ShorterHead::Bytes42;
     let mut payload = vec![0; 7];
+    sgsketch_header(&mut payload, 2);
+    shorter_point_record(&mut payload, form, 3, 4, [0.0, 0.0]);
+    shorter_point_record(&mut payload, form, 2, 4, [0.01, 0.0]);
     payload.extend_from_slice(&2u32.to_le_bytes());
-    payload.extend_from_slice(&[0; 6]);
-    payload.extend_from_slice(&1u32.to_le_bytes());
-    short_point(&mut payload, 3, 0.0, 0.0);
-    short_point(&mut payload, 2, 0.01, 0.0);
-    payload.extend_from_slice(&2u32.to_le_bytes());
-    let curve = short_line(&mut payload, 4, [0, 1], 2);
-    let open = short_line(&mut payload, 5, [1, 0], 0);
+    let curve = shorter_line_record(&mut payload, form, 4, [0, 1], 2);
+    let open = shorter_line_record(&mut payload, form, 5, [1, 0], 0);
     payload.extend_from_slice(&[0; 36]);
     let (kind, marker_id, entities, _, losses) = projection(payload, curve, None);
     assert_eq!(kind, SketchInputKind::LineOrCircle);

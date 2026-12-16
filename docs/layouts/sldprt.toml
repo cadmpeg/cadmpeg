@@ -5754,7 +5754,7 @@ anchor = "marker +66 stores zero u16"
 name = "compact_legacy_90_geometry_line"
 kind = "byte"
 section = "2"
-anchor = "The geometry-locus 90-byte line form has native value `1`"
+anchor = "The geometry-locus 90-byte form has native value `1`"
 size = 90
 endianness = "little"
 note = "Endpoint values are zero-based indices in the feature-owned sketch-marker roster. The terminal variant extends the fixed body to marker +138 and has the terminal suffix described by the spec."
@@ -5778,7 +5778,7 @@ name = "native_kind"
 offset = 13
 type = "u32"
 source = "spec"
-anchor = "The geometry-locus 90-byte line form has native value `1`"
+anchor = "The geometry-locus 90-byte form has native value `1`"
 
 [[record.field]]
 name = "geometry_locus"
@@ -5813,14 +5813,14 @@ name = "endpoint_first"
 offset = 42
 type = "u16"
 source = "spec"
-anchor = "Its endpoint values are zero-based ordinals"
+anchor = "reads its endpoint values as zero-based ordinals"
 
 [[record.field]]
 name = "endpoint_second"
 offset = 44
 type = "u16"
 source = "spec"
-anchor = "Its endpoint values are zero-based ordinals"
+anchor = "reads its endpoint values as zero-based ordinals"
 
 [[record.field]]
 name = "selector_value"
@@ -6348,7 +6348,7 @@ name = "header"
 offset = 5
 type = "bytes[8]"
 source = "spec"
-anchor = "Each prefix is followed by eight `ff` bytes"
+anchor = "follows its prefix with eight `ff` bytes"
 
 [[record.field]]
 name = "native_kind"
@@ -11944,7 +11944,7 @@ note = "The specification states no field."
 area = "ResolvedFeatures sketch and feature-input markers (§2)"
 reason = "The remaining marker layouts are about 125 distinct records, each one prose paragraph stating marker-relative offsets for a specific record length. The fixed-offset layouts above cover the currently tabulated profile, sketch-input, and reference-plane forms; the remaining paragraphs are transcribable in principle and can be added incrementally."
 section = "2"
-anchor = "Each prefix is followed by eight `ff` bytes and the little-endian f32 `-1.0`"
+anchor = "follows its prefix with eight `ff` bytes and the little-endian f32 `-1.0`"
 
 [[not_applicable]]
 area = "Body records (§6)"
@@ -13286,7 +13286,7 @@ source = "spec"
 anchor = "| +56 | eight zero bytes |"
 
 [[record]]
-name = "sketch_record_head_compact"
+name = "sketch_record_head_48"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/sketch_lists.rs"
 kind = "byte"
 section = "Sketch objects"
@@ -13400,7 +13400,7 @@ anchor = "| +40 | little-endian f64 `1` |"
 value = 1.0
 
 [[record]]
-name = "sketch_record_head_short"
+name = "sketch_record_head_42"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/sketch_lists.rs"
 kind = "byte"
 section = "Sketch objects"
@@ -13514,7 +13514,7 @@ source = "spec"
 anchor = "nine bytes of the 42-byte head"
 
 [[record]]
-name = "sketch_line_record_short"
+name = "sketch_line_record_42"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/sketch_lists.rs"
 kind = "byte"
 section = "Sketch objects"

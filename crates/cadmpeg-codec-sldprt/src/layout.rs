@@ -3448,6 +3448,8 @@ pub(crate) mod sketch_record_head {
     pub(crate) const SCHEMA: usize = 2;
     /// Offset of `attribute_minus_one` (`f32`, little-endian). Spec §Sketch objects.
     pub(crate) const ATTRIBUTE_MINUS_ONE: usize = 13;
+    /// Offset of `kind` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const KIND: usize = 17;
     /// Offset of `locus` (`bytes[4]`). Spec §Sketch objects.
     pub(crate) const LOCUS: usize = 23;
     /// Offset of `role` (`u16`, little-endian). Spec §Sketch objects.
@@ -3464,14 +3466,14 @@ pub(crate) mod sketch_record_head {
     pub(crate) const ZERO_PAD: usize = 56;
 }
 
-/// Byte offsets for the `sketch_record_head_compact` record.
+/// Byte offsets for the `sketch_record_head_48` record.
 ///
 /// Spec §Sketch objects. Record length 48 B.
 ///
 /// ```text
 /// Head of a record of schema `07 00` without the f32 `-1` at +13 and +31, with f64 `1` at +40 or an object written at +27. Point and curve fields follow at +48.
 /// ```
-pub(crate) mod sketch_record_head_compact {
+pub(crate) mod sketch_record_head_48 {
     /// Record length in bytes. Spec §Sketch objects.
     pub(crate) const LEN: usize = 48;
     /// Offset of `tag` (`bytes[2]`). Spec §Sketch objects.
@@ -3494,6 +3496,8 @@ pub(crate) mod sketch_record_head_compact {
     pub(crate) const ZERO_WORD_VALUE: u16 = 0x0000;
     /// Offset of `locus` (`bytes[4]`). Spec §Sketch objects.
     pub(crate) const LOCUS: usize = 19;
+    /// Offset of `role` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const ROLE: usize = 23;
     /// Offset of `state` (`u16`, little-endian). Spec §Sketch objects.
     pub(crate) const STATE: usize = 25;
     /// Offset of `object_pointer` (`u16`, little-endian). Spec §Sketch objects.
@@ -3506,18 +3510,22 @@ pub(crate) mod sketch_record_head_compact {
     pub(crate) const UNIT_VALUE: f64 = 1.0;
 }
 
-/// Byte offsets for the `sketch_record_head_short` record.
+/// Byte offsets for the `sketch_record_head_42` record.
 ///
 /// Spec §Sketch objects. Record length 42 B.
 ///
 /// ```text
 /// Head of a record of schema `07 00` without the f32 `-1` at +13 and +31 and without f64 `1`. Point and curve fields follow at +42.
 /// ```
-pub(crate) mod sketch_record_head_short {
+pub(crate) mod sketch_record_head_42 {
     /// Record length in bytes. Spec §Sketch objects.
     pub(crate) const LEN: usize = 42;
+    /// Offset of `kind` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const KIND: usize = 13;
     /// Offset of `locus` (`bytes[4]`). Spec §Sketch objects.
     pub(crate) const LOCUS: usize = 19;
+    /// Offset of `role` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const ROLE: usize = 23;
     /// Offset of `state` (`u16`, little-endian). Spec §Sketch objects.
     pub(crate) const STATE: usize = 25;
     /// Offset of `object_pointer` (`u16`, little-endian). Spec §Sketch objects.
@@ -3526,14 +3534,14 @@ pub(crate) mod sketch_record_head_short {
     pub(crate) const SELECTOR: usize = 31;
 }
 
-/// Byte offsets for the `sketch_line_record_short` record.
+/// Byte offsets for the `sketch_line_record_42` record.
 ///
 /// Spec §Sketch objects. Record length 68 B.
 ///
 /// ```text
 /// A line after a 42-byte head: no curve type stands between its f64 `-1` and its closing u16, u32 and u32 record identifier.
 /// ```
-pub(crate) mod sketch_line_record_short {
+pub(crate) mod sketch_line_record_42 {
     /// Record length in bytes. Spec §Sketch objects.
     pub(crate) const LEN: usize = 68;
 }
