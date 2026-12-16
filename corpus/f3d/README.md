@@ -160,6 +160,18 @@ Built through the Fusion API in Fusion `2706.1.17` for the removed faces of a `S
 | `shell_two_faces.f3d` | top and bottom | `5280` | 10 | 1 |
 | `shell_two_faces_tangent_chain_off.f3d` | top and bottom, `isTangentChaining = False` | `5280` | 10 | 1 |
 
+### Coils
+
+Placed through the Fusion UI in Fusion `2706.1.17`, type `Revolution and Height`, angle `0°`, circular `2 mm` section on center.
+
+| File | Placement | Coil | Result volume (mm³) |
+| --- | --- | --- | ---: |
+| `coil_newbody_plane.f3d` | root `XY` plane, centre at the origin | diameter `20`, `3` revolutions, height `15`, new body | `592.1763` |
+| `coil_join_face.f3d` | top face of a `40 × 30 × 10` block | diameter `10`, `2` revolutions, height `8`, join | `12192.095` |
+| `coil_face_rot_default.f3d` | top face of the block, axis through `(19.943, 15.016, 10)` | diameter `10`, `2` revolutions, height `8`, join, default rotation (right-handed) | |
+| `coil_face_rot_toggled.f3d` | as `coil_face_rot_default.f3d` | `Rotation` toggled (left-handed) | |
+| `coil_plane_offset.f3d` | root `XY` plane, axis through `(14.772, 9.861, 0)` | diameter `20`, `3` revolutions, height `15`, new body, default rotation | `592.1763` |
+
 ### Combine tools
 
 Built through the Fusion API in Fusion `2704.1.53`. A target box (`Extrude 1`) is joined with tool boxes created by separate Extrudes that partly overlap it (`Keep Tools` off).
