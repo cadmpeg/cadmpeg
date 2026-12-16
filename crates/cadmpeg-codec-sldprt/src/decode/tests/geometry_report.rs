@@ -456,6 +456,7 @@ fn geometry_report_surfaces_ambiguous_pcurve_loss() {
         solidworks: crate::container::SolidWorksEnvelopeScan::default(),
         given_up: Vec::new(),
         noncanonical: Vec::new(),
+        configuration_bodies: false,
     };
     let mut decoded = Brep::default();
     decoded.stats.ambiguous_pcurve_parameters = 2;
@@ -487,6 +488,7 @@ fn geometry_report_aggregates_surface_solver_caps_across_partitions() {
         solidworks: crate::container::SolidWorksEnvelopeScan::default(),
         given_up: Vec::new(),
         noncanonical: Vec::new(),
+        configuration_bodies: false,
     };
     let mut decoded = Brep::default();
     decoded.stats.surface_solver_capped.push("coedge#1");

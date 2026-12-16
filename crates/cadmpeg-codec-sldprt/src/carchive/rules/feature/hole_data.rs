@@ -7,24 +7,14 @@ use crate::layout::{hole_wizard_catalog_tail as tail, hole_wizard_data_header as
 const CATALOG_CELL_OFFSET: usize = tail::SENTINEL + std::mem::size_of::<u32>();
 const CATALOG_CELL_LEN: usize = tail::LEN - CATALOG_CELL_OFFSET;
 
-#[derive(Debug, PartialEq)]
-pub(super) struct Header {
-    pub(super) native: [u8; header::DIAMETER],
-    pub(super) diameter: f64,
-}
-
-pub(super) fn read_header(reader: &mut Reader<'_>) -> Res<Header> {
-    let start = reader.p;
-    let diameter = reader.pf64(start + header::DIAMETER)?;
-    if reader.pu32(start + header::ONE)? != header::ONE_VALUE {
+/// Checks the data header and steps past it; the design reader reads its
+/// fields (§2).
+pub(super) fn read_header(reader: &mut Reader<'_>) -> Res<()> {
+    if reader.pu32(reader.p + header::ONE)? != header::ONE_VALUE {
         return Err(bad("hole data header"));
     }
-    let mut native = [0; header::DIAMETER];
-    for (index, byte) in native.iter_mut().enumerate() {
-        *byte = reader.byte(start + index)?;
-    }
     reader.skip(header::LEN);
-    Ok(Header { native, diameter })
+    Ok(())
 }
 
 pub(super) fn read_catalog_tail(reader: &mut Reader<'_>) -> Res<[u8; CATALOG_CELL_LEN]> {

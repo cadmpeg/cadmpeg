@@ -871,26 +871,6 @@ pub(crate) fn note_blend_edge_generators(
                 .map(cadmpeg_ir::ids::Identity::as_str))
             .unwrap_or(feature.id.as_str());
         let name = name.chars().take(160).collect::<String>();
-        if feature
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-            .is_some_and(|native| {
-                let mut owned = lanes
-                    .iter()
-                    .flat_map(|lane| &lane.edge_selections)
-                    .filter(|selection| selection.feature_ref == native)
-                    .peekable();
-                owned.peek().is_some() && owned.all(|selection| selection.mark_reference)
-            })
-        {
-            losses.push(
-                crate::loss::SldprtLossCode::FeatureBlendMarkReferencesAssumed.note(format!(
-                    "every edge vector of {name} lies inside a mark record; the record's edge \
-                     references are taken as the edges the feature blends"
-                )),
-            );
-        }
         let reasons = picks
             .into_iter()
             .flat_map(unstated_generators)
@@ -952,7 +932,8 @@ fn unstated_generators(picked: &cadmpeg_ir::design::selection::Picked) -> Vec<St
 
 /// The selections of `selections` that are operands of their feature: those
 /// outside a `moPMarkRecord_c`, whose own edge references are the record's.
-/// A feature with no selection outside a record keeps them all.
+/// In a feature with no selection outside a record, the record's references
+/// are the operands.
 pub(crate) fn operand_selections<'a>(
     selections: &[&'a FeatureInputEdgeSelection],
 ) -> Vec<&'a FeatureInputEdgeSelection> {

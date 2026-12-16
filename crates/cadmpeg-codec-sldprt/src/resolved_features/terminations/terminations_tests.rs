@@ -13,7 +13,7 @@ use super::{
     compact_extrusion_to_vertex_at, compact_extrusion_two_direction_blind_at,
     compact_single_face_reference_path_at, compact_single_face_reference_record_at,
     enrich_history_combine_selections, enrich_history_extrusion_terminations,
-    legacy_single_face_reference_path_at, CompactPointReferenceKind,
+    legacy_single_face_reference_path_at, stored_vertex_point, CompactPointReferenceKind,
 };
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
@@ -1966,3 +1966,26 @@ mod sweep_operands;
 mod through_next;
 
 mod component_text;
+
+#[test]
+fn a_vertex_position_follows_the_first_run_of_two_or_more_sentinel_words() {
+    let sentinel = (-12_345_i32).to_le_bytes();
+    let mut payload = vec![0; 4];
+    payload.extend_from_slice(&sentinel);
+    payload.extend_from_slice(&[0; 4]);
+    for _ in 0..3 {
+        payload.extend_from_slice(&sentinel);
+    }
+    payload.extend_from_slice(&0_u32.to_le_bytes());
+    payload.extend_from_slice(&14_000_u32.to_le_bytes());
+    payload.extend_from_slice(&[0; 12]);
+    for coordinate in [0.01, 0.01, 0.022_f64] {
+        payload.extend_from_slice(&coordinate.to_le_bytes());
+    }
+    assert_eq!(
+        stored_vertex_point(&payload, 0, payload.len()),
+        Some([0.01, 0.01, 0.022])
+    );
+    let single = payload[..8].to_vec();
+    assert_eq!(stored_vertex_point(&single, 0, single.len()), None);
+}

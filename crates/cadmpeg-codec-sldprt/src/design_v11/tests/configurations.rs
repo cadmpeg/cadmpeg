@@ -25,7 +25,8 @@ use cadmpeg_ir::units::UnitVector3;
 
 use crate::test_support::cadir::round_trip;
 use crate::test_support::history::{
-    resolved_feature_classes_with_ids, resolved_features_payload_with_names_relation_and_scalar,
+    resolved_feature_classes_with_ids, resolved_feature_objects,
+    resolved_features_payload_with_names_relation_and_scalar,
 };
 
 const EPS_VALUE: f64 = 1.0e-9;
@@ -850,31 +851,104 @@ fn applied(op: BooleanOp) -> Boolean {
     }
 }
 
-/// Each configuration that is not active is named for its unread
-/// suppression.
+/// A part with the configurations `Default` and `Long`, the extrusion `Boss`
+/// whose Keywords element carries `attributes`, the lane of each
+/// configuration with the suppression flag of `flags`, and the active
+/// configuration `active`.
+fn with_suppression(
+    active: &str,
+    attributes: &str,
+    flags: [u16; 2],
+) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        format!(
+            r#"<Keywords Name="Bracket">
+            <Configuration Name="Default" SourceIndex="0"/>
+            <Configuration Name="Long" SourceIndex="1"/>
+            <Extrusion Name="Boss" Type="BossExtrude" id="7"{attributes}>
+                <Dimension Name="Depth">10mm</Dimension>
+            </Extrusion>
+        </Keywords>"#
+        )
+        .as_bytes(),
+    ));
+    for (lane, flag) in flags.into_iter().enumerate() {
+        source.extend(make_block(
+            0x45,
+            &format!("Contents/Config-{lane}-ResolvedFeatures"),
+            &resolved_feature_objects(&[("moExtrusion_c", "Boss", 7, flag)]),
+        ));
+    }
+    source.extend(active_configuration(active));
+    decoded(&source)
+}
+
+/// The suppression that the configuration `name` states of `feature`.
+fn own_suppression(ir: &CadIr, name: &str, feature: &Feature) -> Option<bool> {
+    named(ir, name)
+        .overrides
+        .features
+        .get(&feature.id)
+        .and_then(|own| own.suppressed)
+}
+
+/// The base suppression is the active lane's flag, and the configuration
+/// whose lane's flag differs states its own.
 #[test]
-fn configurations_that_are_not_active_name_their_unread_suppression() {
-    let ir = with_configured_radius("30mm", &[0.025, 0.050, 0.025]);
-    let configurations = crate::design_v11::configurations::Configurations {
-        records: ir.design.configurations.clone(),
-        active: Some(named(&ir, "Default").id.clone()),
-    };
-    let round = feature_named(&ir, "Round1");
-    let note = crate::design_v11::configurations::unread_states(
-        &configurations,
-        std::slice::from_ref(round),
-    )
-    .unwrap();
-    assert_eq!(
-        note.code,
-        SldprtLossCode::DesignConfigurationSuppressionUnread.kind()
-    );
-    let (large, twin) = (&named(&ir, "Large").id, &named(&ir, "Twin").id);
+fn a_lane_flag_suppresses_the_feature_in_its_configuration() {
+    let (ir, _) = with_suppression("Default", "", [0, 1]);
+    let boss = feature_named(&ir, "Boss");
+    assert_eq!(boss.suppressed, Some(Dimension::Literal(false)));
+    assert_eq!(own_suppression(&ir, "Long", boss), Some(true));
+    assert_eq!(own_suppression(&ir, "Default", boss), None);
+
+    let (ir, _) = with_suppression("Long", "", [0, 1]);
+    let boss = feature_named(&ir, "Boss");
+    assert_eq!(boss.suppressed, Some(Dimension::Literal(true)));
+    assert_eq!(own_suppression(&ir, "Default", boss), Some(false));
+    assert_eq!(own_suppression(&ir, "Long", boss), None);
+}
+
+/// A flag other than `0` or `1` is not read: the feature keeps the base
+/// suppression there, and a loss names it in that configuration.
+#[test]
+fn an_unread_flag_keeps_the_base_suppression_and_is_named() {
+    let (ir, losses) = with_suppression("Default", "", [0, 2]);
+    let boss = feature_named(&ir, "Boss");
+    assert_eq!(own_suppression(&ir, "Long", boss), None);
+    let note = losses
+        .iter()
+        .find(|note| note.code == SldprtLossCode::DesignConfigurationSuppressionUnread.kind())
+        .unwrap();
+    let long = &named(&ir, "Long").id;
     assert!(
-        note.message.starts_with("2 configurations")
+        note.message
+            .ends_with(&format!("{} in {}", boss.id.as_str(), long.as_str())),
+        "{note:#?}"
+    );
+}
+
+/// A feature that the feature tree states suppressed keeps that suppression
+/// where a lane states it built, and a loss names each such lane.
+#[test]
+fn a_lane_that_builds_a_feature_the_tree_suppresses_is_named() {
+    let (ir, losses) = with_suppression("Default", r#" Suppressed="1""#, [0, 1]);
+    let boss = feature_named(&ir, "Boss");
+    assert_eq!(boss.suppressed, Some(Dimension::Literal(true)));
+    assert_eq!(own_suppression(&ir, "Long", boss), None);
+    let note = losses
+        .iter()
+        .find(|note| note.code == SldprtLossCode::DesignSuppressionLaneDisagreement.kind())
+        .unwrap();
+    let default = &named(&ir, "Default").id;
+    assert!(
+        note.message.starts_with("1 pairs")
             && note
                 .message
-                .ends_with(&format!("{}, {}", large.as_str(), twin.as_str())),
+                .ends_with(&format!("{} in {}", boss.id.as_str(), default.as_str())),
         "{note:#?}"
     );
 }

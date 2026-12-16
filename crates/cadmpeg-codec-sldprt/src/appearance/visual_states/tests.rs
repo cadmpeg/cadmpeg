@@ -148,6 +148,113 @@ fn feature_scope_keeps_distinct_four_word_owners_and_requires_unique_history_obj
     assert!(run(&histories, &lanes, 0x6523_4178).is_none());
 }
 
+/// Face 17 merged a face of feature 47 with a face of feature 48; face 23 is
+/// a face of feature 47 alone. Each feature's colour binds its faces, and a
+/// face of two features whose colours differ takes neither.
+#[test]
+fn a_face_of_merged_faces_is_a_face_of_each_feature_whose_list_it_carries() {
+    use crate::brep::attrib::NativeIdentity;
+    use crate::records::{FeatureHistory, FeatureInputLane, FeatureInputName, ObjectId};
+    let feature = |source: u32, name: &str| -> crate::records::Feature {
+        json::from_value(cadmpeg_core::json!({
+            "id": format!("history:{name}"), "parent": "history",
+            "source_id": source.to_string(), "ordinal": source - 47,
+            "name": name, "kind": "Fillet"
+        }))
+        .unwrap()
+    };
+    let histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![feature(47, "Corner"), feature(48, "Edge")],
+    }];
+    let name = |ordinal: u32, offset: u64, object: u32, value: &str| FeatureInputName {
+        id: format!("name{ordinal}"),
+        parent: "lane".into(),
+        ordinal,
+        offset,
+        object_id: ObjectId::from_value(object),
+        value: value.into(),
+    };
+    let lanes = vec![FeatureInputLane {
+        id: "lane".into(),
+        configuration: None,
+        native_payload: vec![0; 4].into(),
+        classes: Vec::new(),
+        names: vec![name(0, 0, 47, "Corner"), name(1, 2, 48, "Edge")],
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    }];
+    let face = |owner: u32| FaceId::mint(format!("sldprt:brep:face#{owner}")).unwrap();
+    let faces = [(17, 47), (17, 48), (23, 47)].map(|(owner, source)| NativeIdentity {
+        target: face(owner),
+        values: vec![36, source, 0x6523_4178 + source, 0],
+    });
+    let ir = cadmpeg_ir::CadIr::empty();
+    let node = |source: u32, history: &str| crate::design_read::nodes::Node {
+        id: cadmpeg_ir::design::ids::FeatureId::mint(format!("sldprt:model:feature#{source}"))
+            .unwrap(),
+        name: None,
+        suppressed: false,
+        native_ref: history.into(),
+        role: crate::design_read::nodes::Role::Other,
+        component: None,
+        references: Vec::new(),
+        repeats: None,
+    };
+    let read = crate::design_read::DesignRead {
+        nodes: vec![node(47, "history:Corner"), node(48, "history:Edge")],
+        ..Default::default()
+    };
+    let inputs = super::Inputs {
+        geometry: &ir.geometry,
+        read: &read,
+        histories: &histories,
+        lanes: &lanes,
+        faces: &faces,
+        bodies: &[],
+    };
+    let resolved = |source: u32| {
+        super::feature_faces(&inputs, source, 0x6523_4178 + source)
+            .unwrap()
+            .resolved
+    };
+    assert_eq!(resolved(47), [face(17), face(23)].into());
+    assert_eq!(resolved(48), [face(17)].into());
+    let colour = |choices: &BTreeMap<FaceId, Choice>, owner| {
+        choices[&face(owner)]
+            .definition
+            .as_ref()
+            .map(|definition| definition.color)
+    };
+    for colours in [
+        [Some([10, 20, 30]), None],
+        [Some([10, 20, 30]), Some([30, 20, 10])],
+    ] {
+        let mut choices = BTreeMap::new();
+        for (source, rgb) in [47, 48].into_iter().zip(colours) {
+            let Some(rgb) = rgb else { continue };
+            for target in resolved(source) {
+                merge(&mut choices, target, choice(3, Some(rgb)));
+            }
+        }
+        let first = Some(Color::from_rgba8(10, 20, 30, 255));
+        assert_eq!(colour(&choices, 23), first);
+        let merged = if colours[1].is_some() { None } else { first };
+        assert_eq!(colour(&choices, 17), merged);
+    }
+}
+
 fn configuration(
     id: u32,
     name: &str,

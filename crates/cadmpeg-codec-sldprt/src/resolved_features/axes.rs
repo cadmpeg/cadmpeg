@@ -100,25 +100,38 @@ fn line_reference_tail_axis(
     ))
 }
 
-/// Axes read from the tail of every `moLineRef_w` record in an object
-/// interval whose handle run is followed by zero bytes, an optional version
-/// number, and the tail with its zero byte before a class declaration or an
-/// instance token. The words before the handles are not read (DI-86). The
-/// handle run at `+223` of an `moTempAxisRef_w` declaration belongs to that
-/// record, which [`temporary_axis_reference`] reads.
-fn line_reference_tail_axes(
+/// A line block of an `moLineRef_w` record (sldprt.md §2): two or three
+/// handle words that another handle word does not precede, a zero u32, a
+/// version number, zero bytes or the versioned prefix, and the record tail.
+pub(super) struct LineBlock {
+    /// The offset of the first handle word.
+    pub(super) start: usize,
+    /// The point on the line, in millimetres.
+    pub(super) point: cadmpeg_ir::units::FinitePoint3,
+    /// The line direction.
+    pub(super) direction: UnitVector3,
+    /// Whether a class declaration or an instance token follows the tail's
+    /// zero byte.
+    pub(super) terminated: bool,
+}
+
+/// The line blocks whose handle words start in an object interval and whose
+/// tails end before `object_end`, in stream order. The handle run at `+223`
+/// of an `moTempAxisRef_w` declaration belongs to that record, which
+/// [`temporary_axis_reference`] reads.
+pub(super) fn line_blocks(
     payload: &[u8],
     object_start: usize,
     object_end: usize,
-) -> Vec<(cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
+) -> Vec<LineBlock> {
     const HANDLE: [u8; 4] = [0xc7, 0xcf, 0xff, 0xff];
-    const VERSION: std::ops::Range<usize> = 4..8;
     const GAPS: std::ops::RangeInclusive<usize> = 8..=40;
     let Some(end) = super::DeclaredEnd::of(object_end, payload.len()).map(super::DeclaredEnd::get)
     else {
         return Vec::new();
     };
     let payload = &payload[..end];
+    let version = versioned::VERSION..versioned::VERSION + 4;
     let is_handle =
         |offset: usize| payload.get(offset..offset + HANDLE.len()) == Some(HANDLE.as_slice());
     let is_temporary_axis_declaration = |declaration: usize| {
@@ -132,7 +145,7 @@ fn line_reference_tail_axes(
             && field(temporary_axis::NAME, temporary_axis::NAME_VALUE.len())
                 == Some(temporary_axis::NAME_VALUE.as_slice())
     };
-    let mut axes = Vec::new();
+    let mut blocks = Vec::new();
     for handle_start in object_start..end {
         if !is_handle(handle_start)
             || handle_start
@@ -151,24 +164,17 @@ fn line_reference_tail_axes(
             continue;
         }
         let handles_end = handle_start + handle_count * HANDLE.len();
-        for gap in GAPS.step_by(4) {
+        let field = |offset: usize, value: &[u8]| {
+            payload.get(handles_end + offset..handles_end + offset + value.len()) == Some(value)
+        };
+        let block = GAPS.step_by(4).find_map(|gap| {
             let tail = handles_end + gap;
             let zero_gap = payload.get(handles_end..tail).is_some_and(|bytes| {
                 bytes
                     .iter()
                     .enumerate()
-                    .all(|(index, byte)| VERSION.contains(&index) || *byte == 0)
+                    .all(|(index, byte)| version.contains(&index) || *byte == 0)
             });
-            let terminated = payload.get(tail + record_tail::ZERO..tail + record_tail::LEN)
-                == Some(record_tail::ZERO_VALUE.as_slice())
-                && (payload
-                    .get(tail + record_tail::LEN..tail + record_tail::LEN + CLASS_MARKER.len())
-                    == Some(CLASS_MARKER)
-                    || View::u16_le_at(payload, tail + record_tail::LEN)
-                        .is_some_and(is_class_token));
-            let field = |offset: usize, value: &[u8]| {
-                payload.get(handles_end + offset..handles_end + offset + value.len()) == Some(value)
-            };
             let versioned_gap = gap == versioned::LEN
                 && handle_count == 3
                 && field(versioned::ZERO_WORD, &versioned::ZERO_WORD_VALUE)
@@ -177,14 +183,41 @@ fn line_reference_tail_axes(
                 && field(versioned::ZERO_RUN, &versioned::ZERO_RUN_VALUE)
                 && field(versioned::MARKER, &versioned::MARKER_VALUE)
                 && field(versioned::ZERO_SCALAR, &versioned::ZERO_SCALAR_VALUE);
-            if !(zero_gap || versioned_gap) || !terminated {
-                continue;
+            if !(zero_gap || versioned_gap)
+                || payload.get(tail + record_tail::ZERO..tail + record_tail::LEN)
+                    != Some(record_tail::ZERO_VALUE.as_slice())
+            {
+                return None;
             }
-            if let Some(axis) = line_reference_tail_axis(payload, tail) {
-                if !axes.contains(&axis) {
-                    axes.push(axis);
-                }
-            }
+            let (point, direction) = line_reference_tail_axis(payload, tail)?;
+            let after = tail + record_tail::LEN;
+            let terminated = payload.get(after..after + CLASS_MARKER.len()) == Some(CLASS_MARKER)
+                || View::u16_le_at(payload, after).is_some_and(is_class_token);
+            Some(LineBlock {
+                start: handle_start,
+                point,
+                direction,
+                terminated,
+            })
+        });
+        blocks.extend(block);
+    }
+    blocks
+}
+
+/// Axes read from the tail of every `moLineRef_w` line block in an object
+/// interval whose tail a class declaration or an instance token follows. The
+/// words before the handles are not read (DI-86).
+fn line_reference_tail_axes(
+    payload: &[u8],
+    object_start: usize,
+    object_end: usize,
+) -> Vec<(cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
+    let mut axes = Vec::new();
+    for block in line_blocks(payload, object_start, object_end) {
+        let axis = (block.point, block.direction);
+        if block.terminated && !axes.contains(&axis) {
+            axes.push(axis);
         }
     }
     axes

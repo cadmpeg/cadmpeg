@@ -300,10 +300,6 @@ pub(crate) enum SldprtLossCode {
     FeatureBlendEdgeGeneratorUnstated,
     /// A surface class cell is assigned by elimination after inline identity joins.
     FeatureSurfaceClassCellAssumed,
-    /// Every edge vector of a fillet or chamfer lies inside a
-    /// `moPMarkRecord_c`; the selection takes the record's edge references as
-    /// the feature's edge list.
-    FeatureBlendMarkReferencesAssumed,
     /// Sweep path geometry keeps its native reference after an unreadable record.
     FeatureSweepPathRetained,
     /// Sweep controls remain in the native feature record.
@@ -325,6 +321,9 @@ pub(crate) enum SldprtLossCode {
     /// A loft with three or more sections takes their stored order as the
     /// section order.
     FeatureLoftSectionOrderAssumed,
+    /// A chamfer of two distances whose dimension names give no order takes
+    /// their record order as the first and the second distance.
+    FeatureChamferDistanceOrderAssumed,
     /// A loft keeps no guide curves: the loft record has no object identifier,
     /// its section or guide-curve records are unreadable, or its
     /// configurations disagree on them.
@@ -500,6 +499,9 @@ pub(crate) enum SldprtLossCode {
     /// The compound document admits a noncanonical CFB encoding that every
     /// stream it names is read past.
     ContainerNoncanonical,
+    /// The u32 count before the implode member of a configuration body
+    /// stream differs from the length the member explodes to (spec §1).
+    ContainerBodyCountMismatch,
     /// Preserved source image required for a byte-exact write was unavailable.
     SourcePreservedImageUnavailable,
     /// The source dialect identity is not verified.
@@ -719,10 +721,16 @@ pub(crate) enum SldprtLossCode {
     /// A body outside the current state has no resolved configuration
     /// evaluation and is retained as an unproduced scope body.
     DesignConfigurationBodyUnplaced,
-    /// Configurations that are not active state no suppression of their
-    /// own: the decoder reads one suppression per feature, from the feature
-    /// tree, which every configuration shares (DI-110).
+    /// The suppression of a feature in a configuration is not read: the
+    /// configuration has no lane, the lane holds no feature object of the
+    /// feature, or the object's block holds an input written in place or a
+    /// flag other than `0` or `1` (DI-110). The feature keeps the base
+    /// suppression there: the active configuration's lane flag, else the
+    /// feature tree's (spec §5.11).
     DesignConfigurationSuppressionUnread,
+    /// A feature that the feature tree states suppressed has the flag `0` in a
+    /// configuration's lane. The feature keeps the feature tree's suppression.
+    DesignSuppressionLaneDisagreement,
     /// Features whose definition or sketch is not stated as the lane of a
     /// configuration states it. A part
     /// whose only lane is of such a configuration states its definitions.
@@ -747,6 +755,13 @@ pub(crate) enum SldprtLossCode {
     /// Extrudes whose blind depth is bound to their record's only dimension,
     /// whose name is neither `Depth` nor `D1`.
     DesignExtrudeDepthAssumed,
+    /// Extrudes whose Boolean operation is the subtraction that form code 1
+    /// of their `moICE_c` object states on most objects; objects that add
+    /// material also store that code.
+    DesignExtrudeOperationAssumed,
+    /// Extrudes that start on their profile plane where no start object of
+    /// their feature-input object has its written form.
+    DesignExtrudeStartAssumed,
     /// Dimensions whose kind is the parameter class a compound-file lane's
     /// own declarations alone give their scalar's class token, which assumes
     /// the token is the lane's own.
@@ -787,6 +802,12 @@ pub(crate) enum SldprtLossCode {
     DesignOperandNative,
     /// Hole starts read from the sole surface selection of the placement sketch.
     DesignHoleStartAssumed,
+    /// Pattern seeds named by the copy identities of their faces. The roster
+    /// can lack seeds and can name features that are not seeds.
+    DesignPatternSeedsFromCopies,
+    /// Linear-pattern directions whose instances run along the stored line,
+    /// and against it where the reverse flag is `1`.
+    DesignPatternDirectionSenseAssumed,
     /// Typed extrudes whose sketch holds no profile curve, so their `Sketch`
     /// pick takes no region.
     DesignExtrudeSketchEmpty,
@@ -980,7 +1001,6 @@ impl SldprtLossCode {
             Self::FeatureInputClassMapUnreconciled => "feature.input-class-map-unreconciled",
             Self::FeatureSurfaceClassCellAssumed => "feature.surface-class-cell-assumed",
             Self::FeatureBlendEdgeGeneratorUnstated => "feature.blend-edge-generator-unstated",
-            Self::FeatureBlendMarkReferencesAssumed => "feature.blend-mark-references-assumed",
             Self::FeatureSweepPathRetained => "feature.sweep-path-retained",
             Self::FeatureSweepOptionsRetained => "feature.sweep-options-retained",
             Self::FeatureSweepPathRosterAssumed => "feature.sweep-path-roster-assumed",
@@ -989,6 +1009,7 @@ impl SldprtLossCode {
             Self::FeatureDraftAddressedRolesAssumed => "feature.draft-addressed-roles-assumed",
             Self::FeatureLoftSectionsUnresolved => "feature.loft-sections-unresolved",
             Self::FeatureLoftSectionOrderAssumed => "feature.loft-section-order-assumed",
+            Self::FeatureChamferDistanceOrderAssumed => "feature.chamfer-distance-order-assumed",
             Self::FeatureLoftGuidesUnresolved => "feature.loft-guides-unresolved",
             Self::FeatureExtrudeReversalContradicted => "feature.extrude-reversal-contradicted",
             Self::FeatureExtrudeReversalAssumed => "feature.extrude-reversal-assumed",
@@ -1067,6 +1088,7 @@ impl SldprtLossCode {
             Self::ContainerNoParasolidStream => "container.no-parasolid-stream",
             Self::ContainerParasolidProbeCapped => "container.parasolid-probe-capped",
             Self::ContainerNoncanonical => "container.noncanonical",
+            Self::ContainerBodyCountMismatch => "container.body-count-mismatch",
             Self::SourcePreservedImageUnavailable => "source.preserved-image-unavailable",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
@@ -1175,6 +1197,7 @@ impl SldprtLossCode {
             Self::DesignConfigurationStateUnplaced => "design.configuration-state-unplaced",
             Self::DesignConfigurationBodyUnplaced => "design.configuration-body-unplaced",
             Self::DesignConfigurationSuppressionUnread => "design.configuration-suppression-unread",
+            Self::DesignSuppressionLaneDisagreement => "design.suppression-lane-disagreement",
             Self::DesignConfigurationParameterUnread => "design.configuration-parameter-unread",
             Self::DesignBodyModifierUnstated => "design.body-modifier-unstated",
             Self::DesignConfigurationDefinitionUnstated => {
@@ -1184,6 +1207,8 @@ impl SldprtLossCode {
             Self::DesignParameterReferenceUnbound => "design.parameter-reference-unbound",
             Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
             Self::DesignExtrudeDepthAssumed => "design.extrude-depth-assumed",
+            Self::DesignExtrudeOperationAssumed => "design.extrude-operation-assumed",
+            Self::DesignExtrudeStartAssumed => "design.extrude-start-assumed",
             Self::DesignHopClassJoinContradicted => "design.hop-class-join-contradicted",
             Self::DesignParameterClassAssumed => "design.parameter-class-assumed",
             Self::DesignParameterClassesDisagree => "design.parameter-classes-disagree",
@@ -1199,6 +1224,8 @@ impl SldprtLossCode {
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
+            Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
+            Self::DesignPatternDirectionSenseAssumed => "design.pattern-direction-sense-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
@@ -1371,7 +1398,6 @@ impl SldprtLossCode {
             | Self::FeatureInputClassMapUnreconciled
             | Self::FeatureSurfaceClassCellAssumed
             | Self::FeatureBlendEdgeGeneratorUnstated
-            | Self::FeatureBlendMarkReferencesAssumed
             | Self::FeatureSweepOptionsRetained
             | Self::FeatureSweepPathRetained
             | Self::FeatureSweepPathRosterAssumed
@@ -1380,6 +1406,7 @@ impl SldprtLossCode {
             | Self::FeatureDraftAddressedRolesAssumed
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
+            | Self::FeatureChamferDistanceOrderAssumed
             | Self::FeatureLoftGuidesUnresolved
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
@@ -1444,6 +1471,7 @@ impl SldprtLossCode {
             | Self::TopologyPcurveCarrierOffSurface
             | Self::MaterialMetadataNotTransferred
             | Self::ContainerNoncanonical
+            | Self::ContainerBodyCountMismatch
             | Self::ContainerParasolidProbeCapped
             | Self::SourceDialectUnverified
             | Self::KernelDialectUnverified
@@ -1481,6 +1509,7 @@ impl SldprtLossCode {
             | Self::DesignConfigurationStateUnplaced
             | Self::DesignConfigurationBodyUnplaced
             | Self::DesignConfigurationSuppressionUnread
+            | Self::DesignSuppressionLaneDisagreement
             | Self::DesignConfigurationDefinitionUnstated
             | Self::DesignBodyModifierUnstated
             | Self::DesignConfigurationParameterUnread
@@ -1488,6 +1517,8 @@ impl SldprtLossCode {
             | Self::DesignParameterReferenceUnbound
             | Self::DesignParameterReferenceAsText
             | Self::DesignExtrudeDepthAssumed
+            | Self::DesignExtrudeOperationAssumed
+            | Self::DesignExtrudeStartAssumed
             | Self::DesignHopClassJoinContradicted
             | Self::DesignParameterClassAssumed
             | Self::DesignParameterClassesDisagree
@@ -1503,6 +1534,8 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
+            | Self::DesignPatternSeedsFromCopies
+            | Self::DesignPatternDirectionSenseAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
             | Self::DesignDatumUnresolved
@@ -1647,6 +1680,7 @@ impl SldprtLossCode {
             | Self::DesignConfigurationActiveUnread
             | Self::DesignConfigurationStateUnplaced
             | Self::DesignConfigurationSuppressionUnread
+            | Self::DesignSuppressionLaneDisagreement
             | Self::DesignConfigurationDefinitionUnstated
             | Self::DesignBodyModifierUnstated
             | Self::DesignConfigurationParameterUnread
@@ -1665,6 +1699,8 @@ impl SldprtLossCode {
             | Self::DesignParameterDisplayRounded
             | Self::DesignParameterValueUnread
             | Self::DesignExtrudeDepthAssumed
+            | Self::DesignExtrudeOperationAssumed
+            | Self::DesignExtrudeStartAssumed
             | Self::DesignHopClassJoinContradicted
             | Self::DesignParameterClassAssumed
             | Self::DesignParameterClassesDisagree
@@ -1679,6 +1715,8 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
+            | Self::DesignPatternSeedsFromCopies
+            | Self::DesignPatternDirectionSenseAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignSketchDimensionCircle
@@ -1768,6 +1806,7 @@ impl SldprtLossCode {
             | Self::PmiSwiftFaceDocumentLayoutAssumed
             | Self::PmiSwiftFaceDocumentTailAssumed
             | Self::ContainerNoncanonical
+            | Self::ContainerBodyCountMismatch
             | Self::HistoryRollbackMarkClassInferred => LossTaxonomy::DecodeDiagnostic,
             Self::HistoryApplicationNotTransferred
             | Self::HistoryApplicationNestingCut
@@ -1854,7 +1893,6 @@ impl SldprtLossCode {
             | Self::FeatureInputClassMapUnreconciled
             | Self::FeatureSurfaceClassCellAssumed
             | Self::FeatureBlendEdgeGeneratorUnstated
-            | Self::FeatureBlendMarkReferencesAssumed
             | Self::FeatureSweepOptionsRetained
             | Self::FeatureSweepPathRetained
             | Self::FeatureSweepPathRosterAssumed
@@ -1863,6 +1901,7 @@ impl SldprtLossCode {
             | Self::FeatureDraftAddressedRolesAssumed
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
+            | Self::FeatureChamferDistanceOrderAssumed
             | Self::FeatureLoftGuidesUnresolved
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
@@ -2147,7 +2186,6 @@ mod tests {
                 "feature.archive-layout-assumed",
                 "feature.blend-edge-generator-unstated",
                 "feature.surface-class-cell-assumed",
-                "feature.blend-mark-references-assumed",
                 "feature.sweep-path-retained",
                 "feature.sweep-options-retained",
                 "feature.sweep-path-roster-assumed",
@@ -2156,6 +2194,7 @@ mod tests {
                 "feature.draft-addressed-roles-assumed",
                 "feature.loft-sections-unresolved",
                 "feature.loft-section-order-assumed",
+                "feature.chamfer-distance-order-assumed",
                 "feature.loft-guides-unresolved",
                 "feature.extrude-reversal-contradicted",
                 "feature.extrude-reversal-assumed",
@@ -2228,6 +2267,7 @@ mod tests {
                 "container.no-parasolid-stream",
                 "container.parasolid-probe-capped",
                 "container.noncanonical",
+                "container.body-count-mismatch",
                 "source.preserved-image-unavailable",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
@@ -2308,6 +2348,7 @@ mod tests {
                 "design.configuration-state-unplaced",
                 "design.configuration-body-unplaced",
                 "design.configuration-suppression-unread",
+                "design.suppression-lane-disagreement",
                 "design.configuration-definition-unstated",
                 "design.body-modifier-unstated",
                 "design.configuration-parameter-unread",
@@ -2315,6 +2356,8 @@ mod tests {
                 "design.parameter-reference-unbound",
                 "design.parameter-reference-as-text",
                 "design.extrude-depth-assumed",
+                "design.extrude-operation-assumed",
+                "design.extrude-start-assumed",
                 "design.parameter-class-assumed",
                 "design.hop-class-join-contradicted",
                 "design.parameter-classes-disagree",
@@ -2330,6 +2373,8 @@ mod tests {
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.hole-start-assumed",
+                "design.pattern-seeds-from-copies",
+                "design.pattern-direction-sense-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
                 "design.sketch-dimension-circle",

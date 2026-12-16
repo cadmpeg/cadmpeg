@@ -4,20 +4,21 @@ use super::*;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 
-fn header_bytes(native: [u8; 6], diameter: f64) -> Vec<u8> {
-    let mut bytes = native.to_vec();
-    bytes.extend_from_slice(&diameter.to_le_bytes());
+fn header_bytes(end_condition: u32, depth: f64) -> Vec<u8> {
+    let mut bytes = end_condition.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&depth.to_le_bytes());
     bytes.extend_from_slice(&1_u32.to_le_bytes());
     bytes
 }
 
-fn header_from(bytes: &[u8]) -> Res<Header> {
+fn header_from(bytes: &[u8]) -> Res<()> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
     let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    let value = read_header(&mut reader)?;
+    read_header(&mut reader)?;
     assert_eq!(reader.p, 18);
-    Ok(value)
+    Ok(())
 }
 
 fn tail_from(words: [u32; 3], native: [u8; 8]) -> Res<[u8; 8]> {
@@ -36,18 +37,15 @@ fn tail_from(words: [u32; 3], native: [u8; 8]) -> Res<[u8; 8]> {
 }
 
 #[test]
-fn header_keeps_every_native_cell_byte_and_the_diameter_slot() {
-    for (native, diameter) in [([0; 6], 0.005), ([1; 6], 0.0), ([9, 8, 7, 6, 5, 4], 0.007)] {
-        assert_eq!(
-            header_from(&header_bytes(native, diameter)).unwrap(),
-            Header { native, diameter }
-        );
+fn header_steps_over_any_end_condition_and_depth() {
+    for (end_condition, depth) in [(0, 0.005), (1, 0.0), (2, 0.007)] {
+        header_from(&header_bytes(end_condition, depth)).unwrap();
     }
 }
 
 #[test]
 fn header_checks_guard_and_truncation() {
-    let bytes = header_bytes([1; 6], 0.0);
+    let bytes = header_bytes(1, 0.0);
     for end in 0..bytes.len() {
         assert!(header_from(&bytes[..end]).is_err());
     }

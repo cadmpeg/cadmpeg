@@ -37,6 +37,8 @@ pub(super) struct Out {
     sweep_options: Vec<FeatureId>,
     /// The addressed Drafts whose operand roles come from the wrapper order.
     draft_roles: Vec<FeatureId>,
+    /// The chamfers whose two distances come from the record order.
+    chamfer_orders: Vec<FeatureId>,
     /// Records whose lane disagrees with a history attribute.
     pub(super) configuration_conflicts: std::collections::HashSet<String>,
     /// The kind of each parameter that an operand binds.
@@ -47,6 +49,12 @@ pub(super) struct Out {
     /// The features that pick what the decoder does not resolve.
     native: Vec<FeatureId>,
     hole_starts: Vec<FeatureId>,
+    /// The linear and mirror patterns whose seeds the copy identities of
+    /// their seed faces name.
+    copied_seeds: Vec<FeatureId>,
+    /// The linear patterns with a resolved direction, whose sense the decoder
+    /// assumes.
+    assumed_senses: Vec<FeatureId>,
     /// The fields whose value no record of their feature stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
 }
@@ -61,6 +69,21 @@ impl Out {
             notes.push(SldprtLossCode::DesignHoleStartAssumed.note(format!(
                 "{feature}: the sole placement-sketch surface selection supplies the hole start face"
             )));
+        }
+        for feature in &self.copied_seeds {
+            notes.push(SldprtLossCode::DesignPatternSeedsFromCopies.note(format!(
+                "{feature}: the copy identities name the seeds; the roster can lack seeds and \
+                 can name features that are not seeds (DI-41)"
+            )));
+        }
+        for feature in &self.assumed_senses {
+            notes.push(
+                SldprtLossCode::DesignPatternDirectionSenseAssumed.note(format!(
+                    "{feature}: the instances run along the stored line of a direction, and \
+                 against it where its reverse flag is 1; no stored part settles the sense \
+                 that the flag gives (DI-116)"
+                )),
+            );
         }
         if !self.sweep_options.is_empty() {
             notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
@@ -87,6 +110,17 @@ impl Out {
                 self.draft_roles.len(),
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )),
+            );
+        }
+        if !self.chamfer_orders.is_empty() {
+            let features = self.chamfer_orders.iter();
+            notes.push(
+                SldprtLossCode::FeatureChamferDistanceOrderAssumed.note(format!(
+                    "{} chamfers of two distances whose dimension names give no order take the \
+                 record order as the first and the second distance: {}",
+                    self.chamfer_orders.len(),
+                    listed(features.map(|feature| feature.as_str().to_owned()))
+                )),
             );
         }
         if !self.native.is_empty() {

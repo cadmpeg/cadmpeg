@@ -29,6 +29,7 @@ use crate::records;
 use crate::resolved_features::hole_profile::{
     drawn_hole, DrawnHole, HoleHead as Head, HoleTip, Shown,
 };
+use crate::resolved_features::holes::catalog::{self, EndCondition, Family, HoleData};
 use crate::resolved_features::holes::{axial_hole_profile, ProfileGeometry};
 
 /// The sizes of a hole that the dimensions of the sketch of `owner` hold.
@@ -132,6 +133,22 @@ impl Sizes<'_, '_> {
 }
 
 impl<'a> Reader<'a> {
+    /// The data records of the hole in every lane, merged field by field.
+    fn hole_data(&self) -> HoleData {
+        let read = self.context.read;
+        read.lanes
+            .iter()
+            .filter_map(|lane| {
+                let (start, end) = crate::resolved_features::holes::hole_data_block(
+                    read.histories,
+                    lane,
+                    self.record,
+                )?;
+                Some(catalog::read(&lane.native_payload[start..end]))
+            })
+            .fold(HoleData::UNSTATED, HoleData::merge)
+    }
+
     /// The sketch of the positions and the sketch of the profile of the hole
     /// `hole`, each where one is established.
     fn hole_sketches(&self, hole: &records::Feature) -> [Option<&'a records::Feature>; 2] {
@@ -408,22 +425,28 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     if direction.is_none() {
         reader.unread("the direction of a hole");
     }
+    let HoleData {
+        end: stated_end,
+        family,
+        designation,
+    } = reader.hole_data();
+    let family = family.value();
     let drawn = profile
-        .and_then(|profile| hole_profile(reader.context, profile).map(ProfileEvidence::into_hole));
+        .and_then(|profile| hole_profile(reader.context, profile).map(ProfileEvidence::into_hole))
+        .map(|hole| match family {
+            Some(Family::Counterbore) => hole.counterbored().unwrap_or(hole),
+            _ => hole,
+        });
     let owner = profile.and_then(|profile| reader.context.features.get(&profile.id));
     let explicit_diameter = reader.named_size("Diameter", &LENGTH, PositiveLength::new);
     let mut extent = None;
+    let mut drawn_through = false;
     let mut thread = None;
     let shape = match (drawn, owner, profile) {
         (Some(hole), Some(owner), _) => {
             let mut sizes = Sizes::new(&mut reader, owner);
-            extent = Some(match hole.depth {
-                Some(depth) => Limit::Amount(sizes.length(depth)),
-                None => {
-                    sizes.reader.inferred("definition.operation.value.extent");
-                    Limit::ThroughAll
-                }
-            });
+            extent = hole.depth.map(|depth| Limit::Amount(sizes.length(depth)));
+            drawn_through = hole.depth.is_none();
             thread = hole.thread.map(|(major, length)| ThreadSpec {
                 major_diameter: Some(sizes.length(major)),
                 length: Some(ThreadLength::Blind(sizes.length(length))),
@@ -439,7 +462,7 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         reader.unread("the shape of a hole");
         HoleShape::Bore(Bore {
             diameter,
-            head: None,
+            head: family.map(head),
             taper: None,
             bottom: None,
             near_chamfer: None,
@@ -492,28 +515,41 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
             });
         }
     }
-    let end_condition = reader.record.properties.get("EndCondition");
-    if end_condition.is_none() && extent.is_some() {
-        reader.unread("the end condition of a hole");
-        if !matches!(extent, Some(Limit::ThroughAll)) {
-            reader.inferred("definition.operation.value.extent");
+    let property = reader
+        .record
+        .properties
+        .get("EndCondition")
+        .map(String::as_str);
+    let end = match property {
+        Some("ThroughAll") => Some(EndCondition::ThroughAll),
+        Some("Blind") => Some(EndCondition::Blind),
+        Some(_) => None,
+        None => stated_end.value(),
+    };
+    match end {
+        Some(EndCondition::ThroughAll) => extent = Some(Limit::ThroughAll),
+        Some(EndCondition::UpToNext) => extent = Some(Limit::Next),
+        Some(EndCondition::Blind) => {
+            extent = named_depth(&mut reader).map(Limit::Amount).or(extent);
+            if extent.is_none() {
+                reader.unread("the depth of a hole");
+            }
         }
-    }
-    match end_condition.map(String::as_str) {
-        Some("ThroughAll") => extent = Some(Limit::ThroughAll),
-        None | Some("Blind") => {
-            if let Some(depth) = reader.named_size("Depth", &LENGTH, |value| {
-                PositiveLength::new(value).map(cadmpeg_ir::scalar::Length::from)
-            }) {
+        None if property.is_some() => extent = None,
+        None => {
+            if drawn_through {
+                extent = Some(Limit::ThroughAll);
+            }
+            if extent.is_some() {
+                reader.unread("the end condition of a hole");
+                reader.inferred("definition.operation.value.extent");
+            }
+            if let Some(depth) = named_depth(&mut reader) {
                 extent = Some(Limit::Amount(depth));
             }
         }
-        Some(_) => {
-            extent = None;
-            reader.unread("the end condition of a hole");
-        }
     }
-    if extent.is_none() {
+    if extent.is_none() && end != Some(EndCondition::Blind) {
         reader.unread("the end condition of a hole");
     }
     let start = reader
@@ -560,29 +596,7 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     if start.is_none() {
         reader.unread("the start face of a hole");
     }
-    let mut standard = None;
-    let mut conflicting_standard = false;
-    for lane in reader.context.read.lanes {
-        let Some((start, end)) = crate::resolved_features::holes::feature_object_block(
-            reader.context.read.histories,
-            lane,
-            reader.record,
-        ) else {
-            continue;
-        };
-        let Some(value) =
-            crate::resolved_features::holes::catalog::read(&lane.native_payload[start..end])
-        else {
-            continue;
-        };
-        if standard.as_ref().is_some_and(|previous| previous != &value) {
-            conflicting_standard = true;
-        }
-        standard = Some(value);
-    }
-    if conflicting_standard {
-        standard = None;
-    }
+    let mut standard = designation.value();
     if standard.is_none() {
         reader.unread("the catalogue designation of a hole");
     }
@@ -602,6 +616,29 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
+}
+
+/// The depth that the record's `Depth` dimension states.
+fn named_depth(reader: &mut Reader<'_>) -> Option<Dimension<cadmpeg_ir::scalar::Length>> {
+    reader.named_size("Depth", &LENGTH, |value| {
+        PositiveLength::new(value).map(cadmpeg_ir::scalar::Length::from)
+    })
+}
+
+/// The recess of a hole of `family`, its sizes unread.
+fn head(family: Family) -> HoleHead {
+    match family {
+        Family::Drilled | Family::Tapped => HoleHead::Plain,
+        Family::Counterbore => HoleHead::Counterbore {
+            diameter: None,
+            depth: None,
+        },
+        Family::Countersink => HoleHead::Countersink(Cone {
+            diameter: None,
+            depth: None,
+            angle: None,
+        }),
+    }
 }
 
 const UNREAD_THREAD: ThreadSpec = ThreadSpec {

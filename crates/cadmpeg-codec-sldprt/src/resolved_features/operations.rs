@@ -115,17 +115,22 @@ fn feature_operation_code(
 
 fn revolution_operation(class: Option<&str>, code: u32) -> Option<BooleanOp> {
     match (class, code) {
-        (Some("moRevolution_c"), 8) => Some(BooleanOp::Join),
+        (Some("moRevolution_c"), 6 | 8) => Some(BooleanOp::Join),
         _ => None,
     }
 }
 
-fn extrusion_operation(class: Option<&str>, code: u32) -> Option<BooleanOp> {
+/// The operation that the form `code` of an extrusion object of `class`
+/// states, and whether the code also occurs on objects of the other
+/// operation, so that the operation is the likely reading only.
+fn extrusion_operation(class: Option<&str>, code: u32) -> Option<(BooleanOp, bool)> {
     match (class, code) {
-        (Some("moExtrusion_c"), 1 | 4 | 82) | (Some("moICE_c"), 6 | 21 | 0x3ee4_f8b5) | (_, 3) => {
-            Some(BooleanOp::Join)
+        (Some("moExtrusion_c"), _) | (Some("moICE_c"), 0x3ee4_f8b5) | (_, 3) => {
+            Some((BooleanOp::Join, false))
         }
-        (Some("moICE_c"), 0 | 1 | 2 | 5 | 7 | 10 | 14 | 15 | 22_993) => Some(BooleanOp::Cut),
+        (None | Some("moCut_c" | "moICE_c"), 11)
+        | (Some("moICE_c"), 0 | 2 | 5 | 7 | 10 | 14 | 15 | 22_993) => Some((BooleanOp::Cut, false)),
+        (Some("moICE_c"), 1) => Some((BooleanOp::Cut, true)),
         _ => None,
     }
 }
@@ -267,16 +272,20 @@ fn inline_operation_fields(
                         ..sparse_tr::OPTIONAL_IDENTITY - sparse_tr::SPARSE_ZERO_PREFIX]
                         != [0, 0]
                     && suffix[sparse_tr::OPTIONAL_IDENTITY - sparse_tr::SPARSE_ZERO_PREFIX
-                        ..sparse_tr::ZERO_BEFORE_FINAL_TOKEN - sparse_tr::SPARSE_ZERO_PREFIX]
+                        ..sparse_tr::SUPPRESSED - sparse_tr::SPARSE_ZERO_PREFIX]
                         != [0xff; 4]
-                    // The common sparse form places its second token at +38.
-                    // Older files use u64(1) in the otherwise-zero field at +30.
-                    && (suffix[sparse_tr::ZERO_BEFORE_FINAL_TOKEN - sparse_tr::SPARSE_ZERO_PREFIX
+                    // The u16 at +30 is the suppression flag of the lane's
+                    // configuration; the second token is at +38.
+                    && matches!(
+                        View::u16_le_at(
+                            suffix,
+                            sparse_tr::SUPPRESSED - sparse_tr::SPARSE_ZERO_PREFIX
+                        ),
+                        Some(0 | 1)
+                    )
+                    && suffix[sparse_tr::ZERO_AFTER_FLAG - sparse_tr::SPARSE_ZERO_PREFIX
                         ..sparse_tr::FINAL_TOKEN - sparse_tr::SPARSE_ZERO_PREFIX]
-                        == [0; 8]
-                        || suffix[sparse_tr::ZERO_BEFORE_FINAL_TOKEN - sparse_tr::SPARSE_ZERO_PREFIX
-                            ..sparse_tr::FINAL_TOKEN - sparse_tr::SPARSE_ZERO_PREFIX]
-                            == [1, 0, 0, 0, 0, 0, 0, 0])
+                        == [0; 6]
                     && suffix[sparse_tr::FINAL_TOKEN - sparse_tr::SPARSE_ZERO_PREFIX..]
                         != [0, 0])
                     // A compact continuation retains a secondary family word
@@ -365,13 +374,14 @@ pub(crate) fn ambiguous_thin_join_operation(
 }
 
 /// The operation that the lanes state of the extrusion `record`, which
-/// replaces a join by default only where its trailer is complete.
+/// replaces a join by default only where its trailer is complete, and whether
+/// a lane states it by a form code that also occurs on the other operation.
 fn lane_operation(
     record: &Feature,
     lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
     form_padding: Option<usize>,
     default_join: bool,
-) -> Option<BooleanOp> {
+) -> Option<(BooleanOp, bool)> {
     if ambiguous_thin_join_operation(record, lane_names) {
         return None;
     }
@@ -383,7 +393,7 @@ fn lane_operation(
         if let Some(operation) = feature_inline_operation(lane, name).filter(|operation| {
             *operation != BooleanOp::Join || inline_join_has_class_scope(record, lane, name)
         }) {
-            return Some(operation);
+            return Some((operation, false));
         }
         if default_join {
             return None;
@@ -394,10 +404,13 @@ fn lane_operation(
             feature_operation_code(lane, name, class, form_padding)?,
         )
     });
-    let first = operations.next()?;
+    let (first, mut assumed) = operations.next()?;
     operations
-        .all(|operation| operation == first)
-        .then_some(first)
+        .all(|(operation, lane_assumed)| {
+            assumed |= lane_assumed;
+            operation == first
+        })
+        .then_some((first, assumed))
 }
 
 /// The operation that the extrusion `record` of the history `records`, or its
@@ -408,17 +421,20 @@ pub(crate) fn extrusion_operation_of(
     lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
     form_padding: Option<usize>,
 ) -> Option<BooleanOp> {
-    extrude_feature_op(record)
-        .or_else(|| extrusion_lane_operation_of(record, records, lane_names, form_padding))
+    extrude_feature_op(record).or_else(|| {
+        extrusion_lane_operation_of(record, records, lane_names, form_padding)
+            .map(|(operation, _)| operation)
+    })
 }
 
-/// An operation established by a lane, excluding the history type token.
+/// An operation established by a lane, excluding the history type token, and
+/// whether a form code that also occurs on the other operation states it.
 pub(crate) fn extrusion_lane_operation_of(
     record: &Feature,
     records: &[Feature],
     lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
     form_padding: Option<usize>,
-) -> Option<BooleanOp> {
+) -> Option<(BooleanOp, bool)> {
     lane_operation(
         record,
         lane_names,

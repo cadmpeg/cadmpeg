@@ -310,7 +310,8 @@ pub(crate) fn bind_face_facts(
             .filter(|face| emitted_faces.contains_key(face.as_str()))
             .map(|face| face.as_str().to_owned());
     }
-    for (owner, values) in attrib::unique_payloads(std::mem::take(&mut entity_facts.face_payloads))
+    for (owner, values) in
+        attrib::distinct_payloads(std::mem::take(&mut entity_facts.face_payloads))
     {
         if let Some(face) = emitted_faces.get(id_face(owner).as_str()) {
             extras.native_face_identities.push(attrib::NativeIdentity {
@@ -335,7 +336,7 @@ pub(crate) fn bind_face_facts(
         let Some(face) = emitted_faces.get(id_face(atom.face_attr).as_str()) else {
             continue;
         };
-        if bound_faces.insert(atom.face_attr) {
+        if bound_faces.insert((atom.face_attr, identity.clone())) {
             extras.face_atoms.push(attrib::FaceAtom {
                 face: (*face).clone(),
                 identity,

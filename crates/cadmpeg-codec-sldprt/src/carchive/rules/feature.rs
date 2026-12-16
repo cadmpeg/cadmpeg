@@ -81,6 +81,11 @@ const FOLDER_FLAG: u16 = 1;
 /// The i32 `-1` that the tail of a handle block after a vertex reference can start with.
 const END_HANDLE_MINUS_ONE: [u8; 4] = [0xff; 4];
 
+/// The twelve bytes after the inputs of a feature that the lane's
+/// configuration suppresses: a u32 `0`, the suppression flag `1`, a u16 `0`
+/// and a u32 `0` (`sldprt.md` §2.3).
+const SUPPRESSED_HEAD: [u8; 12] = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
+
 /// The length of the handle block that stands at `at` between a vertex reference of a plane by references and the
 /// object of the next reference: the block, its optional i32 `-1`, its zero bytes and its f64. `None` when no such
 /// block stands there or no object follows it.
@@ -1780,7 +1785,7 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
                 })
             {
                 12
-            } else if reader.eq(reader.p, &[0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0])
+            } else if reader.eq(reader.p, &SUPPRESSED_HEAD)
                 && tailat(reader, reader.p + 12 + 35)?.is_some()
             {
                 if EXTRUDE.contains(&class) {
@@ -8028,7 +8033,7 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
         reader.p = at;
     }
     reader.ptr(Some(PMARK))?;
-    let data_header = hole_data::read_header(reader)?;
+    hole_data::read_header(reader)?;
     reader.cstring()?;
     reader.cstring()?;
     reader.u32()?;
@@ -8046,7 +8051,9 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     reader.u32()?;
     reader.u32()?;
     reader.cstring()?;
-    reader.expect_zeros(4, "hole list u32 0")?;
+    if !matches!(reader.u32()?, 0 | 2) {
+        return Err(bad("hole list word"));
+    }
     let n2 = reader.u32()?;
     if n2 > 4096 {
         return Err(bad("hole instance count"));
@@ -8082,8 +8089,6 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
         ("type", V::from(ftype)),
         ("size", V::from(size)),
         ("description", V::from(desc)),
-        ("diameter", V::from(data_header.diameter)),
-        ("header_native", V::Bytes(data_header.native.to_vec())),
         ("catalog_native", V::Bytes(catalog_data.to_vec())),
         ("instances", list(inst)),
     ]))

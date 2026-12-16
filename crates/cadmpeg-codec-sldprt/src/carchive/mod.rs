@@ -131,6 +131,8 @@ pub(crate) struct PatternSeeds {
     pub(crate) body_carrier: Option<reader::PatternBodyCarrier>,
     /// The feature source id of the mirror pattern's `moCompRefPlane_c`.
     pub(crate) mirror_plane: Option<u32>,
+    /// A linear pattern's reverse flags, first and second direction.
+    pub(crate) reverse: Option<[bool; 2]>,
 }
 
 /// The seeds of `lists`, named through `positions` and `names`.
@@ -160,6 +162,7 @@ fn pattern_seeds(
             axis_reference: list.axis_reference,
             body_carrier: list.body_carrier.clone(),
             mirror_plane: list.mirror_plane.and_then(|plane| plane.feature),
+            reverse: list.reverse,
         })
         .collect()
 }
