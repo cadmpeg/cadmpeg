@@ -15,8 +15,12 @@ use crate::kernel_header::RefWidth;
 use crate::stream_error::{StreamError, StreamFailure, StreamFormat};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use std::borrow::Cow;
-use std::sync::Arc;
+use std::borrow::{Borrow, Cow};
+use std::cmp::Ordering;
+use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::ops::Deref;
+use std::sync::{Arc, OnceLock};
 
 pub(crate) fn int_le_at(bytes: &[u8], offset: usize, width: RefWidth) -> Option<i64> {
     match width {
@@ -158,10 +162,282 @@ pub enum Token {
     /// `0x0d` identifier inside a record payload: the terminal component of a
     /// subtype definition's name chain, e.g. `nubs` in a B-spline cache or
     /// `exactcur` in a legacy intcurve construction.
-    Ident(String),
+    Ident(SymStr),
     /// `0x0e` sub-identifier inside a record payload: a non-terminal component
     /// of a subtype definition's name chain, e.g. `full` preceding `nubs`.
-    SubIdent(String),
+    SubIdent(SymStr),
+}
+
+/// Chunk target for slab-backed [`TokenSlice`] allocation during SAB framing.
+pub const SLAB_CHUNK_TOKENS: usize = 4096;
+
+#[derive(Debug, Clone)]
+enum SymInner {
+    Static(&'static str),
+    Owned(Box<str>),
+}
+
+/// Interned identifier string for [`Token::Ident`] and [`Token::SubIdent`].
+///
+/// Known ACIS/ASM identifier tokens share static strings without heap
+/// allocation; uncommon names store an exact-fit boxed string.
+#[derive(Debug, Clone)]
+pub struct SymStr(SymInner);
+
+impl SymStr {
+    /// Intern `s` against the static ASM/ACIS identifier table or box it.
+    #[must_use]
+    pub fn intern(s: &str) -> Self {
+        if let Some(static_str) = static_ident(s) {
+            Self(SymInner::Static(static_str))
+        } else {
+            Self(SymInner::Owned(Box::from(s)))
+        }
+    }
+
+    /// Borrow as `&str`.
+    #[inline]
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match &self.0 {
+            SymInner::Static(s) => s,
+            SymInner::Owned(s) => s,
+        }
+    }
+}
+
+fn static_ident(s: &str) -> Option<&'static str> {
+    match s {
+        "nubs" => Some("nubs"),
+        "nurbs" => Some("nurbs"),
+        "full" => Some("full"),
+        "summary" => Some("summary"),
+        "forward" => Some("forward"),
+        "reversed" => Some("reversed"),
+        "forward_v" => Some("forward_v"),
+        "reversed_v" => Some("reversed_v"),
+        "single" => Some("single"),
+        "double" => Some("double"),
+        "unknown" => Some("unknown"),
+        "in" => Some("in"),
+        "out" => Some("out"),
+        "both" => Some("both"),
+        "free" => Some("free"),
+        "connected" => Some("connected"),
+        "unconnected" => Some("unconnected"),
+        "open" => Some("open"),
+        "closed" => Some("closed"),
+        "periodic" => Some("periodic"),
+        "non_periodic" => Some("non_periodic"),
+        "null_bs" => Some("null_bs"),
+        "nil" => Some("nil"),
+        "null" => Some("null"),
+        "none" => Some("none"),
+        "T" => Some("T"),
+        "F" => Some("F"),
+        "I" => Some("I"),
+        "true" => Some("true"),
+        "false" => Some("false"),
+        "exactcur" => Some("exactcur"),
+        "intcur" => Some("intcur"),
+        "lawintcur" => Some("lawintcur"),
+        "parcur" => Some("parcur"),
+        "projcur" => Some("projcur"),
+        "compcur" => Some("compcur"),
+        "surfintcur" => Some("surfintcur"),
+        "ss_int_cur" => Some("ss_int_cur"),
+        "pcur" => Some("pcur"),
+        "spl_sur" => Some("spl_sur"),
+        "rot_sur" => Some("rot_sur"),
+        "skin_sur" => Some("skin_sur"),
+        "sweep_sur" => Some("sweep_sur"),
+        "offset_sur" => Some("offset_sur"),
+        "blend_sur" => Some("blend_sur"),
+        "pipe_sur" => Some("pipe_sur"),
+        "cone" => Some("cone"),
+        "plane" => Some("plane"),
+        "sphere" => Some("sphere"),
+        "torus" => Some("torus"),
+        "straight" => Some("straight"),
+        "ellipse" => Some("ellipse"),
+        "helix" => Some("helix"),
+        "helix_cur" => Some("helix_cur"),
+        "bs2" => Some("bs2"),
+        "bs3" => Some("bs3"),
+        "same" => Some("same"),
+        "opposite" => Some("opposite"),
+        "positive" => Some("positive"),
+        "negative" => Some("negative"),
+        "approx" => Some("approx"),
+        "exact" => Some("exact"),
+        "manifold" => Some("manifold"),
+        "non_manifold" => Some("non_manifold"),
+        "solid" => Some("solid"),
+        "sheet" => Some("sheet"),
+        "body" => Some("body"),
+        "lump" => Some("lump"),
+        "shell" => Some("shell"),
+        "subshell" => Some("subshell"),
+        "face" => Some("face"),
+        "loop" => Some("loop"),
+        "wire" => Some("wire"),
+        "coedge" => Some("coedge"),
+        "edge" => Some("edge"),
+        "vertex" => Some("vertex"),
+        "point" => Some("point"),
+        "transform" => Some("transform"),
+        "wcs" => Some("wcs"),
+        "eyepoint" => Some("eyepoint"),
+        "curve" => Some("curve"),
+        "surface" => Some("surface"),
+        "attrib" => Some("attrib"),
+        "entity" => Some("entity"),
+        "copy" => Some("copy"),
+        "merge" => Some("merge"),
+        "split" => Some("split"),
+        "delete" => Some("delete"),
+        "create" => Some("create"),
+        "modify" => Some("modify"),
+        "delta" => Some("delta"),
+        "state" => Some("state"),
+        "history" => Some("history"),
+        "default" => Some("default"),
+        "all" => Some("all"),
+        "any" => Some("any"),
+        "u" => Some("u"),
+        "v" => Some("v"),
+        _ => None,
+    }
+}
+
+impl Deref for SymStr {
+    type Target = str;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.as_str()
+    }
+}
+
+impl AsRef<str> for SymStr {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl Borrow<str> for SymStr {
+    #[inline]
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl fmt::Display for SymStr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl PartialEq for SymStr {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for SymStr {}
+
+impl PartialEq<str> for SymStr {
+    #[inline]
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for SymStr {
+    #[inline]
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<String> for SymStr {
+    #[inline]
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl PartialEq<SymStr> for str {
+    #[inline]
+    fn eq(&self, other: &SymStr) -> bool {
+        self == other.as_str()
+    }
+}
+
+impl PartialEq<SymStr> for &str {
+    #[inline]
+    fn eq(&self, other: &SymStr) -> bool {
+        *self == other.as_str()
+    }
+}
+
+impl PartialEq<SymStr> for String {
+    #[inline]
+    fn eq(&self, other: &SymStr) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl PartialOrd for SymStr {
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for SymStr {
+    #[inline]
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+impl Hash for SymStr {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
+    }
+}
+
+impl From<&str> for SymStr {
+    #[inline]
+    fn from(value: &str) -> Self {
+        Self::intern(value)
+    }
+}
+
+impl From<String> for SymStr {
+    #[inline]
+    fn from(value: String) -> Self {
+        if let Some(static_str) = static_ident(&value) {
+            Self(SymInner::Static(static_str))
+        } else {
+            Self(SymInner::Owned(value.into_boxed_str()))
+        }
+    }
+}
+
+impl From<Box<str>> for SymStr {
+    #[inline]
+    fn from(value: Box<str>) -> Self {
+        if let Some(static_str) = static_ident(&value) {
+            Self(SymInner::Static(static_str))
+        } else {
+            Self(SymInner::Owned(value))
+        }
+    }
 }
 
 impl Token {
@@ -177,6 +453,256 @@ impl Token {
     }
 }
 
+/// Shared, slab-backed slice of [`Token`] values with precomputed summary flags.
+#[derive(Debug, Clone)]
+pub struct TokenSlice {
+    slab: Arc<[Token]>,
+    start: u32,
+    len: u32,
+    flags: u8,
+}
+
+impl TokenSlice {
+    /// Bit flag: contains at least one [`Token::SubtypeOpen`].
+    pub const FLAG_HAS_SUBTYPE_OPEN: u8 = 1 << 0;
+    /// Bit flag: contains `nubs` or `nurbs` as a [`Token::Ident`].
+    pub const FLAG_HAS_BSPLINE_MARKER: u8 = 1 << 1;
+    /// Bit flag: contains at least one [`Token::Ident`] or [`Token::SubIdent`].
+    pub const FLAG_HAS_PAYLOAD_IDENT: u8 = 1 << 2;
+    /// Bit flag: contains at least one non-null [`Token::Ref`] (`>= 0`).
+    pub const FLAG_HAS_REF: u8 = 1 << 3;
+    /// Bit flag: contains no payload identifier tokens (chunks equal raw slice).
+    pub const FLAG_FLAT_CHUNKS: u8 = 1 << 4;
+
+    /// Empty token slice sharing a single static slab allocation.
+    #[must_use]
+    pub fn empty() -> Self {
+        static EMPTY: OnceLock<Arc<[Token]>> = OnceLock::new();
+        let slab = EMPTY.get_or_init(|| Arc::from([])).clone();
+        Self {
+            slab,
+            start: 0,
+            len: 0,
+            flags: Self::FLAG_FLAT_CHUNKS,
+        }
+    }
+
+    /// Compute the summary flags for a slice of tokens.
+    #[must_use]
+    pub fn compute_flags(tokens: &[Token]) -> u8 {
+        let mut flags = 0_u8;
+        for token in tokens {
+            match token {
+                Token::SubtypeOpen => flags |= Self::FLAG_HAS_SUBTYPE_OPEN,
+                Token::Ident(name) => {
+                    flags |= Self::FLAG_HAS_PAYLOAD_IDENT;
+                    if name == "nubs" || name == "nurbs" {
+                        flags |= Self::FLAG_HAS_BSPLINE_MARKER;
+                    }
+                }
+                Token::SubIdent(_) => flags |= Self::FLAG_HAS_PAYLOAD_IDENT,
+                Token::Ref(v) if *v >= 0 => flags |= Self::FLAG_HAS_REF,
+                _ => {}
+            }
+        }
+        if flags & Self::FLAG_HAS_PAYLOAD_IDENT == 0 {
+            flags |= Self::FLAG_FLAT_CHUNKS;
+        }
+        flags
+    }
+
+    /// Build a [`TokenSlice`] referencing `[start..start + len]` inside `slab`
+    /// with precomputed `flags`.
+    #[must_use]
+    pub(crate) fn from_slab_parts(slab: Arc<[Token]>, start: u32, len: u32, flags: u8) -> Self {
+        Self {
+            slab,
+            start,
+            len,
+            flags,
+        }
+    }
+
+    /// Build an owned [`TokenSlice`] from a `Vec<Token>`.
+    #[must_use]
+    pub fn from_vec(tokens: Vec<Token>) -> Self {
+        if tokens.is_empty() {
+            return Self::empty();
+        }
+        let Ok(len) = u32::try_from(tokens.len()) else {
+            return Self::empty();
+        };
+        let flags = Self::compute_flags(&tokens);
+        Self {
+            slab: Arc::from(tokens),
+            start: 0,
+            len,
+            flags,
+        }
+    }
+
+    /// Return the underlying slice of tokens.
+    #[inline]
+    #[must_use]
+    pub fn as_slice(&self) -> &[Token] {
+        let start = usize::try_from(self.start).unwrap_or(0);
+        let len = usize::try_from(self.len).unwrap_or(0);
+        let Some(end) = start.checked_add(len) else {
+            return &[];
+        };
+        self.slab.get(start..end).unwrap_or(&[])
+    }
+
+    /// Whether two [`TokenSlice`] values point to the exact same slab range.
+    #[inline]
+    #[must_use]
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.slab, &other.slab) && self.start == other.start && self.len == other.len
+    }
+
+    /// Precomputed token summary flags.
+    #[inline]
+    #[must_use]
+    pub fn flags(&self) -> u8 {
+        self.flags
+    }
+
+    /// Whether the slice contains any [`Token::SubtypeOpen`].
+    #[inline]
+    #[must_use]
+    pub fn has_subtype_open(&self) -> bool {
+        self.flags & Self::FLAG_HAS_SUBTYPE_OPEN != 0
+    }
+
+    /// Whether the slice contains a `nubs` or `nurbs` payload identifier.
+    #[inline]
+    #[must_use]
+    pub fn has_bspline_marker(&self) -> bool {
+        self.flags & Self::FLAG_HAS_BSPLINE_MARKER != 0
+    }
+
+    /// Whether the slice contains any payload identifier token.
+    #[inline]
+    #[must_use]
+    pub fn has_payload_ident(&self) -> bool {
+        self.flags & Self::FLAG_HAS_PAYLOAD_IDENT != 0
+    }
+
+    /// Whether the slice contains any non-null [`Token::Ref`] (`>= 0`).
+    #[inline]
+    #[must_use]
+    pub fn has_ref(&self) -> bool {
+        self.flags & Self::FLAG_HAS_REF != 0
+    }
+
+    /// Whether every token in the slice is a value chunk (no payload idents).
+    #[inline]
+    #[must_use]
+    pub fn has_flat_chunks(&self) -> bool {
+        self.flags & Self::FLAG_FLAT_CHUNKS != 0
+    }
+
+    /// Mutate tokens in a unique buffer and recompute [`Self::flags`].
+    pub fn with_mut<R>(&mut self, f: impl FnOnce(&mut [Token]) -> R) -> R {
+        let len = usize::try_from(self.len).unwrap_or(0);
+        if self.start == 0 && len == self.slab.len() {
+            if let Some(owned) = Arc::get_mut(&mut self.slab) {
+                let result = f(owned);
+                self.flags = Self::compute_flags(owned);
+                return result;
+            }
+        }
+        let mut copied = self.as_slice().to_vec();
+        let result = f(&mut copied);
+        *self = Self::from_vec(copied);
+        result
+    }
+}
+
+impl Deref for TokenSlice {
+    type Target = [Token];
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.as_slice()
+    }
+}
+
+impl AsRef<[Token]> for TokenSlice {
+    #[inline]
+    fn as_ref(&self) -> &[Token] {
+        self.as_slice()
+    }
+}
+
+impl Default for TokenSlice {
+    #[inline]
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+impl PartialEq for TokenSlice {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.ptr_eq(other) || self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for TokenSlice {}
+
+impl From<Vec<Token>> for TokenSlice {
+    #[inline]
+    fn from(tokens: Vec<Token>) -> Self {
+        Self::from_vec(tokens)
+    }
+}
+
+impl From<&[Token]> for TokenSlice {
+    #[inline]
+    fn from(tokens: &[Token]) -> Self {
+        if tokens.is_empty() {
+            return Self::empty();
+        }
+        let Ok(len) = u32::try_from(tokens.len()) else {
+            return Self::empty();
+        };
+        let flags = Self::compute_flags(tokens);
+        Self {
+            slab: Arc::from(tokens),
+            start: 0,
+            len,
+            flags,
+        }
+    }
+}
+
+impl From<Arc<[Token]>> for TokenSlice {
+    #[inline]
+    fn from(slab: Arc<[Token]>) -> Self {
+        if slab.is_empty() {
+            return Self::empty();
+        }
+        let Ok(len) = u32::try_from(slab.len()) else {
+            return Self::empty();
+        };
+        let flags = Self::compute_flags(&slab);
+        Self {
+            slab,
+            start: 0,
+            len,
+            flags,
+        }
+    }
+}
+
+impl FromIterator<Token> for TokenSlice {
+    #[inline]
+    fn from_iter<T: IntoIterator<Item = Token>>(iter: T) -> Self {
+        Self::from_vec(iter.into_iter().collect())
+    }
+}
+
 /// One framed record: its `RecordTable` index, assembled name, payload tokens
 /// (the tokens after the name chain), and byte extent within the stream.
 #[derive(Debug, Clone)]
@@ -187,7 +713,7 @@ pub struct Record {
     pub name: String,
 
     /// Payload tokens following the name chain (subtype delimiters included).
-    pub tokens: Arc<[Token]>,
+    pub tokens: TokenSlice,
     /// Byte offset of the record's first name-chain tag in the stream.
     pub offset: usize,
     /// Byte length of the record including its terminator.
@@ -221,13 +747,20 @@ impl Record {
     /// and without named subtypes.
     #[inline]
     pub fn chunk(&self, i: usize) -> Option<&Token> {
-        self.chunks().nth(i)
+        if self.tokens.has_flat_chunks() {
+            self.tokens.get(i)
+        } else {
+            self.chunks().nth(i)
+        }
     }
 
     /// The `chunk[i]` as a non-null entity reference index. Returns `None` for a
     /// null reference (`-1`) or a non-reference token.
     #[inline]
     pub fn ref_at(&self, i: usize) -> Option<i64> {
+        if !self.tokens.has_ref() {
+            return None;
+        }
         match self.chunk(i) {
             Some(Token::Ref(v)) if *v >= 0 => Some(*v),
             _ => None,
@@ -243,8 +776,13 @@ impl Record {
 
     /// Number of payload value tokens: the length of the stream that
     /// `chunk[i]` indexes.
+    #[inline]
     pub fn chunk_len(&self) -> usize {
-        self.chunks().count()
+        if self.tokens.has_flat_chunks() {
+            self.tokens.len()
+        } else {
+            self.chunks().count()
+        }
     }
 
     /// The record's bytes in `stream`, the bytes it was framed in.
@@ -398,11 +936,11 @@ pub(crate) fn lex_payload(
         tokens.push(match lexed {
             Lexed::Value(token) => token,
             Lexed::Ident(name) => match name.text() {
-                Ok(name) => Token::Ident(name.to_owned()),
+                Ok(name) => Token::Ident(SymStr::intern(name)),
                 Err(_) => break,
             },
             Lexed::SubIdent(name) => match name.text() {
-                Ok(name) => Token::SubIdent(name.to_owned()),
+                Ok(name) => Token::SubIdent(SymStr::intern(name)),
                 Err(_) => break,
             },
             Lexed::Str(value) => Token::Str(value.into_owned()),
@@ -948,6 +1486,8 @@ fn frame_impl_wide<const WIDE: bool>(
 
     let mut name_parts: Vec<&str> = Vec::with_capacity(8);
     let mut tokens: Vec<Token> = Vec::with_capacity(32);
+    let mut slab_buf: Vec<Token> = Vec::with_capacity(SLAB_CHUNK_TOKENS);
+    let mut pending: Vec<PendingRecord> = Vec::with_capacity(256);
     let mut embedded_history_parts: Vec<&str> = Vec::new();
     let mut max_guards = Vec::new();
     while pos < limit {
@@ -1000,8 +1540,7 @@ fn frame_impl_wide<const WIDE: bool>(
                         embedded_history_name = Some(embedded_history_parts.join("-"));
                     }
                     payload_start = false;
-                    let owned = identifier.to_owned();
-                    tokens.push(Token::Ident(owned));
+                    tokens.push(Token::Ident(SymStr::intern(identifier)));
                 }
                 Lexed::SubIdent(identifier) => {
                     let identifier = names.resolve(identifier, token_offset)?;
@@ -1010,8 +1549,7 @@ fn frame_impl_wide<const WIDE: bool>(
                     } else {
                         payload_start = false;
                     }
-                    let owned = identifier.to_owned();
-                    tokens.push(Token::SubIdent(owned));
+                    tokens.push(Token::SubIdent(SymStr::intern(identifier)));
                 }
                 Lexed::Str(value) => {
                     payload_start = false;
@@ -1069,24 +1607,91 @@ fn frame_impl_wide<const WIDE: bool>(
             )
             .map_err(StreamFailure::from_operation)?;
         }
-        let record_tokens: std::sync::Arc<[Token]> = tokens.drain(..).collect();
-        if tokens.capacity() > 4096 {
-            tokens = Vec::with_capacity(32);
+        let byte_len = pos - rec_start;
+        if tokens.is_empty() {
+            flush_slab(&mut slab_buf, &mut pending, &mut records);
+            records.push(Record {
+                index,
+                name,
+                tokens: TokenSlice::empty(),
+                offset: rec_start,
+                len: byte_len,
+            });
+        } else if tokens.len() >= SLAB_CHUNK_TOKENS {
+            flush_slab(&mut slab_buf, &mut pending, &mut records);
+            let record_tokens = TokenSlice::from_vec(std::mem::take(&mut tokens));
+            if tokens.capacity() > SLAB_CHUNK_TOKENS {
+                tokens = Vec::with_capacity(32);
+            }
+            records.push(Record {
+                index,
+                name,
+                tokens: record_tokens,
+                offset: rec_start,
+                len: byte_len,
+            });
+        } else {
+            let fits_slab = slab_buf
+                .len()
+                .checked_add(tokens.len())
+                .is_some_and(|total| total <= SLAB_CHUNK_TOKENS);
+            if !slab_buf.is_empty() && !fits_slab {
+                flush_slab(&mut slab_buf, &mut pending, &mut records);
+            }
+            let start_u32 = u32::try_from(slab_buf.len()).unwrap_or(0);
+            let len_u32 = u32::try_from(tokens.len()).unwrap_or(0);
+            let flags = TokenSlice::compute_flags(&tokens);
+            slab_buf.append(&mut tokens);
+            pending.push(PendingRecord {
+                index,
+                name,
+                start: start_u32,
+                len: len_u32,
+                flags,
+                offset: rec_start,
+                byte_len,
+            });
         }
         if name_parts.capacity() > 64 {
             name_parts = Vec::with_capacity(8);
         }
-        records.push(Record {
-            index,
-            name,
-            tokens: record_tokens,
-            offset: rec_start,
-            len: pos - rec_start,
-        });
         index += 1;
     }
+    flush_slab(&mut slab_buf, &mut pending, &mut records);
 
     Ok(records)
+}
+
+struct PendingRecord {
+    index: usize,
+    name: String,
+    start: u32,
+    len: u32,
+    flags: u8,
+    offset: usize,
+    byte_len: usize,
+}
+
+fn flush_slab(
+    slab_buf: &mut Vec<Token>,
+    pending: &mut Vec<PendingRecord>,
+    records: &mut Vec<Record>,
+) {
+    if pending.is_empty() {
+        slab_buf.clear();
+        return;
+    }
+    let slab: Arc<[Token]> = slab_buf.drain(..).collect();
+    for item in pending.drain(..) {
+        let tokens = TokenSlice::from_slab_parts(slab.clone(), item.start, item.len, item.flags);
+        records.push(Record {
+            index: item.index,
+            name: item.name,
+            tokens,
+            offset: item.offset,
+            len: item.byte_len,
+        });
+    }
 }
 
 #[cfg(test)]
@@ -1550,8 +2155,8 @@ mod tests {
             [
                 super::Token::True,
                 super::Token::SubtypeOpen,
-                super::Token::SubIdent("full".to_string()),
-                super::Token::Ident("nubs".to_string()),
+                super::Token::SubIdent("full".into()),
+                super::Token::Ident("nubs".into()),
                 super::Token::Double(1.5),
                 super::Token::SubtypeClose,
                 super::Token::False,
@@ -2657,5 +3262,63 @@ mod tests {
             };
             assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
         }
+    }
+
+    #[test]
+    fn slab_token_slice_chunks_above_4096_and_with_mut_recomputes_flags() {
+        let ref_width = RefWidth::Four;
+        let mut bytes = Vec::new();
+        let push_int = |buf: &mut Vec<u8>, tag: u8, v: i32| {
+            buf.push(tag);
+            buf.extend_from_slice(&v.to_le_bytes());
+        };
+        // Frame 500 records of 10 int tokens each (= 5000 tokens, crossing SLAB_CHUNK_TOKENS = 4096).
+        for rec in 0..500_i32 {
+            bytes.extend_from_slice(b"\x0d\x04face");
+            for k in 0..10_i32 {
+                push_int(&mut bytes, 0x04, rec * 10 + k);
+            }
+            bytes.push(0x11);
+        }
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy)
+            .expect("stream fits service limits");
+        let mut framed = frame_stream(&ctx, &bytes, 0, bytes.len(), ref_width, None)
+            .expect("500 records frame cleanly");
+        assert_eq!(framed.len(), 500);
+        assert!(framed[0].tokens.has_flat_chunks());
+        assert!(!framed[0].tokens.has_ref());
+        assert_eq!(framed[0].chunk_len(), 10);
+        assert_eq!(framed[0].chunk(9), Some(&Token::Long(9)));
+        assert_eq!(framed[499].chunk(9), Some(&Token::Long(4999)));
+
+        // Records within the first slab share an Arc<[Token]>, while records past 4096 move to a new slab.
+        assert!(std::sync::Arc::ptr_eq(
+            &framed[0].tokens.slab,
+            &framed[408].tokens.slab
+        ));
+        assert!(!std::sync::Arc::ptr_eq(
+            &framed[0].tokens.slab,
+            &framed[499].tokens.slab
+        ));
+
+        // Mutating record 0 via with_mut detaches only record 0 and recomputes flags.
+        framed[0].tokens.with_mut(|slice| {
+            slice[0] = Token::Ref(7);
+            slice[1] = Token::Ident("nurbs".into());
+        });
+        assert!(framed[0].tokens.has_ref());
+        assert!(framed[0].tokens.has_payload_ident());
+        assert!(framed[0].tokens.has_bspline_marker());
+        assert!(!framed[0].tokens.has_flat_chunks());
+        assert_eq!(framed[0].ref_at(0), Some(7));
+        assert_eq!(framed[0].chunk_len(), 9);
+        assert_eq!(framed[0].chunk(0), Some(&Token::Ref(7)));
+        assert_eq!(framed[0].chunk(1), Some(&Token::Long(2)));
+        // Sibling record 1 remains unchanged on the original slab.
+        assert!(framed[1].tokens.has_flat_chunks());
+        assert!(!framed[1].tokens.has_ref());
+        assert_eq!(framed[1].chunk(0), Some(&Token::Long(10)));
     }
 }
