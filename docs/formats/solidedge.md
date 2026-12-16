@@ -539,7 +539,9 @@ A `CLSID_JMHolePropData` object stores:
 A hole of type `3` is threaded with the stored thread. A hole of another
 type can keep thread values from an earlier type; they do not apply. The
 thread depth at offset 92 is stored for every hole type. It does not change
-the solid.
+the solid. The field that stores the thread depth method is not known
+(DR-1027). The decoder states the depth as a blind thread length and reports
+`feature.thread-depth-assumed`.
 
 A hole of type `0` can store a counterbore diameter and depth at offsets 20
 and 28. They do not apply, and the hole removes a bore only.
@@ -1518,7 +1520,8 @@ The slots from offset 492 on are 24 bytes later where the extent kind is
 `138`, `139` or `140`. The slots at offsets 832, 860 and 888 are
 those of the extent kind `134` layout; where the extent kind is `138`, `139`
 or `140` the bend method, bend deduction and bend allowance slots lie at
-offsets 876, 904 and 932. The feature holds one edge. A flange
+offsets 876, 904 and 932, and where it is `135` at offsets 856, 884 and 912.
+The feature holds one edge. A flange
 that follows another flange in the part names that flange at offset 40.
 
 The extent kind is `134` for the full length of the edge and `135` for a
@@ -1583,6 +1586,8 @@ relation object for its bend-method variable and none for the variable of that
 method (neutral factor, bend deduction or bend allowance); the relation
 objects of its other variables remain. Its variable of the selected method
 holds the value of the flange, and the document variable keeps its own value.
+The decoder states that method and value as native options of the flange and
+reports `sheet-metal.bend-value-unstated`.
 
 A `JMBendTable` object stores 362 bytes and one 93-byte record per bend. In
 record `k`, the `f64` at object offset 374 + 93`k` is the inside bend radius
