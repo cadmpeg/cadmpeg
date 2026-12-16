@@ -238,6 +238,11 @@ impl<'a> Cursor<'a> {
                 Some(b'\'') => {
                     self.bump();
                     if self.peek() == Some(b'\'') {
+                        if out.len() >= MAX_STRING_OCTETS {
+                            return Err(CodecError::malformed(
+                                "STEP_DATA escaped string exceeds MAX_STRING_OCTETS",
+                            ));
+                        }
                         out.push(b'\'');
                         self.bump();
                     } else {
@@ -335,7 +340,10 @@ impl<'a> Cursor<'a> {
     /// The partial records of a complex instance after its opening
     /// parenthesis, through the closing one. A partial record is a name and
     /// its parenthesized arguments, and the records have no separator.
-    fn partial_records(&mut self) -> Result<Vec<(String, Vec<Value>)>, CodecError> {
+    fn partial_records(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Vec<(String, Vec<Value>)>, CodecError> {
         let mut parts = Vec::new();
         loop {
             self.skip_space();
@@ -347,6 +355,12 @@ impl<'a> Cursor<'a> {
                 Some(byte) if byte.is_ascii_alphabetic() => {
                     let name = self.word().to_owned();
                     self.require(b'(', "the arguments of a partial record")?;
+                    if parts.len() >= MAX_INSTANCE_PARAMETERS {
+                        return Err(CodecError::malformed(
+                            "STEP_DATA complex instance exceeds MAX_INSTANCE_PARAMETERS partial records",
+                        ));
+                    }
+                    ctx.charge_entities(1, "admit STEP_DATA partial record")?;
                     parts.push((name, self.list(0)?));
                 }
                 _ => {
@@ -454,7 +468,7 @@ pub(crate) fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Part21, Cod
                 cursor.parameters = 0;
                 let (name, args, parts) = if cursor.peek() == Some(b'(') {
                     cursor.bump();
-                    (String::new(), Vec::new(), cursor.partial_records()?)
+                    (String::new(), Vec::new(), cursor.partial_records(ctx)?)
                 } else {
                     let name = cursor.word().to_owned();
                     cursor.require(b'(', "the arguments of an instance")?;
@@ -647,6 +661,26 @@ mod tests {
             assert!(parse(ctx, split.as_bytes()).is_err());
             let deep = format!("DATA;#1=(A({}{}));ENDSEC;", "(".repeat(40), ")".repeat(40));
             assert!(parse(ctx, deep.as_bytes()).is_err());
+        });
+    }
+
+    #[test]
+    fn bounds_escaped_quotes_in_strings() {
+        with_ctx(|ctx| {
+            let exact = format!("DATA;#1=A('{}');ENDSEC;", "''".repeat(MAX_STRING_OCTETS));
+            assert!(parse(ctx, exact.as_bytes()).is_ok());
+            let over = format!("DATA;#1=A('{}');ENDSEC;", "''".repeat(MAX_STRING_OCTETS + 1));
+            assert!(parse(ctx, over.as_bytes()).is_err());
+        });
+    }
+
+    #[test]
+    fn bounds_empty_complex_partial_records() {
+        with_ctx(|ctx| {
+            let exact = format!("DATA;#1=({});ENDSEC;", "A()".repeat(MAX_INSTANCE_PARAMETERS));
+            assert!(parse(ctx, exact.as_bytes()).is_ok());
+            let over = format!("DATA;#1=({});ENDSEC;", "A()".repeat(MAX_INSTANCE_PARAMETERS + 1));
+            assert!(parse(ctx, over.as_bytes()).is_err());
         });
     }
 
