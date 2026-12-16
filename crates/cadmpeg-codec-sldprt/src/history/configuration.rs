@@ -85,7 +85,7 @@ pub(crate) fn enrich_history_semantic(
     supplemental_lanes: &[crate::records::FeatureInputLane],
     pmi_dimensions: &[crate::records::PmiDimension],
     mode: HistoryEnrichment<'_>,
-    length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
+    part: PartStatement,
 ) -> Result<(Datums, Vec<cadmpeg_ir::report::loss::LossNote>), cadmpeg_core::CodecError> {
     let (HistoryEnrichment::Read(walked) | HistoryEnrichment::Write(walked)) = mode;
     crate::resolved_features::terminations::enrich_history_extrusion_terminations(
@@ -112,7 +112,7 @@ pub(crate) fn enrich_history_semantic(
         crate::resolved_features::holes::
             enrich_history_cosmetic_thread_diameters_without_hole_constructions(histories, lanes, |_, _| {});
     }
-    let mut datums = Datums::read(ctx, histories, lanes, length_unit)?;
+    let mut datums = Datums::read(ctx, histories, lanes, part.length_unit)?;
     datums.state_distances(histories);
     crate::pmi::enrich_history_parameters(histories, pmi_dimensions);
     apply_evaluated_parameters(ctx, histories)?;
@@ -123,8 +123,13 @@ pub(crate) fn enrich_history_semantic(
             "{ambiguous_body_features} feature(s) retain ambiguous compact body-path candidates because a local identifier also spells a complete tagged entry."
         )));
     }
-    losses
-        .extend(crate::resolved_features::axes::enrich_history_revolution_inputs(histories, lanes));
+    losses.extend(
+        crate::resolved_features::axes::enrich_history_revolution_inputs(
+            histories,
+            lanes,
+            part.version,
+        ),
+    );
     Ok((datums, losses))
 }
 
@@ -204,6 +209,15 @@ pub(crate) fn project_configuration_design_states(
     project_configuration_design_states_within(ctx, parameters, sources, work_limit)
 }
 
+/// What a part states of itself that the history enrichments read.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PartStatement {
+    /// The length unit the part states, in which a bare display reads.
+    pub(crate) length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
+    /// The version of the part (`sldprt.md` §8.2).
+    pub(crate) version: Option<u32>,
+}
+
 /// The native records a configuration pass projects from.
 #[derive(Clone, Copy)]
 pub(crate) struct ConfigurationSources<'a> {
@@ -211,8 +225,7 @@ pub(crate) struct ConfigurationSources<'a> {
     pub(crate) histories: &'a [FeatureHistory],
     pub(crate) lanes: &'a [crate::records::FeatureInputLane],
     pub(crate) pmi_dimensions: &'a [crate::records::PmiDimension],
-    /// The length unit the part states, in which a bare display reads.
-    pub(crate) length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
+    pub(crate) part: PartStatement,
     /// The nodes of the histories that every lane enriches.
     pub(crate) nodes: &'a [Node],
     /// The start class tags the lane walks read.
@@ -230,7 +243,7 @@ fn project_configuration_design_states_within(
         histories,
         lanes,
         pmi_dimensions,
-        length_unit,
+        part,
         nodes,
         walked_starts,
     } = sources;
@@ -329,7 +342,7 @@ fn project_configuration_design_states_within(
             &[],
             pmi_dimensions,
             HistoryEnrichment::Write(walked_starts),
-            length_unit,
+            part,
         )?;
         let mut configuration_nodes = design_nodes::read(&projection, &datums, scoped_lanes)?;
         inherit_plane_references(&mut configuration_nodes, nodes);

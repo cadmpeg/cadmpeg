@@ -2107,6 +2107,14 @@ pub(crate) fn declared_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a
     solidworks_envelope(scan).and_then(|envelope| envelope.sw_version.as_deref())
 }
 
+/// The version of the part: the `swVersion` declaration, else the version
+/// that the `_MO_VERSION_<n>` storage names give (`sldprt.md` §8.2).
+pub(crate) fn part_version(scan: &ContainerScan<'_>) -> Option<u32> {
+    declared_sw_version(scan)
+        .or_else(|| storage_sw_version(scan))
+        .and_then(|version| version.trim().parse().ok())
+}
+
 /// Prefix of the storage name that carries the writer's version number.
 const VERSION_STORAGE_PREFIX: &str = "_MO_VERSION_";
 

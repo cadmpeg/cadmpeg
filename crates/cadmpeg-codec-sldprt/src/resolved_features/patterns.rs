@@ -1,5 +1,6 @@
 //! What the lane objects of patterns and mirrors store (sldprt.md §2).
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{u64_from_index, View};
@@ -14,12 +15,14 @@ use super::axes::{
 };
 use super::bindings::history_metadata_ids;
 use super::compact_reference_planes::CompactReferencePlaneIndex;
+use super::curves::lane_sketch_plane_frames;
 use super::datums::PlaneFrame;
 use super::reference_geometry::explicit_reference_plane_frame;
 use super::scalars::FeatureObjectNames;
 use super::selections::generated_surface_identities;
 use super::{is_class_token, CLASS_MARKER};
 use crate::classification::{classify, native_object_class, FeatureClass, NativeClassKind};
+use crate::design_read::nodes::Node;
 use crate::history::literals::parse_positive_dimension_length_mm;
 use crate::layout::linear_pattern_reverse_flags as reverse_flags;
 use crate::records::{
@@ -73,9 +76,13 @@ pub(crate) struct PatternOperands<'a> {
 }
 
 /// The patterns of `histories` with what `lanes` store of each, by record id.
+/// `nodes` place the planes that a mirror plane record names, and
+/// `part_version` selects the line-block form (`line_blocks`).
 pub(crate) fn pattern_operands<'a>(
+    nodes: &[Node],
     histories: &'a [FeatureHistory],
     lanes: &'a [FeatureInputLane],
+    part_version: Option<u32>,
 ) -> Result<HashMap<String, PatternOperands<'a>>, CodecError> {
     let metadata_ids = history_metadata_ids(histories);
     let records = histories
@@ -93,6 +100,7 @@ pub(crate) fn pattern_operands<'a>(
         };
         let names = FeatureObjectNames::new(&lane.names);
         let plane_index = CompactReferencePlaneIndex::new(&lane.native_payload);
+        let plane_frames = OnceCell::new();
         let mut starts = records
             .iter()
             .filter(|record| !metadata_ids.contains(record.id.as_str()))
@@ -120,6 +128,7 @@ pub(crate) fn pattern_operands<'a>(
                 lane,
                 start,
                 end,
+                part_version,
             };
             if native_object_class(class) == NativeClassKind::MirrorPattern {
                 let slice = &lane.native_payload[start..end];
@@ -134,15 +143,11 @@ pub(crate) fn pattern_operands<'a>(
                         object.copied_seeds(identities, &records),
                     );
                 }
-                let compact =
-                    plane_index
-                        .reference_source(start, end)
-                        .and_then(|source| match source {
-                            super::compact_reference_planes::PlaneSource::Feature(feature) => {
-                                Some(feature)
-                            }
-                            super::compact_reference_planes::PlaneSource::Padded { .. } => None,
-                        });
+                let plane_frames =
+                    plane_frames.get_or_init(|| lane_sketch_plane_frames(nodes, histories, lane));
+                let compact = plane_index
+                    .reference_source(start, end, plane_frames)
+                    .and_then(|source| source.feature(plane_frames));
                 let embedded = embedded.map(|(source, _)| source);
                 let source = match (compact, embedded) {
                     (Some(compact), Some(embedded)) if compact != embedded => None,
@@ -364,6 +369,7 @@ struct Object<'a> {
     lane: &'a FeatureInputLane,
     start: usize,
     end: usize,
+    part_version: Option<u32>,
 }
 
 impl<'a> Object<'a> {
@@ -509,7 +515,7 @@ impl<'a> Object<'a> {
     /// without a segment or a flag.
     fn directions(&self) -> Vec<PatternDirection> {
         let payload = &self.lane.native_payload;
-        let blocks = line_blocks(payload, self.start, self.end);
+        let blocks = line_blocks(payload, self.start, self.end, self.part_version);
         let flags = blocks
             .first()
             .filter(|_| blocks.len() <= 2)

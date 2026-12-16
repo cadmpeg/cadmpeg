@@ -5,10 +5,26 @@ use super::{
     ComponentFrame, PlaneSource,
 };
 use crate::classification::PrincipalPlane;
+use crate::resolved_features::curves::SketchPlaneFrame;
 use crate::test_support::plane_records::{
     principal_record_bytes, Second, QUARTER_TURN, TOP_TURNED,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use std::collections::HashMap;
+
+/// The plane table of a lane whose principal planes have the feature numbers
+/// `first`, `first + 1` and `first + 2`.
+fn principal_table(first: u32) -> HashMap<u32, SketchPlaneFrame> {
+    HashMap::from([
+        (first, SketchPlaneFrame::principal(PrincipalPlane::Front)),
+        (first + 1, SketchPlaneFrame::principal(PrincipalPlane::Top)),
+        (
+            first + 2,
+            SketchPlaneFrame::principal(PrincipalPlane::Right),
+        ),
+    ])
+}
+
 #[test]
 fn compact_reference_plane_source_requires_the_complete_trailer() {
     let mut payload = b"moCompRefPlane_c".to_vec();
@@ -102,17 +118,8 @@ fn padded_declared_record_names_its_plane_by_the_selector() {
 /// contradicts it.
 #[test]
 fn padded_source_resolves_through_the_principal_plane_table() {
-    use crate::resolved_features::curves::SketchPlaneFrame;
-    use std::collections::HashMap;
     for first in [2u32, 3] {
-        let frames = HashMap::from([
-            (first, SketchPlaneFrame::principal(PrincipalPlane::Front)),
-            (first + 1, SketchPlaneFrame::principal(PrincipalPlane::Top)),
-            (
-                first + 2,
-                SketchPlaneFrame::principal(PrincipalPlane::Right),
-            ),
-        ]);
+        let frames = principal_table(first);
         let source = |plane, before| PlaneSource::Padded { plane, before };
         assert_eq!(
             source(PrincipalPlane::Front, None).feature(&frames),
@@ -131,6 +138,47 @@ fn padded_source_resolves_through_the_principal_plane_table() {
             None
         );
         assert_eq!(PlaneSource::Feature(77).feature(&frames), Some(77));
+    }
+}
+
+/// A padded and an unpadded declared record of one profile name one plane
+/// where the plane that the padded selector names has the unpadded record's
+/// feature number; otherwise they name two planes and give none.
+#[test]
+fn padded_and_unpadded_records_of_one_plane_agree() {
+    let record = |first: u32, identity: u32| {
+        let mut bytes = first.to_le_bytes().to_vec();
+        bytes.extend(identity.to_le_bytes());
+        bytes.extend([0, 0, 3, 0]);
+        bytes.extend([0; 27]);
+        bytes.extend(1.0f64.to_le_bytes());
+        bytes.extend([
+            0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xf9, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
+            0x00, 0x68,
+        ]);
+        bytes
+    };
+    for before in [2u32, 0] {
+        let mut payload = b"moCompRefPlane_c".to_vec();
+        payload.extend([0; 8]);
+        payload.extend(before.to_le_bytes());
+        payload.extend(record(0x4f96_6817, 0));
+        payload.extend([0; 4]);
+        payload.extend(record(2, 0x6554_f1b8));
+        payload.extend([0; 4]);
+        let index = CompactReferencePlaneIndex::new(&payload);
+        let interval = [0, 0, payload.len()];
+        assert_eq!(
+            index.profile_source(interval, &principal_table(2)),
+            Some(PlaneSource::Feature(2)),
+            "before {before}"
+        );
+        assert_eq!(
+            index.profile_source(interval, &principal_table(3)),
+            None,
+            "before {before}"
+        );
+        assert_eq!(index.profile_source(interval, &HashMap::new()), None);
     }
 }
 
@@ -174,11 +222,17 @@ fn compact_profile_uses_a_unique_lane_scoped_reference_plane() {
     let plane_index = CompactReferencePlaneIndex::new(&payload);
 
     assert_eq!(
-        plane_index.profile_source(profile_start, profile_start, payload.len()),
+        plane_index.profile_source(
+            [profile_start, profile_start, payload.len()],
+            &HashMap::new()
+        ),
         Some(PlaneSource::Feature(2))
     );
     assert_eq!(
-        plane_index.profile_source(component_start, component_start, payload.len()),
+        plane_index.profile_source(
+            [component_start, component_start, payload.len()],
+            &HashMap::new()
+        ),
         Some(PlaneSource::Feature(549))
     );
 }
@@ -296,7 +350,7 @@ fn compact_component_second_frame_keeps_the_first_frame() {
                 "kind {kind}"
             );
             assert_eq!(
-                index.profile_source(0, 0, end),
+                index.profile_source([0, 0, end], &HashMap::new()),
                 placed.then_some(PlaneSource::Feature(89))
             );
             assert_eq!(index.inward_normal([0, 0, end], expected), inward && read);
@@ -357,7 +411,7 @@ fn compact_offset_front_record_places_a_front_parallel_sketch_plane() {
     payload.extend([0; 4]);
     let index = CompactReferencePlaneIndex::new(&payload);
     assert_eq!(
-        index.profile_source(0, 0, payload.len()),
+        index.profile_source([0, 0, payload.len()], &HashMap::new()),
         Some(PlaneSource::Feature(0x7d))
     );
     assert_eq!(
@@ -400,7 +454,7 @@ fn indexed_profile_frames_resolve_each_record_interval() {
         let start = i * width;
         let end = start + width;
         assert_eq!(
-            index.profile_source(start, start, end),
+            index.profile_source([start, start, end], &HashMap::new()),
             Some(PlaneSource::Feature(7))
         );
         assert_eq!(
@@ -685,7 +739,7 @@ fn own_declared_record_after_the_lane_class_name_is_the_profile_source() {
     payload.extend([0xaa; 32]);
     let index = CompactReferencePlaneIndex::new(&payload);
     assert_eq!(
-        index.profile_source_route(0, second, payload.len()),
+        index.profile_source_route([0, second, payload.len()], &HashMap::new()),
         Some((PlaneSource::Feature(2), SourceRoute::Profile))
     );
     assert!(index.holds_plane_record(second, payload.len()));
@@ -693,7 +747,10 @@ fn own_declared_record_after_the_lane_class_name_is_the_profile_source() {
 
     let unnamed = payload[b"moCompRefPlane_c".len()..].to_vec();
     let index = CompactReferencePlaneIndex::new(&unnamed);
-    assert_eq!(index.profile_source_route(0, 0, unnamed.len()), None);
+    assert_eq!(
+        index.profile_source_route([0, 0, unnamed.len()], &HashMap::new()),
+        None
+    );
     assert!(!index.holds_plane_record(0, unnamed.len()));
 }
 
@@ -848,7 +905,7 @@ fn component_frame_record_reads_trailer_kinds_four_and_three() {
             "trailer kind {kind}"
         );
         assert_eq!(
-            index.profile_source(0, 0, end),
+            index.profile_source([0, 0, end], &HashMap::new()),
             placed.then_some(PlaneSource::Feature(89)),
             "trailer kind {kind}"
         );
@@ -866,7 +923,7 @@ fn component_frame_record_reads_trailer_kinds_four_and_three() {
             "trailer kind {kind}"
         );
         assert_eq!(
-            index.profile_source(0, profile, end),
+            index.profile_source([0, profile, end], &HashMap::new()),
             (kind == 4).then_some(PlaneSource::Feature(89)),
             "trailer kind {kind}"
         );

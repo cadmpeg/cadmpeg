@@ -1387,16 +1387,21 @@ pub(super) fn principal_profile_frame(
         return None;
     }
     let declared_front = || {
-        let Some(source) = plane_index.profile_source(context_start, start, end) else {
+        let interval = [context_start, start, end];
+        let Some(source) = plane_index.profile_source(interval, plane_frames) else {
             return false;
         };
-        plane_index.profile_declared_source(context_start, start, end) == Some(source)
+        plane_index.profile_declared_source(interval, plane_frames) == Some(source)
             && source
                 .feature(plane_frames)
                 .and_then(|feature| plane_frames.get(&feature))
                 .is_some_and(|reference| is_front_reference(*reference))
     };
-    (plane_index.reference_source(start, end).is_none() || declared_front()).then_some(placement)
+    (plane_index
+        .reference_source(start, end, plane_frames)
+        .is_none()
+        || declared_front())
+    .then_some(placement)
 }
 
 /// Whether a plane frame of the lane is the Front plane: the principal Front
@@ -1528,7 +1533,7 @@ pub(super) fn feature_input_support_frame_with_cache(
             )
         })
         .filter(|pointed| pointed.settled())
-        .or_else(|| own_component_frame(plane_index, [context_start, start, end]))
+        .or_else(|| own_component_frame(plane_frames, plane_index, [context_start, start, end]))
         .or(support)
         .map(|support| kind_three_binding(plane_index, [start, end], support))
 }
@@ -1555,10 +1560,11 @@ fn kind_three_binding(
 /// the profile over a plane reference from the preceding object or the lane
 /// (`sldprt.md` §2).
 fn own_component_frame(
+    plane_frames: &HashMap<u32, SketchPlaneFrame>,
     plane_index: &CompactReferencePlaneIndex,
     [context_start, start, end]: [usize; 3],
 ) -> Option<SupportFrame> {
-    let route = plane_index.profile_source_route(context_start, start, end);
+    let route = plane_index.profile_source_route([context_start, start, end], plane_frames);
     if route.is_some_and(|(_, route)| route == SourceRoute::Profile) {
         return None;
     }
@@ -1690,9 +1696,11 @@ fn scoped_reference_support_frame(
     inheritance: Inheritance,
 ) -> Option<SupportFrame> {
     let source_route = match inheritance {
-        Inheritance::Inherited => plane_index.profile_source_route(context_start, start, end),
+        Inheritance::Inherited => {
+            plane_index.profile_source_route([context_start, start, end], plane_frames)
+        }
         Inheritance::Own { feature } => plane_index
-            .reference_source(start, end)
+            .reference_source(start, end, plane_frames)
             .or(feature.map(PlaneSource::Feature))
             .map(|source| (source, SourceRoute::Profile)),
     };

@@ -412,11 +412,13 @@ impl Read<'_> {
                 owner,
             });
         }
+        // A padded record names a principal plane and never a datum, so the
+        // plane table does not change which datum the declared records name.
         if let Some(crate::resolved_features::compact_reference_planes::PlaneSource::Feature(fid)) =
             crate::resolved_features::compact_reference_planes::CompactReferencePlaneIndex::new(
                 &lane.native_payload,
             )
-            .profile_declared_source(start, start, end)
+            .profile_declared_source([start, start, end], &HashMap::new())
         {
             let datum = self.record_of_source(fid)?;
             return is_datum_plane_record(datum)

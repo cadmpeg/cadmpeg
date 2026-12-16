@@ -340,7 +340,7 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
             histories: &native.feature_histories,
             lanes: &native.feature_input_lanes,
             pmi_dimensions: &[],
-            length_unit: None,
+            part: crate::history::configuration::PartStatement::default(),
             nodes: &nodes,
             walked_starts: &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
         },
