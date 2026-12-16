@@ -66,8 +66,8 @@ pub(crate) struct BlendFit {
 /// Why a rolling ball has no fitted cache: the first failure of the fit.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum FitFailure {
-    /// A side is neither an analytic surface, a support pair of them, nor a
-    /// rolling ball.
+    /// A side is neither an analytic or NURBS surface, an analytic support
+    /// pair, nor a rolling ball.
     Unsupported,
     /// The face's vertices do not invert onto the spine.
     SpineInterval,
@@ -89,7 +89,7 @@ impl std::fmt::Display for FitFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unsupported => f.write_str(
-                "a support is not an analytic surface, a support pair or a rolling ball",
+                "a support is not an analytic or NURBS surface, a support pair or a rolling ball",
             ),
             Self::SpineInterval => f.write_str("the face's vertices do not invert onto the spine"),
             Self::Foot { side, s } => write!(
@@ -777,7 +777,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         solved_spines: &'a SolvedSpines,
     ) -> Option<Self> {
         let geometry = Self::with_sides(ctx, spine, sides, signed_radius.abs(), solved_spines);
-        (geometry.supports_foot(true) && geometry.radius > 0.0 && geometry.radius.is_finite())
+        (geometry.supports_foot() && geometry.radius > 0.0 && geometry.radius.is_finite())
             .then_some(geometry)
     }
 
@@ -829,17 +829,16 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         self.refusal.borrow_mut().take()
     }
 
-    fn supports_foot(&self, include_nurbs: bool) -> bool {
+    fn supports_foot(&self) -> bool {
         self.sides.iter().all(|side| {
             !side.is_empty()
                 && side.iter().all(|candidate| match candidate {
                     Side::Surface(surface) => {
                         analytic(surface)
-                            || (include_nurbs
-                                && matches!(
-                                    surface,
-                                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
-                                ))
+                            || matches!(
+                                surface,
+                                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
+                            )
                     }
                     Side::Blend(_) | Side::Wedge(_) => true,
                 })
@@ -1413,7 +1412,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
 
     fn fit(&self, vertices: &[Point3]) -> Option<BlendFit> {
         self.failure.set(None);
-        if !(self.radius > 0.0 && self.radius.is_finite() && self.supports_foot(false)) {
+        if !(self.radius > 0.0 && self.radius.is_finite() && self.supports_foot()) {
             self.fail(FitFailure::Unsupported);
             return None;
         }
@@ -2327,6 +2326,99 @@ mod tests {
         let first = super::pair_member(&ctx, &spine, [&floor, &wall], 1.0, &vertices).unwrap();
         let second = super::pair_member(&ctx, &spine, [&wall, &floor], 1.0, &vertices).unwrap();
         assert_eq!((first, second), (Some(0), Some(1)));
+    }
+
+    #[test]
+    fn a_fitted_blend_on_a_nurbs_support_covers_its_boundary() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+
+        let floor = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+            NurbsSurface::from_lanes(
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceLanes::new(
+                    vec![
+                        vec![Point3::new(-4.0, -4.0, 0.0), Point3::new(-4.0, 4.0, 0.0)],
+                        vec![Point3::new(4.0, -4.0, 0.0), Point3::new(4.0, 4.0, 0.0)],
+                    ],
+                    None,
+                ),
+                false,
+            )
+            .unwrap(),
+        ));
+        let wall = plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        );
+        let spine = line(Point3::new(1.0, 0.0, 1.0), Vector3::new(0.0, 1.0, 0.0));
+        let vertices = [
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(0.0, 0.0, 1.0),
+            Point3::new(1.0, 2.0, 0.0),
+            Point3::new(0.0, 2.0, 1.0),
+        ];
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        for supports in [[&floor, &wall], [&wall, &floor]] {
+            let solved_spines = super::SolvedSpines::default();
+            let fit = super::fit(
+                &ctx,
+                &spine,
+                supports.map(Side::Surface),
+                1.0,
+                &vertices,
+                &solved_spines,
+            )
+            .unwrap()
+            .unwrap();
+            let surface = SolvedSurfaceGeometry::Nurbs(fit.surface);
+            for station in 0..=16 {
+                let u = f64::from(station) / 8.0;
+                for (v, expected) in [
+                    (0.0, Point3::new(1.0, u, 0.0)),
+                    (1.0, Point3::new(0.0, u, 1.0)),
+                ] {
+                    let v = if std::ptr::eq(supports[0], &floor) {
+                        v
+                    } else {
+                        1.0 - v
+                    };
+                    let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, u, v)
+                        .unwrap()
+                        .into_raw()
+                        .point;
+                    assert!(point.distance(expected) <= super::BLEND_FIT_TOLERANCE_MM);
+                }
+            }
+            for u in [0.0, 2.0] {
+                for sample in 0..=16 {
+                    let v = f64::from(sample) / 16.0;
+                    let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, u, v)
+                        .unwrap()
+                        .into_raw()
+                        .point;
+                    let radial = (point.x - 1.0).hypot(point.z - 1.0);
+                    assert!((radial - 1.0).abs() <= super::BLEND_FIT_TOLERANCE_MM);
+                    assert!((point.y - u).abs() <= super::BLEND_FIT_TOLERANCE_MM);
+                    assert!(point.x <= 1.0 && point.z <= 1.0);
+                }
+            }
+        }
+        let outside = vertices.map(|point| Point3::new(point.x, point.y + 20.0, point.z));
+        let solved_spines = super::SolvedSpines::default();
+        assert!(super::fit(
+            &ctx,
+            &spine,
+            [&floor, &wall].map(Side::Surface),
+            1.0,
+            &outside,
+            &solved_spines,
+        )
+        .unwrap()
+        .is_err());
     }
 
     #[test]

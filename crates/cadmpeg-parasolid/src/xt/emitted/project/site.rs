@@ -2072,6 +2072,14 @@ where
                     let [Some(first), Some(second)] = sides else {
                         continue;
                     };
+                    let needs_boundary_proof = [&first, &second].iter().any(|side| {
+                        matches!(
+                            side,
+                            super::super::blend_fit::Side::Surface(SurfaceGeometry::Solved(
+                                SolvedSurfaceGeometry::Nurbs(_)
+                            ))
+                        )
+                    });
                     match ReplaySolves::fit_rolling(
                         solves,
                         ctx,
@@ -2082,13 +2090,27 @@ where
                         rolling.solved_spines,
                     )? {
                         Ok(fit) => {
-                            rolled = Some((
-                                super::super::blend_surface::BlendCache {
-                                    surface: fit.surface,
-                                    fit_tolerance: fit.fit_tolerance,
-                                },
-                                fit_spine,
-                            ));
+                            let cache = super::super::blend_surface::BlendCache {
+                                surface: fit.surface,
+                                fit_tolerance: fit.fit_tolerance,
+                            };
+                            if needs_boundary_proof {
+                                let allowed =
+                                    branch.min(edge_allowance + cache.fit_tolerance).min(1.0e-4);
+                                let mut points = covered.clone();
+                                points.extend_from_slice(&vertices);
+                                if ReplaySolves::covers(
+                                    solves, ctx, &cache, fit_spine, &points, allowed,
+                                )? != Some(true)
+                                {
+                                    sections = BlendUnsolved::RollingFit {
+                                        sections: Box::new(sections),
+                                        rolling: "NURBS-supported cache does not cover the face boundary within the boundary check tolerance".to_owned(),
+                                    };
+                                    continue;
+                                }
+                            }
+                            rolled = Some((cache, fit_spine));
                             break;
                         }
                         Err(failure) if attempt == 0 => {
