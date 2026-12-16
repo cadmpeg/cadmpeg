@@ -805,6 +805,9 @@ pub(crate) enum SldprtLossCode {
     DesignOperandNative,
     /// Hole starts read from the sole surface selection of the placement sketch.
     DesignHoleStartAssumed,
+    /// Hole positions at which the stored solid shows no face of the hole.
+    /// Every point of the position sketch stays a position.
+    DesignHolePositionsWitnessed,
     /// Pattern seeds named by the copy identities of their faces. The roster
     /// can lack seeds and can name features that are not seeds.
     DesignPatternSeedsFromCopies,
@@ -848,6 +851,9 @@ pub(crate) enum SldprtLossCode {
     /// whose curve the decoder does not resolve, or their position does not
     /// project.
     DesignSketchTextUnplaced,
+    /// Sketch texts store a position off the sketch plane: their anchor is
+    /// its first two coordinates.
+    DesignSketchTextOffPlane,
     /// Sketch texts state no font or no cap height: their character format
     /// is the document's, one written earlier, or a point size.
     DesignSketchTextStyleUnread,
@@ -1238,6 +1244,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
+            Self::DesignHolePositionsWitnessed => "design.hole-positions-witnessed",
             Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
             Self::DesignPatternDirectionSenseAssumed => "design.pattern-direction-sense-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
@@ -1260,6 +1267,7 @@ impl SldprtLossCode {
             Self::DesignSketchBlockInstanceNative => "design.sketch-block-instance-native",
             Self::DesignSketchTextOutlineDropped => "design.sketch-text-outline-dropped",
             Self::DesignSketchTextUnplaced => "design.sketch-text-unplaced",
+            Self::DesignSketchTextOffPlane => "design.sketch-text-off-plane",
             Self::DesignSketchTextStyleUnread => "design.sketch-text-style-unread",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
         }
@@ -1552,6 +1560,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
+            | Self::DesignHolePositionsWitnessed
             | Self::DesignPatternSeedsFromCopies
             | Self::DesignPatternDirectionSenseAssumed
             | Self::DesignFeatureUnresolved
@@ -1566,6 +1575,7 @@ impl SldprtLossCode {
             | Self::DesignSketchBlockInstanceNative
             | Self::DesignSketchTextOutlineDropped
             | Self::DesignSketchTextUnplaced
+            | Self::DesignSketchTextOffPlane
             | Self::DesignSketchTextStyleUnread
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
@@ -1736,6 +1746,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
+            | Self::DesignHolePositionsWitnessed
             | Self::DesignPatternSeedsFromCopies
             | Self::DesignPatternDirectionSenseAssumed
             | Self::DesignExtrudeSketchEmpty
@@ -1748,6 +1759,7 @@ impl SldprtLossCode {
             | Self::DesignSketchBlockInstanceNative
             | Self::DesignSketchTextOutlineDropped
             | Self::DesignSketchTextUnplaced
+            | Self::DesignSketchTextOffPlane
             | Self::DesignSketchTextStyleUnread
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
@@ -2412,6 +2424,7 @@ mod tests {
                 "design.sketch-block-instance-native",
                 "design.sketch-text-outline-dropped",
                 "design.sketch-text-unplaced",
+                "design.sketch-text-off-plane",
                 "design.sketch-text-style-unread",
                 "design.sketch-dimension-unbound",
                 "design.revolve-axis-line-inferred",

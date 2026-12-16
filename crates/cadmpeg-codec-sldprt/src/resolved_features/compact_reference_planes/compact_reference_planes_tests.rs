@@ -211,8 +211,43 @@ fn compact_component_second_frame_keeps_the_first_frame() {
             placed.then_some(expected)
         );
         assert_eq!(index.profile_source(0, 0, end), placed.then_some(89));
-        assert_eq!(index.inward_normal(expected), inward);
+        assert_eq!(index.inward_normal([0, 0, end], expected), inward);
     }
+}
+
+/// Two profiles on the same frame, one whose record turns it by a half turn
+/// and one whose record does not, each read the mark of their own record.
+#[test]
+fn each_profile_reads_the_inward_mark_of_its_own_frame_record() {
+    let first = component_record([
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, -0.005,
+    ]);
+    let expected = (
+        Point3::new(0.0, 5.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
+    let record = |second: [f64; 12]| {
+        let mut payload = first[..119].to_vec();
+        payload.extend([0, 1, 0, 1]);
+        for value in second.into_iter().chain([1.0]) {
+            payload.extend(f64::to_le_bytes(value));
+        }
+        payload.push(0);
+        payload.extend(4u32.to_le_bytes());
+        payload.extend([0xff; 4]);
+        payload.extend([0; 8]);
+        payload
+    };
+    let inward = record([-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0]);
+    let outward = record([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+    let split = inward.len();
+    let payload = [inward, outward].concat();
+    let end = payload.len();
+    let index = CompactReferencePlaneIndex::new(&payload);
+    assert!(index.inward_normal([0, 0, split], expected));
+    assert!(!index.inward_normal([0, split, end], expected));
+    assert!(!index.inward_normal([0, 0, end], expected));
 }
 
 /// A matrix-free component record with translation `t` places the sketch on

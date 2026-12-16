@@ -29,7 +29,7 @@ use crate::records;
 use crate::resolved_features::hole_profile::{
     drawn_hole, DrawnHole, HoleHead as Head, HoleTip, Shown,
 };
-use crate::resolved_features::holes::catalog::{self, EndCondition, Family, HoleData};
+use crate::resolved_features::holes::catalog::{self, EndCondition, Family, HoleData, TypeEnd};
 use crate::resolved_features::holes::{axial_hole_profile, ProfileGeometry};
 
 /// The sizes of a hole that the dimensions of the sketch of `owner` hold.
@@ -144,9 +144,10 @@ impl<'a> Reader<'a> {
                     lane,
                     self.record,
                 )?;
-                Some(catalog::read(&lane.native_payload[start..end]))
+                lane.native_payload.get(start..end).map(catalog::read)
             })
             .fold(HoleData::UNSTATED, HoleData::merge)
+            .checked()
     }
 
     /// The sketch of the positions and the sketch of the profile of the hole
@@ -230,6 +231,82 @@ impl<'a> Reader<'a> {
             }
         }
         self.sketch(&position.id)
+    }
+
+    /// What the stored solid shows of the point entities of the planar
+    /// position sketch of `position`, where it drills some but not all of
+    /// them. A point is drilled where the axis of a hole face of the solid
+    /// lies along the sketch normal through it. The hole faces are those
+    /// that the operation made, else the concave cylinders. The test runs
+    /// only when the sketch is of the configuration of the stored solid.
+    fn drilled_points(&self, position: &records::Feature) -> Option<Drilled> {
+        use crate::design_v11::sketch::{cylinder_through, model_point};
+        use cadmpeg_ir::topology::Sense;
+
+        let context = self.context;
+        let sketch = self.sketch_of(&position.id)?;
+        let stored = context.stored.get(&sketch)?;
+        let slot = stored
+            .configuration
+            .as_deref()
+            .and_then(|configuration| configuration.parse::<usize>().ok());
+        if slot != context.read.active_slot() {
+            return None;
+        }
+        let frame = stored.frame?;
+        let (_, normal, _) = frame;
+        let normal = [normal.x, normal.y, normal.z];
+        let own = context.names.wizard_hole_faces(&self.feature.id);
+        let surfaces = context
+            .surfaces
+            .iter()
+            .map(|surface| (&surface.id, surface))
+            .collect::<HashMap<_, _>>();
+        let bores = context
+            .faces
+            .iter()
+            .filter(|face| {
+                if own.is_empty() {
+                    face.sense == Sense::Reversed
+                } else {
+                    own.contains(&face.id)
+                }
+            })
+            .filter_map(|face| surfaces.get(&face.surface).copied())
+            .collect::<Vec<_>>();
+        let (mut points, mut drilled) = (0usize, 0usize);
+        for entity in context.entities {
+            if entity.sketch != sketch || entity.construction == Some(true) {
+                continue;
+            }
+            let (EntityDefinition::Free(PlanarCurve::Point(point))
+            | EntityDefinition::Defined {
+                solved: Some(PlanarCurve::Point(point)),
+                ..
+            }) = &entity.definition
+            else {
+                continue;
+            };
+            points += 1;
+            let point = point.get();
+            let at = model_point(frame, [point.u, point.v]);
+            if bores
+                .iter()
+                .any(|surface| cylinder_through(surface, normal, at).is_some())
+            {
+                drilled += 1;
+            }
+        }
+        if drilled == 0 || drilled == points {
+            return None;
+        }
+        Some(
+            if !own.is_empty() && context.last_body.as_ref() == Some(&self.feature.id) {
+                Drilled::Undrilled
+            } else {
+                Drilled::Unsure
+            },
+        )
     }
 
     /// The explicitly owned points of a spatial position sketch.
@@ -413,6 +490,18 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         ),
         None => {
             let sketched = position.and_then(|position| reader.planar_hole_sketch(position));
+            match position
+                .filter(|_| sketched.is_some())
+                .and_then(|position| reader.drilled_points(position))
+            {
+                Some(Drilled::Undrilled) => {
+                    reader.out.hole_positions.push(reader.feature.id.clone());
+                }
+                Some(Drilled::Unsure) => {
+                    reader.unread("which points of the position sketch are holes");
+                }
+                None => {}
+            }
             let centers = sketched
                 .is_some()
                 .then(|| BTreeSet::from([CenterSource::Points]));
@@ -427,14 +516,18 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     }
     let HoleData {
         end: stated_end,
+        type_end,
         family,
         designation,
     } = reader.hole_data();
     let family = family.value();
+    let type_end = type_end.value();
     let drawn = profile
         .and_then(|profile| hole_profile(reader.context, profile).map(ProfileEvidence::into_hole))
         .map(|hole| match family {
-            Some(Family::Counterbore) => hole.counterbored().unwrap_or(hole),
+            Some(Family::Counterbore | Family::CounterboreSlot) => {
+                hole.counterbored().unwrap_or(hole)
+            }
             _ => hole,
         });
     let owner = profile.and_then(|profile| reader.context.features.get(&profile.id));
@@ -522,6 +615,7 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         .map(String::as_str);
     let end = match property {
         Some("ThroughAll") => Some(EndCondition::ThroughAll),
+        Some("ThroughNext") => Some(EndCondition::UpToNext),
         Some("Blind") => Some(EndCondition::Blind),
         Some(_) => None,
         None => stated_end.value(),
@@ -537,15 +631,24 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         }
         None if property.is_some() => extent = None,
         None => {
-            if drawn_through {
-                extent = Some(Limit::ThroughAll);
+            match type_end {
+                Some(TypeEnd::Through) => extent = Some(Limit::ThroughAll),
+                Some(TypeEnd::Stops) => {
+                    if let Some(depth) = named_depth(&mut reader) {
+                        extent = Some(Limit::Amount(depth));
+                    }
+                }
+                None if drawn_through => extent = Some(Limit::ThroughAll),
+                None => {}
             }
             if extent.is_some() {
                 reader.unread("the end condition of a hole");
                 reader.inferred("definition.operation.value.extent");
             }
-            if let Some(depth) = named_depth(&mut reader) {
-                extent = Some(Limit::Amount(depth));
+            if type_end.is_none() {
+                if let Some(depth) = named_depth(&mut reader) {
+                    extent = Some(Limit::Amount(depth));
+                }
             }
         }
     }
@@ -562,16 +665,57 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         .or_else(|| {
             let position = position?;
             let faces = context.read.faces(position);
-            if !faces.is_empty() {
-                let [face] = faces.as_slice() else {
-                    return None;
-                };
-                let start = reader.faces(std::iter::once(face))?;
-                reader.inferred("definition.operation.value.start");
-                reader.out.hole_starts.push(reader.feature.id.clone());
-                return Some(start);
-            }
+            let rejected = match faces.as_slice() {
+                [face] => {
+                    let off_plane = match face.hops {
+                        [list] => {
+                            let mut faces = context
+                                .names
+                                .identities()
+                                .iter()
+                                .filter(|identity| identity.values == *list)
+                                .map(|identity| &identity.target);
+                            let frame = reader
+                                .sketch_of(&position.id)
+                                .and_then(|sketch| context.stored.get(&sketch)?.frame);
+                            match (faces.next(), frame) {
+                                (Some(id), Some(frame)) if faces.all(|other| other == id) => {
+                                    context
+                                        .faces
+                                        .iter()
+                                        .find(|face| &face.id == id)
+                                        .and_then(|face| {
+                                            context
+                                                .surfaces
+                                                .iter()
+                                                .find(|surface| surface.id == face.surface)
+                                        })
+                                        .is_some_and(|surface| {
+                                            crate::design_v11::sketch::off_plane(surface, frame)
+                                        })
+                                }
+                                _ => false,
+                            }
+                        }
+                        _ => false,
+                    };
+                    if !off_plane {
+                        let start = reader.faces(std::iter::once(face))?;
+                        reader.inferred("definition.operation.value.start");
+                        reader.out.hole_starts.push(reader.feature.id.clone());
+                        return Some(start);
+                    }
+                    face.hops.first().cloned()
+                }
+                [] => None,
+                _ => return None,
+            };
             let start = match context.read.hole_start_on_sketch(position)? {
+                crate::design_v11::read::selections::HoleStartCandidate::Face { hops, .. }
+                    if rejected.is_some() && hops.first() == rejected.as_ref() =>
+                {
+                    return None;
+                }
                 crate::design_v11::read::selections::HoleStartCandidate::Face { hops, owner } => {
                     let stored = crate::design_v11::read::selections::Stored {
                         hops: &hops,
@@ -596,6 +740,13 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     if start.is_none() {
         reader.unread("the start face of a hole");
     }
+    if family.is_some_and(Family::is_slot) {
+        reader.unread("the length and the direction of a slot");
+    }
+    if family == Some(Family::Tapped) && thread.is_none() {
+        reader.unread("the sizes of the thread of a hole");
+        thread = Some(UNREAD_THREAD);
+    }
     let mut standard = designation.value();
     if standard.is_none() {
         reader.unread("the catalogue designation of a hole");
@@ -618,6 +769,17 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// What the stored solid shows of the points of a position sketch that it
+/// drills in part. Every point stays a position of the hole.
+enum Drilled {
+    /// The solid is the result of the hole, and no face that the hole made
+    /// passes through some points.
+    Undrilled,
+    /// A bore passes through some points, but the faces of the hole or the
+    /// result of the hole are not stored.
+    Unsure,
+}
+
 /// The depth that the record's `Depth` dimension states.
 fn named_depth(reader: &mut Reader<'_>) -> Option<Dimension<cadmpeg_ir::scalar::Length>> {
     reader.named_size("Depth", &LENGTH, |value| {
@@ -628,8 +790,8 @@ fn named_depth(reader: &mut Reader<'_>) -> Option<Dimension<cadmpeg_ir::scalar::
 /// The recess of a hole of `family`, its sizes unread.
 fn head(family: Family) -> HoleHead {
     match family {
-        Family::Drilled | Family::Tapped => HoleHead::Plain,
-        Family::Counterbore => HoleHead::Counterbore {
+        Family::Drilled | Family::Tapped | Family::Slot => HoleHead::Plain,
+        Family::Counterbore | Family::CounterboreSlot => HoleHead::Counterbore {
             diameter: None,
             depth: None,
         },

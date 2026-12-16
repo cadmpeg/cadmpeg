@@ -316,6 +316,7 @@ fn project_read_with_loss(
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            built: None,
             sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
