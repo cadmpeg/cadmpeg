@@ -2739,7 +2739,103 @@ note = "Offsets are relative to the end of the function name."
 
 [[record.gap]]
 offset = 0
-size = 352
+size = 68
+note = "Other feature fields."
+
+[[record.field]]
+name = "axis"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| 68 | `CLSID_JMRefAxis` helix axis (§6.4) |"
+
+[[record.gap]]
+offset = 72
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "start_end"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "| 96 | `Double Value Object` start-end |"
+
+[[record.gap]]
+offset = 100
+size = 28
+note = "Other feature fields."
+
+[[record.field]]
+name = "profile"
+offset = 128
+type = "u32"
+source = "spec"
+anchor = "| 128 | the profile (§5.3) |"
+
+[[record.gap]]
+offset = 132
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "extent_kind"
+offset = 156
+type = "u32"
+source = "spec"
+anchor = "| 156 | `Double Value Object` extent kind |"
+
+[[record.gap]]
+offset = 160
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "height"
+offset = 184
+type = "u32"
+source = "spec"
+anchor = "| 184 | `Double Value Object` height |"
+
+[[record.gap]]
+offset = 188
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "pitch"
+offset = 212
+type = "u32"
+source = "spec"
+anchor = "| 212 | `Double Value Object` pitch |"
+
+[[record.gap]]
+offset = 216
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "turns"
+offset = 240
+type = "u32"
+source = "spec"
+anchor = "| 240 | `Double Value Object` revolution count |"
+
+[[record.gap]]
+offset = 244
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "hand"
+offset = 268
+type = "u32"
+source = "spec"
+anchor = "| 268 | `Double Value Object` hand |"
+
+[[record.gap]]
+offset = 272
+size = 80
 note = "Other feature fields."
 
 [[record.field]]

@@ -33,22 +33,22 @@ use crate::extents::{
     MM_PER_M, PART_CLASS,
 };
 use crate::features::{feature_id, function_span, Kind, Listed};
+use crate::layout::helix_options;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 
 /// The function of a helical protrusion.
 const HELIX_FUNCTION: &str = "JMHelixProtrusionFunction";
 
-/// Bytes from the end of the function name to each slot (§6.5).
-const AXIS_AFTER_NAME: usize = 68;
-const FROM_AFTER_NAME: usize = 96;
-const KIND_AFTER_NAME: usize = 156;
-const HEIGHT_AFTER_NAME: usize = 184;
-const PITCH_AFTER_NAME: usize = 212;
-const TURNS_AFTER_NAME: usize = 240;
-const HAND_AFTER_NAME: usize = 268;
 /// The additional stored options (§6.5).
-const UNSETTLED_AFTER_NAME: [usize; 6] = [352, 408, 436, 464, 492, 520];
+const UNSETTLED_AFTER_NAME: [usize; 6] = [
+    helix_options::TAPER_ANGLE,
+    helix_options::END_PITCH,
+    helix_options::PITCH_INCREMENT,
+    helix_options::START_RADIUS,
+    helix_options::END_RADIUS,
+    helix_options::OPTION_SELECTOR,
+];
 
 /// The values of the slot that names the end of the profile plane the helix
 /// runs from.
@@ -136,11 +136,25 @@ fn helix(
     end: usize,
     profile: &Profile,
 ) -> Result<FeatureOperation, String> {
-    let kind = double_slot(cluster, types, object, end, KIND_AFTER_NAME, "extent kind")?;
+    let kind = double_slot(
+        cluster,
+        types,
+        object,
+        end,
+        helix_options::EXTENT_KIND,
+        "extent kind",
+    )?;
     if !is(kind, KIND_FINITE) {
         return Err(format!("the extent kind {kind} of a helix is not 13"));
     }
-    let from = double_slot(cluster, types, object, end, FROM_AFTER_NAME, "start end")?;
+    let from = double_slot(
+        cluster,
+        types,
+        object,
+        end,
+        helix_options::START_END,
+        "start end",
+    )?;
     let reversed = if is(from, FROM_START) {
         false
     } else if is(from, FROM_END) {
@@ -148,7 +162,7 @@ fn helix(
     } else {
         return Err(format!("the start-end value {from} is not 29 or 30"));
     };
-    let hand = double_slot(cluster, types, object, end, HAND_AFTER_NAME, "hand")?;
+    let hand = double_slot(cluster, types, object, end, helix_options::HAND, "hand")?;
     let hand = if is(hand, HAND_RIGHT) {
         Hand::Right
     } else if is(hand, HAND_LEFT) {
@@ -156,16 +170,23 @@ fn helix(
     } else {
         return Err(format!("the hand value {hand} is not 1 or 2"));
     };
-    let height = double_slot(cluster, types, object, end, HEIGHT_AFTER_NAME, "height")?;
-    let pitch = double_slot(cluster, types, object, end, PITCH_AFTER_NAME, "pitch")?;
-    let turns = double_slot(cluster, types, object, end, TURNS_AFTER_NAME, "revolutions")?;
+    let height = double_slot(cluster, types, object, end, helix_options::HEIGHT, "height")?;
+    let pitch = double_slot(cluster, types, object, end, helix_options::PITCH, "pitch")?;
+    let turns = double_slot(
+        cluster,
+        types,
+        object,
+        end,
+        helix_options::TURNS,
+        "revolutions",
+    )?;
     if !(height > 0.0 && pitch > 0.0 && turns > 0.0) {
         return Err("the height, pitch or revolutions is not positive".to_owned());
     }
     if (pitch * turns - height).abs() > EPS_LAW * height {
         return Err("the pitch times the revolutions is not the height".to_owned());
     }
-    let axis = axis_at(cluster, types, object, end, AXIS_AFTER_NAME)?;
+    let axis = axis_at(cluster, types, object, end, helix_options::AXIS)?;
     let placement = frame(&axis, reversed, profile)?;
     let mut native_options = NativeOptions::new();
     let revolutions =

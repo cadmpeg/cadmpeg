@@ -1178,6 +1178,14 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `axis` | `u32` | little | spec | \| 68 \| `CLSID_JMRefAxis` helix axis (§6.4) \| |
+| 96 | 4 | `start_end` | `u32` | little | spec | \| 96 \| `Double Value Object` start-end \| |
+| 128 | 4 | `profile` | `u32` | little | spec | \| 128 \| the profile (§5.3) \| |
+| 156 | 4 | `extent_kind` | `u32` | little | spec | \| 156 \| `Double Value Object` extent kind \| |
+| 184 | 4 | `height` | `u32` | little | spec | \| 184 \| `Double Value Object` height \| |
+| 212 | 4 | `pitch` | `u32` | little | spec | \| 212 \| `Double Value Object` pitch \| |
+| 240 | 4 | `turns` | `u32` | little | spec | \| 240 \| `Double Value Object` revolution count \| |
+| 268 | 4 | `hand` | `u32` | little | spec | \| 268 \| `Double Value Object` hand \| |
 | 352 | 4 | `taper_angle` | `u32` | little | spec | \| 352 \| `Double Value Object` |
 | 408 | 4 | `end_pitch` | `u32` | little | spec | \| 408 \| `Double Value Object` |
 | 436 | 4 | `pitch_increment` | `u32` | little | spec | \| 436 \| `Double Value Object` |
@@ -1187,7 +1195,15 @@ Parsed by:
 
 Unstated regions:
 
-- `0..352` (352 B): Other feature fields.
+- `0..68` (68 B): Other feature fields.
+- `72..96` (24 B): Other feature fields.
+- `100..128` (28 B): Other feature fields.
+- `132..156` (24 B): Other feature fields.
+- `160..184` (24 B): Other feature fields.
+- `188..212` (24 B): Other feature fields.
+- `216..240` (24 B): Other feature fields.
+- `244..268` (24 B): Other feature fields.
+- `272..352` (80 B): Other feature fields.
 - `356..408` (52 B): Other feature fields.
 - `412..436` (24 B): Other feature fields.
 - `440..464` (24 B): Other feature fields.

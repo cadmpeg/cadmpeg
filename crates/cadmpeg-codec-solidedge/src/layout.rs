@@ -898,3 +898,41 @@ pub(crate) mod sheet_long_name_prefix {
     /// Offset of `name_count` (`u32`, little-endian). Spec §14.2.
     pub(crate) const NAME_COUNT: usize = 75;
 }
+
+/// Byte offsets for the `helix_options` record.
+///
+/// Spec §6.5. Record length 524 B.
+///
+/// ```text
+/// Offsets are relative to the end of the function name.
+/// ```
+pub(crate) mod helix_options {
+    /// Offset of `axis` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const AXIS: usize = 68;
+    /// Offset of `start_end` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const START_END: usize = 96;
+    /// Offset of `profile` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const PROFILE: usize = 128;
+    /// Offset of `extent_kind` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const EXTENT_KIND: usize = 156;
+    /// Offset of `height` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const HEIGHT: usize = 184;
+    /// Offset of `pitch` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const PITCH: usize = 212;
+    /// Offset of `turns` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const TURNS: usize = 240;
+    /// Offset of `hand` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const HAND: usize = 268;
+    /// Offset of `taper_angle` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const TAPER_ANGLE: usize = 352;
+    /// Offset of `end_pitch` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const END_PITCH: usize = 408;
+    /// Offset of `pitch_increment` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const PITCH_INCREMENT: usize = 436;
+    /// Offset of `start_radius` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const START_RADIUS: usize = 464;
+    /// Offset of `end_radius` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const END_RADIUS: usize = 492;
+    /// Offset of `option_selector` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const OPTION_SELECTOR: usize = 520;
+}

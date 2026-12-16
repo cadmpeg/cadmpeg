@@ -28,7 +28,7 @@ use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 use crate::construction;
 use crate::extents::profile_selection;
 use crate::features::{feature_id, function_span, Kind, Listed};
-use crate::layout::{arc_2d, circle_2d, hole_2d, line_2d, profile, profile_2d};
+use crate::layout::{arc_2d, circle_2d, helix_options, hole_2d, line_2d, profile, profile_2d};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 
@@ -53,8 +53,6 @@ pub(crate) const HOLE_2D_CLASS: &str = "CLSID_JHole2d";
 pub(crate) const PROFILE_AFTER_NAME: usize = 72;
 /// The same offset for a hole, a flange and a fast pattern.
 pub(crate) const PROFILE_AFTER_NAME_SHORT: usize = 68;
-/// The same offset for a helical protrusion.
-pub(crate) const PROFILE_AFTER_NAME_HELIX: usize = 128;
 /// Bytes from the end of a function name to the section profile identifier of
 /// a swept protrusion (§5.3). The profile at [`PROFILE_AFTER_NAME`] is its
 /// path.
@@ -94,7 +92,7 @@ fn profile_offsets(function: &str) -> &'static [usize] {
         | "JMRevolvedProtrusionFunction"
         | "JMBaseTabFunction" => &[PROFILE_AFTER_NAME],
         "JMMultiSweepProtrusionFunction" => &[PROFILE_AFTER_NAME, SWEEP_SECTION_AFTER_NAME],
-        "JMHelixProtrusionFunction" => &[PROFILE_AFTER_NAME_HELIX],
+        "JMHelixProtrusionFunction" => &[helix_options::PROFILE],
         "JMHoleFunction" | "JMFlangeFunction" | "JMFastPatternFunction" => {
             &[PROFILE_AFTER_NAME_SHORT]
         }
