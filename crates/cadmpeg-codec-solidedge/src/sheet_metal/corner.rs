@@ -10,11 +10,13 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::{code_of, features_of, millimetres, option_key};
 use crate::extents::{double_slot, measure_slot};
 use crate::features::{feature_id, Listed};
+use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
 /// The function of a close corner.
@@ -28,55 +30,60 @@ const GAP_AFTER_NAME: usize = 244;
 const OVERLAP_AFTER_NAME: usize = 272;
 
 /// Add the stored close-corner fields to the native options of each close
-/// corner. A field that does not read is left out.
-pub(crate) fn project(cluster: &Cluster<'_>, types: &TypeTable, listed: &[Listed], ir: &mut CadIr) {
+/// corner. A field that does not read is left out and adds
+/// `sheet-metal.corner-field-unread`.
+pub(crate) fn project(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
     for (entry, object, end) in features_of(cluster, types, listed, FUNCTION) {
+        let code = |after: usize, what: &str| {
+            let stored = double_slot(cluster, types, &object, end, after, what)?;
+            code_of(stored)
+                .map(|code| NativeOption::Integer(Dimension::Literal(code)))
+                .ok_or_else(|| format!("the {what} {stored} is not an integer"))
+        };
+        let length = |after: usize, what: &str| {
+            let metres = measure_slot(cluster, types, &object, end, after, what)?;
+            millimetres(metres)
+                .filter(|_| metres >= 0.0)
+                .map(|length| NativeOption::Length(Dimension::Literal(length)))
+                .ok_or_else(|| format!("the {what} {metres} is not a length"))
+        };
+        let ratio = |after: usize, what: &str| {
+            let stored = double_slot(cluster, types, &object, end, after, what)?;
+            FiniteReal::new(stored)
+                .map(|ratio| NativeOption::Real(Dimension::Literal(ratio)))
+                .ok_or_else(|| format!("the {what} {stored} is not finite"))
+        };
         let mut found = Vec::new();
-        if let Some(code) = double_slot(cluster, types, &object, end, CLOSURE_AFTER_NAME, "closure")
-            .ok()
-            .and_then(code_of)
-        {
-            found.push((
+        for (name, value) in [
+            (
                 "corner_closure_code",
-                NativeOption::Integer(Dimension::Literal(code)),
-            ));
-        }
-        if let Some(code) = double_slot(cluster, types, &object, end, RELIEF_AFTER_NAME, "relief")
-            .ok()
-            .and_then(code_of)
-        {
-            found.push((
+                code(CLOSURE_AFTER_NAME, "closure code"),
+            ),
+            (
                 "corner_relief_code",
-                NativeOption::Integer(Dimension::Literal(code)),
-            ));
-        }
-        for (name, after) in [
-            ("corner_relief_size", SIZE_AFTER_NAME),
-            ("corner_gap", GAP_AFTER_NAME),
-        ] {
-            if let Some(length) = measure_slot(cluster, types, &object, end, after, name)
-                .ok()
-                .filter(|metres| *metres >= 0.0)
-                .and_then(millimetres)
-            {
-                found.push((name, NativeOption::Length(Dimension::Literal(length))));
-            }
-        }
-        if let Some(ratio) = double_slot(
-            cluster,
-            types,
-            &object,
-            end,
-            OVERLAP_AFTER_NAME,
-            "overlap ratio",
-        )
-        .ok()
-        .and_then(FiniteReal::new)
-        {
-            found.push((
+                code(RELIEF_AFTER_NAME, "treatment code"),
+            ),
+            ("corner_relief_size", length(SIZE_AFTER_NAME, "relief size")),
+            ("corner_gap", length(GAP_AFTER_NAME, "corner gap")),
+            (
                 "corner_overlap_ratio",
-                NativeOption::Real(Dimension::Literal(ratio)),
-            ));
+                ratio(OVERLAP_AFTER_NAME, "overlap ratio"),
+            ),
+        ] {
+            match value {
+                Ok(value) => found.push((name, value)),
+                Err(reason) => {
+                    losses.push(SolidEdgeLossCode::SheetMetalCornerFieldUnread.note(format!(
+                    "the {name} of the close corner of feature object {entry:#x} does not read: {reason}"
+                )));
+                }
+            }
         }
         let id = feature_id(entry);
         let Some(FeatureOperation::Native { native_options, .. }) = ir

@@ -51,6 +51,7 @@ pub(crate) enum SolidEdgeLossCode {
     SheetMetalHemFieldUnread,
     SheetMetalContourFlangeUnread,
     SheetMetalBendOperandUnread,
+    SheetMetalCornerFieldUnread,
     AssemblyRelationUnread,
     AssemblyRatioUnread,
     AssemblyRelationNotTyped,
@@ -220,6 +221,10 @@ impl SolidEdgeLossCode {
             }
             Self::SheetMetalContourFlangeUnread => (
                 "sheet-metal.contour-flange-unread",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::SheetMetalCornerFieldUnread => (
+                "sheet-metal.corner-field-unread",
                 LossTaxonomy::RecordNotTyped,
             ),
             Self::SheetMetalBendOperandUnread => (

@@ -1610,6 +1610,9 @@ and the projection side are independent: each of the four combinations of
 thickness side `1` or `2` with projection side `1` or `2` is stored, and
 projection side `3` is stored with either thickness side.
 
+The decoder states the fields of this table as native options. A field that
+does not read adds `sheet-metal.contour-flange-unread`, which names it.
+
 ### 15.6 Unfold and refold
 
 A `CLSID_JMPart` feature with function `JMUnfoldFunction` stores a
@@ -1723,5 +1726,9 @@ The parameter slots and their values are independent of the bend angles of
 the adjacent flanges. Equal acute bends and equal obtuse bends use the same
 close-corner parameter layout as right-angle bends. The selected topology
 states the corner geometry.
+
+The decoder states the codes, the relief size, the gap and the overlap ratio
+as native options. Each one that does not read adds
+`sheet-metal.corner-field-unread`.
 
 Lengths are metres.

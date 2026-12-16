@@ -62,6 +62,7 @@ fn full_slots() -> Vec<(usize, Slot)> {
         (152, Slot::Double(13.0)),
         (208, Slot::Dim(0.04)),
         (236, Slot::Double(0.001)),
+        (264, Slot::Double(0.33)),
     ]
 }
 
@@ -93,7 +94,30 @@ fn contour_flange_states_its_profile_radius_and_extent_distance_natively() {
             && matches!(option, NativeOption::OrderedSelection(_))));
     assert!((length(options, "inside_bend_radius").unwrap() - 1.0).abs() <= EPS_VALUE);
     assert!((length(options, "extent_distance").unwrap() - 40.0).abs() <= EPS_VALUE);
+    let neutral = options
+        .iter()
+        .find(|(key, _)| key.as_str() == "solidedge:neutral_factor");
+    let Some((_, NativeOption::Real(Dimension::Literal(factor)))) = neutral else {
+        panic!("expected the neutral factor, found {neutral:?}");
+    };
+    assert!((factor.get() - 0.33).abs() <= EPS_VALUE);
     assert_eq!(codes(&result), ["sheet-metal.contour-flange-unread"]);
+}
+
+#[test]
+fn a_missing_neutral_factor_adds_a_loss_that_names_it() {
+    let mut slots = full_slots();
+    slots.retain(|(after, _)| *after != 264);
+    let result = decode(&open_profile(), &slots);
+    assert!(!options(&result)
+        .keys()
+        .any(|key| key.as_str() == "solidedge:neutral_factor"));
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("neutral factor")
+            && loss.message.contains("does not state a field")));
 }
 
 #[test]
@@ -131,6 +155,7 @@ fn an_unfinite_extent_kind_states_no_extent_distance() {
             (152, Slot::Double(16.0)),
             (208, Slot::Dim(0.04)),
             (236, Slot::Double(0.001)),
+            (264, Slot::Double(0.33)),
         ],
     );
     assert!(length(options(&result), "extent_distance").is_none());
@@ -146,6 +171,7 @@ fn a_missing_radius_is_unread_and_the_extent_is_still_stated() {
             (180, Slot::Double(1.0)),
             (152, Slot::Double(13.0)),
             (208, Slot::Dim(0.04)),
+            (264, Slot::Double(0.33)),
         ],
     );
     let options = options(&result);

@@ -69,8 +69,18 @@ fn a_close_corner_stays_native_and_keeps_its_stored_fields() {
         .any(|loss| loss.code.local_code() == "feature.kind-unknown"));
 }
 
+fn unread(result: &DecodeResult) -> Vec<&str> {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "sheet-metal.corner-field-unread")
+        .map(|loss| loss.message.as_str())
+        .collect()
+}
+
 #[test]
-fn unreadable_slots_are_left_out() {
+fn each_unreadable_slot_is_left_out_and_adds_a_loss() {
     let result = decode(&[]);
     let FeatureOperation::Native { native_options, .. } =
         &result.ir().design.features[0].definition.operation
@@ -78,6 +88,23 @@ fn unreadable_slots_are_left_out() {
         panic!("expected a native operation");
     };
     assert!(native_options.is_empty());
+    assert_eq!(unread(&result).len(), 5);
+}
+
+#[test]
+fn a_negative_gap_adds_a_loss_that_names_it() {
+    let result = decode(&[
+        (124, Slot::Double(104.0)),
+        (152, Slot::Double(107.0)),
+        (180, Slot::Double(0.004)),
+        (244, Slot::Dim(-0.0005)),
+        (272, Slot::Double(0.35)),
+    ]);
+    let found = unread(&result);
+    let [message] = found.as_slice() else {
+        panic!("expected one loss, found {found:?}");
+    };
+    assert!(message.contains("corner_gap"), "{message}");
 }
 
 #[test]

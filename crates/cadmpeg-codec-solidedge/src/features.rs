@@ -829,7 +829,7 @@ pub(crate) fn project<'a>(
     crate::sheet_metal::hem::project(&cluster, &types, &listed, ir, losses);
     crate::sheet_metal::contour::project(&cluster, &types, &listed, ir, losses);
     crate::sheet_metal::unfold::project(&cluster, &types, &listed, ir, losses);
-    crate::sheet_metal::corner::project(&cluster, &types, &listed, ir);
+    crate::sheet_metal::corner::project(&cluster, &types, &listed, ir, losses);
     crate::lofts::project(&cluster, &types, &listed, ir, losses);
     crate::extents::create_first_body(&listed, ir);
     crate::dressup::project(&cluster, &types, &listed, ir, losses);

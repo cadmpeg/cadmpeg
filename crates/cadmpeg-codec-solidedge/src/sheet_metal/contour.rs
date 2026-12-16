@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Base contour flanges (`docs/formats/solidedge.md` §15.5): a
 //! `JMBaseContourFlangeFunction` feature states its open profile, its inside
-//! bend radius, its thickness side, its projection side and its extent
-//! distance as native options.
+//! bend radius, its neutral factor, its thickness side, its projection side
+//! and its extent distance as native options.
 //!
 //! A feature whose profile is not a stated sketch stays unresolved and adds
 //! `sheet-metal.contour-flange-unread`. Its readable scalar fields remain
@@ -14,6 +14,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteReal;
 
 use super::{features_of, millimetres, option_key};
 use crate::extents::{double_slot, is, measure_slot, profile_of, profile_selection};
@@ -30,6 +31,7 @@ const KIND_AFTER_NAME: usize = 152;
 const PROJECTION_SIDE_AFTER_NAME: usize = 180;
 const WIDTH_AFTER_NAME: usize = 208;
 const RADIUS_AFTER_NAME: usize = 236;
+const NEUTRAL_FACTOR_AFTER_NAME: usize = 264;
 
 /// The extent kind of a finite extent.
 const KIND_FINITE: f64 = 13.0;
@@ -92,6 +94,24 @@ pub(crate) fn project(
                 ),
             },
             Err(reason) => unread(losses, entry, &reason),
+        }
+        match double_slot(
+            cluster,
+            types,
+            &object,
+            end,
+            NEUTRAL_FACTOR_AFTER_NAME,
+            "neutral factor",
+        ) {
+            Ok(stored) => match FiniteReal::new(stored) {
+                Some(factor) => {
+                    if let Some(key) = option_key("neutral_factor") {
+                        native_options.insert(key, NativeOption::Real(Dimension::Literal(factor)));
+                    }
+                }
+                None => unread(losses, entry, "the neutral factor is not finite"),
+            },
+            Err(reason) => unread(losses, entry, &format!("the neutral factor: {reason}")),
         }
         for (name, after, what, allowed) in [
             (
@@ -162,7 +182,7 @@ pub(crate) fn project(
         losses.push(
             SolidEdgeLossCode::SheetMetalContourFlangeUnread.note(format!(
                 "the contour flange of feature object {entry:#x} states its profile, bend radius, \
-                 sides and extent distance natively; its reliefs and width are not stated"
+                 neutral factor, sides and extent distance natively; its reliefs and width are not stated"
             )),
         );
         if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
