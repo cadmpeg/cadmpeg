@@ -288,55 +288,157 @@ impl<'ir> Prepared<'ir> {
     }
 }
 
+struct BodyJobPrep<'w, 'ir> {
+    index: &'w cadmpeg_ir::index::ModelIndex<'ir>,
+    positions: &'w std::collections::BTreeMap<&'ir str, usize>,
+    body_tessellations: &'w std::collections::BTreeMap<
+        &'ir cadmpeg_ir::ids::BodyId,
+        Vec<&'ir cadmpeg_ir::tessellation::Tessellation>,
+    >,
+    mesh_options:
+        &'w std::collections::BTreeMap<cadmpeg_ir::ids::BodyId, cadmpeg_tessellate::Options>,
+    base_depth: usize,
+}
+
+impl<'ir> BodyJobPrep<'_, 'ir> {
+    fn prepare(&self, body: &'ir Body) -> Job<'ir> {
+        let meshes = self
+            .body_tessellations
+            .get(&body.id)
+            .cloned()
+            .unwrap_or_default();
+        let has_wires = {
+            let lists = self.index.child_lists();
+            lists.stated_body_regions(&body.id).iter().any(|region| {
+                region.stated_shells().any(|shell_id| {
+                    self.index
+                        .shells(shell_id.as_str(), cadmpeg_ir::index::StandardIndex)
+                        .is_some_and(|shell| shell.wire_edges().next().is_some())
+                })
+            })
+        };
+        let faces: Vec<_> = super::body_faces_of(self.index, self.positions, body)
+            .into_iter()
+            .map(|(face, surface)| {
+                let nurbs = surface.and_then(super::nurbs_surface);
+                let whole = nurbs.is_some_and(|nurbs| {
+                    face.loops
+                        .boundary()
+                        .is_some_and(cadmpeg_ir::topology::FaceBoundary::is_empty)
+                        || super::whole_domain_of(self.index, face, nurbs)
+                });
+                let patch = nurbs.filter(|_| {
+                    whole
+                        || (meshes.is_empty()
+                            && super::trims::trim_loops_of(self.index, face).is_some())
+                });
+                (face, patch, whole)
+            })
+            .collect();
+        let display = self
+            .mesh_options
+            .get(&body.id)
+            .copied()
+            .unwrap_or_else(|| super::brep::mesh_options(self.index, body));
+        Job {
+            body,
+            display,
+            faces,
+            meshes,
+            base_depth: self.base_depth,
+            has_wires,
+        }
+    }
+}
+
 impl<'ir> Writer<'ir> {
     /// Batch whole bodies up to and including the one that reaches the face target.
     pub(super) fn mesh_ahead(&mut self, bodies: &[&'ir Body], target: usize) -> usize {
+        self.mesh_ahead_with_workers(bodies, target, cadmpeg_core::parallelism::parallelism())
+    }
+
+    pub(super) fn mesh_ahead_with_workers(
+        &mut self,
+        bodies: &[&'ir Body],
+        target: usize,
+        workers: usize,
+    ) -> usize {
         // Every body of a batch may run at once, a large one beside others.
         const IN_FLIGHT: u64 = 256 << 20;
         const FACE_WEIGHT: u64 = 64 << 10;
         let base_depth = self.out.current_depth();
         let mut jobs = Vec::new();
         let mut face_count = 0;
-        for &body in bodies {
-            let meshes = self.tessellations(&body.id);
-            let has_wires = {
-                let lists = self.index.child_lists();
-                lists.stated_body_regions(&body.id).iter().any(|region| {
-                    region.stated_shells().any(|shell_id| {
-                        self.index
-                            .shells(shell_id.as_str(), cadmpeg_ir::index::StandardIndex)
-                            .is_some_and(|shell| shell.wire_edges().next().is_some())
-                    })
-                })
-            };
-            let faces: Vec<_> = self
-                .body_faces(body)
-                .into_iter()
-                .map(|(face, surface)| {
-                    let nurbs = surface.and_then(super::nurbs_surface);
-                    let whole = nurbs.is_some_and(|nurbs| {
-                        face.loops
-                            .boundary()
-                            .is_some_and(cadmpeg_ir::topology::FaceBoundary::is_empty)
-                            || self.whole_domain(face, nurbs)
-                    });
-                    let patch = nurbs.filter(|_| {
-                        whole || (meshes.is_empty() && self.trim_loops(face).is_some())
-                    });
-                    (face, patch, whole)
-                })
-                .collect();
-            face_count += faces.len();
-            jobs.push(Job {
-                body,
-                display: self.mesh_options(body),
-                faces,
-                meshes,
-                base_depth,
-                has_wires,
-            });
-            if face_count >= target {
-                break;
+        if workers <= 1 || bodies.len() < 4 {
+            for &body in bodies {
+                let job = BodyJobPrep {
+                    index: &self.index,
+                    positions: &self.positions,
+                    body_tessellations: &self.body_tessellations,
+                    mesh_options: &self.mesh_options,
+                    base_depth,
+                }
+                .prepare(body);
+                face_count += job.faces.len();
+                self.mesh_options
+                    .entry(body.id.clone())
+                    .or_insert(job.display);
+                jobs.push(job);
+                if face_count >= target {
+                    break;
+                }
+            }
+        } else {
+            self.index.child_lists();
+            let wave_len = workers.checked_mul(2).unwrap_or(workers).max(16);
+            for chunk in bodies.chunks(wave_len) {
+                let next = std::sync::atomic::AtomicUsize::new(0);
+                let collected = std::sync::Mutex::new(Vec::new());
+                let prep = BodyJobPrep {
+                    index: &self.index,
+                    positions: &self.positions,
+                    body_tessellations: &self.body_tessellations,
+                    mesh_options: &self.mesh_options,
+                    base_depth,
+                };
+                let worker = || {
+                    let mut local = Vec::new();
+                    loop {
+                        let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&body) = chunk.get(idx) else {
+                            break;
+                        };
+                        local.push((idx, prep.prepare(body)));
+                    }
+                    collected
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push(local);
+                };
+                let helpers = workers.min(chunk.len()).max(1) - 1;
+                cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
+                let mut ordered: Vec<Option<Job<'ir>>> = (0..chunk.len()).map(|_| None).collect();
+                for part in collected
+                    .into_inner()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                {
+                    for (idx, job) in part {
+                        ordered[idx] = Some(job);
+                    }
+                }
+                for job in ordered.into_iter().flatten() {
+                    face_count += job.faces.len();
+                    self.mesh_options
+                        .entry(job.body.id.clone())
+                        .or_insert(job.display);
+                    jobs.push(job);
+                    if face_count >= target {
+                        break;
+                    }
+                }
+                if face_count >= target {
+                    break;
+                }
             }
         }
         let index = &self.index;

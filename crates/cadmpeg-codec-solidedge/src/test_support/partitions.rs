@@ -231,17 +231,17 @@ fn shell_regions_partition(second: u8, exterior_shell: bool) -> Vec<u8> {
     bytes
 }
 
-fn node(bytes: &mut Vec<u8>, kind: u16, index: u16) {
+pub(super) fn node(bytes: &mut Vec<u8>, kind: u16, index: u16) {
     bytes.extend_from_slice(&kind.to_be_bytes());
     pointer(bytes, index);
 }
-fn pointer(bytes: &mut Vec<u8>, value: u16) {
+pub(super) fn pointer(bytes: &mut Vec<u8>, value: u16) {
     bytes.extend_from_slice(&value.to_be_bytes());
 }
-fn integer(bytes: &mut Vec<u8>, value: u32) {
+pub(super) fn integer(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_be_bytes());
 }
-fn real(bytes: &mut Vec<u8>, value: f64) {
+pub(super) fn real(bytes: &mut Vec<u8>, value: f64) {
     bytes.extend_from_slice(&value.to_be_bytes());
 }
 
@@ -546,77 +546,4 @@ fn vector(bytes: &mut Vec<u8>, values: [f64; 3]) {
     for value in values {
         real(bytes, value);
     }
-}
-
-pub(crate) fn chart_partition(scale: f64) -> Vec<u8> {
-    let sphere = sphere_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
-        .unwrap()
-        .unwrap();
-    let start = records.nodes().next().unwrap().range().start;
-    let mut bytes = sphere[..start].to_vec();
-    node(&mut bytes, 38, 2);
-    integer(&mut bytes, 0);
-    for _ in 0..5 {
-        pointer(&mut bytes, 1);
-    }
-    bytes.push(b'+');
-    for reference in [3, 4, 5, 6, 7] {
-        pointer(&mut bytes, reference);
-    }
-    let points = [
-        [0.0, 0.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [1.0, 1.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0],
-    ];
-    bytes.extend_from_slice(&40u16.to_be_bytes());
-    integer(&mut bytes, u32::try_from(points.len()).unwrap());
-    pointer(&mut bytes, 5);
-    real(&mut bytes, 0.0);
-    real(&mut bytes, scale);
-    integer(&mut bytes, u32::try_from(points.len()).unwrap());
-    real(&mut bytes, 1.0e-6);
-    real(&mut bytes, 0.0);
-    real(&mut bytes, -3.14158e13);
-    real(&mut bytes, -3.14158e13);
-    for value in points.into_iter().flatten() {
-        real(&mut bytes, value);
-    }
-    for index in [6, 7] {
-        bytes.extend_from_slice(&41u16.to_be_bytes());
-        integer(&mut bytes, 1);
-        pointer(&mut bytes, index);
-        bytes.push(b'H');
-        for _ in 0..3 {
-            real(&mut bytes, 0.0);
-        }
-    }
-    bytes.extend_from_slice(&[0, 1, 0, 1]);
-    bytes
-}
-
-/// The chart partition plus trimmed curves: node 8 restricts the
-/// intersection, node 9 restricts node 8, node 10 restricts itself and node 11
-/// restricts a node that is absent.
-pub(crate) fn trimmed_chart_partition() -> Vec<u8> {
-    let mut bytes = chart_partition(1.0);
-    bytes.truncate(bytes.len() - 4);
-    for (index, basis) in [(8, 2), (9, 8), (10, 10), (11, 99)] {
-        node(&mut bytes, 133, index);
-        integer(&mut bytes, 0);
-        for _ in 0..5 {
-            pointer(&mut bytes, 1);
-        }
-        bytes.push(b'+');
-        pointer(&mut bytes, basis);
-        for _ in 0..6 {
-            real(&mut bytes, 0.0);
-        }
-        real(&mut bytes, 0.0);
-        real(&mut bytes, 1.0);
-    }
-    bytes.extend_from_slice(&[0, 1, 0, 1]);
-    bytes
 }

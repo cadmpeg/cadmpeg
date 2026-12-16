@@ -40,6 +40,7 @@ mod fusion_occurrence_placements;
 mod fusion_patterns;
 mod fusion_profile_regions;
 mod fusion_reverse_normal;
+mod fusion_shell_removed_faces;
 mod fusion_surface_loft;
 mod fusion_surface_revolve;
 mod fusion_tessellate;
