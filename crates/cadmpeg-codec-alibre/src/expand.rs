@@ -1272,30 +1272,29 @@ fn mate(
     };
     let (kind, alignment) = match constraint.kind {
         MateKind::Concentric => {
-            if let (Some((origin0, z0)), Some((origin1, z1))) = (first.world, second.world) {
-                // The axes of a concentric mate coincide in the placements of
-                // the file: parallel, and the second origin on the first axis.
-                let apart = [
-                    origin1[0] - origin0[0],
-                    origin1[1] - origin0[1],
-                    origin1[2] - origin0[2],
-                ];
-                let along = dot(apart, z0);
-                let off = norm([
-                    apart[0] - along * z0[0],
-                    apart[1] - along * z0[1],
-                    apart[2] - along * z0[2],
-                ]);
-                if !near(dot(z0, z1).abs(), 1.0) {
-                    return Err(
-                        "the axes are not parallel in the placements of the file".to_owned()
-                    );
-                }
-                if !near(off, 0.0) {
-                    return Err(format!(
-                        "the placements of the file put the axes {off} mm apart, and a concentric mate holds them together"
-                    ));
-                }
+            let (Some((origin0, z0)), Some((origin1, z1))) = (first.world, second.world) else {
+                return Err("an occurrence has no rigid placement to state the axes in".to_owned());
+            };
+            // The axes of a concentric mate coincide in the placements of
+            // the file: parallel, and the second origin on the first axis.
+            let apart = [
+                origin1[0] - origin0[0],
+                origin1[1] - origin0[1],
+                origin1[2] - origin0[2],
+            ];
+            let along = dot(apart, z0);
+            let off = norm([
+                apart[0] - along * z0[0],
+                apart[1] - along * z0[1],
+                apart[2] - along * z0[2],
+            ]);
+            if !near(dot(z0, z1).abs(), 1.0) {
+                return Err("the axes are not parallel in the placements of the file".to_owned());
+            }
+            if !near(off, 0.0) {
+                return Err(format!(
+                    "the placements of the file put the axes {off} mm apart, and a concentric mate holds them together"
+                ));
             }
             (JointKind::Concentric, None)
         }

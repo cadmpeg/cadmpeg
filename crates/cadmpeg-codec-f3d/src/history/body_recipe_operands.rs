@@ -114,9 +114,13 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                 resolve_body_recipe_operand_preceding_body(operand);
                 // The body whose last persistent design link is the recipe's
                 // design pair is the selected body, before the face-incidence
-                // join: sibling members can share every face clause.
-                if let Some(body) = design_linked_body_slot(operand, &recipes_by_id, &topology) {
-                    operand.resolved_body_slot = Some(body);
+                // join: sibling members can share every face clause. Do not
+                // override a body already settled unanimously by every face clause.
+                if operand.resolved_body_slot.is_none() {
+                    if let Some(body) = design_linked_body_slot(operand, &recipes_by_id, &topology)
+                    {
+                        operand.resolved_body_slot = Some(body);
+                    }
                 }
                 // A body operand of this B-rep selects the only body of a state
                 // that holds one body.

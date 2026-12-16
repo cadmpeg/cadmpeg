@@ -519,3 +519,18 @@ fn mapped_mate_keeps_its_native_logicals() {
     assert_eq!(joint.kind, JointKind::Coincident { offset: None });
     assert_valid(&result, "M01a");
 }
+
+#[test]
+fn a_concentric_mate_without_readable_placements_stays_unresolved() {
+    let patched = swap(
+        M02A,
+        "CARTESIAN_TRANSFORMATION_OPERATOR_3D",
+        "XARTESIAN_TRANSFORMATION_OPERATOR_3D",
+    );
+    assert_ne!(patched, M02A);
+    let result = decode_with(&patched, &Files::corpus());
+    assert!(joints(&result).is_empty());
+    let losses = unresolved(&result);
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].contains("no rigid placement to state the axes in"));
+}
