@@ -578,6 +578,9 @@ A `CLSID_JMHolePropData` object stores:
 | 1069 | `u32` thread designation length `k`, in UTF-16 code units |
 | 1073 | `k` UTF-16LE code units: the thread designation |
 
+A hole of type `3` can store a counterbore diameter and depth at offsets 20
+and 28, together with the thread depth at offset 92.
+
 A hole of type `3` is threaded with the stored thread. A hole of another
 type can keep thread values from an earlier type; they do not apply. The
 thread depth at offset 92 is stored for every hole type. It does not change
