@@ -5360,6 +5360,48 @@ Parsed by:
 | 22 | 4 | `flag` | `u32` | little | spec | a little-endian u32 flag `1` · value `1` |
 | 26 | 4 | `trailing_zeros` | `bytes[4]` | little | spec | and four zero bytes. A `moFromEndSpec_c` object follows this tail. |
 
+## `extrusion_start_block`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 76 B
+
+The 72-byte block ends after four of the trailing zero bytes; the 74-byte block lacks the first two bytes.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/extrusion_start.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 2 | 6 | `anchor` | `bytes[6]` | little | spec | the bytes at +2 are `01 00 00 01 00 00` |
+| 8 | 8 | `surface_offset` | `f64` | little | spec | the f64 at +8 is the offset of an up-to-surface end |
+| 16 | 8 | `head_zeros` | `bytes[8]` | little | spec | the bytes from +16 to +24 are zero |
+| 24 | 4 | `first_flag` | `u32` | little | spec | the little-endian u32 words at +24 and +28 are `0` or `1` |
+| 28 | 4 | `second_flag` | `u32` | little | spec | the little-endian u32 words at +24 and +28 are `0` or `1` |
+| 32 | 8 | `middle_zeros` | `bytes[8]` | little | spec | the bytes from +32 to +40 are zero |
+| 40 | 2 | `pointer_slot` | `u16` | little | spec | the u16 at +40 is the pointer slot |
+| 42 | 22 | `slot_zeros` | `bytes[22]` | little | spec | the bytes from +42 to +64 are zero |
+| 64 | 4 | `word` | `u32` | little | spec | the little-endian u32 at +64 is `0` or `1`, and eight zero bytes end the block |
+| 68 | 8 | `trailing_zeros` | `bytes[8]` | little | spec | eight zero bytes end the block |
+
+Unstated regions:
+
+- `0..2` (2 B): Zero in the plain block; an up-to-surface end writes a nonzero byte at +1. The 74-byte block lacks these bytes.
+
+## `extrusion_vertex_block_head`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 26 B
+
+The run of i32 -12345 words follows at +26.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/extrusion_start.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 5 | `lead` | `bytes[5]` | little | spec | An extrusion that ends at a vertex writes `00 00 01 00 00` |
+| 5 | 5 | `lead_zeros` | `bytes[5]` | little | spec | `00 00 01 00 00`, five zero bytes |
+| 10 | 2 | `token` | `u16` | little | spec | five zero bytes, a little-endian u16, fourteen zero bytes |
+| 12 | 14 | `zeros` | `bytes[14]` | little | spec | a little-endian u16, fourteen zero bytes |
+
 ## `named_two_sentinel_sketch_handle`
 
 Spec §Sketch objects · layout: byte offsets · size: 54 B

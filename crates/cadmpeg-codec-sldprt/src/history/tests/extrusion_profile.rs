@@ -877,9 +877,20 @@ fn decode_projects_feature_input_extrusion_operations() {
         );
     }
 
-    for (kind, expected) in [
-        ("BossExtrude", cadmpeg_ir::design::options::BooleanOp::Join),
-        ("CutExtrude", cadmpeg_ir::design::options::BooleanOp::Cut),
+    // The Keywords type token outranks form code 6, which states no
+    // operation, and form code 1, whose subtraction is only its likely reading.
+    for (code, kind, expected) in [
+        (
+            6,
+            "BossExtrude",
+            cadmpeg_ir::design::options::BooleanOp::Join,
+        ),
+        (6, "CutExtrude", cadmpeg_ir::design::options::BooleanOp::Cut),
+        (
+            1,
+            "BossExtrude",
+            cadmpeg_ir::design::options::BooleanOp::Join,
+        ),
     ] {
         let mut source = sldprt_with_body(&triangle_body());
         add_solidworks_version(&mut source, 17_000);
@@ -894,12 +905,18 @@ fn decode_projects_feature_input_extrusion_operations() {
         source.extend(make_block(
             0x45,
             "Contents/Config-0-ResolvedFeatures",
-            &operation_payload(6, 8, "Extrude1", "moICE_c", true, 8),
+            &operation_payload(code, 8, "Extrude1", "moICE_c", true, 8),
         ));
         let decoded = SldprtCodec
             .decode(&mut Cursor::new(source), &DecodeOptions::default())
             .unwrap();
-        assert_input_operation(decoded.ir(), Some(expected), kind);
+        let case = format!("code {code}, {kind}");
+        assert_input_operation(decoded.ir(), Some(expected), &case);
+        assert!(
+            !decoded.report().losses.iter().any(|loss| loss.code
+                == crate::loss::SldprtLossCode::DesignExtrudeOperationAssumed.kind()),
+            "{case}"
+        );
     }
 
     for (family, operation, expected) in [
