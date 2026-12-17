@@ -174,7 +174,9 @@ fn a_merged_face_is_the_record_that_carries_either_of_its_lists() {
         );
     }
     assert_eq!(
-        one(&chamfer(&[7, 2, 4, 6]), &state).map(|(edge, _)| edge).as_deref(),
+        one(&chamfer(&[7, 2, 4, 6]), &state)
+            .map(|(edge, _)| edge)
+            .as_deref(),
         Some("edge 4")
     );
 }

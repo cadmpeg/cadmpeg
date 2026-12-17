@@ -553,7 +553,7 @@ fn stream_of_lists(payloads: &[&[u32]], face_attr: u16) -> Vec<u8> {
                 .to_be_bytes(),
         );
         out.extend(list_node.to_be_bytes());
-        for value in payload.iter() {
+        for value in *payload {
             out.extend(value.to_be_bytes());
         }
         out.extend([0x00, 0x51]);
