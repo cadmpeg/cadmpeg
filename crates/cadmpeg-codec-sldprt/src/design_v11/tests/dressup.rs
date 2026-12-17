@@ -454,6 +454,70 @@ fn a_fillet_states_a_conic_ratio_beside_its_radius() {
     });
 }
 
+/// The radius display on a fillet's only dimension is the radius.
+#[test]
+fn a_fillet_whose_only_dimension_is_a_radius_display_states_that_radius() {
+    dressed(
+        FILLET,
+        &[("D1", "&lt;MOD-RHO&gt;0.5")],
+        one_edge,
+        |feature, id, typed| {
+            let radius = FilletSize::Radius(Dimension::Parameter(id("D1")));
+            assert_eq!(fillet_size(feature), Some(&radius));
+            assert_eq!(fillet_profile(feature), None);
+            assert_eq!(
+                typed.bound.get(&id("D1")),
+                Some(&ValueKind::Quantity(Quantity::LENGTH))
+            );
+            assert!(noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_none());
+        },
+    );
+}
+
+/// A radius display on `D1` stays the radius beside another length.
+#[test]
+fn a_fillet_radius_display_on_d1_stays_the_radius() {
+    let dimensions = [("D1", "&lt;MOD-RHO&gt;0.5"), ("D3", "2mm")];
+    dressed(FILLET, &dimensions, one_edge, |feature, id, typed| {
+        let radius = FilletSize::Radius(Dimension::Parameter(id("D1")));
+        assert_eq!(fillet_size(feature), Some(&radius));
+        assert_eq!(fillet_profile(feature), None);
+        assert_eq!(
+            typed.bound.get(&id("D1")),
+            Some(&ValueKind::Quantity(Quantity::LENGTH))
+        );
+        assert!(!typed.bound.contains_key(&id("D3")));
+        assert!(unread(feature, typed).contains("a dimension that no operand holds"));
+    });
+}
+
+/// A fillet that names no `D1` states its radius in the remaining dimension.
+#[test]
+fn a_fillet_that_names_no_d1_states_its_radius_in_the_remaining_dimension() {
+    let dimensions = [("Bend", "R2mm"), ("D3", "&lt;MOD-RHO&gt;0.5")];
+    dressed(FILLET, &dimensions, one_edge, |feature, id, typed| {
+        let radius = FilletSize::Radius(Dimension::Parameter(id("Bend")));
+        assert_eq!(fillet_size(feature), Some(&radius));
+        let rho = FilletProfile::Conic(ConicShape::Rho {
+            rho: Some(Dimension::Parameter(id("D3"))),
+        });
+        assert_eq!(fillet_profile(feature), Some(&rho));
+        assert_eq!(
+            typed.bound.get(&id("Bend")),
+            Some(&ValueKind::Quantity(Quantity::LENGTH))
+        );
+        assert_eq!(
+            typed.bound.get(&id("D3")),
+            Some(&ValueKind::Quantity(Quantity::REAL))
+        );
+        assert!(noted(
+            &typed.operations,
+            SldprtLossCode::DesignFilletRadiusFromRemaining
+        )
+        .is_some());
+    });
+}
+
 /// A rho marker whose number is outside (0, 1) is not the conic ratio.
 #[test]
 fn a_fillet_rho_marker_outside_the_open_unit_interval_stays_unread() {

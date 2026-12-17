@@ -383,6 +383,7 @@ fn parameters_with_scalars_and_records(
             length_unit,
             length_places,
             bound: std::collections::HashMap::new(),
+            conic_ratio: std::collections::HashSet::new(),
             measured: std::collections::HashMap::new(),
             driven: std::collections::HashSet::new(),
             confirmed: manager.keys().cloned().collect(),

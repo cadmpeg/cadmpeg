@@ -53,8 +53,9 @@ pub(super) fn fillet(mut reader: Reader<'_>) -> FeatureOperation {
         (Some(stored), _) if !stored.radii.is_empty() => variable_sets(&mut reader, stored),
         (stored, _) => {
             let edges = edges(&mut reader, stored.as_ref());
-            let profile = conic_profile(&mut reader);
-            let size = radius(&mut reader);
+            let (radius, ratio) = fillet_dimensions(&mut reader);
+            let size = radius_size(&mut reader, radius);
+            let profile = ratio.and_then(|name| conic_profile(&mut reader, name));
             vec![edge_set(edges, size, profile)]
         }
     };
@@ -99,20 +100,8 @@ fn edge_set(
     }
 }
 
-/// The radius of a fillet of one radius: its one dimension, or `D1` among
-/// several. A dimension whose text is the conic ratio is not a radius.
-fn radius(reader: &mut Reader<'_>) -> Option<FilletSize> {
-    let dimensions = reader.dimensions();
-    let plain = dimensions
-        .iter()
-        .copied()
-        .filter(|name| conic_rho(reader, name).is_none())
-        .collect::<Vec<_>>();
-    let name = match plain[..] {
-        [name] => Some(name),
-        _ if variable_fillet(reader.record) => None,
-        _ => plain.iter().copied().find(|name| *name == "D1"),
-    };
+/// The radius of a fillet of one radius, from the dimension `name`.
+fn radius_size(reader: &mut Reader<'_>, name: Option<&str>) -> Option<FilletSize> {
     let radius = name
         .and_then(|name| reader.named_size(name, &LENGTH, PositiveLength::new))
         .map(FilletSize::Radius);
@@ -149,14 +138,44 @@ fn variable_sets(reader: &mut Reader<'_>, stored: &StoredEdges<'_>) -> Vec<Fille
     sets.collect()
 }
 
-/// The conic ratio of a fillet of one radius: the dimension whose text is
-/// the radius marker and a number greater than 0 and less than 1.
-fn conic_profile(reader: &mut Reader<'_>) -> Option<FilletProfile> {
-    let name = reader
-        .dimensions()
-        .into_iter()
-        .find(|name| conic_rho(reader, name).is_some())?;
-    let rho = reader.bind(name, &REAL, Fraction::new(conic_rho(reader, name)?));
+/// The dimension that states the radius of a fillet of one radius and the
+/// dimension that states the conic ratio of its section. The radius is `D1`
+/// among several dimensions, and the fillet's only dimension otherwise. A
+/// fillet that names no `D1` states its radius in its one dimension that is
+/// not the ratio. The ratio is never the radius: a radius keeps its length
+/// when its text is the radius display.
+fn fillet_dimensions<'a>(reader: &mut Reader<'a>) -> (Option<&'a str>, Option<&'a str>) {
+    let dimensions = reader.dimensions();
+    let mut radius = match dimensions[..] {
+        [name] => Some(name),
+        _ if variable_fillet(reader.record) => None,
+        _ => dimensions.iter().copied().find(|name| *name == "D1"),
+    };
+    if radius.is_none() {
+        let remaining = dimensions
+            .iter()
+            .copied()
+            .filter(|name| conic_rho(reader, name).is_none())
+            .collect::<Vec<_>>();
+        if let [name] = remaining[..] {
+            radius = Some(name);
+            reader.radius_from_remaining();
+        }
+    }
+    let ratio = dimensions
+        .iter()
+        .copied()
+        .find(|name| Some(*name) != radius && conic_rho(reader, name).is_some());
+    (radius, ratio)
+}
+
+/// The conic ratio that the dimension `name` states.
+fn conic_profile(reader: &mut Reader<'_>, name: &str) -> Option<FilletProfile> {
+    let number = conic_rho(reader, name)?;
+    let rho = reader.bind(name, &REAL, Fraction::new(number));
+    if let Some(Dimension::Parameter(parameter)) = &rho {
+        reader.out.conic_ratio.push(parameter.clone());
+    }
     Some(FilletProfile::Conic(ConicShape::Rho { rho }))
 }
 

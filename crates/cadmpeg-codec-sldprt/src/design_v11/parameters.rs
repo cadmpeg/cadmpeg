@@ -782,6 +782,8 @@ pub(super) struct Readings<'a> {
     /// its units tables state one (the largest, where they differ).
     pub(super) length_places: Option<u32>,
     pub(super) bound: HashMap<ParameterId, ValueKind>,
+    /// The parameters a fillet bound as its conic ratio.
+    pub(super) conic_ratio: HashSet<ParameterId>,
     /// The parameters a radius or diameter dimension binds, by what it
     /// measures: such a parameter states no display of that measure.
     pub(super) measured: HashMap<ParameterId, DimensionDisplay>,
@@ -812,6 +814,7 @@ impl<'a> Readings<'a> {
             length_unit,
             length_places,
             bound: HashMap::new(),
+            conic_ratio: HashSet::new(),
             measured: HashMap::new(),
             driven: HashSet::new(),
             manager,
@@ -1518,14 +1521,16 @@ impl Unvalued {
     }
 }
 
-/// A fillet dimension the operation bound as a real, whose text is the
-/// conic-ratio marker and a number in (0, 1). The marker is otherwise a
-/// radius display, so this reading replaces that length.
-fn conic_ratio(bound: Option<&ValueKind>, text: &str) -> Option<Reading> {
-    if bound != Some(&ValueKind::Quantity(Quantity::REAL)) {
+/// A fillet dimension the operation bound as the conic ratio. Its text is
+/// the radius marker and a number in (0, 1), and the number is
+/// dimensionless. This replaces the radius-display length of that dimension
+/// only. A PMI record and the equation manager still supply a length for
+/// every other dimension, including a radius whose text carries the marker.
+fn conic_ratio(entry: &Entry<'_>, readings: &Readings<'_>) -> Option<Reading> {
+    if !readings.conic_ratio.contains(&entry.id) {
         return None;
     }
-    let number = conic_rho_number(text)?;
+    let number = conic_rho_number(entry.text)?;
     Some(Reading {
         kind: ValueKind::Quantity(Quantity::REAL),
         expression: Expression::Neutral(Neutral(number_node(number, None)?)),
@@ -1536,6 +1541,11 @@ fn conic_ratio(bound: Option<&ValueKind>, text: &str) -> Option<Reading> {
         decided: false,
         unvalued: None,
     })
+}
+
+/// `reading`, or the conic ratio when `entry` is one.
+fn with_conic_ratio(entry: &Entry<'_>, readings: &Readings<'_>, reading: Reading) -> Reading {
+    conic_ratio(entry, readings).unwrap_or(reading)
 }
 
 /// The reading of `entry`. Keywords shows a length rounded to the document's
@@ -1610,9 +1620,6 @@ fn read(
         )
     });
     let bound = readings.bound.get(&entry.id);
-    if let Some(reading) = conic_ratio(bound, text) {
-        return reading;
-    }
     let count = bare
         .filter(|_| bound == Some(&ValueKind::Integer))
         .and_then(cadmpeg_core::convert::truncate_f64_to_u32)
@@ -1778,20 +1785,24 @@ fn read(
         if let Some((node, literal)) =
             displayed_literal(number, &kind, value.as_ref(), readings.length_unit)
         {
-            return Reading {
-                kind,
-                expression: Expression::Neutral(Neutral(node)),
-                origin: if value.is_none() {
-                    Origin::Rounded
-                } else {
-                    origin
+            return with_conic_ratio(
+                entry,
+                readings,
+                Reading {
+                    kind,
+                    expression: Expression::Neutral(Neutral(node)),
+                    origin: if value.is_none() {
+                        Origin::Rounded
+                    } else {
+                        origin
+                    },
+                    value: Some(literal),
+                    display,
+                    assumed,
+                    decided,
+                    unvalued: None,
                 },
-                value: Some(literal),
-                display,
-                assumed,
-                decided,
-                unvalued: None,
-            };
+            );
         }
     }
     let unvalued = (number.is_some() && value.is_none()).then_some(
@@ -1801,20 +1812,24 @@ fn read(
             unread.unwrap_or(Unvalued::Kind)
         },
     );
-    Reading {
-        kind,
-        expression: Expression::Source {
-            dialect: ExpressionDialect::SolidWorks,
-            tokens,
-            unplaced: Vec::new(),
+    with_conic_ratio(
+        entry,
+        readings,
+        Reading {
+            kind,
+            expression: Expression::Source {
+                dialect: ExpressionDialect::SolidWorks,
+                tokens,
+                unplaced: Vec::new(),
+            },
+            value,
+            display,
+            origin,
+            assumed,
+            decided,
+            unvalued,
         },
-        value,
-        display,
-        origin,
-        assumed,
-        decided,
-        unvalued,
-    }
+    )
 }
 
 /// The reading of a dimension that only the decoder's own readings hold:
