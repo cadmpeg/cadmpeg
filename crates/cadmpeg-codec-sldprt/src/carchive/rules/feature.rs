@@ -8,7 +8,7 @@ pub(crate) mod base_body;
 mod blend;
 pub(crate) mod component_transform;
 pub(crate) mod dimension;
-mod extrusion_block;
+pub(crate) mod extrusion_block;
 mod hole_data;
 pub(crate) mod pattern;
 pub(crate) mod ref_plane;
@@ -150,152 +150,6 @@ fn bbox_bodies(r: &mut Reader<'_>) -> Res<V> {
 
 /// The byte counts a base flange writes between its `moCompSheetmetalFeat_c` and the next object.
 const BASE_FLANGE_TAILS: &[usize] = &[71, 74, 75, 77, 79];
-
-/// Length of the short extrusion block of older files.
-const SHORT_BLOCK: usize = 72;
-
-/// Bytes that a drafted extrusion's block leads with before the reader's position, in files that
-/// write two zero bytes more than the favourite handle's tail accounts for.
-const DRAFTED_BLOCK_LEAD: usize = 2;
-
-/// Bytes that a short extrusion block leads with before the reader's position.
-const SHORT_BLOCK_LEAD: usize = 4;
-
-/// The distances from the reader back to the start of a short extrusion block: the lead of the
-/// older files, then none.
-const SHORT_BLOCK_LEADS: [usize; 2] = [SHORT_BLOCK_LEAD, 0];
-
-fn drafted_tail_len(reader: &Reader<'_>) -> Res<Option<usize>> {
-    if ver_or(reader, 99999) == 10000
-        && reader.zeros(
-            reader.p + compact_drafted_tail::LEADING_ZEROS,
-            compact_drafted_tail::FLAG,
-        )
-        && reader.pu32(reader.p + compact_drafted_tail::FLAG)? == compact_drafted_tail::FLAG_VALUE
-        && reader.zeros(
-            reader.p + compact_drafted_tail::TRAILING_ZEROS,
-            compact_drafted_tail::LEN - compact_drafted_tail::TRAILING_ZEROS,
-        )
-        && objat(reader, reader.p + compact_drafted_tail::LEN)
-        && isclass(
-            reader,
-            reader.p + compact_drafted_tail::LEN,
-            &["moFromEndSpec_c"],
-        )?
-    {
-        return Ok(Some(compact_drafted_tail::LEN));
-    }
-    let t = reader.slice(reader.p, 34);
-    let sub = |a: usize, b: usize| t.get(a.min(t.len())..b.min(t.len())).unwrap_or(&[]);
-    let head = sub(drafted_tail::LEADING_ZEROS, drafted_tail::FLAG) == [0; 22]
-        && (sub(drafted_tail::FLAG, drafted_tail::TRAILING_ZEROS) == [1, 0, 0, 0]
-            || sub(drafted_tail::FLAG, drafted_tail::TRAILING_ZEROS) == [0, 0, 0, 0]);
-    if head && sub(26, 34) == [0; 8] {
-        return Ok(Some(34));
-    }
-    Ok((head
-        && ver_or(reader, 99999) == EXTRUSION_OVERLAP_VERSION
-        && reader.pu32(reader.p + drafted_tail::FLAG)? == drafted_tail::FLAG_VALUE
-        && sub(drafted_tail::TRAILING_ZEROS, drafted_tail::LEN) == [0; 4]
-        && objat(reader, reader.p + drafted_tail::LEN)
-        && isclass(reader, reader.p + drafted_tail::LEN, &["moFromEndSpec_c"])?)
-    .then_some(drafted_tail::LEN))
-}
-
-fn drafted_block(reader: &mut Reader<'_>) -> Res<()> {
-    reader.skip(extrusion_block_layout::POINTER_SLOT);
-    reader.ptr(None)?;
-    if isclass(reader, reader.p, DISPLAY)? {
-        reader.ptr(Some(DISPLAY))?;
-        if let Some(tail) = second_slot_tail_len(reader)? {
-            reader.skip(tail);
-            return Ok(());
-        }
-    }
-    let Some(tail) = drafted_tail_len(reader)? else {
-        return Err(bad("drafted extrusion block tail"));
-    };
-    reader.skip(tail);
-    Ok(())
-}
-
-pub(crate) const EXTRUSION_OVERLAP_VERSION: u32 = 9000;
-
-/// The length of a drafted block's bytes after a second display object, which stands in the two
-/// bytes after the pointer slot, when a `moFromEndSpec_c` object follows them: the compact tail, or
-/// in files of `swVersion` 9000 its form with four trailing zero bytes.
-fn second_slot_tail_len(reader: &Reader<'_>) -> Res<Option<usize>> {
-    let (flag, trailing, len) = if ver_or(reader, 99999) == EXTRUSION_OVERLAP_VERSION {
-        (
-            second_slot_tail::FLAG,
-            second_slot_tail::TRAILING_ZEROS,
-            second_slot_tail::LEN,
-        )
-    } else {
-        (
-            compact_drafted_tail::FLAG,
-            compact_drafted_tail::TRAILING_ZEROS,
-            compact_drafted_tail::LEN,
-        )
-    };
-    Ok((reader.zeros(reader.p, flag)
-        && reader.pu32(reader.p + flag).ok() == Some(compact_drafted_tail::FLAG_VALUE)
-        && reader.zeros(reader.p + trailing, len - trailing)
-        && isclass(reader, reader.p + len, &["moFromEndSpec_c"])?)
-    .then_some(len))
-}
-
-fn face_block_start(reader: &Reader<'_>) -> Res<Option<usize>> {
-    if reader.eq(reader.p, &[0, 0, 1, 1, 0]) && objat(reader, reader.p + 5) {
-        return Ok(Some(reader.p));
-    }
-    let Some(start) = reader.p.checked_sub(SHORT_BLOCK_LEAD) else {
-        return Ok(None);
-    };
-    Ok((ver_or(reader, 99999) == EXTRUSION_OVERLAP_VERSION
-        && reader.eq(start, &[0, 0, 1, 1, 0])
-        && objat(reader, start + 5)
-        && isclass(reader, start + 5, &["moSingleFaceRef_w"])?)
-    .then_some(start))
-}
-
-fn drafted_block_start(reader: &Reader<'_>) -> Res<Option<usize>> {
-    let mut found = None;
-    for lead in [DRAFTED_BLOCK_LEAD, SHORT_BLOCK_LEAD] {
-        let Some(start) = reader.p.checked_sub(lead) else {
-            continue;
-        };
-        if lead == SHORT_BLOCK_LEAD
-            && (ver_or(reader, 99999) != EXTRUSION_OVERLAP_VERSION
-                || !reader.eq(start, &[0, 0, 1, 0])
-                || !objat(reader, start + extrusion_block_layout::POINTER_SLOT)
-                || !isclass(
-                    reader,
-                    start + extrusion_block_layout::POINTER_SLOT,
-                    &["moDisplayAngularDim_c"],
-                )?)
-        {
-            continue;
-        }
-        if reader.zeros(start, DRAFTED_BLOCK_LEAD)
-            && reader.eq(start + 4, &[0, 1, 0, 0])
-            && objat(reader, start + extrusion_block_layout::POINTER_SLOT)
-            && found.replace(start).is_some()
-        {
-            return Err(bad("ambiguous drafted extrusion block start"));
-        }
-    }
-    Ok(found)
-}
-
-fn drafted_block_behind(reader: &mut Reader<'_>) -> Res<bool> {
-    let Some(start) = drafted_block_start(reader)? else {
-        return Ok(false);
-    };
-    reader.p = start;
-    drafted_block(reader)?;
-    Ok(true)
-}
 
 /// The lead of a fillet's end block: u32 `6` and a zero u16.
 const FILLET_END_LEAD: [u8; 6] = [6, 0, 0, 0, 0, 0];
@@ -1328,9 +1182,6 @@ use crate::layout::cut_list_sort_head as sort_head;
 use crate::layout::detail_cabinet_link_tail as cabinet_link;
 use crate::layout::detail_folder_item_tail as folder_item_tail;
 use crate::layout::display_object_lead as display_lead;
-use crate::layout::extrusion_drafted_compact_tail as compact_drafted_tail;
-use crate::layout::extrusion_drafted_second_slot_tail as second_slot_tail;
-use crate::layout::extrusion_drafted_short_tail as drafted_tail;
 use crate::layout::extrusion_start_block as extrusion_block_layout;
 use crate::layout::feature_object_block_head as block_head;
 use crate::layout::flange_edge_data_lead as edge_lead;
@@ -1344,7 +1195,10 @@ use dimension::{
     DISPLAY,
 };
 use dimension::{placement, PLACEMENT_HANDLE_ZEROS};
-use extrusion_block::{block74_at, block_after_zero_word, short_block_behind, vertex_block_at};
+use extrusion_block::{
+    block74_at, block_after_zero_word, drafted_block, drafted_block_behind, face_block_start,
+    short_block_behind, vertex_block_at,
+};
 
 use crate::layout::profile_block_after_instance_prefix as profile_instance;
 

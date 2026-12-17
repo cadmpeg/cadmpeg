@@ -1,4 +1,6 @@
-use super::super::{drafted_block_start, face_block_start};
+use super::super::extrusion_block::{
+    drafted_block, drafted_block_start, drafted_tail_len, face_block_start, second_slot_tail_len,
+};
 use crate::carchive::reader::{Reader, Res};
 use crate::test_support::carchive::declaration;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -91,7 +93,7 @@ fn tail_len(bytes: &[u8], version: u32) -> Res<Option<usize>> {
     let (ctx, _root) =
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
-    super::super::drafted_tail_len(&reader)
+    drafted_tail_len(&reader)
 }
 
 fn tail(zeros: usize, flag: u32) -> Vec<u8> {
@@ -154,7 +156,7 @@ fn drafted_blocks_read_one_or_two_angular_displays_before_the_tail() {
             let known = HashMap::from([(1, Arc::<str>::from("moDisplayAngularDim_c"))]);
             let mut reader = Reader::new(&ctx, &bytes, 0, known, 2, Some(version));
             reader.depth = 1;
-            let result = super::super::drafted_block(&mut reader);
+            let result = drafted_block(&mut reader);
             if count <= 2 {
                 result.expect("drafted block");
                 assert_eq!(reader.p, end);
@@ -189,7 +191,7 @@ fn slot_tail_len(bytes: &[u8], version: u32) -> Res<Option<usize>> {
     let (ctx, _root) =
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
-    super::super::second_slot_tail_len(&reader)
+    second_slot_tail_len(&reader)
 }
 
 /// Twenty zero bytes, the u32 `flag`, `trailing` zero bytes and a declaration of `next`.

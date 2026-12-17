@@ -2,12 +2,13 @@
 
 use super::axis::axistail;
 use super::dimension::{display_object_at, next_display_object};
+use super::extrusion_block::{block_after_zero_word, drafted_block_behind, short_block_behind};
 use super::{
-    at_cut_list_tail, bend_displays_at, bend_later_tail, bend_trailer_end, block_after_zero_word,
-    cutlist, declared_class_start, drafted_block_behind, feature, histitem, is_turn_block,
-    long_head_zeros, named_object_has_id, named_object_start, named_object_within, nonefolder,
-    scale_tail, scaled_bodies, sheet_metal_flags, short_block_behind, solidfolder,
-    turn_block_after_zeros, weldment, zero12, BASE_FLANGE_TAILS, M12345,
+    at_cut_list_tail, bend_displays_at, bend_later_tail, bend_trailer_end, cutlist,
+    declared_class_start, feature, histitem, is_turn_block, long_head_zeros, named_object_has_id,
+    named_object_start, named_object_within, nonefolder, scale_tail, scaled_bodies,
+    sheet_metal_flags, solidfolder, turn_block_after_zeros, weldment, zero12, BASE_FLANGE_TAILS,
+    M12345,
 };
 use crate::carchive::reader::{Reader, Stop, V};
 use crate::carchive::rules::endspec::fromendspec;

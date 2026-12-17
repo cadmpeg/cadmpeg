@@ -5547,7 +5547,7 @@ Parsed by:
 Spec §Extrusion feature objects · layout: byte offsets · size: 30 B
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/extrusion_block.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -5971,7 +5971,7 @@ Parsed by:
 Spec §Extrusion feature objects · layout: byte offsets · size: 32 B
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/extrusion_block.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -6280,7 +6280,7 @@ Spec §Extrusion feature objects · layout: byte offsets · size: 28 B
 The bytes of a swVersion 9000 drafted block after a second display object, before its moFromEndSpec_c object.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/extrusion_block.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

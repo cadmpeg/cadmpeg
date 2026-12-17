@@ -3,9 +3,10 @@
 
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::dimension::{display_object_at, DISPLAY};
+use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
-    before_named_string, f64s, fill_rings_at, is76, isclass, list, objat, ver_or,
-    EXTRUSION_OVERLAP_VERSION, FFFEFF, FIRST_BLOCK_CONTAINER_VERSION,
+    before_named_string, f64s, fill_rings_at, is76, isclass, list, objat, ver_or, FFFEFF,
+    FIRST_BLOCK_CONTAINER_VERSION,
 };
 use crate::layout::extrusion_start_block as extrusion_block;
 use crate::layout::favourite_drafted_block_lead as drafted_lead;

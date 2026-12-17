@@ -18928,7 +18928,7 @@ anchor = "the same instance identifier at +4"
 
 [[record]]
 name = "extrusion_drafted_short_tail"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/extrusion_block.rs"
 kind = "byte"
 section = "Extrusion feature objects"
 anchor = "the drafted extrusion tail has 30 bytes"
@@ -20125,7 +20125,7 @@ note = "Metres."
 
 [[record]]
 name = "extrusion_drafted_compact_tail"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/extrusion_block.rs"
 kind = "byte"
 section = "Extrusion feature objects"
 anchor = "the compact drafted tail has 32 bytes"
@@ -20797,7 +20797,7 @@ section = "Extrusion feature objects"
 anchor = "the second-slot drafted tail of 28 bytes"
 size = 28
 endianness = "little"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/extrusion_block.rs"
 note = "The bytes of a swVersion 9000 drafted block after a second display object, before its moFromEndSpec_c object."
 
 [[record.field]]
