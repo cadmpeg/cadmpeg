@@ -781,7 +781,7 @@ fn decode_parsed<'a>(
                     source_stream: StreamHandle::new(part_stream.name.clone()),
                 },
                 part_stream,
-                &mut primary_facts,
+                primary_facts.as_mut_slice(),
             )?;
         }
     }
@@ -961,7 +961,7 @@ fn decode_stream(
     budgets: &DecodeBudgets<'_>,
     pass: &StreamPass<'_, '_>,
     part_stream: &PartStream,
-    primary_facts: &mut Vec<XtLoss>,
+    primary_facts: &mut [XtLoss],
 ) -> Result<(), CodecError> {
     // The stream projects into its own model, so every per-stream pass
     // scans only the stream's entities. The model joins the accumulated

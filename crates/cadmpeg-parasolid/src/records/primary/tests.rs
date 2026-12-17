@@ -758,7 +758,7 @@ fn a_description_without_a_body_role_frames_and_a_deltas_description_does_not() 
 
 #[test]
 fn geometric_owner_base_fields_keep_both_geometry_links() {
-    use crate::test_support::parasolid::sequence::{sequence_of, F};
+    use crate::test_support::sequence::{sequence_of, F};
 
     let (bytes, _) = sequence_of(&[(141, 2, vec![F::P(3), F::P(4), F::P(5), F::P(6)])]);
     let parsed = PrimaryRecords::read(&bytes).unwrap().unwrap();

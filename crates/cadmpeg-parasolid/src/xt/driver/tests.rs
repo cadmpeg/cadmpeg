@@ -489,7 +489,7 @@ fn a_late_spun_support_binds_its_pcurve_as_the_angle_then_the_profile_parameter(
 
 #[test]
 fn geometric_owner_losses_name_only_links_without_carriers() {
-    use crate::test_support::parasolid::sequence::{sequence_of, F};
+    use crate::test_support::sequence::{sequence_of, F};
 
     let point = vec![F::I(0), F::P(1), F::P(1), F::P(1), F::P(1), F::V([0.0; 3])];
     let (bytes, _) = sequence_of(&[
@@ -513,7 +513,7 @@ fn geometric_owner_losses_name_only_links_without_carriers() {
 }
 
 fn blend_boundary_fixture(boundary: u16) -> Vec<u8> {
-    use crate::test_support::parasolid::sequence::{sequence_of, F};
+    use crate::test_support::sequence::{sequence_of, F};
 
     sequence_of(&[
         (

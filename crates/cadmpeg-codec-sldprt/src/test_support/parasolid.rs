@@ -115,7 +115,7 @@ pub(crate) fn blend_on_swept_wall_body_along(signed_radius: f64, charted: bool) 
     swept_wall_blend(true, 0.0, signed_radius, charted, None)
 }
 
-/// A solved blend fixture whose third EDGE names a BLEND_BOUND.
+/// A solved blend fixture whose third EDGE names a `BLEND_BOUND`.
 pub(crate) fn blend_bound_edge_body(boundary: u16) -> Vec<u8> {
     swept_wall_blend(true, 0.0, 0.1, false, Some(boundary))
 }
@@ -173,7 +173,7 @@ fn swept_wall_blend(
         nodes.line(spine, [0.1, 0.0, 0.1], [0.0, 1.0, 0.0]);
     }
     if let Some(boundary) = boundary {
-        use cadmpeg_parasolid::test_support::parasolid::sequence::{sequence_of, F};
+        use cadmpeg_parasolid::test_support::sequence::{sequence_of, F};
         let (records, start) = sequence_of(&[
             (
                 59,

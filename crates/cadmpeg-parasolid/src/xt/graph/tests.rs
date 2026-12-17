@@ -252,8 +252,8 @@ fn a_direct_unestablished_delta_base_is_reported_once() {
 }
 
 /// The base-schema fields of one ASSEMBLY node.
-fn assembly_fields() -> Vec<crate::test_support::parasolid::sequence::F> {
-    use crate::test_support::parasolid::sequence::F;
+fn assembly_fields() -> Vec<crate::test_support::sequence::F> {
+    use crate::test_support::sequence::F;
     vec![
         F::I(20),
         F::P(1),
@@ -276,8 +276,8 @@ fn assembly_fields() -> Vec<crate::test_support::parasolid::sequence::F> {
 }
 
 /// The base-schema fields of one INSTANCE node.
-fn instance_fields() -> Vec<crate::test_support::parasolid::sequence::F> {
-    use crate::test_support::parasolid::sequence::F;
+fn instance_fields() -> Vec<crate::test_support::sequence::F> {
+    use crate::test_support::sequence::F;
     vec![
         F::I(30),
         F::P(1),
@@ -305,7 +305,7 @@ fn family_facts(parsed: &ParsedStreams<'_>) -> Vec<(u16, u32)> {
 
 #[test]
 fn framed_unread_families_are_reported_once_per_kind_in_ascending_order() {
-    let (bytes, _) = crate::test_support::parasolid::sequence::sequence_of(&[
+    let (bytes, _) = crate::test_support::sequence::sequence_of(&[
         (11, 3, instance_fields()),
         (10, 2, assembly_fields()),
     ]);
@@ -317,7 +317,7 @@ fn framed_unread_families_are_reported_once_per_kind_in_ascending_order() {
 
 #[test]
 fn repeated_unread_family_nodes_aggregate_into_one_fact() {
-    let (bytes, _) = crate::test_support::parasolid::sequence::sequence_of(&[
+    let (bytes, _) = crate::test_support::sequence::sequence_of(&[
         (10, 2, assembly_fields()),
         (10, 4, assembly_fields()),
         (11, 3, instance_fields()),
@@ -330,8 +330,7 @@ fn repeated_unread_family_nodes_aggregate_into_one_fact() {
 
 #[test]
 fn a_stopped_sequence_still_reports_its_framed_unread_families() {
-    let (mut bytes, _) =
-        crate::test_support::parasolid::sequence::sequence_of(&[(10, 2, assembly_fields())]);
+    let (mut bytes, _) = crate::test_support::sequence::sequence_of(&[(10, 2, assembly_fields())]);
     bytes.truncate(bytes.len() - 4);
     let schema = owned_schema("SCH_999_999_13006");
     let streams = vec![stream_with(XtKind::Partition, &bytes, &schema)];
@@ -342,7 +341,7 @@ fn a_stopped_sequence_still_reports_its_framed_unread_families() {
 
 #[test]
 fn a_consumed_sequence_reports_no_unread_family() {
-    let (bytes, _) = crate::test_support::parasolid::sequence::topology_sequence();
+    let (bytes, _) = crate::test_support::sequence::topology_sequence();
     let schema = owned_schema("SCH_999_999_13006");
     let streams = vec![stream_with(XtKind::Partition, &bytes, &schema)];
     let parsed =
