@@ -1296,8 +1296,7 @@ Its drawing classes include `JSheets Object`, `JSheet Object`, `SheetView`,
 
 A `JSheet Object` stores sheet data. Its object references include drawing
 content: background wrappers, drawing views, lines, text boxes, and balloons.
-The drawing view class is `CLSID_JDrawingView3d`. Sheet objects also represent
-backgrounds, the 2D model, and view sections.
+Sheet objects also represent backgrounds, the 2D model, and view sections.
 
 The sheet dimension pair stores height followed by width as little-endian
 `f64` values in metres. The pair occupies 16 bytes. Relative to the start of
@@ -1365,3 +1364,127 @@ a sheet reference at offset 8, a zero word at offset 12, a word with value
 little-endian `u32`.
 
 The fixed prefix is in [the layout table](../layouts/solidedge.md#sheet_collection_prefix).
+
+### 14.4 Drawing views
+
+The drawing view class is `CLSID_JDrawingView3d`.
+A working sheet owns each view that its initial object-reference list names.
+Exactly one working sheet list names each owned view. Repeated references
+in one list name one owner. The view position uses that sheet's coordinate
+frame. The decoder charges `drawing.view-owner-unread` when no working
+sheet list or more than one working sheet list names the view; the note
+states which condition applies.
+
+The unshifted view prefix stores identity diagonal values at body offsets
+50, 82 and 114. These values select the most likely unshifted reading;
+the shifted prefixes use counted UTF-16LE strings.
+The unshifted view body stores little-endian `f64` sheet x and y positions
+in metres at body offsets 122 and 130. The scale factor at body offset 146
+is drawing size divided by model size. The later numeric fields at body
+offsets 267, 275 and 283 have unresolved meanings and can differ from the
+position and scale fields.
+These offsets exclude the eight-byte PSM frame. Sheet positions use the
+sheet coordinate frame. The scale factor is dimensionless.
+
+The view header stores a kind byte at body offset 1 and a related kind
+word at offset 9. Ordinary and auxiliary views use kind 1 or 2 and word 0.
+Detail views use kind 5 and word 7; section views use kind 4 and word 6.
+The byte at offset 29 varies with the view and does not select the shift.
+A little-endian u32 at offset 30 counts label bytes, including the UTF-16LE
+terminator. The label starts at offset 34. Its byte count is 0 for the
+unshifted prefix. The label is a counted UTF-16LE string. A second u32 follows
+the label and counts the scale-text bytes, including the terminator.
+Both byte counts are even. The scale text is a counted UTF-16LE string.
+The numeric base follows the scale text and four unresolved bytes.
+It is at 42 plus the label byte count plus the scale-text byte count.
+Relative to this base, the identity diagonal is at 0, 32 and 64, sheet x
+and y are at 72 and 80, and scale is at 96. The identity diagonal confirms
+the assumed numeric reading. The unshifted form has a scale-text byte count
+of 8. The kind fields describe the view kind independently of string lengths.
+
+The shifted numeric fields have the same units as the unshifted fields.
+The prefix body length does not select the label or the numeric offsets.
+
+The unshifted view stores its sheet rotation as a little-endian `f64` at
+body offset 365, in radians. Positive angles turn counterclockwise.
+This angle belongs to the sheet placement;
+it does not give the model-axis frame. The decoder reads the angle when
+the numeric base is at body offset 50. It leaves rotation absent for other
+prefixes, truncated angle fields and non-finite angles, and charges
+`drawing.view-rotation-unread` when the numeric prefix is readable.
+The principal-view code and the model-axis frame remain unresolved.
+The projection-angle control has no established field.
+Model document text occurs in `CLSID_JModelOccurrence`. A text match does
+not establish a persistent view-to-model reference. The decoder keeps
+`drawing.view-model-unread` until the reference chain is established.
+
+### 14.5 Drawing dimensions
+
+`CLSID_JDim` stores a little-endian u16 type selector at body offset 0.
+Selectors 257, 258, 259 and 261 select linear, radius, angular and diameter
+values. Aligned distances use the linear selector. The radius body has a
+four-byte shorter prefix.
+
+The dimension numeric base is 156 plus 38 times the u32 reference count
+at body offset 136. Subtract four from both fixed offsets for radius.
+The measured f64 is at the numeric base. Lengths use metres; angles use
+radians. The secondary f64 is at base plus 89 for linear and angular
+records, and base plus 65 for radius and diameter records. Linear secondary
+values store the display length; radius secondary values store the radius;
+diameter secondary values store the radius. Angular secondary semantics
+remain unresolved. The decoder retains the secondary value in source units.
+The measured value supplies the PMI nominal with
+`drawing.dimension-assumed`. This assumption also marks unread targets and
+presentation fields. A unique sheet reference-list owner supplies a drawing
+placement with absent position and rotation. This sheet attachment does not
+select an owning view. Missing or multiple owners
+charge `drawing.dimension-owner-unread`. Unread fields charge
+`drawing.dimension-unread`.
+
+### 14.6. View curve tables
+
+The view curve table stores a counted sequence of variable-size records in
+`CLSID_ViewTable`. The layout tables define the count and record fields.
+The prefix stores three model-box half-extents in model axes, then two
+three-component vectors in model axes: direction from the model toward the
+viewer and view X direction. Each vector has unit length and the vectors
+are orthogonal. The decoder accepts length error and absolute dot product
+up to 1e-9. It transfers both vectors to the drawing view. An absent,
+truncated or invalid block charges `drawing.view-direction-unread` and
+`drawing.view-x-direction-unread`.
+A line record has kind `0x67`, start coordinates, unit direction, an auxiliary
+scalar, length, one flag byte and a model identifier. Its end is start plus
+direction times length. The line has a fixed length. A secondary counted
+sequence follows the primary sequence. Each secondary entry has a curve
+record and two selector bytes. These bytes can resemble extra line scalars
+when the count and entry boundaries are ignored. Secondary line flag 2
+selects hidden geometry. The model identifier can name a face for a silhouette.
+
+Kind `0x73` stores an ellipse: centre, major radius, major-axis rotation in
+radians, minor/major ratio and flags. Ratio 1 selects a circle. Form 0 or 1
+selects a complete curve. Form 6 stores a segment count, one display byte per
+segment, the internal parameter boundaries, and a model identifier. Parameters
+start at zero and end at one turn. Display byte zero selects a drawn segment.
+Kind `0x74` stores the same conic fields, a flag, start and end parameters,
+a flag and a model identifier. Increasing parameters select counterclockwise
+travel. The intermediate parameter selects the circular arc sweep.
+
+Kind `0x7f` stores a pole count, pairs of pole coordinates, an auxiliary word,
+a knot count and expanded double knots. The tail stores an auxiliary double,
+flags, order, polynomial selector, closed selector and model identifier.
+Degree is order minus one. Polynomial selector 1 selects unweighted poles.
+Other weight forms remain unread. The closed selector selects the periodic
+NURBS admission route with an assumption loss.
+Coordinates and lengths use view-local metres before placement and scale.
+IR drawing curves use millimetres.
+
+A class-qualified direct reference from a drawing view can select a curve
+table. If that reference is absent and document counts match, the decoder
+pairs tables and drawing views in object-index order. This route charges
+`drawing.curve-owner-assumed`. A decoded view direction or X direction must
+equal the corresponding table vector before curves attach. Unequal counts
+or vectors leave the curves unattached and charge `drawing.curve-owner-unread`.
+The decoder charges an ownership assumption for the direct route. An unknown
+kind ends the readable sequence because its record length is unresolved.
+The remaining declared entries are counted as skipped. Auxiliary fields and selector semantics charge an assumption loss. Model edge identifiers have no IR drawing curve
+identity field and produce a separate loss.

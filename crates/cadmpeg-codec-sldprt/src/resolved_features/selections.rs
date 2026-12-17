@@ -277,12 +277,12 @@ fn compact_body_state_ids(payload: &[u8], start: usize, end: usize, token: u16) 
 pub(crate) fn compact_edge_reference_list_for_feature(
     payload: &[u8],
     offset: usize,
-    feature_kind: &str,
+    variable_fillet: bool,
 ) -> Option<Vec<Vec<FeatureInputComponentPathEntry>>> {
     if let Some(references) = compact_component_reference_list_at(payload, offset) {
         return Some(references);
     }
-    if !feature_kind.eq_ignore_ascii_case("VarFillet") {
+    if !variable_fillet {
         return None;
     }
     let count = offset
@@ -367,7 +367,7 @@ pub(super) fn compact_edge_selections(
             let references = compact_edge_reference_list_for_feature(
                 &lane.native_payload,
                 offset,
-                &feature.kind,
+                crate::history::project::modify::variable_fillet(feature),
             )
             .unwrap_or_default();
             // Keep the established component projection separate from the
@@ -2844,7 +2844,7 @@ pub(super) fn variable_fillet_control_references(
     lane: &FeatureInputLane,
     object_end: usize,
 ) -> Option<Vec<VariableFilletControl>> {
-    if !feature.kind.eq_ignore_ascii_case("VarFillet") {
+    if !crate::history::project::modify::variable_fillet(feature) {
         return None;
     }
     let object_start =
