@@ -399,12 +399,6 @@ pub(crate) enum SldprtLossCode {
     FeatureBodyPathAmbiguous,
     /// Face or procedural construction references an untyped support surface.
     GeometryFaceSupportSurfaceUntyped,
-    /// Different surface carrier categories claim one node index.
-    GeometrySurfaceCarrierAmbiguous,
-    /// Offset validity does not establish an exact construction.
-    GeometryOffsetValidityUnresolved,
-    /// Stored spun-profile bounds are ignored and the whole profile is revolved.
-    GeometrySpunProfileIntervalIgnored,
     /// A rolling-ball blend face has no solved cache; it keeps its construction.
     GeometryBlendCacheUnsolved,
     /// Edge references an untyped support curve carried opaque.
@@ -424,17 +418,6 @@ pub(crate) enum SldprtLossCode {
     GeometrySurfaceSolverWorkCapped,
     /// A spline carrier's pole and weight lanes do not pair.
     GeometrySplineLanesUnpaired,
-    /// A spline carrier stores a control-point weight that is zero or
-    /// negative.
-    GeometrySplineWeightNonpositive,
-    /// A spline carrier's dimension, counts, or multiplicities contradict
-    /// each other or its arrays.
-    GeometrySplineFieldsInconsistent,
-    /// A CONE node stores a negative sine or cosine of its half-angle, whose
-    /// surface is unresolved (`GC-49`).
-    GeometryConeHalfAngleSignUnresolved,
-    /// A CONE node's stored sine and cosine break the unit identity.
-    GeometryConeHalfAngleIdentityRefused,
     /// A framed Parasolid node family has no neutral transfer.
     GeometryFamilyNotTransferred,
     /// A carrier record states values that construct no neutral carrier.
@@ -453,9 +436,6 @@ pub(crate) enum SldprtLossCode {
     TopologyEdgeIntervalOffChart,
     /// Edges whose trim limits bind to no range keep their curve without one.
     TopologyEdgeIntervalDropped,
-    /// The stream's INTERSECTION declaration states no node layout that
-    /// frames, so its intersection curves are not read.
-    GeometryIntersectionLayoutUnknown,
     /// A neutral carrier uses an approximate intersection or fitted cache.
     GeometryCarrierApproximated,
     /// An intersection curve names a terminator record that its stream does
@@ -1113,9 +1093,6 @@ impl SldprtLossCode {
             Self::FeatureEdgeTerminalUnresolved => "feature.edge-terminal-unresolved",
             Self::FeatureBodyPathAmbiguous => "feature.body-path-ambiguous",
             Self::GeometryFaceSupportSurfaceUntyped => "geometry.face-support-surface-untyped",
-            Self::GeometrySurfaceCarrierAmbiguous => "geometry.surface-carrier-ambiguous",
-            Self::GeometryOffsetValidityUnresolved => "geometry.offset-validity-unresolved",
-            Self::GeometrySpunProfileIntervalIgnored => "geometry.spun-profile-interval-ignored",
             Self::GeometryBlendCacheUnsolved => "geometry.blend-cache-unsolved",
             Self::GeometryEdgeSupportCurveUntyped => "geometry.edge-support-curve-untyped",
             Self::GeometryChartSeamCrossingAssumed => "geometry.chart-seam-crossing-assumed",
@@ -1125,12 +1102,6 @@ impl SldprtLossCode {
             Self::GeometryPcurveAmbiguous => "geometry.pcurve-ambiguous",
             Self::GeometrySurfaceSolverWorkCapped => "geometry.surface-solver-work-capped",
             Self::GeometrySplineLanesUnpaired => "geometry.spline-lanes-unpaired",
-            Self::GeometrySplineWeightNonpositive => "geometry.spline-weight-nonpositive",
-            Self::GeometrySplineFieldsInconsistent => "geometry.spline-fields-inconsistent",
-            Self::GeometryConeHalfAngleSignUnresolved => "geometry.cone-half-angle-sign-unresolved",
-            Self::GeometryConeHalfAngleIdentityRefused => {
-                "geometry.cone-half-angle-identity-refused"
-            }
             Self::GeometryFamilyNotTransferred => "geometry.family-not-transferred",
             Self::GeometryCarrierNotTransferred => "geometry.carrier-not-transferred",
             Self::GeometryCarrierAssumed => "geometry.carrier-assumed",
@@ -1140,7 +1111,6 @@ impl SldprtLossCode {
             Self::TopologyEdgeIntervalReanchored => "topology.edge-interval-reanchored",
             Self::TopologyEdgeIntervalOffChart => "topology.edge-interval-off-chart",
             Self::TopologyEdgeIntervalDropped => "topology.edge-interval-dropped",
-            Self::GeometryIntersectionLayoutUnknown => "geometry.intersection-layout-unknown",
             Self::GeometryCarrierApproximated => "geometry.carrier-approximated",
             Self::GeometryIntersectionTerminatorAbsent => "geometry.intersection-terminator-absent",
             Self::MetadataAttributeUnresolved => "metadata.attribute-unresolved",
@@ -1525,10 +1495,7 @@ impl SldprtLossCode {
             | Self::FeatureEdgeTerminalUnresolved
             | Self::FeatureBodyPathAmbiguous
             | Self::GeometryFaceSupportSurfaceUntyped
-            | Self::GeometrySurfaceCarrierAmbiguous
-            | Self::GeometrySpunProfileIntervalIgnored
             | Self::GeometryBlendCacheUnsolved
-            | Self::GeometryOffsetValidityUnresolved
             | Self::GeometryEdgeSupportCurveUntyped
             | Self::GeometryChartSeamCrossingAssumed
             | Self::GeometryTolerantEdgeCurveUnread
@@ -1537,10 +1504,6 @@ impl SldprtLossCode {
             | Self::GeometryPcurveAmbiguous
             | Self::GeometrySurfaceSolverWorkCapped
             | Self::GeometrySplineLanesUnpaired
-            | Self::GeometrySplineWeightNonpositive
-            | Self::GeometrySplineFieldsInconsistent
-            | Self::GeometryConeHalfAngleSignUnresolved
-            | Self::GeometryConeHalfAngleIdentityRefused
             | Self::GeometryFamilyNotTransferred
             | Self::GeometryCarrierNotTransferred
             | Self::GeometryCarrierAssumed
@@ -1550,7 +1513,6 @@ impl SldprtLossCode {
             | Self::TopologyEdgeIntervalReanchored
             | Self::TopologyEdgeIntervalOffChart
             | Self::TopologyEdgeIntervalDropped
-            | Self::GeometryIntersectionLayoutUnknown
             | Self::GeometryCarrierApproximated
             | Self::GeometryIntersectionTerminatorAbsent
             | Self::MetadataAttributeUnresolved
@@ -1882,19 +1844,12 @@ impl SldprtLossCode {
             Self::GeometryBlendCacheUnsolved => LossTaxonomy::DecodeDiagnostic,
             Self::TopologyGraphNotTransferred => LossTaxonomy::TopologyNotTransferred,
             Self::GeometryFaceSupportSurfaceUntyped
-            | Self::GeometrySurfaceCarrierAmbiguous
-            | Self::GeometrySpunProfileIntervalIgnored
-            | Self::GeometryOffsetValidityUnresolved
             | Self::GeometryEdgeSupportCurveUntyped
             | Self::GeometryChartSeamCrossingAssumed
             | Self::GeometryTolerantEdgeCurveUnread
             | Self::GeometryPointRecordAmbiguous
             | Self::GeometryCurveMarkerConflict
             | Self::GeometrySplineLanesUnpaired
-            | Self::GeometrySplineWeightNonpositive
-            | Self::GeometrySplineFieldsInconsistent
-            | Self::GeometryConeHalfAngleSignUnresolved
-            | Self::GeometryConeHalfAngleIdentityRefused
             | Self::GeometryFamilyNotTransferred
             | Self::GeometryCarrierNotTransferred
             | Self::GeometryCarrierAssumed
@@ -1904,7 +1859,6 @@ impl SldprtLossCode {
             | Self::TopologyEdgeIntervalReanchored
             | Self::TopologyEdgeIntervalOffChart
             | Self::TopologyEdgeIntervalDropped
-            | Self::GeometryIntersectionLayoutUnknown
             | Self::GeometryParasolidNotTransferred
             | Self::GeometryMeshBodyNotTransferred
             | Self::GeometryImportedBodiesNotTransferred
@@ -2347,9 +2301,6 @@ mod tests {
                 "feature.edge-terminal-unresolved",
                 "feature.body-path-ambiguous",
                 "geometry.face-support-surface-untyped",
-                "geometry.surface-carrier-ambiguous",
-                "geometry.offset-validity-unresolved",
-                "geometry.spun-profile-interval-ignored",
                 "geometry.blend-cache-unsolved",
                 "geometry.edge-support-curve-untyped",
                 "geometry.chart-seam-crossing-assumed",
@@ -2359,10 +2310,6 @@ mod tests {
                 "geometry.pcurve-ambiguous",
                 "geometry.surface-solver-work-capped",
                 "geometry.spline-lanes-unpaired",
-                "geometry.spline-weight-nonpositive",
-                "geometry.spline-fields-inconsistent",
-                "geometry.cone-half-angle-sign-unresolved",
-                "geometry.cone-half-angle-identity-refused",
                 "geometry.family-not-transferred",
                 "geometry.carrier-not-transferred",
                 "geometry.carrier-assumed",
@@ -2372,7 +2319,6 @@ mod tests {
                 "topology.edge-interval-reanchored",
                 "topology.edge-interval-off-chart",
                 "topology.edge-interval-dropped",
-                "geometry.intersection-layout-unknown",
                 "geometry.carrier-approximated",
                 "geometry.intersection-terminator-absent",
                 "metadata.attribute-unresolved",
