@@ -798,6 +798,14 @@ struct Attachments {
     brokers: BTreeMap<u32, Vec<u32>>,
 }
 
+/// The owning view and the `(view, model identifier)` targets of a dimension,
+/// with a reason for each unresolved link.
+struct Resolved {
+    view: Option<u32>,
+    targets: Vec<(u32, u32)>,
+    problems: Vec<(Loss, String)>,
+}
+
 impl Attachments {
     fn new(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>) -> Self {
         let mut unread = 0_usize;
@@ -851,13 +859,8 @@ impl Attachments {
         links
     }
 
-    /// The owning view and the `(view, model identifier)` targets of the
-    /// dimension members, with a reason for each unresolved link.
-    fn resolve(
-        &self,
-        members: &[u32],
-        is_member: &impl Fn(u32) -> bool,
-    ) -> (Option<u32>, Vec<(u32, u32)>, Vec<(Loss, String)>) {
+    /// The links of the dimension members.
+    fn resolve(&self, members: &[u32], is_member: &impl Fn(u32) -> bool) -> Resolved {
         let mut views = BTreeSet::new();
         let mut targets = Vec::new();
         let mut problems = Vec::new();
@@ -904,7 +907,11 @@ impl Attachments {
                 None
             }
         };
-        (view, targets, problems)
+        Resolved {
+            view,
+            targets,
+            problems,
+        }
     }
 }
 
@@ -969,8 +976,11 @@ fn dimensions(
         );
         let mut payload = PmiDimension::new(kind);
         payload.nominal = Some(Dimension::Literal(value));
-        let (view, targets, problems) =
-            links.resolve(&dimension_members(body).unwrap_or_default(), &is_member);
+        let Resolved {
+            view,
+            targets,
+            problems,
+        } = links.resolve(&dimension_members(body).unwrap_or_default(), &is_member);
         payload.measured = view.map(|view| MeasuredIn::View(id(view)));
         if view.is_none() {
             losses.push(Loss::DrawingDimensionViewUnread.note(format!(

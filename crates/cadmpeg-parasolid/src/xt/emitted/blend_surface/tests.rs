@@ -534,3 +534,60 @@ fn only_an_edge_with_its_own_span_contributes_samples_to_coverage() {
         assert_eq!(covered, boundary[count..]);
     });
 }
+
+#[test]
+fn passes_through_short_circuit_and_covers_seed_reuse_match_full_evaluation() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let floor = plane(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+    let wall = plane(Vector3::new(0.0, 1.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
+    let spine = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        LineCurve::try_new(Point3::new(0.0, 2.0, 2.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+    ));
+    let boundary = [
+        Point3::new(0.0, 2.0, 0.0),
+        Point3::new(10.0, 2.0, 0.0),
+        Point3::new(0.0, 0.0, 2.0),
+        Point3::new(10.0, 0.0, 2.0),
+    ];
+    let cache = solve_holding(
+        &ctx,
+        &BlendInputs {
+            spine: &spine,
+            supports: [&floor, &wall],
+            radius: 2.0,
+            boundary: &boundary,
+            vertices: &boundary,
+            tolerance: FIT_TOLERANCE,
+        },
+    )
+    .unwrap()
+    .expect("blend cache");
+
+    let spine_eval = Spine::new(&ctx, &spine).unwrap().unwrap();
+    let extent = [0.0, 10.0];
+    assert!(super::passes_through(&ctx, &cache, &spine_eval, extent, &boundary).unwrap());
+    assert_eq!(
+        super::covers(&ctx, &cache, spine_eval.curve, &boundary, FIT_TOLERANCE).unwrap(),
+        Some(true)
+    );
+
+    let miss_vertices = [
+        boundary[0],
+        Point3::new(5.0, 2.0, 5.0),
+        boundary[2],
+        boundary[3],
+    ];
+    assert!(!super::passes_through(&ctx, &cache, &spine_eval, extent, &miss_vertices).unwrap());
+    assert_eq!(
+        super::covers(
+            &ctx,
+            &cache,
+            spine_eval.curve,
+            &miss_vertices,
+            FIT_TOLERANCE
+        )
+        .unwrap(),
+        Some(false)
+    );
+}

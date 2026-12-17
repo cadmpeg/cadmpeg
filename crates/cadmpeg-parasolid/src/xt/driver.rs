@@ -47,7 +47,7 @@ use crate::xt::carrier::intersection::{
     AbsentLimit, IntersectionCurve, SupportUv, SupportUvLane, UnchartedIntersection,
 };
 use crate::xt::carrier::mesh;
-use crate::xt::carrier::nurbs::{CarrierRefusal, Parsed, UnresolvedControls};
+use crate::xt::carrier::nurbs::{CarrierRefusal, UnresolvedControls};
 use crate::xt::carrier::offset::{
     first_surface_positions, intersection_side, normalize_pcurve_parameters,
     normalize_pcurve_parameters_by, saved_offset_carriers, SupportParameterMap,
@@ -56,7 +56,7 @@ use crate::xt::carrier::offset::{
 use crate::xt::carrier::pcurves::{
     attach_deferred_fin_pcurves_with_budget_and_workers_and_solves,
     complete_intersection_pcurves_from_opposite_charts_with_budget_and_workers,
-    completion_transfer_budget_limit, raise_cache_tolerances_for_completed_lanes,
+    completion_transfer_budget_limit, raise_cache_tolerances_for_completed_lanes_with_workers,
     transfer_budget_exhausted, EndpointWitnesses, IntersectionEntityStarts,
     IntersectionIncidenceIndex, MAX_EXACT_BOUNDARY_TRANSFER_SAMPLES,
 };
@@ -331,6 +331,11 @@ pub trait XtHostHooks {
     fn replay_solves(&self) -> Option<&crate::xt::emitted::replay_solves::ReplaySolves> {
         None
     }
+
+    /// Whether this decode retains per-entity provenance annotations.
+    fn record_provenance(&self) -> bool {
+        true
+    }
 }
 
 /// The spun-surface assumption: a partial revolution transfers as the full
@@ -564,6 +569,7 @@ struct DecodeState {
     /// tolerance each EDGE record states.
     chart_edges: BTreeMap<cadmpeg_ir::ids::EdgeId, Option<cadmpeg_ir::scalar::PositiveLength>>,
     completed_rail_orders: crate::xt::carrier::blend::CompletedRailOrders,
+    record_provenance: bool,
 }
 
 /// The host facts and per-stream values every phase of one stream reads.
@@ -696,6 +702,7 @@ fn decode_parsed<'a>(
         support_uv_lane_geometry_exhausted: false,
         chart_edges: BTreeMap::new(),
         completed_rail_orders: crate::xt::carrier::blend::CompletedRailOrders::default(),
+        record_provenance: host.hooks.record_provenance(),
     };
     let part_streams = part_streams(host, streams)?;
     give_up_unread(
@@ -930,12 +937,15 @@ fn retain_unselected_stream(
         stream.bytes,
         None,
     )?;
-    annotations.note(
-        unknown.id(),
-        &host.container_stream,
-        cadmpeg_core::decode::u64_from_index(stream.origin.offset),
-        Some(stream.kind.label()),
-    );
+    let record_provenance = state.record_provenance;
+    if record_provenance {
+        annotations.note(
+            unknown.id(),
+            &host.container_stream,
+            cadmpeg_core::decode::u64_from_index(stream.origin.offset),
+            Some(stream.kind.label()),
+        );
+    }
     write_exactness(
         annotations,
         projection,
@@ -974,19 +984,19 @@ fn decode_stream(
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&state.ir.geometry);
     let mut intersection_index = IntersectionIncidenceIndex::default();
-    let Parsed {
-        surfaces: nurbs_surfaces,
-        curves: nurbs_curves,
-        pcurves: nurbs_pcurves,
-        refusals: nurbs_refusals,
-        unresolved_controls,
-    } = parsed.parse_nurbs(pass.si, pass.host.profile);
+    let parsed_nurbs = match pass.host.hooks.replay_solves() {
+        Some(solves) => {
+            let key = parsed_nurbs_cache_key(pass.view, pass.host);
+            solves.parsed_nurbs(ctx, key, || parsed.parse_nurbs(pass.si, pass.host.profile))
+        }
+        None => std::sync::Arc::new(parsed.parse_nurbs(pass.si, pass.host.profile)),
+    };
     let refused_carriers = give_up_refused_carriers(
         ctx,
         state,
         pass,
         part_stream,
-        (&nurbs_refusals, &unresolved_controls),
+        (&parsed_nurbs.refusals, &parsed_nurbs.unresolved_controls),
     )?;
     state
         .completion_streams
@@ -998,7 +1008,7 @@ fn decode_stream(
     // The model is accumulated across streams. Completion must not retry
     // unresolved curves that an earlier stream already admitted.
     let procedural_start = state.ir.geometry.procedural_curves.len();
-    emit_points_and_surfaces(state, pass, &mut carriers, nurbs_surfaces)?;
+    emit_points_and_surfaces(state, pass, &mut carriers, &parsed_nurbs.surfaces)?;
     let saved_offset_carriers = saved_offset_carriers(
         &state.ir,
         &pass.view.graph,
@@ -1028,7 +1038,13 @@ fn decode_stream(
         &carriers.pending_blend_supports,
         &carriers.surfaces_by_xmt,
     );
-    emit_curves(state, pass, &mut carriers, nurbs_curves, nurbs_pcurves)?;
+    emit_curves(
+        state,
+        pass,
+        &mut carriers,
+        &parsed_nurbs.curves,
+        &parsed_nurbs.pcurves,
+    )?;
     let intersections = scan_intersections(state, pass, &carriers, budgets)?;
     emit_intersections(
         state,
@@ -1193,12 +1209,13 @@ fn emit_points_and_surfaces(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
     carriers: &mut StreamCarriers,
-    nurbs_surfaces: Vec<crate::xt::carrier::nurbs::Surface>,
+    nurbs_surfaces: &[crate::xt::carrier::nurbs::Surface],
 ) -> Result<(), CodecError> {
     let DecodeState {
         ir,
         annotations,
         counts,
+        record_provenance,
         ..
     } = state;
     let host = pass.host;
@@ -1287,7 +1304,7 @@ fn emit_points_and_surfaces(
         });
         surfaces_by_xmt.insert(node.xmt(), id);
     }
-    for (fi, surf) in nurbs_surfaces.into_iter().enumerate() {
+    for (fi, surf) in nurbs_surfaces.iter().enumerate() {
         counts.nurbs_surfaces += 1;
         let id: SurfaceId = scope.id_from_display_kind(
             host.profiles.identity.kind(XtIdentityKind::NurbsSurface),
@@ -1295,21 +1312,23 @@ fn emit_points_and_surfaces(
                 .identity
                 .carrier_key(fi, graph.at_pos(surf.pos).map(Node::xmt)),
         )?;
-        annotations.note(
-            &id,
-            source_stream,
-            cadmpeg_core::decode::u64_from_index(surf.pos),
-            Some(
-                host.profiles
-                    .annotation
-                    .label(XtAnnotationSite::NurbsSurface),
-            ),
-        );
+        if *record_provenance {
+            annotations.note(
+                &id,
+                source_stream,
+                cadmpeg_core::decode::u64_from_index(surf.pos),
+                Some(
+                    host.profiles
+                        .annotation
+                        .label(XtAnnotationSite::NurbsSurface),
+                ),
+            );
+        }
         write_fields(annotations, projection, XtProjectionSite::NurbsSurface, &id)?;
 
         ir.geometry.surfaces.push(Surface {
             id: id.clone(),
-            geometry: surf.geometry,
+            geometry: surf.geometry.clone(),
             source_object: None,
         });
         if let Some(node) = graph.at_pos(surf.pos) {
@@ -1486,14 +1505,15 @@ fn emit_curves(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
     carriers: &mut StreamCarriers,
-    nurbs_curves: Vec<crate::xt::carrier::nurbs::Curve>,
-    nurbs_pcurves: Vec<crate::xt::carrier::nurbs::Pcurve>,
+    nurbs_curves: &[crate::xt::carrier::nurbs::Curve],
+    nurbs_pcurves: &[crate::xt::carrier::nurbs::Pcurve],
 ) -> Result<(), CodecError> {
     let DecodeState {
         ir,
         annotations,
         counts,
         native_facts,
+        record_provenance,
         ..
     } = state;
     let si = pass.si;
@@ -1552,7 +1572,7 @@ fn emit_curves(
         });
         curves_by_xmt.insert(node.xmt(), id);
     }
-    for (ci, crv) in nurbs_curves.into_iter().enumerate() {
+    for (ci, crv) in nurbs_curves.iter().enumerate() {
         counts.nurbs_curves += 1;
         let id: CurveId = scope.id_from_display_kind(
             host.profiles.identity.kind(XtIdentityKind::NurbsCurve),
@@ -1560,18 +1580,20 @@ fn emit_curves(
                 .identity
                 .carrier_key(ci, graph.at_pos(crv.pos).map(Node::xmt)),
         )?;
-        annotations.note(
-            &id,
-            source_stream,
-            cadmpeg_core::decode::u64_from_index(crv.pos),
-            Some(host.profiles.annotation.label(XtAnnotationSite::NurbsCurve)),
-        );
+        if *record_provenance {
+            annotations.note(
+                &id,
+                source_stream,
+                cadmpeg_core::decode::u64_from_index(crv.pos),
+                Some(host.profiles.annotation.label(XtAnnotationSite::NurbsCurve)),
+            );
+        }
         write_fields(annotations, projection, XtProjectionSite::NurbsCurve, &id)?;
 
         ir.geometry.curves.push(Curve {
             parameter_range: None,
             id: id.clone(),
-            geometry: crv.geometry,
+            geometry: crv.geometry.clone(),
             source_object: None,
         });
         if let Some(node) = graph.at_pos(crv.pos) {
@@ -1602,12 +1624,14 @@ fn emit_curves(
             host.profiles.identity.kind(XtIdentityKind::PolylineCurve),
             curve.xmt,
         )?;
-        annotations.note(
-            &id,
-            source_stream,
-            cadmpeg_core::decode::u64_from_index(curve.pos),
-            Some(host.profiles.annotation.label(XtAnnotationSite::Polyline)),
-        );
+        if *record_provenance {
+            annotations.note(
+                &id,
+                source_stream,
+                cadmpeg_core::decode::u64_from_index(curve.pos),
+                Some(host.profiles.annotation.label(XtAnnotationSite::Polyline)),
+            );
+        }
         write_fields(
             annotations,
             projection,
@@ -1639,24 +1663,26 @@ fn emit_curves(
         counts.polyline_curves += 1;
     }
 
-    for (pi, pcurve) in nurbs_pcurves.into_iter().enumerate() {
+    for (pi, pcurve) in nurbs_pcurves.iter().enumerate() {
         let id: PcurveId = scope.id_from_display_kind(
             host.profiles.identity.kind(XtIdentityKind::NurbsPcurve),
             host.profiles
                 .identity
                 .carrier_key(pi, graph.at_pos(pcurve.pos).map(Node::xmt)),
         )?;
-        annotations.note(
-            &id,
-            source_stream,
-            cadmpeg_core::decode::u64_from_index(pcurve.pos),
-            Some(host.profiles.annotation.label(XtAnnotationSite::BCurve2d)),
-        );
+        if *record_provenance {
+            annotations.note(
+                &id,
+                source_stream,
+                cadmpeg_core::decode::u64_from_index(pcurve.pos),
+                Some(host.profiles.annotation.label(XtAnnotationSite::BCurve2d)),
+            );
+        }
         write_fields(annotations, projection, XtProjectionSite::Pcurve, &id)?;
 
         ir.geometry.pcurves.push(Pcurve {
             id: id.clone(),
-            geometry: pcurve.geometry,
+            geometry: pcurve.geometry.clone(),
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
         });
         if let Some(node) = graph.at_pos(pcurve.pos) {
@@ -1721,6 +1747,10 @@ fn scan_intersections(
         uncharted_intersections.insert(curve.xmt, curve);
     }
     let intersection_support_uv = {
+        let solves = pass.host.hooks.replay_solves();
+        let _digest_scope = crate::xt::emitted::replay_solves::SurfaceDigestScope::for_surfaces(
+            &ir.geometry.surfaces,
+        );
         let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let eval_one = |construction: &crate::xt::topology::CompositeCurve,
                         geometry_budget: &GeometryWorkBudget<'_>|
@@ -1733,45 +1763,86 @@ fn scan_intersections(
             else {
                 return Ok(None);
             };
-            let mut support_uv = validate_serialized_support_uv_with_index(
-                &model_index,
-                &crate::xt::carrier::support_uv::SerializedSupportUvFit {
+            let memo_key = solves.and_then(|_| {
+                support_uv_validation_memo_key(
+                    &model_index,
                     surfaces_by_xmt,
-                    supports: [Some(charted.primary_support), charted.secondary_support],
-                    points: &charted.samples.points(),
+                    charted,
                     fit_tolerance,
-                    lanes: &charted.support_uv,
-                },
-                geometry_budget,
-            )?;
-            if let Some(ext_support_uv) = assign_ext11_support_uv_with_index(
-                &model_index,
-                &crate::xt::carrier::support_uv::SerializedSupportUvFit {
-                    surfaces_by_xmt,
-                    supports: [Some(charted.primary_support), charted.secondary_support],
-                    points: &charted.samples.points(),
-                    fit_tolerance,
-                    lanes: &charted.ext_support_uv,
-                },
-                geometry_budget,
-            )? {
-                for side in 0..2 {
-                    if support_uv[side].is_none() {
-                        support_uv[side] = ext_support_uv[side]
-                            .as_ref()
-                            .map(|lane| {
-                                SupportUvLane::from_checked(
-                                    lane.as_slice().to_vec(),
-                                    lane.as_slice().len(),
-                                )
-                                .ok_or_else(|| {
-                                    CodecError::malformed("copied support-UV lane count")
-                                })
-                            })
-                            .transpose()?;
-                    }
+                    ir.tolerances.linear.get(),
+                )
+            });
+            if let (Some(solves), Some(key)) = (solves, memo_key.as_ref()) {
+                if let Some((cached_uv, work_used)) =
+                    solves.lookup_intersection_support_uv(geometry_budget.ctx, key, |work_used| {
+                        !geometry_budget.exhausted() && work_used <= geometry_budget.remaining()
+                    })
+                {
+                    let charged = geometry_budget.charge_by(work_used);
+                    debug_assert!(charged);
+                    return Ok(Some((construction.xmt, cached_uv)));
                 }
             }
+            let eval_uncached = || -> Result<(SupportUv, bool), cadmpeg_core::CodecError> {
+                let mut support_uv = validate_serialized_support_uv_with_index(
+                    &model_index,
+                    &crate::xt::carrier::support_uv::SerializedSupportUvFit {
+                        surfaces_by_xmt,
+                        supports: [Some(charted.primary_support), charted.secondary_support],
+                        points: &charted.samples.points(),
+                        fit_tolerance,
+                        lanes: &charted.support_uv,
+                    },
+                    geometry_budget,
+                )?;
+                if let Some(ext_support_uv) = assign_ext11_support_uv_with_index(
+                    &model_index,
+                    &crate::xt::carrier::support_uv::SerializedSupportUvFit {
+                        surfaces_by_xmt,
+                        supports: [Some(charted.primary_support), charted.secondary_support],
+                        points: &charted.samples.points(),
+                        fit_tolerance,
+                        lanes: &charted.ext_support_uv,
+                    },
+                    geometry_budget,
+                )? {
+                    for side in 0..2 {
+                        if support_uv[side].is_none() {
+                            support_uv[side] = ext_support_uv[side]
+                                .as_ref()
+                                .map(|lane| {
+                                    SupportUvLane::from_checked(
+                                        lane.as_slice().to_vec(),
+                                        lane.as_slice().len(),
+                                    )
+                                    .ok_or_else(|| {
+                                        CodecError::malformed("copied support-UV lane count")
+                                    })
+                                })
+                                .transpose()?;
+                        }
+                    }
+                }
+                Ok((support_uv, geometry_budget.exhausted()))
+            };
+            let support_uv = if let (Some(solves), Some(key)) = (solves, memo_key) {
+                let before = geometry_budget.consumed();
+                let (result, trace) = geometry_budget.ctx.record_trace(eval_uncached);
+                let (support_uv, exhausted) = result?;
+                if !exhausted {
+                    if let Some(work_used) = geometry_budget.consumed().checked_sub(before) {
+                        solves.store_intersection_support_uv(
+                            geometry_budget.ctx,
+                            key,
+                            (support_uv.clone(), work_used),
+                            trace,
+                        );
+                    }
+                }
+                support_uv
+            } else {
+                eval_uncached()?.0
+            };
             Ok(Some((construction.xmt, support_uv)))
         };
         let mut values = BTreeMap::new();
@@ -1791,6 +1862,10 @@ fn scan_intersections(
             let ctx = serialized_support_uv_geometry_budget.ctx;
             let remaining = serialized_support_uv_geometry_budget.remaining();
             let forks = ctx.fork_each(workers, &intersection_constructions, |fork_ctx, item| {
+                let _worker_digest_scope =
+                    crate::xt::emitted::replay_solves::SurfaceDigestScope::for_surfaces(
+                        &ir.geometry.surfaces,
+                    );
                 let fork_budget = GeometryWorkBudget::from_context(fork_ctx, remaining);
                 let result = eval_one(item, &fork_budget).ok()?;
                 if fork_budget.exhausted()
@@ -3029,12 +3104,15 @@ fn retain_stream_record(
     for curve in &ir.geometry.curves[first_curve..] {
         unknown.links_mut().push(curve.id.as_str().to_owned());
     }
-    annotations.note(
-        unknown.id(),
-        &host.container_stream,
-        cadmpeg_core::decode::u64_from_index(stream.origin.offset),
-        Some(stream.kind.label()),
-    );
+    let record_provenance = state.record_provenance;
+    if record_provenance {
+        annotations.note(
+            unknown.id(),
+            &host.container_stream,
+            cadmpeg_core::decode::u64_from_index(stream.origin.offset),
+            Some(stream.kind.label()),
+        );
+    }
     write_exactness(
         annotations,
         projection,
@@ -3113,11 +3191,24 @@ fn complete_model_lanes(
         )?;
         drop(permit);
     }
-    let unverified = raise_cache_tolerances_for_completed_lanes(
+    let (raise_permit, raise_workers) = {
+        let max_workers = cadmpeg_core::parallelism();
+        let permit = max_workers
+            .checked_sub(1)
+            .filter(|&extra| extra > 0)
+            .and_then(|extra| host.hooks.fit_workers(extra));
+        let workers = permit
+            .as_ref()
+            .map_or(max_workers, |permit| 1 + permit.count());
+        (permit, workers)
+    };
+    let unverified = raise_cache_tolerances_for_completed_lanes_with_workers(
         ir,
         completion_ledger,
         completion_geometry_budget,
+        raise_workers,
     )?;
+    drop(raise_permit);
     if unverified > 0 {
         native_facts.push(XtLoss::IntersectionCacheToleranceUnverified { count: unverified });
     }
@@ -3160,6 +3251,7 @@ fn finish_decode(
         support_uv_lane_geometry_exhausted,
         chart_edges,
         completed_rail_orders,
+        record_provenance,
     } = state;
     let DecodeBudgets {
         transfer_limit,
@@ -3265,7 +3357,10 @@ fn finish_decode(
         };
         retain_live_unknown_links(&ir, &mut unknowns, &mut annotations, projection)?;
     }
-    let annotations = annotations.build();
+    let mut annotations = annotations.build();
+    if !record_provenance {
+        annotations.provenance.clear();
+    }
     let stated_faces: HashSet<&str, cadmpeg_ir::index::FastBuildHasher> = ir
         .geometry
         .faces
@@ -3902,3 +3997,100 @@ fn bind_trims_and_surface_curves(
 
 #[cfg(test)]
 mod tests;
+
+fn parsed_nurbs_cache_key(
+    view: &crate::xt::graph::StreamView<'_>,
+    host: &XtHost<'_>,
+) -> Option<crate::xt::emitted::replay_solves::CompactInputKey> {
+    use crate::xt::emitted::replay_solves::{CompactInputKey, KeySink};
+    let primary = view.primary.as_ref().filter(|p| p.is_terminated())?;
+    let nurbs = primary.nurbs_records();
+    let mut key = CompactInputKey::default();
+    key.text(host.part_codec)?;
+    let layout = host.profile.nurbs();
+    key.add(
+        [
+            cadmpeg_core::decode::u64_from_index(layout.surface_u_periodic),
+            cadmpeg_core::decode::u64_from_index(layout.surface_v_periodic),
+            cadmpeg_core::decode::u64_from_index(layout.surface_u_degree),
+            cadmpeg_core::decode::u64_from_index(layout.surface_v_degree),
+            cadmpeg_core::decode::u64_from_index(layout.surface_u_pole_count),
+            cadmpeg_core::decode::u64_from_index(layout.surface_v_pole_count),
+            cadmpeg_core::decode::u64_from_index(layout.surface_short_probe),
+            u64::from(layout.surface_payload_tag),
+        ]
+        .into_iter(),
+    )?;
+    for node in nurbs.nodes() {
+        let range = node.range();
+        let bytes = view.source.get(range.clone())?;
+        key.add(
+            [
+                u64::from(node.kind()),
+                u64::from(node.index()),
+                cadmpeg_core::decode::u64_from_index(range.start),
+                cadmpeg_core::decode::u64_from_index(bytes.len()),
+            ]
+            .into_iter(),
+        )?;
+        for chunk in bytes.chunks(8) {
+            let mut buf = [0_u8; 8];
+            buf[..chunk.len()].copy_from_slice(chunk);
+            // endian-exception: reconstructed-scalar
+            key.add([u64::from_le_bytes(buf)].into_iter())?;
+        }
+    }
+    Some(key)
+}
+
+fn support_uv_validation_memo_key(
+    model_index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surfaces_by_xmt: &BTreeMap<u32, SurfaceId>,
+    charted: &IntersectionCurve,
+    fit_tolerance: f64,
+    linear_tolerance: f64,
+) -> Option<crate::xt::emitted::replay_solves::CompactInputKey> {
+    use crate::xt::emitted::replay_solves::CompactInputKey;
+    let mut key = CompactInputKey::default();
+    key.numbers(&[fit_tolerance, linear_tolerance])?;
+    for support_xmt in [
+        Some(u32::from(charted.primary_support)),
+        charted.secondary_support.map(u32::from),
+    ] {
+        match support_xmt {
+            Some(xmt) => {
+                key.add([1].into_iter())?;
+                let Some(surface_id) = surfaces_by_xmt.get(&xmt) else {
+                    key.add([0].into_iter())?;
+                    continue;
+                };
+                let Some(surface) =
+                    model_index.surfaces(surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
+                else {
+                    key.add([1].into_iter())?;
+                    continue;
+                };
+                key.add([2].into_iter())?;
+                key.surface_geometry(&surface.geometry)?;
+            }
+            None => key.add([0].into_iter())?,
+        }
+    }
+    let points = charted.samples.points();
+    key.points(&points)?;
+    for lanes in [&charted.support_uv, &charted.ext_support_uv] {
+        for lane in lanes {
+            match lane {
+                Some(lane) => {
+                    let slice = lane.as_slice();
+                    key.add([1, cadmpeg_core::decode::u64_from_index(slice.len())].into_iter())?;
+                    for pair in slice {
+                        key.numbers(&pair.get())?;
+                    }
+                }
+                None => key.add([0].into_iter())?,
+            }
+        }
+    }
+    Some(key)
+}

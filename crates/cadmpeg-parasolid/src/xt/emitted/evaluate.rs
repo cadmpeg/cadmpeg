@@ -187,6 +187,7 @@ fn local_nurbs_surface_foot(
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     point: cadmpeg_ir::math::Point3,
     seed: cadmpeg_ir::math::Point2,
+    span_hint: &mut Option<[usize; 2]>,
 ) -> Result<
     Option<(
         cadmpeg_ir::math::Point3,
@@ -243,7 +244,9 @@ fn local_nurbs_surface_foot(
     let mut prev_grad_sq = f64::INFINITY;
     for iter in 0..MAX_LOCAL_FOOT_STEPS {
         let Some(jet) = cadmpeg_ir::eval::finite_or_refusal(
-            cadmpeg_ir::eval::nurbs_surface_second_partials(ctx, nurbs, uv.0, uv.1),
+            cadmpeg_ir::eval::nurbs_surface_second_partials_with_hint(
+                ctx, nurbs, uv.0, uv.1, span_hint,
+            ),
         )?
         else {
             return Ok(None);
@@ -366,6 +369,30 @@ pub(crate) fn nurbs_surface_foot_seeded(
     )>,
     CodecError,
 > {
+    let mut span_hint = None;
+    nurbs_surface_foot_seeded_hinted(ctx, surface, point, seed, &mut span_hint)
+}
+
+/// [`nurbs_surface_foot_seeded`] reusing and updating a caller-supplied
+/// NURBS span hint.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+pub(crate) fn nurbs_surface_foot_seeded_hinted(
+    ctx: &DecodeContext<'_>,
+    surface: &cadmpeg_ir::geometry::SurfaceGeometry,
+    point: cadmpeg_ir::math::Point3,
+    seed: Option<cadmpeg_ir::math::Point2>,
+    span_hint: &mut Option<[usize; 2]>,
+) -> Result<
+    Option<(
+        cadmpeg_ir::math::Point3,
+        cadmpeg_ir::math::Vector3,
+        cadmpeg_ir::math::Point2,
+    )>,
+    CodecError,
+> {
     let cadmpeg_ir::geometry::SurfaceGeometry::Solved(
         cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(nurbs),
     ) = surface
@@ -398,7 +425,7 @@ pub(crate) fn nurbs_surface_foot_seeded(
         }))
     };
     if let Some(seed) = seed {
-        if let Some(found) = local_nurbs_surface_foot(ctx, nurbs, point, seed)? {
+        if let Some(found) = local_nurbs_surface_foot(ctx, nurbs, point, seed, span_hint)? {
             return Ok(Some(found));
         }
         if let Some(uv) =

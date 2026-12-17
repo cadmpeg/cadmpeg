@@ -27,10 +27,19 @@ pub(super) struct Trims<'a, 'ir> {
     pub(super) resolved: Option<&'a ResolvedFace<'ir>>,
 }
 
+const INLINE_SPLIT_CAP: usize = 16;
+
+#[derive(Default)]
+struct SplitScratch {
+    work: Vec<Control>,
+}
+
 #[derive(Clone)]
 struct Patch {
     domain: [[f64; 2]; 2],
-    rows: Vec<Vec<Control>>,
+    nu: usize,
+    nv: usize,
+    controls: Box<[Control]>,
     axis: usize,
 }
 
@@ -57,11 +66,19 @@ fn within(outer: Aabb, inner: Aabb, precision: f64) -> bool {
     })
 }
 
-fn split_polygon(points: &[Control], fraction: f64) -> Measure<(Vec<Control>, Vec<Control>)> {
-    let mut work = points.to_vec();
-    let mut left = vec![work[0]];
-    let mut right = vec![work[work.len() - 1]];
-    for length in (1..work.len()).rev() {
+fn split_polygon_in_place(
+    work: &mut [Control],
+    fraction: f64,
+    out_left: &mut [Control],
+    left_stride: usize,
+    out_right: &mut [Control],
+    right_stride: usize,
+) -> Measure<()> {
+    let len = work.len();
+    out_left[0] = work[0];
+    out_right[(len - 1) * right_stride] = work[len - 1];
+    for step in 1..len {
+        let length = len - step;
         for index in 0..length {
             let mut point = [0.0; 4];
             for ((value, start), end) in point.iter_mut().zip(work[index]).zip(work[index + 1]) {
@@ -74,20 +91,19 @@ fn split_polygon(points: &[Control], fraction: f64) -> Measure<(Vec<Control>, Ve
             }
             work[index] = point;
         }
-        left.push(work[0]);
-        right.push(work[length - 1]);
+        out_left[step * left_stride] = work[0];
+        out_right[(length - 1) * right_stride] = work[length - 1];
     }
-    right.reverse();
-    Ok((left, right))
+    Ok(())
 }
 
 impl Patch {
-    fn split(self) -> Measure<(Self, Self)> {
+    fn split(self, scratch: &mut SplitScratch) -> Measure<(Self, Self)> {
         let middle = self.domain[self.axis][0].midpoint(self.domain[self.axis][1]);
-        self.split_at(middle)
+        self.split_at(middle, scratch)
     }
 
-    fn split_at(self, parameter: f64) -> Measure<(Self, Self)> {
+    fn split_at(mut self, parameter: f64, scratch: &mut SplitScratch) -> Measure<(Self, Self)> {
         let fraction = cadmpeg_ir::math::parameter_fraction(
             parameter,
             self.domain[self.axis][0],
@@ -98,36 +114,83 @@ impl Patch {
         if fraction <= 0.0 || fraction >= 1.0 {
             return Err(no_bound());
         }
-        let mut left = self.rows.clone();
-        let mut right = self.rows.clone();
+        let nu = self.nu;
+        let nv = self.nv;
+        let mut right_controls = vec![[0.0; 4]; self.controls.len()].into_boxed_slice();
         if self.axis == 0 {
-            for v in 0..self.rows[0].len() {
-                let column: Vec<_> = self.rows.iter().map(|row| row[v]).collect();
-                let (a, b) = split_polygon(&column, fraction)?;
-                for u in 0..self.rows.len() {
-                    left[u][v] = a[u];
-                    right[u][v] = b[u];
-                }
+            let mut stack_col = [[0.0; 4]; INLINE_SPLIT_CAP];
+            for v in 0..nv {
+                let col: &mut [Control] = if nu <= INLINE_SPLIT_CAP {
+                    for (u, slot) in stack_col.iter_mut().take(nu).enumerate() {
+                        *slot = self.controls[u * nv + v];
+                    }
+                    &mut stack_col[..nu]
+                } else {
+                    scratch.work.clear();
+                    for u in 0..nu {
+                        scratch.work.push(self.controls[u * nv + v]);
+                    }
+                    &mut scratch.work[..nu]
+                };
+                split_polygon_in_place(
+                    col,
+                    fraction,
+                    &mut self.controls[v..],
+                    nv,
+                    &mut right_controls[v..],
+                    nv,
+                )?;
             }
         } else {
-            for (v, row) in self.rows.iter().enumerate() {
-                (left[v], right[v]) = split_polygon(row, fraction)?;
+            let mut stack_row = [[0.0; 4]; INLINE_SPLIT_CAP];
+            for u in 0..nu {
+                let row_start = u * nv;
+                let row_end = row_start + nv;
+                if nv <= INLINE_SPLIT_CAP {
+                    stack_row[..nv].copy_from_slice(&self.controls[row_start..row_end]);
+                    split_polygon_in_place(
+                        &mut stack_row[..nv],
+                        fraction,
+                        &mut self.controls[row_start..row_end],
+                        1,
+                        &mut right_controls[row_start..row_end],
+                        1,
+                    )?;
+                } else {
+                    scratch.work.clear();
+                    scratch
+                        .work
+                        .extend_from_slice(&self.controls[row_start..row_end]);
+                    split_polygon_in_place(
+                        &mut scratch.work[..nv],
+                        fraction,
+                        &mut self.controls[row_start..row_end],
+                        1,
+                        &mut right_controls[row_start..row_end],
+                        1,
+                    )?;
+                }
             }
         }
         let mut low = self.domain;
         let mut high = self.domain;
         low[self.axis][1] = parameter;
         high[self.axis][0] = parameter;
+        let next_axis = 1 - self.axis;
         Ok((
             Self {
                 domain: low,
-                rows: left,
-                axis: 1 - self.axis,
+                nu,
+                nv,
+                controls: self.controls,
+                axis: next_axis,
             },
             Self {
                 domain: high,
-                rows: right,
-                axis: 1 - self.axis,
+                nu,
+                nv,
+                controls: right_controls,
+                axis: next_axis,
             },
         ))
     }
@@ -137,17 +200,14 @@ impl Patch {
             eval,
             &[
                 4,
-                self.rows.len(),
-                self.rows[0].len(),
-                self.rows
-                    .len()
-                    .checked_add(self.rows[0].len())
-                    .ok_or_else(no_bound)?,
+                self.nu,
+                self.nv,
+                self.nu.checked_add(self.nv).ok_or_else(no_bound)?,
             ],
         )
     }
 
-    fn clip(mut self, domain: [[f64; 2]; 2]) -> Measure<Option<Self>> {
+    fn clip(mut self, domain: [[f64; 2]; 2], scratch: &mut SplitScratch) -> Measure<Option<Self>> {
         for (axis, range) in domain.iter().enumerate() {
             let low = range[0].max(self.domain[axis][0]);
             let high = range[1].min(self.domain[axis][1]);
@@ -156,11 +216,11 @@ impl Patch {
             }
             self.axis = axis;
             if high < self.domain[axis][1] {
-                self = self.split_at(high)?.0;
+                self = self.split_at(high, scratch)?.0;
             }
             self.axis = axis;
             if low > self.domain[axis][0] {
-                self = self.split_at(low)?.1;
+                self = self.split_at(low, scratch)?.1;
             }
         }
         Ok(Some(self))
@@ -168,8 +228,8 @@ impl Patch {
 
     fn hull(&self) -> Aabb {
         let point = |p: &Control| Point3::new(p[0] / p[3], p[1] / p[3], p[2] / p[3]);
-        let mut result = Aabb::of_point(point(&self.rows[0][0]));
-        for p in self.rows.iter().flatten() {
+        let mut result = Aabb::of_point(point(&self.controls[0]));
+        for p in &self.controls {
             result.include(point(p));
         }
         result
@@ -259,9 +319,17 @@ fn patches(eval: &Eval<'_, '_>, chart: &NurbsChart<'_>) -> Measure<Vec<Patch>> {
             if result.len() == MAX_NURBS_BOX_PATCHES {
                 return Err(no_bound());
             }
+            let nu = rows.len();
+            let nv = rows[0][v].controls.len();
+            let mut controls = Vec::with_capacity(nu.checked_mul(nv).ok_or_else(no_bound)?);
+            for row in &rows {
+                controls.extend_from_slice(&row[v].controls);
+            }
             result.push(Patch {
                 domain: [columns[0][span].domain, rows[0][v].domain],
-                rows: rows.iter().map(|row| row[v].controls.clone()).collect(),
+                nu,
+                nv,
+                controls: controls.into_boxed_slice(),
                 axis: 0,
             });
         }
@@ -384,6 +452,7 @@ fn refine(
         Ok(false)
     };
     let mut pending = patches(eval, nurbs)?;
+    let mut scratch = SplitScratch::default();
     if let (true, Some(resolved)) = (
         region.exterior == if complement { 1.0 } else { 0.0 },
         trims.resolved,
@@ -398,7 +467,7 @@ fn refine(
         let mut clipped = Vec::new();
         for patch in pending {
             patch.charge(eval)?;
-            if let Some(patch) = patch.clip(domain)? {
+            if let Some(patch) = patch.clip(domain, &mut scratch)? {
                 clipped.push(patch);
             }
         }
@@ -445,8 +514,8 @@ fn refine(
         }
         let mut alternate = patch.clone();
         alternate.axis = 1 - patch.axis;
-        let first = patch.split()?;
-        let second = alternate.split()?;
+        let first = patch.split(&mut scratch)?;
+        let second = alternate.split(&mut scratch)?;
         let score = |pair: &(Patch, Patch)| -> Measure<f64> {
             let inner = result.unwrap_or(hull);
             let mut score = 0.0_f64;
@@ -473,6 +542,15 @@ fn refine(
         pending.push(b);
     }
     Ok((result.ok_or_else(no_bound)?, precision))
+}
+
+#[cfg(test)]
+fn split_polygon(points: &[Control], fraction: f64) -> Measure<(Vec<Control>, Vec<Control>)> {
+    let mut work = points.to_vec();
+    let mut left = vec![[0.0; 4]; points.len()];
+    let mut right = vec![[0.0; 4]; points.len()];
+    split_polygon_in_place(&mut work, fraction, &mut left, 1, &mut right, 1)?;
+    Ok((left, right))
 }
 
 #[cfg(test)]

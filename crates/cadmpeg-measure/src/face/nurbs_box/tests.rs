@@ -152,3 +152,52 @@ fn subdivision_preserves_identical_subnormal_homogeneous_controls() {
         assert_eq!(right, [point, point]);
     }
 }
+
+#[test]
+fn flat_patch_split_matches_strided_reference_and_tight_nurbs_box() {
+    let reference_split = |points: &[[f64; 4]], fraction: f64| {
+        let count = points.len();
+        let mut work = points.to_vec();
+        let mut left = vec![[0.0; 4]; count];
+        let mut right = vec![[0.0; 4]; count];
+        left[0] = work[0];
+        right[count - 1] = work[count - 1];
+        for level in 1..count {
+            for idx in 0..(count - level) {
+                let (left_slice, right_slice) = work.split_at_mut(idx + 1);
+                for (dst, &next) in left_slice[idx].iter_mut().zip(&right_slice[0]) {
+                    *dst = cadmpeg_ir::math::interpolate(*dst, next, fraction)
+                        .expect("finite interpolation")
+                        .get();
+                }
+            }
+            left[level] = work[0];
+            right[count - 1 - level] = work[count - level - 1];
+        }
+        (left, right)
+    };
+
+    for count in [4_usize, 16, 24] {
+        let controls: Vec<[f64; 4]> = (0..count)
+            .map(|idx| {
+                let x = f64::from(u32::try_from(idx).expect("small count")) * 0.25;
+                [
+                    x * (1.0 + 0.05 * x),
+                    (x * 0.7).sin(),
+                    (x * 0.3).cos(),
+                    1.0 + 0.02 * x,
+                ]
+            })
+            .collect();
+        for fraction in [0.25, 0.5, 0.73] {
+            let (left, right) = super::split_polygon(&controls, fraction).expect("finite split");
+            let (ref_left, ref_right) = reference_split(&controls, fraction);
+            for idx in 0..count {
+                for axis in 0..4 {
+                    assert_eq!(left[idx][axis].to_bits(), ref_left[idx][axis].to_bits());
+                    assert_eq!(right[idx][axis].to_bits(), ref_right[idx][axis].to_bits());
+                }
+            }
+        }
+    }
+}
