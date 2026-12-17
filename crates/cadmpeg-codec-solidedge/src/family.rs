@@ -63,7 +63,6 @@ fn record_starts(table: &[u8]) -> Vec<usize> {
 
 /// One member record of the member table.
 struct Record {
-    name: String,
     /// The identifiers of the first list: the occurrences the member excludes.
     excluded: BTreeSet<u32>,
     /// The identifiers of the second list: the occurrences of the family.
@@ -79,8 +78,7 @@ pub(crate) struct Selection {
     pub(crate) listed: BTreeSet<u32>,
     /// The occurrence object identifiers the active member excludes.
     pub(crate) excluded: BTreeSet<u32>,
-    /// Whether the table states that a member other than the named one is
-    /// active and does not state which.
+    /// Whether the table does not determine the active member.
     pub(crate) unresolved: bool,
     pub(crate) has_replacements: bool,
 }
@@ -99,7 +97,7 @@ fn words_at(record: &[u8], at: usize, count: usize) -> Option<BTreeSet<u32>> {
 /// entries that start with the `u32` object identifier, and further bytes that
 /// end with a `u32` word.
 fn record_at(table: &[u8], start: usize, end: usize) -> Option<Record> {
-    let (name, name_len) = name_at(table, start + family_member_header::LEN)?;
+    let (_, name_len) = name_at(table, start + family_member_header::LEN)?;
     let record = table.get(start..end)?;
     let after_name = family_member_header::LEN + name_len;
     let prefix = usize::try_from(u32_at(record, after_name)?).ok()?;
@@ -135,7 +133,6 @@ fn record_at(table: &[u8], start: usize, end: usize) -> Option<Record> {
     let word = u32_at(record, record.len().checked_sub(4)?)?;
     (record.len() >= after_list.checked_add(4)?).then_some(())?;
     Some(Record {
-        name,
         excluded,
         listed,
         word,
@@ -144,10 +141,10 @@ fn record_at(table: &[u8], start: usize, end: usize) -> Option<Record> {
 }
 
 /// The active member's occurrences and exclusions. `named` is the member the
-/// `FamilyInfo` stream names. When the last word of the first record lacks
-/// `FIRST_ACTIVE_BIT` and the table holds exactly two readable records, the
-/// second record is the active member's; with more records the active member is not
-/// determined and the named member's record is used.
+/// `FamilyInfo` stream names. The first record is the active member's when its
+/// last word holds `FIRST_ACTIVE_BIT`; otherwise the second record is, in a
+/// table of two. The named member's record is used where neither determines the
+/// active member, and where the first record is active and another is named.
 pub(crate) fn select(table: &[u8], named: &str) -> Option<Selection> {
     let starts = record_starts(table);
     let records: Vec<Option<Record>> = starts
@@ -158,23 +155,18 @@ pub(crate) fn select(table: &[u8], named: &str) -> Option<Selection> {
             record_at(table, start, end)
         })
         .collect();
-    let named_index = records.iter().position(|record| {
-        record
-            .as_ref()
-            .is_some_and(|record| record.name.eq_ignore_ascii_case(named))
+    // The active record can be another one than the named one, so the named
+    // member needs only its name to read.
+    let named_index = starts.iter().position(|&start| {
+        name_at(table, start + family_member_header::LEN)
+            .is_some_and(|(name, _)| name.eq_ignore_ascii_case(named))
     })?;
     let mut active = named_index;
     let mut unresolved = false;
-    let first_inactive = named_index == 0
-        && records[0]
-            .as_ref()
-            .is_some_and(|record| record.word & FIRST_ACTIVE_BIT == 0);
-    if first_inactive {
-        if records.len() == 2 && records[1].is_some() {
-            active = 1;
-        } else {
-            unresolved = true;
-        }
+    match records.first().and_then(Option::as_ref) {
+        Some(first) if first.word & FIRST_ACTIVE_BIT != 0 => unresolved = named_index != 0,
+        Some(_) if records.len() == 2 => active = 1,
+        _ => unresolved = true,
     }
     let record = records.into_iter().nth(active)??;
     Some(Selection {

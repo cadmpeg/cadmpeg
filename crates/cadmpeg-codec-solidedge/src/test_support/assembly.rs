@@ -760,6 +760,17 @@ pub(crate) fn family_document(
     members: &[MemberSpec<'_>],
     sites: &[SiteSpec<'_>],
 ) -> Vec<u8> {
+    family_document_with_streams(info, table, members, sites, Vec::new())
+}
+
+/// [`family_document`] with the further streams `extra`, by full path.
+pub(crate) fn family_document_with_streams(
+    info: Vec<u8>,
+    table: Option<Vec<u8>>,
+    members: &[MemberSpec<'_>],
+    sites: &[SiteSpec<'_>],
+    extra: Vec<(String, Vec<u8>)>,
+) -> Vec<u8> {
     let mut files = vec![(
         "Master\u{1}/Family of Assemblies Members".to_owned(),
         table.unwrap_or_else(|| {
@@ -779,6 +790,7 @@ pub(crate) fn family_document(
         files.push((format!("{}/PSMroots", member.name), Vec::new()));
         files.push((format!("{}/JSitesList", member.name), Vec::new()));
     }
+    files.extend(extra);
     let borrowed: Vec<(&str, Vec<u8>)> = files
         .iter()
         .map(|(name, bytes)| (name.as_str(), bytes.clone()))

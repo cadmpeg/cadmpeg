@@ -52,3 +52,35 @@ fn family_replacement_entries_keep_occurrences_with_an_assumption_note() {
         .collect();
     assert_eq!(suppressed, [None, Some(true)]);
 }
+
+#[test]
+fn family_bodies_and_their_display_state_come_from_the_member_storage() {
+    use crate::test_support::{
+        body_entry, family_document_with_streams, family_info, role_partition_with_identifier,
+        MemberSpec,
+    };
+
+    let partition =
+        role_partition_with_identifier("MONIKER/BODY_ID_ATTRIB", "SE 7.0.0.1 Type96", Some(8.0));
+    let members = [MemberSpec {
+        name: "alpha",
+        listed: &[],
+        occurrences: Vec::new(),
+    }];
+    let result = decode(family_document_with_streams(
+        family_info("alpha"),
+        None,
+        &members,
+        &[],
+        vec![
+            ("alpha/PARASOLID/STREAM0.P_B".to_owned(), partition),
+            (
+                "alpha/PartsLiteData".to_owned(),
+                body_entry(0x0030_0003, 2, 8, "Body_B"),
+            ),
+        ],
+    ));
+    let bodies = &result.ir().geometry.bodies;
+    assert_eq!(bodies.len(), 1);
+    assert_eq!(bodies[0].visible, Some(false));
+}

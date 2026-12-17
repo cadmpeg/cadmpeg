@@ -1090,6 +1090,14 @@ requires another selector.
 The state word can also be 5. The data after the occurrence list has a variable
 length; the state word remains the last word of the record.
 
+The state word of the first record determines the active member. The decoder
+applies the record of the member that `FamilyInfo` names, and reports
+`family.member-unread`, in three cases: the first record does not read, bit 1 is
+clear and the table does not hold two records, or bit 1 is set and `FamilyInfo`
+names another member. Where the record that the decoder applies does not read, it
+keeps every occurrence of the member storage, excludes none and reports the
+same code.
+
 The active member places the occurrences of its record's second list, taken
 from the references collection of the storage that `FamilyInfo` names. An
 occurrence in the first list of the active member's record is excluded. Where

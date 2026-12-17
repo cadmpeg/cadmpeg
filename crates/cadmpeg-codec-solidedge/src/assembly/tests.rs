@@ -515,6 +515,14 @@ fn family_member_whose_cluster_does_not_open_charges_its_sites() {
 }
 
 #[test]
+fn family_name_in_another_case_counts_the_sites_of_its_storage() {
+    let members = [member("alpha", &[20], &[20])];
+    let file = family_document(family_info("ALPHA"), None, &members, &[site()]);
+    let result = decode(break_stream(file, "PSMcluster0"));
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+}
+
+#[test]
 fn family_naming_no_member_storage_places_nothing() {
     let members = [member("alpha", &[20], &[20])];
     let result = decode(family_document(

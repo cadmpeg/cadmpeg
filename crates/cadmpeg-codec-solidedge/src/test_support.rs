@@ -1105,10 +1105,10 @@ mod assembly;
 pub(crate) use assembly::{
     assembly_document, assembly_document_unprefixed, assembly_document_with_list,
     assembly_document_with_relations, assembly_document_with_structure,
-    assembly_document_with_table, assembly_document_with_visibility, family_document, family_info,
-    link_stream, member_table, member_table_of, member_table_with_replacements, plane_pick_bytes,
-    relation_list_body, structure_stream, visibility_stream, MemberSpec, OccurrenceSpec,
-    RecordSpec, RelationSpec, SiteSpec,
+    assembly_document_with_table, assembly_document_with_visibility, family_document,
+    family_document_with_streams, family_info, link_stream, member_table, member_table_of,
+    member_table_with_replacements, plane_pick_bytes, relation_list_body, structure_stream,
+    visibility_stream, MemberSpec, OccurrenceSpec, RecordSpec, RelationSpec, SiteSpec,
 };
 
 mod flange;

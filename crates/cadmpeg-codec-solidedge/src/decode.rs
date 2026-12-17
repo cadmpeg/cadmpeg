@@ -99,8 +99,8 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             }
         }
         sheet_metal::complete_scope(&mut ir);
-        let displays = match snapshot.stream(parts_lite::STREAM) {
-            Some(entry) => match snapshot.open(ctx, entry) {
+        let displays = match member.stream(parts_lite::STREAM) {
+            Some(entry) => match member.open(ctx, entry) {
                 Ok(stream) => {
                     if stream.window().is_empty() {
                         body.losses.push(SolidEdgeLossCode::BodyDisplayUnread.note(
@@ -126,7 +126,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             let CompoundEntry::Stream(entry) = entry else {
                 continue;
             };
-            if !partition::is_primary(entry.path()) {
+            if !member
+                .relative(entry.path())
+                .is_some_and(partition::is_primary)
+            {
                 continue;
             }
             found = true;

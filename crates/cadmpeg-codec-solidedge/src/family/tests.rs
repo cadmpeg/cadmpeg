@@ -131,6 +131,20 @@ fn named_second_member_is_read_whatever_the_first_word() {
 }
 
 #[test]
+fn named_second_member_with_an_active_first_record_is_unresolved() {
+    let selection = select(&two(3, &[8]), "beta").unwrap();
+    assert_eq!(ids(&selection.excluded), [8]);
+    assert!(selection.unresolved);
+}
+
+#[test]
+fn active_second_record_that_does_not_read_selects_nothing() {
+    let mut table = two(1, &[8]);
+    table.truncate(table.len() - 8);
+    assert!(select(&table, "alpha").is_none());
+}
+
+#[test]
 fn first_word_without_the_active_bit_among_three_records_is_unresolved() {
     let table = member_table_of(&[
         RecordSpec {

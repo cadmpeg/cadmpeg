@@ -143,14 +143,14 @@ impl<'s, 'a> DocStreams<'s, 'a> {
                 .and_then(|stream| family::active_name(stream.window())),
             None => None,
         };
+        // Lookup ignores case; the prefix takes the spelling of the storage.
         let prefix = name
-            .clone()
+            .as_deref()
             .filter(|name| !name.contains('/'))
-            .map(|name| format!("{name}/"))
-            .filter(|prefix| {
-                snapshot.stream(&format!("{prefix}{SITES_LIST}")).is_some()
-                    && snapshot.stream(&format!("{prefix}{PSM_ROOTS}")).is_some()
-            });
+            .filter(|name| snapshot.stream(&format!("{name}/{PSM_ROOTS}")).is_some())
+            .and_then(|name| snapshot.stream(&format!("{name}/{SITES_LIST}")))
+            .and_then(|sites| sites.path().split_once('/'))
+            .map(|(storage, _)| format!("{storage}/"));
         if prefix.is_none() {
             losses.push(SolidEdgeLossCode::FamilyMemberUnread.note(
                 "the family of assemblies names no member storage that holds the document \
@@ -171,8 +171,8 @@ impl<'s, 'a> DocStreams<'s, 'a> {
                 )),
                 Some(selection) if selection.unresolved => {
                     losses.push(SolidEdgeLossCode::FamilyMemberUnread.note(
-                        "the member table states that a member other than the named one is \
-                         active and does not state which; the named member is read",
+                        "the member table does not determine the active member; the record of \
+                         the member that FamilyInfo names is read",
                     ));
                 }
                 Some(_) => {}
@@ -233,6 +233,11 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         self.member
             .as_ref()
             .is_some_and(|member| member.excluded.contains(&id))
+    }
+
+    /// `path` relative to the storage of the member; `None` outside it.
+    pub(crate) fn relative<'p>(&self, path: &'p str) -> Option<&'p str> {
+        path.strip_prefix(self.prefix.as_deref()?)
     }
 
     /// The stream `path` of the member.
