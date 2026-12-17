@@ -152,6 +152,9 @@ fn write_step_outcome_inner(
         b.losses.push(note);
     }
     b.build_with_workers(workers);
+    if let Some(error) = b.precompute_error.take() {
+        return Err(error);
+    }
     if let Some(error) = b.edge_split_error.take() {
         return Err(error);
     }
@@ -164,7 +167,7 @@ fn write_step_outcome_inner(
 
     write_header(w, schema, opts)?;
     writeln!(w, "DATA;")?;
-    emitter.write_data(w)?;
+    emitter.write_data_with_workers(workers, w)?;
     writeln!(w, "ENDSEC;")?;
     writeln!(w, "END-ISO-10303-21;")?;
     Ok(outcome)
@@ -340,7 +343,7 @@ type FastSet<T> = HashSet<T, FastBuildHasher>;
 
 /// A bounded batch of fitted helices. Defer error reporting and entity
 /// allocation until the writer reaches the construction.
-struct Helices<'a, H, T> {
+pub(super) struct Helices<'a, H, T> {
     pending: Vec<(&'a str, &'a H)>,
     ready: FastMap<&'a str, Result<T, HelixNurbsError>>,
 }
@@ -351,6 +354,36 @@ impl<H: Sync, T: Send> Helices<'_, H, T> {
             pending: Vec::new(),
             ready: FastMap::default(),
         }
+    }
+
+    fn pre_fit_tail(
+        &mut self,
+        context: &cadmpeg_core::decode::DecodeContext<'_>,
+        workers: usize,
+        count: usize,
+        fit: impl Fn(&H) -> Result<T, HelixNurbsError> + Sync,
+    ) {
+        if workers < 2 || count == 0 || context.resource_refusal().is_some() {
+            return;
+        }
+        let split_at = if count < self.pending.len() {
+            self.pending.len() - count
+        } else {
+            0
+        };
+        let batch = self.pending.split_off(split_at);
+        let jobs: Vec<_> = batch.into_iter().rev().collect();
+        let forks = context.fork_each(workers, &jobs, |_, &(_, h)| Some(fit(h)));
+        for (&(name, _), fork) in jobs.iter().zip(forks) {
+            if !context.commit_fork(&fork) {
+                break;
+            }
+            self.ready.insert(name, fork.value);
+        }
+    }
+
+    pub(super) fn peek(&self, id: &str) -> Option<&Result<T, HelixNurbsError>> {
+        self.ready.get(id)
     }
 
     fn fit(
@@ -392,6 +425,7 @@ pub(crate) struct Builder<'a> {
     edge_midpoints: FastMap<&'a str, Ref>,
     /// The encode's evaluation session, under the caller's limits.
     context: &'a cadmpeg_core::decode::DecodeContext<'a>,
+    precompute_error: Option<cadmpeg_core::CodecError>,
     edge_split_error: Option<cadmpeg_core::CodecError>,
     edge_occurrence_refs: FastMap<(&'a str, usize), Vec<Ref>>,
     vertex_refs: FastMap<&'a str, Ref>,
@@ -519,8 +553,8 @@ pub(crate) struct Builder<'a> {
     angle_unit: Option<Ref>,
     ratio_unit: Option<Ref>,
     geometry_emission_depth: usize,
-    construction_supports: BTreeSet<String>,
-    construction_only: ownership::ConstructionOnly,
+    construction_supports: FastSet<&'a str>,
+    construction_only: ownership::ConstructionOnly<'a>,
     approximations: approximation::Approximator<'a>,
 }
 
@@ -754,8 +788,6 @@ impl<'a> Builder<'a> {
         recovered_edges: HashSet<EdgeId>,
         context: &'a cadmpeg_core::decode::DecodeContext<'a>,
     ) -> Result<Self, cadmpeg_core::CodecError> {
-        let construction_supports = ownership::construction_supports(ir, context)?;
-        let construction_only = ownership::ConstructionOnly::new(ir, context)?;
         let geom = &ir.geometry;
         let use_parallel_tables =
             cadmpeg_core::parallelism() > 1 && geom.faces.len() + geom.edges.len() >= 512;
@@ -876,6 +908,7 @@ impl<'a> Builder<'a> {
                 });
             });
             let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+            model_index.warm_geometry();
             let (coedge_faces, edge_coedges) = slot_coedges.unwrap_or_else(build_coedge_maps);
             let (points, bodies, shells, children, faces) = slot_topo_a.unwrap_or_else(|| {
                 (
@@ -984,6 +1017,49 @@ impl<'a> Builder<'a> {
             )
         };
 
+        let resolve_carrier = |id: &str| {
+            surfaces
+                .key_of(id)
+                .or_else(|| curves.key_of(id))
+                .or_else(|| points.key_of(id))
+        };
+        let mut construction_supports = None;
+        let mut construction_only = None;
+        if use_parallel_tables && context.resource_refusal().is_none() {
+            enum OwnershipPart<'a> {
+                Supports(FastSet<&'a str>),
+                Only(ownership::ConstructionOnly<'a>),
+            }
+            let forks = context.fork_each(2, &[0_u8, 1_u8], |fork_ctx, &task| {
+                if task == 0 {
+                    ownership::construction_supports(ir, fork_ctx, resolve_carrier)
+                        .ok()
+                        .map(OwnershipPart::Supports)
+                } else {
+                    ownership::ConstructionOnly::new(ir, fork_ctx, resolve_carrier)
+                        .ok()
+                        .map(OwnershipPart::Only)
+                }
+            });
+            for forked in forks {
+                if !context.commit_fork(&forked) {
+                    break;
+                }
+                match forked.value {
+                    OwnershipPart::Supports(s) => construction_supports = Some(s),
+                    OwnershipPart::Only(o) => construction_only = Some(o),
+                }
+            }
+        }
+        let construction_supports = match construction_supports {
+            Some(s) => s,
+            None => ownership::construction_supports(ir, context, resolve_carrier)?,
+        };
+        let construction_only = match construction_only {
+            Some(o) => o,
+            None => ownership::ConstructionOnly::new(ir, context, resolve_carrier)?,
+        };
+
         let tables = face_emit::ModelTables {
             ir,
             schema,
@@ -1015,7 +1091,7 @@ impl<'a> Builder<'a> {
             omitted_prototype_bodies: FastSet::default(),
             precomputed_directed_ranges: FastMap::default(),
         };
-        let mut builder = Builder {
+        let builder = Builder {
             tables,
             approximations: approximation::Approximator::new(ir, context),
             model_name: "cadmpeg_model",
@@ -1037,6 +1113,7 @@ impl<'a> Builder<'a> {
             ),
             edge_midpoints: FastMap::default(),
             context,
+            precompute_error: None,
             edge_split_error: None,
             edge_occurrence_refs: FastMap::default(),
             vertex_refs: FastMap::with_capacity_and_hasher(
@@ -1134,12 +1211,29 @@ impl<'a> Builder<'a> {
             construction_supports,
             construction_only,
         };
-        builder.tables.pcurve_period_shifts = builder.tables.loop_pcurve_period_shifts(context)?;
-        builder.tables.implicit_outer_bounds = builder.implicit_outer_bounds()?;
-        builder.tables.seam_rings = builder.tables.seam_rings(context)?;
-        builder.tables.collapsed_curveless_coedges =
-            builder.tables.collapsed_curveless_coedges(context)?;
         Ok(builder)
+    }
+
+    pub(crate) fn precompute_tables(
+        &mut self,
+        workers: usize,
+    ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
+        let support_feet =
+            std::sync::Arc::<cadmpeg_ir::eval::nurbs_projection::SupportFeet>::default();
+        self.tables
+            .precompute_directed_ranges_with(self.context, workers, &support_feet);
+        self.tables.pcurve_period_shifts =
+            self.tables
+                .loop_pcurve_period_shifts_parallel(self.context, workers, &support_feet)?;
+        self.tables.implicit_outer_bounds =
+            self.implicit_outer_bounds_parallel(workers, &support_feet)?;
+        self.tables.seam_rings =
+            self.tables
+                .seam_rings_parallel(self.context, workers, &support_feet)?;
+        self.tables.collapsed_curveless_coedges = self
+            .tables
+            .collapsed_curveless_coedges_parallel(self.context, workers, &support_feet)?;
+        Ok(())
     }
 
     fn loss(&mut self, code: StepLossCode, message: String) {
@@ -1172,8 +1266,10 @@ impl<'a> Builder<'a> {
             .flat_map(|(_, bodies)| bodies)
             .collect();
         self.fit_ahead(workers);
-        self.tables
-            .precompute_directed_ranges(self.context, workers);
+        if let Err(limit) = self.precompute_tables(workers) {
+            self.precompute_error = Some(limit.into());
+            return;
+        }
         self.losses
             .extend(cadmpeg_ir::codec::write::partial_topology_omitted(
                 "STEP",
@@ -4301,6 +4397,8 @@ impl<'a> Builder<'a> {
                 }
             }
         }
+        let region_helix_surfaces = walker.helix_surfaces.len();
+        let region_helix_curves = walker.helix_curves.len();
         for face in &self.ir.geometry.faces {
             walker.visit_surface(face.surface.as_str(), 0);
         }
@@ -4320,6 +4418,15 @@ impl<'a> Builder<'a> {
         walker.helix_curves.reverse();
         self.helix_surfaces.pending = walker.helix_surfaces;
         self.helix_curves.pending = walker.helix_curves;
+        let tolerance = self.tables.ir.tolerances.linear;
+        self.helix_surfaces
+            .pre_fit_tail(self.context, workers, region_helix_surfaces, |h| {
+                helix_surface_nurbs(h, tolerance)
+            });
+        self.helix_curves
+            .pre_fit_tail(self.context, workers, region_helix_curves, |h| {
+                helix_nurbs(h, tolerance)
+            });
         self.approximations
             .fit_requests_ahead_with_workers(&walker.requests, workers);
     }

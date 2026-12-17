@@ -233,6 +233,14 @@ fn entity_delta(
         return None;
     }
     let mut result = AsmHistoricalEntityDelta::default();
+    if newer == older {
+        for slot in newer {
+            if new.get(slot) != old.get(slot) {
+                result.updated.push(*slot);
+            }
+        }
+        return Some(result);
+    }
     let mut new_keys = newer.iter().peekable();
     let mut old_keys = older.iter().peekable();
     while let (Some(&newer), Some(&older)) = (new_keys.peek(), old_keys.peek()) {
@@ -277,6 +285,12 @@ impl<R: AsmHistoricalRow> AsmHistoricalRowDelta<R> {
     fn between(older: &[R], newer: &[R]) -> Option<Self> {
         if !ordered_keys(older) || !ordered_keys(newer) {
             return None;
+        }
+        if older.is_empty() && newer.is_empty() {
+            return Some(Self::default());
+        }
+        if older == newer {
+            return Some(Self::default());
         }
         let mut result = Self::default();
         let (mut old, mut new) = (older, newer);
@@ -1290,80 +1304,330 @@ fn reserve_topology_prefix(
     ordinals_newest_first: &[usize],
     topology: &mut AsmHistoricalTopology,
 ) {
-    macro_rules! reserve_membership {
-        ($field:ident) => {{
-            let mut cur = topology.$field.len();
-            let mut peak = cur;
-            for &ordinal in ordinals_newest_first.iter().rev() {
-                if let Some(t) = states.get(ordinal).and_then(|s| s.transition.as_ref()) {
-                    let d = &t.topology.$field;
-                    cur = cur
-                        .checked_add(d.inserted.len())
-                        .and_then(|v| v.checked_sub(d.deleted.len()))
-                        .unwrap_or(0);
-                    peak = peak.max(cur);
+    #[inline]
+    fn step_delta(cur: &mut usize, peak: &mut usize, add: usize, sub: usize) {
+        *cur = cur
+            .checked_add(add)
+            .and_then(|v| v.checked_sub(sub))
+            .unwrap_or(0);
+        if *cur > *peak {
+            *peak = *cur;
+        }
+    }
+
+    if ordinals_newest_first.is_empty() {
+        return;
+    }
+    let mut cur: [usize; 36] = [
+        topology.bodies.len(),
+        topology.regions.len(),
+        topology.shells.len(),
+        topology.faces.len(),
+        topology.loops.len(),
+        topology.coedges.len(),
+        topology.edges.len(),
+        topology.vertices.len(),
+        topology.points.len(),
+        topology.surfaces.len(),
+        topology.curves.len(),
+        topology.pcurves.len(),
+        topology.surface_radii.len(),
+        topology.surface_cylinders.len(),
+        topology.surface_planes.len(),
+        topology.surface_axes.len(),
+        topology.surface_cones.len(),
+        topology.curve_axes.len(),
+        topology.body_regions.len(),
+        topology.region_shells.len(),
+        topology.shell_faces.len(),
+        topology.shell_wire_edges.len(),
+        topology.shell_free_vertices.len(),
+        topology.body_design_links.len(),
+        topology.face_loops.len(),
+        topology.loop_coedges.len(),
+        topology.coedge_topology.len(),
+        topology.edge_vertices.len(),
+        topology.face_surfaces.len(),
+        topology.face_senses.len(),
+        topology.vertex_points.len(),
+        topology.edge_curves.len(),
+        topology.coedge_pcurves.len(),
+        topology.point_positions.len(),
+        topology.edge_samples.len(),
+        topology.face_samples.len(),
+    ];
+    let mut peak = cur;
+
+    for &ordinal in ordinals_newest_first.iter().rev() {
+        let Some(t) = states.get(ordinal).and_then(|s| s.transition.as_ref()) else {
+            continue;
+        };
+        let top = &t.topology;
+        step_delta(
+            &mut cur[0],
+            &mut peak[0],
+            top.bodies.inserted.len(),
+            top.bodies.deleted.len(),
+        );
+        step_delta(
+            &mut cur[1],
+            &mut peak[1],
+            top.regions.inserted.len(),
+            top.regions.deleted.len(),
+        );
+        step_delta(
+            &mut cur[2],
+            &mut peak[2],
+            top.shells.inserted.len(),
+            top.shells.deleted.len(),
+        );
+        step_delta(
+            &mut cur[3],
+            &mut peak[3],
+            top.faces.inserted.len(),
+            top.faces.deleted.len(),
+        );
+        step_delta(
+            &mut cur[4],
+            &mut peak[4],
+            top.loops.inserted.len(),
+            top.loops.deleted.len(),
+        );
+        step_delta(
+            &mut cur[5],
+            &mut peak[5],
+            top.coedges.inserted.len(),
+            top.coedges.deleted.len(),
+        );
+        step_delta(
+            &mut cur[6],
+            &mut peak[6],
+            top.edges.inserted.len(),
+            top.edges.deleted.len(),
+        );
+        step_delta(
+            &mut cur[7],
+            &mut peak[7],
+            top.vertices.inserted.len(),
+            top.vertices.deleted.len(),
+        );
+        step_delta(
+            &mut cur[8],
+            &mut peak[8],
+            top.points.inserted.len(),
+            top.points.deleted.len(),
+        );
+        step_delta(
+            &mut cur[9],
+            &mut peak[9],
+            top.surfaces.inserted.len(),
+            top.surfaces.deleted.len(),
+        );
+        step_delta(
+            &mut cur[10],
+            &mut peak[10],
+            top.curves.inserted.len(),
+            top.curves.deleted.len(),
+        );
+        step_delta(
+            &mut cur[11],
+            &mut peak[11],
+            top.pcurves.inserted.len(),
+            top.pcurves.deleted.len(),
+        );
+
+        let rows = &t.rows;
+        step_delta(
+            &mut cur[12],
+            &mut peak[12],
+            rows.surface_radii.set.len(),
+            rows.surface_radii.removed.len(),
+        );
+        step_delta(
+            &mut cur[13],
+            &mut peak[13],
+            rows.surface_cylinders.set.len(),
+            rows.surface_cylinders.removed.len(),
+        );
+        step_delta(
+            &mut cur[14],
+            &mut peak[14],
+            rows.surface_planes.set.len(),
+            rows.surface_planes.removed.len(),
+        );
+        step_delta(
+            &mut cur[15],
+            &mut peak[15],
+            rows.surface_axes.set.len(),
+            rows.surface_axes.removed.len(),
+        );
+        step_delta(
+            &mut cur[16],
+            &mut peak[16],
+            rows.surface_cones.set.len(),
+            rows.surface_cones.removed.len(),
+        );
+        step_delta(
+            &mut cur[17],
+            &mut peak[17],
+            rows.curve_axes.set.len(),
+            rows.curve_axes.removed.len(),
+        );
+        step_delta(
+            &mut cur[18],
+            &mut peak[18],
+            rows.body_regions.set.len(),
+            rows.body_regions.removed.len(),
+        );
+        step_delta(
+            &mut cur[19],
+            &mut peak[19],
+            rows.region_shells.set.len(),
+            rows.region_shells.removed.len(),
+        );
+        step_delta(
+            &mut cur[20],
+            &mut peak[20],
+            rows.shell_faces.set.len(),
+            rows.shell_faces.removed.len(),
+        );
+        step_delta(
+            &mut cur[21],
+            &mut peak[21],
+            rows.shell_wire_edges.set.len(),
+            rows.shell_wire_edges.removed.len(),
+        );
+        step_delta(
+            &mut cur[22],
+            &mut peak[22],
+            rows.shell_free_vertices.set.len(),
+            rows.shell_free_vertices.removed.len(),
+        );
+        step_delta(
+            &mut cur[23],
+            &mut peak[23],
+            rows.body_design_links.set.len(),
+            rows.body_design_links.removed.len(),
+        );
+        step_delta(
+            &mut cur[24],
+            &mut peak[24],
+            rows.face_loops.set.len(),
+            rows.face_loops.removed.len(),
+        );
+        step_delta(
+            &mut cur[25],
+            &mut peak[25],
+            rows.loop_coedges.set.len(),
+            rows.loop_coedges.removed.len(),
+        );
+        step_delta(
+            &mut cur[26],
+            &mut peak[26],
+            rows.coedge_topology.set.len(),
+            rows.coedge_topology.removed.len(),
+        );
+        step_delta(
+            &mut cur[27],
+            &mut peak[27],
+            rows.edge_vertices.set.len(),
+            rows.edge_vertices.removed.len(),
+        );
+        step_delta(
+            &mut cur[28],
+            &mut peak[28],
+            rows.face_surfaces.set.len(),
+            rows.face_surfaces.removed.len(),
+        );
+        step_delta(
+            &mut cur[29],
+            &mut peak[29],
+            rows.face_senses.set.len(),
+            rows.face_senses.removed.len(),
+        );
+        step_delta(
+            &mut cur[30],
+            &mut peak[30],
+            rows.vertex_points.set.len(),
+            rows.vertex_points.removed.len(),
+        );
+        step_delta(
+            &mut cur[31],
+            &mut peak[31],
+            rows.edge_curves.set.len(),
+            rows.edge_curves.removed.len(),
+        );
+        step_delta(
+            &mut cur[32],
+            &mut peak[32],
+            rows.coedge_pcurves.set.len(),
+            rows.coedge_pcurves.removed.len(),
+        );
+        step_delta(
+            &mut cur[33],
+            &mut peak[33],
+            rows.point_positions.set.len(),
+            rows.point_positions.removed.len(),
+        );
+        step_delta(
+            &mut cur[34],
+            &mut peak[34],
+            rows.edge_samples.set.len(),
+            rows.edge_samples.removed.len(),
+        );
+        step_delta(
+            &mut cur[35],
+            &mut peak[35],
+            rows.face_samples.set.len(),
+            rows.face_samples.removed.len(),
+        );
+    }
+
+    macro_rules! finish_reserve {
+        ($field:ident, $idx:expr) => {
+            if let Some(extra) = peak[$idx].checked_sub(topology.$field.len()) {
+                if extra > 0 {
+                    drop(topology.$field.try_reserve(extra));
                 }
             }
-            if let Some(extra) = peak.checked_sub(topology.$field.len()) {
-                drop(topology.$field.try_reserve(extra));
-            }
-        }};
+        };
     }
-    macro_rules! reserve_rows {
-        ($field:ident) => {{
-            let mut cur = topology.$field.len();
-            let mut peak = cur;
-            for &ordinal in ordinals_newest_first.iter().rev() {
-                if let Some(t) = states.get(ordinal).and_then(|s| s.transition.as_ref()) {
-                    let d = &t.rows.$field;
-                    cur = cur
-                        .checked_add(d.set.len())
-                        .and_then(|v| v.checked_sub(d.removed.len()))
-                        .unwrap_or(0);
-                    peak = peak.max(cur);
-                }
-            }
-            if let Some(extra) = peak.checked_sub(topology.$field.len()) {
-                drop(topology.$field.try_reserve(extra));
-            }
-        }};
-    }
-    reserve_membership!(bodies);
-    reserve_membership!(regions);
-    reserve_membership!(shells);
-    reserve_membership!(faces);
-    reserve_membership!(loops);
-    reserve_membership!(coedges);
-    reserve_membership!(edges);
-    reserve_membership!(vertices);
-    reserve_membership!(points);
-    reserve_membership!(surfaces);
-    reserve_membership!(curves);
-    reserve_membership!(pcurves);
-    reserve_rows!(surface_radii);
-    reserve_rows!(surface_cylinders);
-    reserve_rows!(surface_planes);
-    reserve_rows!(surface_axes);
-    reserve_rows!(surface_cones);
-    reserve_rows!(curve_axes);
-    reserve_rows!(body_regions);
-    reserve_rows!(region_shells);
-    reserve_rows!(shell_faces);
-    reserve_rows!(shell_wire_edges);
-    reserve_rows!(shell_free_vertices);
-    reserve_rows!(body_design_links);
-    reserve_rows!(face_loops);
-    reserve_rows!(loop_coedges);
-    reserve_rows!(coedge_topology);
-    reserve_rows!(edge_vertices);
-    reserve_rows!(face_surfaces);
-    reserve_rows!(face_senses);
-    reserve_rows!(vertex_points);
-    reserve_rows!(edge_curves);
-    reserve_rows!(coedge_pcurves);
-    reserve_rows!(point_positions);
-    reserve_rows!(edge_samples);
-    reserve_rows!(face_samples);
+    finish_reserve!(bodies, 0);
+    finish_reserve!(regions, 1);
+    finish_reserve!(shells, 2);
+    finish_reserve!(faces, 3);
+    finish_reserve!(loops, 4);
+    finish_reserve!(coedges, 5);
+    finish_reserve!(edges, 6);
+    finish_reserve!(vertices, 7);
+    finish_reserve!(points, 8);
+    finish_reserve!(surfaces, 9);
+    finish_reserve!(curves, 10);
+    finish_reserve!(pcurves, 11);
+    finish_reserve!(surface_radii, 12);
+    finish_reserve!(surface_cylinders, 13);
+    finish_reserve!(surface_planes, 14);
+    finish_reserve!(surface_axes, 15);
+    finish_reserve!(surface_cones, 16);
+    finish_reserve!(curve_axes, 17);
+    finish_reserve!(body_regions, 18);
+    finish_reserve!(region_shells, 19);
+    finish_reserve!(shell_faces, 20);
+    finish_reserve!(shell_wire_edges, 21);
+    finish_reserve!(shell_free_vertices, 22);
+    finish_reserve!(body_design_links, 23);
+    finish_reserve!(face_loops, 24);
+    finish_reserve!(loop_coedges, 25);
+    finish_reserve!(coedge_topology, 26);
+    finish_reserve!(edge_vertices, 27);
+    finish_reserve!(face_surfaces, 28);
+    finish_reserve!(face_senses, 29);
+    finish_reserve!(vertex_points, 30);
+    finish_reserve!(edge_curves, 31);
+    finish_reserve!(coedge_pcurves, 32);
+    finish_reserve!(point_positions, 33);
+    finish_reserve!(edge_samples, 34);
+    finish_reserve!(face_samples, 35);
 }
 
 impl AsmHistory {

@@ -36,8 +36,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             .and_modify(|recipe| *recipe = None)
             .or_insert(Some(recipe));
     }
-    let mut jobs = Vec::new();
-    for (position, operand) in operands.iter_mut().enumerate() {
+    for operand in operands.iter_mut() {
         for reference in operand.reference_bindings_mut() {
             reference.preceding_candidate_faces.clear();
             reference.preceding_body_slots.clear();
@@ -46,12 +45,38 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
         operand.resolved_body_state_id = None;
         operand.resolved_body_slot = None;
         operand.resolved_body_face_slots.clear();
-        if let Some((history, state, previous)) =
-            body_recipe_operand_state_indexes(operand, &scopes_by_key, histories.get())
-        {
-            jobs.push((history, previous, (position, state)));
-        }
     }
+    let workers = cadmpeg_core::parallelism();
+    let jobs: Vec<_> = if workers > 1 && operands.len() >= 32 {
+        let hist_slice = histories.get();
+        let chunk_size = (operands.len() / workers).clamp(8, 64);
+        let chunks = operands.chunks(chunk_size).collect::<Vec<_>>();
+        crate::scoped::ordered(chunks.len(), |ci| {
+            let base = ci * chunk_size;
+            chunks[ci]
+                .iter()
+                .enumerate()
+                .filter_map(|(offset, operand)| {
+                    let (history, state, previous) =
+                        body_recipe_operand_state_indexes(operand, &scopes_by_key, hist_slice)?;
+                    Some((history, previous, (base + offset, state)))
+                })
+                .collect::<Vec<_>>()
+        })
+        .into_iter()
+        .flatten()
+        .collect()
+    } else {
+        operands
+            .iter()
+            .enumerate()
+            .filter_map(|(position, operand)| {
+                let (history, state, previous) =
+                    body_recipe_operand_state_indexes(operand, &scopes_by_key, histories.get())?;
+                Some((history, previous, (position, state)))
+            })
+            .collect()
+    };
     {
         let snapshot: &[crate::records::topology::body_recipe::DesignBodyRecipeOperand] = operands;
         let batches = visit_histories_parallel(

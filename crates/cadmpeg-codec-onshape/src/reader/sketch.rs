@@ -228,6 +228,13 @@ fn point(u: f64, v: f64) -> Point2 {
     Point2 { u, v }
 }
 
+fn text_field<'a>(entity: &'a Value, key: &str) -> Mapping<&'a str> {
+    if entity.get(key).is_some() {
+        return text(entity, key);
+    }
+    text(parameter(entity, key)?, "value")
+}
+
 pub(super) fn geometry(entity: &Value) -> Mapping<SolvedGeometry> {
     if entity.get("btType").and_then(Value::as_str) == Some("BTMSketchPoint-158") {
         return Ok(SolvedGeometry::Point {
@@ -243,11 +250,10 @@ pub(super) fn geometry(entity: &Value) -> Mapping<SolvedGeometry> {
         use cadmpeg_ir::design::ops::sketch::TextContent;
         use cadmpeg_ir::scalar::{Angle, Length};
         let content =
-            NonBlankString::new(text(entity, "text")?).ok_or("the sketch text is blank")?;
-        let font = entity
-            .get("fontName")
-            .map(|_| {
-                NonBlankString::new(text(entity, "fontName")?)
+            NonBlankString::new(text_field(entity, "text")?).ok_or("the sketch text is blank")?;
+        let font = (entity.get("fontName").is_some() || parameter(entity, "fontName").is_ok())
+            .then(|| {
+                NonBlankString::new(text_field(entity, "fontName")?)
                     .ok_or_else(|| "the sketch font is blank".to_owned())
             })
             .transpose()?;
@@ -589,6 +595,50 @@ pub(super) fn map(
                         ),
                     );
                 }
+            }
+        }
+        if matches!(geometry, SolvedGeometry::Text { .. })
+            && optional_rows(feature, "constraints")?
+                .iter()
+                .any(|constraint| {
+                    optional_rows(constraint, "parameters").is_ok_and(|parameters| {
+                        parameters.iter().any(|parameter| {
+                            parameter.get("value").and_then(Value::as_str)
+                                == Some(format!("{native_entity}.sketch_text.baseline").as_str())
+                        })
+                    })
+                })
+        {
+            let x = coordinate(entity, "baselineStartX")?;
+            let y = coordinate(entity, "baselineStartY")?;
+            let dx = coordinate(entity, "baselineDirectionX")?;
+            let dy = coordinate(entity, "baselineDirectionY")?;
+            if dx != 0.0 || dy != 0.0 {
+                let baseline = format!("{native_entity}.sketch_text.baseline");
+                let baseline_id = record::mint_entity(native, &baseline)?;
+                if loci
+                    .insert(
+                        baseline,
+                        Locus {
+                            kind: LocusKind::Entity,
+                            entity: baseline_id.clone(),
+                        },
+                    )
+                    .is_some()
+                {
+                    return Err("sketch entity ids repeat".into());
+                }
+                report.push_coded(native, crate::loss::OnshapeLossCode::SketchTextBaselineUnlinked,
+                    format!("text {native_entity} baseline keeps its solved line; the link from text direction and anchor to baseline geometry is severed"));
+                entities.push(SolvedEntity {
+                    id: baseline_id,
+                    construction: true,
+                    endpoint_refs: Vec::new(),
+                    geometry: SolvedGeometry::Line {
+                        start: point(x * 1000.0, y * 1000.0),
+                        end: point((x + dx) * 1000.0, (y + dy) * 1000.0),
+                    },
+                });
             }
         }
         entities.push(SolvedEntity {

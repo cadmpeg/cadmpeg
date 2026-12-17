@@ -17,7 +17,7 @@
 use std::any::Any;
 use std::collections::VecDeque;
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -53,6 +53,7 @@ unsafe fn run_task<F: Fn() + Sync>(data: *const ()) {
 struct Call {
     task: Task,
     ever_taken: AtomicBool,
+    in_queue: AtomicBool,
     progress: Mutex<Progress>,
     finished: Condvar,
 }
@@ -70,9 +71,18 @@ struct Offer {
     copies: usize,
 }
 
-/// How long a worker of the process's pool waits for a copy before it
-/// ends.
+/// How long a worker of the process's pool waits for a copy before it runs
+/// idle cleanups and exits if excess.
 const IDLE_EXIT: Duration = Duration::from_millis(50);
+
+/// Additional time warm core workers wait before exiting after idle cleanup.
+const WARM_CORE_EXTRA_IDLE: Duration = Duration::from_millis(150);
+
+/// Maximum workers kept warm through the second idle stage.
+const WARM_CORE_WORKERS: usize = 4;
+
+/// Bounded spin iterations checking for incoming work before sleeping.
+const IDLE_SPIN_ITERS: usize = 64;
 
 #[derive(Default)]
 struct Queue {
@@ -82,12 +92,15 @@ struct Queue {
     live: usize,
     /// Workers that wait for a copy.
     idle: usize,
+    /// Wakeups sent to idle workers that have not yet resumed.
+    notified: usize,
 }
 
 struct Shared {
     queue: Mutex<Queue>,
     available: Condvar,
-    /// How long a worker waits for a copy before it ends.
+    pending_copies: AtomicUsize,
+    /// How long a worker waits for a copy before stage-1 idle cleanup.
     idle_exit: Duration,
 }
 
@@ -123,6 +136,7 @@ impl WorkerPool {
             shared: Arc::new(Shared {
                 queue: Mutex::default(),
                 available: Condvar::new(),
+                pending_copies: AtomicUsize::new(0),
                 idle_exit,
             }),
             threads,
@@ -167,25 +181,38 @@ impl WorkerPool {
                 run: run_task::<F>,
             },
             ever_taken: AtomicBool::new(false),
+            in_queue: AtomicBool::new(true),
             progress: Mutex::default(),
             finished: Condvar::new(),
         });
-        let (started, wake) = {
+        let (started, wake, wake_all) = {
             let mut queue = lock(&self.shared.queue);
             queue.offers.push_back(Offer {
                 call: Arc::clone(&call),
                 copies: helpers,
             });
+            self.shared
+                .pending_copies
+                .fetch_add(helpers, Ordering::Release);
             let pending: usize = queue.offers.iter().map(|offer| offer.copies).sum();
             let started = pending
                 .checked_sub(queue.idle)
                 .map_or(0, |short| short.min(self.threads - queue.live));
             queue.live += started;
-            let wake = helpers.min(queue.idle);
-            (started, wake)
+            let wake = queue
+                .idle
+                .checked_sub(queue.notified)
+                .map_or(0, |avail| helpers.min(avail));
+            if let Some(next) = queue.notified.checked_add(wake) {
+                queue.notified = next;
+            }
+            let wake_all = wake >= queue.idle && wake > 1;
+            (started, wake, wake_all)
         };
         self.start(started);
-        if wake == 1 {
+        if wake_all {
+            self.shared.available.notify_all();
+        } else if wake == 1 {
             self.shared.available.notify_one();
         } else {
             for _ in 0..wake {
@@ -227,9 +254,21 @@ struct Offered<'a> {
 
 impl Drop for Offered<'_> {
     fn drop(&mut self) {
-        lock(&self.shared.queue)
-            .offers
-            .retain(|offer| !Arc::ptr_eq(&offer.call, self.call));
+        if self.call.in_queue.load(Ordering::Acquire) {
+            let mut queue = lock(&self.shared.queue);
+            if let Some(pos) = queue
+                .offers
+                .iter()
+                .position(|offer| Arc::ptr_eq(&offer.call, self.call))
+            {
+                if let Some(removed) = queue.offers.remove(pos) {
+                    self.shared
+                        .pending_copies
+                        .fetch_sub(removed.copies, Ordering::Release);
+                }
+            }
+            self.call.in_queue.store(false, Ordering::Release);
+        }
         if !self.call.ever_taken.load(Ordering::Acquire) {
             return;
         }
@@ -254,31 +293,66 @@ fn serve(shared: &Shared) {
     loop {
         let call = {
             let mut queue = lock(&shared.queue);
+            let mut cleaned = false;
             loop {
                 if let Some(offer) = queue.offers.front_mut() {
                     offer.copies -= 1;
+                    shared.pending_copies.fetch_sub(1, Ordering::Release);
                     let call = Arc::clone(&offer.call);
-                    if offer.copies == 0 {
-                        queue.offers.pop_front();
-                    }
                     call.ever_taken.store(true, Ordering::Release);
                     lock(&call.progress).running += 1;
+                    if offer.copies == 0 {
+                        queue.offers.pop_front();
+                        call.in_queue.store(false, Ordering::Release);
+                    }
                     break call;
                 }
                 if queue.closed {
                     queue.live -= 1;
                     return;
                 }
+                let wait_for = if cleaned {
+                    shared
+                        .idle_exit
+                        .checked_mul(3)
+                        .unwrap_or(shared.idle_exit)
+                        .min(WARM_CORE_EXTRA_IDLE)
+                } else {
+                    shared.idle_exit
+                };
                 queue.idle += 1;
                 let (guard, waited) = shared
                     .available
-                    .wait_timeout(queue, shared.idle_exit)
+                    .wait_timeout(queue, wait_for)
                     .unwrap_or_else(PoisonError::into_inner);
                 queue = guard;
                 queue.idle -= 1;
-                if waited.timed_out() && queue.offers.is_empty() {
+                if queue.notified > 0 {
+                    queue.notified -= 1;
+                }
+                if !queue.offers.is_empty() {
+                    continue;
+                }
+                if queue.closed {
                     queue.live -= 1;
                     return;
+                }
+                if waited.timed_out() {
+                    if cleaned {
+                        queue.live -= 1;
+                        return;
+                    }
+                    drop(queue);
+                    super::run_worker_idle_cleanups();
+                    queue = lock(&shared.queue);
+                    if !queue.offers.is_empty() {
+                        continue;
+                    }
+                    if queue.closed || queue.live > WARM_CORE_WORKERS {
+                        queue.live -= 1;
+                        return;
+                    }
+                    cleaned = true;
                 }
             }
         };
@@ -296,6 +370,12 @@ fn serve(shared: &Shared) {
         drop(progress);
         if notify {
             call.finished.notify_one();
+        }
+        for _ in 0..IDLE_SPIN_ITERS {
+            if shared.pending_copies.load(Ordering::Acquire) > 0 {
+                break;
+            }
+            std::hint::spin_loop();
         }
     }
 }
