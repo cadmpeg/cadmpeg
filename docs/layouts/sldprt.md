@@ -2523,6 +2523,23 @@ Parsed by:
 | 0 | 6 | `ones` | `bytes[6]` | little | spec | u16 `1` three times · value `[1, 0, 1, 0, 1, 0]` |
 | 6 | 4 | `zero` | `u32` | little | spec | and u32 `0` · value `0` |
 
+## `scale_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 36 B
+
+Offsets from the end of the scale's `moPMarkRecord_c`. The scaled bodies follow the body count.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `lead_word` | `u32` | little | spec | then its scale tail: a little-endian u32 (`0` or `1`) |
+| 4 | 24 | `factors` | `f64[3]` | little | spec | three little-endian f64 scale factors |
+| 28 | 4 | `center` | `u32` | little | spec | `0` is read as the centroid of the scaled bodies and `1` as the model origin. Both readings are assumed. |
+| 32 | 2 | `zero` | `u16` | little | spec | a little-endian u32 center word, u16 `0` · value `0` |
+| 34 | 2 | `body_count` | `u16` | little | spec | a little-endian u16 count *b* of scaled bodies |
+
 ## `weldment_feature_own_bytes`
 
 Spec §2.3 · layout: byte offsets · size: 8 B
@@ -4735,6 +4752,41 @@ Parsed by:
 | 20 | 8 | `unit` | `f64` | little | spec | a unit f64 `1` |
 | 28 | 1 | `body_flag` | `u8` | little | spec | a body flag byte `0` · value `0` |
 
+## `loft_section_short_tail`
+
+Spec §2 · layout: byte offsets · size: 17 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/lofts.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `zeros` | `bytes[8]` | little | spec | a zero block of eight bytes in place of the twenty · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+| 8 | 8 | `unit` | `f64` | little | spec | a unit f64 `1` |
+| 16 | 1 | `body_flag` | `u8` | little | spec | a body flag byte `0` · value `0` |
+
+## `component_profile_source_placements`
+
+Spec §2 · layout: byte offsets · size: 85 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `class_token` | `u16` | little | spec | a lane-local non-sentinel high-bit u16 class token |
+| 2 | 8 | `child_kind` | `bytes[8]` | little | spec | byte `02`, and seven zero bytes · value `[2, 0, 0, 0, 0, 0, 0, 0]` |
+| 41 | 4 | `short_source` | `u32` | little | spec | with four fewer zero bytes before it, at prefix +41 |
+| 45 | 4 | `source` | `u32` | little | spec | Other unextended children place the source record at prefix +45 |
+| 69 | 4 | `extended_source` | `u32` | little | spec | the source record starts at prefix +69 or at prefix +81 |
+| 81 | 4 | `late_extended_source` | `u32` | little | spec | the source record starts at prefix +69 or at prefix +81 |
+
+Unstated regions:
+
+- `10..41` (31 B): Zero bytes of the child prefix before the short placement.
+- `49..69` (20 B): Source record fields, or the `ff` block of an extended child.
+- `73..81` (8 B): Source record fields of the +69 placement.
+
 ## `sweep_reference_blob_prefix`
 
 Spec §2 · layout: byte offsets · size: 10 B
@@ -4892,6 +4944,17 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 2 | `mate_count` | `u16` | little | spec | The compact list header holds only the u16 number of mates |
+
+## `offset_surface_data`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 6 B
+
+Offsets start after the class name or class tag of `moOffsetSurfData_c`. The face references follow the count.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `version` | `u32` | little | spec | a little-endian u32 `1` · value `1` |
+| 4 | 2 | `face_count` | `u16` | little | spec | a little-endian u16 count and that many face references |
 
 ## `split_surface_prefix`
 
