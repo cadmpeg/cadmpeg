@@ -48,10 +48,11 @@ fn resolved<O: MemberOrder>(selection: &Selection<O>) -> bool {
     let Picks::Named(picks) = &selection.picks else {
         return false;
     };
-    picks
-        .as_slice()
-        .iter()
-        .all(|pick| pick.resolved.as_ref().is_some_and(|entities| !entities.is_empty()))
+    picks.as_slice().iter().all(|pick| {
+        pick.resolved
+            .as_ref()
+            .is_some_and(|entities| !entities.is_empty())
+    })
 }
 
 #[test]
@@ -80,4 +81,38 @@ fn a_combine_whose_picks_resolve_is_not_counted_incomplete() {
             incomplete(&result)
         );
     }
+}
+
+/// The number of features of `result` that carry a reason to be incomplete:
+/// an `unstated` mark, a native or unresolved operation, or an operand loss.
+fn features_with_a_gap(result: &DecodeResult) -> usize {
+    result
+        .ir()
+        .design
+        .features
+        .iter()
+        .filter(|feature| {
+            feature.unstated.is_some()
+                || matches!(
+                    feature.definition.operation,
+                    FeatureOperation::Native { .. } | FeatureOperation::Unresolved { .. }
+                )
+                || operand_loss(result, feature)
+        })
+        .count()
+}
+
+#[test]
+fn an_archive_counts_only_the_features_that_keep_a_gap_after_its_members_resolve() {
+    let archive = include_bytes!("../../../../corpus/f3d/component_insert_moved_by_joint.f3z");
+    let result = decode(archive);
+    let counted = incomplete(&result)
+        .and_then(|message| message.split(' ').next())
+        .map_or(0, |count| count.parse::<usize>().expect("a leading count"));
+    assert_eq!(
+        counted,
+        features_with_a_gap(&result),
+        "{:?}",
+        incomplete(&result)
+    );
 }

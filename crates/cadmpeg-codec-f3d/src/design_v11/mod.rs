@@ -155,11 +155,12 @@ pub(crate) struct Projected {
     /// the decode's demand does not read them.
     pub(crate) states_omitted: bool,
     pub(crate) modeling_history_omitted: bool,
-    /// The features that lack a complete definition for a reason that pick
-    /// resolution does not change.
+    /// The features that lack a complete definition for an unread or
+    /// unstated operand or a missing operation. They stay counted after pick
+    /// resolution.
     pub(crate) incomplete: BTreeSet<FeatureId>,
     /// The features whose operation states operand fields in native terms
-    /// alone before pick resolution.
+    /// alone, less those that the root's pick resolution cleared.
     pub(crate) native_incomplete: BTreeSet<FeatureId>,
 }
 
@@ -886,6 +887,7 @@ pub(crate) fn project_with_states(
                 &cleared,
                 losses,
             );
+            native_incomplete.retain(|feature| !cleared.contains(feature));
             extrude::resolve_symmetric_measures(
                 ir,
                 records,

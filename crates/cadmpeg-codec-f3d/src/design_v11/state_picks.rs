@@ -100,8 +100,8 @@ impl SharedBaseGeometry {
 
 /// Populate `Picked.resolved` on features of `scope_definition` whose picks
 /// anchor in a stored state of `ir` and whose ASM slots are already resolved in
-/// `records`. Returns the features whose operation, after the resolution,
-/// states no operand field in native terms alone.
+/// `records`. Returns the features whose picks the resolution changed and
+/// whose operation then states no operand field in native terms alone.
 pub(crate) fn resolve(
     ir: &mut CadIr,
     records: &Records,
