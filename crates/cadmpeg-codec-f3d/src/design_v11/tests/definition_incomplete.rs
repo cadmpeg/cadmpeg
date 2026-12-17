@@ -179,9 +179,34 @@ fn a_resolution_that_clears_no_native_feature_keeps_the_note() {
     crate::design_v11::restate_incomplete(
         &records,
         &design,
-        (&BTreeSet::new(), &ids(&design, &[0])),
+        (&BTreeSet::new(), &mut ids(&design, &[0])),
         &ids(&design, &[0]),
         &mut losses,
     );
     assert!(losses.is_empty());
+}
+
+#[test]
+fn a_later_restate_does_not_count_again_a_feature_that_an_earlier_one_cleared() {
+    let (records, design) = fixture();
+    let mut native = ids(&design, &[0, 1]);
+    let mut losses = Vec::new();
+    crate::design_v11::gaps::report(&records, &[], &design, &native, &mut losses);
+    crate::design_v11::restate_incomplete(
+        &records,
+        &design,
+        (&BTreeSet::new(), &mut native),
+        &ids(&design, &[0]),
+        &mut losses,
+    );
+    assert_eq!(native, ids(&design, &[1]));
+    crate::design_v11::restate_incomplete(
+        &records,
+        &design,
+        (&BTreeSet::new(), &mut native),
+        &ids(&design, &[1]),
+        &mut losses,
+    );
+    assert!(native.is_empty());
+    assert_eq!(message(&losses), None);
 }

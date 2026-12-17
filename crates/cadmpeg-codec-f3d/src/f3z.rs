@@ -631,7 +631,7 @@ fn finalize_result(
         crate::design_v11::restate_incomplete(
             &records,
             &ir.design,
-            (&projected.incomplete, &projected.native_incomplete),
+            (&projected.incomplete, &mut projected.native_incomplete),
             &cleared,
             &mut body.losses,
         );

@@ -165,23 +165,21 @@ pub(crate) struct Projected {
 }
 
 /// Restate `feature.definition-incomplete` in `losses` once pick resolution
-/// has stated every native operand field of the features in `cleared`. A
-/// feature in `incomplete` stays incomplete.
+/// has stated every native operand field of the features in `cleared`, and
+/// remove them from `native_incomplete`. A feature in `incomplete` stays
+/// incomplete.
 pub(crate) fn restate_incomplete(
     records: &Records,
     design: &cadmpeg_ir::document::Design,
-    (incomplete, native_incomplete): (&BTreeSet<FeatureId>, &BTreeSet<FeatureId>),
+    (incomplete, native_incomplete): (&BTreeSet<FeatureId>, &mut BTreeSet<FeatureId>),
     cleared: &BTreeSet<FeatureId>,
     losses: &mut Vec<LossNote>,
 ) {
     if native_incomplete.is_disjoint(cleared) {
         return;
     }
-    let remaining = native_incomplete
-        .difference(cleared)
-        .chain(incomplete)
-        .cloned()
-        .collect();
+    native_incomplete.retain(|feature| !cleared.contains(feature));
+    let remaining = native_incomplete.union(incomplete).cloned().collect();
     gaps::restate_definition_incomplete(records, design, &remaining, losses);
 }
 
@@ -883,11 +881,10 @@ pub(crate) fn project_with_states(
             restate_incomplete(
                 records,
                 &ir.design,
-                (&incomplete, &native_incomplete),
+                (&incomplete, &mut native_incomplete),
                 &cleared,
                 losses,
             );
-            native_incomplete.retain(|feature| !cleared.contains(feature));
             extrude::resolve_symmetric_measures(
                 ir,
                 records,
