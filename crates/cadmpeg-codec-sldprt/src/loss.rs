@@ -353,8 +353,8 @@ pub(crate) enum SldprtLossCode {
     /// section order.
     FeatureLoftSectionOrderAssumed,
     /// A sweep or loft names a sketch through a component source record at
-    /// child prefix +41, or a loft reads a section tail of eight zero bytes:
-    /// forms whose sketch no stored surface confirms.
+    /// child prefix +41, or a loft reads a section tail or a guide tail of
+    /// eight zero bytes: forms whose sketch no stored surface confirms.
     FeatureComponentSourceFormAssumed,
     /// A chamfer of two distances whose dimension names give no order takes
     /// their record order as the first and the second distance.

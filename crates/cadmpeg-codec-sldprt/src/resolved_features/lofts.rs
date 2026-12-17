@@ -27,8 +27,8 @@ struct Operands {
     /// Each guide curve. `None` is an entity-group child. `Some` is the source
     /// ID of a component-profile child. `Err` is why the guide records do not read.
     guides: Result<Vec<Option<u32>>, &'static str>,
-    /// Whether a section reads through the short source placement or the
-    /// short section tail.
+    /// Whether a section or a guide reads through the short source placement
+    /// or the short section tail.
     short_form: bool,
 }
 
@@ -71,8 +71,9 @@ fn section_tail_end(payload: &[u8], start: usize) -> Option<(usize, bool)> {
 enum GuideChild {
     /// A `moCompEntGroup_c` child with no component source record.
     EntityGroup,
-    /// A `moCompProfile_c` child and the source it names.
-    Profile(u32),
+    /// A `moCompProfile_c` child, the source it names, and whether that child
+    /// reads through the short source placement or the short section tail.
+    Profile { source: u32, short_form: bool },
 }
 
 /// A guide curve at `offset`. [`GuideChild::EntityGroup`] is a
@@ -96,13 +97,16 @@ fn guide_at(payload: &[u8], offset: usize) -> Option<GuideChild> {
     if !component_child_prefix_at(payload, prefix) {
         return None;
     }
-    let (source, record_end, _) = component_profile_placed_record_at(payload, prefix)?;
-    let (suffix_start, _) = section_tail_end(payload, record_end)?;
+    let (source, record_end, at) = component_profile_placed_record_at(payload, prefix)?;
+    let (suffix_start, short_tail) = section_tail_end(payload, record_end)?;
     let end = suffix_start.checked_add(suffix::LEN)?;
     let closing = payload.get(suffix_start..end)?;
     (closing[suffix::SENTINEL..suffix::ZEROS] == suffix::SENTINEL_VALUE
         && closing[suffix::ZEROS..] == suffix::ZEROS_VALUE)
-        .then_some(GuideChild::Profile(source))
+        .then_some(GuideChild::Profile {
+            source,
+            short_form: short_tail || at == placement::SHORT_SOURCE,
+        })
 }
 
 fn closes_component(payload: &[u8], end: usize) -> bool {
@@ -118,10 +122,11 @@ fn closes_component(payload: &[u8], end: usize) -> bool {
 /// consecutively: the first immediately, each other immediately after the
 /// component-reference suffix that closes the one before it, and a suffix
 /// after the start of the last.
-fn guide_count(payload: &[u8], count: usize) -> Option<Vec<Option<u32>>> {
+fn guide_count(payload: &[u8], count: usize) -> Option<(Vec<Option<u32>>, bool)> {
     let declared = usize::from(View::u16_le_at(payload, count)?);
     let mut at = count.checked_add(COUNT)?;
     let mut guides = Vec::with_capacity(declared);
+    let mut short_form = false;
     for index in 0..declared {
         if index > 0 {
             at = (at + 1..payload.len()).find(|&next| guide_at(payload, next).is_some())?;
@@ -131,15 +136,21 @@ fn guide_count(payload: &[u8], count: usize) -> Option<Vec<Option<u32>>> {
         } else if guide_at(payload, at).is_none() {
             return None;
         }
-        guides.push(match guide_at(payload, at)? {
-            GuideChild::EntityGroup => None,
-            GuideChild::Profile(source) => Some(source),
-        });
+        match guide_at(payload, at)? {
+            GuideChild::EntityGroup => guides.push(None),
+            GuideChild::Profile {
+                source,
+                short_form: short,
+            } => {
+                short_form |= short;
+                guides.push(Some(source));
+            }
+        }
     }
     if declared > 0 && !(at + 1..=payload.len()).any(|end| closes_component(payload, end)) {
         return None;
     }
-    Some(guides)
+    Some((guides, short_form))
 }
 
 /// Whether a non-zero u32 and a u16 of the same value end at `at`.
@@ -192,10 +203,14 @@ fn operands_at(
         short_form |= short;
         cursor = next;
     }
+    let (guides, guide_short) = guide_count(payload, cursor).map_or(
+        (Err("its guide-curve records are unreadable"), false),
+        |(guides, short)| (Ok(guides), short),
+    );
     Some(Operands {
         sections,
-        guides: guide_count(payload, cursor).ok_or("its guide-curve records are unreadable"),
-        short_form,
+        guides,
+        short_form: short_form || guide_short,
     })
 }
 
@@ -334,8 +349,8 @@ pub(crate) struct LoftOperands {
     /// curves stay unread. `Some` is the sketch a component-profile child
     /// names, or why that source names none.
     pub(crate) guides: Result<Vec<Option<Result<String, String>>>, &'static str>,
-    /// Whether a section reads through the short source placement or the
-    /// short section tail.
+    /// Whether a section or a guide reads through the short source placement
+    /// or the short section tail.
     pub(crate) short_form: bool,
 }
 
@@ -378,4 +393,4 @@ pub(crate) fn operands(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
