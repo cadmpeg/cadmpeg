@@ -1158,6 +1158,122 @@ fn a_planar_hole_position_ignores_an_unindexed_anchor() {
 }
 
 #[test]
+fn a_planar_hole_keeps_its_sketch_when_an_indexed_marker_names_no_point() {
+    use crate::design_read::nodes::Role;
+    use crate::design_read::sketches::{
+        Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
+        SketchProfiles,
+    };
+    use crate::records::{SketchInputEntity, SketchInputKind};
+    use cadmpeg_ir::design::ids::SketchEntityId;
+    use cadmpeg_ir::math::Point2;
+
+    fn positions(shared: usize) -> (Picks<cadmpeg_ir::design::selection::Ordered>, SketchId) {
+        let ir = part_with_history(
+            br#"<Keywords><Sketch Name="Position" id="7"/><Feature Name="Hole1" id="9"/></Keywords>"#,
+            &[
+                ("moProfileFeature_c", "Position", 7),
+                ("moHoleWzd_c", "Hole1", 9),
+            ],
+        );
+        let mut native = crate::test_support::native::load_under(
+            ir.native.namespace("sldprt").unwrap(),
+            cadmpeg_core::decode::ResourceLimits::default(),
+            ir.tolerances.linear,
+        )
+        .unwrap();
+        let records = &native.feature_histories[0].features;
+        let position_id = records
+            .iter()
+            .find(|record| record.name == "Position")
+            .unwrap()
+            .id
+            .clone();
+        let hole_id = records
+            .iter()
+            .find(|record| record.name == "Hole1")
+            .unwrap()
+            .id
+            .clone();
+        let mut lane = EdgeLane::new().lane();
+        lane.configuration = None;
+        let marker_id = "synthetic:test:marker#indexed";
+        let mut marker = SketchInputEntity::new(marker_id, &lane.id, 0, 0, SketchInputKind::Point)
+            .with_test_identity(Some(4), None);
+        marker.feature_ref = Some(position_id.clone());
+        lane.sketch_entities.push(marker);
+        native.feature_input_lanes = vec![lane];
+        let datums = crate::resolved_features::datums::Datums::default();
+        let mut read = crate::design_read::DesignRead {
+            nodes: crate::design_read::nodes::read(
+                &native.feature_histories,
+                &datums,
+                &native.feature_input_lanes,
+            )
+            .unwrap(),
+            ..Default::default()
+        };
+        let id = SketchId::mint("synthetic:test:sketch#position").unwrap();
+        read.nodes
+            .iter_mut()
+            .find(|node| node.native_ref == position_id)
+            .unwrap()
+            .role = Role::Sketch(Some(id.clone()));
+        read.sketches.push(Sketch {
+            id: id.clone(),
+            name: Some("Position".into()),
+            configuration: None,
+            placement: SketchPlacement::Unresolved {},
+            profiles: SketchProfiles::default(),
+            native_ref: None,
+        });
+        let point = |name: &str, native: &str| {
+            SketchEntity::new(
+                SketchEntityId::mint(format!("synthetic:test:entity#{name}")).unwrap(),
+                id.clone(),
+                SketchGeometry::try_from(SketchGeometryDefinition::Point {
+                    position: Point2::new(1.0, 2.0),
+                })
+                .unwrap(),
+            )
+            .with_native_ref(Some(native.into()))
+        };
+        if shared == 0 {
+            read.sketch_entities
+                .push(point("seat", "synthetic:test:marker#seat"));
+        }
+        for index in 0..shared {
+            read.sketch_entities
+                .push(point(&index.to_string(), marker_id));
+        }
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        let position = native.feature_histories[0]
+            .features
+            .iter()
+            .find(|record| record.id == position_id)
+            .unwrap();
+        objects.hole_positions.insert(hole_id, position);
+        let (timeline, _, _) = typed_timeline_with_read(&ir, &native, None, objects, &read);
+        let FeatureOperation::Hole(hole) =
+            &timeline_feature(&timeline, "Hole1").definition.operation
+        else {
+            panic!("hole")
+        };
+        let HolePositions::Points { points, .. } = &hole.positions else {
+            panic!("positions")
+        };
+        (points.picks.clone(), id)
+    }
+
+    let sketch_of = |picks: &Picks<_>, sketch: &SketchId| matches!(picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].target, PickTarget::Sketch(id) if id == sketch));
+    let (none, sketch) = positions(0);
+    assert!(sketch_of(&none, &sketch), "a marker that names no point");
+    let (one, sketch) = positions(1);
+    assert!(sketch_of(&one, &sketch), "a marker that names one point");
+    assert_eq!(positions(2).0, Picks::Unread);
+}
+
+#[test]
 fn an_unknown_hole_end_condition_does_not_use_the_depth_as_its_limit() {
     let history = br#"<Keywords Name="Part"><Hole Name="Drill" id="9" EndCondition="UpToSurface"><Dimension Name="Diameter">4mm</Dimension><Dimension Name="Depth">5mm</Dimension></Hole></Keywords>"#;
     let ir = part_with_history(history, &[("moHoleWzd_c", "Drill", 9)]);
