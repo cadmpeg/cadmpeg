@@ -308,14 +308,32 @@ fn each_termination_states_its_limit() {
         &[],
         Some(Termination::ToVertex {
             reference: "vertex".into(),
+            point_m: None,
         }),
     );
     assert!(matches!(
         ends(&boss),
-        (Limit::AtOrigin, Limit::ToPoint(point)) if point.inputs.len() == 1
+        (Limit::AtOrigin, Limit::ToPoint(point)) if point.inputs.len() == 1 && point.resolved.is_none()
     ));
     assert!(boss.noted(SldprtLossCode::DesignOperandNative));
     assert_eq!(boss.unstated, None);
+
+    // The vertex the end spec stores, in metres, is where the point resolves.
+    let boss = ended(
+        &[],
+        Some(Termination::ToVertex {
+            reference: "vertex".into(),
+            point_m: Some([0.5, -0.25, 0.125]),
+        }),
+    );
+    let (_, Limit::ToPoint(point)) = ends(&boss) else {
+        panic!("an extrude up to a point: {:?}", boss.extrude.span);
+    };
+    let at = point.resolved.map(|at| at.get());
+    assert_eq!(
+        at.map(|at| (at.x, at.y, at.z)),
+        Some((500.0, -250.0, 125.0))
+    );
 }
 
 #[test]

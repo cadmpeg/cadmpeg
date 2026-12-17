@@ -44,6 +44,9 @@ pub(crate) enum Termination {
     ThroughNext,
     ToVertex {
         reference: String,
+        /// The vertex as the end spec stores it beside its reference, in
+        /// metres.
+        point_m: Option<[f64; 3]>,
     },
     Face {
         condition: FaceCondition,
@@ -152,7 +155,7 @@ impl Termination {
 
     fn reference(&self) -> Option<&str> {
         match self {
-            Self::ToVertex { reference } => Some(reference),
+            Self::ToVertex { reference, .. } => Some(reference),
             Self::Face { reference, .. } => reference.as_str(),
             _ => None,
         }
@@ -177,7 +180,19 @@ impl Termination {
             | (Self::ThroughAllBoth, Self::ThroughAllBoth)
             | (Self::ThroughAll, Self::ThroughAll)
             | (Self::ThroughNext, Self::ThroughNext) => true,
-            (Self::ToVertex { reference: a }, Self::ToVertex { reference: b }) => a == b,
+            (
+                Self::ToVertex {
+                    reference: a,
+                    point_m: a_point,
+                },
+                Self::ToVertex {
+                    reference: b,
+                    point_m: b_point,
+                },
+            ) => {
+                a == b
+                    && a_point.map(|p| p.map(f64::to_bits)) == b_point.map(|p| p.map(f64::to_bits))
+            }
             (
                 Self::Face {
                     condition: a,
@@ -554,7 +569,7 @@ fn end_specs(
                     if has_depth {
                         return Ok(None);
                     }
-                    if let Some((reference, kind)) = compact_extrusion_to_vertex_at(
+                    if let Some((reference, kind, point_m)) = compact_extrusion_to_vertex_at(
                         ctx,
                         &lane.native_payload,
                         offset,
@@ -566,7 +581,7 @@ fn end_specs(
                         };
                         let reference =
                             format!("sldprt:feature-input:{prefix}:{lane_key}:{reference}");
-                        return Ok(Some(Termination::ToVertex { reference }));
+                        return Ok(Some(Termination::ToVertex { reference, point_m }));
                     }
                     Ok(compact_extrusion_to_face_at(
                         ctx,
@@ -740,7 +755,7 @@ pub(crate) fn enrich_history_extrusion_terminations(
         let condition = vote.condition().to_owned();
         insert_termination_field(&mut feature.properties, "EndCondition", condition)?;
         match vote {
-            Termination::ToVertex { reference } => {
+            Termination::ToVertex { reference, .. } => {
                 if !feature.properties.contains_key("Vertex") {
                     insert_termination_field(&mut feature.properties, "Vertex", reference)?;
                 }
@@ -1757,7 +1772,7 @@ pub(super) fn compact_extrusion_to_vertex_at(
     payload: &[u8],
     offset: usize,
     end: usize,
-) -> Result<Option<(usize, CompactPointReferenceKind)>, cadmpeg_core::CodecError> {
+) -> Result<Option<CompactVertexEnd>, cadmpeg_core::CodecError> {
     let header = (|| {
         let end = super::DeclaredEnd::of(end, payload.len())?.get();
         let payload = payload.get(..end)?;
@@ -1774,23 +1789,28 @@ pub(super) fn compact_extrusion_to_vertex_at(
     };
     let point_declaration = b"\xff\xff\x01\x00\x0c\x00moPointRef_w";
     let endpoint_declaration = b"\xff\xff\x01\x00\x0f\x00moEndPointRef_w";
+    let token_at = |at: usize| payload.get(at + 1).is_some_and(|byte| byte & 0x80 != 0);
     let point_body_at = |body: usize| {
-        payload.get(body + 1).is_some_and(|byte| byte & 0x80 != 0)
-            && payload
-                .get(body + 2..body + 4)
-                .is_some_and(|bytes| bytes == [0xa9, 0x80] || bytes == [0x2b, 0x80])
+        token_at(body)
+            && payload.get(body + 2..body + 4).is_some_and(|bytes| {
+                bytes == [0xa9, 0x80] || bytes == [0x2b, 0x80] || bytes == [0x2d, 0x80]
+            })
             && payload.get(body + 4..body + 9) == Some(&[2, 0, 0, 0, 0])
     };
-    let ReferenceOffsets::One(marker) =
-        compact_termination_reference_offsets(ctx, payload, child, end, true)?
-    else {
-        return Ok(None);
+    let point_m = stored_vertex(payload, child, end);
+    let marker = match compact_termination_reference_offsets(ctx, payload, child, end, true)? {
+        ReferenceOffsets::One(marker) => Some(marker),
+        // A reference to a sketch point has no component path; its vertex
+        // still stands after the reference's handle block.
+        ReferenceOffsets::Empty if point_m.is_some() => None,
+        ReferenceOffsets::Empty | ReferenceOffsets::Ambiguous => return Ok(None),
     };
     let kind = (|| {
         let kind = if (payload.get(child..child + point_declaration.len())
             == Some(point_declaration)
             && point_body_at(child + point_declaration.len()))
             || point_body_at(child)
+            || (token_at(child) && point_body_at(child + 2))
         {
             CompactPointReferenceKind::Point
         } else if payload.get(child..child + endpoint_declaration.len())
@@ -1806,14 +1826,57 @@ pub(super) fn compact_extrusion_to_vertex_at(
                 return None;
             }
             CompactPointReferenceKind::EdgeEndpoint {
-                selector: View::u32_le_at(payload, marker.checked_sub(4)?)?,
+                selector: View::u32_le_at(payload, marker?.checked_sub(4)?)?,
             }
         } else {
             return None;
         };
         Some(kind)
     })();
-    Ok(kind.map(|kind| (marker, kind)))
+    Ok(kind.map(|kind| (marker.unwrap_or(child), kind, point_m)))
+}
+
+/// The reference offset (its path marker, or its child where it has no
+/// path), the kind of an up-to-vertex end spec's point reference, and the
+/// vertex the spec stores, in metres.
+pub(super) type CompactVertexEnd = (usize, CompactPointReferenceKind, Option<[f64; 3]>);
+
+/// The vertex that an up-to-vertex end spec stores between `start` and
+/// `end`: after the one handle block there (three i32 `-12345`), u32 `0`, a
+/// u32 identifier, twelve zero bytes and an optional i32 `-1`, three finite
+/// f64, in metres.
+fn stored_vertex(payload: &[u8], start: usize, end: usize) -> Option<[f64; 3]> {
+    const HANDLE: [u8; 12] = [
+        0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
+    ];
+    let window = payload.get(start..end)?;
+    let mut handles = memchr::memmem::find_iter(window, &HANDLE).map(|at| start + at);
+    let handle = handles.next()?;
+    if handles.next().is_some() {
+        return None;
+    }
+    let zeros = |at: usize, len: usize| {
+        payload
+            .get(at..at + len)
+            .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+    };
+    if !(zeros(handle + 12, 4) && zeros(handle + 20, 12)) {
+        return None;
+    }
+    let point_at = if payload.get(handle + 32..handle + 36) == Some(&[0xff; 4]) {
+        handle + 36
+    } else {
+        handle + 32
+    };
+    if point_at + 24 > end {
+        return None;
+    }
+    let mut point = [0.0; 3];
+    for (index, value) in point.iter_mut().enumerate() {
+        let bytes = payload.get(point_at + 8 * index..point_at + 8 * index + 8)?;
+        *value = f64::from_le_bytes(bytes.try_into().ok()?);
+    }
+    point.iter().all(|value| value.is_finite()).then_some(point)
 }
 
 pub(super) fn compact_extrusion_offset_from_face_at(
