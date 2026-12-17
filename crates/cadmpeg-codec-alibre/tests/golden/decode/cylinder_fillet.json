@@ -328,6 +328,9 @@
                   "kind": "profile_plane"
                 },
                 "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
                   "boolean": {
                     "kind": "new_body"
                   }
@@ -709,6 +712,7 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#134",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#163",
           "plane": {
@@ -2309,7 +2313,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -2334,18 +2338,6 @@
           }
         },
         "message": "state E1 holds a dimension annotation, which the history does not map",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "the logical of a blind end condition is read as the reversal of the sketch normal",
         "severity": "warning"
       },
       {
@@ -2720,7 +2712,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "372f94956a3af1dad46f645457e48b93cceed469a393a386f82b8f8716fc19b3",
+    "content_digest": "bda0188de915d60797e5823d941a107aff86e2b971b5c57eabe275553546012b",
     "decode_digest": "a2d5b839460a8e33cd680fe58d5c48a436e6d3964538a51edb591f83bb6725ee",
     "file_digests": {},
     "retained_records": {},

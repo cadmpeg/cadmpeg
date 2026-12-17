@@ -1,6 +1,6 @@
 # cadmpeg-codec-freecad
 
-Reads and writes FreeCAD `.FCStd` archives through [`cadmpeg-ir`][ir].
+`cadmpeg-codec-freecad` reads and writes FreeCAD `.FCStd` archives through [`cadmpeg-ir`][ir].
 
 An `.FCStd` file is a ZIP archive whose `Document.xml` stores an application object and property graph, accompanied by text and binary B-rep side entries, GUI state, meshes, drawings, and extension data.
 
@@ -67,11 +67,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Writing operates on the `fcstd` native document graph (`ir.native["fcstd"]`) and patches the retained `Document.xml` in place while repacking retained side entries deterministically with `Document.xml` first. Unedited XML records and named side entries remain intact; checked leaf property edits and side-entry replacements update in place.
+`Encoder::plan` selects the write path from the retained archive and the neutral CADIR design:
 
-`Encoder::plan` reads the codec digest and untyped retained records from `SourceFidelity` when supplied (reporting `NotConsumed`, and naming carried records with `export:source.carried` / `export:source.unchecked`). Writing preserves the schema declared by the retained `Document.xml` (including schemas 2 and 3). A document with no FCStd native graph, or whose graph retains no archive entry while the model holds a body, is constructed as `fcstd:schema-4` from neutral topology. A document whose graph retains no archive entry and whose model holds no body fails with `UnsupportedTarget`.
+| Input state | Write behavior |
+| --- | --- |
+| Retained FCStd document | Patches supported leaf properties in `Document.xml` and repacks side entries. Preserves the declared schema, including schemas 2 and 3. |
+| No retained archive, with design history | Synthesizes `fcstd:schema-4` from supported history without cached shapes. Refuses unsupported history instead of substituting stored bodies. |
+| Geometry-only decode with bodies, or neutral bodies without history or a retained archive | Writes supported topology as `Part::Feature` objects with B-rep side entries in `fcstd:schema-4`. |
 
-Optional FreeCAD interop checks run through `tools/validate_fcstd_interop.py`.
+Parametric synthesis accepts one design scope. It maps supported parameters to spreadsheet cells, planar sketches and constraints to Sketcher, and blind new-body and cut extrusions to PartDesign pads and pockets. It does not require a stored body. Assemblies, configurations, and suppressed features are outside this subset.
+
+Only parametric synthesis reports feature mappings in `export.lowering`. An `editable` row identifies a native target feature. The CLI edit tier for `fcstd` remains `unverified_history`.
+
+For retained documents, `Encoder::plan` reads the codec digest and untyped records from `SourceFidelity` when supplied. It reports `NotConsumed` and marks carried records with `export:source.carried` or `export:source.unchecked`.
+
+FreeCAD is a test oracle, not a runtime dependency. [`scripts/verify-freecad-parametric.py`][parametric] checks cache-free recomputation. Edit cases change a spreadsheet cell and check the rebuilt shape and expression after save and reopen. [`tools/validate_fcstd_interop.py`][interop] checks archive interoperability.
 
 ## Documentation
 
@@ -89,9 +99,11 @@ FreeCAD and other product names are trademarks of their respective owners. cadmp
 
 [coverage]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/freecad_fcstd-coverage.md
 [docs]: https://docs.rs/cadmpeg-codec-freecad
+[interop]: https://github.com/cadmpeg/cadmpeg/blob/main/tools/validate_fcstd_interop.py
 [ir]: https://docs.rs/cadmpeg-ir
 [legal]: https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md
 [open-items]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/freecad_fcstd-open-items.md
+[parametric]: https://github.com/cadmpeg/cadmpeg/blob/main/scripts/verify-freecad-parametric.py
 [repo]: https://github.com/cadmpeg/cadmpeg
 [spec]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/freecad_fcstd.md
 [support]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#freecad-fcstd

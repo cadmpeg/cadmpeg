@@ -3,6 +3,7 @@
 //! parameters, dimensions, bodies, fillets, sheet metal, patterns and
 //! geometry records.
 
+pub(crate) mod axis;
 pub(crate) mod base_body;
 mod blend;
 pub(crate) mod component_transform;
@@ -1268,7 +1269,6 @@ use super::endspec::{
 use super::favhandle::view_frames_end;
 use super::refs::{pmark_guid_refs_at, refblock};
 use super::{contact, ctx, sketch};
-use crate::layout::axis_tail_version_15000_prefix as tail_prefix;
 use crate::layout::bend_block_trailer as bend_trailer;
 use crate::layout::bend_flange_block_lead as flange_lead;
 use crate::layout::bend_table_axes_end as table_axes_end;
@@ -1290,6 +1290,7 @@ use crate::layout::flange_edge_data_lead as edge_lead;
 use crate::layout::flange_edge_zeros as edge_zeros;
 use crate::layout::flat_pattern_tail_block as flat_tail;
 use crate::layout::linear_edge_geometry as edge_geometry;
+use axis::axistail;
 use dimension::{
     display_object_at, display_object_within, display_within, displays, next_display_object,
     DISPLAY,
@@ -1299,7 +1300,6 @@ use extrusion_block::{block74_at, block_after_zero_word, short_block_behind, ver
 
 use crate::layout::profile_block_after_instance_prefix as profile_instance;
 
-use crate::layout::revolution_line_reference_record_tail as record_tail;
 use crate::layout::revolution_turn_block as turn;
 use crate::layout::sheet_metal_flag_words as sheet_flags;
 use crate::layout::sketch_dimension_parameter_trailer as trailer;
@@ -1361,9 +1361,6 @@ pub(crate) const PLNDATA: &[&str] = &[
 pub(crate) const M12345: [u8; 12] = [
     0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
 ];
-
-/// How far an axis tail's direction may lie from unit length.
-const EPS_AXIS_TAIL_UNIT: f64 = 1e-9;
 
 /// The shared rule state.
 #[derive(Debug, Clone)]
@@ -2155,123 +2152,6 @@ const DECLARATION_NAME_MAX: usize = 64;
 /// u16 `0`, a name length and a class name of letters, digits and `_`.
 fn schema_zero_declaration(r: &Reader<'_>, q: usize) -> bool {
     r.eq(q + 2, &[0, 0]) && declaration_name_at(r, q)
-}
-
-/// The bytes of an axis's seven f64.
-const AXIS_VALUES: usize = 56;
-/// How far before an axis's values its reference's -12345 run can end.
-const AXIS_HANDLE_BACK: usize = 64;
-/// The bytes from the end of that run to the axis's values: u32 `0`, the
-/// version word and twenty zero bytes.
-const AXIS_HANDLE_TAIL: usize = 28;
-
-/// The zero bytes after the version of an axis's two-value handle block.
-const AXIS_TWO_HANDLE_ZEROS: usize = 12;
-
-/// `axistail`.
-pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
-    if r.p >= tail_prefix::LEN
-        && r.pu32(r.p - tail_prefix::LEN + tail_prefix::VERSION)
-            .is_ok_and(|version| version == tail_prefix::VERSION_VALUE)
-        && r.eq(
-            r.p - tail_prefix::LEN + tail_prefix::ZEROS,
-            &tail_prefix::ZEROS_VALUE,
-        )
-        && unit_direction_at(r, r.p + record_tail::DIRECTION)
-        && r.eq(r.p + record_tail::ZERO, &record_tail::ZERO_VALUE)
-    {
-        let mut ax = Vec::new();
-        for _ in 0..7 {
-            ax.push(V::from(r.f64()?));
-        }
-        r.expect_bytes(&record_tail::ZERO_VALUE, "axis u8 0")?;
-        return Ok(V::List(ax));
-    }
-    if r.p >= 8 && r.ffs(r.p - 8, 4) && r.zeros(r.p - 4, 8) && !r.zeros(r.p + 4, 8) {
-        r.skip(4);
-        let mut ax = Vec::new();
-        for _ in 0..7 {
-            ax.push(V::from(r.f64()?));
-        }
-        r.expect_bytes(&[0], "axis u8 0")?;
-        return Ok(V::List(ax));
-    }
-    let mut z = 0;
-    while r.byte(r.p + z)? == 0 {
-        z += 1;
-    }
-    if !r.eq(r.p + z, &[1, 0, 0, 0, 0, 0, 0, 0]) {
-        // The reference held its handle block: zero bytes, then the axis.
-        let from = r.p.max(AXIS_HANDLE_BACK) - AXIS_HANDLE_BACK;
-        let start = r
-            .find(&M12345[..12], from, r.p + z)
-            .map(|at| at + 12 + AXIS_HANDLE_TAIL)
-            .filter(|&start| start >= r.p && r.zeros(r.p, start - r.p));
-        if let Some(k) = start
-            .map(|start| start - r.p)
-            .filter(|&k| r.byte(r.p + k + AXIS_VALUES).is_ok_and(|b| b == 0))
-        {
-            r.skip(k);
-            let ax = f64s(r, 7)?;
-            r.skip(1);
-            return Ok(list(ax));
-        }
-    }
-    r.skip(z);
-    r.expect_bytes(&[1, 0, 0, 0, 0, 0, 0, 0], "axis 1 0")?;
-    r.u32()?;
-    if !r.zeros(r.p, 12) && r.zeros(r.p, 4) && r.zeros(r.p + 8, 4) {
-        // A u32 between two zero words.
-        r.skip(4);
-        r.u32()?;
-        r.skip(4);
-    } else {
-        r.expect_zeros(12, "axis 12 zero")?;
-    }
-    if two_handle_at(r, r.p) {
-        r.skip(TWO_HANDLE_RUN);
-        r.u32()?;
-        let wide = AXIS_TWO_HANDLE_ZEROS + 4;
-        if r.zeros(r.p, wide)
-            && !r.zeros(r.p + wide, 8)
-            && r.byte(r.p + wide + AXIS_VALUES).is_ok_and(|b| b == 0)
-        {
-            // Sixteen zero bytes after the version.
-            r.skip(4);
-        }
-        r.expect_zeros(AXIS_TWO_HANDLE_ZEROS, "axis 12 zero after the version")?;
-    } else {
-        let mut m = M12345.to_vec();
-        m.extend_from_slice(&[0; 4]);
-        r.expect_bytes(&m, "axis -12345")?;
-        r.u32()?;
-        if r.ffs(r.p + 12, 4) {
-            let mut x = vec![0; 12];
-            x.extend_from_slice(&[0xff; 4]);
-            x.extend_from_slice(&[0; 8]);
-            r.expect_bytes(&x, "axis -1")?;
-        } else {
-            r.expect_zeros(20, "axis 20 zero")?;
-        }
-    }
-    let mut ax = Vec::new();
-    for _ in 0..7 {
-        ax.push(V::from(r.f64()?));
-    }
-    r.expect_bytes(&[0], "axis u8 0")?;
-    Ok(V::List(ax))
-}
-
-/// Whether the three f64 at `at` are a unit direction.
-fn unit_direction_at(r: &Reader<'_>, at: usize) -> bool {
-    let mut square = 0.0;
-    for index in 0..3 {
-        let Ok(value) = r.pf64(at + 8 * index) else {
-            return false;
-        };
-        square += value * value;
-    }
-    (square - 1.0).abs() <= EPS_AXIS_TAIL_UNIT
 }
 
 /// The f64 values of a cone reference's geometry: one more than a cylinder's.
@@ -3364,8 +3244,62 @@ pub(crate) fn profile(r: &mut Reader<'_>, c: &str) -> Res<V> {
             r.ptr(None)?;
         }
         sketch::sktail(r)?;
+    } else if sk.is_ref() {
+        counted_profile_tail(r)?;
     }
     Ok(n)
+}
+
+/// The most sketch chains a referenced sketch's counted tail states.
+const PROFILE_CHAIN_LIMIT: u32 = 4096;
+
+/// A referenced sketch's tail that states its sketch chains: the u32 count
+/// twice, that many chain objects and the sketch tail. `false` when the bytes
+/// do not take that form.
+fn counted_profile_tail(r: &mut Reader<'_>) -> Res<bool> {
+    let Ok(count) = r.pu32(r.p) else {
+        return Ok(false);
+    };
+    if !(2..=PROFILE_CHAIN_LIMIT).contains(&count)
+        || r.pu32(r.p + std::mem::size_of::<u32>()).ok() != Some(count)
+        || !isclass(
+            r,
+            r.p + 2 * std::mem::size_of::<u32>(),
+            &["moSketchChain_c"],
+        )
+        .unwrap_or(false)
+    {
+        return Ok(false);
+    }
+    let snapshot = r.snapshot();
+    let result = (|| -> Res<()> {
+        r.u32()?;
+        r.u32()?;
+        for _ in 0..count {
+            if !r.ptr(Some(&["moSketchChain_c"]))?.is_obj() {
+                return Err(bad("profile chain object"));
+            }
+        }
+        if isclass(r, r.p, &["moSketchChain_c"])? {
+            return Err(bad("profile chain count"));
+        }
+        sketch::sktail(r)?;
+        Ok(())
+    })();
+    match result {
+        Ok(()) => {
+            r.layout_assumptions.push(
+                "referenced sketch: assume the equal leading words count the following sketch chains"
+                    .to_owned(),
+            );
+            Ok(true)
+        }
+        Err(Stop::Refused(limit)) => Err(Stop::Refused(limit)),
+        Err(_) => {
+            r.restore(snapshot);
+            Ok(false)
+        }
+    }
 }
 
 /// The bytes of a feature dimension placement's repeated value block: u32 `1`, u32 `1` and an f64.
@@ -3969,6 +3903,19 @@ pub(crate) fn perbody(r: &mut Reader<'_>) -> Res<V> {
     let n = r.u16()?;
     let mut refs = Vec::new();
     for _ in 0..n {
+        let word = r.pu16(r.p)?;
+        let index = u32::from(word & 0x7fff);
+        if word & 0x8000 != 0
+            && word != 0xffff
+            && !r.known.contains_key(&index)
+            && super::refs::identity_reference_at(r, r.p + 2)
+        {
+            r.known.insert(index, "moFaceRef_c".into());
+            r.layout_assumptions.push(
+                "per-body chooser: assume moFaceRef_c for an unheld class tag from the face-reference field and identity-reference header"
+                    .to_owned(),
+            );
+        }
         refs.push(r.ptr(None)?);
     }
     let mut extra = 0;

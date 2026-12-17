@@ -19,6 +19,14 @@ install-path = "CARGO_HOME"
 # Whether to install an updater program
 install-updater = false
 pr-run-mode = "skip"
+# release.yml is edited by hand: its "Create GitHub Release" step omits
+# `--target`. The tag already exists when it runs, and naming its commit makes
+# GitHub require workflow-file permission (which GITHUB_TOKEN never has) when
+# the tag commit's workflows differ from main's. `dist init` would restore the
+# flag; re-apply the edit after regenerating.
+allow-dirty = ["ci"]
+# Steps added to each build job ahead of the build; see the file for why.
+github-build-setup = "../build-setup.yml"
 # Publish the workspace crates to crates.io in the same tag-triggered run
 # (via .github/workflows/publish-crates.yml), so release binaries and
 # published crate versions never drift. Requires the CARGO_REGISTRY_TOKEN

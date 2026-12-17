@@ -108,6 +108,49 @@ fn a_suppressed_timeline_group_suppresses_its_items() {
     assert_eq!(marker, None);
 }
 
+/// The timeline group of the suppressed items is a folder over them and no
+/// feature (f3d.md §3.1 "A timeline group has type GUID").
+#[test]
+fn a_timeline_group_is_a_folder_over_its_items() {
+    let result = F3dCodec
+        .decode(
+            &mut Cursor::new(include_bytes!(
+                "../../../../corpus/f3d/timeline_group_suppressed.f3d"
+            )),
+            &DecodeOptions::default(),
+        )
+        .expect("decode the corpus file");
+    let ir = result.ir();
+    let [Container::Ordered {
+        members, folders, ..
+    }] = ir.design.containers.as_slice()
+    else {
+        panic!("one ordered timeline")
+    };
+    let names = members
+        .iter()
+        .map(|member| {
+            let Member::Feature(id) = member else {
+                panic!("feature member {member:?}")
+            };
+            ir.design
+                .features
+                .iter()
+                .find(|feature| &feature.id == id)
+                .and_then(|feature| feature.name.as_deref())
+                .expect("named member feature")
+        })
+        .collect::<Vec<_>>();
+    let [folder] = folders.as_slice() else {
+        panic!("one folder: {folders:?}")
+    };
+    assert_eq!(folder.name.as_deref(), Some("HoleGroup"));
+    let first = usize::try_from(folder.first).unwrap();
+    let last = usize::try_from(folder.last).unwrap();
+    assert_eq!(names[first..=last], ["Sketch3", "Extrude3"], "{names:?}");
+    assert_eq!(names.len(), ir.design.features.len());
+}
+
 /// The occurrence item before the first rolled-back item stores no tail
 /// state, so the marker stands before that rolled-back item and a loss says
 /// that it can stand before the occurrence item.

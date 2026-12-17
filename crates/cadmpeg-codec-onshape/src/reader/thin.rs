@@ -303,6 +303,7 @@ pub(super) fn feature(
         Some("BLIND") if symmetric => Span::Symmetric {
             amount: Some(depth()?),
             measure: Some(SymmetricMeasure::Total),
+            limit: None,
         },
         Some("BLIND") => Span::Between {
             start: Box::new(Limit::AtOrigin),

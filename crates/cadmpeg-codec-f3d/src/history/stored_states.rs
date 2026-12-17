@@ -18,7 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_asm::kernel_header::RefWidth;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, WorkBudget};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, Rollback, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::BodyId;
@@ -26,13 +26,15 @@ use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::unknown::UnknownRecord;
 
-use cadmpeg_asm::brep::units::{Decoded, Origins, Source, StreamUnits, NEW};
+use cadmpeg_asm::brep::units::{
+    ArenaOrigins, Decoded, Origins, Source, StreamUnits, TableDelta, TailSegment, NEW,
+};
 use cadmpeg_asm::brep::AsmBrep;
 
-use super::binding::{FastMap, FastSet};
 use crate::brep::Brep;
-use crate::decode::geometry_admission::{self, Note};
-use crate::history_records::{AsmDeltaState, AsmEntityChangeKind};
+use crate::geometry_admission::{self, Note};
+use crate::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_asm::history::{DeltaStateView, EntityChange, EntityVersionWalker, SlotVersions};
 
 pub(crate) mod patch;
 mod table;
@@ -53,7 +55,7 @@ pub(crate) const STATE_WORK_PER_BYTE: usize = 4;
 /// states may decode together.
 pub(crate) struct StateReader {
     tolerances: Tolerances,
-    work: WorkBudget,
+    pub(crate) work: WorkBudget,
 }
 
 /// Runs `work` as a task of `ctx` and commits its charges to `ctx`. Where
@@ -66,21 +68,13 @@ pub(crate) fn task<T>(
     work: impl FnOnce(&DecodeContext<'_>) -> Result<Result<T, String>, CodecError>,
 ) -> Result<Result<T, String>, CodecError> {
     let arena = DecodeArena::new();
-    let local = ctx.checkpoint().resume(&arena);
-    let out = work(&local);
-    let unfit = || {
-        Ok(Err(format!(
+    match ctx.try_transaction(&arena, work) {
+        Ok(out) => Ok(out),
+        Err(Rollback::Failed(error)) => Err(error),
+        Err(Rollback::Unfit) => Ok(Err(format!(
             "{what} does not fit the decode's resource limits left"
-        )))
-    };
-    if local.resource_refusal().is_some() {
-        return unfit();
+        ))),
     }
-    let out = out?;
-    if !ctx.accept_trace(&local.take_trace()) {
-        return unfit();
-    }
-    Ok(out)
 }
 
 /// The model blob of one ASM history.
@@ -95,7 +89,7 @@ pub(crate) struct Blob<'a> {
 }
 
 /// One state of a history, with the consumed bodies it keeps.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Want {
     pub(crate) state: i64,
     /// The body-map keys of the consumed bodies of the head that the state
@@ -149,14 +143,25 @@ pub(crate) struct Read {
     pub(crate) head_unread: Option<String>,
 }
 
-/// The revision of each slot of a record table at one state.
-pub(crate) struct Revisions(FastMap<i64, i64>);
+/// The revision of each slot of a record table at one state, sorted by slot.
+#[derive(Clone)]
+pub(crate) struct Revisions(std::sync::Arc<[(i64, i64)]>);
 
 /// Slots of a record table.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Slots(FastSet<i64>);
 
 impl Revisions {
+    /// Build revisions from a [`SlotVersions`] map without sorting when no
+    /// overflow entries are present.
+    pub(crate) fn from_slot_versions(versions: &SlotVersions) -> Self {
+        if !versions.has_overflow() {
+            let pairs: Vec<(i64, i64)> = versions.iter().collect();
+            return Self(std::sync::Arc::from(pairs));
+        }
+        versions.iter().collect()
+    }
+
     /// The number of its slots.
     pub(crate) fn len(&self) -> usize {
         self.0.len()
@@ -165,13 +170,30 @@ impl Revisions {
     /// Its slots whose revision `before` does not hold, and those whose
     /// revision `head` does not hold.
     pub(crate) fn changes(&self, before: Option<&Self>, head: Option<&Self>) -> (Slots, Slots) {
-        let (mut changed, mut historical) = (Slots::default(), Slots::default());
-        for (slot, revision) in &self.0 {
-            if before.and_then(|table| table.0.get(slot)) != Some(revision) {
-                changed.0.insert(*slot);
+        #[inline]
+        fn cursor_matches(slice: &[(i64, i64)], cursor: &mut usize, slot: i64, rev: i64) -> bool {
+            while *cursor < slice.len() && slice[*cursor].0 < slot {
+                *cursor += 1;
             }
-            if head.and_then(|table| table.0.get(slot)) != Some(revision) {
-                historical.0.insert(*slot);
+            if *cursor < slice.len() && slice[*cursor].0 == slot {
+                let matches = slice[*cursor].1 == rev;
+                *cursor += 1;
+                matches
+            } else {
+                false
+            }
+        }
+
+        let before_slice = before.map_or(&[][..], |t| &t.0);
+        let head_slice = head.map_or(&[][..], |t| &t.0);
+        let (mut changed, mut historical) = (Slots::default(), Slots::default());
+        let (mut jb, mut jh) = (0_usize, 0_usize);
+        for &(slot, revision) in &*self.0 {
+            if !cursor_matches(before_slice, &mut jb, slot, revision) {
+                changed.0.insert(slot);
+            }
+            if !cursor_matches(head_slice, &mut jh, slot, revision) {
+                historical.0.insert(slot);
             }
         }
         (changed, historical)
@@ -180,11 +202,30 @@ impl Revisions {
 
 impl FromIterator<(i64, i64)> for Revisions {
     fn from_iter<I: IntoIterator<Item = (i64, i64)>>(revisions: I) -> Self {
-        Self(revisions.into_iter().collect())
+        let mut pairs: Vec<(i64, i64)> = revisions.into_iter().collect();
+        if !pairs.windows(2).all(|w| w[0].0 < w[1].0) {
+            pairs.sort_by_key(|&(slot, _)| slot);
+            let mut write = 0_usize;
+            for read in 0..pairs.len() {
+                let pair = pairs[read];
+                if write > 0 && pairs[write - 1].0 == pair.0 {
+                    pairs[write - 1] = pair;
+                } else {
+                    pairs[write] = pair;
+                    write += 1;
+                }
+            }
+            pairs.truncate(write);
+        }
+        Self(std::sync::Arc::from(pairs))
     }
 }
 
 impl Slots {
+    pub(crate) fn insert(&mut self, slot: i64) {
+        self.0.insert(slot);
+    }
+
     pub(crate) fn contains(&self, slot: i64) -> bool {
         self.0.contains(&slot)
     }
@@ -192,6 +233,38 @@ impl Slots {
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+}
+
+/// Result of compacting one state step inside a parallel segment worker.
+pub(crate) struct CompactStep {
+    pub(crate) outcome: Result<Box<dyn std::any::Any + Send>, String>,
+    pub(crate) sequence: u64,
+    pub(crate) records: Option<Box<StateRecords>>,
+}
+
+/// Revision comparison input passed to [`StepCompactor::compact_step`].
+pub(crate) enum StepRevisions<'a> {
+    /// Exact O(delta) diff computed in the segment worker against an identity
+    /// head state.
+    Delta {
+        changed: &'a Slots,
+        after: &'a SlotVersions,
+        active_count: i64,
+        revision_charge: usize,
+    },
+}
+
+/// Optional worker-local compactor used during parallel state walks.
+pub(crate) trait StepCompactor: Sync {
+    fn can_compact(&self, prev: &Want, curr: &Want) -> bool;
+
+    fn compact_step(
+        &self,
+        restored_prev: Option<&StateRecords>,
+        prev_sequence: u64,
+        curr: &mut StateRecords,
+        revisions: StepRevisions<'_>,
+    ) -> CompactStep;
 }
 
 /// What takes the records of the head of a history and of its wanted
@@ -216,6 +289,16 @@ pub(crate) trait Sink {
     fn done(&self) -> bool {
         false
     }
+    /// Optional compactor for computing consecutive state deltas inside
+    /// parallel segment workers.
+    fn step_compactor<'a>(
+        &'a self,
+        _walk_wants: &[&'a Want],
+    ) -> Option<Box<dyn StepCompactor + 'a>> {
+        None
+    }
+    /// Commits a pre-computed compact step produced by [`Self::step_compactor`].
+    fn commit_compact_step(&mut self, _want: &Want, _step: CompactStep) {}
 }
 
 /// The bodies of the head of a history that a read keeps.
@@ -251,6 +334,10 @@ impl StateReader {
         }
     }
 
+    pub(crate) fn with_budget(tolerances: Tolerances, work: WorkBudget) -> Self {
+        Self { tolerances, work }
+    }
+
     /// The states `wanted` of the history of `blob`, whose head holds the
     /// bodies `held`. The head and then each wanted state, newest first, go
     /// to `sink`. A want that is not read leaves the wants of earlier states
@@ -260,6 +347,7 @@ impl StateReader {
     /// failure to read it leaves the earlier wants readable, and its table
     /// charges the work budget once with the head. The outer error is a
     /// decode ceiling. The inner error says why the history gives no states.
+    #[cfg(test)]
     pub(crate) fn read(
         &self,
         ctx: &DecodeContext<'_>,
@@ -267,6 +355,18 @@ impl StateReader {
         held: &HeadBodies<'_>,
         wanted: &BTreeSet<Want>,
         sink: &mut dyn Sink,
+    ) -> Result<Result<Read, String>, CodecError> {
+        self.read_with_workers(ctx, blob, held, wanted, sink, cadmpeg_core::parallelism())
+    }
+
+    pub(crate) fn read_with_workers(
+        &self,
+        ctx: &DecodeContext<'_>,
+        blob: &Blob<'_>,
+        held: &HeadBodies<'_>,
+        wanted: &BTreeSet<Want>,
+        sink: &mut dyn Sink,
+        max_workers: usize,
     ) -> Result<Result<Read, String>, CodecError> {
         let prefix = held.prefix;
         let Some(header) = cadmpeg_asm::asm_header::parse(blob.bytes) else {
@@ -278,25 +378,16 @@ impl StateReader {
                     .ok_or_else(|| "the history or its record archive does not decode".to_owned()),
             )
         })?;
-        let (states, archive) = match unbound {
+        let (states, cached) = match unbound {
             Ok(unbound) => unbound,
             Err(reason) => return Ok(Err(reason)),
         };
-        let Some(active_count) = super::archived_active_record_count(&states)?
-            .or_else(|| super::insert_only_active_record_count(&states))
-            .and_then(|count| i64::try_from(count).ok())
-        else {
-            return Ok(Err("the active record count is not stated".to_owned()));
-        };
-        let archived_ids = states
-            .iter()
-            .flat_map(|state| &state.records)
-            .filter_map(|record| record.revision_id)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
-        let subtypes =
-            super::history_bodies::archive_subtypes(&archive, header.metadata.save_format_version);
+        let crate::history_records::CachedRecordArchive {
+            archive,
+            active_count,
+            archived_ids,
+            subtypes,
+        } = cached;
         let decoder = StateDecoder {
             blob,
             prefix,
@@ -314,130 +405,159 @@ impl StateReader {
             #[cfg(test)]
             shadow: std::cell::Cell::new(None),
         };
-        let mut revisions = BTreeSet::new();
+        let active_records = usize::try_from(active_count).ok();
+        let mem_budget: usize = 576 << 20;
+        let wave_width =
+            active_records
+                .and_then(|n| n.checked_mul(4096))
+                .map_or(1, |est_worker_bytes| {
+                    let wave_cap = if active_records.is_some_and(|n| n > 10_000) {
+                        max_workers.min(8)
+                    } else {
+                        max_workers
+                    };
+                    (mem_budget / est_worker_bytes.max(8 << 20)).min(wave_cap)
+                });
+        let min_parallel_wants = if active_records.is_some_and(|n| (512..=20_000).contains(&n)) {
+            4
+        } else {
+            8
+        };
+        if wave_width > 1 && wanted.len() >= min_parallel_wants {
+            return self.read_parallel(
+                ctx,
+                &ParallelInput {
+                    states: &states,
+                    active_count,
+                    archived_ids: &archived_ids,
+                    subtypes: &subtypes,
+                },
+                (&decoder, held, wanted),
+                sink,
+                wave_width,
+            );
+        }
+        let wanted_states: FastSet<i64> = wanted.iter().map(|want| want.state).collect();
+        let mut revisions = FastSet::default();
         let mut head = None::<Result<(i64, Head), String>>;
         let mut stopped = None::<String>;
         let mut failure = None::<CodecError>;
         let mut undone = None::<usize>;
         let mut unread = None::<String>;
         let mut ambiguous = Ambiguous::default();
-        let complete = super::walk_entity_versions_hashed(
+        let mut walker = EntityVersionWalker::<cadmpeg_ir::index::FastBuildHasher>::new(
             &states,
             active_count,
             &archived_ids,
-            |index, versions| {
-                if failure.is_some() || (head.is_some() && sink.done()) {
-                    return;
-                }
-                if let Some(later) = undone.replace(index) {
-                    ambiguous.undo(&states[later]);
-                    decoder.table.borrow_mut().undo(&states[later]);
-                }
-                let state_id = states[index].state_id;
-                if (head.is_none() || wanted.iter().any(|want| want.state == state_id))
-                    && !revisions.contains(&state_id)
-                {
-                    if !self.work.charge_by(versions.len()) {
-                        let reason = "the state revision work bound is reached".to_owned();
-                        if head.is_none() {
-                            head = Some(Err(reason));
-                        } else {
-                            stopped = Some(reason.clone());
-                            for want in wanted.iter().filter(|want| want.state == state_id) {
-                                sink.state(want, Err(reason.clone()));
-                            }
-                        }
-                        return;
-                    }
-                    revisions.insert(state_id);
-                    sink.revisions(
-                        state_id,
-                        versions
-                            .iter()
-                            .map(|(&slot, &revision)| (slot, revision))
-                            .collect(),
-                    );
-                }
-                if head.is_none() {
-                    match task(ctx, "its head", |ctx| {
-                        #[cfg(test)]
-                        decoder.check_state(ctx, |ctx| {
-                            Ok(decoder
-                                .head(ctx, versions, held)?
-                                .map(|(head, records)| (head, records.stated())))
-                        });
-                        decoder.head(ctx, versions, held)
-                    }) {
-                        Ok(found) => {
-                            head = Some(found.map(|(found, records)| {
-                                sink.head(records.records, records.sequence);
-                                (state_id, found)
-                            }));
-                        }
-                        Err(error) => {
-                            failure = Some(error);
-                            return;
-                        }
-                    }
-                }
-                let Some(Ok((head_id, found))) = &head else {
-                    return;
-                };
-                let at_head = held.projected() && state_id == *head_id;
-                let keeps_unnamed = held.unnamed && !found.unnamed.is_empty();
-                let keeps_unconsumed = held
-                    .unconsumed
-                    .iter()
-                    .any(|key| found.consumed.contains_key(key));
-                let plain = at_head && !(keeps_unnamed || keeps_unconsumed);
-                for want in wanted
-                    .iter()
-                    .filter(|want| want.state == state_id)
-                    .filter(|want| !(plain && want.consumed.is_empty()))
-                {
-                    if let Some(reason) = &stopped {
-                        sink.state(want, Err(reason.clone()));
-                        continue;
-                    }
-                    if let Some((slot, by)) = ambiguous.first() {
-                        let reason = format!("slot {slot} is updated twice by state {by}");
-                        stopped = Some(format!("a later state is not read ({reason})"));
-                        sink.state(want, Err(reason));
-                        continue;
-                    }
-                    let projection = at_head && want.consumed.is_empty();
-                    *decoder.prior.borrow_mut() = sink.release(want);
-                    let decoded = task(ctx, "its record table", |ctx| {
-                        #[cfg(test)]
-                        decoder.check_state(ctx, |ctx| {
-                            Ok(decoder
-                                .state(ctx, versions, held, found, &want.consumed, !projection)?
-                                .map(StateRecords::stated))
-                        });
-                        decoder.state(ctx, versions, held, found, &want.consumed, !projection)
-                    });
-                    if let Some(prior) = decoder.prior.take() {
-                        sink.restore(prior);
-                    }
-                    match decoded {
-                        Ok(records) => {
-                            match (&records, projection) {
-                                (Err(reason), false) => {
-                                    stopped = Some(format!("a later state is not read ({reason})"));
-                                }
-                                (Err(reason), true) => unread = Some(reason.clone()),
-                                (Ok(_), _) => {}
-                            }
-                            sink.state(want, records);
-                        }
-                        Err(error) => {
-                            failure = Some(error);
-                            return;
-                        }
-                    }
-                }
-            },
         );
+        while let Some(index) = walker.next_step() {
+            if failure.is_some() || (head.is_some() && sink.done()) {
+                break;
+            }
+            let versions = walker.versions();
+            if let Some(later) = undone.replace(index) {
+                ambiguous.undo(&states[later]);
+                decoder.table.borrow_mut().undo(&states[later]);
+            }
+            let state_id = states[index].state_id;
+            if (head.is_none() || wanted_states.contains(&state_id))
+                && !revisions.contains(&state_id)
+            {
+                if !self.work.charge_by(versions.len()) {
+                    let reason = "the state revision work bound is reached".to_owned();
+                    if head.is_none() {
+                        head = Some(Err(reason));
+                    } else {
+                        stopped = Some(reason.clone());
+                        for want in wanted.iter().filter(|want| want.state == state_id) {
+                            sink.state(want, Err(reason.clone()));
+                        }
+                    }
+                    continue;
+                }
+                revisions.insert(state_id);
+                sink.revisions(state_id, Revisions::from_slot_versions(versions));
+            }
+            if head.is_none() {
+                match task(ctx, "its head", |ctx| {
+                    #[cfg(test)]
+                    decoder.check_state(ctx, |ctx| {
+                        Ok(decoder
+                            .head(ctx, versions, held)?
+                            .map(|(head, records)| (head, records.stated())))
+                    });
+                    decoder.head(ctx, versions, held)
+                }) {
+                    Ok(found) => {
+                        head = Some(found.map(|(found, records)| {
+                            sink.head(records.records, records.sequence);
+                            (state_id, found)
+                        }));
+                    }
+                    Err(error) => {
+                        failure = Some(error);
+                        break;
+                    }
+                }
+            }
+            let Some(Ok((head_id, found))) = &head else {
+                continue;
+            };
+            let at_head = held.projected() && state_id == *head_id;
+            let keeps_unnamed = held.unnamed && !found.unnamed.is_empty();
+            let keeps_unconsumed = held
+                .unconsumed
+                .iter()
+                .any(|key| found.consumed.contains_key(key));
+            let plain = at_head && !(keeps_unnamed || keeps_unconsumed);
+            for want in wanted
+                .iter()
+                .filter(|want| want.state == state_id)
+                .filter(|want| !(plain && want.consumed.is_empty()))
+            {
+                if let Some(reason) = &stopped {
+                    sink.state(want, Err(reason.clone()));
+                    continue;
+                }
+                if let Some((slot, by)) = ambiguous.first() {
+                    let reason = format!("slot {slot} is updated twice by state {by}");
+                    stopped = Some(format!("a later state is not read ({reason})"));
+                    sink.state(want, Err(reason));
+                    continue;
+                }
+                let projection = at_head && want.consumed.is_empty();
+                *decoder.prior.borrow_mut() = sink.release(want);
+                let decoded = task(ctx, "its record table", |ctx| {
+                    #[cfg(test)]
+                    decoder.check_state(ctx, |ctx| {
+                        Ok(decoder
+                            .state(ctx, versions, held, found, &want.consumed, !projection)?
+                            .map(StateRecords::stated))
+                    });
+                    decoder.state(ctx, versions, held, found, &want.consumed, !projection)
+                });
+                if let Some(prior) = decoder.prior.take() {
+                    sink.restore(prior);
+                }
+                match decoded {
+                    Ok(records) => {
+                        match (&records, projection) {
+                            (Err(reason), false) => {
+                                stopped = Some(format!("a later state is not read ({reason})"));
+                            }
+                            (Err(reason), true) => unread = Some(reason.clone()),
+                            (Ok(_), _) => {}
+                        }
+                        sink.state(want, records);
+                    }
+                    Err(error) => {
+                        failure = Some(error);
+                        break;
+                    }
+                }
+            }
+        }
+        let complete = walker.finish();
         if let Some(error) = failure {
             return Err(error);
         }
@@ -454,6 +574,832 @@ impl StateReader {
             Some(Err(reason)) => Ok(Err(reason)),
             None => Ok(Err("the history stores no state".to_owned())),
         }
+    }
+
+    fn read_parallel<'a>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        input: &ParallelInput<'a, '_>,
+        (decoder, held, wanted): (&StateDecoder<'a>, &HeadBodies<'_>, &BTreeSet<Want>),
+        sink: &mut dyn Sink,
+        workers: usize,
+    ) -> Result<Result<Read, String>, CodecError> {
+        struct PlannedItem {
+            undo_indices: Vec<usize>,
+            want: Want,
+            projection: bool,
+            charge: usize,
+            needs_revs: bool,
+            rev_len: usize,
+        }
+        struct PlannedSegment {
+            start_versions: SlotVersions,
+            first_seq: u64,
+            items: Vec<PlannedItem>,
+        }
+        enum PostStop {
+            RevExhausted {
+                want: Want,
+                reason: String,
+            },
+            State {
+                want: Want,
+                revs: Option<(i64, Revisions)>,
+                reason: String,
+                projection: bool,
+                exhaust_work: bool,
+            },
+        }
+        enum SegmentItemOutcome {
+            Full(Result<Box<StateRecords>, String>, Option<(i64, Revisions)>),
+            Compact(CompactStep, Option<(i64, Revisions)>),
+        }
+        struct SegmentOutput {
+            items: Vec<SegmentItemOutcome>,
+        }
+        struct DecoderFactory<'a> {
+            blob: &'a Blob<'a>,
+            prefix: &'a str,
+            header: &'a cadmpeg_asm::kernel_header::KernelHeader,
+            subtypes: &'a cadmpeg_asm::nurbs::toks::SubtypeTable,
+            archive: &'a crate::history_records::archive::HistoricalRecordArchive,
+            tolerances: &'a Tolerances,
+        }
+        impl DecoderFactory<'_> {
+            fn make<'b>(&'b self, budget: &'b WorkBudget, seq: u64) -> StateDecoder<'b> {
+                StateDecoder {
+                    blob: self.blob,
+                    prefix: self.prefix,
+                    header: self.header,
+                    carriers: cadmpeg_asm::brep::carriers::StreamCarriers::new(self.subtypes),
+                    archive: self.archive,
+                    tolerances: self.tolerances,
+                    budget,
+                    table: std::cell::RefCell::default(),
+                    patch: std::cell::RefCell::default(),
+                    prior: std::cell::RefCell::default(),
+                    sequence: std::cell::Cell::new(seq),
+                    #[cfg(test)]
+                    last: std::cell::RefCell::default(),
+                    #[cfg(test)]
+                    shadow: std::cell::Cell::new(None),
+                }
+            }
+        }
+        let &ParallelInput {
+            states,
+            active_count,
+            archived_ids,
+            subtypes,
+        } = input;
+        let factory = DecoderFactory {
+            blob: decoder.blob,
+            prefix: held.prefix,
+            header: decoder.header,
+            subtypes,
+            archive: decoder.archive,
+            tolerances: &self.tolerances,
+        };
+
+        let head_decoder = factory.make(&self.work, 0);
+        let wave_width = workers.max(2);
+        let seg_min = if active_count <= 20_000 { 2 } else { 6 };
+        let seg_size = (wanted.len() / (2 * wave_width)).clamp(seg_min, 16);
+        let wanted_states: FastSet<i64> = wanted.iter().map(|want| want.state).collect();
+        let mut state_want_counts: FastMap<i64, usize> = FastMap::default();
+        for want in wanted {
+            *state_want_counts.entry(want.state).or_default() += 1;
+        }
+        let mut revisions = FastSet::default();
+        let mut head = None::<Result<(i64, Head), String>>;
+        let mut stopped = None::<String>;
+        let mut undone = None::<usize>;
+        let mut unread = None::<String>;
+        let mut ambiguous = Ambiguous::default();
+        let mut planned_work = self.work.remaining();
+        let mut next_seq = 0_u64;
+        let mut walker = EntityVersionWalker::<cadmpeg_ir::index::FastBuildHasher>::new(
+            states,
+            active_count,
+            archived_ids,
+        );
+
+        if let Some(index) = walker.next_step() {
+            let versions = walker.versions();
+            undone = Some(index);
+            let state_id = states[index].state_id;
+            if self.work.charge_by(versions.len()) {
+                revisions.insert(state_id);
+                let revs = Revisions::from_slot_versions(versions);
+                sink.revisions(state_id, revs);
+                match task(ctx, "its head", |ctx| {
+                    head_decoder.head(ctx, versions, held)
+                }) {
+                    Ok(found) => {
+                        head = Some(found.map(|(found, records)| {
+                            sink.head(records.records, records.sequence);
+                            next_seq = head_decoder.sequence.get();
+                            (state_id, found)
+                        }));
+                    }
+                    Err(error) => {
+                        return Err(error);
+                    }
+                }
+                planned_work = self.work.remaining();
+                if let Some(Ok((head_id, found))) = &head {
+                    let at_head = held.projected() && state_id == *head_id;
+                    let keeps_unnamed = held.unnamed && !found.unnamed.is_empty();
+                    let keeps_unconsumed = held
+                        .unconsumed
+                        .iter()
+                        .any(|key| found.consumed.contains_key(key));
+                    let plain = at_head && !(keeps_unnamed || keeps_unconsumed);
+                    for want in wanted
+                        .iter()
+                        .filter(|want| want.state == state_id)
+                        .filter(|want| !(plain && want.consumed.is_empty()))
+                    {
+                        if let Some(reason) = &stopped {
+                            sink.state(want, Err(reason.clone()));
+                            continue;
+                        }
+                        if let Some((slot, by)) = ambiguous.first() {
+                            let reason = format!("slot {slot} is updated twice by state {by}");
+                            stopped = Some(format!("a later state is not read ({reason})"));
+                            sink.state(want, Err(reason));
+                            continue;
+                        }
+                        let projection = at_head && want.consumed.is_empty();
+                        *head_decoder.prior.borrow_mut() = sink.release(want);
+                        let mut records = task(ctx, "its record table", |attempt| {
+                            head_decoder.state(
+                                attempt,
+                                versions,
+                                held,
+                                found,
+                                &want.consumed,
+                                !projection,
+                            )
+                        });
+                        if let Some(prior) = head_decoder.prior.take() {
+                            sink.restore(prior);
+                        }
+                        planned_work = self.work.remaining();
+                        next_seq = head_decoder.sequence.get();
+                        match records {
+                            Ok(ref mut rec) => {
+                                if matches!((&*rec, projection), (Err(_), false)) {
+                                    if let Err(reason) = rec {
+                                        stopped =
+                                            Some(format!("a later state is not read ({reason})"));
+                                    }
+                                } else if matches!((&*rec, projection), (Err(_), true)) {
+                                    if let Err(reason) = rec {
+                                        unread = Some(reason.clone());
+                                    }
+                                }
+                                sink.state(want, std::mem::replace(rec, Err(String::new())));
+                            }
+                            Err(error) => {
+                                return Err(error);
+                            }
+                        }
+                    }
+                }
+            } else {
+                head = Some(Err("the state revision work bound is reached".to_owned()));
+            }
+        }
+
+        let Some(Ok((head_id, found))) = head else {
+            if head.is_some() {
+                while !sink.done() {
+                    let Some(index) = walker.next_step() else {
+                        break;
+                    };
+                    let versions = walker.versions();
+                    let state_id = states[index].state_id;
+                    if wanted_states.contains(&state_id) && !revisions.contains(&state_id) {
+                        if self.work.charge_by(versions.len()) {
+                            revisions.insert(state_id);
+                            sink.revisions(state_id, Revisions::from_slot_versions(versions));
+                        } else {
+                            let reason = "the state revision work bound is reached".to_owned();
+                            for want in wanted.iter().filter(|want| want.state == state_id) {
+                                sink.state(want, Err(reason.clone()));
+                            }
+                        }
+                    }
+                }
+            }
+            let complete = walker.finish();
+            if !complete {
+                return Ok(Err("the walk of its states is incomplete".to_owned()));
+            }
+            return match head {
+                Some(Err(reason)) => Ok(Err(reason)),
+                _ => Ok(Err("the history stores no state".to_owned())),
+            };
+        };
+
+        let mut pending_undos = Vec::new();
+        let mut current_start_versions = None::<SlotVersions>;
+        let mut current_items: Vec<PlannedItem> = Vec::new();
+        let mut current_first_seq = 0_u64;
+        let mut post_stop: Vec<PostStop> = Vec::new();
+        let mut stop_emitting = false;
+        let mut walker_exhausted = false;
+        let mut fell_back_to_serial = false;
+        let mut commit_stopped = None::<String>;
+
+        let run_serial_segment = |seg: &PlannedSegment,
+                                  sink: &mut dyn Sink,
+                                  commit_stopped: &mut Option<String>,
+                                  unread: &mut Option<String>|
+         -> Result<(), CodecError> {
+            let serial_decoder = factory.make(&self.work, seg.first_seq);
+            let mut versions = seg.start_versions.clone();
+            for item in &seg.items {
+                if sink.done() {
+                    break;
+                }
+                for &later in &item.undo_indices {
+                    versions.apply_undo(&states[later]);
+                    serial_decoder.table.borrow_mut().undo(&states[later]);
+                }
+                if item.needs_revs {
+                    if !self.work.charge_by(item.rev_len) {
+                        let reason = "the state revision work bound is reached".to_owned();
+                        *commit_stopped = Some(reason.clone());
+                        sink.state(&item.want, Err(reason));
+                        break;
+                    }
+                    sink.revisions(item.want.state, Revisions::from_slot_versions(&versions));
+                }
+                if let Some(reason) = commit_stopped {
+                    sink.state(&item.want, Err(reason.clone()));
+                    continue;
+                }
+                *serial_decoder.prior.borrow_mut() = sink.release(&item.want);
+                let decoded = task(ctx, "its record table", |attempt| {
+                    serial_decoder.state(
+                        attempt,
+                        &versions,
+                        held,
+                        &found,
+                        &item.want.consumed,
+                        !item.projection,
+                    )
+                });
+                if let Some(prior) = serial_decoder.prior.take() {
+                    sink.restore(prior);
+                }
+                let records = decoded?;
+                if item.projection {
+                    if let Err(reason) = &records {
+                        *unread = Some(reason.clone());
+                    }
+                } else if let Err(reason) = &records {
+                    *commit_stopped = Some(format!("a later state is not read ({reason})"));
+                }
+                sink.state(&item.want, records);
+            }
+            Ok(())
+        };
+
+        let run_segment = |local_ctx: &DecodeContext<'_>,
+                           seg: &PlannedSegment,
+                           compactor: Option<&dyn StepCompactor>|
+         -> Option<SegmentOutput> {
+            let noop_budget = WorkBudget::new(usize::MAX);
+            let local_decoder = factory.make(&noop_budget, seg.first_seq);
+            let mut versions = seg.start_versions.clone();
+            let mut outcomes: Vec<SegmentItemOutcome> = Vec::with_capacity(seg.items.len());
+            let mut seg_stopped: Option<String> = None;
+            let mut prev_state: Option<StateRecords> = None;
+            let mut changed_slots = Vec::<i64>::new();
+            let mut before_revs = Vec::<(i64, Option<i64>)>::new();
+            for i in 0..seg.items.len() {
+                let item = &seg.items[i];
+                if let Some(reason) = &seg_stopped {
+                    prev_state = None;
+                    outcomes.push(SegmentItemOutcome::Full(Err(reason.clone()), None));
+                    continue;
+                }
+                let can_compact_curr = i > 0
+                    && !seg.items[i - 1].projection
+                    && !item.projection
+                    && prev_state.is_some()
+                    && compactor.is_some_and(|c| c.can_compact(&seg.items[i - 1].want, &item.want));
+                let mut changed = Slots::default();
+                if can_compact_curr && !item.undo_indices.is_empty() {
+                    changed_slots.clear();
+                    for &later in &item.undo_indices {
+                        for change in &states[later].changes {
+                            if let Some(slot) = change.new_ref().or_else(|| change.old_ref()) {
+                                changed_slots.push(slot);
+                            }
+                        }
+                    }
+                    changed_slots.sort_unstable();
+                    changed_slots.dedup();
+                    before_revs.clear();
+                    before_revs
+                        .extend(changed_slots.iter().map(|&slot| (slot, versions.get(slot))));
+                    for &later in &item.undo_indices {
+                        versions.apply_undo(&states[later]);
+                        local_decoder.table.borrow_mut().undo(&states[later]);
+                    }
+                    for &(slot, before_rev) in &before_revs {
+                        if let Some(after_rev) = versions.get(slot) {
+                            if Some(after_rev) != before_rev {
+                                changed.insert(slot);
+                            }
+                        }
+                    }
+                } else {
+                    for &later in &item.undo_indices {
+                        versions.apply_undo(&states[later]);
+                        local_decoder.table.borrow_mut().undo(&states[later]);
+                    }
+                }
+                let prev_seq = prev_state.as_ref().map_or(0, |prev| prev.sequence);
+                if let Some(prev_rec) = prev_state.take() {
+                    *local_decoder.prior.borrow_mut() = Some(prev_rec);
+                }
+                let decoded = task(local_ctx, "its record table", |attempt| {
+                    local_decoder.state(
+                        attempt,
+                        &versions,
+                        held,
+                        &found,
+                        &item.want.consumed,
+                        false,
+                    )
+                });
+                let restored_prev = local_decoder.prior.borrow_mut().take();
+                let next_will_compact = i + 1 < seg.items.len()
+                    && !item.projection
+                    && !seg.items[i + 1].projection
+                    && compactor.is_some_and(|c| c.can_compact(&item.want, &seg.items[i + 1].want));
+                let multi_use = state_want_counts
+                    .get(&item.want.state)
+                    .copied()
+                    .unwrap_or(0)
+                    > 1;
+                let need_full_revs =
+                    item.needs_revs && (!can_compact_curr || !next_will_compact || multi_use);
+                match decoded {
+                    Ok(Ok(mut records)) => {
+                        if can_compact_curr {
+                            if let Some(compactor) = compactor {
+                                let step_revs = StepRevisions::Delta {
+                                    changed: &changed,
+                                    after: &versions,
+                                    active_count,
+                                    revision_charge: item.rev_len,
+                                };
+                                let mut step = compactor.compact_step(
+                                    restored_prev.as_ref(),
+                                    prev_seq,
+                                    &mut records,
+                                    step_revs,
+                                );
+                                drop(restored_prev);
+                                let step_revs_out = need_full_revs.then(|| {
+                                    (item.want.state, Revisions::from_slot_versions(&versions))
+                                });
+                                if step.outcome.is_ok() {
+                                    if next_will_compact {
+                                        prev_state = Some(records);
+                                    } else {
+                                        if i + 1 < seg.items.len() {
+                                            prev_state = Some(prior_for_patch(&records));
+                                        }
+                                        step.records = Some(Box::new(records));
+                                    }
+                                }
+                                outcomes.push(SegmentItemOutcome::Compact(step, step_revs_out));
+                                continue;
+                            }
+                        }
+                        drop(restored_prev);
+                        records.prior = None;
+                        if i + 1 < seg.items.len() {
+                            prev_state = Some(prior_for_patch(&records));
+                        }
+                        let item_revs = need_full_revs
+                            .then(|| (item.want.state, Revisions::from_slot_versions(&versions)));
+                        outcomes.push(SegmentItemOutcome::Full(Ok(Box::new(records)), item_revs));
+                    }
+                    Ok(Err(reason)) => {
+                        drop(restored_prev);
+                        if !item.projection {
+                            seg_stopped = Some(format!("a later state is not read ({reason})"));
+                        }
+                        let item_revs = item
+                            .needs_revs
+                            .then(|| (item.want.state, Revisions::from_slot_versions(&versions)));
+                        outcomes.push(SegmentItemOutcome::Full(Err(reason), item_revs));
+                    }
+                    Err(_) => return None,
+                }
+            }
+            if local_ctx.resource_refusal().is_some() {
+                return None;
+            }
+            Some(SegmentOutput { items: outcomes })
+        };
+
+        while !sink.done()
+            && !fell_back_to_serial
+            && ((!stop_emitting && !walker_exhausted) || !current_items.is_empty())
+        {
+            let mut wave_segments: Vec<PlannedSegment> = Vec::with_capacity(wave_width);
+            while wave_segments.len() < wave_width && !stop_emitting {
+                let Some(index) = walker.next_step() else {
+                    walker_exhausted = true;
+                    break;
+                };
+                let versions = walker.versions();
+                if let Some(later) = undone.replace(index) {
+                    ambiguous.undo(&states[later]);
+                    pending_undos.push(later);
+                }
+                let state_id = states[index].state_id;
+                let mut item_needs_revs = false;
+                let mut stop_revs = None::<(i64, Revisions)>;
+                let needs_revs =
+                    wanted_states.contains(&state_id) && !revisions.contains(&state_id);
+                if needs_revs {
+                    if planned_work < versions.len() {
+                        let reason = "the state revision work bound is reached".to_owned();
+                        stopped = Some(reason.clone());
+                        for want in wanted.iter().filter(|want| want.state == state_id) {
+                            post_stop.push(PostStop::RevExhausted {
+                                want: want.clone(),
+                                reason: reason.clone(),
+                            });
+                        }
+                        stop_emitting = true;
+                        break;
+                    }
+                    planned_work -= versions.len();
+                    revisions.insert(state_id);
+                    item_needs_revs = true;
+                }
+                let at_head = held.projected() && state_id == head_id;
+                let keeps_unnamed = held.unnamed && !found.unnamed.is_empty();
+                let keeps_unconsumed = held
+                    .unconsumed
+                    .iter()
+                    .any(|key| found.consumed.contains_key(key));
+                let plain = at_head && !(keeps_unnamed || keeps_unconsumed);
+                for want in wanted
+                    .iter()
+                    .filter(|want| want.state == state_id)
+                    .filter(|want| !(plain && want.consumed.is_empty()))
+                {
+                    let mut take_stop_revs =
+                        || {
+                            if !item_needs_revs {
+                                return None;
+                            }
+                            item_needs_revs = false;
+                            Some(stop_revs.take().unwrap_or_else(|| {
+                                (state_id, Revisions::from_slot_versions(versions))
+                            }))
+                        };
+                    if let Some(reason) = &stopped {
+                        post_stop.push(PostStop::State {
+                            want: want.clone(),
+                            revs: take_stop_revs(),
+                            reason: reason.clone(),
+                            projection: at_head && want.consumed.is_empty(),
+                            exhaust_work: false,
+                        });
+                        continue;
+                    }
+                    if let Some((slot, by)) = ambiguous.first() {
+                        let reason = format!("slot {slot} is updated twice by state {by}");
+                        stopped = Some(format!("a later state is not read ({reason})"));
+                        post_stop.push(PostStop::State {
+                            want: want.clone(),
+                            revs: take_stop_revs(),
+                            reason,
+                            projection: at_head && want.consumed.is_empty(),
+                            exhaust_work: false,
+                        });
+                        continue;
+                    }
+                    let projection = at_head && want.consumed.is_empty();
+                    let charge = if projection { 0 } else { versions.len() };
+                    if charge > planned_work {
+                        let reason = "the state work bound is reached".to_owned();
+                        if projection {
+                            unread = Some(reason.clone());
+                        } else {
+                            stopped = Some(format!("a later state is not read ({reason})"));
+                        }
+                        post_stop.push(PostStop::State {
+                            want: want.clone(),
+                            revs: take_stop_revs(),
+                            reason,
+                            projection,
+                            exhaust_work: true,
+                        });
+                        continue;
+                    }
+                    planned_work -= charge;
+                    let undo_indices = if current_items.is_empty() {
+                        current_start_versions = Some(versions.clone());
+                        current_first_seq = next_seq;
+                        pending_undos.clear();
+                        Vec::new()
+                    } else {
+                        std::mem::take(&mut pending_undos)
+                    };
+                    next_seq += 1;
+                    current_items.push(PlannedItem {
+                        undo_indices,
+                        want: want.clone(),
+                        projection,
+                        charge,
+                        needs_revs: item_needs_revs,
+                        rev_len: versions.len(),
+                    });
+                    item_needs_revs = false;
+                    if current_items.len() >= seg_size {
+                        if let Some(start_versions) = current_start_versions.take() {
+                            wave_segments.push(PlannedSegment {
+                                start_versions,
+                                first_seq: current_first_seq,
+                                items: std::mem::take(&mut current_items),
+                            });
+                        }
+                    }
+                }
+            }
+            if wave_segments.len() < wave_width && (stop_emitting || walker_exhausted) {
+                if let Some(start_versions) = current_start_versions.take() {
+                    wave_segments.push(PlannedSegment {
+                        start_versions,
+                        first_seq: current_first_seq,
+                        items: std::mem::take(&mut current_items),
+                    });
+                }
+            }
+            if wave_segments.is_empty() {
+                break;
+            }
+            let wave_wants: Vec<&Want> = wave_segments
+                .iter()
+                .flat_map(|seg| seg.items.iter().map(|item| &item.want))
+                .collect();
+            let compactor = sink.step_compactor(&wave_wants);
+            let forks = ctx.fork_each(wave_width, &wave_segments, |local, seg| {
+                run_segment(local, seg, compactor.as_deref())
+            });
+            drop(compactor);
+            let forks_len = forks.len();
+            let mut committed_in_wave = 0_usize;
+            let mut wave_aborted = false;
+            for (seg, fork) in wave_segments.iter().zip(forks) {
+                if sink.done() {
+                    break;
+                }
+                if !ctx.commit_fork(&fork) {
+                    wave_aborted = true;
+                    break;
+                }
+                for (item, outcome) in seg.items.iter().zip(fork.value.items) {
+                    if sink.done() {
+                        break;
+                    }
+                    let item_revs = match &outcome {
+                        SegmentItemOutcome::Full(_, revs)
+                        | SegmentItemOutcome::Compact(_, revs) => revs,
+                    };
+                    if item.needs_revs {
+                        if !self.work.charge_by(item.rev_len) {
+                            sink.state(
+                                &item.want,
+                                Err("the state revision work bound is reached".to_owned()),
+                            );
+                            commit_stopped =
+                                Some("the state revision work bound is reached".to_owned());
+                            break;
+                        }
+                        if let Some((sid, revs)) = item_revs {
+                            sink.revisions(*sid, revs.clone());
+                        }
+                    }
+                    if let Some(reason) = &commit_stopped {
+                        sink.state(&item.want, Err(reason.clone()));
+                        continue;
+                    }
+                    if item.charge != 0 && !self.work.charge_by(item.charge) {
+                        let reason = "the state work bound is reached".to_owned();
+                        if item.projection {
+                            unread = Some(reason.clone());
+                        } else {
+                            commit_stopped = Some(format!("a later state is not read ({reason})"));
+                        }
+                        sink.state(&item.want, Err(reason));
+                        continue;
+                    }
+                    match outcome {
+                        SegmentItemOutcome::Full(outcome, _) => {
+                            let outcome = outcome.map(|records| *records);
+                            match (&outcome, item.projection) {
+                                (Err(reason), false) => {
+                                    commit_stopped =
+                                        Some(format!("a later state is not read ({reason})"));
+                                }
+                                (Err(reason), true) => unread = Some(reason.clone()),
+                                (Ok(_), _) => {}
+                            }
+                            sink.state(&item.want, outcome);
+                        }
+                        SegmentItemOutcome::Compact(step, _) => {
+                            sink.commit_compact_step(&item.want, step);
+                        }
+                    }
+                }
+                committed_in_wave += 1;
+            }
+            if wave_aborted || forks_len < wave_segments.len() {
+                for seg in &wave_segments[committed_in_wave..] {
+                    if sink.done() {
+                        break;
+                    }
+                    run_serial_segment(seg, sink, &mut commit_stopped, &mut unread)?;
+                }
+                if let Some(start_versions) = current_start_versions.take() {
+                    if !sink.done() {
+                        let rem = PlannedSegment {
+                            start_versions,
+                            first_seq: current_first_seq,
+                            items: std::mem::take(&mut current_items),
+                        };
+                        run_serial_segment(&rem, sink, &mut commit_stopped, &mut unread)?;
+                    }
+                }
+                fell_back_to_serial = true;
+            }
+        }
+
+        if fell_back_to_serial && !sink.done() && !stop_emitting && !walker_exhausted {
+            let tail_decoder = factory.make(&self.work, next_seq);
+            while !sink.done() {
+                let Some(index) = walker.next_step() else {
+                    break;
+                };
+                let versions = walker.versions();
+                if let Some(later) = undone.replace(index) {
+                    ambiguous.undo(&states[later]);
+                    tail_decoder.table.borrow_mut().undo(&states[later]);
+                }
+                let state_id = states[index].state_id;
+                if wanted_states.contains(&state_id) && !revisions.contains(&state_id) {
+                    if !self.work.charge_by(versions.len()) {
+                        let reason = "the state revision work bound is reached".to_owned();
+                        commit_stopped = Some(reason.clone());
+                        for want in wanted.iter().filter(|want| want.state == state_id) {
+                            sink.state(want, Err(reason.clone()));
+                        }
+                        continue;
+                    }
+                    revisions.insert(state_id);
+                    sink.revisions(state_id, Revisions::from_slot_versions(versions));
+                }
+                let at_head = held.projected() && state_id == head_id;
+                let keeps_unnamed = held.unnamed && !found.unnamed.is_empty();
+                let keeps_unconsumed = held
+                    .unconsumed
+                    .iter()
+                    .any(|key| found.consumed.contains_key(key));
+                let plain = at_head && !(keeps_unnamed || keeps_unconsumed);
+                for want in wanted
+                    .iter()
+                    .filter(|want| want.state == state_id)
+                    .filter(|want| !(plain && want.consumed.is_empty()))
+                {
+                    if let Some(reason) = &commit_stopped {
+                        sink.state(want, Err(reason.clone()));
+                        continue;
+                    }
+                    if let Some((slot, by)) = ambiguous.first() {
+                        let reason = format!("slot {slot} is updated twice by state {by}");
+                        commit_stopped = Some(format!("a later state is not read ({reason})"));
+                        sink.state(want, Err(reason));
+                        continue;
+                    }
+                    let projection = at_head && want.consumed.is_empty();
+                    *tail_decoder.prior.borrow_mut() = sink.release(want);
+                    let decoded = task(ctx, "its record table", |attempt| {
+                        tail_decoder.state(
+                            attempt,
+                            versions,
+                            held,
+                            &found,
+                            &want.consumed,
+                            !projection,
+                        )
+                    });
+                    if let Some(prior) = tail_decoder.prior.take() {
+                        sink.restore(prior);
+                    }
+                    let records = decoded?;
+                    if projection {
+                        if let Err(reason) = &records {
+                            unread = Some(reason.clone());
+                        }
+                    } else if let Err(reason) = &records {
+                        commit_stopped = Some(format!("a later state is not read ({reason})"));
+                    }
+                    sink.state(want, records);
+                }
+            }
+        }
+
+        let complete = walker.finish();
+        if !complete {
+            return Ok(Err("the walk of its states is incomplete".to_owned()));
+        }
+        if !sink.done() {
+            for stopped_item in post_stop {
+                if sink.done() {
+                    break;
+                }
+                match stopped_item {
+                    PostStop::RevExhausted { want, reason } => {
+                        self.work.exhaust();
+                        sink.state(&want, Err(reason));
+                        break;
+                    }
+                    PostStop::State {
+                        want,
+                        revs,
+                        reason,
+                        projection,
+                        exhaust_work,
+                    } => {
+                        if let Some((sid, revs)) = revs {
+                            if !self.work.charge_by(revs.len()) {
+                                sink.state(
+                                    &want,
+                                    Err("the state revision work bound is reached".to_owned()),
+                                );
+                                break;
+                            }
+                            sink.revisions(sid, revs);
+                        }
+                        if let Some(reason) = &commit_stopped {
+                            sink.state(&want, Err(reason.clone()));
+                            continue;
+                        }
+                        if exhaust_work {
+                            self.work.exhaust();
+                        }
+                        if projection {
+                            unread = Some(reason.clone());
+                        } else {
+                            commit_stopped = Some(format!("a later state is not read ({reason})"));
+                        }
+                        sink.state(&want, Err(reason));
+                    }
+                }
+            }
+        }
+
+        Ok(Ok(Read {
+            head: head_id,
+            head_consumed: found.consumed,
+            head_unnamed: found.unnamed,
+            head_unread: unread,
+        }))
+    }
+}
+
+struct ParallelInput<'a, 'b> {
+    states: &'b [DeltaStateView<'a>],
+    active_count: i64,
+    archived_ids: &'b [i64],
+    subtypes: &'b cadmpeg_asm::nurbs::toks::SubtypeTable,
+}
+
+fn prior_for_patch(state: &StateRecords) -> StateRecords {
+    StateRecords {
+        records: state.records.clone(),
+        projected_ends: state.projected_ends,
+        unknowns: Vec::new(),
+        notes: Vec::new(),
+        helix_axes_assumed: state.helix_axes_assumed,
+        sequence: state.sequence,
+        dirty: None,
+        prior: None,
     }
 }
 
@@ -475,11 +1421,11 @@ struct StateDecoder<'a> {
     header: &'a cadmpeg_asm::kernel_header::KernelHeader,
     /// The carriers that the decoded states share.
     carriers: cadmpeg_asm::brep::carriers::StreamCarriers<'a>,
-    archive: &'a super::HistoricalRecordArchive,
+    archive: &'a crate::history_records::archive::HistoricalRecordArchive,
     tolerances: &'a Tolerances,
     budget: &'a WorkBudget,
     /// The record table of the last state the walk decoded.
-    table: std::cell::RefCell<table::RecordTable>,
+    table: std::cell::RefCell<table::RecordTable<'a>>,
     /// What the records of the last decoded state leave for the next.
     patch: std::cell::RefCell<Option<patch::Patch>>,
     /// The records of the last decoded state, which the sink gave back for
@@ -511,7 +1457,7 @@ impl StateDecoder<'_> {
     fn head(
         &self,
         ctx: &DecodeContext<'_>,
-        versions: &super::binding::FastMap<i64, i64>,
+        versions: &SlotVersions,
         held: &HeadBodies<'_>,
     ) -> Result<Result<(Head, StateRecords), String>, CodecError> {
         let current = held.current;
@@ -578,7 +1524,7 @@ impl StateDecoder<'_> {
     fn state(
         &self,
         ctx: &DecodeContext<'_>,
-        versions: &super::binding::FastMap<i64, i64>,
+        versions: &SlotVersions,
         held: &HeadBodies<'_>,
         head: &Head,
         consumed: &BTreeSet<u64>,
@@ -631,7 +1577,7 @@ impl StateDecoder<'_> {
     fn brep(
         &self,
         ctx: &DecodeContext<'_>,
-        versions: &super::binding::FastMap<i64, i64>,
+        versions: &SlotVersions,
         charge: bool,
     ) -> Result<Result<(AsmBrep, Option<Origins>), String>, CodecError> {
         #[cfg(test)]
@@ -642,26 +1588,42 @@ impl StateDecoder<'_> {
             return Ok(Err("the state work bound is reached".to_owned()));
         }
         let mut patched = self.table.borrow_mut();
-        let table = patched.records(versions, self.archive);
+        let table_delta = patched.records_and_changes(versions, self.archive);
         #[cfg(test)]
-        let fresh = super::history_bodies::materialize_hashed_table(versions, self.archive);
+        let hashed = versions
+            .iter()
+            .collect::<crate::history_records::fast_map::FastMap<i64, i64>>();
+        #[cfg(test)]
+        let fresh = super::history_bodies::materialize_hashed_table(&hashed, self.archive);
         #[cfg(test)]
         assert_eq!(
-            table.map(|table| table.iter().map(table::Identity::of).collect::<Vec<_>>()),
+            table_delta.as_ref().map(|(table, _)| table
+                .iter()
+                .copied()
+                .map(table::Identity::of)
+                .collect::<Vec<_>>()),
             fresh
                 .as_ref()
-                .map(|fresh| fresh.iter().map(table::Identity::of).collect()),
+                .map(|fresh| fresh.iter().copied().map(table::Identity::of).collect()),
             "a patched record table differs from the table of its revisions"
         );
         #[cfg(test)]
-        let table = match self.shadow.get() {
-            Some(Decode::Model) => fresh.as_deref(),
-            _ => table,
+        let (table, delta) = match self.shadow.get() {
+            Some(Decode::Model) => match fresh.as_deref() {
+                Some(t) => (t, TableDelta::Full),
+                None => return Ok(Err("its record table is incomplete".to_owned())),
+            },
+            _ => match table_delta {
+                Some(td) => td,
+                None => return Ok(Err("its record table is incomplete".to_owned())),
+            },
         };
-        let Some(table) = table else {
+        #[cfg(not(test))]
+        let Some((table, delta)) = table_delta
+        else {
             return Ok(Err("its record table is incomplete".to_owned()));
         };
-        let decoded = self.by_unit(ctx, table);
+        let decoded = self.by_unit(ctx, table, delta);
         self.carriers.end_table();
         match decoded {
             Ok(decoded) => Ok(Ok(decoded)),
@@ -677,7 +1639,8 @@ impl StateDecoder<'_> {
     fn by_unit(
         &self,
         ctx: &DecodeContext<'_>,
-        table: &[cadmpeg_asm::sab::Record],
+        table: &[&cadmpeg_asm::sab::Record],
+        delta: TableDelta<'_>,
     ) -> Result<(AsmBrep, Option<Origins>), CodecError> {
         #[cfg(test)]
         if let Some(Decode::Model) = self.shadow.get() {
@@ -694,31 +1657,60 @@ impl StateDecoder<'_> {
         let mut patch = self.patch.borrow_mut();
         let units = &mut patch.get_or_insert_with(patch::Patch::default).units;
         let arena = DecodeArena::new();
-        let attempt = ctx.checkpoint().resume(&arena);
-        let decoded = units.decode(
-            &attempt,
-            table,
-            Source {
-                bytes: self.blob.bytes,
-                header: Some(self.header),
-                carriers: &self.carriers,
-                stream: self.blob.stream,
-                format: crate::ids::ID_FORMAT,
-            },
-        );
-        if let Ok(decoded) = decoded {
-            if attempt.resource_refusal().is_none() && ctx.accept_trace(&attempt.take_trace()) {
-                let Decoded { graph, origins } = decoded;
-                crate::brep::check_links(
-                    graph
-                        .attributes
-                        .iter()
-                        .zip(&origins.attributes)
-                        .filter(|(_, origin)| **origin == NEW)
-                        .map(|(attribute, _)| attribute),
-                )?;
-                return Ok((graph, Some(origins)));
+        let decoded = ctx.try_transaction(&arena, |attempt| {
+            units.decode_delta(
+                attempt,
+                table,
+                delta,
+                Source {
+                    bytes: self.blob.bytes,
+                    header: Some(self.header),
+                    carriers: &self.carriers,
+                    stream: self.blob.stream,
+                    format: crate::ids::ID_FORMAT,
+                },
+            )
+        });
+        if let Ok(Decoded { graph, origins }) = decoded {
+            match &origins.attributes {
+                ArenaOrigins::Identity(_) => {}
+                ArenaOrigins::PrefixIdentity {
+                    prefix_len,
+                    segments,
+                    ..
+                } => {
+                    let mut cursor = cadmpeg_core::decode::index_from_u32(*prefix_len);
+                    for seg in segments {
+                        match seg {
+                            TailSegment::Copy { len, .. } => {
+                                cursor += cadmpeg_core::decode::index_from_u32(*len);
+                            }
+                            TailSegment::Rows(tail) => {
+                                let end = cursor + tail.len();
+                                crate::brep::check_links(
+                                    graph.attributes[cursor..end]
+                                        .iter()
+                                        .zip(tail)
+                                        .filter(|(_, origin)| **origin == NEW)
+                                        .map(|(attribute, _)| attribute),
+                                )?;
+                                cursor = end;
+                            }
+                        }
+                    }
+                }
+                ArenaOrigins::Full(vec) => {
+                    crate::brep::check_links(
+                        graph
+                            .attributes
+                            .iter()
+                            .zip(vec)
+                            .filter(|(_, origin)| **origin == NEW)
+                            .map(|(attribute, _)| attribute),
+                    )?;
+                }
             }
+            return Ok((graph, Some(origins)));
         }
         *units = StreamUnits::new();
         crate::brep::decode_state(
@@ -790,14 +1782,15 @@ impl StateDecoder<'_> {
         sequence: u64,
     ) -> Option<patch::Patched> {
         let arena = DecodeArena::new();
-        let attempt = ctx.checkpoint().resume(&arena);
-        let patched = patch
-            .records(&attempt, self, asm, origins, kept, sequence)
-            .ok()?;
-        if attempt.resource_refusal().is_none() && ctx.accept_trace(&attempt.take_trace()) {
-            return Some(patched);
+        let mut patched = None;
+        let result = ctx.try_transaction(&arena, |attempt| {
+            patched = Some(patch.records(attempt, self, asm, origins, kept, sequence)?);
+            Ok::<_, CodecError>(())
+        });
+        if result.is_ok() {
+            return patched;
         }
-        if let Some(records) = patched.restore() {
+        if let Some(records) = patched?.restore() {
             *self.prior.borrow_mut() = Some(records);
         }
         None
@@ -819,24 +1812,21 @@ impl StateDecoder<'_> {
         }
         let mut scratch = CadIr::empty();
         scratch.tolerances = *self.tolerances;
-        let remainder = cadmpeg_asm::brep::transfer::transfer_into_ir(
-            ctx,
-            &mut scratch,
-            cadmpeg_ir::codec_id!("f3d"),
-            brep.asm,
-        )
-        .map(|(_, remainder)| remainder);
+        let attributes = brep.asm.attributes.len();
         let mut notes = Vec::new();
-        let admitted = remainder.and_then(|remainder| {
-            geometry_admission::admit_noted(ctx, &mut scratch, &mut notes)
-                .map(|projected| (remainder.unknowns, projected))
-        });
+        let admitted = cadmpeg_asm::brep::transfer::transfer_state_geometry(
+            ctx,
+            &mut scratch.geometry,
+            &mut brep.asm,
+            attributes,
+        )
+        .and_then(|()| geometry_admission::admit_noted(ctx, &mut scratch, &mut notes));
         match admitted {
-            Ok((unknowns, projected_ends)) => {
+            Ok(projected_ends) => {
                 let records = StateRecords {
                     records: scratch.geometry,
                     projected_ends,
-                    unknowns,
+                    unknowns: brep.asm.unknowns,
                     notes,
                     helix_axes_assumed,
                     sequence,
@@ -929,10 +1919,13 @@ impl StateDecoder<'_> {
             let refused = local.resource_refusal().is_some();
             (refused, (!refused).then(|| (out, local.usage())))
         };
+        let table_backup = self.table.borrow().clone();
         let prior = self.prior.take();
         let model = run(Decode::Model);
+        *self.table.borrow_mut() = table_backup.clone();
         let patch = self.patch.borrow().clone();
         let state = run(Decode::State);
+        *self.table.borrow_mut() = table_backup;
         *self.patch.borrow_mut() = patch;
         *self.prior.borrow_mut() = prior;
         assert_eq!(
@@ -963,30 +1956,20 @@ struct Ambiguous(BTreeMap<i64, i64>);
 
 impl Ambiguous {
     /// Adds the reversal of the board of `state`, the earliest state undone.
-    fn undo(&mut self, state: &AsmDeltaState) {
+    fn undo(&mut self, state: &DeltaStateView<'_>) {
         let mut updated = BTreeSet::new();
         let mut twice = BTreeSet::new();
-        for change in state
-            .bulletin_boards
-            .iter()
-            .flat_map(|board| &board.changes)
-        {
-            if let AsmEntityChangeKind::Update { new, .. } = change.kind {
+        for &change in &state.changes {
+            if let EntityChange::Update { new, .. } = change {
                 if !updated.insert(new) {
                     twice.insert(new);
                 }
             }
         }
-        for change in state
-            .bulletin_boards
-            .iter()
-            .flat_map(|board| &board.changes)
-        {
-            let slot = match change.kind {
-                AsmEntityChangeKind::Insert { new } | AsmEntityChangeKind::Update { new, .. } => {
-                    new
-                }
-                AsmEntityChangeKind::Delete { old } => old,
+        for &change in &state.changes {
+            let slot = match change {
+                EntityChange::Insert { new } | EntityChange::Update { new, .. } => new,
+                EntityChange::Delete { old } => old,
             };
             if twice.contains(&slot) {
                 self.0.insert(slot, state.state_id);

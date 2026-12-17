@@ -14,6 +14,7 @@ use super::{
 };
 use crate::design::feature_project::form_cages::construction::*;
 
+mod empty_form;
 mod final_boundaries;
 mod reference_groups;
 mod resource_associations;
@@ -23,7 +24,7 @@ mod tracking;
 
 fn form_cage_objects(
     bytes: &[u8],
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
     record: u32,
     owner: u32,
 ) -> Option<Vec<Option<u64>>> {
@@ -35,7 +36,7 @@ fn form_cage_objects(
 
 fn parsed_serializers(
     bytes: &[u8],
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
 ) -> FormCageSerializers {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
@@ -289,7 +290,7 @@ fn serializers_preserve_primary_frame_order() {
 
 fn class_328_form_fixture() -> (
     Vec<u8>,
-    crate::design::decode::sketch::IndexedRecordOffsets,
+    crate::metastream::IndexedRecordOffsets,
     crate::records::feature::scope::DesignParameterScope,
 ) {
     let scope_record = 201;
@@ -1068,11 +1069,34 @@ fn body_construction_with_losses(
     scope: &crate::records::feature::scope::DesignParameterScope,
     cages: &[cadmpeg_ir::SubdSurface],
 ) -> (FormConstruction, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    body_construction_in(
+        bytes,
+        meta,
+        scope,
+        cages,
+        &[FIRST_CAGE_UUID, SECOND_CAGE_UUID],
+        None,
+        &[],
+    )
+}
+
+/// `body_construction_with_losses` over an archive whose active T-spline
+/// entries are `TSpline.<uuid>.tsm` for each of `entries`, with the ordinary
+/// cage-list membership `ordinary`.
+fn body_construction_in(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    cages: &[cadmpeg_ir::SubdSurface],
+    entries: &[&str],
+    ordinary: Option<&FormMembership>,
+    form_scopes: &[crate::records::feature::scope::DesignParameterScope],
+) -> (FormConstruction, Vec<cadmpeg_ir::report::loss::LossNote>) {
     use std::io::{Cursor, Write};
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, stored);
-    for uuid in [FIRST_CAGE_UUID, SECOND_CAGE_UUID] {
+    for uuid in entries {
         archive
             .start_file(
                 format!("FusionAssetName[Active]/TSplines.BlobParts/TSpline.{uuid}.tsm"),
@@ -1115,9 +1139,13 @@ fn body_construction_with_losses(
                 ctx,
                 scan,
                 source,
-                (&types, &serializers),
+                (
+                    &types,
+                    &serializers,
+                    &form_scopes.iter().collect::<Vec<_>>(),
+                ),
                 (&mut facts, &mut groups),
-                None,
+                ordinary.cloned(),
                 &mut losses,
             )?;
             result = Some(

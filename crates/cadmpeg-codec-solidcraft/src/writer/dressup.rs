@@ -2,6 +2,7 @@
 //! Generate edge fillets and chamfers.
 
 use super::lower::Lineage;
+use super::planes::fixed;
 use super::references::{resolve_edge, ResolvedEdge};
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -9,7 +10,9 @@ use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Chamfer, ChamferMeasure, ChamferSize, Fillet, FilletProfile, FilletSet,
     FilletSize,
 };
-use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Picks, Selection, SelectionRule};
+use cadmpeg_ir::design::selection::{
+    Anchor, MemberOrder, PickDomain, Picks, Selection, SelectionRule,
+};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::scalar::{InteriorAngle, PositiveLength};
 use serde_json::{Map, Value};
@@ -69,7 +72,14 @@ fn edges<O: MemberOrder>(
     }
     picks
         .into_iter()
-        .map(|pick| resolve_edge(ir, lineage, pick))
+        .map(|pick| {
+            if pick.context.is_some()
+                || !matches!(pick.domain, None | Some(PickDomain::EdgeInterval { .. }))
+            {
+                return Err(refuse("edge selection context or domain is unsupported"));
+            }
+            resolve_edge(ir, lineage, pick)
+        })
         .collect()
 }
 
@@ -268,7 +278,7 @@ fn faces(
     lineage: &Lineage,
     selection: &cadmpeg_ir::design::selection::SetSelection,
 ) -> Result<Vec<super::references::ResolvedFace>, CodecError> {
-    if selection.at != Anchor::Input || selection.native.is_some() {
+    if selection.at != Anchor::Input {
         return Err(refuse("face selection state is unsupported"));
     }
     let Picks::Named(picks) = &selection.picks else {
@@ -278,6 +288,9 @@ fn faces(
         .as_slice()
         .iter()
         .map(|pick| {
+            if pick.context.is_some() || pick.domain.is_some() {
+                return Err(refuse("face selection context or domain is unsupported"));
+            }
             if !pick
                 .witness
                 .as_ref()
@@ -332,7 +345,6 @@ pub(super) fn shell(
         || value.join.is_some()
         || value.face_meeting.is_some()
         || !value.native_options.is_empty()
-        || !value.source_settings.is_empty()
     {
         return Err(refuse("shell options are unsupported"));
     }
@@ -396,7 +408,6 @@ pub(super) fn offset(
         || value.join.is_some()
         || value.face_meeting.is_some()
         || !value.native_options.is_empty()
-        || !value.source_settings.is_empty()
     {
         return Err(refuse("offset options are unsupported"));
     }
@@ -432,11 +443,7 @@ pub(super) fn draft(
     suppressed: bool,
 ) -> Result<Value, CodecError> {
     use cadmpeg_ir::design::ops::dressup::DraftAngle;
-    if value.parting.is_some()
-        || value.steps.is_some()
-        || !value.native_options.is_empty()
-        || !value.source_settings.is_empty()
-    {
+    if value.parting.is_some() || value.steps.is_some() || !value.native_options.is_empty() {
         return Err(refuse("draft options are unsupported"));
     }
     let [set] = value.sets.as_slice() else {
@@ -448,11 +455,9 @@ pub(super) fn draft(
     let Some(DraftAngle::One(angle)) = &set.angle else {
         return Err(refuse("draft angle is unsupported"));
     };
-    if value.neutral.as_ref().is_some_and(|p| {
-        !p.inputs.is_empty() || !p.after.is_empty() || p.mode.is_some() || p.solution.is_some()
-    }) || value.pull.as_ref().is_some_and(|p| {
-        !p.inputs.is_empty() || !p.after.is_empty() || p.mode.is_some() || p.solution.is_some()
-    }) {
+    if value.neutral.as_ref().is_some_and(|p| !fixed(p))
+        || value.pull.as_ref().is_some_and(|p| !fixed(p))
+    {
         return Err(refuse("draft construction references are unsupported"));
     }
     let plane = value
@@ -509,7 +514,6 @@ pub(super) fn hole(
         || value.thread.is_some()
         || !value.series.is_empty()
         || !value.native_options.is_empty()
-        || !value.source_settings.is_empty()
         || !matches!(
             &value.targets,
             None | Some(Targets::Selected(
@@ -529,14 +533,7 @@ pub(super) fn hole(
     let [position] = positions.as_slice() else {
         return Err(refuse("hole requires one position"));
     };
-    if !position.inputs.is_empty()
-        || !position.after.is_empty()
-        || position.mode.is_some()
-        || position.solution.is_some()
-        || value.direction.as_ref().is_some_and(|d| {
-            !d.inputs.is_empty() || !d.after.is_empty() || d.mode.is_some() || d.solution.is_some()
-        })
-    {
+    if !fixed(position) || value.direction.as_ref().is_some_and(|d| !fixed(d)) {
         return Err(refuse("hole construction references are unsupported"));
     }
     let position = position
@@ -612,4 +609,52 @@ pub(super) fn hole(
         }
     }
     Ok(record)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::ops::dressup::ShellFeature;
+    use cadmpeg_ir::design::options::{NativeOption, Thickness, WallSide};
+    use cadmpeg_ir::design::selection::Members;
+    use cadmpeg_test_support::design;
+
+    #[test]
+    fn a_closed_shell_ignores_source_settings_but_not_options_or_unread_faces() {
+        let ir = design::cube();
+        let lineage = Lineage {
+            active_bodies: vec!["Body1".into()],
+            ..Default::default()
+        };
+        let mut value = ShellFeature {
+            bodies: None,
+            removed: Selection {
+                at: Anchor::Input,
+                picks: Picks::Named(Members::new(vec![]).unwrap()),
+                native: Some(vec!["group".to_owned()].try_into().unwrap()),
+            },
+            thickness: Some(Thickness::OneSide {
+                value: Some(Dimension::Literal(PositiveLength::new(1.0).unwrap())),
+                side: Some(WallSide::Inside),
+            }),
+            faces: vec![],
+            join: None,
+            face_meeting: None,
+            native_options: std::collections::BTreeMap::new(),
+            source_settings: [(
+                cadmpeg_ir::codec_name!("test:display"),
+                NativeOption::Bool(Dimension::Literal(true)),
+            )]
+            .into(),
+        };
+        let write = |value: &ShellFeature| shell(&ir, &lineage, value, 2, "Shell", false);
+        let record = write(&value).unwrap();
+        assert_eq!(record["body"], "Body1");
+        assert_eq!(record["thickness"], "1 mm");
+        value.native_options = std::mem::take(&mut value.source_settings);
+        assert!(write(&value).is_err());
+        value.native_options.clear();
+        value.removed.picks = Picks::Unread;
+        assert!(write(&value).is_err());
+    }
 }

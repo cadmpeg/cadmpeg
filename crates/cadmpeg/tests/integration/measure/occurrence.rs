@@ -240,7 +240,7 @@ fn a_scaled_chain_or_an_external_prototype_gives_no_rows() {
     cadmpeg()
         .arg("measure")
         .arg(&scaled)
-        .args(["--occurrence", "occurrence#160", "-o"])
+        .args(["--occurrence", "occurrence#160", "--report"])
         .arg(&saved)
         .assert()
         .success();

@@ -226,6 +226,48 @@ fn a_child_resolves_through_the_configuration_its_parent_selects() {
     );
 }
 
+/// A requested configuration applies to each occurrence whose scope holds
+/// it, in place of the active one and of the one its parent selects; the
+/// occurrences of other scopes keep theirs.
+#[test]
+fn a_requested_configuration_applies_in_the_scope_that_holds_it() {
+    let mut document = assembly();
+    for (key, y) in [(21, 2.0), (22, 3.0)] {
+        configured(&mut document, key).occurrences.insert(
+            occurrence(2),
+            OccurrenceOverride {
+                transform: Some(shift(0.0, y, 0.0)),
+                suppressed: Some(key == 22),
+                ..OccurrenceOverride::default()
+            },
+        );
+    }
+    let resolved = |requested: Option<u32>| {
+        let requested = requested.map(configuration);
+        document
+            .resolved_occurrences(&path(&[1, 2]), requested.as_ref())
+            .unwrap()
+            .unwrap()
+    };
+    let active = resolved(None);
+    assert_eq!(active.len(), 2);
+    assert_eq!(active[0].prototype, definition(2));
+    assert_eq!(active[0].suppressed, None);
+    assert_eq!(active[1].transform.map(translation), Some([0.0, 2.0, 0.0]));
+    assert_eq!(active[1].suppressed, Some(false));
+    let requested = resolved(Some(22));
+    assert_eq!(
+        requested[0].transform.map(translation),
+        Some([10.0, 0.0, 0.0])
+    );
+    assert_eq!(
+        requested[1].transform.map(translation),
+        Some([0.0, 3.0, 0.0])
+    );
+    assert_eq!(requested[1].suppressed, Some(true));
+    assert_eq!(requested[1].prototype, definition(3));
+}
+
 fn nested(keys: &[u32], transform: Option<Transform>, visible: Option<bool>) -> NestedOverride {
     NestedOverride {
         path: path(keys),

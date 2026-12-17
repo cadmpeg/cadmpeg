@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared neutral, fidelity, native, and measurement validators.
 use crate::InputCatalog;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::validate::{
@@ -63,10 +63,27 @@ pub fn check_with_context(
         work,
         ..MeasureOptions::default()
     };
-    let has_native = inputs
+    let mut skipped_native = BTreeSet::new();
+    let mut has_native = false;
+    for codec in inputs
         .descriptors()
         .filter_map(|descriptor| descriptor.codec())
-        .any(|codec| document.native.namespace(codec.id().as_str()).is_some());
+    {
+        let id = codec.id().as_str();
+        if document.native.namespace(id).is_some() {
+            if ctx.wants_native(id) {
+                has_native = true;
+            } else {
+                skipped_native.insert(id.to_owned());
+            }
+        }
+    }
+    if let Some(source) = &document.source {
+        let id = source.format();
+        if !ctx.wants_native(id) && document.native.namespace(id).is_none() {
+            skipped_native.insert(id.to_owned());
+        }
+    }
     let workers = if has_native || geometry.measures(document) {
         cadmpeg_core::parallelism()
     } else {
@@ -86,6 +103,7 @@ pub fn check_with_context(
         |ctx, validator| match validator {
             Remote::Neutral => neutral(ctx).ok(),
             Remote::Geometry => measured(ctx).ok().map(|findings| ValidationReport {
+                coverage: cadmpeg_ir::report::check::ValidationCoverage::default(),
                 entity_counts: BTreeMap::new(),
                 findings,
             }),
@@ -98,6 +116,7 @@ pub fn check_with_context(
         Some(fork) if ctx.commit_fork(&fork) => fork.value,
         _ => neutral(ctx)?,
     };
+    report.coverage.skipped_native = skipped_native;
     report.findings.extend(match native_fork {
         Some(fork) if ctx.commit_fork(&fork) => fork.value,
         _ => native(ctx)?,
@@ -115,7 +134,7 @@ enum Remote {
     Geometry,
 }
 
-/// Run the validator for each registered native namespace present in the document.
+/// Run the validator for each requested, registered namespace present in the document.
 pub fn validate_native(
     ctx: &DecodeContext<'_>,
     inputs: &InputCatalog,
@@ -127,7 +146,8 @@ pub fn validate_native(
         let Some(codec) = descriptor.codec() else {
             continue;
         };
-        if document.native.namespace(codec.id().as_str()).is_some() {
+        let id = codec.id().as_str();
+        if ctx.wants_native(id) && document.native.namespace(id).is_some() {
             findings.extend(codec.validate_native(ctx, document, source)?);
         }
     }

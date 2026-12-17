@@ -47,9 +47,22 @@ pub(super) fn restate(
     losses: &mut Vec<LossNote>,
 ) {
     let record = stored.sketch;
+    let mut derived = super::DerivedEntities::default();
     for entity in &stored.entities {
         let (definition, native) = match curve(&entity.geometry) {
-            Ok(curve) => (EntityDefinition::Free(curve), false),
+            Ok(curve) => match scope.incidence.derivation(entity.native_ref.as_deref(), at) {
+                Some(derivation) => {
+                    derived.note(entity.id().to_string(), &derivation);
+                    (
+                        EntityDefinition::Defined {
+                            form: Box::new(EntityForm::Derived(Box::new(derivation))),
+                            solved: Some(curve),
+                        },
+                        false,
+                    )
+                }
+                None => (EntityDefinition::Free(curve), false),
+            },
             Err(kind) => (
                 EntityDefinition::Defined {
                     form: Box::new(EntityForm::Native(qualified(kind))),
@@ -69,7 +82,13 @@ pub(super) fn restate(
             sketch: record.id.clone(),
             definition,
             roles: Vec::new(),
-            construction: None,
+            construction: Some(scope.incidence.construction(entity.native_ref.as_deref()).unwrap_or_else(|| {
+                losses.push(F3dLossCode::SketchSpatialConstructionAssumed.note(format!(
+                    "spatial sketch entity {} has no decoded construction flag; it is read as non-construction geometry",
+                    entity.id()
+                )));
+                false
+            })),
             centerline: None,
             native: None,
             native_options: scope.incidence.point_options(entity.native_ref.as_deref()),
@@ -77,6 +96,7 @@ pub(super) fn restate(
             native_ref: entity.native_ref.clone().and_then(native_record_id),
         });
     }
+    derived.charge(&record.id.to_string(), losses);
     let states = unique(
         stored
             .entities

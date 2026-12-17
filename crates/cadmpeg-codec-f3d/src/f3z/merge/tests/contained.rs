@@ -1651,3 +1651,87 @@ fn a_member_boundary_places_a_nested_member_that_another_occurrence_also_places(
 fn a_member_boundary_places_the_nested_member_in_each_placement_of_its_holder() {
     assert_each_holder_places_its_nested_part(2);
 }
+
+#[test]
+fn legacy_locals_first_contained_and_owned_carriers_place_shared_instances() {
+    const OWNER: u64 = 9222;
+    const PLACEMENT_REC: u64 = 8506;
+    const SID: u64 = 0xc34d_18aa_2f80_2aa3;
+    let legacy_contained = |carrier_id: u64,
+                            placement: u64,
+                            owner: u64,
+                            contained: u64,
+                            ident: u64,
+                            world: [[f64; 4]; 4]| {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&3_u32.to_le_bytes());
+        bytes.extend_from_slice(b"300");
+        bytes.extend_from_slice(&carrier_id.to_le_bytes());
+        bytes.extend_from_slice(&0_u32.to_le_bytes());
+        bytes.push(1);
+        bytes.extend_from_slice(&4_u32.to_le_bytes());
+        for (idx, target) in [placement, owner].into_iter().enumerate() {
+            bytes.extend(local_reference(target));
+            bytes.extend_from_slice(&u32::try_from(idx).unwrap().to_le_bytes());
+        }
+        for (idx, (entity, guid)) in [(629_u64, ROOT_COMPONENT), (contained, PLACEMENT)]
+            .into_iter()
+            .enumerate()
+        {
+            bytes.push(1);
+            bytes.extend_from_slice(&entity.to_le_bytes());
+            bytes.push(1);
+            bytes.extend_from_slice(&ident.to_le_bytes());
+            bytes.push(0);
+            bytes.extend_from_slice(&u32::try_from(guid.len()).unwrap().to_le_bytes());
+            bytes.extend_from_slice(guid.as_bytes());
+            bytes.push(0);
+            bytes.extend_from_slice(&u32::try_from(idx + 2).unwrap().to_le_bytes());
+        }
+        bytes.push(0);
+        bytes.push(0);
+        for value in world.into_iter().flatten() {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&3_u32.to_le_bytes());
+        bytes.extend(local_reference(owner));
+        bytes.extend(local_reference(placement));
+        bytes.push(1);
+        bytes.extend_from_slice(&contained.to_le_bytes());
+        bytes.push(1);
+        bytes.extend_from_slice(&ident.to_le_bytes());
+        bytes.push(0);
+        bytes.extend_from_slice(&u32::try_from(PLACEMENT.len()).unwrap().to_le_bytes());
+        bytes.extend_from_slice(PLACEMENT.as_bytes());
+        bytes.push(0);
+        bytes.extend(local_reference(3));
+        bytes.extend(local_reference(6));
+        bytes
+    };
+
+    let world = [
+        [0.0, -1.0, 0.0, -13.5798],
+        [1.0, 0.0, 0.0, 0.5],
+        [0.0, 0.0, 1.0, -27.8],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let bytes = legacy_contained(50645, PLACEMENT_REC, OWNER, 496, SID, world);
+    let parsed =
+        crate::xref::contained_component_path_pose(&bytes, None).expect("legacy contained");
+    let ref0 = reference(vec![XrefContainedPose {
+        carrier_record_index: parsed.carrier_record_index,
+        frame_bytes: bytes.into(),
+        contained_record_index: parsed.contained_record_index,
+        owner_record_indices: parsed.owner_record_indices,
+        transform: parsed.transform.map(|m| m.try_into().unwrap()),
+    }]);
+    let (ir, losses, _) = placed_reference(ref0, 10.0);
+    // Owner sits at x = +5 mm; child 496 is at +30 mm local, world pose has Rz(+90 deg) and T = (-135.798, 5.0, -278.0) mm.
+    // Instance world T = (-135.798, 5.0 - 30.0, -278.0) = (-135.798, -25.0, -278.0); relative to owner at x = 5: (-140.798, -25.0, -278.0).
+    let placed_rows = ir.model.occurrences[3].transform.unwrap().rows();
+    assert!((placed_rows[0][3] + 140.798).abs() < 1e-6);
+    assert!((placed_rows[1][3] + 25.0).abs() < 1e-6);
+    assert!((placed_rows[2][3] + 278.0).abs() < 1e-6);
+    assert!((placed_rows[0][1] + 1.0).abs() < 1e-9);
+    assert_eq!(losses, [F3dLossCode::XrefContainedPose.kind()]);
+}

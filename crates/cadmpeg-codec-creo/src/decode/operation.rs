@@ -376,6 +376,9 @@ pub(super) enum Operation {
         profile: Profile,
         thickness: Option<NonZeroLength>,
     },
+    Flange {
+        angle: Option<Angle>,
+    },
     BoundaryBlend,
     /// The curves where two sets of surfaces meet.
     Intersect,
@@ -491,6 +494,7 @@ impl Operation {
             | Self::Shell { .. }
             | Self::Merge { .. }
             | Self::Fill(_)
+            | Self::Flange { .. }
             | Self::BoundaryBlend
             | Self::Intersect
             | Self::Mirror

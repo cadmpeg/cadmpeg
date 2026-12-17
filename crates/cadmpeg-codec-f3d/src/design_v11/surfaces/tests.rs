@@ -169,7 +169,10 @@ fn an_unstitch_prologue_with_one_body_for_each_member_face_states_its_chain_sele
             &[101, 102],
             &[101, 102],
         );
-        assert!(!stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
+        assert_eq!(
+            stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed),
+            !consumed.is_empty()
+        );
         assert_eq!(
             chain_selection(&stated),
             Some(&NativeOption::Bool(Dimension::Literal(chain)))
@@ -178,6 +181,31 @@ fn an_unstitch_prologue_with_one_body_for_each_member_face_states_its_chain_sele
             panic!("expected an unsewing of faces")
         };
         assert_eq!(names(&unsew.faces), [101, 102]);
+    }
+}
+
+#[test]
+fn an_unstitch_prologue_that_consumes_its_body_assumes_the_members_are_every_face() {
+    for chain in [false, true] {
+        let stated = unstitched(
+            unstitch_prologue(chain, &[201, 202], &[300], 100),
+            &[101, 102],
+            &[101, 102],
+        );
+        let notes: Vec<&str> = stated
+            .losses
+            .iter()
+            .filter(|note| note.code == F3dLossCode::UnstitchPrologueControlsAssumed.kind())
+            .map(|note| note.message.as_str())
+            .collect();
+        assert_eq!(notes.len(), 1, "{chain}");
+        assert!(
+            notes[0].contains(&format!(
+                "one consumed body, chain selection {chain}; the 2 members are assumed to be every face of that body"
+            )),
+            "{}",
+            notes[0]
+        );
     }
 }
 

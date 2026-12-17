@@ -52,7 +52,7 @@ fn layout(bodies: &[u64], form: u8) -> Vec<u8> {
         .map(|body| {
             (
                 *body,
-                crate::design::presentation::BODY_PRESENTATION_TYPE_GUID,
+                crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
             )
         })
         .chain([(40, COMPONENT_GUID)])
@@ -75,14 +75,14 @@ fn validator_and_decoder_admit_the_same_component_membership_tail() {
             registration(40, COMPONENT_GUID, "Component", 12, 100),
             registration(
                 900,
-                crate::design::presentation::BODY_PRESENTATION_TYPE_GUID,
+                crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
                 "Body",
                 15,
                 200,
             ),
             registration(
                 901,
-                crate::design::presentation::BODY_PRESENTATION_TYPE_GUID,
+                crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
                 "Body",
                 15,
                 300,

@@ -125,6 +125,7 @@ fn fixture() -> (FeatureInventory, TestFeature) {
                 tangent: UnitVector3::X_AXIS,
             },
             faces: Some(EDGE_FACES),
+            fitted: false,
         },
     );
     inventory.edge_inputs.faces.insert(

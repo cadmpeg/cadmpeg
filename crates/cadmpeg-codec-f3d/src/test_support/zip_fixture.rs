@@ -258,7 +258,7 @@ pub(crate) fn f3d_with_smbh_and_protein_guids_and_browser_override(
         "PrismMaterial-018",
         "ba2d3026-32c4-4584-b0e1-a738e387fa35",
         override_visual,
-        crate::design::presentation::APPEARANCE_LIBRARY_ID,
+        crate::records::presentation::APPEARANCE_LIBRARY_ID,
         "Prism-090",
     ] {
         crate::test_support::lp_utf16(&mut design_bulk, value);

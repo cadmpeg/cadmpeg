@@ -480,3 +480,169 @@ fn tabulated_extrusion_transfers_one_construction_surface() {
     .expect("transfer tabulated cylinder spline extrusions");
     assert_eq!(count, 1);
 }
+
+fn append_arc_z_rail_bytes(
+    out: &mut Vec<u8>,
+    center: [f64; 3],
+    radius: f64,
+    end1: [f64; 3],
+    end2: [f64; 3],
+) {
+    let push_scalar = |buf: &mut Vec<u8>, val: f64| {
+        if val == 0.0 {
+            buf.push(0x18);
+        } else {
+            buf.push(0xed);
+            buf.extend_from_slice(&val.to_be_bytes());
+        }
+    };
+    // id = -1 (f6), type = 15 (0f), gen_info = e2, flip = 1 (01)
+    out.extend_from_slice(&[0xf6, 0x0f, 0xe2, 0x01]);
+    for c in center {
+        push_scalar(out, c);
+    }
+    push_scalar(out, radius);
+    for c in end1 {
+        push_scalar(out, c);
+    }
+    for c in end2 {
+        push_scalar(out, c);
+    }
+    // t0 = 0 (0x18), t1 = pi/2 (0x12), z_vec = [0, 0, 1] (0x18, 0x18, 0x0f)
+    out.extend_from_slice(&[0x18, 0x12, 0x18, 0x18, 0x0f]);
+}
+
+#[test]
+fn positional_0x2a_ruled_srf_arc_z_decodes_and_evaluates_as_ruled_surface() {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::eval::model_surface_point_by_id;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
+    use cadmpeg_ir::ids::SurfaceId;
+    use cadmpeg_ir::index::ModelIndex;
+
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x2a, 4, 0x01, 0, 0]);
+    // Identity local_sys + height = 10
+    payload.extend_from_slice(&[0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5]);
+    payload.extend_from_slice(&[0x2f, 0x24, 0x00]);
+    append_arc_z_rail_bytes(
+        &mut payload,
+        [0.0, 0.0, 0.0],
+        5.0,
+        [5.0, 0.0, 0.0],
+        [0.0, 5.0, 0.0],
+    );
+    payload.push(0xe3);
+    append_arc_z_rail_bytes(
+        &mut payload,
+        [0.0, 0.0, 10.0],
+        5.0,
+        [5.0, 0.0, 10.0],
+        [0.0, 5.0, 10.0],
+    );
+    payload.push(0xe3);
+    payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
+
+    let prt = build_prt("c", &[("VisibGeom", payload)]);
+    let decoded = CreoCodec
+        .decode(&mut Cursor::new(&prt), &DecodeOptions::default())
+        .expect("decode synthetic 0x2a ruled_srf part");
+
+    assert!(!decoded
+        .ir()
+        .geometry
+        .procedural_surfaces
+        .iter()
+        .any(|proc_srf| {
+            matches!(
+                proc_srf.definition(),
+                ProceduralSurfaceDefinition::Extrusion(_)
+            )
+        }));
+
+    let surface_id = SurfaceId::mint("creo:visibgeom:surface#7").expect("valid surface id");
+    let surface = decoded
+        .ir()
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == surface_id)
+        .expect("transferred surface");
+    let SurfaceGeometry::Procedural {
+        construction,
+        cache: None,
+    } = &surface.geometry
+    else {
+        panic!("expected ProceduralSurface without linear extrusion cache");
+    };
+    let procedural = decoded
+        .ir()
+        .geometry
+        .procedural_surfaces
+        .iter()
+        .find(|proc_srf| proc_srf.id == *construction)
+        .expect("ruled procedural surface");
+    let ProceduralSurfaceDefinition::Ruled {
+        first,
+        second,
+        cache: None,
+    } = procedural.definition()
+    else {
+        panic!("expected ProceduralSurfaceDefinition::Ruled");
+    };
+
+    let rail_one = decoded
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id == *first)
+        .expect("first arc_z rail");
+    let rail_two = decoded
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id == *second)
+        .expect("second arc_z rail");
+    for (curve, expected_z) in [(rail_one, 0.0), (rail_two, 10.0)] {
+        assert_eq!(
+            curve
+                .parameter_range
+                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+            Some([0.0, std::f64::consts::FRAC_PI_2])
+        );
+        let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) = &curve.geometry else {
+            panic!("expected CircleCurve rail");
+        };
+        assert!((circle.radius().get() - 5.0).abs() < 1.0e-12);
+        assert_eq!(
+            <[f64; 3]>::from(circle.center().get()),
+            [0.0, 0.0, expected_z]
+        );
+    }
+
+    let index = ModelIndex::build(decoded.ir());
+    let p_start =
+        model_surface_point_by_id(EvaluationAdmission::Standard, &index, &surface_id, 0.0, 0.0)
+            .expect("evaluate u=0, v=0")
+            .get();
+    assert!((p_start.x - 5.0).abs() < 1.0e-12);
+    assert!(p_start.y.abs() < 1.0e-12);
+    assert!(p_start.z.abs() < 1.0e-12);
+
+    let p_mid = model_surface_point_by_id(
+        EvaluationAdmission::Standard,
+        &index,
+        &surface_id,
+        std::f64::consts::FRAC_PI_4,
+        0.5,
+    )
+    .expect("evaluate u=pi/4, v=0.5")
+    .get();
+    let expected_xy = 5.0 * std::f64::consts::FRAC_1_SQRT_2;
+    assert!((p_mid.x - expected_xy).abs() < 1.0e-12);
+    assert!((p_mid.y - expected_xy).abs() < 1.0e-12);
+    assert!((p_mid.z - 5.0).abs() < 1.0e-12);
+}

@@ -83,20 +83,17 @@ fn record_spline_segment<'a>(
 }
 
 pub(crate) fn retain_construction(
-    points: &[SketchPoint],
     curves: &mut [SketchCurveIdentity],
     relations: &[SketchRelation],
     texts: &[SketchText],
 ) {
-    let spatial = spatial_geometry_owners(points, curves);
     let text = text_frame_curve_records(relations, curves, texts);
     let eligible = curves
         .iter()
         .filter_map(|curve| {
-            let owner = curve.owner_reference?;
+            curve.owner_reference?;
             let scope = native_stream(&curve.id)?;
-            (!spatial.contains(&(scope, owner)) && !text.contains(&(scope, curve.record_index)))
-                .then_some(curve.id.clone())
+            (!text.contains(&(scope, curve.record_index))).then_some(curve.id.clone())
         })
         .collect::<HashSet<_>>();
     for curve in curves {
@@ -333,7 +330,7 @@ pub(crate) fn project_planar_sketches(
             .unwrap_or_else(|| placement.entity_id.as_str().to_owned());
         let native_ref = placement.id.clone();
         sketches.push(Sketch {
-            id: crate::ids::neutral_sketch_id(placement),
+            id: crate::record_ids::neutral_sketch_id(placement),
             name: Some(name),
             visible: placement
                 .visibility
@@ -368,7 +365,7 @@ pub(crate) fn project_planar_sketches(
         let Some(placement) = placements_by_suffix.get(&(scope, owner)) else {
             continue;
         };
-        let sketch = crate::ids::neutral_sketch_id(placement);
+        let sketch = crate::record_ids::neutral_sketch_id(placement);
         let Some(geometry) = SketchGeometry::point(point.coordinates()) else {
             continue;
         };
@@ -516,7 +513,7 @@ pub(crate) fn project_planar_sketches(
             }
             _ => continue,
         };
-        let sketch = crate::ids::neutral_sketch_id(placement);
+        let sketch = crate::record_ids::neutral_sketch_id(placement);
         let native_ref = curve.id.clone();
         let entity_id = if shared_identities.contains(&(
             scope,
@@ -550,7 +547,7 @@ pub(crate) fn project_planar_sketches(
         let Some(placement) = placements_by_suffix.get(&(scope, text.owner_reference)) else {
             continue;
         };
-        let sketch = crate::ids::neutral_sketch_id(placement);
+        let sketch = crate::record_ids::neutral_sketch_id(placement);
         if !crate::design::sketches::text_admits(text) {
             continue;
         }
@@ -587,8 +584,20 @@ pub(crate) fn close_profiles(
     cadmpeg_core::CodecError,
 > {
     let mut unprofiled = Vec::new();
-    for sketch in sketches {
-        let closed = closed_sketch_profiles(ctx, &sketch.id, entities, linear_tolerance)?;
+    let mut members = crate::history_records::fast_map::FastMap::<_, Vec<_>>::default();
+    for entity in entities {
+        members.entry(&entity.sketch).or_default().push(entity);
+    }
+    let results = ctx.map_ordered(sketches, |ctx, sketch| {
+        closed_sketch_profiles(
+            ctx,
+            &sketch.id,
+            members.get(&sketch.id).into_iter().flatten().copied(),
+            linear_tolerance,
+        )
+    });
+    for (sketch, result) in sketches.iter_mut().zip(results) {
+        let closed = result?;
         unprofiled.extend(closed.unprofiled);
         sketch.profiles = closed.profiles;
     }
@@ -831,7 +840,7 @@ pub(crate) fn project_spatial_sketch_design(
                 }
             }
         };
-        let sketch = crate::ids::neutral_spatial_sketch_id(placement);
+        let sketch = crate::record_ids::neutral_spatial_sketch_id(placement);
         let native_ref = curve.id.clone();
         let entity_id = if shared_identities.contains(&(
             scope,
@@ -864,7 +873,7 @@ pub(crate) fn project_spatial_sketch_design(
         let Some(placement) = placements_by_suffix.get(&(scope, owner)) else {
             continue;
         };
-        let sketch = crate::ids::neutral_spatial_sketch_id(placement);
+        let sketch = crate::record_ids::neutral_spatial_sketch_id(placement);
         let depth = point.depth();
         let Some(geometry) = SpatialSketchGeometry::point(transform_point(
             placement,
@@ -887,6 +896,7 @@ pub(crate) fn project_spatial_sketch_design(
             .with_native_ref(Some(native_ref)),
         );
     }
+    let mut losses = Vec::new();
     for surface in surfaces {
         let Some(scope) = native_stream(&surface.id) else {
             continue;
@@ -897,7 +907,7 @@ pub(crate) fn project_spatial_sketch_design(
         let Some(placement) = placements_by_suffix.get(&(scope, owner)) else {
             continue;
         };
-        let sketch = crate::ids::neutral_spatial_sketch_id(placement);
+        let sketch = crate::record_ids::neutral_spatial_sketch_id(placement);
         let entity_id =
             crate::ids::neutral_spatial_sketch_surface_id(&sketch, surface.persistent_id.get());
         let u_knots = surface
@@ -922,26 +932,42 @@ pub(crate) fn project_spatial_sketch_design(
                 .collect::<Vec<_>>();
             control_points.push(points);
         }
+        let stream = scope
+            .strip_prefix(crate::ids::SCHEME_PREFIX)
+            .unwrap_or(scope);
+        let record =
+            crate::design::decode::record::DesignRecord::entity(stream, surface.record_index);
+        let record = usize::try_from(surface.byte_offset)
+            .ok()
+            .map_or(record, |offset| record.at(offset));
+        let Some(bspline) = crate::design::decode::record::recover(
+            cadmpeg_ir::geometry::nurbs::BsplineSurface::new(
+                surface.geometry.u_degree.get(),
+                surface.geometry.v_degree.get(),
+                u_knots,
+                v_knots,
+                control_points,
+            )
+            .map_err(|error| {
+                crate::design::text::malformed_design(format_args!(
+                    "F3D spatial sketch surface {} is invalid: {error}",
+                    surface.id
+                ))
+            }),
+            &mut losses,
+            cadmpeg_ir::unknown::part::Cause::Unreadable,
+            record,
+            format_args!("Sketch surface record {} in {stream}", surface.record_index),
+        )?
+        else {
+            continue;
+        };
         let native_ref = surface.id.clone();
         entities.push(
             SpatialSketchEntity::new(
                 entity_id,
                 sketch,
-                SpatialSketchGeometry::NurbsSurface {
-                    surface: cadmpeg_ir::geometry::nurbs::BsplineSurface::new(
-                        surface.geometry.u_degree.get(),
-                        surface.geometry.v_degree.get(),
-                        u_knots,
-                        v_knots,
-                        control_points,
-                    )
-                    .map_err(|error| {
-                        crate::design::text::malformed_design(format_args!(
-                            "F3D spatial sketch surface {} is invalid: {error}",
-                            surface.id
-                        ))
-                    })?,
-                },
+                SpatialSketchGeometry::NurbsSurface { surface: bspline },
             )
             .with_native_ref(Some(native_ref)),
         );
@@ -957,7 +983,7 @@ pub(crate) fn project_spatial_sketch_design(
     let mut sketches = Vec::new();
     let mut capped_profile_searches = 0usize;
     for placement in placements {
-        let id = crate::ids::neutral_spatial_sketch_id(placement);
+        let id = crate::record_ids::neutral_spatial_sketch_id(placement);
         let Some(sketch_entities) = entities_by_sketch.get(&id) else {
             continue;
         };
@@ -987,7 +1013,6 @@ pub(crate) fn project_spatial_sketch_design(
         });
     }
     sketches.sort_by(|a, b| a.id.cmp(&b.id));
-    let mut losses = Vec::new();
     if capped_profile_searches != 0 {
         let work = search.work;
         losses.push(crate::loss::F3dLossCode::SketchProfileSearchCapped.note(format!(
@@ -1015,7 +1040,7 @@ pub(crate) fn project_spatial_sketch_constraints(
     let spatial_ids: HashSet<_> = entities.iter().map(|entity| &entity.sketch).collect();
     let mut sketches = HashMap::new();
     for placement in placements {
-        let id = crate::ids::neutral_spatial_sketch_id(placement);
+        let id = crate::record_ids::neutral_spatial_sketch_id(placement);
         if !spatial_ids.contains(&id) {
             continue;
         }

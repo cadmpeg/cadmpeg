@@ -2,7 +2,7 @@
 //! (`docs/formats/sldprt.md`, "Sketch objects").
 //!
 //! An `sgSketch` object writes a 14-byte header (a little-endian u32 point
-//! count *N*, u16 `0`, a u16, u16 `0` and a little-endian u32), *N* point
+//! count *N*, u16 `0` or `1`, a u16, u16 `0` and a little-endian u32), *N* point
 //! records, a little-endian u32 and its curve lists. In a curve record whose
 //! selector has bit 0 clear, on either locus, the endpoint and
 //! centre fields are zero-based indices into the point records of its own
@@ -15,8 +15,8 @@
 use super::SKETCH_ANGLE_TOLERANCE;
 use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::layout::{
-    sketch_arc_record as arc, sketch_arc_record_legacy as legacy_arc, sketch_line_record as line,
-    sketch_record_head as head,
+    profile_line_side_words as side_words, sketch_arc_record as arc,
+    sketch_arc_record_legacy as legacy_arc, sketch_line_record as line, sketch_record_head as head,
 };
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputLane, SketchInputEntity};
@@ -68,10 +68,25 @@ const OBJECT_INDEX_LOCUS: [u8; 4] = [0x05, 0x00, 0x01, 0x00];
 const MINUS_ONE: usize = arc::MINUS_ONE - arc::START;
 /// Where a curve record's sense word stands after its fields start.
 const SENSE: usize = arc::SENSE - arc::START;
+/// Where a line record's next-side word stands after its fields start.
+const LINE_NEXT_SIDE: usize = line::TRAILER - CURRENT_FIELDS;
+/// Where a line record's identity word stands after its fields start.
+const LINE_IDENTITY: usize = line::RECORD_ID - CURRENT_FIELDS;
+/// Length past a line's fields to its 2-byte zero terminator before a curve-list header.
+const LINE_SHORT_LEN: usize = LINE_IDENTITY + 2;
+/// Length past a line's fields to the end of its full 92- or 84-byte record.
+const LINE_FULL_LEN: usize = side_words::LEN - CURRENT_FIELDS;
 /// Where an arc record's centre index stands after its fields start.
 const CENTER: usize = arc::CENTER - arc::START;
 /// Where an arc record's four i32 `-2` start after its fields start.
 const MINUS_TWO: usize = arc::MINUS_TWO - arc::START;
+/// Where an arc record's next-side word stands after its fields start: past the
+/// four `i32(-2)` words and the 2-byte tail word.
+const ARC_NEXT_SIDE: usize = MINUS_TWO + 4 * I32_MINUS_TWO.len() + 2;
+/// Where an arc record's identity word stands after its fields start.
+const ARC_IDENTITY: usize = ARC_NEXT_SIDE + 4;
+/// Length past an arc's fields to the end of its 112- or 104-byte record.
+const ARC_FULL_LEN: usize = ARC_IDENTITY + 4;
 /// The sense word of a counterclockwise arc.
 const COUNTERCLOCKWISE: i32 = 1;
 /// The sense word of a clockwise arc.
@@ -249,6 +264,87 @@ impl SketchRecordLists {
             },
         })
     }
+
+    /// The owning sketch list index of `offset`.
+    pub(super) fn list_of(&self, offset: usize) -> Option<usize> {
+        self.records.get(&offset).map(|&(list, _)| list)
+    }
+
+    /// All curve offsets belonging to `list_index` in ascending byte order.
+    pub(super) fn curves_of(&self, list_index: usize) -> Vec<usize> {
+        self.records
+            .iter()
+            .filter(|(_, &(list, place))| list == list_index && place != RecordPlace::Point)
+            .map(|(&offset, _)| offset)
+            .collect()
+    }
+}
+
+/// The raw side-face words and extent of a line or arc/circle record in an `sgSketch`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct CurveSideTail {
+    /// `0` when active (the u32 at `+80`/`+72` on a line, or `0` on an arc).
+    pub(super) state: u32,
+    /// Raw `next_side` word (`+84`/`+76` on a line, `+104`/`+96` on an arc).
+    pub(super) next_side: u32,
+    /// Raw `identity` word (`+88`/`+80` on a line, `+108`/`+100` on an arc).
+    pub(super) identity: u32,
+    /// Byte offset where the full record ends (`+92`/`+84` line, `+112`/`+104` arc).
+    pub(super) full_end: usize,
+    /// Byte offset immediately after a terminal 2-byte zero before a 14-byte
+    /// curve-list header (`+90`/`+82` on a line, `None` on an arc).
+    pub(super) short_end: Option<usize>,
+}
+
+/// Reads the raw side-face words of the line, arc, or circle record at
+/// `offset` in either the current (`+64`) or legacy (`+56`) head layout.
+pub(super) fn curve_side_tail(payload: &[u8], offset: usize) -> Option<CurveSideTail> {
+    let fields = curve_fields(payload, offset)?;
+    let sense_at = fields.checked_add(SENSE)?;
+    let sense = View::i32_le_at(payload, sense_at)?;
+    if sense & LINE_TYPE_MASK == 0 {
+        return Some(CurveSideTail {
+            state: View::u32_le_at(payload, sense_at)?,
+            next_side: View::u32_le_at(payload, fields.checked_add(LINE_NEXT_SIDE)?)?,
+            identity: View::u32_le_at(payload, fields.checked_add(LINE_IDENTITY)?)?,
+            full_end: fields.checked_add(LINE_FULL_LEN)?,
+            short_end: Some(fields.checked_add(LINE_SHORT_LEN)?),
+        });
+    }
+    if sense == COUNTERCLOCKWISE || sense == CLOCKWISE {
+        let tail = fields.checked_add(MINUS_TWO)?;
+        if !payload
+            .get(tail..tail.checked_add(4 * I32_MINUS_TWO.len())?)?
+            .chunks_exact(4)
+            .all(|word| word == I32_MINUS_TWO)
+        {
+            return None;
+        }
+        return Some(CurveSideTail {
+            state: 0,
+            next_side: View::u32_le_at(payload, fields.checked_add(ARC_NEXT_SIDE)?)?,
+            identity: View::u32_le_at(payload, fields.checked_add(ARC_IDENTITY)?)?,
+            full_end: fields.checked_add(ARC_FULL_LEN)?,
+            short_end: None,
+        });
+    }
+    None
+}
+
+/// Reads the 14-byte curve-list header (`[u32 count, u16 0, u32 first_side, u32 first_id]`)
+/// immediately before a curve list at `offset`, returning `(first_side, first_id)`.
+pub(super) fn curve_list_header(payload: &[u8], offset: usize) -> Option<(u32, u32)> {
+    let header = offset.checked_sub(SKETCH_HEADER_LEN)?;
+    let count = usize::try_from(View::u32_le_at(payload, header)?).ok()?;
+    if !(1..=MAX_SKETCH_POINTS).contains(&count)
+        || View::u16_le_at(payload, header.checked_add(4)?)? != 0
+    {
+        return None;
+    }
+    Some((
+        View::u32_le_at(payload, header.checked_add(6)?)?,
+        View::u32_le_at(payload, header.checked_add(10)?)?,
+    ))
 }
 
 /// The ids of the markers of `lane` whose record is a curve record of an
@@ -278,17 +374,18 @@ fn sketch_at(payload: &[u8], heads: &[usize], first: usize) -> Option<SketchReco
     let count = usize::try_from(View::u32_le_at(payload, header)?).ok()?;
     if count == 0
         || count > MAX_SKETCH_POINTS
-        || View::u16_le_at(payload, header.checked_add(4)?)? != 0
+        || !matches!(View::u16_le_at(payload, header.checked_add(4)?)?, 0 | 1)
         || View::u16_le_at(payload, header.checked_add(8)?)? != 0
     {
         return None;
     }
     let end = first.checked_add(count)?;
     let points = heads.get(first..end)?;
-    if !points
-        .iter()
-        .all(|&point| point_record(payload, point) || external_record(payload, point))
-    {
+    if !points.iter().all(|&point| {
+        point_record(payload, point)
+            || opaque_point_record(payload, point)
+            || external_record(payload, point)
+    }) {
         return None;
     }
     let run = heads
@@ -376,6 +473,13 @@ fn curve_fields(payload: &[u8], offset: usize) -> Option<usize> {
 
 fn point_record(payload: &[u8], offset: usize) -> bool {
     point_fields(payload, offset).is_some() && curve_fields(payload, offset).is_none()
+}
+
+fn opaque_point_record(payload: &[u8], offset: usize) -> bool {
+    [true, false].into_iter().any(|current| {
+        record_fields(payload, offset, current).and_then(|fields| View::u16_le_at(payload, fields))
+            == Some(0x5e)
+    }) && !curve_record(payload, offset)
 }
 
 fn curve_record(payload: &[u8], offset: usize) -> bool {
@@ -473,6 +577,46 @@ pub(super) fn curve_form(payload: &[u8], offset: usize) -> Option<CurveForm> {
         });
     }
     (sense & LINE_TYPE_MASK == 0 && start != end).then_some(CurveForm::Line { start, end })
+}
+
+pub(super) fn unresolved_handle_reason(
+    payload: &[u8],
+    lists: &SketchRecordLists,
+    offset: usize,
+) -> &'static str {
+    let Some(ListedRecord::Curve { sketch, .. }) = lists.record(offset) else {
+        return "sketch-curve-record-not-listed";
+    };
+    if offset
+        .checked_add(SELECTOR)
+        .and_then(|at| View::u16_le_at(payload, at))
+        .is_some_and(|selector| selector & SELECTOR_OPEN_BIT != 0)
+    {
+        return "curve-index-selector-bit-0-unresolved";
+    }
+    let indices = match curve_form(payload, offset) {
+        Some(CurveForm::Line { start, end }) => [start, end, end],
+        Some(CurveForm::Arc {
+            start, end, center, ..
+        }) => [start, end, center],
+        None => return "curve-form-unread",
+    };
+    for index in indices {
+        let Some(point) = sketch.point(index) else {
+            return "point-record-index-out-of-range";
+        };
+        if point_coordinates(payload, point).is_none() {
+            return "point-record-coordinates-unread";
+        }
+    }
+    match listed_entity(payload, lists, offset, &|_| true, &|[u, v]| {
+        Some(Point2::new(u, v))
+    }) {
+        Some(Err(ChordConflict::NoArc)) => "arc-points-do-not-define-circle",
+        Some(Err(_)) => "curve-record-conflict",
+        Some(Ok(_)) => "sketch-coordinate-projection-unread",
+        None => "curve-geometry-degenerate",
+    }
 }
 
 /// Whether the record at `offset` has locus `05 00 01 00` at +23.

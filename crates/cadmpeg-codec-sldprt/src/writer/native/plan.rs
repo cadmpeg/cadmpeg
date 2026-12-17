@@ -163,7 +163,7 @@ impl<'a> Plan<'a> {
                 sketches.insert(
                     &sketch.id,
                     WrittenSketch {
-                        feature: &feature.id,
+                        definition: sketch,
                         feature_id: id,
                         flipped: written.flipped,
                         closed: written.closed,
@@ -269,7 +269,7 @@ impl<'a> Plan<'a> {
         {
             self.features[at..].rotate_left(1);
             self.losses
-                .field(sketch.feature, "its place before other sketches");
+                .field(&sketch.definition.owner, "its place before other sketches");
         }
     }
 
@@ -279,10 +279,10 @@ impl<'a> Plan<'a> {
     }
 }
 
-/// A written sketch: its feature and object identifier, whether its normal opposes its
+/// A written sketch: its definition and object identifier, whether its normal opposes its
 /// plane's, and the arrangement of its curves where they are closed chains.
 struct WrittenSketch<'a> {
-    feature: &'a FeatureId,
+    definition: &'a DesignSketch,
     feature_id: u32,
     flipped: bool,
     closed: Option<Arrangement>,
@@ -482,7 +482,10 @@ fn extrudable<'s, 'a>(
         || extrude.fit.is_some()
         || extrude.sheet_cut.is_some()
         || !matches!(extrude.origin, None | Some(ExtrudeOrigin::ProfilePlane))
-        || !matches!(extrude.loops, None | Some(LoopNesting::Alternate))
+        || !matches!(
+            extrude.loops,
+            None | Some(LoopNesting::Alternate | LoopNesting::EveryLevel)
+        )
         || resolve(ir, extrude.outside.as_ref())?.unwrap_or(false)
     {
         return Err(
@@ -562,7 +565,9 @@ fn whole_sketch<'s, 'a>(
         .as_slice()
         .first()
         .and_then(|picked| match &picked.target {
-            PickTarget::Sketch(sketch) | PickTarget::SketchRegion { sketch, .. } => Some(sketch),
+            PickTarget::Sketch(sketch)
+            | PickTarget::SketchRegion { sketch, .. }
+            | PickTarget::SketchLoopRegion { sketch, .. } => Some(sketch),
             PickTarget::SketchEntity(picked) => ir
                 .design
                 .sketch_entities
@@ -578,7 +583,8 @@ fn whole_sketch<'s, 'a>(
     let closed = written.closed.as_ref().ok_or_else(|| {
         format!("the curves of sketch {sketch} are not closed chains that touch nothing")
     })?;
-    let mut picked = closed.taken(&extrude.profile)?;
+    let mut picked =
+        closed.taken_as_alternate(&extrude.profile, written.definition, extrude.loops)?;
     let mut whole =
         profile_check::taken(closed, std::iter::once(PickTarget::Sketch(sketch.clone())))
             .ok_or("its sketch has no regions")?;

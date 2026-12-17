@@ -39,6 +39,7 @@ fn a_thin_wall_states_a_start_wall_only_on_a_two_sided_extrude() {
         Span::Symmetric {
             amount: Some(Dimension::Literal(length(2.0))),
             measure: None,
+            limit: None,
         },
     ] {
         assert_finding(

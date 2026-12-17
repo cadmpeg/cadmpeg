@@ -163,7 +163,7 @@ fn consumed_nodes(
         return Ok(Vec::new());
     }
     let nodes = entities_of(meta, |guid| {
-        crate::design::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
+        crate::records::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
     });
     let mut named = Vec::new();
     super::body_reference_tails::for_each_selection(root, meta, &frames, |frame, selected| {

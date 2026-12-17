@@ -561,6 +561,92 @@ impl DeclarationResolver {
             .or_else(|| self.resolve_in_wire_crate(file, scope, path, 0))
     }
 
+    /// Whether `path`, from module `scope` of `file`, resolves to a wire-crate
+    /// declaration that is not a module (such as an enum, struct, trait,
+    /// function, or value).
+    pub(super) fn resolves_to_non_module(
+        &self,
+        file: &str,
+        scope: &[String],
+        path: &syn::Path,
+    ) -> bool {
+        if matches!(
+            self.resolve_path(file, scope, path),
+            resolve::ResolvedPath::Local(symbol) if symbol.kind != SymbolKind::Module
+        ) {
+            return true;
+        }
+        if self.resolve_in_wire_crate(file, scope, path, 0).is_some() {
+            return true;
+        }
+        // Also follow a bare `use Enum::Variant;` import whose qualifier is a
+        // non-module declaration.
+        let Some(ident) = path.get_ident().filter(|_| path.leading_colon.is_none()) else {
+            return false;
+        };
+        let [position] = self
+            .index
+            .lookups()
+            .explicit(file, scope, &ident.to_string())
+        else {
+            return false;
+        };
+        let target = &self.index.imports[*position].target;
+        if target.segments.len() < 2 {
+            return false;
+        }
+        let prefix_text = target.segments[..target.segments.len() - 1].join("::");
+        let prefix_text = if target.absolute {
+            format!("::{prefix_text}")
+        } else {
+            prefix_text
+        };
+        let Ok(prefix) = syn::parse_str::<syn::Path>(&prefix_text) else {
+            return false;
+        };
+        matches!(
+            self.resolve_path(file, scope, &prefix),
+            resolve::ResolvedPath::Local(symbol) if symbol.kind != SymbolKind::Module
+        ) || self
+            .resolve_in_wire_crate(file, scope, &prefix, 0)
+            .is_some()
+    }
+
+    /// Resolves `path` as an explicit wire-crate path (`cadmpeg_ir::...`)
+    /// from the root of the named wire crate, without consulting `file`'s
+    /// local imports.
+    pub(super) fn resolve_wire_crate_qualified(
+        &self,
+        path: &syn::Path,
+    ) -> Option<(String, Vec<String>, String)> {
+        let mut segments = path.segments.iter();
+        let first = segments.next()?.ident.to_string();
+        let root = wire_crate_root(&first)?;
+        let rest: Vec<String> = segments.map(|segment| segment.ident.to_string()).collect();
+        let rest: syn::Path = syn::parse_str(&format!("crate::{}", rest.join("::"))).ok()?;
+        self.resolve(&root, &[], &rest)
+    }
+
+    /// Whether `path` starts with a wire-crate root (`cadmpeg_ir::...`) and
+    /// its target resolves to a non-module in that wire crate.
+    pub(super) fn wire_crate_qualified_non_module(&self, path: &syn::Path) -> bool {
+        let mut segments = path.segments.iter();
+        let Some(first) = segments.next() else {
+            return false;
+        };
+        let Some(root) = wire_crate_root(&first.ident.to_string()) else {
+            return false;
+        };
+        let rest: Vec<String> = segments.map(|segment| segment.ident.to_string()).collect();
+        let Ok(rest) = syn::parse_str::<syn::Path>(&format!("crate::{}", rest.join("::"))) else {
+            return false;
+        };
+        matches!(
+            self.resolve_path(&root, &[], &rest),
+            resolve::ResolvedPath::Local(symbol) if symbol.kind != SymbolKind::Module
+        )
+    }
+
     fn resolve_in_wire_crate(
         &self,
         file: &str,

@@ -83,6 +83,119 @@ fn a_root_class_tag_opens_no_object() {
     assert_eq!(end_count(&stream, None), 7);
 }
 
+#[test]
+fn a_high_bit_data_word_does_not_open_a_nested_object() {
+    let mut stream = named_part();
+    stream.extend(declaration("moContainer_c"));
+    stream.extend_from_slice(&[0; 8]);
+    stream.extend_from_slice(&tag(7));
+    stream.extend_from_slice(&tag(300));
+    stream.extend_from_slice(&[0; 8]);
+    assert_eq!(end_count(&stream, Some(9)), 9);
+}
+
+#[test]
+fn the_stated_count_can_select_a_high_bit_body_field() {
+    let mut stream = named_part();
+    stream.extend(declaration("moContainer_c"));
+    stream.extend_from_slice(&[0; 8]);
+    stream.extend_from_slice(&tag(7));
+    stream.extend_from_slice(&tag(300));
+    stream.extend_from_slice(&[0; 8]);
+    let map = walk(&stream, Some(10), &[], &test_context()).unwrap();
+    assert!(map.reconciles(10));
+}
+
+#[test]
+fn the_stated_count_can_reject_a_tag_with_a_coincident_anchor() {
+    let mut stream = declaration("moPart_c");
+    stream.extend_from_slice(&[0; 2]);
+    stream.extend(declaration("moColour_c"));
+    stream.extend_from_slice(&[1, 0, 0, 0, 0xff, 0xfe, 0xff, 0]);
+    stream.extend_from_slice(&tag(4));
+    stream.extend_from_slice(&tag(300));
+    stream.extend_from_slice(&[0, 0, 0xff, 0xfe, 0xff, 0]);
+    let map = walk(&stream, Some(6), &[], &test_context()).unwrap();
+    assert!(map.reconciles(6));
+}
+
+#[test]
+fn a_confirmed_declaration_bounds_its_unconfirmed_predecessors() {
+    let mut stream = declaration("moPart_c");
+    stream.extend([0; 2]);
+    stream.extend(declaration("moNodeName_c"));
+    stream.extend([0xff, 0xfe, 0xff, 1, b'A', 0]);
+    stream.extend(declaration("moContainer_c"));
+    stream.extend([0; 8]);
+    stream.extend(tag(6));
+    stream.extend(tag(2));
+    stream.extend([0; 8]);
+    for name in ["moAlpha_c", "moBeta_c"] {
+        stream.extend(declaration(name));
+        stream.extend([0; 8]);
+    }
+    let bytes = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
+    stream.extend(declaration("moAnchor_c"));
+    stream.extend(bytes);
+    for _ in 0..3 {
+        stream.extend(tag(12));
+        stream.extend(bytes);
+    }
+    let map = class_index_scan(&stream, 17, &[], &test_context())
+        .unwrap()
+        .unwrap();
+    assert_eq!(map.classes.get(&8).map(String::as_str), Some("moAlpha_c"));
+    assert_eq!(map.classes.get(&10).map(String::as_str), Some("moBeta_c"));
+    assert_eq!(map.classes.get(&12).map(String::as_str), Some("moAnchor_c"));
+    assert_eq!(map.assumptions.len(), 1);
+}
+
+#[test]
+fn a_held_class_tag_can_open_a_nested_object() {
+    let mut stream = named_part();
+    stream.extend(declaration("moContainer_c"));
+    stream.extend_from_slice(&[0; 8]);
+    stream.extend_from_slice(&tag(7));
+    stream.extend_from_slice(&tag(300));
+    stream.extend_from_slice(&[0; 8]);
+    stream.extend_from_slice(&tag(7));
+    stream.extend_from_slice(&tag(4));
+    stream.extend_from_slice(&[0xff, 0xfe, 0xff, 1, b'C', 0]);
+    assert_eq!(end_count(&stream, Some(11)), 11);
+}
+
+#[test]
+fn a_data_led_class_can_hold_a_high_bit_data_word() {
+    let mut stream = named_part();
+    stream.extend(declaration("moColour_c"));
+    stream.extend_from_slice(&[0x22, 0x33, 0, 0, 0, 0, 0, 0]);
+    stream.extend(declaration("moContainer_c"));
+    stream.extend_from_slice(&[0; 8]);
+    stream.extend_from_slice(&tag(9));
+    stream.extend_from_slice(&tag(300));
+    stream.extend_from_slice(&[0; 8]);
+    stream.extend_from_slice(&tag(7));
+    stream.extend_from_slice(&tag(300));
+    stream.extend_from_slice(&[0; 6]);
+    assert_eq!(end_count(&stream, Some(12)), 12);
+}
+
+#[test]
+fn a_high_bit_data_word_can_open_an_object_at_its_anchor() {
+    let mut stream = named_part();
+    stream.extend(declaration("moColour_c"));
+    stream.extend_from_slice(&[1, 0, 0, 0, 0xff, 0xfe, 0xff, 0]);
+    stream.extend(declaration("moContainer_c"));
+    stream.extend_from_slice(&[0; 8]);
+    stream.extend_from_slice(&tag(9));
+    stream.extend_from_slice(&tag(300));
+    stream.extend_from_slice(&[0; 8]);
+    stream.extend_from_slice(&tag(7));
+    stream.extend_from_slice(&tag(300));
+    stream.extend_from_slice(&[0, 0, 0xff, 0xfe, 0xff, 0]);
+    assert_eq!(end_count(&stream, Some(12)), 12);
+}
+
 /// `moColour_c`'s body opens with a small word and has a `CString` at body
 /// offset 4, its anchor. A tag whose next word is data opens an object only
 /// when a `CString` lies at that anchor.

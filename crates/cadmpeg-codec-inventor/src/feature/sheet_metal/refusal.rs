@@ -35,7 +35,7 @@ pub(crate) enum PlateRefusal {
     Direction,
     /// Slot 1 is not antiparallel to the first attachment direction.
     PlateDirection,
-    /// The first attachment direction is not along the sketch u axis.
+    /// The first attachment direction is not along the sketch u or v axis.
     FirstDirection,
     /// The second attachment direction is not perpendicular to the first with a
     /// positive sketch v component, nor antiparallel to v after a reversed first

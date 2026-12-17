@@ -10,6 +10,7 @@ use tempfile::tempdir;
 use crate::support::minimal_rhino_archive;
 use crate::support::{cube_with_source, fixture};
 
+mod design;
 mod geometry;
 
 #[test]
@@ -52,6 +53,24 @@ fn diff_reports_modified_entities_and_uses_diff_exit_codes() {
                 .and(predicate::str::contains("edges: +0 -0 ~1")),
         )
         .stderr(predicate::str::is_empty());
+}
+
+#[test]
+fn diff_names_omitted_products_even_without_records() {
+    let dir = tempdir().unwrap();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let full = fixture(dir.path(), "full.json", &ir);
+    ir.omitted_mut()
+        .insert(cadmpeg_core::decode::Product::ModelingHistory);
+    let partial = fixture(dir.path(), "partial.json", &ir);
+    Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .arg("diff")
+        .arg(full)
+        .arg(partial)
+        .assert()
+        .code(1)
+        .stdout(predicate::str::contains("omitted: none → modeling_history"));
 }
 
 #[test]
@@ -236,7 +255,7 @@ fn diff_input_format_forces_the_reader_per_input() {
             "diff",
             a.to_str().unwrap(),
             b.to_str().unwrap(),
-            "--input-format-a",
+            "--from-a",
             "rhino",
         ])
         .assert()
@@ -249,7 +268,7 @@ fn diff_input_format_forces_the_reader_per_input() {
             "diff",
             a.to_str().unwrap(),
             b.to_str().unwrap(),
-            "--input-format-b",
+            "--from-b",
             "rhino",
         ])
         .assert()

@@ -1170,3 +1170,42 @@ fn restore_typed_opaque_references(
         _ => {}
     }
 }
+
+#[test]
+fn demand_keeps_fixture_models_and_resolves_native_references() {
+    use cadmpeg_core::decode::{DecodeDemand, NativeDemand, Product};
+
+    let all = DecodeDemand::everything();
+    for (name, bytes) in harness().fixture_inputs() {
+        let Ok(full) = decode_container(&bytes) else {
+            continue;
+        };
+        let foreign = all.with_native(NativeDemand::None);
+        for demand in [foreign, foreign.without(Product::ModelingHistory)] {
+            let result = SldprtCodec
+                .decode(
+                    &mut Cursor::new(&bytes),
+                    &DecodeOptions {
+                        demand,
+                        ..DecodeOptions::default()
+                    },
+                )
+                .unwrap_or_else(|error| panic!("{name} {demand:?}: {error}"));
+            let ir = result.ir();
+            assert_eq!(ir.geometry, full.ir().geometry, "{name} {demand:?}");
+            assert_eq!(ir.model, full.ir().model, "{name} {demand:?}");
+            if demand.wants(Product::ModelingHistory) {
+                assert_eq!(ir.design, full.ir().design, "{name}");
+                assert_eq!(result.report().losses, full.report().losses, "{name}");
+            }
+            let validation =
+                cadmpeg_ir::validate_neutral_with_source_fidelity(ir, result.source_fidelity())
+                    .unwrap();
+            assert!(
+                validation.is_ok(),
+                "{name} {demand:?} {:#?}",
+                validation.findings
+            );
+        }
+    }
+}

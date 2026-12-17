@@ -13,6 +13,7 @@ use cadmpeg_ir::math::Point3;
 use crate::{RhinoArchiveVersion, RhinoCodec};
 
 mod analytic_pcurves;
+mod assemblies_materials_meshes;
 mod cages;
 mod computed_values;
 mod coverage;

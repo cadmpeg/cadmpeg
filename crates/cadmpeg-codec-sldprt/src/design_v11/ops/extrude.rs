@@ -272,6 +272,8 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     {
         reader.unread("the side of a reversed cut");
     }
+    let cuts_outside =
+        spec.is_some_and(|spec| spec.outside) && matches!(op, Some(BooleanOp::Cut)) && !sheet;
     let reversed = spec.is_some_and(|spec| spec.reversed)
         && matches!(op, Some(BooleanOp::Join))
         && !matches!(termination, Some(Termination::BlindTwoDirections { .. }));
@@ -335,7 +337,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         span: Some(span),
         draft: None,
         fit: None,
-        outside: None,
+        outside: cuts_outside.then_some(Dimension::Literal(true)),
         sheet_cut: None,
         output,
         native_options,
@@ -524,6 +526,7 @@ impl Reader<'_> {
                 return Span::Symmetric {
                     amount,
                     measure: Some(SymmetricMeasure::Total),
+                    limit: None,
                 };
             }
             Some(Termination::ThroughAllBoth) => {
@@ -619,6 +622,7 @@ impl Reader<'_> {
             return Span::Symmetric {
                 amount,
                 measure: Some(SymmetricMeasure::Total),
+                limit: None,
             };
         }
         if condition == "ThroughAllBoth" {

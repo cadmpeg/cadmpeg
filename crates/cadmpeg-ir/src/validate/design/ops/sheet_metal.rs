@@ -500,6 +500,40 @@ pub(super) fn check_sheet_metal(
                 );
             }
         }
+        SheetMetalKind::CornerSeam { corners, .. } => {
+            if corners.is_empty() {
+                error(
+                    findings,
+                    site.entity,
+                    crate::rule!(
+                        "design.cornerseam-corners-empty",
+                        "CornerSeam.corners is empty"
+                    ),
+                );
+            }
+            for [first, second] in corners {
+                for selection in [first, second] {
+                    check_one(
+                        site,
+                        "CornerSeam.corners",
+                        "edge",
+                        selection,
+                        picks::is_edge,
+                        findings,
+                    );
+                }
+                if picks::named(first).is_some() && picks::named(first) == picks::named(second) {
+                    error(
+                        findings,
+                        site.entity,
+                        crate::rule!(
+                            "design.cornerseam-corner-two-selections-one",
+                            "a CornerSeam corner's two selections are one"
+                        ),
+                    );
+                }
+            }
+        }
         SheetMetalKind::ExtendWall { edge, .. } => {
             check_one(
                 site,
@@ -666,9 +700,9 @@ fn check_open_edge(
     let mut sketches = BTreeSet::new();
     for pick in profile {
         let sketch = match &pick.target {
-            PickTarget::Sketch(sketch) | PickTarget::SketchRegion { sketch, .. } => {
-                Some(sketch.as_str())
-            }
+            PickTarget::Sketch(sketch)
+            | PickTarget::SketchRegion { sketch, .. }
+            | PickTarget::SketchLoopRegion { sketch, .. } => Some(sketch.as_str()),
             PickTarget::SketchEntity(entity) => sketch_of(entity.as_str()),
             _ => None,
         };

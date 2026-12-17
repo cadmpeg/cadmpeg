@@ -6,7 +6,9 @@ use crate::history_records::{AsmHistoricalTopology, AsmHistoricalTransition, Asm
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection,
+};
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::math::Vector3;
@@ -100,6 +102,129 @@ fn removed_face_selection(
     (!removed.is_empty() && removed.len() == distinct_members).then_some(removed)
 }
 
+/// The role-`0x10` group, input state ID, and transition-derived removed face
+/// slots of one `Shell` scope, where its thickness and transition prove them.
+struct ShellWallSelection {
+    group_index: usize,
+    previous_state_id: i64,
+    faces: Vec<i64>,
+}
+
+fn find_shell_wall_selection(
+    scope: &DesignParameterScope,
+    groups: &[DesignConstructionOperandGroup],
+    scope_histories: &HashMap<String, String>,
+    histories: &[AsmHistory],
+) -> Option<ShellWallSelection> {
+    let DesignScopePayload::Shell(Some(stored)) = scope.payload() else {
+        return None;
+    };
+    let inside = stored.thickness.get();
+    let outside = stored
+        .wall_slots
+        .as_ref()
+        .and_then(|slots| slots.outside.as_ref());
+    if outside.is_some_and(|outside| outside.thickness.get().to_bits() != inside.to_bits()) {
+        return None;
+    }
+    let stream = native_stream(&scope.id)?;
+    let held =
+        |id: &str, record: u32| native_stream(id) == Some(stream) && record == scope.record_index;
+    let mut matching = groups.iter().enumerate().filter(|(_, group)| {
+        group.role() == DesignOperandRole::ROLE_0X10
+            && !group.members().is_empty()
+            && held(&group.id, group.scope_record_index)
+    });
+    let ((group_index, group), None) = (matching.next()?, matching.next()) else {
+        return None;
+    };
+    let members = group
+        .members()
+        .iter()
+        .map(|member| member.value)
+        .collect::<Vec<_>>();
+    let found = super::face_selections::scope_selection_state(
+        scope,
+        scope_histories,
+        histories,
+        |_, _| false,
+    )?;
+    let history = &histories[found.history];
+    let previous = &history.states()[found.previous];
+    let state = &history.states()[found.state];
+    let faces = removed_face_selection(
+        &members,
+        inside * MM_PER_CM,
+        state.transition.as_ref()?,
+        &*history.topology(previous)?,
+        &*history.topology(state)?,
+    )?;
+    Some(ShellWallSelection {
+        group_index,
+        previous_state_id: previous.state_id,
+        faces,
+    })
+}
+
+fn all_members_have_unique_resolved_face(
+    group: &DesignConstructionOperandGroup,
+    operands: &[DesignFaceOperand],
+) -> bool {
+    let Some(stream) = native_stream(&group.id) else {
+        return false;
+    };
+    group.members().iter().enumerate().all(|(ordinal, member)| {
+        let Ok(ordinal) = u32::try_from(ordinal) else {
+            return false;
+        };
+        let mut matching = operands.iter().filter(|operand| {
+            native_stream(&operand.id) == Some(stream)
+                && operand.scope_record_index == group.scope_record_index
+                && operand.group_record_index() == Some(group.record_index)
+                && operand.group_member_ordinal() == Some(ordinal)
+                && operand.record_index() == member.value
+        });
+        let (Some(operand), None) = (matching.next(), matching.next()) else {
+            return false;
+        };
+        operand.resolved_face_slots.len() == 1
+    })
+}
+
+/// Bind each `Shell` removed-face group whose recipes do not resolve to the
+/// removed faces proven by wall comparison across its input-to-output transition.
+pub(crate) fn bind_shell_wall_selections(
+    scopes: &[DesignParameterScope],
+    groups: &mut [DesignConstructionOperandGroup],
+    operands: &[DesignFaceOperand],
+    scope_histories: &HashMap<String, String>,
+    histories: &[AsmHistory],
+) {
+    for scope in scopes {
+        let Some(selection) = find_shell_wall_selection(scope, groups, scope_histories, histories)
+        else {
+            continue;
+        };
+        let group = &mut groups[selection.group_index];
+        if group.selected.is_some() || all_members_have_unique_resolved_face(group, operands) {
+            continue;
+        }
+        let filled = match selection.faces.as_slice() {
+            [slot] => Some(*slot),
+            _ => None,
+        };
+        let member_slots = group.members().iter().map(|_| filled).collect();
+        group.selected = Some(DesignGroupSelection {
+            entity: DesignGroupEntity::Face,
+            state_id: selection.previous_state_id,
+            slots: selection.faces,
+            member_slots,
+            inferred: false,
+            member_evidence: Vec::new(),
+        });
+    }
+}
+
 /// A loss for each Shell scope whose face recipes and whose walls select
 /// different removed faces.
 pub(crate) fn losses(
@@ -110,34 +235,8 @@ pub(crate) fn losses(
     histories: &[AsmHistory],
 ) -> Vec<LossNote> {
     let read = |scope: &DesignParameterScope| {
-        let DesignScopePayload::Shell(Some(stored)) = scope.payload() else {
-            return None;
-        };
-        let inside = stored.thickness.get();
-        let outside = stored
-            .wall_slots
-            .as_ref()
-            .and_then(|slots| slots.outside.as_ref());
-        if outside.is_some_and(|outside| outside.thickness.get().to_bits() != inside.to_bits()) {
-            return None;
-        }
-        let stream = native_stream(&scope.id)?;
-        let held = |id: &str, record: u32| {
-            native_stream(id) == Some(stream) && record == scope.record_index
-        };
-        let mut groups = groups.iter().filter(|group| {
-            group.role() == DesignOperandRole::ROLE_0X10
-                && !group.members().is_empty()
-                && held(&group.id, group.scope_record_index)
-        });
-        let (group, None) = (groups.next()?, groups.next()) else {
-            return None;
-        };
-        let members = group
-            .members()
-            .iter()
-            .map(|member| member.value)
-            .collect::<Vec<_>>();
+        let selection = find_shell_wall_selection(scope, groups, scope_histories, histories)?;
+        let group = &groups[selection.group_index];
         let recipes = crate::design::face_resolve::historical_face_group_slots(
             group,
             operands,
@@ -148,22 +247,7 @@ pub(crate) fn losses(
         if recipes.is_empty() {
             return None;
         }
-        let found = super::face_selections::scope_selection_state(
-            scope,
-            scope_histories,
-            histories,
-            |_, _| false,
-        )?;
-        let history = &histories[found.history];
-        let state = &history.states()[found.state];
-        let walls = removed_face_selection(
-            &members,
-            inside * MM_PER_CM,
-            state.transition.as_ref()?,
-            &*history.topology(&history.states()[found.previous])?,
-            &*history.topology(state)?,
-        )?;
-        dispute(&scope.id, &recipes, &walls)
+        dispute(&scope.id, &recipes, &selection.faces)
     };
     scopes.iter().filter_map(read).collect()
 }

@@ -56,6 +56,7 @@ pub(crate) fn fr(r: &mut Reader<'_>) -> Res<V> {
     let prod = r.ptr(None)?;
     let fid = r.u32()?;
     let ts = r.u32()?;
+    r.note_fr(fid, ts);
     Ok(V::map([
         ("prod", V::from(prod)),
         ("fid", V::from(fid)),
@@ -217,6 +218,15 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
         };
         let mut tail = Vec::new();
         for i in 0..k {
+            let compact = i == 1
+                && matches!(&*c, "moCirPatternSurfIdRep_c" | "moCirPatternSurfIdRep2_c")
+                && r.eq(r.p, &[0, 0])
+                && super::feature::objat(r, r.p + std::mem::size_of::<u16>());
+            if compact {
+                // A circular pattern's second tail word is a u16 in front of what follows it.
+                tail.push(V::from(u32::from(r.u16()?)));
+                continue;
+            }
             let word = r.pu32(r.p).unwrap_or(0);
             if (!super::feature::objat(r, r.p) && super::feature::objat(r, r.p + 2))
                 || (i == COPY_TAIL_LAST && &*c == "moCopySurfIdRep_c" && word > WRAP_TAIL_WORD_MAX)
@@ -297,6 +307,9 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
     }
     let own_bytes = own_bytes.to_vec();
     r.skip(n);
+    if let Some((fid, ts)) = r.fr_ids_of(&f) {
+        r.note_id_rep(&c, fid, ts, own_bytes.clone());
+    }
     Ok(V::map([("fr", V::from(f)), ("own", V::Bytes(own_bytes))]))
 }
 

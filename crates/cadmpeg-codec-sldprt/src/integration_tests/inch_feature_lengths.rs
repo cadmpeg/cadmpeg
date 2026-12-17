@@ -64,6 +64,7 @@ fn blind_depths(ir: &CadIr, name: &str) -> Vec<f64> {
         Span::Symmetric {
             amount: Some(value),
             measure,
+            limit: None,
         } => {
             let amount = length(ir, value);
             let side = match measure {

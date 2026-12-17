@@ -12,7 +12,7 @@ use cadmpeg_ir::design::ids::{ContainerId, EvaluationId, FeatureId};
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, Identity, ProductDefinitionId};
 use cadmpeg_ir::products::{ProductDefinition, Storage};
@@ -493,6 +493,7 @@ fn resolves_rule_picks_with_face_seeds_and_inferred_together_edges() {
         slots: vec![20, 21],
         member_slots: vec![None],
         inferred: true,
+        member_evidence: Vec::new(),
     });
     records.design_construction_operand_groups.push(grp);
 
@@ -783,9 +784,15 @@ mod tail_bodies {
         nodes: Vec<(u32, u32)>,
         pairs: Vec<DesignBodyBinding>,
         held: Vec<&'static str>,
+        /// An item with no stored state lies between the creating scope and
+        /// the Remove Body.
+        gap: bool,
     }
 
     struct Outcome {
+        at: Anchor,
+        /// The rules of the errors that the validator finds in the picks.
+        pick_errors: Vec<String>,
         resolved: Vec<Option<Vec<EntityRef>>>,
         losses: Vec<crate::loss::F3dLossCode>,
         marks: Vec<Mark>,
@@ -801,6 +808,7 @@ mod tail_bodies {
                 nodes: vec![(31, 7)],
                 pairs: Vec::new(),
                 held: vec!["f3d:brep:entity#5", "f3d:brep:entity#6"],
+                gap: false,
             }
         }
 
@@ -838,7 +846,7 @@ mod tail_bodies {
                 .collect();
             document.records.design_body_bindings = self.pairs;
             let operation = document.stated().operation;
-            let creator_id = crate::ids::neutral_feature_id(&creator);
+            let creator_id = crate::record_ids::neutral_feature_id(&creator);
             let mut held = Topology::default();
             for id in &self.held {
                 let mut body = cadmpeg_ir::examples::unit_cube()
@@ -849,21 +857,24 @@ mod tail_bodies {
                 body.id = BodyId::mint(*id).unwrap();
                 held.bodies.push(body);
             }
-            let (mut ir, scope_def) = base_ir(
-                vec![
-                    feature(
-                        creator_id.as_str(),
-                        Some(&creator.id),
-                        FeatureOperation::unresolved(OperationFamily::Extrude),
-                    ),
-                    feature(
-                        crate::ids::neutral_feature_id(&consumer).as_str(),
-                        Some(&consumer.id),
-                        operation,
-                    ),
-                ],
-                Some((&creator_id, held)),
-            );
+            let mut features = vec![feature(
+                creator_id.as_str(),
+                Some(&creator.id),
+                FeatureOperation::unresolved(OperationFamily::Extrude),
+            )];
+            if self.gap {
+                features.push(feature(
+                    "f3d:model:feature#unstated",
+                    None,
+                    FeatureOperation::unresolved(OperationFamily::Extrude),
+                ));
+            }
+            features.push(feature(
+                crate::record_ids::neutral_feature_id(&consumer).as_str(),
+                Some(&consumer.id),
+                operation,
+            ));
+            let (mut ir, scope_def) = base_ir(features, Some((&creator_id, held)));
             let mut records = document.records;
             records.histories.push(self.history);
             let mut scope_histories = HashMap::new();
@@ -889,11 +900,13 @@ mod tail_bodies {
             )
             .unwrap();
             let FeatureOperation::DeleteBodies(delete) =
-                &ir.design.features[1].definition.operation
+                &ir.design.features.last().unwrap().definition.operation
             else {
                 panic!("expected DeleteBodies")
             };
             Outcome {
+                at: delete.bodies.at.clone(),
+                pick_errors: unstored::pick_errors(&ir),
                 resolved: picks(&delete.bodies)
                     .iter()
                     .map(|pick| pick.resolved.clone())
@@ -956,6 +969,24 @@ mod tail_bodies {
             assert_eq!(outcome.resolved, [None]);
             assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
         }
+    }
+
+    #[test]
+    fn a_node_whose_entering_state_is_not_stored_pins_the_state_after_its_creator() {
+        let mut case = Case::new(history(&[5], &[5, 6]));
+        case.consumer_state = None;
+        case.pairs = vec![pair(0, 7, None, true)];
+        case.gap = true;
+        let outcome = case.run();
+        assert_eq!(
+            outcome.at,
+            Anchor::Pinned(Position::After(Member::Feature(
+                crate::record_ids::neutral_feature_id(&scope_at(DesignFeatureKind::Split, CREATOR))
+            )))
+        );
+        assert_eq!(outcome.resolved, [Some(body(6))]);
+        assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailSlotAssumed]);
+        assert!(outcome.pick_errors.is_empty(), "{:?}", outcome.pick_errors);
     }
 
     #[test]
@@ -1030,4 +1061,724 @@ mod tail_bodies {
         assert_eq!(outcome.resolved, [None]);
         assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
     }
+
+    #[test]
+    fn a_solved_pair_of_a_stateless_scope_binds_the_body_its_creator_generates() {
+        let mut case = Case::new(history(&[], &[5, 6]));
+        case.consumer_state = None;
+        case.pairs = vec![pair(0, 7, Some("f3d:brep:entity#6"), false)];
+        let outcome = case.run();
+        assert_eq!(outcome.resolved, [Some(body(6))]);
+        assert!(outcome.losses.is_empty(), "{:?}", outcome.losses);
+        assert!(outcome.pick_errors.is_empty(), "{:?}", outcome.pick_errors);
+        assert!(outcome
+            .marks
+            .iter()
+            .any(|mark| mark.field.ends_with(".resolved") && mark.exactness == Exactness::Derived));
+    }
+
+    #[test]
+    fn a_combine_operand_with_body_node_binds_in_ambiguous_multi_history_document() {
+        use crate::records::feature::combine::{
+            BooleanKind, DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
+            DesignCombineOperation, DesignCombineTools,
+        };
+        use crate::records::feature::scope::DesignScopePayloadMut;
+
+        let history_b = "f3d:asset/Breps.BlobParts/BREP.b.smbh:asm-history#2";
+        let first_history = history(&[], &[5, 6]);
+        let mut second_history = history(&[], &[5, 6]);
+        second_history.id = history_b.to_owned();
+        let histories = [first_history, second_history];
+        let creator = with_states(scope_at(DesignFeatureKind::Split, CREATOR), 1, 0);
+        let mut consumer = with_states(scope_at(DesignFeatureKind::Combine, SCOPE), 2, 1);
+        let DesignScopePayloadMut::Combine(combine_slot) = consumer.payload_mut() else {
+            panic!("Combine payload");
+        };
+        combine_slot.operation = Some(DesignCombineOperation {
+            form: DesignCombineForm::OperandLists,
+            target_record_index: 120,
+            target_body_node: None,
+            operation: BooleanKind::Join,
+            operation_offset: 8,
+            keep_tools: false,
+            keep_tools_offset: 12,
+            destination: DesignCombineDestination::TargetComponent,
+            tools: DesignCombineTools {
+                first: DesignCombineBodySelection {
+                    record_index: 121,
+                    external_identity: None,
+                    legacy_external_identity: None,
+                    body_node: Some(DesignCombineBodyNode {
+                        record_index: 30,
+                        body_entity_suffix: 7,
+                        creating_scope_record_index: CREATOR,
+                    }),
+                },
+                additional: Vec::new(),
+            },
+            created_body_nodes: Vec::new(),
+            consumed_body_nodes: Vec::new(),
+        });
+        let mut document = Document::new([consumer.clone(), creator.clone()]);
+        let mut binding_b = pair(0, 7, Some("f3d:brep/b.smbh/brep:entity#6"), false);
+        let mut wire_b = DesignBodyBindingWire::from(binding_b.clone());
+        wire_b.blob_name = "BREP.b.smbh".into();
+        binding_b = DesignBodyBinding::try_from(wire_b).unwrap();
+        document.records.design_body_bindings = vec![binding_b];
+        let operation = document.stated().operation;
+        let creator_id = crate::record_ids::neutral_feature_id(&creator);
+        let mut held = Topology::default();
+        for id in [
+            "f3d:brep/a.smbh/brep:entity#6",
+            "f3d:brep/b.smbh/brep:entity#6",
+        ] {
+            let mut b = cadmpeg_ir::examples::unit_cube()
+                .unwrap()
+                .geometry
+                .bodies
+                .remove(0);
+            b.id = BodyId::mint(id).unwrap();
+            held.bodies.push(b);
+        }
+        let features = vec![
+            feature(
+                creator_id.as_str(),
+                Some(&creator.id),
+                FeatureOperation::unresolved(OperationFamily::Extrude),
+            ),
+            feature(
+                crate::record_ids::neutral_feature_id(&consumer).as_str(),
+                Some(&consumer.id),
+                operation,
+            ),
+        ];
+        let (mut ir, scope_def) = base_ir(features, Some((&creator_id, held)));
+        let mut records = document.records;
+        records.histories.extend(histories);
+        let mut scope_histories = HashMap::new();
+        scope_histories.insert(creator.id.clone(), history_b.to_owned());
+        let mut marks = Vec::new();
+        let mut losses = Vec::new();
+        resolve(
+            &mut ir,
+            &records,
+            &scope_def,
+            &Inputs {
+                scope_histories: &scope_histories,
+                body_tails: &[],
+                bound_move_faces: &BTreeSet::new(),
+            },
+            &mut marks,
+            &mut losses,
+        )
+        .unwrap();
+        let FeatureOperation::Combine(combine) =
+            &ir.design.features.last().unwrap().definition.operation
+        else {
+            panic!("expected Combine");
+        };
+        assert_eq!(
+            picks(&combine.tools)[0].resolved,
+            Some(vec![EntityRef::Body(
+                BodyId::mint("f3d:brep/b.smbh/brep:entity#6").unwrap()
+            )])
+        );
+        assert!(losses.is_empty(), "{losses:?}");
+        assert!(unstored::pick_errors(&ir).is_empty());
+    }
 }
+
+mod loft_sections;
+mod unstored;
+
+fn reverse_normal_body_pick(
+    entering_slot: Option<i64>,
+    existing: Option<BodyId>,
+) -> (cadmpeg_ir::design::selection::Picked, Vec<Mark>) {
+    let base = feature(
+        "f3d:model:feature#base",
+        None,
+        FeatureOperation::unresolved(OperationFamily::Extrude),
+    );
+    let scope = scope_at(DesignFeatureKind::ReverseNormal, SCOPE);
+    let mut pick = super::super::read::named(
+        cadmpeg_ir::design::selection::PickTarget::Native { within: None },
+        101,
+    );
+    pick.resolved = existing.map(|body| vec![EntityRef::Body(body)]);
+    let bodies = super::super::selections::selection(vec![pick]).unwrap();
+    let reverse = feature(
+        "f3d:model:feature#reverse",
+        Some(&scope.id),
+        FeatureOperation::Native {
+            kind: cadmpeg_ir::codec_name!("f3d:reverse_shape"),
+            marker: None,
+            native_options: BTreeMap::from([(
+                cadmpeg_ir::codec_name!("f3d:bodies"),
+                cadmpeg_ir::design::options::NativeOption::Selection(bodies),
+            )]),
+            source_settings: BTreeMap::new(),
+        },
+    );
+    let mut topology = Topology::default();
+    if let Some(slot) = entering_slot {
+        let mut body = cadmpeg_ir::examples::unit_cube()
+            .unwrap()
+            .geometry
+            .bodies
+            .remove(0);
+        body.id = BodyId::mint(format!("f3d:brep:entity#{slot}")).unwrap();
+        topology.bodies.push(body);
+    }
+    let base_id = base.id.clone();
+    let (mut ir, definition) = base_ir(
+        vec![base, reverse],
+        entering_slot.map(|_| (&base_id, topology)),
+    );
+    let mut records = Records::default();
+    records.design_parameter_scopes.push(scope);
+    records
+        .design_body_recipe_operands
+        .push(body_recipe(101, 0, Some(1)));
+    let mut marks = Vec::new();
+    resolve(
+        &mut ir,
+        &records,
+        &definition,
+        &Inputs {
+            scope_histories: &HashMap::new(),
+            body_tails: &[],
+            bound_move_faces: &BTreeSet::new(),
+        },
+        &mut marks,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    let FeatureOperation::Native { native_options, .. } =
+        &ir.design.features[1].definition.operation
+    else {
+        panic!("expected native operation")
+    };
+    let cadmpeg_ir::design::options::NativeOption::Selection(selection) =
+        &native_options[&cadmpeg_ir::codec_name!("f3d:bodies")]
+    else {
+        panic!("expected body selection")
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("expected named bodies")
+    };
+    (picks.as_slice()[0].clone(), marks)
+}
+
+#[test]
+fn reverse_normal_binds_body_recipe_to_entering_body() {
+    let (pick, marks) = reverse_normal_body_pick(Some(1), None);
+    assert_eq!(
+        pick.resolved,
+        Some(vec![EntityRef::Body(
+            BodyId::mint("f3d:brep:entity#1").unwrap()
+        )])
+    );
+    assert!(pick.native.is_some());
+    assert_eq!(marks.len(), 1);
+    assert_eq!(
+        marks[0].field,
+        "value.native_options.f3d:bodies.value.picks.value.0.resolved"
+    );
+    assert_eq!(marks[0].exactness, Exactness::Derived);
+}
+
+#[test]
+fn reverse_normal_keeps_native_body_without_matching_entering_state() {
+    for slot in [None, Some(2)] {
+        let (pick, marks) = reverse_normal_body_pick(slot, None);
+        assert!(pick.resolved.is_none());
+        assert!(pick.native.is_some());
+        assert!(marks.is_empty());
+    }
+}
+
+#[test]
+fn reverse_normal_preserves_existing_body_binding() {
+    let body = BodyId::mint("f3d:model:body#existing").unwrap();
+    let (pick, marks) = reverse_normal_body_pick(Some(1), Some(body.clone()));
+    assert_eq!(pick.resolved, Some(vec![EntityRef::Body(body)]));
+    assert!(marks.is_empty());
+}
+
+mod extrude_extents {
+    use super::*;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
+    use cadmpeg_ir::design::selection::Picked;
+    use cadmpeg_ir::report::loss::LossNote;
+
+    fn native(record: u32) -> serde_json::Value {
+        cadmpeg_core::json!({
+            "target": {"kind": "native", "value": {}},
+            "native": {"codec": "f3d", "value": {"kind": "integers", "value": [record]}}
+        })
+    }
+
+    fn faces(records: &[u32]) -> serde_json::Value {
+        let picks: Vec<_> = records.iter().map(|&record| native(record)).collect();
+        cadmpeg_core::json!({"at": {"kind": "input"}, "picks": {"kind": "named", "value": picks}})
+    }
+
+    /// Resolve an Extrude whose start face is operand 101, whose span starts
+    /// at the body of operand 104 and ends at operands 102 and 103. The state
+    /// before it, when `stored`, holds faces 7, 8 and 9 and body 1.
+    fn extrude(stored: bool) -> (Vec<Picked>, Vec<LossNote>) {
+        let base = feature(
+            "f3d:model:feature#extrude-1",
+            None,
+            FeatureOperation::unresolved(OperationFamily::Extrude),
+        );
+        let scope = scope_at(DesignFeatureKind::Extrude, SCOPE);
+        let operation = json::from_value(cadmpeg_core::json!({
+            "kind": "extrude",
+            "value": {
+                "profile": {"at": {"kind": "input"}, "picks": {"kind": "unread"}},
+                "direction": {"kind": "profile_normal"},
+                "origin": {"kind": "faces", "value": {"faces": faces(&[101])}},
+                "span": {
+                    "kind": "between",
+                    "start": {"kind": "to_geometry", "value": {"target": faces(&[104])}},
+                    "end": {"kind": "to_geometry", "value": {"target": faces(&[102, 103])}}
+                },
+                "output": {"body": {"kind": "solid"}},
+                "native_options": {},
+                "source_settings": {}
+            }
+        }))
+        .unwrap();
+        let extrude = feature("f3d:model:feature#extrude-2", Some(&scope.id), operation);
+        let mut topology = Topology::default();
+        for slot in [7, 8, 9] {
+            topology
+                .faces
+                .push(bare_face(&format!("f3d:brep:entity#{slot}")));
+        }
+        let mut body = cadmpeg_ir::examples::unit_cube()
+            .unwrap()
+            .geometry
+            .bodies
+            .remove(0);
+        body.id = BodyId::mint("f3d:brep:entity#1").unwrap();
+        topology.bodies.push(body);
+        let base_id = base.id.clone();
+        let (mut ir, definition) = base_ir(vec![base, extrude], Some((&base_id, topology)));
+        if !stored {
+            let Evaluated::State(Position::After(Member::Feature(after))) =
+                &mut ir.design.evaluations[0].of
+            else {
+                panic!("expected a state after a feature")
+            };
+            *after = ir.design.features[1].id.clone();
+        }
+        let mut records = Records::default();
+        records.design_parameter_scopes.push(scope);
+        let mut multiple = face_operand(102, 1, Vec::new());
+        multiple.recipe_face_bindings = Some(vec![8, 9]);
+        records.design_face_operands.extend([
+            face_operand(101, 0, vec![7]),
+            multiple,
+            face_operand(103, 2, vec![99]),
+        ]);
+        records
+            .design_body_recipe_operands
+            .push(body_recipe(104, 3, Some(1)));
+        let mut losses = Vec::new();
+        resolve(
+            &mut ir,
+            &records,
+            &definition,
+            &Inputs {
+                scope_histories: &HashMap::new(),
+                body_tails: &[],
+                bound_move_faces: &BTreeSet::new(),
+            },
+            &mut Vec::new(),
+            &mut losses,
+        )
+        .unwrap();
+        let FeatureOperation::Extrude(extrude) = &ir.design.features[1].definition.operation else {
+            panic!("expected an extrude")
+        };
+        let Some(ExtrudeOrigin::Faces { faces, .. }) = &extrude.origin else {
+            panic!("expected start faces")
+        };
+        let Some(Span::Between { start, end }) = &extrude.span else {
+            panic!("expected a span")
+        };
+        let mut picks = Vec::new();
+        for selection in [Some(faces), target(start), target(end)]
+            .into_iter()
+            .flatten()
+        {
+            let Picks::Named(members) = &selection.picks else {
+                panic!("expected named picks")
+            };
+            picks.extend(members.as_slice().iter().cloned());
+        }
+        (picks, losses)
+    }
+
+    fn target<Q>(limit: &Limit<Q>) -> Option<&cadmpeg_ir::design::selection::SetSelection> {
+        match limit {
+            Limit::ToGeometry { target, .. } => Some(target),
+            _ => None,
+        }
+    }
+
+    fn unresolved(losses: &[LossNote]) -> Vec<&str> {
+        losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureExtrudeLimitFaceUnresolved.kind())
+            .map(|loss| loss.message.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn start_and_end_picks_bind_the_one_matching_entity_of_the_input_state() {
+        let (picks, losses) = extrude(true);
+        let resolved: Vec<_> = picks.iter().map(|pick| pick.resolved.clone()).collect();
+        assert_eq!(
+            resolved,
+            [
+                Some(vec![EntityRef::Face(
+                    FaceId::mint("f3d:brep:entity#7").unwrap()
+                )]),
+                Some(vec![EntityRef::Body(
+                    BodyId::mint("f3d:brep:entity#1").unwrap()
+                )]),
+                None,
+                None,
+            ]
+        );
+        assert!(picks.iter().all(|pick| pick.native.is_some()));
+        assert_eq!(
+            unresolved(&losses),
+            [
+                "feature f3d:model:feature#extrude-2: its span end pick 102 keeps its native identity: its bounded-face recipe binds 2 faces of the state before the feature, slots [8, 9].",
+                "feature f3d:model:feature#extrude-2: its span end pick 103 keeps its native identity: face slot 99 matches 0 faces of the input state.",
+            ]
+        );
+    }
+
+    #[test]
+    fn picks_without_a_stored_input_state_keep_their_native_identity() {
+        let (picks, losses) = extrude(false);
+        assert!(picks.iter().all(|pick| pick.resolved.is_none()));
+        let messages = unresolved(&losses);
+        assert_eq!(messages.len(), 4);
+        assert!(messages
+            .iter()
+            .all(|message| message
+                .ends_with("the decoded design holds no input state for the feature.")));
+    }
+
+    #[test]
+    fn shared_base_topo_index_matches_fresh_per_scope() {
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let face_id = ir.geometry.faces[0].id.clone();
+        let body_id = ir.geometry.bodies[0].id.clone();
+
+        let mut scope_defs = Vec::new();
+        let mut records = Records::default();
+        for idx in 0..2_u32 {
+            let scope_idx = 200 + idx * 20;
+            let scope = scope_at(DesignFeatureKind::Extrude, scope_idx);
+            let scope_def =
+                ProductDefinitionId::mint(format!("f3d:doc:product-def#{idx}")).unwrap();
+            let base_id = FeatureId::mint(format!("f3d:model:feature#base-{idx}")).unwrap();
+            let ext_id = FeatureId::mint(format!("f3d:model:feature#ext-{idx}")).unwrap();
+            let cont_id = ContainerId::mint(format!("f3d:model:timeline#t-{idx}")).unwrap();
+            let base_feat = feature(
+                base_id.as_str(),
+                None,
+                FeatureOperation::unresolved(OperationFamily::Extrude),
+            );
+            let op: FeatureOperation = json::from_value(cadmpeg_core::json!({
+                "kind": "extrude",
+                "value": {
+                    "profile": {"at": {"kind": "input"}, "picks": {"kind": "unread"}},
+                    "direction": {"kind": "profile_normal"},
+                    "origin": {"kind": "faces", "value": {"faces": faces(&[scope_idx + 1])}},
+                    "span": {
+                        "kind": "between",
+                        "start": {"kind": "to_geometry", "value": {"target": faces(&[scope_idx + 4])}},
+                        "end": {"kind": "to_geometry", "value": {"target": faces(&[scope_idx + 2])}}
+                    },
+                    "output": {"body": {"kind": "solid"}},
+                    "native_options": {},
+                    "source_settings": {}
+                }
+            }))
+            .unwrap();
+            let ext_feat = feature(ext_id.as_str(), Some(&scope.id), op);
+            ir.design.features.push(base_feat);
+            ir.design.features.push(ext_feat);
+            let container: Container = json::from_value(cadmpeg_core::json!({
+                "kind": "ordered",
+                "value": {
+                    "id": cont_id.as_str(),
+                    "kind": "timeline",
+                    "members": [
+                        Member::Feature(base_id.clone()),
+                        Member::Feature(ext_id.clone()),
+                    ],
+                    "folders": [],
+                    "rollback": {"kind": "end"}
+                }
+            }))
+            .unwrap();
+            ir.design.containers.push(container);
+            let current_state: cadmpeg_ir::design::evaluation::CurrentState =
+                json::from_value(cadmpeg_core::json!({
+                    "at": Position::After(Member::Feature(base_id.clone())),
+                    "bodies": [body_id.clone()],
+                    "poses": [],
+                    "status": "current"
+                }))
+                .unwrap();
+            ir.design.scopes.push(DesignScope {
+                definition: scope_def.clone(),
+                roots: vec![cont_id],
+                active_configuration: None,
+                active_arrangements: BTreeSet::new(),
+                occurrences: BTreeMap::new(),
+                current: vec![current_state],
+                unproduced: BTreeSet::new(),
+                unstated: None,
+            });
+            let mut eval_topo = Topology::default();
+            let mut face = bare_face("f3d:brep:entity#7");
+            face.surface = ir.geometry.surfaces[0].id.clone();
+            face.loops = cadmpeg_ir::topology::FaceLoops::Unspecified {
+                loops: vec![ir.geometry.loops[0].id.clone()],
+            };
+            eval_topo.faces.push(face);
+            let mut edge = ir.geometry.edges[0].clone();
+            edge.id = EdgeId::mint("f3d:brep:entity#17").unwrap();
+            eval_topo.edges.push(edge);
+            ir.design.evaluations.push(Evaluation {
+                id: EvaluationId::mint(format!("f3d:eval:evaluation#{idx}")).unwrap(),
+                scope: scope_def.clone(),
+                of: Evaluated::State(Position::After(Member::Feature(base_id))),
+                configuration: None,
+                status: EvaluationStatus::Current,
+                content: Some(StateContent {
+                    base: StateBase::Empty,
+                    delta: StateDelta {
+                        records: eval_topo,
+                        ..StateDelta::default()
+                    },
+                }),
+                native_ref: None,
+            });
+            records.design_parameter_scopes.push(scope);
+            let f_slot = face_id
+                .as_str()
+                .rsplit_once('#')
+                .and_then(|(_, s)| s.parse::<i64>().ok())
+                .unwrap_or(7);
+            records
+                .design_face_operands
+                .push(face_operand(scope_idx + 1, 0, vec![7, f_slot]));
+            let mut f2 = face_operand(scope_idx + 2, 1, Vec::new());
+            f2.scope_record_index = scope_idx;
+            records.design_face_operands.push(f2);
+            let mut b1 = body_recipe(scope_idx + 4, 3, Some(1));
+            b1.scope_record_index = scope_idx;
+            records.design_body_recipe_operands.push(b1);
+            scope_defs.push(scope_def);
+        }
+
+        let inputs = Inputs {
+            scope_histories: &HashMap::new(),
+            body_tails: &[],
+            bound_move_faces: &BTreeSet::new(),
+        };
+
+        let mut fresh_ir = ir.clone();
+        let mut fresh_marks = Vec::new();
+        let mut fresh_losses = Vec::new();
+        for scope_def in &scope_defs {
+            resolve(
+                &mut fresh_ir,
+                &records,
+                scope_def,
+                &inputs,
+                &mut fresh_marks,
+                &mut fresh_losses,
+            )
+            .unwrap();
+        }
+
+        let mut shared_ir = ir;
+        let shared_base = super::super::SharedBaseGeometry::new(&shared_ir.geometry);
+        let mut shared_marks = Vec::new();
+        let mut shared_losses = Vec::new();
+        for scope_def in &scope_defs {
+            super::super::resolve_with_base(
+                &mut shared_ir,
+                &shared_base,
+                &records,
+                scope_def,
+                &inputs,
+                &mut shared_marks,
+                &mut shared_losses,
+            )
+            .unwrap();
+        }
+
+        assert_eq!(fresh_ir.design, shared_ir.design);
+        assert_eq!(fresh_marks, shared_marks);
+        assert_eq!(fresh_losses, shared_losses);
+    }
+
+    #[test]
+    fn scope_states_build_demand_driven_moves_single_use_intermediates_and_skips_empty() {
+        use super::super::{PosKey, ScopeMeta, ScopeStates};
+
+        let scope_def = ProductDefinitionId::mint("f3d:doc:product-def#root").unwrap();
+        let empty_scope_def = ProductDefinitionId::mint("f3d:doc:product-def#empty").unwrap();
+        let container_id = ContainerId::mint("f3d:model:timeline#t-root").unwrap();
+        let f0 = FeatureId::mint("f3d:model:feature#f0").unwrap();
+        let f1 = FeatureId::mint("f3d:model:feature#f1").unwrap();
+        let mut ir = CadIr::empty();
+        let container: Container = json::from_value(cadmpeg_core::json!({
+            "kind": "ordered",
+            "value": {
+                "id": container_id.as_str(),
+                "kind": "timeline",
+                "members": [
+                    Member::Feature(f0.clone()),
+                    Member::Feature(f1.clone()),
+                ],
+                "folders": [],
+                "rollback": {"kind": "end"}
+            }
+        }))
+        .unwrap();
+        ir.design.containers.push(container);
+        ir.design.scopes.push(DesignScope {
+            definition: scope_def.clone(),
+            roots: vec![container_id],
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        });
+        ir.design.scopes.push(DesignScope {
+            definition: empty_scope_def.clone(),
+            roots: Vec::new(),
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        });
+
+        let eval_0_id = EvaluationId::mint("f3d:eval:evaluation#0").unwrap();
+        let eval_1_id = EvaluationId::mint("f3d:eval:evaluation#1").unwrap();
+        let eval_2_id = EvaluationId::mint("f3d:eval:evaluation#2").unwrap();
+        let eval_orphan_id = EvaluationId::mint("f3d:eval:evaluation#99").unwrap();
+        let face_0 = FaceId::mint("f3d:brep:entity#10").unwrap();
+        let face_1 = FaceId::mint("f3d:brep:entity#11").unwrap();
+        let face_2 = FaceId::mint("f3d:brep:entity#12").unwrap();
+        let face_orphan = FaceId::mint("f3d:brep:entity#99").unwrap();
+
+        let make_eval =
+            |id: EvaluationId, of: Evaluated, base: StateBase, face: FaceId| Evaluation {
+                id,
+                scope: scope_def.clone(),
+                of,
+                configuration: None,
+                status: EvaluationStatus::Current,
+                content: Some(StateContent {
+                    base,
+                    delta: StateDelta {
+                        records: Topology {
+                            faces: vec![bare_face(face.as_str())],
+                            ..Topology::default()
+                        },
+                        ..StateDelta::default()
+                    },
+                }),
+                native_ref: None,
+            };
+
+        let target_pos = Position::After(Member::Feature(f1.clone()));
+        ir.design.evaluations = vec![
+            make_eval(
+                eval_0_id.clone(),
+                Evaluated::Tool(f0.clone()),
+                StateBase::Empty,
+                face_0.clone(),
+            ),
+            make_eval(
+                eval_1_id.clone(),
+                Evaluated::Tool(f1.clone()),
+                StateBase::Evaluation(eval_0_id),
+                face_1.clone(),
+            ),
+            make_eval(
+                eval_2_id,
+                Evaluated::State(target_pos.clone()),
+                StateBase::Evaluation(eval_1_id),
+                face_2.clone(),
+            ),
+            make_eval(
+                eval_orphan_id,
+                Evaluated::Tool(f0),
+                StateBase::Empty,
+                face_orphan.clone(),
+            ),
+        ];
+
+        let meta_empty = ScopeMeta::collect(&ir, &empty_scope_def).unwrap();
+        assert!(ScopeStates::build(
+            &ir.geometry,
+            &ir.design.scopes,
+            &ir.design.evaluations,
+            &empty_scope_def,
+            meta_empty,
+            None,
+        )
+        .is_none());
+
+        let meta = ScopeMeta::collect(&ir, &scope_def).unwrap();
+        let states = ScopeStates::build(
+            &ir.geometry,
+            &ir.design.scopes,
+            &ir.design.evaluations,
+            &scope_def,
+            meta,
+            None,
+        )
+        .unwrap();
+        assert_eq!(states.evaluations.len(), 1);
+        let key = (PosKey::of(&target_pos), None);
+        let live_list = states.evaluations.get(&key).unwrap();
+        assert_eq!(live_list.len(), 1);
+        let live_faces: BTreeSet<&str> = live_list[0]
+            .faces
+            .iter()
+            .map(|id| states.pool.faces[*id].as_str())
+            .collect();
+        assert_eq!(
+            live_faces,
+            BTreeSet::from([face_0.as_str(), face_1.as_str(), face_2.as_str()])
+        );
+        assert!(!live_faces.contains(face_orphan.as_str()));
+    }
+}
+
+mod fillet_evidence;
+mod shell_removed_face_picks;

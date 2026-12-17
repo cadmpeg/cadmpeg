@@ -8,8 +8,9 @@ use cadmpeg_core::decode::{u64_from_index, ByteRange, DecodeArena, DecodeContext
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{evaluation_stale, value_unwritable};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::parameter::DesignParameter;
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -17,11 +18,12 @@ use crate::container::ContainerScan;
 use crate::design::configurations::CellValue;
 use crate::design::decode::parameters::decode_parameter_frame;
 use crate::design::decode::record::is_fatal;
-use crate::design::decode::sketch::next_indexed_record_offset;
 use crate::design_v11::configurations::agree;
 use crate::design_v11::configurations::rebase::{rebased, Rebased};
-use crate::ids::{native_scope_matches, native_stream, neutral_parameter_id};
+use crate::ids::{native_scope_matches, native_stream};
+use crate::metastream::next_indexed_record_offset;
 use crate::native::F3dNative;
+use crate::record_ids::neutral_parameter_id;
 use crate::records::parameters::DesignParameter as Native;
 use crate::writer::generate::design::parameters::{
     database_value, printed_expression, reference_ids,
@@ -349,7 +351,15 @@ impl Change {
         let expression = !self.expression || read.definition == parameter.definition || {
             let name = |id: &ParameterId| Some(records.get(id)?.name());
             let text = records.get(&parameter.id).map(|record| record.expression());
-            text.is_some()
+            let lost_tree = matches!(
+                parameter.definition,
+                ParameterDefinition::Expression(Expression::Neutral(_))
+            ) && !matches!(
+                read.definition,
+                ParameterDefinition::Expression(Expression::Neutral(_))
+            );
+            !lost_tree
+                && text.is_some()
                 && printed_expression(&parameter.definition, &name).as_deref() == text
                 && reference_ids(&parameter.definition) == reference_ids(&read.definition)
         };

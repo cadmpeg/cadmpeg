@@ -6,7 +6,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::assets::AssetContent;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::feature::{FeatureOperation, TimelineMarker};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::dressup::{Decal, DecalPlacement};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
@@ -86,6 +86,7 @@ pub(super) fn canvas(source: &mut Source<'_>) -> Option<FeatureOperation> {
     )?;
     Some(FeatureOperation::Native {
         kind: cadmpeg_ir::codec_name!("f3d:Canvas"),
+        marker: Some(TimelineMarker::ReferenceImage),
         native_options: options,
         source_settings: NativeOptions::new(),
     })

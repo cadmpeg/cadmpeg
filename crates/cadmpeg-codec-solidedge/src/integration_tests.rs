@@ -1287,22 +1287,131 @@ fn swept_ring_direction(scale: f64) -> f64 {
     direction.z
 }
 
+fn patch_swept_surface(
+    mut partition: Vec<u8>,
+    edit: impl FnOnce(&mut [u8], std::ops::Range<usize>, usize),
+) -> Vec<u8> {
+    let (section, sweep) = {
+        let records = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
+            .unwrap()
+            .unwrap();
+        let swept = records
+            .nodes()
+            .find(|node| node.kind() == cadmpeg_parasolid::records::node_type::SWEPT_SURF)
+            .unwrap();
+        (
+            swept.field_range("section").unwrap(),
+            swept.field_range("sweep").unwrap().start,
+        )
+    };
+    edit(&mut partition, section, sweep);
+    partition
+}
+
 #[test]
-fn swept_surface_with_a_stated_scale_keeps_an_unsupported_carrier() {
-    let bytes = test_support::with_partitions(&[test_support::swept_ring_partition(0.01)]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
-    assert!(result.ir().geometry.procedural_surfaces.is_empty());
-    assert!(result.report().losses.iter().any(|loss| loss.code
-        == crate::loss::SolidEdgeLossCode::SurfaceUnsupported
-            .note("")
-            .code));
+fn swept_surface_with_a_stated_scale_sweeps_at_unit_parameter_speed_and_charges_assumption() {
+    for scale in [0.01, -0.5] {
+        assert!((swept_ring_direction(scale) - 1.0).abs() < EPS_RING_VERTEX_MM);
+        let result = decode_partition(test_support::swept_ring_partition(scale));
+        assert!(charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::SurfaceSweptScaleAssumed
+        ));
+        assert!(!charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::SurfaceUnsupported
+        ));
+    }
 }
 
 #[test]
 fn swept_surface_with_a_null_scale_sweeps_at_unit_parameter_speed() {
     assert!((swept_ring_direction(NULL_REAL) - 1.0).abs() < EPS_RING_VERTEX_MM);
+    let result = decode_partition(test_support::swept_ring_partition(NULL_REAL));
+    assert!(!charged(
+        &result,
+        crate::loss::SolidEdgeLossCode::SurfaceSweptScaleAssumed
+    ));
+    assert!(!charged(
+        &result,
+        crate::loss::SolidEdgeLossCode::SurfaceUnsupported
+    ));
+}
+
+#[test]
+fn swept_surface_with_non_finite_scale_charges_scale_loss() {
+    for scale in [f64::NAN, f64::INFINITY] {
+        let result = decode_partition(test_support::swept_ring_partition(scale));
+        assert!(result.ir().geometry.procedural_surfaces.is_empty());
+        assert!(matches!(
+            result.ir().geometry.surfaces[0].geometry.solved(),
+            Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Unknown { .. })
+        ));
+        assert!(charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::SurfaceSweptScaleUnsupported
+        ));
+        assert!(!charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::SurfaceUnsupported
+        ));
+    }
+}
+
+#[test]
+fn swept_surface_with_unsupported_section_charges_section_loss() {
+    for target in [1u16, 2u16] {
+        let bytes = patch_swept_surface(
+            test_support::swept_ring_partition(NULL_REAL),
+            |partition, section, _| {
+                partition[section].copy_from_slice(&target.to_be_bytes());
+            },
+        );
+        let result = decode_partition(bytes);
+        assert_eq!(result.ir().geometry.faces.len(), 1);
+        assert!(result.ir().geometry.procedural_surfaces.is_empty());
+        assert!(matches!(
+            result.ir().geometry.surfaces[0].geometry.solved(),
+            Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Unknown { .. })
+        ));
+        assert!(charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::SurfaceSweptSectionUnsupported
+        ));
+        assert!(!charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::SurfaceUnsupported
+        ));
+    }
+}
+
+#[test]
+fn swept_surface_with_degenerate_or_non_unit_sweep_charges_vector_loss() {
+    for vector in [[0.0_f64, 0.0, 0.0], [0.0, 0.0, 2.0]] {
+        let bytes = patch_swept_surface(
+            test_support::swept_ring_partition(NULL_REAL),
+            |partition, _, start| {
+                for (slot, value) in vector.into_iter().enumerate() {
+                    let offset = start + slot * 8;
+                    partition[offset..offset + 8].copy_from_slice(&value.to_be_bytes());
+                }
+            },
+        );
+        let result = decode_partition(bytes);
+        assert!(result.ir().geometry.procedural_surfaces.is_empty());
+        assert!(matches!(
+            result.ir().geometry.surfaces[0].geometry.solved(),
+            Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Unknown { .. })
+        ));
+        assert!(charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::SurfaceSweptVectorUnsupported
+        ));
+        assert!(!charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::SurfaceUnsupported
+        ));
+    }
 }
 
 #[test]

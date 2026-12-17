@@ -102,6 +102,7 @@ pub(in crate::design::ops) fn selection<O: MemberOrder>(key: u32) -> Selection<O
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     Selection {
         at: Anchor::Input,

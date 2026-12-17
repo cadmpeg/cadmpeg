@@ -4660,6 +4660,7 @@
       "sketches": [
         {
           "id": "fcstd:design:sketch#DimensionalRelations",
+          "loops": [],
           "native_options": {},
           "native_ref": "fcstd:native:object#DimensionalRelations",
           "owner": "fcstd:design:feature#DimensionalRelations",
@@ -4701,6 +4702,7 @@
         },
         {
           "id": "fcstd:design:sketch#GeometricRelations",
+          "loops": [],
           "native_options": {},
           "native_ref": "fcstd:native:object#GeometricRelations",
           "owner": "fcstd:design:feature#GeometricRelations",
@@ -4742,6 +4744,7 @@
         },
         {
           "id": "fcstd:design:sketch#InactiveRelation",
+          "loops": [],
           "native_options": {},
           "native_ref": "fcstd:native:object#InactiveRelation",
           "owner": "fcstd:design:feature#InactiveRelation",
@@ -4783,6 +4786,7 @@
         },
         {
           "id": "fcstd:design:sketch#InternalAlignmentRelations",
+          "loops": [],
           "native_options": {},
           "native_ref": "fcstd:native:object#InternalAlignmentRelations",
           "owner": "fcstd:design:feature#InternalAlignmentRelations",
@@ -4824,6 +4828,7 @@
         },
         {
           "id": "fcstd:design:sketch#OpticalRelation",
+          "loops": [],
           "native_options": {},
           "native_ref": "fcstd:native:object#OpticalRelation",
           "owner": "fcstd:design:feature#OpticalRelation",
@@ -4865,6 +4870,7 @@
         },
         {
           "id": "fcstd:design:sketch#SplineWeightRelation",
+          "loops": [],
           "native_options": {},
           "native_ref": "fcstd:native:object#SplineWeightRelation",
           "owner": "fcstd:design:feature#SplineWeightRelation",
@@ -4906,6 +4912,7 @@
         },
         {
           "id": "fcstd:design:sketch#SymmetryRelation",
+          "loops": [],
           "native_options": {},
           "native_ref": "fcstd:native:object#SymmetryRelation",
           "owner": "fcstd:design:feature#SymmetryRelation",

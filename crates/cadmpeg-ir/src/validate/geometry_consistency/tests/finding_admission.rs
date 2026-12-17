@@ -85,6 +85,7 @@ fn edge_endpoint_finding_is_reported() {
                 ctx,
                 &crate::index::ModelIndex::new_model_only(ir),
                 findings,
+                None,
             )
         },
         "edge curve endpoints miss",
@@ -115,6 +116,7 @@ fn coedge_use_curve_finding_is_reported() {
                 ctx,
                 &crate::index::ModelIndex::new_model_only(ir),
                 findings,
+                None,
             )
         },
         "coedge use-curve endpoints miss",
@@ -146,6 +148,7 @@ fn mapped_pcurve_finding_is_reported() {
                 &index,
                 &crate::eval::admission::ModelEvaluationPass::new(),
                 findings,
+                None,
             )
         },
         "pcurve mapped through the face surface misses",

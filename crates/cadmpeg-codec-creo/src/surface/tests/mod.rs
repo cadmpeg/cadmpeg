@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 mod contours;
 mod dump;
+mod fillet;
 mod inline;
 mod planes;
 mod positional;

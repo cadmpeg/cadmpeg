@@ -77,7 +77,7 @@ fn selection_stream(nested: u32, identity: &[u8], paired: usize) -> Vec<u8> {
 
 #[test]
 fn a_direction_selection_names_the_identity_of_its_compact_identity_record() {
-    use crate::design::decode::sketch::IndexedRecordOffsets;
+    use crate::metastream::IndexedRecordOffsets;
     use std::collections::HashMap;
     let selection = ("5A1BF548-241F-46FD-9FB5-E4B05126EB9D", 1);
     let tracked = ("90055C05-546C-4EE7-B3C9-3DD922AD0C9C", 0);

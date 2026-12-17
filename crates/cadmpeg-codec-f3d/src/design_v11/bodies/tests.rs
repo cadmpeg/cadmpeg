@@ -673,7 +673,7 @@ fn members_of_one_group_bind_to_their_own_bodies() {
     use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
 
     let creator = scope_at(DesignFeatureKind::Split, 3);
-    let id = crate::ids::neutral_feature_id(&creator);
+    let id = crate::record_ids::neutral_feature_id(&creator);
     let mut document = Document::new(vec![scope(DesignFeatureKind::RemoveBody), creator])
         .groups([group(0, 100, &[21, 22], BODIES)]);
     document.body_tails = [21, 22]

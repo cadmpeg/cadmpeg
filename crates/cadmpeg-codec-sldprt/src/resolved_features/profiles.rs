@@ -124,6 +124,10 @@ impl NodePositions {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ExactProfiles {
     bodies: HashMap<String, Vec<crate::carchive::SketchProfile>>,
+    planes: HashMap<String, Vec<crate::carchive::reader::SketchPlanePointer>>,
+    face_refs: HashMap<String, Vec<crate::carchive::reader::WalkedFaceReference>>,
+    plane_face_refs: HashMap<String, HashMap<usize, Vec<usize>>>,
+    known_tags: HashMap<String, HashMap<u16, String>>,
     pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
 }
 
@@ -131,6 +135,50 @@ impl ExactProfiles {
     /// Keep the profile bodies of the lane `lane`.
     pub(crate) fn insert(&mut self, lane: &str, profiles: Vec<crate::carchive::SketchProfile>) {
         self.bodies.insert(lane.to_owned(), profiles);
+    }
+
+    /// Keep the `sgSketch` plane pointers the walk of the lane `lane` read.
+    pub(crate) fn insert_planes(
+        &mut self,
+        lane: &str,
+        planes: Vec<crate::carchive::reader::SketchPlanePointer>,
+    ) {
+        self.planes.insert(lane.to_owned(), planes);
+    }
+
+    /// Keep walked `moFaceRef_c` face references, `moCompRefPlane_c` mappings,
+    /// and tag-to-class declarations for `lane`.
+    pub(crate) fn insert_face_details(
+        &mut self,
+        lane: &str,
+        face_refs: Vec<crate::carchive::reader::WalkedFaceReference>,
+        plane_face_refs: HashMap<usize, Vec<usize>>,
+        known_tags: HashMap<u16, String>,
+    ) {
+        self.face_refs.insert(lane.to_owned(), face_refs);
+        self.plane_face_refs
+            .insert(lane.to_owned(), plane_face_refs);
+        self.known_tags.insert(lane.to_owned(), known_tags);
+    }
+
+    /// The `sgSketch` plane pointers the walk of the lane `lane` read.
+    pub(crate) fn planes(&self, lane: &str) -> &[crate::carchive::reader::SketchPlanePointer] {
+        self.planes.get(lane).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn face_refs(&self, lane: &str) -> &[crate::carchive::reader::WalkedFaceReference] {
+        self.face_refs.get(lane).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn plane_face_refs(&self, lane: &str, plane_start: usize) -> Option<&[usize]> {
+        self.plane_face_refs
+            .get(lane)
+            .and_then(|by_plane| by_plane.get(&plane_start))
+            .map(Vec::as_slice)
+    }
+
+    pub(crate) fn known_tags(&self, lane: &str) -> Option<&HashMap<u16, String>> {
+        self.known_tags.get(lane)
     }
 
     fn of(&self, lane: &str) -> Option<&[crate::carchive::SketchProfile]> {
@@ -539,6 +587,7 @@ pub(super) fn nested_profile_contains_declared_circular_carriers(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn project_compact_sketch_profiles(
     ctx: &DecodeContext<'_>,
     nodes: &mut [Node],
@@ -738,9 +787,8 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 &lane.native_payload,
                 plane_frames,
                 plane_index,
-                context_start,
-                start,
-                end,
+                input_lanes.context.sketch_planes(lane),
+                [context_start, start, end],
             )
             else {
                 continue;
@@ -1225,6 +1273,7 @@ pub(crate) struct HeldMarkerGeometry {
     /// The conflict of each marker's `sgSketch` curve record with a line
     /// that a later reading gives the marker, by marker reference.
     unchecked: HashMap<String, ChordConflict>,
+    unresolved_reasons: HashMap<String, &'static str>,
     /// The lines an earlier finalize pass examined.
     finalized: HashSet<SketchEntityId>,
     /// Each marker that the marker layouts skip and only its `sgSketch`
@@ -1293,6 +1342,7 @@ pub(crate) fn finalize_unread_marker_entities(
         mut listed,
         chord_conflicts,
         unchecked,
+        unresolved_reasons,
         finalized,
         unread_admitted,
         unbound_readings,
@@ -1347,9 +1397,10 @@ pub(crate) fn finalize_unread_marker_entities(
                 entity.id()
             ),
             _ => format!(
-                "sketch {} entity {}: no line, circle, or arc geometry was admitted for {role} handle {marker}; the entity keeps its marker role",
+                "sketch {} entity {}: no line, circle, or arc geometry was admitted for {role} handle {marker}; record reason {}; the entity keeps its marker role",
                 entity.sketch,
-                entity.id()
+                entity.id(),
+                unresolved_reasons.get(marker).copied().unwrap_or("sketch-record-unavailable")
             ),
         }));
         entity.geometry =
@@ -1632,8 +1683,10 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         &owned_shared_frames
     };
     let feature_frames = super::holes::sketch_feature_frames_with_cache(
-        cache,
-        Some(resolved_plane_frames),
+        super::lane_cache::CachedLaneContext {
+            plane_frames: Some(resolved_plane_frames),
+            ..cached_context
+        },
         nodes,
         histories,
         lanes,
@@ -1646,8 +1699,8 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         super::lane_cache::CachedLanes {
             lanes,
             context: super::lane_cache::CachedLaneContext {
-                cache,
                 plane_frames: None,
+                ..cached_context
             },
         },
         &feature_frames,
@@ -1826,9 +1879,8 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     &lane.native_payload,
                     plane_frames,
                     plane_index,
-                    context_start,
-                    start,
-                    end,
+                    cached_context.sketch_planes(lane),
+                    [context_start, start, end],
                 )
             }
             .or_else(|| feature_frames.get(native_feature.id.as_str()).copied());
@@ -2772,6 +2824,21 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     Err(MarkerGeometryFailure::Codec(error)) => return Err(error),
                 };
                 if let Some((geometry, ((construction, assumed), read))) = entity {
+                    if matches!(
+                        geometry.definition(),
+                        SketchGeometryDefinition::Native { .. }
+                    ) {
+                        if let Some(offset) = index_from_u64(marker.offset()) {
+                            held_geometry.unresolved_reasons.insert(
+                                marker.id().to_owned(),
+                                super::sketch_lists::unresolved_handle_reason(
+                                    &lane.native_payload,
+                                    record_lists,
+                                    offset,
+                                ),
+                            );
+                        }
+                    }
                     let mut endpoint_refs = Vec::new();
                     if let Some(listed) = &listed {
                         for at in listed.endpoints.into_iter().flatten() {

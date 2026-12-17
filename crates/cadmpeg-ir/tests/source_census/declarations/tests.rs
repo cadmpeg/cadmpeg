@@ -4,7 +4,8 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use crate::optional_absence_census;
+use crate::writers::HandWrittenKey;
+use crate::{optional_absence_census, optional_absence_census_checked, WriteSpelling};
 
 /// A source tree holding the three wire crates, removed when dropped.
 struct Fixture {
@@ -1211,5 +1212,400 @@ fn a_listed_writer_is_found_in_its_own_module() {
             ],
         ),
         "CadIrReadWire.name CadIrWriteWire, named from cadmpeg_ir::document::CadIrReadWire, resolves to no one declaration",
+    );
+}
+
+#[test]
+fn a_null_refusing_newtype_struct_requires_direct_named_holders_with_default_and_skip() {
+    let state_def = r#"
+        cadmpeg_core::named_optional_field!(deserialize_tolerance, Continuity, "continuity");
+        #[derive(Serialize, Deserialize)]
+        pub struct Continuity { pub order: u8 }
+        #[derive(Serialize, Deserialize)]
+        pub struct ContinuityState(
+            #[serde(deserialize_with = "deserialize_tolerance")] Option<Continuity>,
+        );
+    "#;
+    let valid_ir = format!(
+        "{state_def}
+        pub type DirectAlias = ContinuityState;
+        #[derive(Serialize, Deserialize)]
+        pub struct DirectHolder {{
+            #[serde(default = \"ContinuityState::unresolved\", skip_serializing_if = \"ContinuityState::is_unresolved\")]
+            pub continuity: ContinuityState,
+            #[serde(default, skip_serializing_if = \"DirectAlias::is_unresolved\")]
+            pub aliased: DirectAlias,
+            #[serde(skip)]
+            pub skipped: Vec<ContinuityState>,
+        }}
+        #[derive(Serialize, Deserialize)]
+        #[serde(tag = \"kind\")]
+        pub enum EnumHolder {{
+            Fill {{
+                #[serde(default, skip_serializing_if = \"ContinuityState::is_unresolved\")]
+                continuity: ContinuityState,
+            }},
+        }}
+        #[derive(Deserialize)]
+        pub struct SplitRead {{
+            #[serde(default)]
+            pub continuity: ContinuityState,
+        }}
+        #[derive(Serialize, Deserialize)]
+        #[serde(try_from = \"SplitRead\")]
+        pub struct SplitWrite {{
+            #[serde(skip_serializing_if = \"ContinuityState::is_unresolved\")]
+            pub continuity: ContinuityState,
+        }}"
+    );
+    let valid_asm = "use cadmpeg_ir::features::sweeps::ContinuityState;
+        #[derive(Serialize, Deserialize)]
+        pub struct AsmHolder {
+            #[serde(default = \"ContinuityState::unresolved\", skip_serializing_if = \"ContinuityState::is_unresolved\")]
+            pub continuity: ContinuityState,
+        }";
+    let other_mod = "#[derive(Serialize, Deserialize)]
+        pub struct ContinuityState { pub unrelated: u8 }
+        #[derive(Serialize, Deserialize)]
+        pub struct OtherHolder { pub list: Vec<ContinuityState> }";
+    let clean = Fixture::new(
+        "newtype-holders-clean",
+        &[
+            (
+                "crates/cadmpeg-ir/src/lib.rs",
+                "pub mod features; pub mod other;",
+            ),
+            ("crates/cadmpeg-ir/src/features.rs", "pub mod sweeps;"),
+            ("crates/cadmpeg-ir/src/features/sweeps.rs", &valid_ir),
+            ("crates/cadmpeg-ir/src/other.rs", other_mod),
+            ("crates/cadmpeg-asm/src/lib.rs", valid_asm),
+        ],
+    );
+    assert!(clean.offenders().is_empty(), "{:#?}", clean.offenders());
+
+    for (case, extra_ir, extra_asm, expected) in [
+        (
+            "vec",
+            "#[derive(Serialize, Deserialize)] pub struct Bad { #[serde(default, skip_serializing_if = \"Vec::is_empty\")] pub states: Vec<ContinuityState> }",
+            "",
+            "Bad.states holds cadmpeg_ir::features::sweeps::ContinuityState outside a direct named field",
+        ),
+        (
+            "map",
+            "#[derive(Serialize, Deserialize)] pub struct Bad { pub states: BTreeMap<String, ContinuityState> }",
+            "",
+            "Bad.states holds cadmpeg_ir::features::sweeps::ContinuityState outside a direct named field",
+        ),
+        (
+            "tuple-field-type",
+            "#[derive(Serialize, Deserialize)] pub struct Bad { pub states: (u8, ContinuityState) }",
+            "",
+            "Bad.states holds cadmpeg_ir::features::sweeps::ContinuityState outside a direct named field",
+        ),
+        (
+            "box",
+            "#[derive(Serialize, Deserialize)] pub struct Bad { pub state: Box<ContinuityState> }",
+            "",
+            "Bad.state holds cadmpeg_ir::features::sweeps::ContinuityState outside a direct named field",
+        ),
+        (
+            "array",
+            "#[derive(Serialize, Deserialize)] pub struct Bad { pub states: [ContinuityState; 2] }",
+            "",
+            "Bad.states holds cadmpeg_ir::features::sweeps::ContinuityState outside a direct named field",
+        ),
+        (
+            "option",
+            "#[derive(Serialize, Deserialize)] pub struct Bad { #[serde(default, skip_serializing_if = \"Option::is_none\", deserialize_with = \"deserialize_tolerance\")] pub state: Option<ContinuityState> }",
+            "",
+            "Bad.state holds cadmpeg_ir::features::sweeps::ContinuityState outside a direct named field",
+        ),
+        (
+            "tuple-struct",
+            "#[derive(Serialize, Deserialize)] pub struct Wrap(pub ContinuityState);",
+            "",
+            "Wrap.<tuple field> holds cadmpeg_ir::features::sweeps::ContinuityState in a tuple field",
+        ),
+        (
+            "tuple-variant",
+            "#[derive(Serialize, Deserialize)] pub enum Kind { State(ContinuityState) }",
+            "",
+            "Kind.<tuple field> holds cadmpeg_ir::features::sweeps::ContinuityState in a tuple field",
+        ),
+        (
+            "missing-default",
+            "#[derive(Serialize, Deserialize)] pub struct Bad { #[serde(skip_serializing_if = \"ContinuityState::is_unresolved\")] pub state: ContinuityState }",
+            "",
+            "Bad.state holds cadmpeg_ir::features::sweeps::ContinuityState and reads it without #[serde(default)]",
+        ),
+        (
+            "missing-skip",
+            "#[derive(Serialize, Deserialize)] pub struct Bad { #[serde(default = \"ContinuityState::unresolved\")] pub state: ContinuityState }",
+            "",
+            "Bad.state holds cadmpeg_ir::features::sweeps::ContinuityState and writes it without #[serde(skip_serializing_if)]",
+        ),
+        (
+            "alias-vec",
+            "pub type States = Vec<ContinuityState>; #[derive(Serialize, Deserialize)] pub struct Bad { pub states: States }",
+            "",
+            "Bad.states holds cadmpeg_ir::features::sweeps::ContinuityState outside a direct named field",
+        ),
+        (
+            "asm-vec",
+            "",
+            "use cadmpeg_ir::features::sweeps::ContinuityState; #[derive(Serialize, Deserialize)] pub struct AsmBad { pub states: Vec<ContinuityState> }",
+            "AsmBad.states holds cadmpeg_ir::features::sweeps::ContinuityState outside a direct named field",
+        ),
+        (
+            "asm-missing-skip",
+            "",
+            "use cadmpeg_ir::features::sweeps::ContinuityState; #[derive(Serialize, Deserialize)] pub struct AsmBad { #[serde(default)] pub state: ContinuityState }",
+            "AsmBad.state holds cadmpeg_ir::features::sweeps::ContinuityState and writes it without #[serde(skip_serializing_if)]",
+        ),
+    ] {
+        let ir = format!("{state_def}\n{extra_ir}");
+        let fixture = Fixture::new(
+            "newtype-holders-bad",
+            &[
+                ("crates/cadmpeg-ir/src/lib.rs", "pub mod features;"),
+                ("crates/cadmpeg-ir/src/features.rs", "pub mod sweeps;"),
+                ("crates/cadmpeg-ir/src/features/sweeps.rs", &ir),
+                ("crates/cadmpeg-asm/src/lib.rs", extra_asm),
+            ],
+        );
+        let offenders = fixture.offenders();
+        assert!(
+            offenders.iter().any(|offender| offender.contains(expected)),
+            "{case}: expected `{expected}` in {offenders:#?}"
+        );
+    }
+}
+
+#[test]
+fn hand_written_keys_check_variant_module_scope_and_serialize_derive() {
+    let custom_keys = [HandWrittenKey {
+        path: "crates/cadmpeg-ir/src/section.rs",
+        scope: &["section"],
+        reader: "SectionWire",
+        variant: Some("First"),
+        key: "<tuple field>",
+        spelling: WriteSpelling::Omitted,
+    }];
+    let enum_source = r#"
+        cadmpeg_core::named_optional_field!(deserialize_val, u8, "value");
+        #[derive(Deserialize)]
+        #[serde(tag = "kind", content = "value")]
+        pub enum SectionWire {
+            First(#[serde(deserialize_with = "deserialize_val")] Option<u8>),
+            Second(#[serde(deserialize_with = "deserialize_val")] Option<u8>),
+        }
+    "#;
+    let fixture = Fixture::new(
+        "hand-keys-variant",
+        &[
+            ("crates/cadmpeg-ir/src/lib.rs", "mod section;"),
+            ("crates/cadmpeg-ir/src/section.rs", enum_source),
+        ],
+    );
+    let (_, offenders, matched) = optional_absence_census_checked(&fixture.root, &custom_keys);
+    assert_eq!(matched.len(), 1);
+    assert_eq!(offenders.len(), 1, "{offenders:#?}");
+    assert!(
+        offenders[0].contains("SectionWire.<tuple field>"),
+        "{offenders:#?}"
+    );
+    assert!(
+        offenders[0].contains("writes no keys of its own"),
+        "{offenders:#?}"
+    );
+
+    let scoped_records = r#"
+        cadmpeg_core::named_optional_field!(deserialize_free_vertex, u64, "free_vertex");
+        mod inner {
+            cadmpeg_core::named_optional_field!(deserialize_free_vertex, u64, "free_vertex");
+            #[derive(Deserialize)]
+            pub struct WireMembersWire {
+                #[serde(default, deserialize_with = "super::deserialize_free_vertex")]
+                free_vertex: Option<u64>,
+            }
+        }
+        #[derive(Serialize, Deserialize)]
+        pub struct WireMembersWire {
+            #[serde(default, deserialize_with = "deserialize_free_vertex")]
+            free_vertex: Option<u64>,
+        }
+    "#;
+    let scope_fixture = Fixture::new(
+        "hand-keys-scope",
+        &[
+            ("crates/cadmpeg-ir/src/lib.rs", ""),
+            ("crates/cadmpeg-asm/src/lib.rs", "mod brep;"),
+            ("crates/cadmpeg-asm/src/brep.rs", "mod records;"),
+            ("crates/cadmpeg-asm/src/brep/records.rs", scoped_records),
+        ],
+    );
+    let offenders = scope_fixture.offenders();
+    assert!(
+        offenders
+            .iter()
+            .any(|offender| offender.contains("WireMembersWire.free_vertex")
+                && offender.contains("writes no keys of its own")),
+        "inline module WireMembersWire must not match top-level scope: {offenders:#?}"
+    );
+    assert!(
+        offenders.iter().any(|offender| offender.contains(
+            "refuses null, but cadmpeg_asm::brep::records::WireMembersWire states no skip_serializing_if"
+        )),
+        "Serialize-deriving WireMembersWire must not be credited as hand-written: {offenders:#?}"
+    );
+}
+
+#[test]
+fn a_path_does_not_resolve_through_a_parent_module() {
+    let features = r#"
+        mod serialization;
+        #[derive(Deserialize)]
+        pub struct X {
+            #[serde(deserialize_with = "cadmpeg_core::absent_key::nullable")]
+            pub name: Option<String>,
+        }
+        #[derive(Serialize, Deserialize)]
+        #[serde(try_from = "serialization::X")]
+        pub struct Outer {
+            pub name: Option<String>,
+        }
+    "#;
+    let parent_leak = Fixture::new(
+        "parent-module-leak",
+        &[
+            ("crates/cadmpeg-ir/src/lib.rs", "mod features;"),
+            ("crates/cadmpeg-ir/src/features.rs", features),
+            ("crates/cadmpeg-ir/src/features/serialization.rs", ""),
+        ],
+    );
+    let offenders = parent_leak.offenders();
+    assert_eq!(offenders.len(), 1, "{offenders:#?}");
+    assert!(
+        offenders[0].contains("whose conversion names a X that resolves to no one declaration"),
+        "{offenders:#?}"
+    );
+
+    let unqualified_nested = Fixture::new(
+        "parent-module-unqualified",
+        &[(
+            "crates/cadmpeg-ir/src/lib.rs",
+            "pub type Alias = Option<u8>;
+                 mod inner {
+                     #[derive(Serialize, Deserialize)]
+                     pub struct Holder {
+                         pub value: Alias,
+                     }
+                 }",
+        )],
+    );
+    let offenders = unqualified_nested.offenders();
+    assert_eq!(offenders.len(), 1, "{offenders:#?}");
+    assert!(
+        offenders[0]
+            .contains("the type Alias can name an alias, and resolves to no one declaration"),
+        "{offenders:#?}"
+    );
+}
+
+#[test]
+fn a_macro_token_tree_resolves_paths_by_module_not_bare_name() {
+    let design = "#[derive(Serialize, Deserialize)]
+        pub struct Neutral<R> { pub value: R }
+        #[derive(Serialize, Deserialize)]
+        pub struct Doc { pub neutral: Neutral<u32> }";
+    let draft_safe = r"
+        pub enum CommittedIdentity { Neutral(u8) }
+        pub struct Neutral;
+        pub fn index_committed_identities() {
+            macro_rules! collect_model_identities {
+                ($item:ident) => {
+                    let _ = CommittedIdentity::Neutral(0);
+                    let _ = $item;
+                };
+            }
+            collect_model_identities!(zero);
+        }
+        macro_rules! build_variant {
+            ($x:expr) => {
+                (CommittedIdentity::Neutral($x), crate::other::Neutral)
+            };
+        }
+        pub fn use_build() { let _ = build_variant!(1); }
+    ";
+    let other = "pub struct Neutral;";
+    let safe_fixture = Fixture::new(
+        "macro-variant-path-safe",
+        &[
+            (
+                "crates/cadmpeg-ir/src/lib.rs",
+                "mod design; mod draft; mod other;",
+            ),
+            ("crates/cadmpeg-ir/src/design.rs", design),
+            ("crates/cadmpeg-ir/src/draft.rs", draft_safe),
+            ("crates/cadmpeg-ir/src/other.rs", other),
+        ],
+    );
+    let offenders = safe_fixture.offenders();
+    assert!(offenders.is_empty(), "{offenders:#?}");
+
+    let draft_real_ref = r"
+        macro_rules! bad_macro {
+            ($t:ty) => {
+                pub fn make() -> crate::design::Neutral<$t> { todo!() }
+            };
+        }
+        bad_macro!(Option<u8>);
+    ";
+    assert_one_offender(
+        &Fixture::new(
+            "macro-variant-path-real",
+            &[
+                ("crates/cadmpeg-ir/src/lib.rs", "mod design; mod draft;"),
+                ("crates/cadmpeg-ir/src/design.rs", design),
+                ("crates/cadmpeg-ir/src/draft.rs", draft_real_ref),
+            ],
+        ),
+        "the macro_rules! bad_macro at crates/cadmpeg-ir/src/draft.rs:2 names Neutral",
+    );
+
+    let space_with_other_impl = format!(
+        "{}\n{}",
+        SPACE.replace("PLANAR", "u16"),
+        "mod other { pub trait Space { type Point; } }
+         pub struct Extra;
+         fn hidden() { { impl other::Space for Extra { type Point = Option<u8>; } } }"
+    );
+    let offenders = space("impl-header-other-module", &space_with_other_impl).offenders();
+    assert!(offenders.is_empty(), "{offenders:#?}");
+}
+
+#[test]
+fn inline_modules_sharing_a_helper_name_do_not_credit_each_other() {
+    let source = r#"
+        mod first {
+            cadmpeg_core::named_optional_field!(deserialize_members, u32, "set");
+        }
+        mod second {
+            #[derive(Serialize, Deserialize)]
+            pub struct Holder {
+                #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_set")]
+                pub set: Option<u32>,
+            }
+            fn deserialize_members<'de, D: serde::Deserializer<'de>>(_d: D) -> Result<Option<u32>, D::Error> {
+                Ok(None)
+            }
+            fn deserialize_set<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+                deserialize_members(d).map(|v| v)
+            }
+        }
+    "#;
+    assert_one_offender(
+        &lib("inline-mod-forwarder", source),
+        "Holder.set states the unlisted helper deserialize_set",
     );
 }

@@ -59,6 +59,7 @@ pub(super) fn state(
                 Limit::Amount(amount) => Some(Span::Symmetric {
                     amount: Some(amount),
                     measure: Some(SymmetricMeasure::Total),
+                    limit: None,
                 }),
                 Limit::ThroughAll => Some(Span::Between {
                     start: Box::new(Limit::ThroughAll),

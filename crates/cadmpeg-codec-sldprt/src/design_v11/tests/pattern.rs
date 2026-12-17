@@ -20,6 +20,7 @@ use super::{
     assert_no_design_findings, feature_named, objects, part_with_history, timeline_feature,
     typed_timeline_with,
 };
+use crate::carchive::reader::{PatternBodyCarrier, PatternBodyEnd};
 use crate::carchive::PatternSeeds as SeedList;
 use crate::loss::SldprtLossCode;
 use crate::records::{
@@ -40,6 +41,9 @@ struct Stored<'a> {
     /// The tail of its axis: a value, a point in metres and a direction.
     axis: Option<[f64; 7]>,
     plane_source: bool,
+    body_sources: Option<(usize, usize)>,
+    body_carrier: Option<PatternBodyCarrier>,
+    axis_reference: Option<usize>,
     /// One face the pattern's object stores.
     face: bool,
 }
@@ -123,6 +127,10 @@ fn pattern(
             .collect(),
         parameters: Vec::new(),
         axis: stored.axis.map(|tail| (tail, 0)),
+        body_sources: stored.body_sources,
+        body_carrier: stored.body_carrier,
+        axis_reference: stored.axis_reference,
+        mirror_plane: None,
         other_sources: false,
     };
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
@@ -157,6 +165,7 @@ fn pattern(
         && stored.seeds.is_empty()
         && !stored.operand_seed
         && stored.property_seeds.is_none()
+        && stored.body_sources.is_none()
     {
         assert!(typed.operations.iter().any(|note| note.code
             == SldprtLossCode::DesignOperandUnread.kind()
@@ -164,7 +173,9 @@ fn pattern(
     }
     let native = matches!(&pattern.seeds, PatternSeeds::Features { features, .. }
         if matches!(&features.picks, Picks::Named(picks)
-            if picks.as_slice().iter().any(|pick| pick.target == PickTarget::Native { within: None })));
+            if picks.as_slice().iter().any(|pick| pick.target == PickTarget::Native { within: None })))
+        || stored.body_sources.is_some()
+        || stored.axis_reference.is_some();
     // A stored face the pattern's object names by its native local identity
     // is one more pick named natively.
     assert_eq!(
@@ -588,4 +599,190 @@ fn patterns_without_a_seed_source_report_unread_seeds() {
             assert_eq!(seeds(pattern).picks, Picks::Unread);
         });
     }
+}
+
+#[test]
+fn a_body_pattern_keeps_native_body_and_axis_references() {
+    let stored = Stored {
+        body_sources: Some((24, 2)),
+        axis_reference: Some(88),
+        axis: Some([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]),
+        ..Stored::default()
+    };
+    pattern(
+        "moCirPattern_c",
+        &[("D1", "6"), ("D2", "360")],
+        stored,
+        |pattern, _, _| {
+            let PatternSeeds::Bodies { bodies, join } = &pattern.seeds else {
+                panic!("body seeds");
+            };
+            let Picks::Named(picks) = &bodies.picks else {
+                panic!("native bodies");
+            };
+            assert_eq!(picks.as_slice().len(), 2);
+            assert!(picks
+                .as_slice()
+                .iter()
+                .all(|picked| matches!(picked.target, PickTarget::Native { .. })
+                    && picked.native.is_some()));
+            assert_eq!(*join, None);
+            let PatternLayout::Circular(layout) = &pattern.layout else {
+                panic!("circular");
+            };
+            assert!(!reference_unread(&layout.axis));
+            assert!(layout.axis.resolved.is_some());
+        },
+    );
+}
+
+#[test]
+fn a_body_pattern_keeps_its_helper_byte_and_counted_end_as_native_options() {
+    let stored = Stored {
+        body_sources: Some((24, 1)),
+        body_carrier: Some(PatternBodyCarrier {
+            helper_byte: 3,
+            end: Some(PatternBodyEnd {
+                rows: vec![(2, vec![9])],
+                body_ids: vec![7],
+            }),
+        }),
+        ..Stored::default()
+    };
+    pattern(
+        "moCirPattern_c",
+        &[("D1", "6"), ("D2", "360")],
+        stored,
+        |pattern, _, _| {
+            let integer = |value| NativeOption::Integer(Dimension::Literal(value));
+            let option = |name: &str| {
+                pattern
+                    .native_options
+                    .iter()
+                    .find(|(key, _)| key.to_string() == format!("sldprt:{name}"))
+                    .map(|(_, value)| value.clone())
+            };
+            assert_eq!(option("body_pattern_helper_byte"), Some(integer(3)));
+            assert_eq!(
+                option("body_pattern_end_rows"),
+                Some(NativeOption::List(vec![NativeOption::List(vec![
+                    integer(2),
+                    NativeOption::List(vec![integer(9)]),
+                ])]))
+            );
+            assert_eq!(
+                option("body_pattern_end_body_ids"),
+                Some(NativeOption::List(vec![integer(7)]))
+            );
+        },
+    );
+}
+
+#[test]
+fn a_mirror_plane_names_its_datum_and_keeps_its_resolved_frame() {
+    let stored = Stored {
+        plane_source: true,
+        operands: PatternOperands {
+            planes: vec![(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+            )],
+            ..PatternOperands::default()
+        },
+        ..Stored::default()
+    };
+    pattern("moMirrorPattern_c", &[], stored, |pattern, datum, _| {
+        let PatternLayout::Mirror(layout) = &pattern.layout else {
+            panic!("mirror layout");
+        };
+        let [input] = layout.plane.inputs.as_slice() else {
+            panic!("one datum input");
+        };
+        let Some(InputReference::Picks(selection)) = &input.reference else {
+            panic!("datum selection");
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("named datum");
+        };
+        assert_eq!(
+            picks.as_slice()[0].target,
+            PickTarget::FeatureResult(datum.clone())
+        );
+        assert!(layout.plane.resolved.is_some());
+        assert_eq!(pattern.instances, PatternInstances::Implicit(Vec::new()));
+    });
+}
+
+#[test]
+fn a_mirror_plane_names_its_walked_datum_plane() {
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Plane Name="Plane1" id="8"/><Feature Name="Pattern1" id="30"/></Keywords>"#,
+        &[("moRefPlane_c", "Plane1", 8), ("moMirrorPattern_c", "Pattern1", 30)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let list = SeedList {
+        at: 40,
+        pattern: Some("Pattern1".into()),
+        seeds: Vec::new(),
+        parameters: Vec::new(),
+        axis: None,
+        mirror_plane: Some(8),
+        body_sources: None,
+        axis_reference: None,
+        body_carrier: None,
+        other_sources: false,
+    };
+    let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.witnessed.patterns = &walked;
+    let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+    let datum = timeline_feature(&timeline, "Plane1").id.clone();
+    let FeatureOperation::Pattern(pattern) =
+        &timeline_feature(&timeline, "Pattern1").definition.operation
+    else {
+        panic!("expected pattern");
+    };
+    let PatternLayout::Mirror(layout) = &pattern.layout else {
+        panic!("mirror layout");
+    };
+    let [input] = layout.plane.inputs.as_slice() else {
+        panic!("one walked datum input");
+    };
+    let Some(InputReference::Picks(selection)) = &input.reference else {
+        panic!("datum selection");
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("named datum");
+    };
+    assert_eq!(picks.as_slice()[0].target, PickTarget::FeatureResult(datum));
+    assert_eq!(pattern.instances, PatternInstances::Implicit(Vec::new()));
+}
+
+#[test]
+fn a_mirror_plane_on_a_face_keeps_its_resolved_frame() {
+    let stored = Stored {
+        face: true,
+        operands: PatternOperands {
+            planes: vec![(
+                Point3::new(1.0, 2.0, 3.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )],
+            ..PatternOperands::default()
+        },
+        ..Stored::default()
+    };
+    pattern("moMirrorPattern_c", &[], stored, |pattern, _, _| {
+        let PatternLayout::Mirror(layout) = &pattern.layout else {
+            panic!("mirror layout");
+        };
+        assert_eq!(layout.plane.inputs.len(), 1);
+        assert!(layout.plane.resolved.is_some());
+    });
 }

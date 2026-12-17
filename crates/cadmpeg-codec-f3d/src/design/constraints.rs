@@ -44,7 +44,7 @@ pub(crate) fn project_sketch_constraints(
 
     let mut sketches = HashMap::new();
     for placement in placements {
-        let id = crate::ids::neutral_sketch_id(placement);
+        let id = crate::record_ids::neutral_sketch_id(placement);
         {}
         if !entities.iter().any(|entity| entity.sketch == id) {
             continue;
@@ -375,8 +375,8 @@ fn exact_rectangular_pattern(
                 direction: [source_direction[0], source_direction[1]],
                 count,
                 distance,
-                distance_parameter: distance_parameter.map(crate::ids::neutral_parameter_id),
-                count_parameter: count_parameter.map(crate::ids::neutral_parameter_id),
+                distance_parameter: distance_parameter.map(crate::record_ids::neutral_parameter_id),
+                count_parameter: count_parameter.map(crate::record_ids::neutral_parameter_id),
             })
         };
     let Some(first) = project_direction(&directions[0]) else {
@@ -807,8 +807,8 @@ fn exact_circular_pattern(
         pattern: SketchCircularPattern {
             center,
             angle,
-            angle_parameter: angle_parameter.map(crate::ids::neutral_parameter_id),
-            count_parameter: count_parameter.map(crate::ids::neutral_parameter_id),
+            angle_parameter: angle_parameter.map(crate::record_ids::neutral_parameter_id),
+            count_parameter: count_parameter.map(crate::record_ids::neutral_parameter_id),
             seed: seed_entities,
             instances,
         },

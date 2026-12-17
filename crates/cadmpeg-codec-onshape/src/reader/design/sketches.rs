@@ -85,6 +85,7 @@ fn sketch_records(
     support: Vec<cadmpeg_ir::design::construction::ConstructionInput>,
 ) -> Mapping<(Sketch, Vec<SketchEntity<Planar>>)> {
     let sketch = Sketch {
+        loops: Vec::new(),
         id: source.id.clone(),
         owner: owner.clone(),
         name: source.name.clone(),

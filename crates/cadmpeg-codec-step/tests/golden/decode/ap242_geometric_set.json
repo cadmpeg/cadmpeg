@@ -285,7 +285,40 @@
       "solver_settings": [],
       "tessellations": []
     },
-    "native": {},
+    "native": {
+      "step": {
+        "length_units": [
+          {
+            "contexts": [
+              {
+                "context_entity": "#2",
+                "factor_to_mm": 1.0,
+                "status": "declared",
+                "units": [
+                  {
+                    "factor_to_mm": 1.0,
+                    "kind": "si",
+                    "prefix": "MILLI",
+                    "source_entity": "#1",
+                    "unit": "METRE"
+                  }
+                ]
+              }
+            ],
+            "declared": {
+              "factor_to_mm": 1.0,
+              "kind": "si",
+              "prefix": "MILLI",
+              "source_entity": "#1",
+              "unit": "METRE"
+            },
+            "factor_to_mm": 1.0,
+            "id": "step:file:length-unit#document",
+            "status": "declared"
+          }
+        ]
+      }
+    },
     "process": {
       "features": [],
       "groups": [],

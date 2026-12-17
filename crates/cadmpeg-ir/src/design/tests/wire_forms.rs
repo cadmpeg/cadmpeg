@@ -14,10 +14,12 @@ use crate::design::construction::SourceMode;
 use crate::design::dimension::Dimension;
 use crate::design::expr::{self, AddOp, Expression, ExpressionDialect, MulOp, Neutral, Node};
 use crate::design::names::{NameTable, SplitSide, TopoName};
+use crate::design::ops::sketch::SketchLoop;
 use crate::design::options::{Boolean, BooleanOp, Hand};
-use crate::design::refs::{Evaluated, StateRef};
+use crate::design::refs::{EntityRef, Evaluated, StateRef};
 use crate::design::selection::{
-    Keyed, Members, Ordered, PickDomain, PickKey, PickTarget, Picked, Picks, Unordered, Witness,
+    BoundaryUse, Keyed, Members, Ordered, PickDomain, PickKey, PickResolution, PickTarget, Picked,
+    Picks, Unordered, UnresolvedPick, UnresolvedPickReason, Witness,
 };
 use crate::design::units::{Duration, Unit, UnitFactor, UnitSymbol};
 use crate::geometry::analytic::{CircleCurve, DegenerateCurve, LineCurve};
@@ -627,4 +629,127 @@ fn unit_system_omits_an_unstated_angle_and_refuses_null() {
         units
     );
     refuses::<UnitSystem>(r#"{"length":"in","angle":null}"#);
+}
+
+/// A boundary use states its direction and its ends only where the source
+/// gives them, and refuses `null` for either.
+#[test]
+fn a_boundary_use_omits_an_unstated_direction_and_fragment_ends() {
+    let whole = BoundaryUse::whole(id("sketch-entity", 1));
+    let entity = to_value(&whole.entity);
+    assert_eq!(to_value(&whole), json!({"entity": entity}));
+    let piece = fixtures::sketch_region().outer.remove(1);
+    let written = to_value(&piece);
+    assert_eq!(written["reversed"], json!(true));
+    assert_eq!(
+        written["fragment"],
+        json!({"index": 0, "count": 2, "ends": [{"u": 1.0, "v": 0.0}, {"u": 1.0, "v": 2.0}]})
+    );
+    assert_eq!(
+        read_desktop::<BoundaryUse>(&written.to_string()).unwrap(),
+        piece
+    );
+    refuses::<BoundaryUse>(&json!({"entity": entity, "reversed": null}).to_string());
+    refuses::<BoundaryUse>(&json!({"entity": entity, "direction": "reverse"}).to_string());
+    let point = json!({"u": 1.0, "v": 0.0});
+    refuses::<BoundaryUse>(&json!({"entity": entity, "ends": [point, point]}).to_string());
+    let fragment = |ends: serde_json::Value| {
+        json!({"entity": entity, "fragment": {"index": 0, "count": 2, "ends": ends}}).to_string()
+    };
+    refuses::<BoundaryUse>(&fragment(serde_json::Value::Null));
+    refuses::<BoundaryUse>(&fragment(json!([point])));
+}
+
+/// A loop of a sketch's inventory is `unread` with no value, or its boundary.
+#[test]
+fn a_sketch_loop_is_unread_or_a_boundary() {
+    assert_eq!(to_value(&SketchLoop::Unread), json!({"kind": "unread"}));
+    let entity = to_value(&id::<crate::design::ids::SketchEntityId>(
+        "sketch-entity",
+        1,
+    ));
+    assert_eq!(
+        to_value(&SketchLoop::Boundary(vec![BoundaryUse::whole(id(
+            "sketch-entity",
+            1
+        ))])),
+        json!({"kind": "boundary", "value": [{"entity": entity}]})
+    );
+    refuses::<SketchLoop>(r#"{"kind": "unread", "value": []}"#);
+    refuses::<SketchLoop>(r#"{"kind": "unread", "value": null}"#);
+    refuses::<SketchLoop>(r#"{"kind": "boundary"}"#);
+    refuses::<SketchLoop>(r#"{"kind": "boundary", "value": [], "extra": 1}"#);
+}
+
+/// A region picked by loop index writes every index list, also an empty one.
+#[test]
+fn a_loop_region_pick_names_its_loops_by_index() {
+    let sketch = id::<crate::design::ids::SketchId>("sketch", 1);
+    let target = PickTarget::SketchLoopRegion {
+        sketch: sketch.clone(),
+        outer: 0,
+        holes: Vec::new(),
+    };
+    let sketch = to_value(&sketch);
+    assert_eq!(
+        to_value(&target),
+        json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": 0, "holes": []}})
+    );
+    refuses::<PickTarget>(
+        &json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": 0}}).to_string(),
+    );
+    refuses::<PickTarget>(
+        &json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": -1, "holes": []}})
+            .to_string(),
+    );
+    refuses::<PickTarget>(
+        &json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": 0, "holes": [], "loops": []}})
+            .to_string(),
+    );
+}
+
+/// `Picked.resolution` records alias and structured unresolved evidence, and
+/// rejects null fields or extra payloads.
+#[test]
+fn a_pick_resolution_keeps_structured_alias_and_unresolved_forms() {
+    let edge = EntityRef::Edge(id("edge", 1));
+    let mut alias = picked(1);
+    alias.resolved = Some(vec![edge.clone()]);
+    alias.resolution = Some(PickResolution::Alias);
+    let alias_json = json::to_string(&alias).unwrap();
+    let back: Picked = read_desktop(&alias_json).unwrap();
+    assert_eq!(back, alias);
+
+    for reason in [
+        UnresolvedPickReason::NotFound,
+        UnresolvedPickReason::ConflictingIdentities,
+        UnresolvedPickReason::MultipleCandidates,
+        UnresolvedPickReason::DifferentEvaluation,
+    ] {
+        let mut unresolved = picked(2);
+        unresolved.resolution = Some(PickResolution::Unresolved(UnresolvedPick {
+            reason,
+            candidates: (reason == UnresolvedPickReason::MultipleCandidates)
+                .then(|| vec![edge.clone()]),
+        }));
+        let written = json::to_string(&unresolved).unwrap();
+        let back: Picked = read_desktop(&written).unwrap();
+        assert_eq!(back, unresolved);
+    }
+
+    let base = to_value(&picked(3));
+    let with_resolution = |value: serde_json::Value| {
+        let mut object = base.as_object().unwrap().clone();
+        object.insert("resolution".to_owned(), value);
+        serde_json::Value::Object(object).to_string()
+    };
+    assert!(refuses::<Picked>(&with_resolution(json!(null))).contains("null"));
+    refuses::<Picked>(&with_resolution(json!({"kind": "alias", "value": null})));
+    refuses::<Picked>(&with_resolution(
+        json!({"kind": "unresolved", "reason": "other"}),
+    ));
+    assert!(refuses::<Picked>(&with_resolution(
+        json!({"kind": "unresolved", "reason": "not_found", "candidates": null})
+    ))
+    .contains("null"));
 }

@@ -59,7 +59,7 @@ use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
-    EncodeInput, EncoderBackend, ExportBody,
+    EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::ContainerSummary;
@@ -121,6 +121,7 @@ impl EncoderBackend for SolidcraftCodec {
     /// Generation reads the design layer.
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
+    const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(dialect::TARGETS, Some(0));
 
@@ -139,6 +140,7 @@ impl EncoderBackend for SolidcraftEncoder {
     const NAME: &'static str = "SolidCraft";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
+    const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(dialect::TARGETS, Some(0));
 

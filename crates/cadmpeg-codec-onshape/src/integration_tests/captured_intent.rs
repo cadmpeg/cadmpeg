@@ -1,0 +1,818 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Regression coverage for issue #3590: captured dependency queries and face
+//! picks, fillet overflow controls, directed trimmed line/circle/arc regions,
+//! and captured variable tables with Variable Studio references.
+#![allow(clippy::indexing_slicing, clippy::panic)]
+use std::io::{Cursor, Write};
+
+use cadmpeg_core::json;
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::parameter::ParameterDefinition;
+use serde_json::Value;
+
+use super::bundle::read;
+use super::projection::replace_query;
+use crate::loss::OnshapeLossCode;
+use crate::reader::id;
+use crate::test_support::{fixture, review};
+
+fn edit_members(
+    bytes: &[u8],
+    mut edit: impl FnMut(&mut std::collections::BTreeMap<String, Vec<u8>>),
+) -> Vec<u8> {
+    let mut map = std::collections::BTreeMap::new();
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    for i in 0..archive.len() {
+        let mut member = archive.by_index(i).unwrap();
+        let name = member.name().unwrap().into_owned();
+        let mut buf = Vec::new();
+        std::io::Read::read_to_end(&mut member, &mut buf).unwrap();
+        map.insert(name, buf);
+    }
+    edit(&mut map);
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, content) in map {
+        out.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        out.write_all(&content).unwrap();
+    }
+    out.finish().unwrap().into_inner()
+}
+
+#[test]
+fn nested_union_retains_dependencies_and_earlier_face_pick_survives_later_topology_change() {
+    let union_query = json!({
+        "queryType": "UNION",
+        "entityType": "FACE",
+        "subqueries": [
+            {
+                "queryType": "UNION",
+                "subqueries": [
+                    {
+                        "entityType": "FACE",
+                        "featureId": "Plate",
+                        "operationId": ["Plate.extrude"]
+                    }
+                ]
+            }
+        ]
+    });
+    let mut bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+        if path.ends_with("/bodydetails/2.json") {
+            value["bodies"][0]["faces"] = json!([{
+                "id": "top_opening", "type": "PLANE",
+                "surface": {"type": "PLANE", "origin": {"x": 0, "y": 0, "z": 0.002},
+                    "normal": {"x": 0.0, "y": 0.0, "z": 1.0}},
+                "loops": [{"coedges": [{"edgeId": "upright"}]}]
+            }]);
+        }
+        if path.ends_with("/features.json") {
+            // Feature 2: shell consuming face "top_opening" from Plate via nested UNION.
+            value["features"][2] = json!({
+                "btType": "BTMFeature-134",
+                "featureType": "shell",
+                "featureId": "ShellConsumer",
+                "name": "Shell consumer",
+                "parameters": [
+                    {"parameterId": "entities", "queries": [{
+                        "btType": "BTMIndividualQuery-138",
+                        "deterministicIds": ["top_opening"],
+                        "queryString": "placeholder"
+                    }]},
+                    {"parameterId": "thickness", "expression": "0.5 mm"},
+                    {"parameterId": "oppositeDirection", "value": false}
+                ]
+            });
+            replace_query(
+                &mut value["features"][2]["parameters"][0]["queries"][0],
+                &union_query,
+            );
+            // Feature 3: later topology-changing chamfer that deletes/replaces "top_opening".
+            value["features"].as_array_mut().unwrap().push(json!({
+                "btType": "BTMFeature-134",
+                "featureType": "chamfer",
+                "featureId": "LateModifier",
+                "name": "Late modifier",
+                "parameters": [
+                    {"parameterId": "entities", "queries": [{"btType": "BTMIndividualQuery-138", "deterministicIds": ["upright"]}]},
+                    {"parameterId": "chamferType", "value": "EQUAL_OFFSETS"},
+                    {"parameterId": "width", "expression": "0.2 mm"}
+                ]
+            }));
+        }
+    });
+    // Add later bodydetails/3.json where "top_opening" is gone/replaced after ShellConsumer ran.
+    bytes = edit_members(&bytes, |members| {
+        let mut bd3: Value = json::from_slice(
+            members
+                .get("partstudios/studio/bodydetails/2.json")
+                .unwrap(),
+        )
+        .unwrap();
+        bd3["bodies"][0]["faces"] = json!([{
+            "id": "post_shell_face", "type": "PLANE",
+            "surface": {"type": "PLANE", "origin": {"x": 0, "y": 0, "z": 0.002},
+                "normal": {"x": 0.0, "y": 0.0, "z": 1.0}},
+            "loops": [{"coedges": [{"edgeId": "upright"}]}]
+        }]);
+        members.insert(
+            "partstudios/studio/bodydetails/3.json".into(),
+            json::to_vec(&bd3).unwrap(),
+        );
+        members.insert(
+            "partstudios/studio/bodydetails/index.json".into(),
+            b"[2,3]".to_vec(),
+        );
+    });
+    let (model, report) = read(&bytes).unwrap();
+    assert_eq!(
+        super::bundle::design_kinds(&model),
+        ["sketch", "extrude", "shell", "chamfer"],
+        "{:?}",
+        report.losses()
+    );
+    let result = review::decode(&bytes);
+    let shell_op = review::design_operation(result.ir(), "ShellConsumer");
+    assert_eq!(shell_op["kind"], "shell");
+    // Dependency identities stored separately from geometric picks in source_settings.
+    assert_eq!(
+        shell_op["value"]["source_settings"]["onshape:dependency_feature_ids"],
+        json!({"kind": "list", "value": [{"kind": "text", "value": {"kind": "literal", "value": "Plate"}}]})
+    );
+    assert_eq!(
+        shell_op["value"]["source_settings"]["onshape:dependency_operation_ids"],
+        json!({"kind": "list", "value": [{"kind": "text", "value": {"kind": "literal", "value": "Plate.extrude"}}]})
+    );
+    // Geometric face pick stays anchored at Input against Plate despite later topology change.
+    assert_eq!(shell_op["value"]["removed"]["at"], json!({"kind": "input"}));
+    assert_eq!(
+        shell_op["value"]["removed"]["picks"]["value"],
+        json!([{
+            "target": {"kind": "native", "value": {"within": {"kind": "feature", "value": id("feature", "Plate")}}},
+            "native": {"codec": "onshape", "value": {"kind": "text", "value": "top_opening"}}
+        }])
+    );
+    review::validate(result);
+
+    // Contradictory nested UNION field must be rejected with a named loss.
+    let bad_union = json!({
+        "queryType": "UNION",
+        "entityType": "FACE",
+        "subqueries": [{
+            "queryType": "UNION",
+            "subqueries": [{"entityType": "EDGE", "featureId": "Plate"}]
+        }]
+    });
+    let bad_bytes = review::edit(&bytes, |path, value| {
+        if path.ends_with("/features.json") {
+            replace_query(
+                &mut value["features"][2]["parameters"][0]["queries"][0],
+                &bad_union,
+            );
+        }
+    });
+    let bad = review::decode(&bad_bytes);
+    assert!(
+        bad.report()
+            .losses
+            .iter()
+            .any(|l| l.message.contains("contradict each other")),
+        "{:?}",
+        bad.report().losses
+    );
+}
+
+#[test]
+fn circular_fillet_allow_edge_overflow_maps_default_true_and_false() {
+    for (setting, expected_kind) in [
+        (None, "default"),
+        (Some(true), "default"),
+        (Some(false), "keep_edge"),
+    ] {
+        let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+            if path.ends_with("/features.json") {
+                if let Some(flag) = setting {
+                    value["features"][2]["parameters"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!({"parameterId": "allowEdgeOverflow", "value": flag}));
+                }
+            }
+        });
+        let result = review::decode(&bytes);
+        let op = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(op["kind"], "fillet", "setting={setting:?}");
+        assert_eq!(
+            op["value"]["controls"]["overflow"],
+            json!({"kind": expected_kind}),
+            "setting={setting:?}"
+        );
+        assert!(
+            !result.report().losses.iter().any(|l| {
+                OnshapeLossCode::DesignParameterUnprojected.matches(l)
+                    && l.message.contains("allowEdgeOverflow")
+            }),
+            "setting={setting:?}: {:?}",
+            result.report().losses
+        );
+        review::validate(result);
+    }
+}
+
+fn circle_seam_region_bundle(
+    clockwise: bool,
+    with_construction_witness: bool,
+    repeat_pick: Option<&str>,
+) -> Vec<u8> {
+    let base = fixture("default-plane-regions");
+    review::edit(&base, |path, response| {
+        if !path.ends_with("features.json") {
+            return;
+        }
+        // Chord at x = 0.005 cuts circle centered at (0,0), radius 0.010 at +/-60 deg.
+        let half_y = (0.01_f64 * 0.01 - 0.005 * 0.005).sqrt();
+        let mut entities = vec![
+            json!({
+                "btType": "BTMSketchCurve-4",
+                "entityId": "ring",
+                "geometry": {
+                    "btType": "BTCurveGeometryCircle-115",
+                    "xCenter": 0.0, "yCenter": 0.0, "radius": 0.01,
+                    "xDir": 1.0, "yDir": 0.0, "clockwise": clockwise
+                }
+            }),
+            json!({
+                "btType": "BTMSketchCurveSegment-155",
+                "entityId": "chord",
+                "startParam": -half_y,
+                "endParam": half_y,
+                "geometry": {
+                    "btType": "BTCurveGeometryLine-117",
+                    "pntX": 0.005, "pntY": 0.0, "dirX": 0.0, "dirY": 1.0
+                }
+            }),
+        ];
+        if with_construction_witness {
+            entities.push(json!({
+                "btType": "BTMSketchCurveSegment-155",
+                "entityId": "witness_axis",
+                "isConstruction": true,
+                "startParam": -0.015,
+                "endParam": 0.015,
+                "geometry": {
+                    "btType": "BTCurveGeometryLine-117",
+                    "pntX": 0.0, "pntY": 0.0, "dirX": 1.0, "dirY": 0.0
+                }
+            }));
+        }
+        response["features"][0]["entities"] = Value::Array(entities);
+        response["features"][0]["constraints"] = json!([]);
+
+        let query = &mut response["features"][1]["parameters"][2]["queries"][0];
+        let op = "sketch_default";
+        let resolved_tpl = crate::reader::query::resolved(query).unwrap();
+        let sketch_op = resolved_tpl["operationId"][0]
+            .as_str()
+            .unwrap()
+            .strip_suffix(".imprint")
+            .unwrap()
+            .to_owned();
+        let _ = op;
+        let src = |name: &str| {
+            json!({
+                "entityType": "EDGE", "historyType": "CREATION", "queryType": "SKETCH_ENTITY",
+                "operationId": [format!("{sketch_op}.wireOp")], "sketchEntityId": name
+            })
+        };
+        let vtx = |order: u64, side: i64| {
+            json!([
+                {
+                    "entityType": "VERTEX", "historyType": "CREATION", "queryType": "INTERSECT",
+                    "operationId": [format!("{sketch_op}.imprint")],
+                    "derivedFrom": [src("ring"), src("chord")],
+                    "disambiguationData": [{"disambiguationType": "ORDER", "order": order}]
+                },
+                side
+            ])
+        };
+        // Right cap crosses angle seam 0 / TAU (from -pi/3 to +pi/3 CCW).
+        // With clockwise=false: order 0 = +pi/3, order 1 = 5*pi/3 (-pi/3); so start(1) = order 1, end(-1) = order 0.
+        // With clockwise=true: native order 0 = 5*pi/3 (lowest CW native), order 1 = pi/3; CW goes pi/3 -> 5*pi/3 so start(1)=order 1, end(-1)=order 0.
+        let (v_start, v_end) = (1, 0);
+        let face = json!({
+            "entityType": "FACE", "historyType": "CREATION", "queryType": "IMPRINT",
+            "operationId": [format!("{sketch_op}.imprint")],
+            "disambiguationData": [{
+                "disambiguationType": "TOPOLOGY",
+                "entities": [
+                    [
+                        {
+                            "entityType": "EDGE", "historyType": "CREATION", "queryType": "IMPRINT",
+                            "operationId": [format!("{sketch_op}.imprint")],
+                            "derivedFrom": src("ring"),
+                            "disambiguationData": [{"disambiguationType": "TOPOLOGY", "entities": [vtx(v_start, 1), vtx(v_end, -1)]}]
+                        },
+                        if clockwise { -1 } else { 1 }
+                    ],
+                    [
+                        {
+                            "entityType": "EDGE", "historyType": "CREATION", "queryType": "IMPRINT",
+                            "operationId": [format!("{sketch_op}.imprint")],
+                            "derivedFrom": src("chord")
+                        },
+                        -1
+                    ]
+                ]
+            }]
+        });
+        match repeat_pick {
+            None => {
+                query["deterministicIds"] = json!(["cap"]);
+                replace_query(query, &face);
+            }
+            Some("agree") => {
+                query["deterministicIds"] = json!(["cap", "cap"]);
+                replace_query(
+                    query,
+                    &json!({"queryType": "UNION", "subqueries": [face, face]}),
+                );
+            }
+            Some("conflict") => {
+                let mut left_face = face.clone();
+                // Swap start/end vertex side tags so it describes the complementary cap!
+                left_face["disambiguationData"][0]["entities"][0][0]["disambiguationData"][0]
+                    ["entities"] = json!([vtx(0, 1), vtx(1, -1)]);
+                left_face["disambiguationData"][0]["entities"][1][1] = json!(1);
+                query["deterministicIds"] = json!(["cap", "cap"]);
+                replace_query(
+                    query,
+                    &json!({"queryType": "UNION", "subqueries": [face, left_face]}),
+                );
+            }
+            _ => unreachable!(),
+        }
+    })
+}
+
+#[test]
+fn trimmed_circle_seam_crossing_and_deduplication_and_construction_protection() {
+    for clockwise in [false, true] {
+        let bytes = circle_seam_region_bundle(clockwise, true, None);
+        let result = review::decode(&bytes);
+        let pad = review::design_operation(result.ir(), "raised-plate");
+        assert_eq!(pad["kind"], "extrude", "{:?}", result.report().losses);
+        let region = &pad["value"]["profile"]["picks"]["value"][0]["target"]["value"]["region"];
+        let outer = region["outer"].as_array().unwrap();
+        assert_eq!(outer.len(), 2, "{outer:?}");
+        let ring_use = outer
+            .iter()
+            .find(|u| u["entity"].as_str().unwrap().ends_with("/ring"))
+            .unwrap();
+        assert!(ring_use["reversed"].as_bool().is_some());
+        assert!(ring_use["fragment"]["ends"].is_array());
+        // Construction witness remains in sketch_entities as construction=true, never in region.
+        assert!(result
+            .ir()
+            .design
+            .sketch_entities
+            .iter()
+            .any(|e| { e.id.as_str().ends_with("/witness_axis") && e.construction == Some(true) }));
+        assert!(outer
+            .iter()
+            .all(|u| !u["entity"].as_str().unwrap().ends_with("/witness_axis")));
+        // Named assumption diagnostic when canonical circle-angle crossing order is assumed.
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|l| OnshapeLossCode::RegionCrossingOrderAssumed.matches(l)),
+            "{:?}",
+            result.report().losses
+        );
+        review::validate(result);
+    }
+
+    // Repeated region deterministic id with agreeing boundaries deduplicates cleanly.
+    let dedup = review::decode(&circle_seam_region_bundle(false, false, Some("agree")));
+    let pad = review::design_operation(dedup.ir(), "raised-plate");
+    assert_eq!(pad["kind"], "extrude", "{:?}", dedup.report().losses);
+    assert_eq!(
+        pad["value"]["profile"]["picks"]["value"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    review::validate(dedup);
+
+    // Repeated region deterministic id with conflicting boundaries must refuse.
+    let conflict = review::decode(&circle_seam_region_bundle(false, false, Some("conflict")));
+    assert!(conflict
+        .report()
+        .losses
+        .iter()
+        .any(|l| l.message.contains("conflicting boundaries")));
+}
+
+#[test]
+fn local_variable_tables_and_studio_references_and_timeline_barriers() {
+    let base = fixture("plate-fillet");
+    let ext_doc = "111111111111111111111111";
+    let ext_ver = "222222222222222222222222";
+    let ext_elem = "333333333333333333333333";
+
+    let bytes = edit_members(&base, |members| {
+        let mut manifest: Value = json::from_slice(members.get("manifest.json").unwrap()).unwrap();
+        manifest["document"] =
+            json!({"id": "localdoc0000000000000000", "microversion": "mv-1", "version": "v-local"});
+        let mid = "mv-1";
+        let mut features: Value =
+            json::from_slice(members.get("partstudios/studio/features.json").unwrap()).unwrap();
+        let bd_2 = members
+            .remove("partstudios/studio/bodydetails/2.json")
+            .unwrap();
+        members.insert("partstudios/studio/bodydetails/4.json".into(), bd_2);
+        members.insert(
+            "partstudios/studio/bodydetails/index.json".into(),
+            b"[4]".to_vec(),
+        );
+        // Set Plate depth (originally index 1 -> shifted to index 3) to `#local_h + #same.pad + #ext.r`.
+        features["features"][1]["parameters"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|p| p["parameterId"] == "depth")
+            .unwrap()["expression"] = json!("#local_h + #same_pad");
+        // Set Fillet radius (now shifted to index 4) to `#ext.r`.
+        features["features"][2]["parameters"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|p| p["parameterId"] == "radius")
+            .unwrap()["expression"] = json!("#ext.r");
+        // Insert at index 0: same-doc variableStudioReference with empty documentId/versionId.
+        // Insert at index 1: external version-pinned variableStudioReference with namespace "ext".
+        let rows = features["features"].as_array_mut().unwrap();
+        rows.insert(
+            0,
+            json!({
+                "featureId": "same-doc-vs",
+                "featureType": "variableStudioReference",
+                "name": "Same-doc vars",
+                "parameters": [
+                    {"parameterId": "variableStudioReference", "documentId": "", "versionId": "", "referenceId": "", "elementId": "same_vs"},
+                    {"parameterId": "namespace", "value": ""}
+                ]
+            }),
+        );
+        rows.insert(
+            1,
+            json!({
+                "featureId": "ext-vs",
+                "featureType": "variableStudioReference",
+                "name": "External vars",
+                "parameters": [
+                    {"parameterId": "variableStudioReference", "documentId": ext_doc, "versionId": ext_ver, "elementId": ext_elem},
+                    {"parameterId": "namespace", "value": "ext"}
+                ]
+            }),
+        );
+        // Update microversion across json members to match manifest.
+        let fix_mid = |v: &mut Value| {
+            if v.get("microversionId").is_some() {
+                v["microversionId"] = json!(mid);
+            }
+            if v.get("sourceMicroversion").is_some() {
+                v["sourceMicroversion"] = json!(mid);
+            }
+        };
+        fix_mid(&mut features);
+        let mut bd4: Value = json::from_slice(
+            members
+                .get("partstudios/studio/bodydetails/4.json")
+                .unwrap(),
+        )
+        .unwrap();
+        fix_mid(&mut bd4);
+        members.insert(
+            "partstudios/studio/bodydetails/4.json".into(),
+            json::to_vec(&bd4).unwrap(),
+        );
+        members.insert("manifest.json".into(), json::to_vec(&manifest).unwrap());
+        members.insert(
+            "partstudios/studio/features.json".into(),
+            json::to_vec(&features).unwrap(),
+        );
+        // Local captured variable table on the Part Studio itself (`local_h = 3 mm`, also includes future `later_only = 99 mm`? Tested separately below).
+        members.insert(
+            "partstudios/studio/variables.json".into(),
+            json::to_vec(&json!([{"variables": [
+                {"name": "local_h", "type": "LENGTH", "value": 0.003, "expression": "3 mm"}
+            ]}]))
+            .unwrap(),
+        );
+        members.insert(
+            "variablestudios/same_vs/variables.json".into(),
+            json::to_vec(&json!({"microversionId": mid, "variables": [
+                {"name": "same_pad", "type": "LENGTH", "value": "5 mm"}
+            ]}))
+            .unwrap(),
+        );
+        members.insert(
+            format!("references/{ext_doc}/{ext_ver}/{ext_elem}/manifest.json"),
+            json::to_vec(&json!({
+                "document": {"id": ext_doc, "version": ext_ver, "microversion": "ext-mv"},
+                "elements": [{"id": ext_elem, "type": "VARIABLESTUDIO"}]
+            }))
+            .unwrap(),
+        );
+        members.insert(
+            format!("references/{ext_doc}/{ext_ver}/{ext_elem}/variablestudios/{ext_elem}/variables.json"),
+            json::to_vec(&json!({"microversionId": "ext-mv", "variables": [
+                {"name": "r", "type": "LENGTH", "value": 0.002, "expression": "2 mm"}
+            ]})).unwrap(),
+        );
+    });
+
+    let result = review::decode(&bytes);
+    let ir = result.ir();
+    assert!(
+        !ir.design.parameters.is_empty(),
+        "{:?}",
+        result.report().losses
+    );
+    let local_p = ir
+        .design
+        .parameters
+        .iter()
+        .find(|p| {
+            p.name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+                == Some("local_h")
+        })
+        .unwrap();
+    assert_eq!(
+        local_p.value,
+        Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
+            cadmpeg_ir::scalar::FiniteReal::new(3.0).unwrap()
+        ))
+    );
+    let same_p = ir
+        .design
+        .parameters
+        .iter()
+        .find(|p| {
+            p.name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+                == Some("same_pad")
+        })
+        .unwrap();
+    assert_eq!(
+        json::to_value(&same_p.source_settings["onshape:reference_scope"]).unwrap(),
+        json!({"kind": "text", "value": {"kind": "literal", "value": "same_document"}})
+    );
+    let ext_p = ir
+        .design
+        .parameters
+        .iter()
+        .find(|p| {
+            p.name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+                == Some("ext.r")
+        })
+        .unwrap();
+    assert!(matches!(
+        &ext_p.definition,
+        ParameterDefinition::Expression(cadmpeg_ir::design::expr::Expression::Neutral(neutral))
+            if matches!(
+                &neutral.0,
+                cadmpeg_ir::design::expr::Node::Reference(r)
+                    if matches!(
+                        &r.target,
+                        cadmpeg_ir::design::dimension::RefTarget::External { name, .. }
+                            if name.as_str() == "r"
+                    )
+            )
+    ));
+    review::validate(result);
+
+    // Forward reference vs final snapshot barrier: `#fwd` used before `assignVariable("fwd")` must NOT resolve from variables.json.
+    let fwd_bytes = edit_members(&base, |members| {
+        let mut features: Value =
+            json::from_slice(members.get("partstudios/studio/features.json").unwrap()).unwrap();
+        let bd_2 = members
+            .remove("partstudios/studio/bodydetails/2.json")
+            .unwrap();
+        members.insert("partstudios/studio/bodydetails/3.json".into(), bd_2);
+        members.insert(
+            "partstudios/studio/bodydetails/index.json".into(),
+            b"[3]".to_vec(),
+        );
+        features["features"][1]["parameters"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|p| p["parameterId"] == "depth")
+            .unwrap()["expression"] = json!("#fwd");
+        features["features"].as_array_mut().unwrap().insert(
+            2,
+            json!({
+                "featureId": "late-fwd", "featureType": "assignVariable",
+                "parameters": [
+                    {"parameterId": "mode", "value": "ASSIGNED"},
+                    {"parameterId": "variableType", "value": "LENGTH"},
+                    {"parameterId": "name", "value": "fwd"},
+                    {"parameterId": "lengthValue", "expression": "9 mm"}
+                ]
+            }),
+        );
+        members.insert(
+            "partstudios/studio/features.json".into(),
+            json::to_vec(&features).unwrap(),
+        );
+        members.insert(
+            "partstudios/studio/variables.json".into(),
+            json::to_vec(&json!({"variables": [{"name": "fwd", "type": "LENGTH", "value": 0.009, "expression": "9 mm"}]})).unwrap(),
+        );
+    });
+    let fwd = review::decode(&fwd_bytes);
+    let depth_p = fwd
+        .ir()
+        .design
+        .parameters
+        .iter()
+        .find(|p| p.id.as_str() == id("parameter", "Plate/depth"))
+        .unwrap();
+    assert!(matches!(
+        depth_p.definition,
+        ParameterDefinition::Expression(cadmpeg_ir::design::expr::Expression::Source { .. })
+    ));
+
+    // Unpinned external version + ambiguous variable name losses.
+    let err_bytes = edit_members(&bytes, |members| {
+        let mut features: Value =
+            json::from_slice(members.get("partstudios/studio/features.json").unwrap()).unwrap();
+        // Drop versionId on ext-vs -> unresolved external version.
+        features["features"][1]["parameters"][0]["versionId"] = json!("");
+        // Duplicate same_pad in same_vs -> ambiguous name.
+        members.insert(
+            "variablestudios/same_vs/variables.json".into(),
+            json::to_vec(&json!({"microversionId": "mv-1", "variables": [
+                {"name": "same_pad", "type": "LENGTH", "value": "5 mm"},
+                {"name": "same_pad", "type": "LENGTH", "value": "8 mm"}
+            ]}))
+            .unwrap(),
+        );
+        members.insert(
+            "partstudios/studio/features.json".into(),
+            json::to_vec(&features).unwrap(),
+        );
+    });
+    let err = review::decode(&err_bytes);
+    assert!(
+        err.report()
+            .losses
+            .iter()
+            .any(|l| OnshapeLossCode::VariableAmbiguous.matches(l)),
+        "{:?}",
+        err.report().losses
+    );
+    assert!(
+        err.report()
+            .losses
+            .iter()
+            .any(|l| OnshapeLossCode::ExternalReferenceMismatch.matches(l)),
+        "{:?}",
+        err.report().losses
+    );
+}
+
+#[test]
+fn region_refuses_construction_boundary_tangent_ambiguity_and_overlapping_interiors() {
+    // 1. Construction geometry selected as a physical boundary must refuse.
+    let constr = review::edit(
+        &circle_seam_region_bundle(false, false, None),
+        |path, response| {
+            if path.ends_with("features.json") {
+                response["features"][0]["entities"][1]["isConstruction"] = json!(true);
+            }
+        },
+    );
+    let r = review::decode(&constr);
+    assert!(r
+        .report()
+        .losses
+        .iter()
+        .any(|l| l.message.contains("construction geometry")));
+
+    // 2. Degenerate zero-span intersection interval (scale-aware) must refuse as ambiguous.
+    let zero_span = review::edit(&fixture("default-plane-regions"), |path, response| {
+        if !path.ends_with("features.json") {
+            return;
+        }
+        response["features"][0]["entities"] = json!([
+            {
+                "btType": "BTMSketchCurve-4",
+                "entityId": "ring",
+                "geometry": {
+                    "btType": "BTCurveGeometryCircle-115",
+                    "xCenter": 0.0, "yCenter": 0.0, "radius": 0.01,
+                    "xDir": 1.0, "yDir": 0.0, "clockwise": false
+                }
+            },
+            {
+                "btType": "BTMSketchCurveSegment-155",
+                "entityId": "tangent",
+                "startParam": -0.01, "endParam": 0.01,
+                "geometry": {
+                    "btType": "BTCurveGeometryLine-117",
+                    "pntX": 0.01, "pntY": 0.0, "dirX": 0.0, "dirY": 1.0
+                }
+            }
+        ]);
+        response["features"][0]["constraints"] = json!([]);
+        let query = &mut response["features"][1]["parameters"][2]["queries"][0];
+        let tpl = crate::reader::query::resolved(query).unwrap();
+        let op = tpl["operationId"][0]
+            .as_str()
+            .unwrap()
+            .strip_suffix(".imprint")
+            .unwrap()
+            .to_owned();
+        let src = |name: &str| json!({"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY","operationId":[format!("{op}.wireOp")],"sketchEntityId":name});
+        let vtx = |side: i64| json!([{"entityType":"VERTEX","historyType":"CREATION","queryType":"INTERSECT","operationId":[format!("{op}.imprint")],"derivedFrom":[src("ring"),src("tangent")]}, side]);
+        let face = json!({
+            "entityType": "FACE", "historyType": "CREATION", "queryType": "IMPRINT",
+            "operationId": [format!("{op}.imprint")],
+            "disambiguationData": [{"disambiguationType": "TOPOLOGY", "entities": [[
+                {"entityType": "EDGE", "historyType": "CREATION", "queryType": "IMPRINT",
+                 "operationId": [format!("{op}.imprint")], "derivedFrom": src("ring"),
+                 "disambiguationData": [{"disambiguationType": "TOPOLOGY", "entities": [vtx(1), vtx(-1)]}]},
+                1
+            ]]}]
+        });
+        query["deterministicIds"] = json!(["deg"]);
+        replace_query(query, &face);
+    });
+    let rz = review::decode(&zero_span);
+    assert!(rz
+        .report()
+        .losses
+        .iter()
+        .any(|l| l.message.contains("ambiguous")));
+
+    // 3. Overlapping circular arc interiors with differing xDir must refuse.
+    let overlap_arcs = review::edit(&fixture("default-plane-regions"), |path, response| {
+        if !path.ends_with("features.json") {
+            return;
+        }
+        response["features"][0]["entities"] = json!([
+            {
+                "btType": "BTMSketchCurveSegment-155",
+                "entityId": "arc_a",
+                "startParam": 0.0, "endParam": std::f64::consts::PI,
+                "geometry": {
+                    "btType": "BTCurveGeometryCircle-115",
+                    "xCenter": 0.0, "yCenter": 0.0, "radius": 0.01,
+                    "xDir": 1.0, "yDir": 0.0, "clockwise": false
+                }
+            },
+            {
+                "btType": "BTMSketchCurveSegment-155",
+                "entityId": "arc_b",
+                "startParam": 0.0, "endParam": std::f64::consts::PI,
+                "geometry": {
+                    "btType": "BTCurveGeometryCircle-115",
+                    "xCenter": 0.0, "yCenter": 0.0, "radius": 0.01,
+                    "xDir": 0.0, "yDir": 1.0, "clockwise": false
+                }
+            }
+        ]);
+        response["features"][0]["constraints"] = json!([]);
+        let query = &mut response["features"][1]["parameters"][2]["queries"][0];
+        let tpl = crate::reader::query::resolved(query).unwrap();
+        let op = tpl["operationId"][0]
+            .as_str()
+            .unwrap()
+            .strip_suffix(".imprint")
+            .unwrap()
+            .to_owned();
+        let edge = |name: &str| json!([{"entityType":"EDGE","historyType":"CREATION","queryType":"IMPRINT","operationId":[format!("{op}.imprint")],"derivedFrom":{"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY","operationId":[format!("{op}.wireOp")],"sketchEntityId":name}}, 1]);
+        let mut face = tpl.clone();
+        face["disambiguationData"][0]["entities"] = json!([edge("arc_a"), edge("arc_b")]);
+        replace_query(query, &face);
+    });
+    let ro = review::decode(&overlap_arcs);
+    assert!(
+        ro.report()
+            .losses
+            .iter()
+            .any(|l| l.message.contains("open or ambiguous") || l.message.contains("intersects")),
+        "{:?}",
+        ro.report().losses
+    );
+}

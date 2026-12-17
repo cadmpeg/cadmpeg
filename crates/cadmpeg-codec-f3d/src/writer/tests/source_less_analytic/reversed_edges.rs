@@ -38,9 +38,12 @@ fn point_at(geometry: &CurveGeometry, parameter: f64) -> Point3 {
 fn a_retained_reversed_edge_writes_its_curve_reversed() {
     let cases = [
         (
+            // The line runs far from the triangle's vertices, so the reader
+            // keeps the written range rather than taking it for one that is
+            // off along the line (f3d.md, line endpoint projection).
             "line",
             SolvedCurveGeometry::Line(
-                LineCurve::try_new(Point3::new(1.0, 2.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
+                LineCurve::try_new(Point3::new(1.0, 40.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
                     .unwrap(),
             ),
             [0.5, 3.0],

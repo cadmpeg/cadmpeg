@@ -24,7 +24,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-use cadmpeg_tessellate::{CoedgeTrace, DerivedPcurve, Tessellator};
+use cadmpeg_tessellate::{CoedgeTrace, DerivedPcurve, FaceBatch};
 
 use super::brep::FaceMeshes;
 
@@ -218,24 +218,27 @@ fn nurbs_curve_record(nurbs: &NurbsCurve) -> Option<NurbsCurveRecord<3>> {
 }
 
 fn nurbs_surface_record(nurbs: &NurbsSurface) -> Option<NurbsSurfaceRecord> {
+    use cadmpeg_ir::geometry::nurbs::NurbsPoleGrid;
     let (u_count, v_count) = (nurbs.u_count(), nurbs.v_count());
-    let grid = nurbs.control_grid();
-    let weights = nurbs.weights();
-    let mut points = Vec::new();
-    let mut lane = Vec::new();
-    for i in 0..u_count {
-        for j in 0..v_count {
-            points.push(point(grid.get(i)?.get(j)?.get()));
-            let weight = match &weights {
-                Some(weights) => weights.get(i)?.get(j)?.get(),
-                None => 1.0,
-            };
-            if weight <= 0.0 {
-                return None;
-            }
-            lane.push(weight);
+    let (points, lane) = match nurbs.pole_grid() {
+        NurbsPoleGrid::Polynomial { rows } => {
+            let points: Vec<_> = rows.iter().flatten().map(|p| point(p.get())).collect();
+            let weights = vec![1.0; points.len()];
+            (points, weights)
         }
-    }
+        NurbsPoleGrid::Rational { rows } => {
+            let mut points = Vec::with_capacity(u_count * v_count);
+            let mut weights = Vec::with_capacity(u_count * v_count);
+            for pole in rows.iter().flatten() {
+                if pole.weight.get() <= 0.0 {
+                    return None;
+                }
+                points.push(point(pole.point.get()));
+                weights.push(pole.weight.get());
+            }
+            (points, weights)
+        }
+    };
     let form = |periodic: bool| if periodic { Form::Periodic } else { Form::Open };
     Some(NurbsSurfaceRecord {
         u_order: usize::try_from(nurbs.u_degree()).ok()? + 1,
@@ -870,11 +873,8 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         shaped: bool,
     ) -> Option<(SurfaceRecord, Chart)> {
         let procedural = self
-            .ir
-            .geometry
-            .procedural_surfaces
-            .iter()
-            .find(|procedural| procedural.id.as_str() == construction)?;
+            .index
+            .procedural_surfaces(construction, StandardIndex)?;
         match procedural.definition() {
             ProceduralSurfaceDefinition::LinearSweep(sweep) => {
                 self.extrusion(sweep.directrix(), sweep.direction().get())
@@ -1275,10 +1275,40 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
     /// What the derived pcurves of a face become, when the face has a
     /// surface record that is not a plane, so that they come from its mesh.
     fn derived_use(&mut self, face_id: &FaceId) -> Option<DerivedUse> {
-        let (surface, _) = self
-            .index
-            .faces(face_id.as_str(), StandardIndex)
-            .and_then(|face| self.surface(&face.surface))?;
+        let face = self.index.faces(face_id.as_str(), StandardIndex)?;
+        let carrier = self.index.surfaces(face.surface.as_str(), StandardIndex)?;
+        // An ordinary solved carrier needs no temporary control net or
+        // knot vectors to classify its pcurves. A transform or construction
+        // can change the record kind, so use the exporter for those.
+        if let SurfaceGeometry::Solved(solved) = &carrier.geometry {
+            match solved {
+                SolvedSurfaceGeometry::Plane(_) => return None,
+                SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Sphere(_) => {
+                    return Some(DerivedUse::Guide)
+                }
+                SolvedSurfaceGeometry::Cone(cone) => {
+                    return (cone.ratio().get() == 1.0
+                        && cone.half_angle().get().abs() < std::f64::consts::FRAC_PI_2)
+                        .then_some(DerivedUse::Guide)
+                }
+                SolvedSurfaceGeometry::Torus(torus) => {
+                    return (torus.major_radius().get() > torus.minor_radius().get().abs())
+                        .then_some(DerivedUse::Guide)
+                }
+                SolvedSurfaceGeometry::Nurbs(nurbs) => {
+                    if let cadmpeg_ir::geometry::nurbs::NurbsPoleGrid::Rational { rows } =
+                        nurbs.pole_grid()
+                    {
+                        if rows.iter().flatten().any(|pole| pole.weight.get() <= 0.0) {
+                            return None;
+                        }
+                    }
+                    return Some(DerivedUse::Trim);
+                }
+                _ => {}
+            }
+        }
+        let (surface, _) = self.surface(&face.surface)?;
         match surface {
             _ if self.planar(surface) => None,
             (Catalog::Analytic, index)
@@ -1639,18 +1669,6 @@ fn analytic_pcurve(
     })
 }
 
-/// The faces of `body` that [`export`] meshes, in the order it meshes
-/// them, with what their derived pcurves become.
-pub(super) fn export_meshed<'ir>(
-    ir: &'ir CadIr,
-    index: &ModelIndex<'ir>,
-    body: &Body,
-) -> Vec<(&'ir FaceId, DerivedUse)> {
-    complete_faces(index, body)
-        .map(|complete| meshed_faces(ir, index, &complete))
-        .unwrap_or_default()
-}
-
 /// The faces of each nonempty shell of each region of `body`, or `None`
 /// when the body does not state its regions in full, or a region its
 /// shells.
@@ -1677,7 +1695,7 @@ fn complete_faces<'a, 'ir>(
 
 /// What the derived pcurves of a face become.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum DerivedUse {
+enum DerivedUse {
     /// The trim curves of the face, or the guides of trim curves projected
     /// onto a NURBS surface, which can keep a guide that lies on its edge:
     /// derived to the pcurve tolerance.
@@ -1714,7 +1732,7 @@ pub(super) fn export<'ir>(
     ir: &'ir CadIr,
     index: &ModelIndex<'ir>,
     body: &Body,
-    tessellator: &mut Tessellator<'ir>,
+    tessellator: &mut FaceBatch<'_, 'ir>,
 ) -> Option<Exported> {
     let complete = complete_faces(index, body)?;
     let meshed = meshed_faces(ir, index, &complete);

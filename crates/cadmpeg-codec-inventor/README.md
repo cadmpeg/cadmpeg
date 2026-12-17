@@ -1,6 +1,6 @@
 # cadmpeg-codec-inventor
 
-Read-only decoder for Autodesk Inventor part (`.ipt`) and assembly (`.iam`) documents into [`cadmpeg-ir`][ir].
+`cadmpeg-codec-inventor` decodes Autodesk Inventor part (`.ipt`) and assembly (`.iam`) documents into [`cadmpeg-ir`][ir] (read-only).
 
 Decodes the Compound File Binary container, RSe segment databases, OLE property sets, Protein appearance assets, `UFRxDoc` external references, assembly occurrences, supported design records, and embedded ASM/ACIS B-rep carriers (through [`cadmpeg-asm`][asm]).
 
@@ -59,16 +59,14 @@ The primary envelope covers CFB v3 (512-byte sectors), RSe database schema 31 (`
 | Protein | Packaged ZIP inventory and schema-driven asset records via `cadmpeg-protein`. |
 | References | `UFRxDoc` external document IDs, persisted paths (never opened on disk), model states, occurrence IDs, external prototypes (`Storage::External`). |
 | Presentation | Document default appearance and resolved body/face style joins. |
-| Design | Scalar parameter graphs, planar sketch graphs, work planes, stored-body Base features, derived-part features (segment majors 19 and 23), solid/face splits, and resolved extrude, hole, constant-radius fillet, and chamfer features. |
-
-Solid Loft can retain a partial typed definition with ordered section selections and parameter bindings. Unresolved selection members, construction controls, and result-body joins remain native. Loss `feature.loft-definition-partial` identifies this definition. Known new-body and join operations retain their meaning; unresolved join targets stay unread.
+| Design | Scalar parameter graphs, planar sketch graphs, work planes, stored-body Base features, derived-part features (segment majors 19 and 23), solid/face splits, resolved extrude, hole, constant-radius fillet, and chamfer features, and partial solid Loft definitions (ordered section selections and parameter bindings, with `feature.loft-definition-partial` when selection members, construction controls, or result-body joins remain native). |
 
 ### Part geometry
 
 The active part path selects one typed kernel-carrier record in the `PmBRep` segment, validates its footer and kernel header, and decodes through `cadmpeg-asm`.
 
 - **ShapeManager (ASM):** transfers where the admitted kernel and validation envelope allow.
-- **Spatial ACIS:** uses the 32-bit ACIS header and SAB grammar. Majors 217 and 218 are verified; carriers outside those bands decode using the nearer verified band's grammar, report `Admission::Unverified`, and charge `source.kernel-dialect-unverified`. Carriers that yield no geometry remain retained with blocking `geometry_not_transferred`.
+- **Spatial ACIS:** uses the 32-bit ACIS header and SAB grammar. Majors 217 and 218 are verified; carriers outside those bands decode using the nearer verified band's grammar, report `Admission::Unverified`, and record `source.kernel-dialect-unverified`. Carriers that yield no geometry remain retained with blocking `geometry_not_transferred`.
 
 ### Assemblies
 

@@ -7,8 +7,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Bore, Chamfer, ChamferMeasure, ChamferSet, ChamferSize, Cone, DepthTo,
     Fillet, FilletProfile, FilletSection, FilletSet, FilletSize, Hole, HoleBottom, HoleHead,
-    HolePositions, HoleShape, ShellFeature, StandardSize, StationAt, Stations, ThreadLength,
-    ThreadSpec, ValueStation,
+    HolePositions, HoleShape, Overflow, ShellFeature, StandardSize, StationAt, Stations,
+    ThreadLength, ThreadSpec, ValueStation,
 };
 use cadmpeg_ir::design::ops::shared::{Interpolation, Limit};
 use cadmpeg_ir::design::options::{
@@ -65,6 +65,34 @@ fn stored_edges(ids: &[&str]) -> Reading<()> {
     Ok(())
 }
 
+fn fillet_controls(source: &Source<'_>) -> Reading<BlendControls> {
+    let mut result = controls();
+    let allow = if features::parameter(source.record, "allowEdgeOverflow").is_ok() {
+        let allow = source.flag("allowEdgeOverflow")?;
+        source.usage.account(&["allowEdgeOverflow"]);
+        allow
+    } else {
+        true
+    };
+    if allow {
+        result.overflow = Some(Overflow::Default);
+        source.usage.account(&["keepEdges"]);
+    } else {
+        result.overflow = Some(Overflow::KeepEdge);
+        let has_keep = features::parameter(source.record, "keepEdges")
+            .ok()
+            .and_then(|param| param.get("queries"))
+            .and_then(Value::as_array)
+            .is_some_and(|queries| !queries.is_empty());
+        if has_keep {
+            result.keep = Some(picks::selected(source, "keepEdges")?);
+        } else {
+            source.usage.account(&["keepEdges"]);
+        }
+    }
+    Ok(result)
+}
+
 pub(super) fn fillet(
     source: &Source<'_>,
     context: &Context<'_, '_>,
@@ -77,7 +105,6 @@ pub(super) fn fillet(
     source.usage.ignore_false(&[
         "isVariable",
         "isPartial",
-        "allowEdgeOverflow",
         "smoothCorners",
         "smoothTransition",
     ]);
@@ -107,12 +134,10 @@ pub(super) fn fillet(
             "partialSecondEdgeTotalParameter",
         ]);
     }
-    if source.peek_flag("allowEdgeOverflow") == Ok(false) {
-        source.usage.account(&["keepEdges"]);
-    }
     if source.peek_flag("smoothCorners") == Ok(false) {
         source.usage.account(&["smoothCornerExceptions"]);
     }
+    let controls = fillet_controls(source)?;
     let input = context.state(source);
     let ids = picks::ids(source, "entities")?;
     stored_edges(&ids)?;
@@ -147,7 +172,7 @@ pub(super) fn fillet(
         return Ok((
             FeatureOperation::Fillet(Box::new(Fillet {
                 sets,
-                controls: controls(),
+                controls,
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
             })),
@@ -204,7 +229,7 @@ pub(super) fn fillet(
                 spine: None,
                 hold: [None, None],
             }],
-            controls: controls(),
+            controls,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         })),

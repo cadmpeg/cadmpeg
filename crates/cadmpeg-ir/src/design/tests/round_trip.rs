@@ -562,7 +562,7 @@ fn every_design_type_round_trips() {
     );
     report.check("SketchRegion", vec![fixtures::sketch_region()]);
     report.check("BoundaryUse", fixtures::sketch_region().outer);
-    report.check("Fragment", vec![Fragment { index: 2, count: 5 }]);
+    report.check("Fragment", vec![Fragment::of(2, 5)]);
     report.check("InstanceIndex", vec![InstanceIndex(vec![0, 3, -1])]);
     report.check("StateRef", fixtures::state_refs());
     report.check(

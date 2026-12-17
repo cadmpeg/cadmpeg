@@ -1,0 +1,912 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Round-trip and omission tests for assemblies (`IDef`/`IRef`), materials/appearances,
+//! face styles, and named/colored meshes (#1597).
+
+use std::collections::BTreeMap;
+use std::io::Cursor;
+
+use cadmpeg_core::nonblank_literal;
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::codec::write::target::TargetRequest;
+use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::products::{
+    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
+};
+use cadmpeg_ir::references::InstanceTarget;
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::tessellation::{
+    ColorAddressing, MeshColors, Meshed, Tessellation, TessellationId, TessellationMesh,
+};
+use cadmpeg_ir::topology::Color;
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FiniteVector3;
+
+use crate::{RhinoArchiveVersion, RhinoCodec};
+
+fn encode_and_decode(
+    ir: &CadIr,
+    version: RhinoArchiveVersion,
+) -> (DecodeResult, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate source CADIR");
+    assert!(validation.is_ok(), "{:?}", validation.findings);
+
+    let plan = RhinoCodec
+        .plan(
+            EncodeInput::new(ir, None)
+                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
+        )
+        .expect("plan write");
+    let losses = plan.report().losses.clone();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).expect("write 3DM archive");
+
+    let decoded = RhinoCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode written 3DM archive");
+    let decoded_validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate decoded CADIR");
+    assert!(
+        decoded_validation.is_ok(),
+        "{:?}",
+        decoded_validation.findings
+    );
+    (decoded, losses)
+}
+
+fn empty_definition(id: ProductDefinitionId, name: &str) -> ProductDefinition {
+    ProductDefinition {
+        id,
+        kind: Some(ProductDefinitionKind::Part),
+        source_name: Some(name.to_owned()),
+        label: None,
+        description: None,
+        part_number: None,
+        title: None,
+        bom_properties: BTreeMap::new(),
+        generated_from: None,
+        bodies: Vec::new(),
+        native_ref: None,
+        storage: Storage::Embedded,
+        occurrences: Vec::new(),
+        instance_bodies: Vec::new(),
+        representations: None,
+        default_representation: None,
+        units: None,
+        general_tolerance: None,
+        unstated: None,
+        active: None,
+    }
+}
+
+fn clear_face_names(ir: &mut CadIr) {
+    for face in &mut ir.geometry.faces {
+        face.name = None;
+    }
+}
+
+#[test]
+fn single_level_assembly_round_trips_across_v8_and_v5() {
+    for version in [RhinoArchiveVersion::V8, RhinoArchiveVersion::V5] {
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+        clear_face_names(&mut ir);
+        let body_id = ir.geometry.bodies[0].id.clone();
+
+        let part_id = ProductDefinitionId::mint("cadir:model:product#cube-part").expect("id");
+        let mut part = empty_definition(part_id.clone(), "Widget");
+        part.description = Some("Machined block".to_owned());
+        part.bodies = vec![body_id];
+
+        let occ_a = OccurrenceId::mint("cadir:model:occurrence#widget-a").expect("id");
+        let occ_b = OccurrenceId::mint("cadir:model:occurrence#widget-b").expect("id");
+        let mut root = ProductDefinition::root(
+            ProductDefinitionId::mint("cadir:model:product#root").expect("id"),
+            ExternalDocument::default(),
+        );
+        root.occurrences = vec![occ_a.clone(), occ_b.clone()];
+
+        ir.model.product_definitions = vec![part, root];
+        ir.model.occurrences = vec![
+            Occurrence {
+                id: occ_a,
+                prototype: part_id.clone(),
+                transform: Some(Transform::identity().with_translation(
+                    FiniteVector3::new(Vector3::new(100.0, 0.0, 0.0)).expect("finite"),
+                )),
+                suppressed: None,
+                visible: Some(true),
+                excluded_from_bom: None,
+                representation: None,
+                overrides: Vec::new(),
+                name: Some("Widget-A".to_owned()),
+                native_ref: None,
+            },
+            Occurrence {
+                id: occ_b,
+                prototype: part_id,
+                // 90 deg rotation around Z + translation (0, 50, 0)
+                transform: Some(
+                    Transform::affine([
+                        [0.0, -1.0, 0.0, 0.0],
+                        [1.0, 0.0, 0.0, 50.0],
+                        [0.0, 0.0, 1.0, 0.0],
+                    ])
+                    .expect("rigid affine"),
+                ),
+                suppressed: None,
+                visible: Some(false),
+                excluded_from_bom: None,
+                representation: None,
+                overrides: Vec::new(),
+                name: Some("Widget-B".to_owned()),
+                native_ref: None,
+            },
+        ];
+        ir.finalize();
+
+        let (decoded, write_losses) = encode_and_decode(&ir, version);
+        assert!(
+            !write_losses
+                .iter()
+                .any(|loss| loss.code.namespace() == "export"),
+            "{version:?}: {write_losses:#?}"
+        );
+
+        let rhino = decoded
+            .ir()
+            .native
+            .namespace("rhino")
+            .expect("rhino native namespace");
+        let defs = &rhino.arenas()["product_definitions"];
+        let occs = &rhino.arenas()["product_occurrences"];
+        assert_eq!(defs.len(), 1, "{version:?}: {defs:#?}");
+        assert_eq!(occs.len(), 2, "{version:?}: {occs:#?}");
+        let def_fields = defs[0].fields().expect("def fields");
+        assert_eq!(def_fields["name"], "Widget");
+        assert_eq!(def_fields["description"], "Machined block");
+        assert_eq!(def_fields["unit_system"], 2);
+
+        let occ_names: Vec<String> = occs
+            .iter()
+            .filter_map(|occ| {
+                occ.field("name")
+                    .and_then(|v| v.as_str().map(str::to_owned))
+            })
+            .collect();
+        assert!(occ_names.iter().any(|n| n == "Widget-A"));
+        assert!(occ_names.iter().any(|n| n == "Widget-B"));
+
+        // Expanded decoded bodies reflect both placements (cubes translated/rotated)
+        assert_eq!(decoded.ir().geometry.bodies.len(), 2);
+        let min_xs: Vec<f64> = decoded
+            .ir()
+            .geometry
+            .bodies
+            .iter()
+            .map(|body| {
+                let b_regions: Vec<&str> = decoded
+                    .ir()
+                    .geometry
+                    .regions
+                    .iter()
+                    .filter(|r| r.body == body.id)
+                    .map(|r| r.id.as_str())
+                    .collect();
+                let b_shells: Vec<&str> = decoded
+                    .ir()
+                    .geometry
+                    .shells
+                    .iter()
+                    .filter(|s| b_regions.contains(&s.region.as_str()))
+                    .map(|s| s.id.as_str())
+                    .collect();
+                let face_ids: Vec<&str> = decoded
+                    .ir()
+                    .geometry
+                    .faces
+                    .iter()
+                    .filter(|f| b_shells.contains(&f.shell.as_str()))
+                    .map(|f| f.id.as_str())
+                    .collect();
+                let loop_ids: Vec<&str> = decoded
+                    .ir()
+                    .geometry
+                    .loops
+                    .iter()
+                    .filter(|l| face_ids.contains(&l.face.as_str()))
+                    .map(|l| l.id.as_str())
+                    .collect();
+                let edge_ids: Vec<&str> = decoded
+                    .ir()
+                    .geometry
+                    .coedges
+                    .iter()
+                    .filter(|c| loop_ids.contains(&c.owner_loop.as_str()))
+                    .map(|c| c.edge.as_str())
+                    .collect();
+                let mut min_x = f64::INFINITY;
+                for edge in decoded
+                    .ir()
+                    .geometry
+                    .edges
+                    .iter()
+                    .filter(|e| edge_ids.contains(&e.id.as_str()))
+                {
+                    if let Some(ends) = &edge.ends {
+                        for v_id in [&ends.start, &ends.end] {
+                            let v = decoded
+                                .ir()
+                                .geometry
+                                .vertices
+                                .iter()
+                                .find(|v| &v.id == v_id)
+                                .expect("vertex");
+                            let pt = decoded
+                                .ir()
+                                .geometry
+                                .points
+                                .iter()
+                                .find(|p| p.id == v.point)
+                                .expect("point");
+                            min_x = min_x.min(pt.position().get().x);
+                        }
+                    }
+                }
+                min_x
+            })
+            .collect();
+        assert!(
+            min_xs.iter().any(|&x| (x - 100.0).abs() < 1e-6),
+            "expected Widget-A min_x=100 in {min_xs:?}"
+        );
+        assert!(
+            min_xs.iter().any(|&x| (x + 10.0).abs() < 1e-6),
+            "expected Widget-B min_x=-10 in {min_xs:?}"
+        );
+    }
+}
+
+#[test]
+fn nested_assembly_with_definition_appearance_round_trips() {
+    for version in [RhinoArchiveVersion::V8, RhinoArchiveVersion::V5] {
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+        clear_face_names(&mut ir);
+        let body_id = ir.geometry.bodies[0].id.clone();
+
+        let leaf_id = ProductDefinitionId::mint("cadir:model:product#leaf").expect("id");
+        let sub_id = ProductDefinitionId::mint("cadir:model:product#sub").expect("id");
+        let root_id = ProductDefinitionId::mint("cadir:model:product#root").expect("id");
+
+        let mut leaf = empty_definition(leaf_id.clone(), "Leaf");
+        leaf.bodies = vec![body_id];
+
+        let occ_leaf = OccurrenceId::mint("cadir:model:occurrence#leaf-in-sub").expect("id");
+        let mut sub = empty_definition(sub_id.clone(), "SubAsm");
+        sub.occurrences = vec![occ_leaf.clone()];
+
+        let occ_sub = OccurrenceId::mint("cadir:model:occurrence#sub-in-root").expect("id");
+        let mut root = ProductDefinition::root(root_id, ExternalDocument::default());
+        root.occurrences = vec![occ_sub.clone()];
+
+        let app_id = AppearanceId::mint("cadir:model:appearance#bronze").expect("id");
+        let bronze = Color::new(0.8, 0.6, 0.2, 1.0).expect("valid color");
+        ir.model.appearances.push(Appearance {
+            id: app_id.clone(),
+            name: Some("Bronze".to_owned()),
+            asset_guid: None,
+            library_id: None,
+            visual_guid: None,
+            physical_token: None,
+            schema: None,
+            category: None,
+            base_color: Some(bronze),
+            properties: BTreeMap::new(),
+            textures: Vec::new(),
+        });
+        ir.model.appearance_bindings.push(AppearanceBinding {
+            id: AppearanceBindingId::mint("cadir:model:appearance-binding#leaf").expect("id"),
+            target: InstanceTarget {
+                entity: AppearanceTarget::Definition(leaf_id.clone()),
+                path: None,
+                state: None,
+            },
+            appearance: app_id,
+            precedence: None,
+            source_entity_id: None,
+            visible: Some(true),
+            channels: BTreeMap::new(),
+            native_ref: None,
+        });
+
+        ir.model.product_definitions = vec![leaf, sub, root];
+        ir.model.occurrences = vec![
+            Occurrence {
+                id: occ_leaf,
+                prototype: leaf_id,
+                transform: Some(Transform::identity().with_translation(
+                    FiniteVector3::new(Vector3::new(0.0, 20.0, 0.0)).expect("finite"),
+                )),
+                suppressed: None,
+                visible: None,
+                excluded_from_bom: None,
+                representation: None,
+                overrides: Vec::new(),
+                name: Some("Leaf-1".to_owned()),
+                native_ref: None,
+            },
+            Occurrence {
+                id: occ_sub,
+                prototype: sub_id,
+                transform: Some(Transform::identity().with_translation(
+                    FiniteVector3::new(Vector3::new(15.0, 0.0, 5.0)).expect("finite"),
+                )),
+                suppressed: None,
+                visible: None,
+                excluded_from_bom: None,
+                representation: None,
+                overrides: Vec::new(),
+                name: Some("Sub-1".to_owned()),
+                native_ref: None,
+            },
+        ];
+        ir.finalize();
+
+        let (decoded, write_losses) = encode_and_decode(&ir, version);
+        assert!(
+            !write_losses
+                .iter()
+                .any(|loss| loss.code.namespace() == "export"),
+            "{version:?}: {write_losses:#?}"
+        );
+        let rhino = decoded.ir().native.namespace("rhino").expect("rhino");
+        assert_eq!(rhino.arenas()["product_definitions"].len(), 2);
+        assert_eq!(rhino.arenas()["product_occurrences"].len(), 2);
+        assert_eq!(rhino.arenas()["materials"].len(), 1);
+        assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+        assert_eq!(decoded.ir().geometry.bodies[0].color, Some(bronze));
+        // Cube vertices originally in [0, 10]^3, composed translation = (15, 20, 5)
+        let first_pt = decoded.ir().geometry.points[0].position().get();
+        assert!(first_pt.x >= 14.9 && first_pt.y >= 19.9 && first_pt.z >= 4.9);
+    }
+}
+
+#[test]
+fn suppressed_external_and_cyclic_occurrences_report_omissions() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    clear_face_names(&mut ir);
+    let body_id = ir.geometry.bodies[0].id.clone();
+
+    let part_id = ProductDefinitionId::mint("cadir:model:product#part").expect("id");
+    let ext_id = ProductDefinitionId::mint("cadir:model:product#external").expect("id");
+    let cyc_id = ProductDefinitionId::mint("cadir:model:product#cyclic").expect("id");
+    let root_id = ProductDefinitionId::mint("cadir:model:product#root").expect("id");
+
+    let mut part = empty_definition(part_id.clone(), "Part");
+    part.bodies = vec![body_id];
+
+    let mut ext = empty_definition(ext_id.clone(), "ExternalPart");
+    ext.storage = Storage::External(ExternalDocument::default());
+
+    let occ_cyc = OccurrenceId::mint("cadir:model:occurrence#cyc").expect("id");
+    let mut cyc = empty_definition(cyc_id.clone(), "CyclicDef");
+    cyc.occurrences = vec![occ_cyc.clone()];
+
+    let occ_sup = OccurrenceId::mint("cadir:model:occurrence#suppressed").expect("id");
+    let occ_ext = OccurrenceId::mint("cadir:model:occurrence#external").expect("id");
+    let occ_ok = OccurrenceId::mint("cadir:model:occurrence#ok").expect("id");
+    let mut root = ProductDefinition::root(root_id, ExternalDocument::default());
+    root.occurrences = vec![occ_sup.clone(), occ_ext.clone(), occ_ok.clone()];
+
+    ir.model.product_definitions = vec![part, ext, cyc, root];
+    ir.model.occurrences = vec![
+        Occurrence {
+            id: occ_sup,
+            prototype: part_id.clone(),
+            transform: None,
+            suppressed: Some(true),
+            visible: None,
+            excluded_from_bom: None,
+            representation: None,
+            overrides: Vec::new(),
+            name: None,
+            native_ref: None,
+        },
+        Occurrence {
+            id: occ_ext,
+            prototype: ext_id,
+            transform: None,
+            suppressed: None,
+            visible: None,
+            excluded_from_bom: None,
+            representation: None,
+            overrides: Vec::new(),
+            name: None,
+            native_ref: None,
+        },
+        Occurrence {
+            id: occ_cyc,
+            prototype: cyc_id,
+            transform: None,
+            suppressed: None,
+            visible: None,
+            excluded_from_bom: None,
+            representation: None,
+            overrides: Vec::new(),
+            name: None,
+            native_ref: None,
+        },
+        Occurrence {
+            id: occ_ok,
+            prototype: part_id,
+            transform: None,
+            suppressed: None,
+            visible: None,
+            excluded_from_bom: None,
+            representation: None,
+            overrides: Vec::new(),
+            name: Some("PlacedPart".to_owned()),
+            native_ref: None,
+        },
+    ];
+    ir.finalize();
+
+    let (decoded, losses) = {
+        let plan = RhinoCodec
+            .plan(
+                EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
+                    RhinoArchiveVersion::V8.descriptor().id.as_str(),
+                )),
+            )
+            .expect("plan cyclic/suppressed/external assembly");
+        let losses = plan.report().losses.clone();
+        let mut bytes = Vec::new();
+        plan.write_to(&mut bytes).expect("write 3DM");
+        let decoded = RhinoCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .expect("decode written 3DM");
+        let v = cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate decoded");
+        assert!(v.is_ok(), "{:?}", v.findings);
+        (decoded, losses)
+    };
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert!(losses
+        .iter()
+        .any(|l| l.message.contains("suppressed occurrences")));
+    assert!(losses
+        .iter()
+        .any(|l| l.message.contains("external or unrepresentable")));
+    assert!(losses
+        .iter()
+        .any(|l| l.message.contains("definition cycle")));
+}
+
+#[test]
+fn materials_pbr_face_channels_and_face_colors_round_trip() {
+    let mut base = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    clear_face_names(&mut base);
+    let body_id = base.geometry.bodies[0].id.clone();
+    let face0_id = base.geometry.faces[0].id.clone();
+    let green = Color::new(0.0, 1.0, 0.0, 1.0).expect("green");
+    base.geometry.faces[1].color = Some(green);
+
+    let steel_id = AppearanceId::mint("cadir:model:appearance#steel").expect("id");
+    let red_id = AppearanceId::mint("cadir:model:appearance#red").expect("id");
+    let steel_color = Color::new(0.2, 0.4, 0.8, 0.75).expect("steel color");
+    let red_color = Color::new(1.0, 0.0, 0.0, 1.0).expect("red color");
+
+    let mut props = BTreeMap::new();
+    props.insert(
+        nonblank_literal!("metallic"),
+        FiniteReal::new(0.85).expect("finite"),
+    );
+    props.insert(
+        nonblank_literal!("roughness"),
+        FiniteReal::new(0.25).expect("finite"),
+    );
+    props.insert(
+        nonblank_literal!("index_of_refraction"),
+        FiniteReal::new(1.45).expect("finite"),
+    );
+
+    base.model.appearances = vec![
+        Appearance {
+            id: steel_id.clone(),
+            name: Some("AnodizedSteel".to_owned()),
+            asset_guid: None,
+            library_id: None,
+            visual_guid: None,
+            physical_token: None,
+            schema: None,
+            category: None,
+            base_color: Some(steel_color),
+            properties: props,
+            textures: Vec::new(),
+        },
+        Appearance {
+            id: red_id.clone(),
+            name: Some("AccentRed".to_owned()),
+            asset_guid: None,
+            library_id: None,
+            visual_guid: None,
+            physical_token: None,
+            schema: None,
+            category: None,
+            base_color: Some(red_color),
+            properties: BTreeMap::new(),
+            textures: Vec::new(),
+        },
+    ];
+    base.model.appearance_bindings = vec![
+        AppearanceBinding {
+            id: AppearanceBindingId::mint("cadir:model:appearance-binding#body").expect("id"),
+            target: InstanceTarget {
+                entity: AppearanceTarget::Body(body_id),
+                path: None,
+                state: None,
+            },
+            appearance: steel_id,
+            precedence: None,
+            source_entity_id: None,
+            visible: Some(true),
+            channels: BTreeMap::new(),
+            native_ref: None,
+        },
+        AppearanceBinding {
+            id: AppearanceBindingId::mint("cadir:model:appearance-binding#face0").expect("id"),
+            target: InstanceTarget {
+                entity: AppearanceTarget::Face(face0_id),
+                path: None,
+                state: None,
+            },
+            appearance: red_id,
+            precedence: None,
+            source_entity_id: None,
+            visible: None,
+            channels: BTreeMap::new(),
+            native_ref: None,
+        },
+    ];
+    base.finalize();
+
+    // V8: full PBR, material channels, body color, and per-face colors (preserving None on unset faces)
+    let (decoded_v8, losses_v8) = encode_and_decode(&base, RhinoArchiveVersion::V8);
+    assert!(
+        !losses_v8
+            .iter()
+            .any(|l| l.message.contains("Brep faces without")),
+        "V8 writes face colors directly: {losses_v8:#?}"
+    );
+    let rhino_v8 = decoded_v8.ir().native.namespace("rhino").expect("rhino");
+    let mats_v8 = &rhino_v8.arenas()["materials"];
+    assert_eq!(mats_v8.len(), 2, "{mats_v8:#?}");
+    let steel_mat = mats_v8
+        .iter()
+        .find(|m| {
+            m.field("name")
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .as_deref()
+                == Some("AnodizedSteel")
+        })
+        .expect("AnodizedSteel material")
+        .fields()
+        .expect("steel fields");
+    let pbr = steel_mat["physically_based"]
+        .as_object()
+        .expect("PBR fields");
+    assert!((pbr["metallic"].as_f64().unwrap() - 0.85).abs() < 1e-6);
+    assert!((pbr["roughness"].as_f64().unwrap() - 0.25).abs() < 1e-6);
+    assert!((pbr["opacity_ior"].as_f64().unwrap() - 1.45).abs() < 1e-6);
+
+    let pres = &rhino_v8.arenas()["object_presentation"];
+    assert_eq!(
+        pres[0].fields().unwrap()["material_index"],
+        steel_mat["archive_index"]
+    );
+    assert_eq!(pres[0].fields().unwrap()["material_source"], 1);
+
+    let body_v8 = &decoded_v8.ir().geometry.bodies[0];
+    assert!(body_v8.color.is_some());
+    assert!((body_v8.color.unwrap().a() - 0.75).abs() < 0.01);
+
+    let faces_v8 = &decoded_v8.ir().geometry.faces;
+    assert_eq!(faces_v8.len(), 6);
+    assert_eq!(faces_v8[0].color, Some(red_color));
+    assert_eq!(faces_v8[1].color, Some(green));
+    assert_eq!(faces_v8[2].color, None);
+    assert_eq!(faces_v8[5].color, None);
+
+    // V5: material channels work, direct face.color reported as omitted
+    let (decoded_v5, losses_v5) = encode_and_decode(&base, RhinoArchiveVersion::V5);
+    assert!(losses_v5
+        .iter()
+        .any(|l| l.message.contains("Brep faces without their name or color")));
+    let rhino_v5 = decoded_v5.ir().native.namespace("rhino").expect("rhino");
+    assert_eq!(rhino_v5.arenas()["materials"].len(), 2);
+}
+
+#[test]
+fn named_colored_and_vertex_colored_meshes_round_trip() {
+    for version in [RhinoArchiveVersion::V8, RhinoArchiveVersion::V5] {
+        let mut ir = CadIr::empty();
+        let def_id = ProductDefinitionId::mint("cadir:model:product#root").expect("id");
+        let root = ProductDefinition::root(def_id.clone(), ExternalDocument::default());
+        ir.model.product_definitions.push(root);
+
+        let yellow = Color::new(1.0, 1.0, 0.0, 1.0).expect("yellow");
+        let v_colors = vec![
+            Color::new(1.0, 0.0, 0.0, 1.0).expect("red"),
+            Color::new(0.0, 1.0, 0.0, 1.0).expect("green"),
+            Color::new(0.0, 0.0, 1.0, 0.5).expect("blue-half"),
+        ];
+        let mesh1_id = TessellationId::mint("cadir:model:tessellation#rotor").expect("id");
+        let mesh1 = Tessellation::new(
+            mesh1_id.clone(),
+            TessellationMesh::List {
+                vertices: vec![
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(4.0, 0.0, 0.0),
+                    Point3::new(0.0, 4.0, 0.0),
+                ],
+                triangles: vec![[0, 1, 2]],
+            },
+            Vec::new(),
+        )
+        .expect("mesh")
+        .with_of(Meshed::Definition {
+            definition: def_id.clone(),
+            name: Some(NonBlankString::new("MotorHousing".to_owned()).expect("non-blank")),
+            color: Some(yellow),
+            visible: Some(true),
+        })
+        .with_colors(Some(MeshColors {
+            addressing: ColorAddressing::Vertex,
+            values: v_colors,
+        }))
+        .expect("vertex colors match vertex count");
+
+        let cover_id = TessellationId::mint("cadir:model:tessellation#cover").expect("id");
+        let mesh2 = Tessellation::new(
+            cover_id.clone(),
+            TessellationMesh::List {
+                vertices: vec![
+                    Point3::new(0.0, 0.0, 1.0),
+                    Point3::new(2.0, 0.0, 1.0),
+                    Point3::new(0.0, 2.0, 1.0),
+                ],
+                triangles: vec![[0, 1, 2]],
+            },
+            Vec::new(),
+        )
+        .expect("mesh")
+        .with_of(Meshed::Definition {
+            definition: def_id,
+            name: Some(NonBlankString::new("Cover".to_owned()).expect("non-blank")),
+            color: None,
+            visible: Some(false),
+        });
+
+        let mat_id = AppearanceId::mint("cadir:model:appearance#cover-coat").expect("id");
+        let cyan = Color::new(0.0, 1.0, 1.0, 1.0).expect("cyan");
+        ir.model.appearances.push(Appearance {
+            id: mat_id.clone(),
+            name: Some("CoverCoat".to_owned()),
+            asset_guid: None,
+            library_id: None,
+            visual_guid: None,
+            physical_token: None,
+            schema: None,
+            category: None,
+            base_color: Some(cyan),
+            properties: BTreeMap::new(),
+            textures: Vec::new(),
+        });
+        ir.model.appearance_bindings.push(AppearanceBinding {
+            id: AppearanceBindingId::mint("cadir:model:appearance-binding#cover").expect("id"),
+            target: InstanceTarget {
+                entity: AppearanceTarget::Tessellation(cover_id),
+                path: None,
+                state: None,
+            },
+            appearance: mat_id,
+            precedence: None,
+            source_entity_id: None,
+            visible: None,
+            channels: BTreeMap::new(),
+            native_ref: None,
+        });
+
+        ir.model.tessellations = vec![mesh1, mesh2];
+        ir.finalize();
+
+        let (decoded, write_losses) = encode_and_decode(&ir, version);
+        assert!(
+            !write_losses
+                .iter()
+                .any(|l| l.message.contains("without its colors")),
+            "{version:?}: {write_losses:#?}"
+        );
+        assert_eq!(decoded.ir().model.tessellations.len(), 2);
+
+        let rotor = decoded
+            .ir()
+            .model
+            .tessellations
+            .iter()
+            .find(|t| matches!(&t.of, Meshed::Definition { name: Some(n), .. } if n.as_str() == "MotorHousing"))
+            .expect("MotorHousing decoded");
+        match &rotor.of {
+            Meshed::Definition { color, visible, .. } => {
+                assert_eq!(*color, Some(yellow));
+                assert_eq!(*visible, Some(true));
+            }
+            other => panic!("unexpected mesh owner: {other:?}"),
+        }
+        let color_chan = rotor
+            .channels()
+            .iter()
+            .find(|c| c.kind() == "rhino:color")
+            .expect("rhino:color channel decoded");
+        assert_eq!(
+            color_chan.data(),
+            &[255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 128]
+        );
+
+        let cover = decoded
+            .ir()
+            .model
+            .tessellations
+            .iter()
+            .find(|t| matches!(&t.of, Meshed::Definition { name: Some(n), .. } if n.as_str() == "Cover"))
+            .expect("Cover decoded");
+        match &cover.of {
+            Meshed::Definition { color, visible, .. } => {
+                assert_eq!(*color, Some(cyan));
+                assert_eq!(*visible, Some(false));
+            }
+            other => panic!("unexpected mesh owner: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn non_vertex_mesh_colors_report_writer_mesh_data_omitted() {
+    let mut ir = CadIr::empty();
+    ir.model.product_definitions.push(ProductDefinition::root(
+        ProductDefinitionId::mint("cadir:model:product#root").expect("id"),
+        ExternalDocument::default(),
+    ));
+    let mesh = Tessellation::new(
+        TessellationId::mint("cadir:model:tessellation#corner-colors").expect("id"),
+        TessellationMesh::List {
+            vertices: vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+            ],
+            triangles: vec![[0, 1, 2]],
+        },
+        Vec::new(),
+    )
+    .expect("mesh")
+    .with_colors(Some(MeshColors {
+        addressing: ColorAddressing::Corner,
+        values: vec![Color::new(1.0, 0.0, 0.0, 1.0).expect("red"); 3],
+    }))
+    .expect("corner colors match triangle corners");
+    ir.model.tessellations.push(mesh);
+    ir.finalize();
+
+    let (_, losses) = encode_and_decode(&ir, RhinoArchiveVersion::V8);
+    assert!(losses
+        .iter()
+        .any(|l| l.message.contains("without its colors")));
+}
+
+#[test]
+fn appearance_binding_edges_and_conflicts_report_losses() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    clear_face_names(&mut ir);
+    let body_id = ir.geometry.bodies[0].id.clone();
+
+    let app_a = AppearanceId::mint("cadir:model:appearance#a").expect("id");
+    let app_b = AppearanceId::mint("cadir:model:appearance#b").expect("id");
+    ir.model.appearances = vec![
+        Appearance {
+            id: app_a.clone(),
+            name: Some("MatA".to_owned()),
+            asset_guid: None,
+            library_id: None,
+            visual_guid: None,
+            physical_token: None,
+            schema: None,
+            category: None,
+            base_color: Some(Color::new(1.0, 0.0, 0.0, 1.0).expect("red")),
+            properties: BTreeMap::new(),
+            textures: Vec::new(),
+        },
+        Appearance {
+            id: app_b.clone(),
+            name: Some("MatB".to_owned()),
+            asset_guid: None,
+            library_id: None,
+            visual_guid: None,
+            physical_token: None,
+            schema: None,
+            category: None,
+            base_color: Some(Color::new(0.0, 0.0, 1.0, 1.0).expect("blue")),
+            properties: BTreeMap::new(),
+            textures: Vec::new(),
+        },
+    ];
+    let missing_body = cadmpeg_ir::ids::BodyId::mint("cadir:model:body#never-written").expect("id");
+    ir.model.appearance_bindings = vec![
+        AppearanceBinding {
+            id: AppearanceBindingId::mint("cadir:model:appearance-binding#first").expect("id"),
+            target: InstanceTarget {
+                entity: AppearanceTarget::Body(body_id.clone()),
+                path: None,
+                state: None,
+            },
+            appearance: app_a.clone(),
+            precedence: None,
+            source_entity_id: None,
+            visible: None,
+            channels: BTreeMap::new(),
+            native_ref: None,
+        },
+        AppearanceBinding {
+            id: AppearanceBindingId::mint("cadir:model:appearance-binding#conflict").expect("id"),
+            target: InstanceTarget {
+                entity: AppearanceTarget::Body(body_id),
+                path: None,
+                state: None,
+            },
+            appearance: app_b,
+            precedence: None,
+            source_entity_id: None,
+            visible: None,
+            channels: BTreeMap::new(),
+            native_ref: None,
+        },
+        AppearanceBinding {
+            id: AppearanceBindingId::mint("cadir:model:appearance-binding#unwritten").expect("id"),
+            target: InstanceTarget {
+                entity: AppearanceTarget::Body(missing_body),
+                path: None,
+                state: None,
+            },
+            appearance: app_a,
+            precedence: None,
+            source_entity_id: None,
+            visible: None,
+            channels: BTreeMap::new(),
+            native_ref: None,
+        },
+    ];
+    ir.finalize();
+
+    let plan = RhinoCodec
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
+                RhinoArchiveVersion::V8.descriptor().id.as_str(),
+            )),
+        )
+        .expect("plan defensive binding losses");
+    let losses = plan.report().losses.clone();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).expect("write 3DM");
+    let decoded = RhinoCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode 3DM");
+    assert!(decoded.ir().geometry.bodies[0].color.is_some());
+    assert!(losses
+        .iter()
+        .any(|l| l.message.contains("conflicting appearance bindings")));
+    assert!(losses
+        .iter()
+        .any(|l| l.message.contains("target entities that were not written")));
+}

@@ -1,6 +1,6 @@
 # cadmpeg-codec-usd
 
-Reads and writes OpenUSD layers (`.usda`, `.usdc`) and packages (`.usdz`) through [`cadmpeg-ir`][ir].
+`cadmpeg-codec-usd` reads and writes OpenUSD layers (`.usda`, `.usdc`) and packages (`.usdz`) through [`cadmpeg-ir`][ir].
 
 Detects USDA text, USDC binary (versions 0.0.1 through 0.15.0), and USDZ packages from their leading bytes, composes the root layer stack (sublayers, selected variants, references, payloads, inherits, specializes, and instancing), and writes USDA, USDC 0.8.0, or USDZ output.
 
@@ -58,9 +58,25 @@ Constructs without a neutral equivalent report `usd/*` losses.
 
 ## Encode
 
+```rust,no_run
+use std::fs::File;
+
+use cadmpeg_codec_usd::UsdCodec;
+use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+use cadmpeg_ir::CadIr;
+
+fn write_usda(ir: &CadIr, path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let mut output = File::create(path)?;
+    UsdCodec
+        .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("usd:usda-1.0")))?
+        .write_to(&mut output)?;
+    Ok(())
+}
+```
+
 `UsdCodec` writes USDA, USDC 0.8.0, or USDZ in metres (or in the units and up axis configured through `EncodeInput::scene`). Each root occurrence becomes a root prim; occurrences emit `Xform` prims with `matrix4d` transforms, and shared or unplaced non-root definitions emit once under an abstract `Prototypes` prim.
 
-Tessellations emit `Mesh` prims that carry their colors as `primvars:displayColor` and `primvars:displayOpacity` primvars, or the effective display color of their body when they store no colors. Untessellated NURBS faces emit `NurbsPatch` prims with trim curves, wire edges and free curves emit `NurbsCurves` prims, and appearances emit `UsdPreviewSurface` materials. Unsupported content reports `usd/export.*` losses.
+Tessellations emit `Mesh` prims with their colors as `primvars:displayColor` and `primvars:displayOpacity` primvars, or with the effective display color of their body when no per-tessellation colors exist. Untessellated NURBS faces emit `NurbsPatch` prims with trim curves, wire edges and free curves emit `NurbsCurves` prims, and appearances emit `UsdPreviewSurface` materials. Unsupported content reports `usd/export.*` losses.
 
 ## Documentation
 

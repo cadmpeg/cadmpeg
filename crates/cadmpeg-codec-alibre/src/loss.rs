@@ -57,6 +57,7 @@ pub(crate) enum AlibreLossCode {
     HistoryOperationUnmapped,
     /// A sketch constraint record has a kind or operands that the history does not map.
     HistoryConstraintUnmapped,
+    HistoryHoleShapeAssumed,
     /// A sketch primitive holds a geometry record that the history does not map.
     HistorySketchGeometryUnmapped,
     HistorySpatialGeometryUnmapped,
@@ -73,6 +74,9 @@ pub(crate) enum AlibreLossCode {
     HistoryChamferSettingsUnmapped,
     /// A sweep holds attributes, or a path condition, that the history does not map.
     HistorySweepSettingsUnmapped,
+    HistoryBodyFormUnresolved,
+    /// A sweep profile or path names a record without a decoded sketch state.
+    HistorySweepSketchUnresolved,
     /// An end condition holds a logical that the history reads as the reversal of the sketch normal.
     HistoryDirectionFlagAssumed,
     /// A variable fillet takes its first radius at the start of its edge chain in the stored direction of the edge.
@@ -156,6 +160,7 @@ impl AlibreLossCode {
             Self::HistorySpatialGeometryUnmapped => "history.spatial-sketch-geometry-unmapped",
             Self::HistorySpatialConstraintUnmapped => "history.spatial-sketch-constraint-unmapped",
             Self::HistoryOperationUnmapped => "history.operation-unmapped",
+            Self::HistoryHoleShapeAssumed => "history.hole-shape-assumed",
             Self::HistoryConstraintUnmapped => "history.sketch-constraint-unmapped",
             Self::HistorySketchGeometryUnmapped => "history.sketch-geometry-unmapped",
             Self::HistoryDimensionAnnotationUnmapped => "history.dimension-annotation-unmapped",
@@ -163,6 +168,8 @@ impl AlibreLossCode {
             Self::HistoryFaceSelectionUnresolved => "history.face-selection-unresolved",
             Self::HistoryLoftSettingsUnmapped => "history.loft-settings-unmapped",
             Self::HistoryChamferSettingsUnmapped => "history.chamfer-settings-unmapped",
+            Self::HistorySweepSketchUnresolved => "history.sweep-sketch-unresolved",
+            Self::HistoryBodyFormUnresolved => "history.body-form-unresolved",
             Self::HistorySweepSettingsUnmapped => "history.sweep-settings-unmapped",
             Self::HistoryDirectionFlagAssumed => "history.direction-flag-assumed",
             Self::HistoryVariableFilletDirectionAssumed => {
@@ -216,6 +223,7 @@ impl AlibreLossCode {
             | Self::SourceDialectUnverified
             | Self::SourceStreamsUndecoded
             | Self::HistoryOperationUnmapped
+            | Self::HistoryHoleShapeAssumed
             | Self::HistoryConstraintUnmapped
             | Self::HistorySpatialGeometryUnmapped
             | Self::HistorySpatialConstraintUnmapped
@@ -225,6 +233,8 @@ impl AlibreLossCode {
             | Self::HistoryFaceSelectionUnresolved
             | Self::HistoryChamferSettingsUnmapped
             | Self::HistoryLoftSettingsUnmapped
+            | Self::HistorySweepSketchUnresolved
+            | Self::HistoryBodyFormUnresolved
             | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
             | Self::HistoryVariableFilletDirectionAssumed
@@ -280,6 +290,7 @@ impl AlibreLossCode {
                 LossTaxonomy::MetadataNotTransferred
             }
             Self::HistoryOperationUnmapped
+            | Self::HistoryHoleShapeAssumed
             | Self::HistoryConstraintUnmapped
             | Self::HistorySpatialGeometryUnmapped
             | Self::HistorySpatialConstraintUnmapped
@@ -289,6 +300,8 @@ impl AlibreLossCode {
             | Self::HistoryFaceSelectionUnresolved
             | Self::HistoryChamferSettingsUnmapped
             | Self::HistoryLoftSettingsUnmapped
+            | Self::HistorySweepSketchUnresolved
+            | Self::HistoryBodyFormUnresolved
             | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
             | Self::HistoryVariableFilletDirectionAssumed
@@ -363,6 +376,7 @@ mod tests {
                 "source.streams-undecoded",
                 "history.operation-unmapped",
                 "history.sketch-constraint-unmapped",
+                "history.hole-shape-assumed",
                 "history.sketch-geometry-unmapped",
                 "history.spatial-sketch-geometry-unmapped",
                 "history.spatial-sketch-constraint-unmapped",
@@ -372,6 +386,8 @@ mod tests {
                 "history.loft-settings-unmapped",
                 "history.chamfer-settings-unmapped",
                 "history.sweep-settings-unmapped",
+                "history.body-form-unresolved",
+                "history.sweep-sketch-unresolved",
                 "history.direction-flag-assumed",
                 "history.variable-fillet-direction-assumed",
                 "history.state-unread",

@@ -2,12 +2,12 @@
 
 use super::{read_base_feature_entry_at, TimelineBodyOwner};
 use crate::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
-use crate::design::presentation::BODY_PRESENTATION_TYPE_GUID;
 use crate::layout::base_feature_result_body_entry as fixed_row;
 use crate::layout::base_feature_result_body_prefix as prefix;
 use crate::layout::timeline_owned_base_feature_typed_body_entry as typed_row;
 use crate::records::feature::base_feature::{local_reference_field, DesignBaseFeatureEntry};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 

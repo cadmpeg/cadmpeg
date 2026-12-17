@@ -2,7 +2,8 @@
 //! contacts and the contact data of sweep wire contacts.
 
 use super::super::reader::{bad, Reader, Res, V};
-use super::feature::{axistail, f64s, isver, objat, ptrs, u32s, M12345};
+use super::feature::axis::axistail;
+use super::feature::{f64s, isver, objat, ptrs, u32s, M12345};
 
 /// The most faces of a delete-face data.
 const DELETE_FACES: u16 = 4096;

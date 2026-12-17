@@ -103,7 +103,54 @@
       "solver_settings": [],
       "tessellations": []
     },
-    "native": {},
+    "native": {
+      "step": {
+        "length_units": [
+          {
+            "contexts": [
+              {
+                "context_entity": "#5",
+                "factor_to_mm": 25.4,
+                "status": "declared",
+                "units": [
+                  {
+                    "conversion_factor": 25.4,
+                    "factor_to_mm": 25.4,
+                    "kind": "conversion_based",
+                    "name": "inch",
+                    "reference_unit": {
+                      "factor_to_mm": 1.0,
+                      "kind": "si",
+                      "prefix": "MILLI",
+                      "source_entity": "#1",
+                      "unit": "METRE"
+                    },
+                    "source_entity": "#3"
+                  }
+                ]
+              }
+            ],
+            "declared": {
+              "conversion_factor": 25.4,
+              "factor_to_mm": 25.4,
+              "kind": "conversion_based",
+              "name": "inch",
+              "reference_unit": {
+                "factor_to_mm": 1.0,
+                "kind": "si",
+                "prefix": "MILLI",
+                "source_entity": "#1",
+                "unit": "METRE"
+              },
+              "source_entity": "#3"
+            },
+            "factor_to_mm": 25.4,
+            "id": "step:file:length-unit#document",
+            "status": "declared"
+          }
+        ]
+      }
+    },
     "process": {
       "features": [],
       "groups": [],

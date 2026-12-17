@@ -11,8 +11,8 @@
 use std::f64::consts::TAU;
 
 use super::{
-    analytic_pcurve, evaluate, on_axis, projected_pcurve, shifted, span, Brep, Catalog, ParamMap,
-    Turns, FULL_TURN,
+    analytic_pcurve, evaluate, on_axis, periodic_span, projected_pcurve, shifted, whole_turns,
+    Brep, Catalog, ParamMap, Turns,
 };
 use crate::brep::{AnalyticSurface, NurbsCurveRecord, SurfaceKind};
 
@@ -102,11 +102,6 @@ fn loop_run(
     })
 }
 
-/// Whether `travel` is `turns` whole turns.
-fn whole_turns(travel: f64, turns: f64) -> bool {
-    (travel - turns * TAU).abs() <= FULL_TURN * TAU
-}
-
 /// The `v` range of `face` on the torus `surface`, with the whole `v` turns
 /// that move its upper loop to its band added to `turns`, where the face has
 /// exactly two loops whose exact pcurves each travel one whole turn of `u`
@@ -179,7 +174,7 @@ pub(super) fn tube_band(
         }
     }
     let moved = upper.tube.map(|v| v + lift * TAU);
-    Ok((span(lower.tube.into_iter().chain(moved)), turns))
+    Ok((periodic_span(lower.tube.into_iter().chain(moved)), turns))
 }
 
 #[cfg(test)]

@@ -89,7 +89,9 @@ pub(in crate::validate) fn class(pick: &Picked) -> Class {
         PickTarget::Sketch(_) => Class::Sketch,
         PickTarget::SketchEntity(_) => Class::SketchEntity,
         PickTarget::SpatialSketchEntity(_) => Class::SpatialSketchEntity,
-        PickTarget::SketchRegion { .. } => Class::SketchRegion,
+        PickTarget::SketchRegion { .. } | PickTarget::SketchLoopRegion { .. } => {
+            Class::SketchRegion
+        }
         PickTarget::SketchFrame { .. } => Class::SketchFrame,
         PickTarget::Datum { .. } => Class::Datum,
         PickTarget::Principal { entity, .. } => Class::Principal(*entity),

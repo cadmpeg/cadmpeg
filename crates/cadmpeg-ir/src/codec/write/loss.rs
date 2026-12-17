@@ -22,6 +22,8 @@ const NAMESPACE: LossNamespace<'static> = crate::loss_namespace!("export");
 pub(crate) enum ExportLossCode {
     /// The write path does not represent a non-empty model arena.
     ArenaOmitted(EntityKind),
+    /// The writer does not represent a product the decode skipped.
+    ProductOmitted,
     /// The output holds a record of this kind as the source file stores it,
     /// without the document's edit (§3.4, Paths item 4).
     EditDropped(EntityKind),
@@ -102,6 +104,7 @@ impl ExportLossCode {
     const fn code(self) -> &'static str {
         match self {
             Self::ArenaOmitted(_) => "arena.omitted",
+            Self::ProductOmitted => "product.omitted",
             Self::EditDropped(_) => "edit.dropped",
             Self::NativeRecordsOmitted => "native.records-omitted",
             Self::OutputEmpty => "output.empty",
@@ -134,6 +137,7 @@ impl ExportLossCode {
     const fn severity(self) -> Severity {
         match self {
             Self::ArenaOmitted(_)
+            | Self::ProductOmitted
             | Self::NativeRecordsOmitted
             | Self::OutputEmpty
             | Self::FacePartial
@@ -180,7 +184,8 @@ impl ExportLossCode {
             Self::FacePartial | Self::SolidPartial => {
                 return LossTaxonomy::TopologyNotTransferred;
             }
-            Self::EvaluationMissing
+            Self::ProductOmitted
+            | Self::EvaluationMissing
             | Self::EvaluationStale
             | Self::ParameterFlattened
             | Self::ParameterRenamed

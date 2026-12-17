@@ -112,6 +112,7 @@ fn intersection_chart_losses(decoded: &cadmpeg_test_support::EditableDecodeResul
         .filter(|loss| {
             loss.code == crate::loss::SldprtLossCode::GeometryCarrierApproximated.kind()
                 && loss.message.contains("intersection chart")
+                && loss.message.contains("fit tolerance")
         })
         .map(|loss| loss.message.clone())
         .collect()

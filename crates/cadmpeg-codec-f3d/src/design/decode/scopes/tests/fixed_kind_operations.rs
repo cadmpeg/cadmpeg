@@ -1012,6 +1012,73 @@ fn fixed_kind_edge_and_revolve_operations(
             },
         ));
         assert_eq!(construction(&bytes), expected);
+        for (payload_length, operation, references) in [
+            (350_u64, DesignExtrudeOperation::NewBody, 6_usize),
+            (372_u64, DesignExtrudeOperation::Cut, 8_usize),
+        ] {
+            let short_start = bytes.len();
+            let frame_length = payload_length + 14;
+            let mut short = referenced.clone();
+            short.resize(usize::try_from(frame_length).unwrap(), 0);
+            short[referenced_layout::OPERATION..referenced_layout::OPERATION + 4]
+                .copy_from_slice(&(if references == 6 { 4_u32 } else { 2_u32 }).to_le_bytes());
+            bytes.extend_from_slice(&short);
+            let mut short_scope = referenced_scope.clone();
+            short_scope
+                .try_edit(|draft| {
+                    draft.byte_offset = u64_from_index(short_start);
+                    draft.frame_length = frame_length;
+                    let mut members = vec![200, 201, 202, 203, indexed_angle_record_index, 206];
+                    if references == 8 {
+                        members.extend([207, 208]);
+                    }
+                    draft.reference_members =
+                        crate::records::identity::ReferenceRun::unlocated(members);
+                    draft.reference_count_offset = draft.byte_offset + 9;
+                    draft.paired_byte_offset = draft.byte_offset + frame_length;
+                    draft.layout_fixture_references();
+                    draft.layout_fixture_tail();
+                })
+                .unwrap();
+            assert_eq!(
+                parameter_scope_payload_length(&short_scope),
+                Some(payload_length)
+            );
+            let Some(DesignPathFeatureConstruction::Revolve(mut wanted)) = expected.clone() else {
+                panic!("expected referenced-angle construction");
+            };
+            wanted.operation = operation;
+            wanted.operation_offset = u64_from_index(short_start + referenced_layout::OPERATION);
+            let decoded = exact_path_feature_construction(
+                &bytes,
+                &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+                &short_scope,
+                std::slice::from_ref(&direction_pair_angle),
+            );
+            assert_eq!(
+                decoded,
+                Some(DesignPathFeatureConstruction::Revolve(wanted))
+            );
+            assert!(
+                crate::design::decode::scopes::path_feature::referenced_revolve_reference_loss(
+                    &bytes,
+                    &short_scope,
+                    &wanted,
+                )
+                .is_some()
+            );
+            bytes[short_start + referenced_layout::ANGLE_REFERENCE_MARKER + 1] ^= 1;
+            assert_eq!(
+                exact_path_feature_construction(
+                    &bytes,
+                    &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+                    &short_scope,
+                    std::slice::from_ref(&direction_pair_angle),
+                ),
+                None
+            );
+            bytes[short_start + referenced_layout::ANGLE_REFERENCE_MARKER + 1] ^= 1;
+        }
         // The Project Axis flag is `0` or `1`; any other value is not a flag.
         bytes[referenced_start + referenced_layout::PROJECT_AXIS] = 0;
         assert_eq!(construction(&bytes), expected);
@@ -1275,6 +1342,42 @@ fn fixed_kind_edge_and_revolve_operations(
         assumed_length,
         parameter_scope_payload_length(&undocumented_length_scope)
     );
+
+    for (payload_length, references) in [(350_u64, 6_usize), (372_u64, 8_usize)] {
+        let mut fallback = legacy_revolve_scope.clone();
+        let frame_length = legacy_revolve_scope.frame_length()
+            - parameter_scope_payload_length(&legacy_revolve_scope).unwrap()
+            + payload_length;
+        fallback
+            .try_edit(|draft| {
+                draft.frame_length = frame_length;
+                draft.paired_byte_offset = draft.byte_offset + frame_length;
+                let mut members = vec![200, 201, 202, 203, legacy_angle.record_index(), 206];
+                if references == 8 {
+                    members.extend([207, 208]);
+                }
+                draft.reference_members =
+                    crate::records::identity::ReferenceRun::unlocated(members);
+                draft.reference_count_offset = draft.byte_offset + 9;
+                draft.layout_fixture_references();
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        let mut fallback_bytes = bytes.clone();
+        let required = legacy_revolve_start + usize::try_from(frame_length).unwrap();
+        fallback_bytes.resize(fallback_bytes.len().max(required), 0);
+        fallback_bytes[legacy_revolve_start
+            + crate::layout::referenced_angle_revolve_prologue::ANGLE_REFERENCE_MARKER] = 0;
+        let Some(DesignPathFeatureConstruction::Revolve(decoded)) = exact_path_feature_construction(
+            &fallback_bytes,
+            &crate::design::test_support::indexed_record_offsets_for_test(&fallback_bytes),
+            &fallback,
+            std::slice::from_ref(&legacy_angle),
+        ) else {
+            panic!("expected marker-one construction");
+        };
+        assert_eq!(decoded.solid, None);
+    }
 
     let referenced_frame_length = legacy_revolve_scope.frame_length()
         - parameter_scope_payload_length(&legacy_revolve_scope).unwrap()

@@ -380,12 +380,16 @@ fn slot_two_values_select_new_body_cut_and_join_and_nothing_else() {
 
 #[test]
 fn orientation_type_follows_the_segment_major_and_value_zero() {
-    // Type 1 at majors 19 and 23, type 2 at majors 25 and 31; value 0 only.
+    // Type 1 at majors 19 and 23, type 2 at majors 25 and 29 through 31; value 0 only.
     for (major, orientation, admitted) in [
         (19, (1, 0), true),
         (23, (1, 0), true),
         (25, (2, 0), true),
+        (29, (2, 0), true),
+        (30, (2, 0), true),
         (31, (2, 0), true),
+        (29, (1, 0), false),
+        (30, (1, 0), false),
         (19, (2, 0), false),
         (23, (2, 0), false),
         (25, (1, 0), false),
@@ -401,6 +405,8 @@ fn orientation_type_follows_the_segment_major_and_value_zero() {
         (20, (2, 0), false),
         (28, (1, 0), false),
         (28, (2, 0), false),
+        (32, (1, 0), false),
+        (32, (2, 0), false),
         (19, (1, 1), false),
         (31, (2, 1), false),
     ] {
@@ -412,7 +418,7 @@ fn orientation_type_follows_the_segment_major_and_value_zero() {
             "major {major} orientation {orientation:?}"
         );
         if !admitted {
-            let reason = if [19, 23, 25, 31].contains(&major) {
+            let reason = if [19, 23, 25, 29, 30, 31].contains(&major) {
                 NativeReason::Slot(9)
             } else {
                 NativeReason::OrientationMajor(major)
@@ -508,6 +514,27 @@ mod proof {
                 &native,
                 None
             ),
+            Err(NativeReason::ResultTopology)
+        );
+    }
+
+    #[test]
+    fn a_circular_join_stays_typed_and_a_circular_cut_stays_native() {
+        let native = path(false, false);
+        assert_eq!(circular(BodyBoolean::Join, &native), Ok(()));
+        assert_eq!(
+            prove(
+                &model(),
+                GENERATOR,
+                BodyBoolean::Join,
+                Some((3.0, SECTION)),
+                &native,
+                None
+            ),
+            Err(NativeReason::ResultTopology)
+        );
+        assert_eq!(
+            circular(BodyBoolean::Cut, &native),
             Err(NativeReason::ResultTopology)
         );
     }

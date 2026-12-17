@@ -103,47 +103,64 @@ impl Form {
     }
 }
 
+/// A loft with one sketch-wire section and one face-loop section: the sketch
+/// section selects a sketch wire (`source_value == 1`), and the face-loop section
+/// stores its own content-header source index in `source_value`. Either can be
+/// first; `sketch_first` states the stored order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FaceLoopSections {
+    pub(crate) sketch: AdmittedSection,
+    pub(crate) face_loop: AdmittedSection,
+    pub(crate) sketch_first: bool,
+}
+
+/// The two admitted sections of a positional solid loft.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SolidSections {
+    /// Two sketch-wire sections (`source_value == 1`).
+    Sketches([PmDcReference; 2]),
+    /// One sketch-wire section and one face-loop section.
+    FaceLoop(FaceLoopSections),
+}
+
 pub(crate) fn sections<'a>(
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
     parameter: impl Fn(PmDcReference) -> Option<(&'a PmDcParameter, &'a ParameterValue)>,
-) -> Result<([PmDcReference; 2], BodyBoolean), NativeReason> {
-    let (admitted, op) = admit(source, Form::Solid, property, parameter)?;
-    Ok((admitted.map(|section| section.entity_link), op))
-}
-
-/// The two sections of a positional surface loft: the section that selects a
-/// sketch wire, with `source_value` 1, and the face-loop section, whose
-/// `source_value` equals its own content-header source index. Either can be
-/// first; `sketch_first` states the stored order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SurfaceSections {
-    pub(crate) sketch: AdmittedSection,
-    pub(crate) face_loop: AdmittedSection,
-    pub(crate) sketch_first: bool,
+) -> Result<(SolidSections, BodyBoolean), NativeReason> {
+    let ([first, last], op) = admit(source, Form::Solid, property, parameter)?;
+    if first.source_value == 1 && last.source_value == 1 {
+        return Ok((
+            SolidSections::Sketches([first.entity_link, last.entity_link]),
+            op,
+        ));
+    }
+    Ok((SolidSections::FaceLoop(pair_face_loop(first, last)?), op))
 }
 
 pub(crate) fn surface_sections<'a>(
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
     parameter: impl Fn(PmDcReference) -> Option<(&'a PmDcParameter, &'a ParameterValue)>,
-) -> Result<SurfaceSections, NativeReason> {
+) -> Result<FaceLoopSections, NativeReason> {
     let ([first, last], _) = admit(source, Form::Surface, property, parameter)?;
-    // A section whose own source index is 1 stores `source_value` 1 in both
-    // forms, so the two forms cannot be told apart: the pair is refused.
-    if first.source_index == 1 || last.source_index == 1 {
-        return Err(NativeReason::SectionRecord);
-    }
+    pair_face_loop(first, last)
+}
+
+fn pair_face_loop(
+    first: AdmittedSection,
+    last: AdmittedSection,
+) -> Result<FaceLoopSections, NativeReason> {
     let is_loop = |section: &AdmittedSection| section.source_value == section.source_index;
     let is_sketch = |section: &AdmittedSection| section.source_value == 1 && !is_loop(section);
     if is_sketch(&first) && is_loop(&last) {
-        Ok(SurfaceSections {
+        Ok(FaceLoopSections {
             sketch: first,
             face_loop: last,
             sketch_first: true,
         })
     } else if is_loop(&first) && is_sketch(&last) {
-        Ok(SurfaceSections {
+        Ok(FaceLoopSections {
             sketch: last,
             face_loop: first,
             sketch_first: false,
@@ -260,9 +277,13 @@ fn admit<'a>(
         else {
             return Err(NativeReason::SectionRecord);
         };
-        // The solid loft stores `source_value` 1 in both sections; this check
-        // stays ahead of every later section check.
-        if form == Form::Solid && source_value != 1 {
+        // A section selects either a sketch wire (`source_value == 1`) or a face
+        // loop (`source_value == source_index`). When `source_index == 1`, both
+        // forms store `source_value == 1` and cannot be told apart, so refuse it;
+        // this check stays ahead of every later section check.
+        if section.header.source_index == 1
+            || (source_value != 1 && source_value != section.header.source_index)
+        {
             return Err(NativeReason::SectionRecord);
         }
         if entity_link.index() == 0 {

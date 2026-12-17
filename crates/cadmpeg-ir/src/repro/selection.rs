@@ -146,7 +146,15 @@ pub fn select(
     finding: &Finding,
     options: &CutOptions,
 ) -> Result<Option<Document>, CodecError> {
-    let graph = document.arenas().repro_graph(finding)?;
+    let mut graph = document.arenas().repro_graph();
+    let has_neutral_root = finding
+        .entity
+        .iter()
+        .chain(&finding.related)
+        .any(|id| graph.ids.contains_key(id.as_str()));
+    if has_neutral_root {
+        document.arenas().repro_edges(&mut graph)?;
+    }
     let mut ids = graph.closure(finding);
     if ids.len() > options.max_rows {
         return Ok(None);
@@ -240,18 +248,26 @@ pub fn select(
                 );
             }
         }
-        drop(graph);
-        let mut expanded = finding.clone();
-        expanded.related.extend(referenced);
-        ids.extend(document.arenas().repro_graph(&expanded)?.closure(&expanded));
-        if ids.len() > options.max_rows {
-            return Ok(None);
+        if !referenced.is_empty() {
+            if !has_neutral_root {
+                document.arenas().repro_edges(&mut graph)?;
+            }
+            let mut expanded = finding.clone();
+            expanded.related.extend(referenced);
+            let before = ids.len();
+            ids.extend(graph.closure(&expanded));
+            if ids.len() > options.max_rows {
+                return Ok(None);
+            }
+            if ids.len() != before {
+                selected.geometry = document.geometry.repro_select(&ids);
+                selected.model = document.model.repro_select(&ids);
+                selected.design = document.design.repro_select(&ids);
+                selected.process = document.process.repro_select(&ids);
+            }
         }
-        selected.geometry = document.geometry.repro_select(&ids);
-        selected.model = document.model.repro_select(&ids);
-        selected.design = document.design.repro_select(&ids);
-        selected.process = document.process.repro_select(&ids);
     }
+    drop(graph);
     if let Err(error) = super::projection_size(&selected, options) {
         match &error {
             CodecError::Malformed(message) | CodecError::InvalidInput(message)

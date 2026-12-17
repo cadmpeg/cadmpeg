@@ -88,6 +88,7 @@ fn selection<O: MemberOrder>(key: u32) -> Selection<O> {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     Selection {
         at: Anchor::Input,
@@ -339,6 +340,7 @@ fn length_spans() -> Vec<Span<Length>> {
         Span::Symmetric {
             amount: Some(lit(length(10.0))),
             measure: Some(SymmetricMeasure::Total),
+            limit: None,
         },
     ]
 }

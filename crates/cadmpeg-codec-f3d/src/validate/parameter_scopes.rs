@@ -8,7 +8,6 @@ use super::assembly::{
     valid_class_363_operand_path_link, valid_component_insert_role,
     valid_component_pattern_occurrences,
 };
-use super::links::{thread_class_pair_holds, thread_designation_offset_holds};
 use super::work_geometry::{valid_work_plane_construction, valid_work_point_construction};
 use super::{
     design_stream, push_constant_finding, Ctx, EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E10,
@@ -1071,7 +1070,16 @@ pub(super) fn validate_parameter_scopes(
         };
         let component_insert_link = match scope.component_insert_construction() {
             None => scope.component_insert_placement().is_none_or(|placement| {
+                let relation = scope.reference_members().values().next().copied();
                 scope.reference_members().len() == 1
+                    && placement.carrier_record_index.is_none_or(|carrier| {
+                        relation.is_some_and(|relation| {
+                            carrier != relation
+                                && records_by_index
+                                    .get(&(native_stream, relation))
+                                    .is_some_and(|header| header.byte_offset < scope.byte_offset())
+                        })
+                    })
                     && match (
                         scope.canonical_name_frame_length(),
                         placement.matrix.as_ref(),
@@ -1349,14 +1357,14 @@ pub(super) fn validate_parameter_scopes(
                                 header.byte_offset.checked_add(44) == Some(selector_asset_id_offset)
                             })
                     };
-                let compact_scope = scope.class_tag.as_str() == "387"
-                    && scope.paired_class_tag.as_str() == "258"
-                    && design::decode::scopes::parameter_scope::parameter_scope_payload_length(
-                        scope,
-                    ) == Some(314);
+                let compact_scope =
+                    design::decode::scopes::parameter_scope::parameter_scope_payload_length(scope)
+                        == Some(314)
+                        && scope.combine_named_tail().is_none();
                 let extended_reference_scope = scope.class_tag.as_str() == "329"
                     && scope.paired_class_tag.as_str() == "261"
-                    && scope.frame_length() == 363;
+                    && scope.canonical_name_frame_length() == Some(363)
+                    && scope.combine_named_tail().is_none();
                 scope.reference_members().len() >= 4
                     && scope.reference_members().len().is_multiple_of(2)
                     && selections.len() == scope.reference_members().len() / 2
@@ -1409,43 +1417,20 @@ pub(super) fn validate_parameter_scopes(
         let thread_link = match scope.thread_construction() {
             None => true,
             Some(construction) => {
-                let references = scope
-                    .reference_members()
-                    .values()
-                    .copied()
-                    .collect::<Vec<_>>();
-                let expected_groups = if construction.form
-                    == records::feature::thread::DesignThreadForm::StandardExtended
-                {
-                    construction
-                        .form
-                        .owner_ordinals(scope, &native.design_parameter_owners)
-                        .map(|ordinals| {
-                            records::feature::thread::DesignThreadForm::extended_standard_face_groups(
-                                &references,
-                                ordinals,
-                            )
-                        })
-                        .unwrap_or_default()
-                } else {
-                    construction.form.face_groups(&references)
-                };
+                let expected_groups = construction
+                    .form
+                    .scoped_face_groups(scope, &native.design_parameter_owners);
                 construction
                     .form
                     .owners_hold(scope, &native.design_parameter_owners)
                     && construction
                         .form
                         .reference_count_holds(scope.reference_members().len())
-                    && thread_class_pair_holds(
-                        construction.form,
-                        &scope.class_tag,
-                        &scope.paired_class_tag,
-                    )
                     && construction.face_group_record_indices == expected_groups
-                    && thread_designation_offset_holds(
-                        construction.form,
+                    && construction.form.designation_offset_holds(
                         construction.designation_offset,
                         scope.byte_offset(),
+                        construction.class.as_str(),
                     )
                     && match construction.form {
                         records::feature::thread::DesignThreadForm::Compact(Some(reference))
@@ -1459,6 +1444,7 @@ pub(super) fn validate_parameter_scopes(
                         | records::feature::thread::DesignThreadForm::Standard
                         | records::feature::thread::DesignThreadForm::StandardLegacy
                         | records::feature::thread::DesignThreadForm::StandardExtended
+                        | records::feature::thread::DesignThreadForm::StandardOwnersLeading
                         | records::feature::thread::DesignThreadForm::StandardCompact
                         | records::feature::thread::DesignThreadForm::CompactLegacy
                         | records::feature::thread::DesignThreadForm::CompactOwnersLeading
@@ -1478,6 +1464,7 @@ pub(super) fn validate_parameter_scopes(
                                     | records::feature::thread::DesignThreadForm::CompactLegacy
                                     | records::feature::thread::DesignThreadForm::CompactOwnersLeading
                                     | records::feature::thread::DesignThreadForm::CompactOwnersTrailing
+                                    | records::feature::thread::DesignThreadForm::StandardOwnersLeading
                             ) {
                                 let Some(reference_ordinal) =
                                     group_ordinal.checked_mul(2).and_then(|ordinal| {
@@ -1533,19 +1520,28 @@ pub(super) fn validate_parameter_scopes(
             }
             let transform = origin.joint_origin_transform;
             let transform_offset = origin.joint_origin_transform_offset;
-            let inline = match (scope.frame_length(), &origin.reference) {
-                (385, None) => Some(transform_offset) == scope.byte_offset().checked_add(49),
-                (336 | 347, Some(reference)) => {
-                    Some(transform_offset) == scope.byte_offset().checked_add(60)
-                        && Some(reference.joint_origin_reference_offset)
-                            == scope.byte_offset().checked_add(46)
-                        && scope
-                            .reference_members()
-                            .values()
-                            .any(|value| value == &reference.joint_origin_reference)
-                }
-                _ => false,
+            let member_frame = |matrix: usize, reference_at: Option<usize>| {
+                scope.reference_members().values().any(|member| {
+                    records_by_index
+                        .get(&(native_stream, *member))
+                        .is_some_and(|header| {
+                            let at = |offset: usize| {
+                                header.byte_offset.checked_add(u64_from_index(offset))
+                            };
+                            at(matrix) == Some(transform_offset)
+                                && match (reference_at, &origin.reference) {
+                                    (None, None) => true,
+                                    (Some(offset), Some(reference)) => {
+                                        at(offset) == Some(reference.joint_origin_reference_offset)
+                                            && member.checked_add(1)
+                                                == Some(reference.joint_origin_reference)
+                                    }
+                                    _ => false,
+                                }
+                        })
+                })
             };
+            let inline = member_frame(49, None) || member_frame(60, Some(46));
             let assembly_operand = origin.reference.is_none()
                 && native.design_parameter_scopes.iter().any(|assembly| {
                     design_stream(&assembly.id) == native_stream
@@ -1734,10 +1730,13 @@ pub(super) fn validate_parameter_scopes(
                         expected_extent,
                         second_side_extent_offset,
                     )| {
-                        scope.frame_length() == frame_length
-                            && scope.byte_offset().checked_add(frame_length).is_some_and(
-                                |expected_offset| scope.paired_byte_offset() == expected_offset,
-                            )
+                        scope.canonical_name_frame_length() == Some(frame_length)
+                            && scope
+                                .byte_offset()
+                                .checked_add(scope.frame_length())
+                                .is_some_and(|expected_offset| {
+                                    scope.paired_byte_offset() == expected_offset
+                                })
                             && scope
                                 .byte_offset()
                                 .checked_add(reference_count_offset)
@@ -1882,25 +1881,33 @@ pub(super) fn validate_parameter_scopes(
                     0
                 };
                 let legacy_class_415_layout = scope
-                    .reference_count_offset()
-                    .checked_sub(scope.byte_offset())
-                    .is_some_and(|reference_count_delta| {
+                    .canonical_name_frame_length()
+                    .zip(
+                        scope
+                            .reference_count_offset()
+                            .checked_sub(scope.byte_offset()),
+                    )
+                    .is_some_and(|(frame_length, reference_count_delta)| {
                         legacy_class_415::is_symmetric_distance_layout(
                             scope.class_tag.as_str(),
                             scope.paired_class_tag.as_str(),
-                            scope.frame_length(),
+                            frame_length,
                             reference_count_delta,
                             scope.reference_members().len(),
                         )
                     });
                 let legacy_class_415_one_sided_layout = scope
-                    .reference_count_offset()
-                    .checked_sub(scope.byte_offset())
-                    .is_some_and(|reference_count_delta| {
+                    .canonical_name_frame_length()
+                    .zip(
+                        scope
+                            .reference_count_offset()
+                            .checked_sub(scope.byte_offset()),
+                    )
+                    .is_some_and(|(frame_length, reference_count_delta)| {
                         legacy_class_415::is_one_sided_layout(
                             scope.class_tag.as_str(),
                             scope.paired_class_tag.as_str(),
-                            scope.frame_length(),
+                            frame_length,
                             reference_count_delta,
                             scope.reference_members().len(),
                         )
@@ -2096,11 +2103,15 @@ pub(super) fn validate_parameter_scopes(
                     None
                 };
                 let class_296_extent_offsets = if scope
-                    .reference_count_offset()
-                    .checked_sub(scope.byte_offset())
-                    .is_some_and(|reference_count_offset| {
+                    .canonical_name_frame_length()
+                    .zip(
+                        scope
+                            .reference_count_offset()
+                            .checked_sub(scope.byte_offset()),
+                    )
+                    .is_some_and(|(frame_length, reference_count_offset)| {
                         is_class_296_one_sided_to_face_layout(
-                            scope.frame_length(),
+                            frame_length,
                             reference_count_offset,
                             scope.reference_members().len(),
                         )
@@ -2124,13 +2135,17 @@ pub(super) fn validate_parameter_scopes(
                 };
                 let class_296_symmetric_extent_offsets =
                     if scope
-                        .reference_count_offset()
-                        .checked_sub(scope.byte_offset())
-                        .is_some_and(|reference_count_offset| {
+                        .canonical_name_frame_length()
+                        .zip(
+                            scope
+                                .reference_count_offset()
+                                .checked_sub(scope.byte_offset()),
+                        )
+                        .is_some_and(|(frame_length, reference_count_offset)| {
                             is_class_296_symmetric_distance_layout(
                                 scope.class_tag.as_str(),
                                 scope.paired_class_tag.as_str(),
-                                scope.frame_length(),
+                                frame_length,
                                 reference_count_offset,
                                 scope.reference_members().len(),
                             )
@@ -2152,13 +2167,17 @@ pub(super) fn validate_parameter_scopes(
                     };
                 let class_296_two_faces_extent_offsets =
                     if scope
-                        .reference_count_offset()
-                        .checked_sub(scope.byte_offset())
-                        .is_some_and(|reference_count_offset| {
+                        .canonical_name_frame_length()
+                        .zip(
+                            scope
+                                .reference_count_offset()
+                                .checked_sub(scope.byte_offset()),
+                        )
+                        .is_some_and(|(frame_length, reference_count_offset)| {
                             is_class_296_two_sided_to_faces_layout(
                                 scope.class_tag.as_str(),
                                 scope.paired_class_tag.as_str(),
-                                scope.frame_length(),
+                                frame_length,
                                 reference_count_offset,
                                 scope.reference_members().len(),
                             )
@@ -2179,11 +2198,15 @@ pub(super) fn validate_parameter_scopes(
                         None
                     };
                 let class_296_legacy_to_face_extent_offsets = if scope
-                    .reference_count_offset()
-                    .checked_sub(scope.byte_offset())
-                    .is_some_and(|reference_count_offset| {
+                    .canonical_name_frame_length()
+                    .zip(
+                        scope
+                            .reference_count_offset()
+                            .checked_sub(scope.byte_offset()),
+                    )
+                    .is_some_and(|(frame_length, reference_count_offset)| {
                         is_class_296_legacy_one_sided_to_face_layout(
-                            scope.frame_length(),
+                            frame_length,
                             reference_count_offset,
                             scope.reference_members().len(),
                         )
@@ -2204,11 +2227,15 @@ pub(super) fn validate_parameter_scopes(
                     None
                 };
                 let class_296_legacy_distance_extent_offsets = if scope
-                    .reference_count_offset()
-                    .checked_sub(scope.byte_offset())
-                    .is_some_and(|reference_count_offset| {
+                    .canonical_name_frame_length()
+                    .zip(
+                        scope
+                            .reference_count_offset()
+                            .checked_sub(scope.byte_offset()),
+                    )
+                    .is_some_and(|(frame_length, reference_count_offset)| {
                         is_class_296_legacy_one_sided_distance_layout(
-                            scope.frame_length(),
+                            frame_length,
                             reference_count_offset,
                             scope.reference_members().len(),
                         )
@@ -2229,13 +2256,17 @@ pub(super) fn validate_parameter_scopes(
                     None
                 };
                 let class_397_frame = scope
-                    .reference_count_offset()
-                    .checked_sub(scope.byte_offset())
-                    .and_then(|reference_count_offset| {
+                    .canonical_name_frame_length()
+                    .zip(
+                        scope
+                            .reference_count_offset()
+                            .checked_sub(scope.byte_offset()),
+                    )
+                    .and_then(|(frame_length, reference_count_offset)| {
                         Class397SymmetricFrame::new(
                             scope.class_tag.as_str(),
                             scope.paired_class_tag.as_str(),
-                            scope.frame_length(),
+                            frame_length,
                             reference_count_offset,
                             scope.reference_members().len(),
                         )

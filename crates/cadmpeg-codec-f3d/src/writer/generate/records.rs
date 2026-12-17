@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bulkstream and sketch/design record encoders for source-less generation.
 
+use crate::bytes::zero_fill_to;
 use crate::records::{
     recipes::ConstructionRecipeKind,
     references::{PersistentReference, PersistentReferenceKind},
     sketch_geometry::{SketchCurveGeometry, SketchPointRecordForm, SketchText},
 };
-use crate::writer::primitives::zero_fill_to;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;

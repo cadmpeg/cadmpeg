@@ -14,7 +14,10 @@
 
 use crate::math::portable::Portable;
 use std::cmp::Ordering;
-use surface_local::{nurbs_surface_first_order, nurbs_surface_jet, nurbs_surface_local};
+use surface_local::{
+    nurbs_surface_first_order, nurbs_surface_jet, nurbs_surface_jet_with_hint,
+    nurbs_surface_point_only,
+};
 
 use crate::geometry::helix::HelixCurveConstruction;
 use crate::geometry::laws::{LawExpression, LawFormula};
@@ -60,6 +63,7 @@ pub mod helix_nurbs;
 mod analytic_partials;
 mod basis;
 mod bezier;
+pub(crate) mod composition_bounds;
 mod depth;
 mod fast_nurbs;
 mod model_surface_point;
@@ -72,10 +76,10 @@ mod rational;
 mod sketch_offset;
 mod spine_rolling_ball;
 mod surface_local;
-pub(crate) use spine_rolling_ball::with_section_memo;
+pub use spine_rolling_ball::with_section_memo;
 pub use spine_rolling_ball::{
     exact_blend_cap_point, exact_blend_rail_point, exact_intersection_point,
-    spine_rolling_ball_domain,
+    spine_rolling_ball_domain, surface_intersection_point_near,
 };
 mod sweep_law;
 #[cfg(test)]
@@ -160,31 +164,37 @@ pub fn analytic_surface_parameters_solved(
     geometry: &SolvedSurfaceGeometry,
     point: Point3,
 ) -> Option<FinitePoint2> {
+    let project = |origin: Point3, direction: Vector3| {
+        crate::math::sum::finite_dot(
+            [point.x, point.y, point.z, -origin.x, -origin.y, -origin.z],
+            [
+                direction.x,
+                direction.y,
+                direction.z,
+                direction.x,
+                direction.y,
+                direction.z,
+            ],
+        )
+        .ok()
+    };
     let components = |origin: Point3, axis: Vector3, reference: Vector3| {
-        let project = |direction: Vector3| {
-            crate::math::sum::finite_dot(
-                [point.x, point.y, point.z, -origin.x, -origin.y, -origin.z],
-                [
-                    direction.x,
-                    direction.y,
-                    direction.z,
-                    direction.x,
-                    direction.y,
-                    direction.z,
-                ],
-            )
-            .ok()
-        };
         let transverse = axis.cross(reference);
-        (project(reference), project(transverse), project(axis))
+        (
+            project(origin, reference),
+            project(origin, transverse),
+            project(origin, axis),
+        )
     };
     let finite = ExtendedReal::from_finite;
     match geometry {
         SolvedSurfaceGeometry::Plane(plane_surface) => {
             let origin = plane_surface.origin().get();
-            let normal = plane_surface.frame().axis().as_raw();
-            let u_axis = plane_surface.frame().reference().as_raw();
-            let (u, v, _) = components(origin, *normal, *u_axis);
+            let normal = *plane_surface.frame().axis().as_raw();
+            let u_axis = *plane_surface.frame().reference().as_raw();
+            let v_axis = normal.cross(u_axis);
+            let u = project(origin, u_axis);
+            let v = project(origin, v_axis);
             Some(FinitePoint2::from_coordinates(u?, v?))
         }
         SolvedSurfaceGeometry::Cylinder(cylinder_surface) => {
@@ -615,20 +625,32 @@ fn rational_patch_distance_bounds_with_budget(
             maximum[axis] = maximum[axis].max(coordinate);
         }
     }
-    let lower = (0..3)
-        .map(|axis| {
-            if minimum[axis] > 0.0 {
-                minimum[axis]
-            } else if maximum[axis] < 0.0 {
-                -maximum[axis]
-            } else {
-                0.0
-            }
-        })
-        .fold(0.0_f64, f64::portable_hypot);
-    let diameter = (0..3)
-        .map(|axis| maximum[axis] - minimum[axis])
-        .fold(0.0_f64, f64::portable_hypot);
+    let lx = if minimum[0] > 0.0 {
+        minimum[0]
+    } else if maximum[0] < 0.0 {
+        -maximum[0]
+    } else {
+        0.0
+    };
+    let ly = if minimum[1] > 0.0 {
+        minimum[1]
+    } else if maximum[1] < 0.0 {
+        -maximum[1]
+    } else {
+        0.0
+    };
+    let lz = if minimum[2] > 0.0 {
+        minimum[2]
+    } else if maximum[2] < 0.0 {
+        -maximum[2]
+    } else {
+        0.0
+    };
+    let lower = lx.abs().portable_hypot(ly).portable_hypot(lz);
+    let dx = maximum[0] - minimum[0];
+    let dy = maximum[1] - minimum[1];
+    let dz = maximum[2] - minimum[2];
+    let diameter = dx.abs().portable_hypot(dy).portable_hypot(dz);
     (lower.is_finite() && diameter.is_finite()).then_some((lower, diameter))
 }
 
@@ -637,10 +659,12 @@ fn split_rational_surface_patch(
     split_u: bool,
     budget: &WorkBudget,
 ) -> Option<[RationalBezierSurfacePatch; 2]> {
-    let (degree, line_count) = if split_u {
-        (patch.u_degree, patch.v_degree + 1)
+    const STACK_CONTROLS: usize = 16;
+
+    let line_count = if split_u {
+        patch.v_degree + 1
     } else {
-        (patch.v_degree, patch.u_degree + 1)
+        patch.u_degree + 1
     };
     if !budget.charge() {
         return None;
@@ -657,31 +681,64 @@ fn split_rational_surface_patch(
     else {
         return None;
     };
-    let mut first_lines = Vec::new();
-    let mut second_lines = Vec::new();
-    for line in 0..line_count {
-        let controls: Vec<_> = if split_u {
-            (0..=degree)
-                .map(|index| patch.controls[index * (patch.v_degree + 1) + line])
-                .collect()
-        } else {
-            patch.controls[line * (patch.v_degree + 1)..(line + 1) * (patch.v_degree + 1)].to_vec()
-        };
-        let split = bezier::split_homogeneous_bezier(&controls, fraction.get())?;
-        let [first, second] = split.into_polygons();
-
-        first_lines.push(first);
-        second_lines.push(second);
+    let u_count = patch.u_degree + 1;
+    let v_count = patch.v_degree + 1;
+    let total = u_count * v_count;
+    if patch.controls.len() != total {
+        return None;
     }
-    let assemble = |lines: &[Vec<[f64; 4]>]| -> Vec<[f64; 4]> {
-        if split_u {
-            (0..=patch.u_degree)
-                .flat_map(|u| (0..=patch.v_degree).map(move |v| lines[v][u]))
-                .collect()
-        } else {
-            lines.iter().flat_map(|line| line.iter().copied()).collect()
+    let mut first_controls = vec![[0.0; 4]; patch.controls.len()];
+    let mut second_controls = vec![[0.0; 4]; patch.controls.len()];
+    if !split_u {
+        for line in 0..line_count {
+            let row = line * v_count;
+            let controls = &patch.controls[row..row + v_count];
+            bezier::split_homogeneous_bezier_into(
+                controls,
+                fraction.get(),
+                &mut first_controls[row..row + v_count],
+                &mut second_controls[row..row + v_count],
+            )?;
         }
-    };
+    } else if u_count <= STACK_CONTROLS {
+        let mut column = [[0.0; 4]; STACK_CONTROLS];
+        let mut left_col = [[0.0; 4]; STACK_CONTROLS];
+        let mut right_col = [[0.0; 4]; STACK_CONTROLS];
+        for line in 0..line_count {
+            for (u, slot) in column.iter_mut().enumerate().take(u_count) {
+                *slot = patch.controls[u * v_count + line];
+            }
+            bezier::split_homogeneous_bezier_into(
+                &column[..u_count],
+                fraction.get(),
+                &mut left_col[..u_count],
+                &mut right_col[..u_count],
+            )?;
+            for u in 0..u_count {
+                first_controls[u * v_count + line] = left_col[u];
+                second_controls[u * v_count + line] = right_col[u];
+            }
+        }
+    } else {
+        let mut column: Vec<[f64; 4]> = std::iter::repeat_n([0.0; 4], u_count).collect();
+        let mut left_col: Vec<[f64; 4]> = std::iter::repeat_n([0.0; 4], u_count).collect();
+        let mut right_col: Vec<[f64; 4]> = std::iter::repeat_n([0.0; 4], u_count).collect();
+        for line in 0..line_count {
+            for (u, slot) in column.iter_mut().enumerate() {
+                *slot = patch.controls[u * v_count + line];
+            }
+            bezier::split_homogeneous_bezier_into(
+                &column,
+                fraction.get(),
+                &mut left_col,
+                &mut right_col,
+            )?;
+            for u in 0..u_count {
+                first_controls[u * v_count + line] = left_col[u];
+                second_controls[u * v_count + line] = right_col[u];
+            }
+        }
+    }
     let (first_u, second_u, first_v, second_v) = if split_u {
         (first_domain, second_domain, patch.v_domain, patch.v_domain)
     } else {
@@ -693,14 +750,14 @@ fn split_rational_surface_patch(
             v_domain: first_v,
             u_degree: patch.u_degree,
             v_degree: patch.v_degree,
-            controls: assemble(&first_lines),
+            controls: first_controls,
         },
         RationalBezierSurfacePatch {
             u_domain: second_u,
             v_domain: second_v,
             u_degree: patch.u_degree,
             v_degree: patch.v_degree,
-            controls: assemble(&second_lines),
+            controls: second_controls,
         },
     ])
 }
@@ -718,8 +775,8 @@ fn refine_nurbs_surface_parameters<'a>(
     let distance = |position: Point3| position.distance(point);
     let [start_u, start_v] = start.coordinates();
     let mut parameters = FinitePoint2::from_coordinates(
-        u_domain.project(ExtendedReal::from_finite(start_u)),
-        v_domain.project(ExtendedReal::from_finite(start_v)),
+        u_domain.project_axis(surface.u_periodic(), ExtendedReal::from_finite(start_u)),
+        v_domain.project_axis(surface.v_periodic(), ExtendedReal::from_finite(start_v)),
     );
     let mut last_position: Option<FinitePoint3> = None;
     let mut accepted_local = known;
@@ -734,6 +791,7 @@ fn refine_nurbs_surface_parameters<'a>(
                         surface,
                         parameters,
                         accepted_local.take(),
+                        None,
                     );
                     current_local = local;
                     partials
@@ -759,8 +817,14 @@ fn refine_nurbs_surface_parameters<'a>(
         let mut accepted = None;
         for _ in 0..16 {
             let candidate = FinitePoint2::from_coordinates(
-                u_domain.project(ExtendedReal::stepped(u, scale, step_u)),
-                v_domain.project(ExtendedReal::stepped(v, scale, step_v)),
+                u_domain.project_axis(
+                    surface.u_periodic(),
+                    ExtendedReal::stepped(u, scale, step_u),
+                ),
+                v_domain.project_axis(
+                    surface.v_periodic(),
+                    ExtendedReal::stepped(v, scale, step_v),
+                ),
             );
             let mut candidate_local = None;
             let Some(candidate_position) = finite_or_refusal(
@@ -823,6 +887,7 @@ fn complete_nurbs_surface_starts(
 ) -> Result<Option<Vec<FinitePoint2>>, ResourceLimit> {
     // resource-cap: MAX_PATCHES = 4
     const MAX_PATCHES: usize = 1_000_000;
+    const STACK_PATCH_CONTROLS: usize = 16;
 
     let Some(mut patches) = rational_surface_residual_patches(surface, point, budget) else {
         return Ok(None);
@@ -1046,33 +1111,46 @@ fn complete_nurbs_surface_starts(
             terminal.push((upper_parameters, lower_bound));
             continue;
         }
-        let control = |u: usize, v: usize| {
-            let homogeneous = patch.controls[u * (patch.v_degree + 1) + v];
+        let project = |homogeneous: [f64; 4]| {
             [
                 homogeneous[0] / homogeneous[3],
                 homogeneous[1] / homogeneous[3],
                 homogeneous[2] / homogeneous[3],
             ]
         };
+        let mut stack_projected = [[0.0_f64; 3]; STACK_PATCH_CONTROLS];
+        let mut heap_projected = Vec::new();
+        let projected: &[[f64; 3]] = if patch.controls.len() <= STACK_PATCH_CONTROLS {
+            for (slot, &control) in stack_projected.iter_mut().zip(&patch.controls) {
+                *slot = project(control);
+            }
+            &stack_projected[..patch.controls.len()]
+        } else {
+            heap_projected.extend(patch.controls.iter().copied().map(project));
+            &heap_projected
+        };
+        let v_stride = patch.v_degree + 1;
         let mut u_variation = 0.0_f64;
         for u in 0..patch.u_degree {
             for v in 0..=patch.v_degree {
-                let first = control(u, v);
-                let second = control(u + 1, v);
-                let variation = (0..3)
-                    .map(|axis| second[axis] - first[axis])
-                    .fold(0.0_f64, f64::portable_hypot);
+                let first = projected[u * v_stride + v];
+                let second = projected[(u + 1) * v_stride + v];
+                let variation = (second[0] - first[0])
+                    .abs()
+                    .portable_hypot(second[1] - first[1])
+                    .portable_hypot(second[2] - first[2]);
                 u_variation = u_variation.max(variation);
             }
         }
         let mut v_variation = 0.0_f64;
         for u in 0..=patch.u_degree {
             for v in 0..patch.v_degree {
-                let first = control(u, v);
-                let second = control(u, v + 1);
-                let variation = (0..3)
-                    .map(|axis| second[axis] - first[axis])
-                    .fold(0.0_f64, f64::portable_hypot);
+                let first = projected[u * v_stride + v];
+                let second = projected[u * v_stride + v + 1];
+                let variation = (second[0] - first[0])
+                    .abs()
+                    .portable_hypot(second[1] - first[1])
+                    .portable_hypot(second[2] - first[2]);
                 v_variation = v_variation.max(variation);
             }
         }
@@ -1139,8 +1217,8 @@ fn solve_nurbs_surface_parameter(
     if let (Some(seed), Some(tolerance)) = (seed, fit_tolerance) {
         let [seed_u, seed_v] = seed.coordinates();
         let parameters = FinitePoint2::from_coordinates(
-            u_domain.project(ExtendedReal::from_finite(seed_u)),
-            v_domain.project(ExtendedReal::from_finite(seed_v)),
+            u_domain.project_axis(surface.u_periodic(), ExtendedReal::from_finite(seed_u)),
+            v_domain.project_axis(surface.v_periodic(), ExtendedReal::from_finite(seed_v)),
         );
         let mut seed_local = None;
         let Some(position) = finite_or_refusal(
@@ -1413,6 +1491,7 @@ pub fn nurbs_surface_parameter_within_nonnegative_tolerance_with_budget(
 }
 
 /// `base + Σ factorᵢ · directionᵢ` in model space.
+#[inline]
 fn offset(base: Point3, terms: &[(f64, Vector3)]) -> Point3 {
     let [x, y, z] = plain_offset(base, terms);
     Point3::new(
@@ -1423,6 +1502,8 @@ fn offset(base: Point3, terms: &[(f64, Vector3)]) -> Point3 {
 }
 
 /// One coordinate of [`offset`] through `product_sum`.
+#[cold]
+#[inline(never)]
 fn summed_offset(base: f64, terms: &[(f64, Vector3)], component: fn(&Vector3) -> f64) -> f64 {
     match crate::math::sum::product_sum(
         std::iter::once(Some([1.0, base])).chain(
@@ -1443,30 +1524,49 @@ fn summed_offset(base: f64, terms: &[(f64, Vector3)], component: fn(&Vector3) ->
 /// it, by the same products, partial sums and range tests; none where that
 /// pass replays the coordinate or a factor is not finite. A settled sum is
 /// the value its scaled form states, and an exact zero is positive.
+#[inline]
 fn plain_offset(base: Point3, terms: &[(f64, Vector3)]) -> [Option<f64>; 3] {
     let mut sum = [0.0_f64; 3];
     let mut largest = [0.0_f64; 3];
     let mut settled = [true; 3];
-    let mut add = |factor: f64, components: [f64; 3]| {
+    let base_coords = [base.x, base.y, base.z];
+    for axis in 0..3 {
+        let component = base_coords[axis];
+        if !component.is_finite() {
+            settled[axis] = false;
+        } else if component != 0.0 {
+            settled[axis] = component.is_normal();
+            sum[axis] = component;
+            largest[axis] = component.abs();
+        }
+    }
+    for &(factor, vector) in terms {
+        if !factor.is_finite() {
+            return [None; 3];
+        }
+        if factor == 0.0 {
+            settled[0] &= vector.x.is_finite();
+            settled[1] &= vector.y.is_finite();
+            settled[2] &= vector.z.is_finite();
+            continue;
+        }
+        let factor_normal = factor.is_normal();
+        let components = [vector.x, vector.y, vector.z];
         for axis in 0..3 {
             let component = components[axis];
-            if !factor.is_finite() || !component.is_finite() {
+            if !component.is_finite() {
                 settled[axis] = false;
                 continue;
             }
-            if factor == 0.0 || component == 0.0 {
+            if component == 0.0 {
                 continue;
             }
             let product = factor * component;
-            settled[axis] &= factor.is_normal() && product.is_normal();
+            settled[axis] &= factor_normal && product.is_normal();
             sum[axis] += product;
             largest[axis] = largest[axis].max(product.abs());
             settled[axis] &= sum[axis].is_finite();
         }
-    };
-    add(1.0, [base.x, base.y, base.z]);
-    for (factor, vector) in terms {
-        add(*factor, [vector.x, vector.y, vector.z]);
     }
     std::array::from_fn(|axis| {
         let (sum, largest) = (sum[axis], largest[axis]);
@@ -2628,18 +2728,51 @@ pub fn nurbs_pcurve_contains_point(
         .and_then(|value| value.checked_add(1))?;
     if degree_usize == 0
         || count <= degree_usize
-        || knots.len() < required_knots
+        || knots.len() != required_knots
         || !tolerance.is_finite()
         || tolerance < 0.0
         || !point.is_finite()
+        || weights.is_some_and(|values| {
+            values.len() != count || values.iter().any(|&w| !w.is_finite() || w <= 0.0)
+        })
+        || !knots.iter().all(|k| k.is_finite())
+        || !knots.is_sorted()
     {
         return None;
     }
-    let weights = match weights {
-        Some(weights) if weights.len() == count => Some(weights),
-        Some(_) => return None,
-        None => None,
-    };
+    let domain = [knots[degree_usize], knots[count]];
+    let boundaries = &knots[degree_usize..=count];
+    let mut min = control_points[0];
+    let mut max = min;
+    for pole in control_points {
+        if !pole.is_finite() {
+            return None;
+        }
+        min.u = min.u.min(pole.u);
+        min.v = min.v.min(pole.v);
+        max.u = max.u.max(pole.u);
+        max.v = max.v.max(pole.v);
+    }
+    // Positive weights keep the curve inside its control polygon. Leave
+    // room for rounding at the scale of the largest coordinate.
+    let scale = min
+        .u
+        .abs()
+        .max(max.u.abs())
+        .max(min.v.abs())
+        .max(max.v.abs());
+    let pad = tolerance + 64.0 * f64::EPSILON * scale.max(1.0);
+    if point.u < min.u - pad
+        || point.u > max.u + pad
+        || point.v < min.v - pad
+        || point.v > max.v + pad
+    {
+        let spans = boundaries
+            .windows(2)
+            .filter(|pair| pair[0] < pair[1])
+            .count();
+        return (spans > 0 && spans <= NURBS_SEARCH_MAX_INTERVALS).then_some(false);
+    }
     let speed_bound = speed_bound_by(
         degree,
         knots,
@@ -2650,11 +2783,7 @@ pub fn nurbs_pcurve_contains_point(
     )?
     .get();
 
-    let domain = [knots[degree_usize], knots[count]];
-    if domain[0] > domain[1] {
-        return None;
-    }
-    let mut search = bounded_tail_intervals(&knots[degree_usize..=count]);
+    let mut search = bounded_tail_intervals(boundaries);
     if search.intervals.is_empty() {
         search.intervals.push(domain);
     }
@@ -3212,8 +3341,23 @@ pub fn nurbs_surface_second_partials<'ctx, 'arena: 'ctx>(
     u_at: f64,
     v_at: f64,
 ) -> Result<SurfaceSecondPartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
+    let mut span_hint = None;
+    nurbs_surface_second_partials_with_hint(admission, surface, u_at, v_at, &mut span_hint)
+}
+
+/// [`nurbs_surface_second_partials`] reusing and updating a caller-supplied
+/// NURBS span hint.
+pub fn nurbs_surface_second_partials_with_hint<'ctx, 'arena: 'ctx>(
+    admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
+    surface: &NurbsSurface,
+    u_at: f64,
+    v_at: f64,
+    span_hint: &mut Option<[usize; 2]>,
+) -> Result<SurfaceSecondPartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
     let scratch = decode::Scratch::new(admission);
-    let result = (|| nurbs_surface_jet(&scratch, surface, u_at, v_at)?.second_partials())();
+    let result = (|| {
+        nurbs_surface_jet_with_hint(&scratch, surface, u_at, v_at, span_hint)?.second_partials()
+    })();
     scratch.settle(result)
 }
 
@@ -5791,8 +5935,7 @@ fn surface_point_evaluation(
     let _depth = scratch.enter().ok_or(EvaluationFailure::NoValue)?;
     match geometry {
         SolvedSurfaceGeometry::Nurbs(nurbs) => {
-            nurbs_surface_local(scratch, nurbs, u, v).map(|local| {
-                let [point_x, point_y, point_z] = local.point;
+            nurbs_surface_point_only(scratch, nurbs, u, v).map(|[point_x, point_y, point_z]| {
                 FinitePoint3::from_coordinates(point_x, point_y, point_z)
             })
         }

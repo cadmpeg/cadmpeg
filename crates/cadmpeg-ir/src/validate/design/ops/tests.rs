@@ -90,6 +90,7 @@ fn pick(target: PickTarget) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 
@@ -168,6 +169,7 @@ fn extrude() -> Extrude {
 /// The sketch `sketch_pick` picks, owned by the extrude.
 fn profile_sketch() -> Sketch {
     Sketch {
+        loops: Vec::new(),
         id: sketch_id("profile"),
         owner: feature("extrude"),
         name: None,
@@ -318,6 +320,7 @@ fn spans_have_distinct_ends_and_nonzero_amounts() {
             e.span = Some(Span::Symmetric {
                 amount: Some(Dimension::Literal(length(0.0))),
                 measure: None,
+                limit: None,
             });
         }),
         "symmetric span of zero",
@@ -344,6 +347,7 @@ fn an_extrude_draft_states_an_angle_where_its_span_allows() {
             e.span = Some(Span::Symmetric {
                 amount: Some(Dimension::Literal(length(2.0))),
                 measure: None,
+                limit: None,
             });
             e.draft = Some(draft(Some(angle())));
         }),
@@ -1335,10 +1339,10 @@ fn a_bound_sketch_dimension_is_named_by_its_parameter_of_the_owner_scope() {
 fn a_profile_region_has_boundaries_of_curves() {
     let mut ir = sketched();
     let region = crate::design::selection::SketchRegion {
-        outer: vec![crate::design::selection::BoundaryUse {
-            entity: id("sketch-entity", "start"),
-            fragment: None,
-        }],
+        outer: vec![crate::design::selection::BoundaryUse::whole(id(
+            "sketch-entity",
+            "start",
+        ))],
         holes: vec![Vec::new()],
     };
     let mut picking = extrude();
@@ -1439,6 +1443,7 @@ fn a_symmetric_contour_flange_extent_is_admitted() {
     let symmetric = Span::Symmetric {
         amount: Some(Dimension::Literal(length(5.0))),
         measure: None,
+        limit: None,
     };
     assert_no_finding_containing(&with(flange(symmetric)), "ContourFlange.extent");
     let negative = Span::Between {
@@ -1470,6 +1475,7 @@ fn a_contour_flange_extent_follows_the_span_rules() {
     let zero = Span::Symmetric {
         amount: Some(Dimension::Literal(length(0.0))),
         measure: None,
+        limit: None,
     };
     assert_finding(
         &with(flange(zero)),
@@ -1626,15 +1632,19 @@ fn an_index_has_the_followed_and_composite_coordinates() {
 mod assembly_rules;
 mod bounds;
 mod chain_links;
+mod corner_seam;
 mod drivers;
 mod forms;
 mod generators;
+mod hem_span_hole;
 mod options;
 mod own_sketches;
 mod partly_read;
 mod pattern_coordinates;
 mod run_ranges;
+mod sketch_blocks;
 mod sketch_curves;
+mod sketch_loops;
 mod sketch_names;
 mod spine_limits;
 mod split_tools;

@@ -38,6 +38,7 @@ fn fillet(slots: &[i64], inferred: bool, held: &[(i64, f64)]) -> Stated {
         member_slots: vec![Some(7)],
         slots: slots.to_vec(),
         inferred,
+        member_evidence: Vec::new(),
     });
     Document::new([scope]).groups([edges]).stated()
 }
@@ -140,6 +141,7 @@ fn the_set_is_marked_under_each_rule_of_its_members() {
         member_slots: vec![Some(7)],
         slots: vec![7, 8],
         inferred: true,
+        member_evidence: Vec::new(),
     });
     let found = selected(&operation, &[&members]).unwrap();
     assert!(!found.omitted);
@@ -163,6 +165,7 @@ fn sketch_annotations_keep_only_entities_the_design_states() {
     let native = Identity::new("f3d:design:sketch-point#native").unwrap();
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.design.sketches.push(Sketch {
+        loops: Vec::new(),
         id: held.clone(),
         owner: FeatureId::mint("f3d:model:feature#owner").unwrap(),
         name: None,

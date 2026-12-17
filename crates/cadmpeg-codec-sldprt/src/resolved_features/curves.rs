@@ -282,8 +282,14 @@ pub(super) fn resolve_two_center_semicircle_profile(
             (&refs[0], &refs[1], endpoints[0], endpoints[1])
         };
         let radius = Length::new(radius)?;
-        let start_angle = Angle::new((start.v - center.v).atan2(start.u - center.u))?;
-        let end_angle = Angle::new((end.v - center.v).atan2(end.u - center.u))?;
+        let start_raw = (start.v - center.v).atan2(start.u - center.u);
+        let end_raw = (end.v - center.v).atan2(end.u - center.u);
+        let sweep = (end_raw - start_raw).rem_euclid(std::f64::consts::TAU);
+        if sweep <= 0.0 {
+            return None;
+        }
+        let start_angle = Angle::new(start_raw)?;
+        let end_angle = Angle::new(start_raw + sweep)?;
         let Ok(geometry) = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
             center,
             radius,

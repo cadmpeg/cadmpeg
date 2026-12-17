@@ -39,9 +39,9 @@ pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         | XtLoss::IntersectionOffEdgeBoundaryAssumed { .. }
         | XtLoss::IntersectionChartCountAssumed { .. } => Code::GeometryCarrierAssumed,
         XtLoss::CarrierPolylineNotTransferred { .. }
-        | XtLoss::CarrierMeshNotTransferred { .. }
         | XtLoss::IntersectionRecordUnresolved { .. }
         | XtLoss::IntersectionIdentityDuplicated { .. } => Code::GeometryCarrierNotTransferred,
+        XtLoss::CarrierMeshNotTransferred { .. } => Code::GeometryMeshBodyNotTransferred,
         XtLoss::SurfaceCurveParametersUnconverted { .. }
         | XtLoss::SurfaceCurveUnserialized { .. } => Code::GeometryPcurveNotTransferred,
         XtLoss::IntersectionLimitAbsent { .. } => Code::GeometryIntersectionTerminatorAbsent,

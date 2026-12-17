@@ -7,6 +7,7 @@ use super::body_recipe::DesignOperandGroup;
 use super::construction::DesignConstructionPersistentIdentity;
 use super::edge_recipe::DesignTopologyRecipeSide;
 use super::historical_context::DesignHistoricalFaceSupportContext;
+use super::sketch_profile::DesignSketchProfileOperand;
 use crate::records::dimensions::DesignRecipeReference;
 use crate::records::identity::Located;
 use crate::records::identity::NonEmptyByteSpan;
@@ -18,6 +19,11 @@ use serde::Deserialize;
 use serde::Serialize;
 
 cadmpeg_core::named_optional_field!(deserialize_placement_face_slot, i64, "placement_face_slot");
+cadmpeg_core::named_optional_field!(
+    deserialize_recipe_face_bindings,
+    Vec<i64>,
+    "recipe_face_bindings"
+);
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RegisteredFaceRecipeFrame {
@@ -99,6 +105,9 @@ pub(crate) struct DesignFaceOperand {
     pub(crate) resolved_active_face: Option<FaceId>,
     /// Input face slot selected by the placement of a Hole without a recipe proof.
     pub(crate) placement_face_slot: Option<i64>,
+    /// The preceding face slots whose complete boundaries the counted recipe
+    /// of an Extrude start or termination binds, where it selects no face.
+    pub(crate) recipe_face_bindings: Option<Vec<i64>>,
     /// Identity of the indexed record following the operand frame.
     pub(crate) next_record_index: u32,
     /// Byte offset of the indexed record following the operand frame.
@@ -144,6 +153,7 @@ impl Clone for DesignFaceOperand {
             resolved_face_slots: self.resolved_face_slots.clone(),
             resolved_active_face: self.resolved_active_face.clone(),
             placement_face_slot: self.placement_face_slot,
+            recipe_face_bindings: self.recipe_face_bindings.clone(),
             next_record_index: self.next_record_index,
             next_byte_offset: self.next_byte_offset,
         }
@@ -201,6 +211,8 @@ impl Serialize for DesignFaceOperand {
             resolved_active_face: Option<&'a FaceId>,
             #[serde(skip_serializing_if = "Option::is_none")]
             placement_face_slot: Option<i64>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            recipe_face_bindings: Option<&'a Vec<i64>>,
             next_record_index: u32,
             next_byte_offset: u64,
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -240,6 +252,7 @@ impl Serialize for DesignFaceOperand {
             resolved_face_slots: &self.resolved_face_slots,
             resolved_active_face: self.resolved_active_face.as_ref(),
             placement_face_slot: self.placement_face_slot,
+            recipe_face_bindings: self.recipe_face_bindings.as_ref(),
             next_record_index: self.next_record_index,
             next_byte_offset: self.next_byte_offset,
             registered_recipe_frame: self.registered_recipe_frame,
@@ -299,6 +312,7 @@ impl DesignFaceOperand {
             resolved_face_slots: draft.resolved_face_slots,
             resolved_active_face: draft.resolved_active_face,
             placement_face_slot: None,
+            recipe_face_bindings: None,
             next_record_index: draft.next_record_index,
             next_byte_offset: draft.next_byte_offset,
         };
@@ -572,6 +586,12 @@ struct DesignFaceOperandWire {
         deserialize_with = "deserialize_placement_face_slot"
     )]
     placement_face_slot: Option<i64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_recipe_face_bindings"
+    )]
+    recipe_face_bindings: Option<Vec<i64>>,
     /// Identity of the indexed record following the operand frame.
     next_record_index: u32,
     /// Byte offset of the indexed record following the operand frame.
@@ -609,6 +629,7 @@ impl TryFrom<DesignFaceOperandWire> for DesignFaceOperand {
         };
         let proof = wire.registered_recipe_frame;
         let placement_face_slot = wire.placement_face_slot;
+        let recipe_face_bindings = wire.recipe_face_bindings;
         let first_reference_support_contexts = wire.first_reference_support_contexts;
         let tangent_boundary_edge_slots = wire.tangent_boundary_edge_slots;
         let undetermined_continuity_edge_slots = wire.undetermined_continuity_edge_slots;
@@ -645,6 +666,7 @@ impl TryFrom<DesignFaceOperandWire> for DesignFaceOperand {
         })?
         .with_registered_recipe_frame(proof)?;
         operand.placement_face_slot = placement_face_slot;
+        operand.recipe_face_bindings = recipe_face_bindings;
         operand.first_reference_support_contexts = first_reference_support_contexts;
         operand.tangent_boundary_edge_slots = tangent_boundary_edge_slots;
         operand.undetermined_continuity_edge_slots = undetermined_continuity_edge_slots;
@@ -657,6 +679,7 @@ impl From<DesignFaceOperand> for DesignFaceOperandWire {
     fn from(mut operand: DesignFaceOperand) -> Self {
         let registered_recipe_frame = operand.registered_recipe_frame;
         let placement_face_slot = operand.placement_face_slot;
+        let recipe_face_bindings = operand.recipe_face_bindings.take();
         let first_reference_support_contexts =
             std::mem::take(&mut operand.first_reference_support_contexts);
         let tangent_boundary_edge_slots = std::mem::take(&mut operand.tangent_boundary_edge_slots);
@@ -702,6 +725,7 @@ impl From<DesignFaceOperand> for DesignFaceOperandWire {
             resolved_face_slots: operand.resolved_face_slots,
             resolved_active_face: operand.resolved_active_face,
             placement_face_slot,
+            recipe_face_bindings,
             next_record_index: operand.next_record_index,
             next_byte_offset: operand.next_byte_offset,
             registered_recipe_frame,
@@ -747,6 +771,9 @@ pub(crate) struct DesignFaceSourceGroup {
     pub(crate) paired_class_tag: DesignClassTag,
     /// Ordered persistent source-shape identities.
     pub(crate) source_members: Vec<Located<DesignFaceSourceMember>>,
+    /// Sketch-profile operand of each source pair, in source-member order, or
+    /// no entries when no operand parses.
+    pub(crate) source_profiles: Vec<Option<DesignSketchProfileOperand>>,
 }
 
 #[cfg(test)]
@@ -768,6 +795,7 @@ impl Clone for DesignFaceSourceGroup {
             paired_record_index: self.paired_record_index,
             paired_class_tag: self.paired_class_tag.clone(),
             source_members: self.source_members.clone(),
+            source_profiles: self.source_profiles.clone(),
         }
     }
 }
@@ -789,6 +817,8 @@ impl Serialize for DesignFaceSourceGroup {
             source_reference_offsets: SliceColumn<'a, Located<DesignFaceSourceMember>, u64>,
             source_members:
                 SliceColumn<'a, Located<DesignFaceSourceMember>, &'a DesignFaceSourceMember>,
+            #[serde(skip_serializing_if = "<[_]>::is_empty")]
+            source_profiles: &'a [Option<DesignSketchProfileOperand>],
         }
         WireRef {
             id: &self.id,
@@ -805,6 +835,7 @@ impl Serialize for DesignFaceSourceGroup {
                 member.offset
             }),
             source_members: SliceColumn::new(&self.source_members, |member| &member.value),
+            source_profiles: &self.source_profiles,
         }
         .serialize(serializer)
     }
@@ -837,6 +868,9 @@ struct DesignFaceSourceGroupWire {
     source_reference_offsets: Vec<u64>,
     /// Ordered persistent source-shape identities.
     source_members: Vec<DesignFaceSourceMember>,
+    /// Sketch-profile operand of each source pair, in source-member order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    source_profiles: Vec<Option<DesignSketchProfileOperand>>,
 }
 
 impl TryFrom<DesignFaceSourceGroupWire> for DesignFaceSourceGroup {
@@ -846,6 +880,11 @@ impl TryFrom<DesignFaceSourceGroupWire> for DesignFaceSourceGroup {
             return Err(
                 "source_members and source_reference_offsets must have equal lengths".into(),
             );
+        }
+        if !wire.source_profiles.is_empty()
+            && wire.source_profiles.len() != wire.source_members.len()
+        {
+            return Err("source_profiles must be empty or match source_members in length".into());
         }
         let carrier_span = NonEmptyByteSpan::new(wire.carrier_byte_offset, wire.paired_byte_offset)
             .ok_or("paired_byte_offset must follow carrier_byte_offset")?;
@@ -860,6 +899,7 @@ impl TryFrom<DesignFaceSourceGroupWire> for DesignFaceSourceGroup {
                 .zip(wire.source_reference_offsets)
                 .map(|(value, offset)| Located { value, offset })
                 .collect(),
+            source_profiles: wire.source_profiles,
             id: wire.id,
             scope_record_index: wire.scope_record_index,
             carrier_reference_ordinal: wire.carrier_reference_ordinal,
@@ -882,6 +922,7 @@ impl From<DesignFaceSourceGroup> for DesignFaceSourceGroupWire {
         Self {
             source_members,
             source_reference_offsets,
+            source_profiles: group.source_profiles,
             id: group.id,
             scope_record_index: group.scope_record_index,
             carrier_reference_ordinal: group.carrier_reference_ordinal,

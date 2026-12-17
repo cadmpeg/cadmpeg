@@ -331,6 +331,9 @@
                 "limits": {},
                 "native_options": {},
                 "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
                   "boolean": {
                     "kind": "new_body"
                   }
@@ -786,6 +789,7 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#161",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#192",
           "plane": {
@@ -853,6 +857,7 @@
         },
         {
           "id": "alibre:step:sketch#162",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#193",
           "plane": {
@@ -2853,7 +2858,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -3352,7 +3357,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "f21b2833143ed604e05bf29d6253db0e4958fba12267c3ed54b1b8c4336f04d8",
+    "content_digest": "3bb5d1299c80f1c9f1f33d674d971d5ef36f644646fbe0f926b4644eff42fe28",
     "decode_digest": "883c715bf269ac93d315f743d3669b7d03551e54d29572f3cf81c907f0046d12",
     "file_digests": {},
     "retained_records": {},

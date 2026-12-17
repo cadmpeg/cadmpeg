@@ -24,6 +24,7 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
+use crate::records::scene::{DisplayPose, SceneBinding};
 
 /// The root definition of a decoded file where no one root component record
 /// stands for it: the root component whose record is not read, or the
@@ -907,7 +908,7 @@ pub(crate) fn own_once(
         .map(|joint| rewrite.rewrite(joint))
         .collect::<Result<_, _>>()?;
     losses.shared_references = rewrite.count;
-    crate::scene::rename_bound(ctx, ir, &identity_map)?;
+    rename_bound(ctx, ir, &identity_map)?;
     ir.model.product_definitions = product_definitions;
     ir.model.occurrences = stated;
 
@@ -1361,6 +1362,36 @@ pub(crate) fn owned_by(
 }
 
 /// The occurrences the definition `owner` lists.
+/// Renames the occurrence each bound display pose names by `renamed`. A
+/// pose's row keeps its full path, so a pose of one instance of a shared
+/// occurrence names that occurrence.
+pub(crate) fn rename_bound<S: std::hash::BuildHasher>(
+    ctx: &DecodeContext<'_>,
+    ir: &mut cadmpeg_ir::CadIr,
+    renamed: &std::collections::HashMap<String, String, S>,
+) -> Result<(), CodecError> {
+    let Some(native) = ir.native.namespace("f3d") else {
+        return Ok(());
+    };
+    let mut rows: Vec<DisplayPose> = native.arena_as_for_decode(ctx, "display_poses")?;
+    let mut changed = false;
+    for row in &mut rows {
+        let SceneBinding::Bound { occurrence } = &mut row.binding else {
+            continue;
+        };
+        if let Some(to) = renamed.get(occurrence.as_str()) {
+            *occurrence = OccurrenceId::mint(to.clone()).map_err(CodecError::malformed)?;
+            changed = true;
+        }
+    }
+    if changed {
+        ir.native
+            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .set_arena(ctx, "display_poses", &rows)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 pub(crate) fn listed<'m>(model: &'m Model, owner: &ProductDefinitionId) -> Vec<&'m OccurrenceId> {
     model

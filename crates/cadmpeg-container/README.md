@@ -1,6 +1,6 @@
 # cadmpeg-container
 
-Budgeted archive, compound-file, and compression primitives shared by cadmpeg container codecs.
+`cadmpeg-container` provides budgeted archive, compound-file, and compression primitives shared by cadmpeg container codecs.
 
 Every decompression and archive expansion charges the caller's [`DecodeContext`][decode-context] from `cadmpeg-core` so codecs enforce uniform memory, expansion, and entry caps before allocating.
 
