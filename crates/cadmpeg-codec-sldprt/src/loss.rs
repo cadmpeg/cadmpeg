@@ -2174,6 +2174,7 @@ mod tests {
                 "feature.loft-guides-unresolved",
                 "feature.extrude-reversal-contradicted",
                 "feature.extrude-reversal-assumed",
+                "feature.extrude-cut-assumed",
                 "feature.offset-plane-side-assumed",
                 "feature.plane-data-matrix-form-assumed",
                 "feature.offset-plane-frame-conflict",
