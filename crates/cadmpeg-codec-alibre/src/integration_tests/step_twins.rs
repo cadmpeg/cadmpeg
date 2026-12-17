@@ -9,11 +9,6 @@ use super::*;
 // STEP exports round coordinates and approximate spline carriers independently.
 const VOLUME_RELATIVE_TOLERANCE: f64 = 1.0e-3;
 const BOX_ABSOLUTE_TOLERANCE_MM: f64 = 1.0e-5;
-/// Parts with a face whose spline surface is not decoded. Only their counts are
-/// compared, and the decode must report the surface. Remove a part here when
-/// its surface is read.
-const UNREAD_SURFACE_PARTS: [&str; 1] = ["varfillet_revolve.AD_PRT"];
-
 /// The surface histogram with each procedural carrier counted as the fitted
 /// spline that it caches. A loft face keeps its skinning construction in the
 /// Alibre decode, and STEP states only the spline.
@@ -98,20 +93,10 @@ fn every_corpus_part_matches_its_step_twin() {
             }
             assert_eq!(part.faces(), twin.faces(), "face count");
             assert_eq!(part.edges(), twin.edges(), "edge count");
-            let unread = part.surface_kinds().contains_key(&SurfaceKind::Unknown);
-            assert_eq!(
-                unread,
-                UNREAD_SURFACE_PARTS.contains(&name),
+            assert!(
+                !part.surface_kinds().contains_key(&SurfaceKind::Unknown),
                 "unread surface"
             );
-            if unread {
-                assert!(
-                    loss_kinds(&decoded)
-                        .contains(&AlibreLossCode::GeometryProceduralSurfaceUntyped.kind()),
-                    "an unread surface must be reported"
-                );
-                return;
-            }
             assert_eq!(
                 solved_surface_kinds(&part),
                 solved_surface_kinds(&twin),

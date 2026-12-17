@@ -542,7 +542,7 @@ fn distance_to_segment(
         .hypot(offset[2] - fraction * step[2])
 }
 
-/// The variable fillet face of the revolved part has no typed carrier, but its
+/// The variable fillet face of the revolved part is its one spline face, and its
 /// four coedges keep their pcurves. Mapped through the fillet face of the STEP
 /// twin, each pcurve lies on its edge.
 #[test]
@@ -598,7 +598,7 @@ fn variable_fillet_pcurves_follow_their_edges_on_the_step_twin_face() {
             .unwrap();
         if !matches!(
             surface.geometry.solved(),
-            Some(SolvedSurfaceGeometry::Unknown { .. })
+            Some(SolvedSurfaceGeometry::Nurbs(_))
         ) {
             continue;
         }

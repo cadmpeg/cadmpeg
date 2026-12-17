@@ -516,13 +516,10 @@ projection.
 
 **Need.** A revision-`0` record with a curved edge, a multiple-edge chain, or a law other than `two_ends` shows the other shapes. **Settling specimen:** an Alibre part with a variable fillet on a circular edge.
 
-### GC-53. Tail of the save-format 3300 cache-first intcurve context
+### GC-53. Context tail of the save-format 3300 cache-first surface intersection curve
 
-**Question.** We must find two answers:
+**Question.** What do the two doubles after the parameter curves and the double in the extension slot of a `surfintcur` record hold?
 
-- what the two doubles after the parameter curves and the double in the extension slot hold
-- what the two Booleans after the enum of a spring curve hold
-
-**Known.** `asm.md` §6.3 "**`spring_int_cur`**" gives the shape. `corpus/alibre/varfillet_revolve.AD_PRT` stores `-1.0` in all three doubles of both `blndsprngcur` records, and the enum `2`. The shared context parse refuses the shape, so the spring and surface intersection curves of this file transfer their solved cache with no construction. A ref-form `pcurve` reads its slot from the spring curve.
+**Known.** `corpus/alibre/varfillet_revolve.AD_PRT` stores a cache-first context tail with two doubles, the two optional solved-curve interval endpoints, three counted discontinuity arrays, and a double in place of the extension integer. All three doubles are `-1.0`. The shared context parse refuses this shape, so the curve transfers its solved cache with no construction. The spring curves of the same file are ALB-23 in `alibre-open-items.md`.
 
 **Need.** A record with a double other than `-1.0` shows what the field holds. **Settling specimen:** an Alibre part whose fillet edge curve has a nonzero tolerance.
