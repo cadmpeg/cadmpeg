@@ -387,6 +387,24 @@ impl DecodeTrace {
         self.refused
     }
 
+    /// The `[decompressed, retained, entities]` totals and maximum recursion
+    /// depth peak of an unrefused trace that holds only balanced charges, or
+    /// `None` where the trace has other operations.
+    pub fn additive_charges(&self) -> Option<([u64; 3], u64)> {
+        if self.refused {
+            return None;
+        }
+        match self.events.as_slice() {
+            [] => Some(([0, 0, 0], 0)),
+            [Event::Batch(charges)] if charges.depth == 0 && charges.minimum == 0 => {
+                u64::try_from(charges.peak)
+                    .ok()
+                    .map(|peak| (charges.amounts, peak))
+            }
+            _ => None,
+        }
+    }
+
     /// Storage estimate: event count times the event type size, excluding allocator overhead.
     pub fn retained_bytes_estimate(&self) -> u64 {
         super::u64_from_index(std::mem::size_of_val(self.events.as_slice()))
@@ -578,6 +596,36 @@ impl<'a> DecodeContext<'a> {
     /// preserves budget-dependent optional output and the exact refusal site.
     pub fn accept_trace(&self, trace: &DecodeTrace) -> bool {
         self.accept_trace_rebinding(trace, DecodeSpaceRebinding::is_identity)
+    }
+
+    /// Applies the summed `[decompressed, retained, entities]` charges and
+    /// maximum recursion depth peak of additive unit traces as one batch.
+    ///
+    /// Returns false without changing this context if any charge or depth
+    /// check refuses or the fork pool cannot pay the growth.
+    pub fn accept_additive_summary(&self, amounts: [u64; 3], max_peak: u64) -> bool {
+        if self.resource_refusal().is_some() {
+            return false;
+        }
+        let batch = Charges {
+            amounts,
+            depth: 0,
+            peak: i128::from(max_peak),
+            minimum: 0,
+        };
+        let arena = DecodeArena::new();
+        let candidate = self.checkpoint().resume(&arena);
+        candidate.budget.trace.replace(None);
+        if !batch.replay(&candidate)
+            || !self
+                .budget
+                .draw_growth(self.budget.pooled(), candidate.budget.pooled())
+        {
+            return false;
+        }
+        self.budget.record(Event::Batch(batch));
+        self.budget.restore(&candidate.budget.state());
+        true
     }
 
     /// Applies a task's operations and rebinds its owned address-space IDs.
