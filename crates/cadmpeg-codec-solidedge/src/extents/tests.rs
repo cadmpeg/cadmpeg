@@ -746,3 +746,25 @@ fn tilted_limits_faces_and_shifted_profiles() {
     let crossing = ([0.0, 0.0, 0.004], [0.6, 0.0, 0.8]);
     assert!(codes(&between([root, crossing])).contains(&"feature.extent-unread".to_owned()));
 }
+
+#[test]
+fn missing_end_limits_leave_the_plane_extent_unresolved() {
+    let result = decode(crate::test_support::limit_extent_document(
+        CUTOUT,
+        &XY,
+        &square(),
+        [([0.0; 3], [0.0, 0.0, 1.0]); 2],
+        EndLimits {
+            side: 2.0,
+            plane: false,
+            face: false,
+        },
+        1,
+    ));
+    assert!(matches!(
+        result.ir().design.features[0].definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+    assert_eq!(design_errors(&result), Vec::<String>::new());
+}

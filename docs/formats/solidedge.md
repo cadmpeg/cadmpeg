@@ -478,7 +478,9 @@ an end reference plane, which can be tilted to the profile plane. Otherwise,
 side `1` or `2`. All these
 offsets count from the function-name end, before the multiple-profile shift.
 
-The decoder requires exactly one end operand. For two planes, it compares
+A missing slot, a zero start reference, a reference outside the cluster, or
+a limiting plane or end face of another class leaves the feature unresolved
+with `feature.extent-unread`. The decoder requires exactly one end operand. For two planes, it compares
 intersection heights along the profile normal over the sketch curves. A
 perpendicular plane, coincident limits, or an order change inside the profile
 leaves the feature unresolved with `feature.extent-unread`. Otherwise the
