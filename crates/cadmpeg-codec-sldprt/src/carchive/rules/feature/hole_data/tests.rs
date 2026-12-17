@@ -103,3 +103,24 @@ fn suffix_preserves_nonzero_unframed_data_as_a_stopped_record() {
     assert!(finish(&mut reader).is_err());
     assert_eq!(reader.p, 2);
 }
+
+#[test]
+fn suffix_padding_can_hold_one_word_one() {
+    let declaration = [&[255, 255, 1, 0, 12, 0][..], b"moNodeName_c"].concat();
+    let finished = |words: usize| {
+        let mut bytes = vec![0; 16];
+        for _ in 0..words {
+            bytes.extend_from_slice(&1_u32.to_le_bytes());
+            bytes.extend_from_slice(&[0; 11]);
+        }
+        let end = bytes.len();
+        bytes.extend_from_slice(&declaration);
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 1000, None);
+        finish(&mut reader).map(|()| reader.p == end)
+    };
+    assert_eq!(finished(1), Ok(true));
+    assert!(finished(2).is_err());
+}

@@ -43,8 +43,20 @@ pub(super) fn read_catalog_tail(reader: &mut Reader<'_>) -> Res<[u8; CATALOG_CEL
     Ok(native)
 }
 
+/// The zero bytes after a Hole Wizard record, up to the next object. One
+/// little-endian u32 `1` can stand among them.
 pub(super) fn finish(reader: &mut Reader<'_>) -> Res<()> {
+    let mut word = false;
     while reader.p < reader.len() && !super::objat(reader, reader.p) {
+        if !word
+            && reader.p >= 4
+            && reader.zeros(reader.p - 4, 4)
+            && reader.pu32(reader.p).is_ok_and(|w| w == 1)
+        {
+            word = true;
+            reader.skip(4);
+            continue;
+        }
         if reader.byte(reader.p)? != 0 {
             return Err(bad("hole suffix"));
         }
