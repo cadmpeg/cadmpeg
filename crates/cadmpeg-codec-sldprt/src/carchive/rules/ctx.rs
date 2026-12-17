@@ -748,13 +748,18 @@ pub(crate) fn extfeatlist(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::map([("features", V::from(fs)), ("cfg", V::from(cfg))]))
 }
 
+/// The first `swVersion` whose `moExtFeature_c` always writes its second `CString`.
+const SECOND_STRING_VERSION: u32 = 9000;
+
 /// `moExtFeature_c`.
 pub(crate) fn extfeature(r: &mut Reader<'_>) -> Res<V> {
     let path = r.ptr(None)?;
     let title = r.ptr(None)?;
     r.skip(3);
     let ts = r.u32()?;
-    for _ in 0..2 {
+    r.cstring()?;
+    if !(ver_or(r, SECOND_STRING_VERSION) < SECOND_STRING_VERSION && r.eq(r.p, &[0xff; 4])) {
+        // Before 9000 i32 `-1` can follow the first `CString`, with no second one.
         r.cstring()?;
     }
     if !r.eq(r.p, &[0xff; 4]) {

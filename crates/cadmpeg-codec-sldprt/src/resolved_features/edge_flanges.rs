@@ -124,9 +124,10 @@ struct Reading {
 }
 
 /// The edge flanges of `histories`, with what each lane of `lanes` that holds
-/// the object states. The bend, the bend block and the pick points are `None`
-/// where those lanes do not agree, or where no lane states them. The bend
-/// children are the ones every such lane names.
+/// the object states. The bend block and the pick points are `None` where
+/// those lanes do not agree on that field, or where no lane states it. The
+/// bend is the one child every such lane names, and `None` where they do not
+/// name exactly one. The bend children are the ones every such lane names.
 pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> Vec<EdgeFlange> {
     let mut flanges = Vec::new();
     for history in histories {
@@ -162,9 +163,10 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
     flanges
 }
 
-/// The reading of the lanes that hold the object `source`. The bend, the bend
-/// block and the pick points stay where those lanes agree. The bend children
-/// are the ones every such lane names, in the stream order of the first lane.
+/// The reading of the lanes that hold the object `source`. The bend block and
+/// the pick points stay where those lanes agree on that field. The bend stays
+/// where every such lane names the same one child. The bend children are the
+/// ones every such lane names, in the stream order of the first lane.
 fn agreed(
     lanes: &[FeatureInputLane],
     source: u32,
@@ -177,14 +179,16 @@ fn agreed(
     let Some((first, rest)) = readings.split_first() else {
         return Reading::default();
     };
-    let same_block = rest.iter().all(|other| {
-        other.bend == first.bend && other.form == first.form && other.picks == first.picks
-    });
-    let (bend, form, picks) = if same_block {
-        (first.bend.clone(), first.form, first.picks)
-    } else {
-        (None, None, None)
-    };
+    let form = rest
+        .iter()
+        .all(|other| other.form == first.form)
+        .then_some(first.form)
+        .flatten();
+    let picks = rest
+        .iter()
+        .all(|other| other.picks == first.picks)
+        .then_some(first.picks)
+        .flatten();
     let bends = first
         .bends
         .iter()
@@ -193,11 +197,13 @@ fn agreed(
                 .all(|other| other.bends.iter().any(|named| named == *child))
         })
         .cloned()
-        .collect();
+        .collect::<Vec<_>>();
+    let children_disagree = rest.iter().any(|other| other.bends != first.bends);
+    let bend = (!children_disagree && bends.len() == 1).then(|| bends[0].clone());
     Reading {
         bend,
         bends,
-        children_disagree: rest.iter().any(|other| other.bends != first.bends),
+        children_disagree,
         form,
         picks,
     }

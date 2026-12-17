@@ -3622,16 +3622,11 @@ pub(super) fn component_profile_placed_record_at(
     sources.next().is_none().then_some(source)
 }
 
-/// Whether a component source record at the short-prefix placement starts
-/// a child prefix in `start..end` of `payload`.
-pub(super) fn holds_short_component_source(payload: &[u8], start: usize, end: usize) -> bool {
-    let Some(scoped) = payload.get(..end) else {
-        return false;
-    };
-    (start..end).any(|prefix| {
-        component_profile_placed_record_at(scoped, prefix)
-            .is_some_and(|(_, _, at)| at == placement::SHORT_SOURCE)
-    })
+/// Whether the child prefix at `prefix` places its one complete source record
+/// at prefix +41.
+pub(super) fn short_component_source_at(payload: &[u8], prefix: usize) -> bool {
+    component_profile_placed_record_at(payload, prefix)
+        .is_some_and(|(_, _, at)| at == placement::SHORT_SOURCE)
 }
 
 pub(super) fn component_profile_path_record_at(

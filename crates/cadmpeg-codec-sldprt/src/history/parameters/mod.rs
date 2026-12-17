@@ -327,7 +327,7 @@ pub(crate) fn sheet_thickness_name(feature: &Feature) -> Option<&str> {
 
 /// Whether `name` is a numbered dimension name: `D`, digits, and an optional
 /// `_` and digits.
-fn numbered_dimension(name: &str) -> bool {
+pub(crate) fn numbered_dimension(name: &str) -> bool {
     let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
     name.strip_prefix('D')
         .is_some_and(|rest| match rest.split_once('_') {

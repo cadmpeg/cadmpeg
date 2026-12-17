@@ -318,6 +318,8 @@ pub(crate) enum SldprtLossCode {
     FeatureInputArchiveVersionUnstated,
     FeatureBoundingBoxBodyListNative,
     FeatureDetailCabinetTailUnresolved,
+    /// A scale tail states a body list the interval reader leaves unread.
+    FeatureScaleBodiesUnread,
     /// Multiple walked scale objects carry the same name.
     FeatureScaleNameDuplicate,
     FeatureArchiveLayoutAssumed,
@@ -839,8 +841,9 @@ pub(crate) enum SldprtLossCode {
     /// Hole positions at which the stored solid shows no face of the hole.
     /// Every point of the position sketch stays a position.
     DesignHolePositionsWitnessed,
-    /// Holes whose position sketch holds point records of point type 8, read
-    /// as no positions of the hole.
+    /// Holes whose position sketch holds point records of point type 8, or
+    /// point records of selector 0 and point type 0 that the design leaves
+    /// out, read as no positions of the hole.
     DesignHolePointTypeAssumed,
     /// Pattern seeds named by the copy identities of their faces. The roster
     /// can lack seeds and can name features that are not seeds.
@@ -875,15 +878,17 @@ pub(crate) enum SldprtLossCode {
     DesignSketchRelationSinglePoint,
     /// Sketch points, curves and text records that state a helper (a text's
     /// record, a point record with selector bit 0 set, a line, arc or circle
-    /// record of selector 1, 5 or 13, or a point record of type 2, 6, 8 or
-    /// 19), and the points the decoder derived on such records, that the
-    /// design leaves out: no profile loop uses them, no feature or name names
-    /// them, every relation that names them has no value and names only
-    /// helpers that leave, and no curve that stays ends or centres on them. A
-    /// point of type 6 or 8 also stays where an operation that keeps the type
-    /// picks its whole sketch, and a helper curve where a rib, a sweep, a
-    /// sheet metal flange or an operation with a thin-wall or sheet result
-    /// does.
+    /// record of selector 1, 5 or 13, a point record of type 2, 6, 8 or 19,
+    /// or a point record of selector 0 and point type 0), and the points the
+    /// decoder derived on such records, that the design leaves out. A point
+    /// record of selector 0 and point type 0 leaves even where a curve that
+    /// stays ends or centres on it. Every other helper leaves where no
+    /// profile loop uses it, no feature or name names it, every relation that
+    /// names it has no value and names only helpers that leave, and no curve
+    /// that stays ends or centres on it. A point of type 6 or 8 also stays
+    /// where an operation that keeps the type picks its whole sketch, and a
+    /// helper curve where a rib, a sweep, a sheet metal flange or an
+    /// operation with a thin-wall or sheet result does.
     DesignSketchHelperLeftOut,
     /// Sketch curves that repeat a curve record of the same sketch: a state
     /// `0` record that repeats a state `1` curve record, where the design
@@ -1073,6 +1078,7 @@ impl SldprtLossCode {
             Self::FeatureInputSupportFaceRetained => "feature.input-support-face-retained",
             Self::FeatureBoundingBoxBodyListNative => "feature.bounding-box-body-list-native",
             Self::FeatureArchiveLayoutAssumed => "feature.archive-layout-assumed",
+            Self::FeatureScaleBodiesUnread => "feature.scale-bodies-unread",
             Self::FeatureScaleNameDuplicate => "feature.scale-name-duplicate",
             Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
@@ -1481,6 +1487,7 @@ impl SldprtLossCode {
             | Self::FeatureInputObjectUnbound
             | Self::FeatureBoundingBoxBodyListNative
             | Self::FeatureArchiveLayoutAssumed
+            | Self::FeatureScaleBodiesUnread
             | Self::FeatureScaleNameDuplicate
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
@@ -1992,6 +1999,7 @@ impl SldprtLossCode {
             | Self::FeatureInputObjectUnbound
             | Self::FeatureBoundingBoxBodyListNative
             | Self::FeatureArchiveLayoutAssumed
+            | Self::FeatureScaleBodiesUnread
             | Self::FeatureScaleNameDuplicate
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
@@ -2299,6 +2307,7 @@ mod tests {
                 "feature.input-archive-version-unstated",
                 "feature.bounding-box-body-list-native",
                 "feature.detail-cabinet-tail-unresolved",
+                "feature.scale-bodies-unread",
                 "feature.scale-name-duplicate",
                 "feature.archive-layout-assumed",
                 "feature.blend-edge-generator-unstated",
