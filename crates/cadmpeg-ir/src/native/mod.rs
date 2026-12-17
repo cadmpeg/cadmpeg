@@ -1044,14 +1044,63 @@ fn arena_name(name: &str) -> Result<NonBlankString, NativeConvertError> {
     NonBlankString::new(name).ok_or_else(|| NativeConvertError::BlankArena(name.to_owned()))
 }
 
+impl crate::document::records::RecordWeight for NativeRecord {
+    const HEAVY: bool = false;
+}
+
+const NATIVE_HEAVY_ARENA_BYTES: usize = 256 * 1024;
+
+struct ParallelNativeArena<'a>(&'a [NativeRecord]);
+
+impl Serialize for ParallelNativeArena<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let heavy = self.0.len() >= 4
+            && self.0.len() < 256
+            && self.0.iter().map(|record| record.text.len()).sum::<usize>()
+                >= NATIVE_HEAVY_ARENA_BYTES;
+        if heavy {
+            crate::document::records::heavy_records(self.0, serializer)
+        } else {
+            crate::document::records::records(self.0, serializer)
+        }
+    }
+}
+
+struct ParallelNativeRefArena<'a>(&'a [&'a NativeRecord]);
+
+impl Serialize for ParallelNativeRefArena<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let heavy = self.0.len() >= 4
+            && self.0.len() < 256
+            && self.0.iter().map(|record| record.text.len()).sum::<usize>()
+                >= NATIVE_HEAVY_ARENA_BYTES;
+        if heavy {
+            crate::document::records::heavy_records(self.0, serializer)
+        } else {
+            crate::document::records::records(self.0, serializer)
+        }
+    }
+}
+
 /// Source-format arena collection.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
 pub struct NativeNamespace {
     /// Record arenas keyed by stable arena name.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     arenas: BTreeMap<NonBlankString, Vec<NativeRecord>>,
+}
+
+impl Serialize for NativeNamespace {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(self.arenas.len()))?;
+        for (name, records) in &self.arenas {
+            map.serialize_entry(name, &ParallelNativeArena(records))?;
+        }
+        map.end()
+    }
 }
 
 pub(crate) fn sort_records(records: &mut [NativeRecord]) {
@@ -1389,11 +1438,30 @@ impl NativeNamespace {
 }
 
 /// Source-format native records borrowed in canonical identity order.
-#[derive(Serialize)]
-#[serde(transparent)]
 pub(crate) struct SortedNative<'a>(
     BTreeMap<&'a CodecId, BTreeMap<&'a NonBlankString, Vec<&'a NativeRecord>>>,
 );
+
+impl Serialize for SortedNative<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        struct SortedNamespace<'a>(&'a BTreeMap<&'a NonBlankString, Vec<&'a NativeRecord>>);
+        impl Serialize for SortedNamespace<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let mut map = serializer.serialize_map(Some(self.0.len()))?;
+                for (name, records) in self.0 {
+                    map.serialize_entry(name, &ParallelNativeRefArena(records))?;
+                }
+                map.end()
+            }
+        }
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (codec, arenas) in &self.0 {
+            map.serialize_entry(codec, &SortedNamespace(arenas))?;
+        }
+        map.end()
+    }
+}
 
 /// Native records grouped by the codec id of their namespace.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1791,5 +1859,81 @@ mod parallel_tests {
         let serial = run(1, 256, 4096, &values);
         assert!(serial.1.is_err() && serial.2.is_none());
         assert_eq!(serial, run(4, 256, 4096, &values));
+    }
+
+    #[test]
+    fn parallel_native_and_sorted_native_json_byte_identical_1t_vs_16t() {
+        struct SerializationShim<'a> {
+            records: &'a [NativeRecord],
+            heavy: bool,
+            workers: usize,
+        }
+        impl Serialize for SerializationShim<'_> {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                if self.heavy {
+                    crate::document::records::heavy_records_for_test(self.records, s, self.workers)
+                } else {
+                    crate::document::records::records_with_standard_for_test(
+                        self.records,
+                        s,
+                        self.workers,
+                    )
+                }
+            }
+        }
+
+        let mut ns = NativeNamespace::default();
+        let payload = "x".repeat(48 * 1024);
+        let heavy_rows: Vec<_> = (0..8)
+            .map(|idx| cadmpeg_core::json!({"id": format!("test:model:state#{idx:04}"), "payload": payload}))
+            .collect();
+        ns.set_arena(&test_ctx(), "states", &heavy_rows).unwrap();
+        let small_rows: Vec<_> = (0..300)
+            .map(|idx| cadmpeg_core::json!({"id": format!("test:model:item#{idx:04}"), "n": idx}))
+            .collect();
+        ns.set_arena(&test_ctx(), "items", &small_rows).unwrap();
+
+        let ns_json = serde_json::to_string(&ns).unwrap();
+        let states_1t = serde_json::to_string(&SerializationShim {
+            records: &ns.arenas()["states"],
+            heavy: true,
+            workers: 1,
+        })
+        .unwrap();
+        let states_16t = serde_json::to_string(&SerializationShim {
+            records: &ns.arenas()["states"],
+            heavy: true,
+            workers: 16,
+        })
+        .unwrap();
+        assert_eq!(states_1t, states_16t);
+
+        let items_1t = serde_json::to_string(&SerializationShim {
+            records: &ns.arenas()["items"],
+            heavy: false,
+            workers: 1,
+        })
+        .unwrap();
+        let items_16t = serde_json::to_string(&SerializationShim {
+            records: &ns.arenas()["items"],
+            heavy: false,
+            workers: 16,
+        })
+        .unwrap();
+        assert_eq!(items_1t, items_16t);
+        assert!(ns_json.contains(&states_1t) && ns_json.contains(&items_1t));
+
+        let mut sorted = BTreeMap::new();
+        let mut arena_map = BTreeMap::new();
+        let states_name = NonBlankString::new("states".to_owned()).unwrap();
+        let items_name = NonBlankString::new("items".to_owned()).unwrap();
+        arena_map.insert(&states_name, ns.arenas()["states"].iter().collect());
+        arena_map.insert(&items_name, ns.arenas()["items"].iter().collect());
+        let codec_id = CodecId::new("test".to_owned()).unwrap();
+        sorted.insert(&codec_id, arena_map);
+        let sorted_json = serde_json::to_string(&SortedNative(sorted)).unwrap();
+        let mut wrapped = BTreeMap::new();
+        wrapped.insert(&codec_id, &ns);
+        assert_eq!(sorted_json, serde_json::to_string(&wrapped).unwrap());
     }
 }

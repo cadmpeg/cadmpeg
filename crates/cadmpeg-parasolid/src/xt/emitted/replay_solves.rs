@@ -8,6 +8,7 @@
 //! whose recorded operations the decode would refuse runs again. The decoded
 //! output, losses and resource charges do not change.
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{
@@ -24,7 +25,7 @@ use cadmpeg_ir::geometry::nurbs::{
 };
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::Point3;
@@ -32,6 +33,8 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::OrthonormalFrame3;
 
 use crate::xt::carrier::geometry_work::projections::Projections;
+use crate::xt::carrier::intersection::SupportUv;
+use crate::xt::carrier::nurbs::Parsed as ParsedNurbs;
 use crate::xt::emitted::blend_fit::{self, BlendFit, FitFailure, KeyAliases, Side, SolvedSpines};
 use crate::xt::emitted::blend_surface::{self, BlendCache, BlendInputs, SolvedBlend, StretchFit};
 use crate::xt::emitted::carrier::{self};
@@ -49,12 +52,17 @@ type ChartEdgeRange = ([f64; 2], bool, f64);
 const CACHE_BYTES: u64 = 16 * 1024 * 1024;
 const CACHE_ENTRIES: usize = 4096;
 const FIT_CACHE_BYTES: u64 = 24 * 1024 * 1024;
-const STRETCH_CACHE_BYTES: u64 = 16 * 1024 * 1024;
+const STRETCH_CACHE_BYTES: u64 = 8 * 1024 * 1024;
 const EDGE_CACHE_BYTES: u64 = 24 * 1024 * 1024;
 const GEOMETRY_CACHE_ENTRIES: usize = 32_768;
-const COMPACT_EDGE_BYTES: u64 = 16 * 1024 * 1024;
-const COMPACT_EDGE_ENTRIES: usize = 16_384;
+const COMPACT_EDGE_BYTES: u64 = 8 * 1024 * 1024;
+const COMPACT_EDGE_ENTRIES: usize = 8_192;
 const COMPACT_CACHE_ENTRIES: usize = 65_536;
+const PARSED_NURBS_CACHE_BYTES: u64 = 1024 * 1024;
+const PARSED_NURBS_CACHE_ENTRIES: usize = 512;
+const SUPPORT_UV_MEMO_BYTES: u64 = 1024 * 1024;
+const SUPPORT_UV_MEMO_ENTRIES: usize = 2048;
+#[cfg(test)]
 const KEY_WORDS: usize = 32 * 1024;
 
 /// The exact solves the decodes of one site's saved states share.
@@ -77,9 +85,9 @@ struct SharedSolves {
     blend_workers: AtomicUsize,
     projections: Arc<Projections>,
     spines: SolvedSpines,
-    sections: RwLock<Memo<Option<SolvedBlend>, CompactInputKey>>,
+    sections: RwLock<Memo<Option<Arc<SolvedBlend>>, CompactInputKey>>,
     rolling: RwLock<Memo<Result<BlendFit, FitFailure>, CompactInputKey>>,
-    charts: RwLock<Memo<Option<RefinedChart>, CompactInputKey>>,
+    charts: RwLock<Memo<Option<Arc<RefinedChart>>, CompactInputKey>>,
     /// The budget of the blend and chart fits. The other solves have their
     /// own budget, so the edges that a state solves before its blend faces
     /// cannot take the entries of the fits.
@@ -88,13 +96,14 @@ struct SharedSolves {
     /// changed its boundary misses its section fit and can still span the
     /// stretch an earlier state fitted. These entries hold the surfaces of
     /// the section fits again, so they have their own budget.
-    stretches: RwLock<Memo<Option<BlendCache>, CompactInputKey>>,
+    stretches: RwLock<Memo<Option<Arc<BlendCache>>, CompactInputKey>>,
     stretch_fits: Budget,
     covers: RwLock<Memo<Option<bool>, CompactInputKey>>,
     vertex_misses: RwLock<Memo<Option<f64>, CompactInputKey>>,
     chart_ranges: RwLock<Memo<Option<ChartEdgeRange>, CompactInputKey>>,
     edge_pcurves: RwLock<Memo<Result<NurbsPcurveResolution, NurbsError>, CompactInputKey>>,
     surface_curves: RwLock<Memo<Option<NurbsCurve>, CompactInputKey>>,
+    blend_pcurves: RwLock<Memo<Option<Arc<PcurveGeometry>>, CompactInputKey>>,
     edges: Budget,
     curve_parameters: RwLock<Memo<InverseResolution<f64>, CompactInputKey>>,
     surface_residuals: RwLock<Memo<Option<f64>, CompactInputKey>>,
@@ -106,7 +115,12 @@ struct SharedSolves {
     restate_edges: RestateEdgeMemo,
     restate_pcurves: RestatePcurveMemo,
     restate_budget: Budget,
+    parsed_nurbs: RwLock<Memo<Arc<ParsedNurbs>, CompactInputKey>>,
+    parsed_nurbs_budget: Budget,
+    intersection_support_uvs: RwLock<Memo<(SupportUv, usize), CompactInputKey>>,
+    intersection_support_uv_budget: Budget,
     waiting_flights: Arc<AtomicUsize>,
+    fin_dispatch_shift: AtomicUsize,
     compact_state: AtomicU64,
     compact_min_active: AtomicU64,
     next_state_ordinal: AtomicU64,
@@ -130,6 +144,7 @@ impl Default for SharedSolves {
             chart_ranges: RwLock::default(),
             edge_pcurves: RwLock::default(),
             surface_curves: RwLock::default(),
+            blend_pcurves: RwLock::default(),
             edges: Budget::with_caps(EDGE_CACHE_BYTES, GEOMETRY_CACHE_ENTRIES),
             curve_parameters: RwLock::default(),
             surface_residuals: RwLock::default(),
@@ -137,11 +152,22 @@ impl Default for SharedSolves {
             support_deviations: RwLock::default(),
             support_endpoint_checks: RwLock::default(),
             fin_endpoints: RwLock::default(),
-            fin_budget: Budget::with_caps(8 * 1024 * 1024, 16_384),
+            fin_budget: Budget::with_caps(2 * 1024 * 1024, 4_096),
             restate_edges: RwLock::default(),
             restate_pcurves: RwLock::default(),
-            restate_budget: Budget::with_caps(4 * 1024 * 1024, 8_192),
+            restate_budget: Budget::with_caps(2 * 1024 * 1024, 4_096),
+            parsed_nurbs: RwLock::default(),
+            parsed_nurbs_budget: Budget::with_caps(
+                PARSED_NURBS_CACHE_BYTES,
+                PARSED_NURBS_CACHE_ENTRIES,
+            ),
+            intersection_support_uvs: RwLock::default(),
+            intersection_support_uv_budget: Budget::with_caps(
+                SUPPORT_UV_MEMO_BYTES,
+                SUPPORT_UV_MEMO_ENTRIES,
+            ),
             waiting_flights: Arc::default(),
+            fin_dispatch_shift: AtomicUsize::default(),
             compact_state: AtomicU64::default(),
             compact_min_active: AtomicU64::default(),
             next_state_ordinal: AtomicU64::default(),
@@ -160,10 +186,10 @@ pub struct StateBaseline {
     marks: HashMap<u32, usize, FastBuildHasher>,
     #[cfg(test)]
     changes: HashMap<u32, Vec<usize>, FastBuildHasher>,
-    faces: RwLock<Memo<FaceFit, CompactInputKey>>,
+    faces: RwLock<Memo<Arc<FaceFit>, CompactInputKey>>,
     rails: RwLock<Memo<Option<usize>, CompactInputKey>>,
     rail_budget: Budget,
-    charts: RwLock<Memo<Option<RefinedChart>, CompactInputKey>>,
+    charts: RwLock<Memo<Option<Arc<RefinedChart>>, CompactInputKey>>,
     budget: Budget,
 }
 
@@ -253,15 +279,16 @@ impl StateVersion {
         ctx: &DecodeContext<'_>,
         key: Option<CompactInputKey>,
         run: impl FnOnce() -> Result<FaceFit, CodecError>,
-    ) -> Result<FaceFit, CodecError> {
+    ) -> Result<Arc<FaceFit>, CodecError> {
         use super::project::site::{BlendCacheIssue, BlendUnsolved};
         let baseline = &self.baseline;
         baseline.budget.solve_with_wait(
             (ctx, Some(&self.waiting)),
             (&[&baseline.faces, &baseline.charts], &baseline.faces),
             key,
-            run,
-            |(fit, issue)| {
+            || run().map(Arc::new),
+            |fit| {
+                let (fit, issue) = fit.as_ref();
                 let extra = match issue {
                     Some(BlendCacheIssue::Unsolved {
                         why: BlendUnsolved::RollingFit { rolling, .. },
@@ -275,20 +302,56 @@ impl StateVersion {
         )
     }
 
-    pub(super) fn chart(
+    pub(super) fn chart_arc(
         &self,
         ctx: &DecodeContext<'_>,
         key: Option<CompactInputKey>,
-        run: impl FnOnce() -> Result<Option<RefinedChart>, CodecError>,
-    ) -> Result<Option<RefinedChart>, CodecError> {
+        run: impl FnOnce() -> Result<Option<Arc<RefinedChart>>, CodecError>,
+    ) -> Result<Option<Arc<RefinedChart>>, CodecError> {
         let baseline = &self.baseline;
         baseline.budget.solve_with_wait(
             (ctx, Some(&self.waiting)),
             (&[&baseline.faces, &baseline.charts], &baseline.charts),
             key,
             run,
-            |chart| chart_bytes(chart.as_ref()),
+            |chart| chart_bytes(chart.as_deref()),
         )
+    }
+
+    pub(super) fn is_face_cached(&self, key: Option<&CompactInputKey>) -> bool {
+        key.is_some_and(|key| read_lock(&self.baseline.faces).entries.contains_key(key))
+    }
+
+    pub(super) fn is_face_running(&self, key: Option<&CompactInputKey>) -> bool {
+        key.is_some_and(|key| {
+            read_lock(&self.baseline.faces)
+                .running
+                .get(key)
+                .is_some_and(|flight| flight.runner != std::thread::current().id())
+        })
+    }
+
+    pub(super) fn is_chart_cached(&self, key: Option<&CompactInputKey>) -> bool {
+        key.is_some_and(|key| read_lock(&self.baseline.charts).entries.contains_key(key))
+    }
+
+    pub(super) fn is_chart_running(&self, key: Option<&CompactInputKey>) -> bool {
+        key.is_some_and(|key| {
+            read_lock(&self.baseline.charts)
+                .running
+                .get(key)
+                .is_some_and(|flight| flight.runner != std::thread::current().id())
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn chart(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: Option<CompactInputKey>,
+        run: impl FnOnce() -> Result<Option<RefinedChart>, CodecError>,
+    ) -> Result<Option<Arc<RefinedChart>>, CodecError> {
+        self.chart_arc(ctx, key, || run().map(|chart| chart.map(Arc::new)))
     }
 }
 
@@ -353,7 +416,7 @@ impl MemoKey for InputKey {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct CompactInputKey {
     words: u64,
     digest: [u64; 4],
@@ -889,6 +952,19 @@ impl ReplaySolves {
             .map(MemoHit)
     }
 
+    pub(crate) fn next_fin_dispatch_shift(&self) -> usize {
+        self.shared
+            .fin_dispatch_shift
+            .fetch_add(1, Ordering::Relaxed)
+    }
+
+    pub(crate) fn is_fin_endpoint_running(&self, key: &CompactInputKey) -> bool {
+        read_lock(&self.shared.fin_endpoints)
+            .running
+            .get(key)
+            .is_some_and(|flight| flight.runner != std::thread::current().id())
+    }
+
     pub(crate) fn fin_endpoint(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1116,6 +1192,8 @@ impl ReplaySolves {
             &self.shared.fin_budget,
             &self.shared.restate_budget,
             &self.shared.compact_edges,
+            &self.shared.parsed_nurbs_budget,
+            &self.shared.intersection_support_uv_budget,
         ] {
             budget.state.fetch_max(ordinal, Ordering::Relaxed);
             budget.min_active.store(min_active, Ordering::Relaxed);
@@ -1145,6 +1223,8 @@ impl ReplaySolves {
             &self.shared.fin_budget,
             &self.shared.restate_budget,
             &self.shared.compact_edges,
+            &self.shared.parsed_nurbs_budget,
+            &self.shared.intersection_support_uv_budget,
         ] {
             budget.min_active.store(min_active, Ordering::Relaxed);
         }
@@ -1180,12 +1260,13 @@ impl ReplaySolves {
         run: impl FnOnce() -> Result<T, CodecError>,
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
     ) -> Result<T, CodecError> {
-        let group: [&dyn Generations; 5] = [
+        let group: [&dyn Generations; 6] = [
             &self.shared.covers,
             &self.shared.vertex_misses,
             &self.shared.chart_ranges,
             &self.shared.edge_pcurves,
             &self.shared.surface_curves,
+            &self.shared.blend_pcurves,
         ];
         self.shared
             .edges
@@ -1267,21 +1348,23 @@ impl ReplaySolves {
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
         inputs: &BlendInputs<'_>,
-    ) -> Result<Option<SolvedBlend>, CodecError> {
+    ) -> Result<Option<Arc<SolvedBlend>>, CodecError> {
         let run = || {
             blend_surface::solve(ctx, inputs, |stretch, fit| {
-                Self::fit_stretch(solves, ctx, inputs, stretch, fit)
+                Self::fit_stretch(solves, ctx, inputs, stretch, fit).map(|cached| {
+                    cached.map(|arc| Arc::try_unwrap(arc).unwrap_or_else(|arc| (*arc).clone()))
+                })
             })
         };
         let Some(solves) = solves else {
-            return run();
+            return run().map(|solved| solved.map(Arc::new));
         };
         solves.fit(
             ctx,
             &solves.shared.sections,
             CompactInputKey::from_blend_inputs(inputs),
-            run,
-            |fit| surface_bytes(fit.as_ref().map(|fit| &fit.cache.surface)),
+            || run().map(|solved| solved.map(Arc::new)),
+            |fit| surface_bytes(fit.as_deref().map(|fit| &fit.cache.surface)),
         )
     }
 
@@ -1291,9 +1374,9 @@ impl ReplaySolves {
         inputs: &BlendInputs<'_>,
         stretch: blend_surface::SpineExtent,
         fit: &dyn Fn() -> StretchFit,
-    ) -> StretchFit {
+    ) -> Result<Option<Arc<BlendCache>>, CodecError> {
         let Some(solves) = solves else {
-            return fit();
+            return fit().map(|cache| cache.map(Arc::new));
         };
         let key = (|| {
             let mut key = CompactInputKey::default();
@@ -1311,8 +1394,8 @@ impl ReplaySolves {
             &[&solves.shared.stretches],
             &solves.shared.stretches,
             key,
-            fit,
-            |cache| surface_bytes(cache.as_ref().map(|cache| &cache.surface)),
+            || fit().map(|cache| cache.map(Arc::new)),
+            |cache| surface_bytes(cache.as_deref().map(|cache| &cache.surface)),
         )
     }
 
@@ -1354,21 +1437,22 @@ impl ReplaySolves {
         )
     }
 
-    /// The chart [`chart_refine::refine`] gives, reused from an earlier
-    /// state where `solves` holds it.
+    /// The chart [`chart_refine::refine_with_feet`] gives, reused from an
+    /// earlier state where `solves` holds it.
     ///
     /// # Errors
     ///
     /// Propagates an evaluator's resource refusal.
-    pub(crate) fn refine_chart(
+    pub(crate) fn refine_chart_with_feet(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
         chart: &CurveGeometry,
         supports: [Support<'_, '_, '_>; 2],
-    ) -> Result<Option<RefinedChart>, CodecError> {
-        let run = || chart_refine::refine(ctx, chart, supports);
+        first_feet: chart_refine::InitialSupportFeet,
+    ) -> Result<Option<Arc<RefinedChart>>, CodecError> {
+        let run = || chart_refine::refine_with_feet(ctx, chart, supports, first_feet);
         let Some(solves) = solves else {
-            return run();
+            return run().map(|refined| refined.map(Arc::new));
         };
         let key = (|| {
             let mut key = CompactInputKey::default();
@@ -1377,9 +1461,186 @@ impl ReplaySolves {
             key.chart_supports(supports)?;
             Some(key)
         })();
-        solves.fit(ctx, &solves.shared.charts, key, run, |chart| {
-            chart_bytes(chart.as_ref())
+        solves.fit(
+            ctx,
+            &solves.shared.charts,
+            key,
+            || run().map(|refined| refined.map(Arc::new)),
+            |chart| chart_bytes(chart.as_deref()),
+        )
+    }
+
+    /// Reuse a refined chart (or `None` when stored chord accuracy already holds)
+    /// across equal keys on the site's shared chart memo even when no baseline version
+    /// is bound (e.g. a single-state decode with repeated geometry).
+    pub(crate) fn chart_arc_shared(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: Option<CompactInputKey>,
+        run: impl FnOnce() -> Result<Option<Arc<RefinedChart>>, CodecError>,
+    ) -> Result<Option<Arc<RefinedChart>>, CodecError> {
+        let key = key.and_then(|mut k| {
+            k.add([1].into_iter())?;
+            Some(k)
+        });
+        self.fit(ctx, &self.shared.charts, key, run, |chart| {
+            chart_bytes(chart.as_deref())
         })
+    }
+
+    pub(crate) fn pcurve_on_cache(
+        &self,
+        ctx: &DecodeContext<'_>,
+        (chart, geometry, cache, allowed, ends): (
+            &CurveGeometry,
+            &PcurveGeometry,
+            &NurbsSurface,
+            f64,
+            Option<[Point3; 2]>,
+        ),
+        run: impl FnOnce() -> Result<Option<PcurveGeometry>, CodecError>,
+    ) -> Result<Option<Arc<PcurveGeometry>>, CodecError> {
+        let key = (|| {
+            let mut key = CompactInputKey::default();
+            key.curve(chart)?;
+            key.pcurve(geometry)?;
+            key.nurbs_surface(cache)?;
+            key.numbers(&[allowed])?;
+            match ends {
+                Some(ends) => {
+                    key.add([1].into_iter())?;
+                    key.points(&ends)?;
+                }
+                None => key.add([0].into_iter())?,
+            }
+            Some(key)
+        })();
+        self.edge(
+            ctx,
+            &self.shared.blend_pcurves,
+            key,
+            || run().map(|pcurve| pcurve.map(Arc::new)),
+            |pcurve| pcurve.as_deref().map_or(Some(0), pcurve_bytes),
+        )
+    }
+
+    pub(crate) fn parsed_nurbs(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: Option<CompactInputKey>,
+        run: impl FnOnce() -> ParsedNurbs,
+    ) -> Arc<ParsedNurbs> {
+        let Ok(parsed) = self.shared.parsed_nurbs_budget.solve(
+            ctx,
+            &[&self.shared.parsed_nurbs],
+            &self.shared.parsed_nurbs,
+            key,
+            || Ok::<_, std::convert::Infallible>(Arc::new(run())),
+            |parsed| {
+                let mut total = 0_u64;
+                for surface in &parsed.surfaces {
+                    if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) =
+                        &surface.geometry
+                    {
+                        total = total.checked_add(surface_bytes(Some(nurbs))?)?;
+                    }
+                }
+                for curve in &parsed.curves {
+                    if let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) =
+                        &curve.geometry
+                    {
+                        total = total.checked_add(curve_bytes(Some(nurbs))?)?;
+                    }
+                }
+                total.checked_add(u64_from_index(parsed.pcurves.len() * 128))
+            },
+        );
+        parsed
+    }
+
+    pub(crate) fn lookup_intersection_support_uv(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: &CompactInputKey,
+        can_charge: impl FnOnce(usize) -> bool,
+    ) -> Option<(SupportUv, usize)> {
+        if ctx.resource_refusal().is_some() {
+            return None;
+        }
+        let state = self
+            .shared
+            .intersection_support_uv_budget
+            .state
+            .load(Ordering::Relaxed);
+        let hit = read_lock(&self.shared.intersection_support_uvs)
+            .entries
+            .get(key)
+            .map(|entry| {
+                entry.used.store(state, Ordering::Relaxed);
+                (entry.result.clone(), Arc::clone(&entry.trace))
+            });
+        hit.and_then(|((uv, work_used), trace)| {
+            (can_charge(work_used) && ctx.accept_trace(&trace)).then_some((uv, work_used))
+        })
+    }
+
+    pub(crate) fn store_intersection_support_uv(
+        &self,
+        ctx: &DecodeContext<'_>,
+        mut key: CompactInputKey,
+        result: (SupportUv, usize),
+        trace: DecodeTrace,
+    ) {
+        if ctx.resource_refusal().is_some() {
+            return;
+        }
+        let state = self
+            .shared
+            .intersection_support_uv_budget
+            .state
+            .load(Ordering::Relaxed);
+        let trace = Arc::new(trace);
+        key.shrink_storage();
+        let count: usize = result
+            .0
+            .iter()
+            .flatten()
+            .map(|lane| lane.as_slice().len())
+            .sum();
+        let Some(entry_bytes) = count
+            .checked_mul(std::mem::size_of::<[f64; 2]>())
+            .map(u64_from_index)
+        else {
+            return;
+        };
+        let Some(bytes) = key
+            .key_bytes()
+            .checked_add(trace.retained_bytes_estimate())
+            .and_then(|sum| sum.checked_add(entry_bytes))
+        else {
+            return;
+        };
+        let mut held = lock(&self.shared.intersection_support_uv_budget.held);
+        if self.shared.intersection_support_uv_budget.make_room(
+            &mut held,
+            &[&self.shared.intersection_support_uvs],
+            bytes,
+        ) {
+            let mut memo = write_lock(&self.shared.intersection_support_uvs);
+            if !memo.entries.contains_key(&key) && memo.entries.try_reserve(1).is_ok() {
+                memo.entries.insert(
+                    key,
+                    Entry {
+                        result,
+                        trace,
+                        bytes,
+                        used: AtomicU64::new(state),
+                    },
+                );
+                held.bytes += bytes;
+                held.entries += 1;
+            }
+        }
     }
 
     /// Whether every point lies within `allowed` of `cache`, as
@@ -1978,24 +2239,47 @@ fn write_blend_inputs(key: &mut impl KeySink, inputs: &BlendInputs<'_>) -> Optio
     Some(())
 }
 
-impl KeySink for CompactInputKey {
-    fn clear(&mut self) {
-        *self = Self::default();
-    }
+type SurfaceDigestMap = HashMap<usize, (u64, [u64; 4]), FastBuildHasher>;
 
-    fn add(&mut self, words: impl ExactSizeIterator<Item = u64>) -> Option<()> {
-        let next_words = self.words.checked_add(u64_from_index(words.len()))?;
-        if next_words > u64_from_index(KEY_WORDS) {
-            return None;
-        }
-        self.words = next_words;
-        for word in words {
-            self.push_word(word);
-        }
-        Some(())
-    }
+thread_local! {
+    static SURFACE_DIGEST_CACHE: RefCell<Option<(usize, usize, SurfaceDigestMap)>> =
+        const { RefCell::new(None) };
+}
 
-    fn nurbs_surface(&mut self, surface: &NurbsSurface) -> Option<()> {
+pub(crate) struct SurfaceDigestScope {
+    active: bool,
+}
+
+impl SurfaceDigestScope {
+    pub(crate) fn for_surfaces(surfaces: &[Surface]) -> Self {
+        let range = surfaces.as_ptr_range();
+        let start = range.start.addr();
+        let end = range.end.addr();
+        let active = SURFACE_DIGEST_CACHE.with(|cell| {
+            let mut borrow = cell.borrow_mut();
+            if borrow.is_none() {
+                *borrow = Some((start, end, HashMap::with_hasher(FastBuildHasher::default())));
+                true
+            } else {
+                false
+            }
+        });
+        Self { active }
+    }
+}
+
+impl Drop for SurfaceDigestScope {
+    fn drop(&mut self) {
+        if self.active {
+            SURFACE_DIGEST_CACHE.with(|cell| {
+                *cell.borrow_mut() = None;
+            });
+        }
+    }
+}
+
+impl CompactInputKey {
+    fn nurbs_surface_raw(&mut self, surface: &NurbsSurface) -> Option<()> {
         self.add(
             [
                 u64::from(surface.u_degree()),
@@ -2034,6 +2318,49 @@ impl KeySink for CompactInputKey {
             }
         }
         Some(())
+    }
+}
+
+impl KeySink for CompactInputKey {
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    fn add(&mut self, words: impl ExactSizeIterator<Item = u64>) -> Option<()> {
+        let next_words = self.words.checked_add(u64_from_index(words.len()))?;
+        self.words = next_words;
+        for word in words {
+            self.push_word(word);
+        }
+        Some(())
+    }
+
+    fn nurbs_surface(&mut self, surface: &NurbsSurface) -> Option<()> {
+        let ptr = std::ptr::from_ref(surface).addr();
+        let cached = SURFACE_DIGEST_CACHE.with(|cell| {
+            let borrow = cell.borrow();
+            let (start, end, map) = borrow.as_ref()?;
+            (ptr >= *start && ptr < *end)
+                .then(|| map.get(&ptr).copied())
+                .flatten()
+        });
+        let (words, digest) = if let Some(hit) = cached {
+            hit
+        } else {
+            let mut sub = CompactInputKey::default();
+            sub.nurbs_surface_raw(surface)?;
+            let pair = (sub.words, sub.digest);
+            SURFACE_DIGEST_CACHE.with(|cell| {
+                let mut borrow = cell.borrow_mut();
+                if let Some((start, end, map)) = borrow.as_mut() {
+                    if ptr >= *start && ptr < *end {
+                        map.insert(ptr, pair);
+                    }
+                }
+            });
+            pair
+        };
+        self.add([words, digest[0], digest[1], digest[2], digest[3]].into_iter())
     }
 }
 

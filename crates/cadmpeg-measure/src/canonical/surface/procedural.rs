@@ -99,15 +99,16 @@ impl ProceduralChart<'_> {
         })
     }
 
-    /// The parameters of `point` refined from `start`, within `tolerance`.
-    fn refine(
+    /// The parameters of `point` refined from `start`, within `tolerance`,
+    /// together with the surface partials at the converged point.
+    fn refine_with_partials(
         &self,
         eval: &Eval<'_, '_>,
         point: Point3,
         start: [f64; 2],
         tolerance: f64,
-    ) -> Measure<Option<[f64; 2]>> {
-        let found = refine(
+    ) -> Measure<Option<([f64; 2], Partials)>> {
+        let found = refine_with_partials(
             &Chart::Procedural(*self),
             eval,
             point,
@@ -116,7 +117,11 @@ impl ProceduralChart<'_> {
             self.resolution(),
             None,
         )?;
-        Ok(found.and_then(|(uv, reached)| (reached.distance(point) <= tolerance).then_some(uv)))
+        Ok(found.and_then(|(uv, reached, partials)| {
+            (reached.distance(point) <= tolerance)
+                .then_some(partials.map(|partials| (uv, partials)))
+                .flatten()
+        }))
     }
 
     /// The parameters of a model point within `tolerance`: refined from
@@ -128,9 +133,22 @@ impl ProceduralChart<'_> {
         seed: Option<[f64; 2]>,
         tolerance: f64,
     ) -> Measure<Option<[f64; 2]>> {
+        Ok(self
+            .invert_with_partials(eval, point, seed, tolerance)?
+            .map(|(uv, _)| uv))
+    }
+
+    /// [`Self::invert`], also returning the surface partials at the converged point.
+    pub(crate) fn invert_with_partials(
+        &self,
+        eval: &Eval<'_, '_>,
+        point: Point3,
+        seed: Option<[f64; 2]>,
+        tolerance: f64,
+    ) -> Measure<Option<([f64; 2], Partials)>> {
         if let Some(seed) = seed {
-            if let Some(uv) = self.refine(eval, point, seed, tolerance)? {
-                return Ok(Some(uv));
+            if let Some(found) = self.refine_with_partials(eval, point, seed, tolerance)? {
+                return Ok(Some(found));
             }
         }
         let chart = Chart::Procedural(*self);
@@ -158,8 +176,8 @@ impl ProceduralChart<'_> {
         }
         starts.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (_, start) in starts.into_iter().take(MAX_PROCEDURAL_INVERSION_STARTS) {
-            if let Some(uv) = self.refine(eval, point, start, tolerance)? {
-                return Ok(Some(uv));
+            if let Some(found) = self.refine_with_partials(eval, point, start, tolerance)? {
+                return Ok(Some(found));
             }
         }
         Ok(None)
@@ -183,6 +201,25 @@ pub(super) fn refine(
     resolution: [f64; 2],
     slack: Option<f64>,
 ) -> Measure<Option<([f64; 2], Point3)>> {
+    Ok(
+        refine_with_partials(chart, eval, point, start, normalize, resolution, slack)?
+            .map(|(uv, reached, _)| (uv, reached)),
+    )
+}
+
+pub(super) type RefinedSurfacePoint = ([f64; 2], Point3, Option<Partials>);
+
+/// [`refine`], also returning the partials at the converged parameters when
+/// they were evaluated there.
+pub(super) fn refine_with_partials(
+    chart: &Chart<'_>,
+    eval: &Eval<'_, '_>,
+    point: Point3,
+    start: [f64; 2],
+    normalize: impl Fn([f64; 2]) -> [f64; 2],
+    resolution: [f64; 2],
+    slack: Option<f64>,
+) -> Measure<Option<RefinedSurfacePoint>> {
     let mut uv = normalize(start);
     let mut span_hint: Option<(usize, usize)> = None;
     let mut partials = match chart.partials_with_hint(eval, uv[0], uv[1], &mut span_hint) {
@@ -192,6 +229,7 @@ pub(super) fn refine(
     };
     let mut distance = partials.point.distance(point);
     let mut previous = f64::INFINITY;
+    let mut partials_valid = true;
     for _ in 0..MAX_PROCEDURAL_INVERSION_STEPS {
         let (Some(du), Some(dv)) = (
             FiniteVector3::new(partials.du),
@@ -234,6 +272,7 @@ pub(super) fn refine(
             }
             uv = next;
             partials.point = reached_point;
+            partials_valid = false;
             break;
         }
         let reached = match chart.partials_unless_with_hint(
@@ -256,5 +295,9 @@ pub(super) fn refine(
             break;
         }
     }
-    Ok(Some((uv, partials.point)))
+    Ok(Some((
+        uv,
+        partials.point,
+        partials_valid.then_some(partials),
+    )))
 }
