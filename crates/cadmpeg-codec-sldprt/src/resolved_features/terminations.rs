@@ -20,7 +20,6 @@ use crate::layout::extrusion_end_spec_header as end_spec;
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
-use cadmpeg_ir::design::options::BooleanOp;
 use std::collections::{HashMap, HashSet};
 
 const EPS_TERMINATIONS_ENRICH_HISTORY_EXTRUSION_TERMINATIONS_E9: f64 = 1.0e-9;
@@ -1020,7 +1019,6 @@ pub(crate) struct CombineSelection {
     pub(crate) target: String,
     /// The identifiers of the body path that names the last tool.
     pub(crate) tools: String,
-    pub(crate) operation: Option<BooleanOp>,
 }
 
 /// Add target and tool body paths carried by compact combine objects.
@@ -1036,20 +1034,10 @@ pub(crate) fn enrich_history_combine_selections(
         let Some(selection) = selections.get(&feature.id) else {
             continue;
         };
-        let operation = match selection.operation {
-            Some(BooleanOp::Join) => Some("Join"),
-            Some(BooleanOp::Cut) => Some("Cut"),
-            Some(BooleanOp::Intersect) => Some("Intersect"),
-            _ => None,
-        };
         for (key, value) in [
-            ("Target", Some(selection.target.as_str())),
-            ("Tools", Some(selection.tools.as_str())),
-            ("Operation", operation),
+            ("Target", selection.target.as_str()),
+            ("Tools", selection.tools.as_str()),
         ] {
-            let Some(value) = value else {
-                continue;
-            };
             if feature.properties.contains_key(key) {
                 continue;
             }
@@ -1116,7 +1104,6 @@ pub(crate) fn combine_selections(
             }
             let selection = match (first, last) {
                 (Some(target), Some(tools)) if target != tools && !ambiguous => {
-                    let operation = compact_combine_operation_at(&lane.native_payload, start);
                     let lane_key = lane
                         .id
                         .rsplit_once('#')
@@ -1124,7 +1111,6 @@ pub(crate) fn combine_selections(
                     Some(CombineSelection {
                         target: format!("sldprt:feature-input:body-path:{lane_key}:{target}"),
                         tools: format!("sldprt:feature-input:body-path:{lane_key}:{tools}"),
-                        operation,
                     })
                 }
                 _ => None,
@@ -1146,37 +1132,6 @@ pub(crate) fn combine_selections(
         })
         .collect();
     (selections, ambiguous_features.len())
-}
-
-fn compact_combine_operation_at(payload: &[u8], name_offset: usize) -> Option<BooleanOp> {
-    let name_prefix = payload.get(name_offset..name_offset.checked_add(5)?)?;
-    let name_token = View::u16_le_at(name_prefix, 0)?;
-    if !is_class_token(name_token) || name_prefix[2..] != [0xff, 0xfe, 0xff] {
-        return None;
-    }
-    let name_units = usize::from(*payload.get(name_offset.checked_add(5)?)?);
-    let operation = name_offset.checked_add(117usize.checked_add(name_units.checked_mul(2)?)?)?;
-    let operation_end = operation.checked_add(4)?;
-    let standard_tail = payload
-        .get(operation_end..operation_end.checked_add(10)?)
-        .is_some_and(|tail| tail == [0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]);
-    let alternate_tail = payload
-        .get(operation_end..operation_end.checked_add(6)?)
-        .is_some_and(|tail| tail == [0, 0, 0xff, 0xff, 0xff, 0xff]);
-    if payload
-        .get(operation - 12..operation)?
-        .iter()
-        .any(|byte| *byte != 0)
-        || !(standard_tail || alternate_tail)
-    {
-        return None;
-    }
-    match View::u32_le_at(payload, operation)? {
-        0 => Some(BooleanOp::Join),
-        1 => Some(BooleanOp::Cut),
-        2 => Some(BooleanOp::Intersect),
-        _ => None,
-    }
 }
 
 /// Add compact general-curve reference identities carried by solid sweeps.

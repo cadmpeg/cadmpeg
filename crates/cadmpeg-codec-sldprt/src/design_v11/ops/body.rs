@@ -112,7 +112,7 @@ pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
         .unwrap_or_else(|| reader.unread_picks("the tool bodies of a combine"));
     let op = match super::swept::source_boolean(reader.record) {
         Some(super::swept::SourceBoolean::Apply(op)) => Some(op),
-        _ => stored.and_then(|stored| stored.operation.clone()),
+        _ => None,
     };
     if op.is_none() {
         reader.unread("the combination of a combine");

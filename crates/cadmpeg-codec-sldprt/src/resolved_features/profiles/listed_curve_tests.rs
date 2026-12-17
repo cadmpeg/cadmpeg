@@ -586,30 +586,43 @@ fn unread_record_notes(losses: &[LossNote]) -> Vec<&str> {
 
 /// `docs/formats/sldprt.md` §2: a curve record with selector bit 0 set that
 /// no marker layout admits (here one with `ff ff ff ff 00 00 ff ff` at +5)
-/// gives no curve, and the projection names it in a loss.
+/// gives no curve. A line of selector `5` is a helper (§2.3), which no loss
+/// names; the projection names a line of selector `69` in a loss.
 #[test]
 fn an_unmarked_open_curve_record_is_charged() {
-    let (mut payload, curve) = sketch_with_line(0, 4, [0, 1], 0, 7);
-    let open = line(&mut payload, 0, 5, [1, 0], 0, 8);
-    payload[open + 5..open + 13].copy_from_slice(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0xff, 0xff]);
-    payload.extend_from_slice(&[0; 36]);
-    let (_, _, _, _, losses) = projection(payload, curve, None);
-    let notes = unread_record_notes(&losses);
-    assert_eq!(notes.len(), 1, "{notes:?}");
-    assert!(
-        notes[0].contains(&format!(
-            "at {open} (curve-index-selector-bit-0-unresolved)"
-        )),
-        "{}",
-        notes[0]
-    );
+    for (selector, charged) in [(5, false), (69, true)] {
+        let (mut payload, curve) = sketch_with_line(0, 4, [0, 1], 0, 7);
+        let open = line(&mut payload, 0, selector, [1, 0], 0, 8);
+        payload[open + 5..open + 13].copy_from_slice(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0xff, 0xff]);
+        payload.extend_from_slice(&[0; 36]);
+        let (_, _, _, _, losses) = projection(payload, curve, None);
+        let notes = unread_record_notes(&losses);
+        if !charged {
+            assert!(notes.is_empty(), "{notes:?}");
+            continue;
+        }
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(
+            notes[0].contains(&format!(
+                "at {open} (curve-index-selector-bit-0-unresolved)"
+            )),
+            "{}",
+            notes[0]
+        );
+    }
 }
 
 /// `docs/formats/sldprt.md` §2.3: after a 42-byte head the point records
 /// (kinds `3` and `2` at +13) and the line with selector bit 0 clear are
-/// read by position; the line with bit 0 set gives no curve and is charged.
+/// read by position; a line with bit 0 set gives no curve. A line of selector
+/// `69` is charged; one of selector `5` is a helper, which no loss names.
 #[test]
 fn a_short_head_sketch_reads_its_records_by_position() {
+    a_short_head_sketch_with_an_open_line(69, true);
+    a_short_head_sketch_with_an_open_line(5, false);
+}
+
+fn a_short_head_sketch_with_an_open_line(selector: u16, charged: bool) {
     let form = ShorterHead::Bytes42;
     let mut payload = vec![0; 7];
     sgsketch_header(&mut payload, 2);
@@ -617,7 +630,7 @@ fn a_short_head_sketch_reads_its_records_by_position() {
     shorter_point_record(&mut payload, form, 2, 4, [0.01, 0.0]);
     payload.extend_from_slice(&2u32.to_le_bytes());
     let curve = shorter_line_record(&mut payload, form, 4, [0, 1], 2);
-    let open = shorter_line_record(&mut payload, form, 5, [1, 0], 0);
+    let open = shorter_line_record(&mut payload, form, selector, [1, 0], 0);
     payload.extend_from_slice(&[0; 36]);
     let (kind, marker_id, entities, _, losses) = projection(payload, curve, None);
     assert_eq!(kind, SketchInputKind::LineOrCircle);
@@ -641,6 +654,10 @@ fn a_short_head_sketch_reads_its_records_by_position() {
         2
     );
     let notes = unread_record_notes(&losses);
+    if !charged {
+        assert!(notes.is_empty(), "{notes:?}");
+        return;
+    }
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert!(
         notes[0].contains(&format!(

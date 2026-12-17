@@ -1775,6 +1775,7 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         // The children reach the stream's end: the block has no tail.
         return Ok(V::from(kids));
     }
+    let hole_flag = hole_flag_without_input_word(reader, class, count)?;
     let mut word = reader.pu16(reader.p)?;
     if count != 0
         && reader.eq(reader.p, &[1, 0, 0, 0])
@@ -1784,13 +1785,14 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         reader.skip(4);
         word = 0;
     }
-    if count != 0 && word != 0 && word & 0x8000 == 0 {
+    if count != 0 && word != 0 && word & 0x8000 == 0 && hole_flag.is_none() {
         ftrlink(reader, &format!("{class} children"))?;
     }
     let inputs_end = reader.p;
-    let mut found = None;
+    let mut found = hole_flag.map(|_| HOLE_INPUTS_END_TO_STRING - fixed(class));
     for zeros_ in [12_usize, 14, 10, 16, 8, 2] {
-        if reader.zeros(reader.p, zeros_)
+        if found.is_none()
+            && reader.zeros(reader.p, zeros_)
             && tailat(reader, reader.p + zeros_ + fixed(class))?.is_some()
         {
             found = Some(zeros_);
@@ -1803,12 +1805,16 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     {
         found = Some(WORD_LEAD);
     }
+    // Eight zero bytes and a u32 from 1 to 15 in place of the twelve bytes: the walk records no
+    // suppression flag of the block (DI-110).
+    let count_head = found.is_none()
+        && reader.zeros(reader.p, 8)
+        && (1..16).contains(&reader.pu32(reader.p + 8)?)
+        && tailat(reader, reader.p + 12 + fixed(class))?.is_some();
     let zeros_ = match found {
         Some(zeros_) => zeros_,
         None => {
-            if (reader.zeros(reader.p, 8)
-                && (1..16).contains(&reader.pu32(reader.p + 8)?)
-                && tailat(reader, reader.p + 12 + fixed(class))?.is_some())
+            if count_head
                 || (class == "moSketchBlockInst_c" && count != 0 && {
                     let mut found_ = None;
                     for q in reader.p..reader.p + 2000 {
@@ -1868,9 +1874,11 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     let Some(kind) = tailat(reader, reader.p)? else {
         return Err(bad(format!("{class}: block +55 string and tail")));
     };
-    let flag = (reader.p == inputs_end + INPUTS_END_TO_STRING)
-        .then(|| suppression_flag(reader, inputs_end))
-        .flatten();
+    let flag = hole_flag.or_else(|| {
+        (!count_head && reader.p == inputs_end + INPUTS_END_TO_STRING)
+            .then(|| suppression_flag(reader, inputs_end))
+            .flatten()
+    });
     let identifier = class == "moSketchBlockMgr_c";
     let end = if before_named_string(reader) {
         BLOCK_END_BEFORE_NAMED_STRING
@@ -1943,6 +1951,37 @@ fn suppression_flag(reader: &Reader<'_>, inputs_end: usize) -> Option<usize> {
     let zero = inputs_end + (block_head::ZERO_14 - block_head::INPUT_WORD);
     (reader.pu16(at).is_ok_and(|flag| flag <= 1) && reader.pu16(zero).is_ok_and(|word| word == 0))
         .then_some(at)
+}
+
+/// The first `swVersion` whose Hole Wizard blocks write the twelve bytes after
+/// their inputs written in place.
+const HOLE_INPUT_WORD_VERSION: u32 = 12000;
+
+/// The bytes from the end of a Hole Wizard block's inputs written in place to
+/// its +55 string in a file before [`HOLE_INPUT_WORD_VERSION`]: the twelve
+/// bytes without their u32 at +8, then the fixed bytes.
+const HOLE_INPUTS_END_TO_STRING: usize = block_head::LEN - block_head::SUPPRESSED;
+
+/// The offset of the suppression flag of the Hole Wizard block of a file
+/// before [`HOLE_INPUT_WORD_VERSION`] whose inputs written in place end at the
+/// reader: the flag, `0` (built) or `1` (suppressed), opens the eight bytes,
+/// the other six bytes are zero, and the fixed bytes and the +55 string
+/// follow.
+fn hole_flag_without_input_word(
+    reader: &Reader<'_>,
+    class: &str,
+    count: u16,
+) -> Res<Option<usize>> {
+    if class != "moHoleWzd_c" || count == 0 || ver_or(reader, u32::MAX) >= HOLE_INPUT_WORD_VERSION {
+        return Ok(None);
+    }
+    let at = reader.p;
+    let zeros_at = block_head::ZERO_14 - block_head::SUPPRESSED;
+    let zeros = HOLE_INPUTS_END_TO_STRING - fixed(class) - zeros_at;
+    if !reader.pu16(at).is_ok_and(|flag| flag <= 1) || !reader.zeros(at + zeros_at, zeros) {
+        return Ok(None);
+    }
+    Ok(tailat(reader, at + HOLE_INPUTS_END_TO_STRING)?.map(|_| at))
 }
 
 /// The block tail length of a cosmetic thread whose tail, ending at `kind` with `end` bytes, is
@@ -8802,7 +8841,7 @@ pub(crate) fn combine(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("combine id count"));
     }
     u32s(r, k)?;
-    let op = r.u32()?;
+    let word = r.u32()?;
     r.expect_zeros(8, "combine 8 zero")?;
     let nt = r.u16()?;
     let mut handled = false;
@@ -8829,7 +8868,7 @@ pub(crate) fn combine(r: &mut Reader<'_>) -> Res<V> {
         // The tools hold the handle blocks; the closing word follows them.
         return Ok(V::map([
             ("n", n),
-            ("op", V::from(op)),
+            ("word", V::from(word)),
             ("tools", V::from(nt)),
         ]));
     }
@@ -8861,7 +8900,7 @@ pub(crate) fn combine(r: &mut Reader<'_>) -> Res<V> {
     }
     Ok(V::map([
         ("n", n),
-        ("op", V::from(op)),
+        ("word", V::from(word)),
         ("tools", V::from(nt)),
     ]))
 }
