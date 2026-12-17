@@ -27,7 +27,7 @@ impl Companions for Beside {
     }
 }
 
-fn corpus_files(directory: &Path) -> Vec<PathBuf> {
+pub(super) fn corpus_files(directory: &Path) -> Vec<PathBuf> {
     let mut files: Vec<_> = std::fs::read_dir(directory)
         .expect("the corpus directory")
         .map(|entry| entry.expect("a corpus entry").path())
@@ -41,7 +41,7 @@ fn corpus_files(directory: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn decode_beside(bytes: &[u8], directory: &Path) -> DecodeResult {
+pub(super) fn decode_beside(bytes: &[u8], directory: &Path) -> DecodeResult {
     let files = Beside(directory.to_owned());
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
