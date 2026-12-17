@@ -62,9 +62,12 @@ pub(super) struct Out {
     /// The holes whose position sketch holds point records of type 8, which
     /// are read as no positions.
     hole_point_types: Vec<FeatureId>,
-    /// The linear and mirror patterns whose seeds the copy identities of
-    /// their seed faces name.
+    /// The linear and mirror patterns whose seeds no copy face names, so the
+    /// copy identities name them.
     copied_seeds: Vec<FeatureId>,
+    /// The patterns whose copy faces name a producer that no single earlier
+    /// history record carries, so the roster omits that entry.
+    partly_named_seeds: Vec<FeatureId>,
     /// The circular patterns whose stored copies contradict the axis that
     /// their objects state.
     contradicted_axes: Vec<FeatureId>,
@@ -114,8 +117,14 @@ impl Out {
         }
         for feature in &self.copied_seeds {
             notes.push(SldprtLossCode::DesignPatternSeedsFromCopies.note(format!(
-                "{feature}: the copy identities name the seeds; the roster can lack seeds and \
-                 can name features that are not seeds (DI-41)"
+                "{feature}: no copy face names a seed, so the copy identities name the seeds; \
+                 the roster can lack seeds and can name features that are not seeds (DI-41)"
+            )));
+        }
+        for feature in &self.partly_named_seeds {
+            notes.push(SldprtLossCode::DesignPatternSeedsPartlyNamed.note(format!(
+                "{feature}: a copy face names a producer that no single earlier history record \
+                 carries; the roster omits that entry (DI-41)"
             )));
         }
         for feature in &self.contradicted_axes {

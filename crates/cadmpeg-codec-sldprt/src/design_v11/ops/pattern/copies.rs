@@ -18,7 +18,7 @@ mod tests;
 
 /// The `FACE_ID_2001` codes of a circular-pattern copy hop, each with the
 /// number of its own words: the instance, then a zero word for code `124`.
-const COPY_HOPS: [(u32, usize); 2] = [(52, 1), (124, 2)];
+pub(super) const COPY_HOPS: [(u32, usize); 2] = [(52, 1), (124, 2)];
 
 /// The words of a hop before its own words: the code, the producer, the
 /// stamp and a zero word.
