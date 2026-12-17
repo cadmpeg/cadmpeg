@@ -33,7 +33,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::features::{container_id, feature_id};
+use crate::features::feature_id;
 use crate::layout::{asm_pattern, asm_pattern_occurrence, assembly_reference};
 use crate::loss::SolidEdgeLossCode;
 use crate::patterns::sketch_layout;
@@ -193,6 +193,29 @@ fn pattern_layout(
     Ok(layout)
 }
 
+/// The occurrence a copy object names and the copy's instance index.
+fn read_copy(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    id: u32,
+    circular: bool,
+) -> Result<(u32, Vec<i32>), String> {
+    let copy = cluster
+        .object(id)
+        .filter(|found| types.class_name(found.form, found.flags) == Some(COPY_CLASS))
+        .ok_or_else(|| format!("the copy {id:#x} is not a {COPY_CLASS}"))?;
+    let reference = word(&copy, asm_pattern_occurrence::REFERENCE, "reference")?;
+    let first = word(&copy, asm_pattern_occurrence::FIRST_INDEX, "first index")?;
+    let second = word(&copy, asm_pattern_occurrence::SECOND_INDEX, "second index")?;
+    let mut coordinates =
+        vec![i32::try_from(first).map_err(|_| "the first index is too large".to_owned())?];
+    if !circular {
+        coordinates
+            .push(i32::try_from(second).map_err(|_| "the second index is too large".to_owned())?);
+    }
+    Ok((reference, coordinates))
+}
+
 /// The component pattern of the pattern object `object`.
 fn read_pattern(
     cluster: &Cluster<'_>,
@@ -234,21 +257,18 @@ fn read_pattern(
     let listed = copy_list(object.bytes).ok_or_else(|| "the copy list does not read".to_owned())?;
     let mut instances = Vec::new();
     let mut indices = BTreeSet::new();
+    let mut unstated = None;
     for id in listed {
-        let copy = cluster
-            .object(id)
-            .filter(|found| types.class_name(found.form, found.flags) == Some(COPY_CLASS))
-            .ok_or_else(|| format!("the copy {id:#x} is not a {COPY_CLASS}"))?;
-        let reference = word(&copy, asm_pattern_occurrence::REFERENCE, "reference")?;
-        let first = word(&copy, asm_pattern_occurrence::FIRST_INDEX, "first index")?;
-        let second = word(&copy, asm_pattern_occurrence::SECOND_INDEX, "second index")?;
-        let mut coordinates =
-            vec![i32::try_from(first).map_err(|_| "the first index is too large".to_owned())?];
-        if !circular {
-            coordinates.push(
-                i32::try_from(second).map_err(|_| "the second index is too large".to_owned())?,
-            );
-        }
+        let (reference, coordinates) = match read_copy(cluster, types, id, circular) {
+            Ok(copy) => copy,
+            Err(reason) => {
+                losses.push(note(format!(
+                    "copy {id:#x} does not read: {reason}; it is left out of the pattern"
+                )));
+                unstated = Some(Unstated::Members);
+                continue;
+            }
+        };
         if coordinates.iter().all(|&coordinate| coordinate == 0)
             || !indices.insert(coordinates.clone())
         {
@@ -263,6 +283,7 @@ fn read_pattern(
                 "the copy {id:#x} names occurrence {reference:#x}, which is not stated; the copy \
                  is left out of the pattern"
             )));
+            unstated = Some(Unstated::Members);
             continue;
         };
         instances.push(ComponentInstance {
@@ -289,7 +310,7 @@ fn read_pattern(
         placement: None,
         component: None,
         driven_by: None,
-        unstated: None,
+        unstated,
         native_ref: None,
     })
 }
@@ -304,11 +325,16 @@ const REFERENCE_CLASS: &str = "CLSID_JAsmReference";
 /// names.
 pub(super) fn stale_references(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeSet<u32> {
     let mut live = BTreeSet::new();
+    let mut repeated = BTreeSet::new();
+    // False once a copy list or a listed copy does not read: a reference that
+    // no read copy names can then still be a copy's.
+    let mut complete = true;
     for pattern in cluster
         .objects()
         .filter(|object| types.class_name(object.form, object.flags) == Some(PATTERN_CLASS))
     {
         let Some(list) = copy_list(pattern.bytes) else {
+            complete = false;
             continue;
         };
         // A circular pattern keys its copies by the first index alone, as
@@ -324,6 +350,7 @@ pub(super) fn stale_references(cluster: &Cluster<'_>, types: &TypeTable) -> BTre
                 .object(id)
                 .filter(|found| types.class_name(found.form, found.flags) == Some(COPY_CLASS))
             else {
+                complete = false;
                 continue;
             };
             let (Ok(reference), Ok(first), Ok(second)) = (
@@ -331,11 +358,14 @@ pub(super) fn stale_references(cluster: &Cluster<'_>, types: &TypeTable) -> BTre
                 word(&copy, asm_pattern_occurrence::FIRST_INDEX, "first index"),
                 word(&copy, asm_pattern_occurrence::SECOND_INDEX, "second index"),
             ) else {
+                complete = false;
                 continue;
             };
             let key = (first, if circular { 0 } else { second });
-            if (first, second) != (0, 0) && seen.insert(key) {
+            if key != (0, 0) && seen.insert(key) {
                 live.insert(reference);
+            } else {
+                repeated.insert(reference);
             }
         }
     }
@@ -345,6 +375,7 @@ pub(super) fn stale_references(cluster: &Cluster<'_>, types: &TypeTable) -> BTre
             types.class_name(object.form, object.flags) == Some(REFERENCE_CLASS)
                 && object.bytes.get(assembly_reference::ROLE) == Some(&COPY_ROLE)
                 && !live.contains(&object.id)
+                && (complete || repeated.contains(&object.id))
         })
         .map(|object| object.id)
         .collect()
@@ -376,19 +407,10 @@ pub(super) fn project(
     if features.is_empty() {
         return;
     }
-    if ir
-        .design
-        .scopes
-        .iter()
-        .any(|scope| scope.definition == *root && !scope.roots.is_empty())
-    {
-        losses.push(note(
-            "the document already states a feature history; its patterns are not transferred"
-                .into(),
-        ));
-        return;
-    }
-    let id = container_id();
+    let id = ContainerId::from(cadmpeg_ir::ids::Identity::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
+        cadmpeg_ir::identity_key!("assembly-patterns"),
+    ));
     ir.design.containers.push(Container::Ordered {
         id: id.clone(),
         name: None,

@@ -690,6 +690,7 @@ fn assembly_copies(
             continue;
         };
         let Some((name, reference, plane)) = copy_header(object.bytes) else {
+            feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
             losses.push(
                 SolidEdgeLossCode::AssemblyCopyHeaderUnread.note(
                     "an assembly copy header does not read; its name and links are not stated",

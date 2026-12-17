@@ -828,59 +828,6 @@ does not list among its `n` items is suppressed. Its `CLSID_JAsmReference`
 object and the references collection are the same as for an active
 occurrence. A hidden occurrence keeps its entry.
 
-### 9.14 Assembly patterns
-
-A pattern of an occurrence along a layout sketch is a `CLSID_JAsmPattern`
-object. Its copies are `CLSID_JAsmReference` objects of the same document
-(§9.2) that the references collection (§9.1) lists with the seed. A pattern
-object stores:
-
-| Offset | Field |
-| ---: | --- |
-| 16 | `u32` identifier of the seed `CLSID_JAsmReference` object |
-| 20 | `u32` identifier of the `CLSID_JPattern2d` object of the layout sketch |
-
-The `CLSID_JPattern2d` object states the counts, the spacings and the sketch
-geometry as for a part pattern (§8.1), with `E` the offset 84 bytes after the
-zero byte that ends the ASCII text `JPattern2dGeomsFunction` in the object.
-The profile that lists the object as a member states the layout frame. The pattern object ends with the copy list:
-a `u32` count `m`, one byte, `m` items and 12 bytes. An item is the `u32`
-identifier of a `CLSID_JAsmPatternOcc` object, the byte `0x10`, the
-identifier in decimal ASCII and a zero byte.
-
-A `CLSID_JAsmPatternOcc` object stores:
-
-| Offset | Field |
-| ---: | --- |
-| 12 | `u32` index of the copy along the second run |
-| 16 | `u32` index of the copy along the first run; for a circular pattern, the index of the copy |
-| 24 | `u32` identifier of the seed `CLSID_JAsmReference` object |
-| 36 | `u32` identifier of the `CLSID_JAsmReference` object of the copy |
-
-The copy object stores the placement of the copy as an occurrence does
-(§9.2). The seed has index `0` in every run. A pattern can list a copy whose
-indices repeat those of an earlier copy of the pattern, and the document can
-hold a `CLSID_JAsmReference` object with role `0x40` that no
-`CLSID_JAsmPatternOcc` object of a pattern names. The references collection
-(§9.1) and the structure list (§9.4) list these objects too. Such an object
-and the reference of a repeated copy are not occurrences. The occurrences of
-a pattern are its seed and the references of its copies that are the first of
-their index.
-
-### 9.15 Mirrored occurrences
-
-A mirrored component is an occurrence (§9.2) whose rotation has determinant
-`+1`; the stored placement is not a reflection. A `CLSID_JAsmGroup` object
-stores the identifier of that occurrence as a `u32` at object offset 17.
-The copy names the same document site as its seed. Its placement stores the
-proper rotation and translation of the copy independently of the seed.
-A change of mirror plane changes the copy placement. The group link
-continues to name the copy occurrence.
-does not list is suppressed. Its `CLSID_JAsmReference` object and the
-references collection are the same as for an active occurrence. A hidden
-occurrence keeps its entry. The entry also holds a `u32` at offset 4,
-`u32` `0x80000027` at offset 12, and a `u32` sequence number at offset 16.
-
 ### 9.5 Relation list
 
 The cluster-0 object of class `Constraints Collection Object` lists the
@@ -1094,6 +1041,56 @@ are in the order of the occurrence list (§9.1). An assembly with no hidden
 occurrence has `m` `0`. Hiding an occurrence leaves its
 `CLSID_JAsmReference` object, `JAsmRefAttr`, `JSitesList` and `PSMroots`
 unchanged. The stream `JVisibleData` states no visibility.
+
+### 9.14 Assembly patterns
+
+A pattern of an occurrence along a layout sketch is a `CLSID_JAsmPattern`
+object. Its copies are `CLSID_JAsmReference` objects of the same document
+(§9.2) that the references collection (§9.1) lists with the seed. A pattern
+object stores:
+
+| Offset | Field |
+| ---: | --- |
+| 16 | `u32` identifier of the seed `CLSID_JAsmReference` object |
+| 20 | `u32` identifier of the `CLSID_JPattern2d` object of the layout sketch |
+
+The `CLSID_JPattern2d` object states the counts, the spacings and the sketch
+geometry as for a part pattern (§8.1), with `E` the offset 84 bytes after the
+zero byte that ends the ASCII text `JPattern2dGeomsFunction` in the object.
+The profile that lists the object as a member states the layout frame. The pattern object ends with the copy list:
+a `u32` count `m`, one byte, `m` items and 12 bytes. An item is the `u32`
+identifier of a `CLSID_JAsmPatternOcc` object, the byte `0x10`, the
+identifier in decimal ASCII and a zero byte.
+
+A `CLSID_JAsmPatternOcc` object stores:
+
+| Offset | Field |
+| ---: | --- |
+| 12 | `u32` index of the copy along the second run |
+| 16 | `u32` index of the copy along the first run; for a circular pattern, the index of the copy |
+| 24 | `u32` identifier of the seed `CLSID_JAsmReference` object |
+| 36 | `u32` identifier of the `CLSID_JAsmReference` object of the copy |
+
+The copy object stores the placement of the copy as an occurrence does
+(§9.2). The seed has index `0` in every run. A pattern can list a copy whose
+indices repeat those of an earlier copy of the pattern, and the document can
+hold a `CLSID_JAsmReference` object with role `0x40` that no
+`CLSID_JAsmPatternOcc` object of a pattern names. The references collection
+(§9.1) and the structure list (§9.4) list these objects too. Such an object
+and the reference of a repeated copy are not occurrences. The occurrences of
+a pattern are its seed and the references of its copies that are the first of
+their index. Where a copy list or a listed copy does not read, the decoder
+excludes only the references of repeated copies.
+
+### 9.15 Mirrored occurrences
+
+A mirrored component is an occurrence (§9.2) whose rotation has determinant
+`+1`; the stored placement is not a reflection. A `CLSID_JAsmGroup` object
+stores the identifier of that occurrence as a `u32` at object offset 17.
+The copy names the same document site as its seed. Its placement stores the
+proper rotation and translation of the copy independently of the seed.
+A change of mirror plane changes the copy placement. The group link
+continues to name the copy occurrence.
 
 ### 9.16 Assembly copy definitions
 

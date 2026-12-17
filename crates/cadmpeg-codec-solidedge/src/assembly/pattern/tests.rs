@@ -361,3 +361,82 @@ fn circular_copy_repeating_the_first_index_is_not_an_occurrence() {
     assert_eq!(ids, vec![occurrence_id(20), occurrence_id(21)]);
     assert_eq!(component_pattern(&result).instances.len(), 1);
 }
+
+#[test]
+fn unreadable_copy_list_keeps_the_copy_references() {
+    let pattern = linear_spec([3, 1]);
+    let mut references = references(&[0.0, 0.04]);
+    references[1].role = 0x40;
+    let mut bytes = assembly_pattern_document(&AssemblyPatternSpec {
+        pattern: &pattern,
+        references: &references,
+        copies: &[(1, 0, 21)],
+        layout: None,
+    });
+    // The list item of copy object 40: identifier, 0x10, "40" and zero.
+    let item = [40, 0, 0, 0, 0x10, b'4', b'0', 0];
+    let at = bytes.windows(item.len()).position(|w| w == item).unwrap();
+    bytes[at + 5] = b'x';
+    let result = decode(bytes);
+    assert_eq!(result.ir().model.occurrences.len(), 2);
+    assert_eq!(count(&result, "assembly.pattern-unread"), 1);
+}
+
+#[test]
+fn circular_copy_with_the_seed_index_is_not_an_occurrence() {
+    let pattern = PatternSpec {
+        frame: &XY,
+        seed: 0,
+        kind: 2,
+        counts: [3, 0],
+        steps: [TAU / 3.0, 0.0],
+        geometry: &[Member2d::Arc([0.0, 0.0, 0.01, 0.0, TAU])],
+        guid: true,
+    };
+    let mut references = references(&[0.0, 0.04, 0.08]);
+    for spec in references.iter_mut().skip(1) {
+        spec.role = 0x40;
+    }
+    let result = decode(assembly_pattern_document(&AssemblyPatternSpec {
+        pattern: &pattern,
+        references: &references,
+        copies: &[(1, 0, 21), (0, 1, 22)],
+        layout: None,
+    }));
+    assert_eq!(result.ir().model.occurrences.len(), 2);
+}
+
+#[test]
+fn unreadable_copy_keeps_its_siblings_and_leaves_the_members_unstated() {
+    let pattern = linear_spec([3, 1]);
+    let references = references(&[0.0, 0.04, 0.08]);
+    let result = decode(assembly_pattern_document(&AssemblyPatternSpec {
+        pattern: &pattern,
+        references: &references,
+        copies: &[(1, 0, 21), (0x8000_0000, 0, 22)],
+        layout: None,
+    }));
+    assert_eq!(component_pattern(&result).instances.len(), 1);
+    assert_eq!(
+        pattern_feature(&result).unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert_eq!(count(&result, "assembly.pattern-unread"), 1);
+}
+
+#[test]
+fn patterns_state_a_container_apart_from_the_part_timeline() {
+    let pattern = linear_spec([3, 1]);
+    let references = references(&[0.0, 0.04]);
+    let result = decode(assembly_pattern_document(&AssemblyPatternSpec {
+        pattern: &pattern,
+        references: &references,
+        copies: &[(1, 0, 21)],
+        layout: None,
+    }));
+    let design = &result.ir().design;
+    assert_eq!(design.containers.len(), 1);
+    let id = design.containers[0].id();
+    assert_ne!(*id, crate::features::container_id());
+    assert_eq!(design.scopes[0].roots, [id.clone()]);
+}

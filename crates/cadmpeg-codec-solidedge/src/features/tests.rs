@@ -552,6 +552,33 @@ fn assembly_copy_name_length_locates_links() {
 }
 
 #[test]
+fn assembly_copy_with_an_unread_header_leaves_its_members_unstated() {
+    let mut body = crate::test_support::assembly_copy_body("Synthetic copy", 817, 923);
+    body.truncate(body.len() - 12);
+    let (bytes, map) = cluster_and_map(&[Object {
+        id: 803,
+        form: 0,
+        flags: 0x2000,
+        body,
+    }]);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let types = TypeTable::parse(&type_table(&["CLSID_JAssemblyCopyFeature"], &[])).unwrap();
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut losses = Vec::new();
+    let definition = cadmpeg_ir::ids::ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "test"),
+        7_u32,
+    );
+    super::assembly_copies(&cluster, &types, &definition, &mut ir, &mut losses);
+    assert_eq!(
+        ir.design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert_eq!(losses.len(), 1);
+}
+
+#[test]
 fn assembly_copy_definition_survives_without_part_navigator() {
     let (bytes, map) = cluster_and_map(&[Object {
         id: 803,
