@@ -506,7 +506,7 @@ fn standalone_imported_depth_stops_charge_a_loss_and_keep_existing_fields() {
         };
         let mut histories = imported_history();
         histories[0].features[0].properties.insert(
-            cadmpeg_core::text::NonBlankString::new("Kept".into()).unwrap(),
+            cadmpeg_core::text::NonBlankString::new("Kept").unwrap(),
             "value".into(),
         );
         let mut bodies = Vec::new();
