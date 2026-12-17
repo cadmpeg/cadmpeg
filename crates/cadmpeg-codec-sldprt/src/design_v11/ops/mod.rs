@@ -46,6 +46,10 @@ pub(super) struct Out {
     pub(super) configuration_conflicts: std::collections::HashSet<String>,
     /// The kind of each parameter that an operand binds.
     pub(super) bound: Vec<(ParameterId, ValueKind)>,
+    /// The parameters a fillet bound as its conic ratio.
+    pub(super) conic_ratio: Vec<ParameterId>,
+    /// The fillets that name no `D1` among several dimensions.
+    fillet_radii: Vec<FeatureId>,
     /// The operands that a feature's record states and the operation does
     /// not.
     unread: Vec<(FeatureId, &'static str)>,
@@ -94,6 +98,19 @@ impl Out {
                 "{feature}: the point records of point type 8 in the position sketch are read \
                  as no positions of the hole (EV-253)"
             )));
+        }
+        if !self.fillet_radii.is_empty() {
+            notes.push(
+                SldprtLossCode::DesignFilletRadiusFromRemaining.note(format!(
+                    "fillets that name no `D1` among their dimensions: the one dimension that is \
+                     not the conic ratio states the radius: {}",
+                    listed(
+                        self.fillet_radii
+                            .iter()
+                            .map(|feature| feature.as_str().to_owned())
+                    )
+                )),
+            );
         }
         for feature in &self.copied_seeds {
             notes.push(SldprtLossCode::DesignPatternSeedsFromCopies.note(format!(
@@ -240,6 +257,12 @@ impl Reader<'_> {
         if self.out.unread.last() != Some(&unread) {
             self.out.unread.push(unread);
         }
+    }
+
+    /// State that a fillet names no `D1` among several dimensions, so the one
+    /// dimension that is not the conic ratio supplies the radius.
+    fn radius_from_remaining(&mut self) {
+        self.out.fillet_radii.push(self.feature.id.clone());
     }
 
     fn configuration_conflict(&mut self) {

@@ -833,6 +833,9 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeProfileUnresolved,
     /// Operands that a feature picks by a native name alone.
     DesignOperandNative,
+    /// A fillet that names no `D1` among its dimensions states its radius in
+    /// its one dimension that is not the conic ratio.
+    DesignFilletRadiusFromRemaining,
     /// Hole starts read from the sole surface selection of the placement sketch.
     DesignHoleStartAssumed,
     /// Several faces of a hole's input state carry its start list on the
@@ -1306,6 +1309,7 @@ impl SldprtLossCode {
             Self::DesignOperandUnread => "design.operand-unread",
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
+            Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignHoleStartLeastFace => "design.hole-start-least-face",
             Self::DesignHolePositionsWitnessed => "design.hole-positions-witnessed",
@@ -1629,6 +1633,7 @@ impl SldprtLossCode {
             | Self::DesignOperandUnread
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
+            | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
             | Self::DesignHolePositionsWitnessed
@@ -1822,6 +1827,7 @@ impl SldprtLossCode {
             | Self::DesignOperandUnread
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
+            | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
             | Self::DesignHolePositionsWitnessed
@@ -2497,6 +2503,7 @@ mod tests {
                 "design.operand-unread",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
+                "design.fillet-radius-from-remaining",
                 "design.hole-start-assumed",
                 "design.hole-start-least-face",
                 "design.hole-positions-witnessed",

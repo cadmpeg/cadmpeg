@@ -40,6 +40,8 @@ pub(super) struct Typed<'a> {
     /// The names the persistent ids of the part state.
     pub(super) names: Names<'a>,
     pub(super) bound: HashMap<ParameterId, ValueKind>,
+    /// The parameters a fillet bound as its conic ratio.
+    pub(super) conic_ratio: HashSet<ParameterId>,
     pub(super) measured: HashMap<ParameterId, DimensionDisplay>,
     /// The tree parameters a reference dimension binds.
     pub(super) references: HashSet<ParameterId>,
@@ -217,6 +219,7 @@ pub(super) fn project<'a>(
     context.solid = Evidence::new(&no_solid, &[]);
     context.surfaces = &no_solid.surfaces;
     context.faces = &no_solid.faces;
+    let mut conic_ratio: HashSet<ParameterId> = operations.conic_ratio.iter().cloned().collect();
     for (configuration, read) in scope.configured {
         context.read = read;
         context.compare_keywords = scope.active == Some(configuration);
@@ -232,6 +235,7 @@ pub(super) fn project<'a>(
         context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
         let mut features = untyped.clone();
         let projected = ops::project(&mut features, &context);
+        conic_ratio.extend(projected.conic_ratio.iter().cloned());
         configured_kinds.extend(projected.bound);
         let mut unread = read.objects.unread.clone();
         unread.extend(projected.configuration_conflicts);
@@ -350,6 +354,7 @@ pub(super) fn project<'a>(
             .into_iter()
             .filter_map(|(parameter, quantity)| Some((parameter, quantity?)))
             .collect(),
+        conic_ratio,
         sketches,
         names,
         loss,

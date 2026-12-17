@@ -10,16 +10,16 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{
-    Along, BlendControls, Chamfer, ChamferSet, ChamferSize, Dome, Draft, DraftAngle, DraftSet,
-    Emboss, EmbossEffect, EmbossMapping, Fillet, FilletSection, FilletSet, FilletSize, RoundSide,
-    ShellFeature, StationAt, Stations, ValueStation,
+    Along, BlendControls, Chamfer, ChamferSet, ChamferSize, ConicShape, Dome, Draft, DraftAngle,
+    DraftSet, Emboss, EmbossEffect, EmbossMapping, Fillet, FilletProfile, FilletSection, FilletSet,
+    FilletSize, RoundSide, ShellFeature, StationAt, Stations, ValueStation,
 };
 use cadmpeg_ir::design::options::Thickness;
 use cadmpeg_ir::design::selection::{MemberOrder, OrderedSelection, Selection, SetSelection};
 use cadmpeg_ir::scalar::{Fraction, InteriorAngle, NonNegativeLength, PositiveLength, SlopeAngle};
 
 use super::super::read::selections::{Stored, StoredEdges};
-use super::sizes::{ANGLE, LENGTH};
+use super::sizes::{ANGLE, LENGTH, REAL};
 use super::{picks, Reader};
 use crate::history::project::modify::variable_fillet;
 use crate::resolved_features::drafts::DraftAnchor;
@@ -53,8 +53,10 @@ pub(super) fn fillet(mut reader: Reader<'_>) -> FeatureOperation {
         (Some(stored), _) if !stored.radii.is_empty() => variable_sets(&mut reader, stored),
         (stored, _) => {
             let edges = edges(&mut reader, stored.as_ref());
-            let size = radius(&mut reader);
-            vec![edge_set(edges, size)]
+            let (radius, ratio) = fillet_dimensions(&mut reader);
+            let size = radius_size(&mut reader, radius);
+            let profile = ratio.and_then(|name| conic_profile(&mut reader, name));
+            vec![edge_set(edges, size, profile)]
         }
     };
     FeatureOperation::Fillet(Box::new(Fillet {
@@ -81,12 +83,16 @@ fn edges<O: MemberOrder>(
         .unwrap_or_else(|| reader.unread_picks("the edges"))
 }
 
-fn edge_set(edges: OrderedSelection, size: Option<FilletSize>) -> FilletSet {
+fn edge_set(
+    edges: OrderedSelection,
+    size: Option<FilletSize>,
+    profile: Option<FilletProfile>,
+) -> FilletSet {
     FilletSet::Edges {
         edges,
         section: FilletSection {
             size,
-            profile: None,
+            profile,
             weight: None,
         },
         spine: None,
@@ -111,15 +117,8 @@ fn unread_size(reader: &mut Reader<'_>) {
     reader.unread(operand);
 }
 
-/// The radius of a fillet of one radius: its one dimension, or the first of
-/// several, of which the others are unread.
-fn radius(reader: &mut Reader<'_>) -> Option<FilletSize> {
-    let dimensions = reader.dimensions();
-    let name = match dimensions[..] {
-        [name] => Some(name),
-        _ if variable_fillet(reader.record) => None,
-        _ => dimensions.iter().copied().find(|name| *name == "D1"),
-    };
+/// The radius of a fillet of one radius, from the dimension `name`.
+fn radius_size(reader: &mut Reader<'_>, name: Option<&str>) -> Option<FilletSize> {
     let radius = name
         .and_then(|name| reader.named_size(name, &LENGTH, PositiveLength::new))
         .map(FilletSize::Radius);
@@ -151,9 +150,58 @@ fn variable_sets(reader: &mut Reader<'_>, stored: &StoredEdges<'_>) -> Vec<Fille
                 chain_start: None,
             })
         });
-        edge_set(edges, size)
+        edge_set(edges, size, None)
     });
     sets.collect()
+}
+
+/// The dimension that states the radius of a fillet of one radius and the
+/// dimension that states the conic ratio of its section. The radius is `D1`
+/// among several dimensions, and the fillet's only dimension otherwise. A
+/// fillet that names no `D1` states its radius in its one dimension that is
+/// not the ratio. The ratio is never the radius: a radius keeps its length
+/// when its text is the radius display.
+fn fillet_dimensions<'a>(reader: &mut Reader<'a>) -> (Option<&'a str>, Option<&'a str>) {
+    let dimensions = reader.dimensions();
+    let mut radius = match dimensions[..] {
+        [name] => Some(name),
+        _ if variable_fillet(reader.record) => None,
+        _ => dimensions.iter().copied().find(|name| *name == "D1"),
+    };
+    if radius.is_none() {
+        let remaining = dimensions
+            .iter()
+            .copied()
+            .filter(|name| conic_rho(reader, name).is_none())
+            .collect::<Vec<_>>();
+        if let [name] = remaining[..] {
+            radius = Some(name);
+            reader.radius_from_remaining();
+        }
+    }
+    let ratio = dimensions
+        .iter()
+        .copied()
+        .find(|name| Some(*name) != radius && conic_rho(reader, name).is_some());
+    (radius, ratio)
+}
+
+/// The conic ratio that the dimension `name` states.
+fn conic_profile(reader: &mut Reader<'_>, name: &str) -> Option<FilletProfile> {
+    let number = conic_rho(reader, name)?;
+    let rho = reader.bind(name, &REAL, Fraction::new(number));
+    if let Some(Dimension::Parameter(parameter)) = &rho {
+        reader.out.conic_ratio.push(parameter.clone());
+    }
+    Some(FilletProfile::Conic(ConicShape::Rho { rho }))
+}
+
+fn conic_rho(reader: &Reader<'_>, name: &str) -> Option<f64> {
+    reader
+        .record
+        .parameters
+        .get(name)
+        .and_then(|text| crate::history::literals::conic_rho_number(text))
 }
 
 fn value_station(
