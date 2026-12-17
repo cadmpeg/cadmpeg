@@ -1039,9 +1039,10 @@ impl super::Builder<'_, '_, '_, '_> {
                 let Some(fallback) = self.stage.prims.get(*fallback) else {
                     continue;
                 };
-                if fallback.type_name() == Some("Mesh") {
-                    self.fallback_mesh(fallback, key, ordinal, body)?;
+                if fallback.type_name() != Some("Mesh") {
+                    continue;
                 }
+                self.fallback_mesh(fallback, key, ordinal, body)?;
                 if fallback.api_schemas().contains("PhysicsCollisionAPI") {
                     self.collider(fallback, key, super::physics::PhysicsOwner::Body)?;
                 }

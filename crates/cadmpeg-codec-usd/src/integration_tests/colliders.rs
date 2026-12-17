@@ -262,3 +262,61 @@ fn a_primitive_collider_of_a_body_is_reported() {
         report.losses
     );
 }
+
+/// A primitive collider in a group that folds a `BrepArray` with its
+/// fallback mesh is a primitive collider only: it is no fallback of the
+/// B-rep and gives the body no collider.
+#[test]
+fn a_primitive_collider_beside_a_folded_brep_is_one_collider() {
+    let (written, _) = encode(decode(LINK).ir());
+    let head = written
+        .find("def Xform \"Body\"")
+        .unwrap_or_else(|| panic!("no folded body\n{written}"));
+    let open = head + written[head..].find("{\n").expect("the body's braces") + 2;
+    let mut text = written.clone();
+    text.insert_str(
+        open,
+        "def Sphere \"Guard\" (\n    prepend apiSchemas = [\"PhysicsCollisionAPI\"]\n)\n{\n    double radius = 0.01\n    uniform token purpose = \"guide\"\n}\n",
+    );
+    let result = decode(&text);
+    let ir = result.ir();
+    let shapes: Vec<_> = ir
+        .model
+        .colliders
+        .iter()
+        .map(|collider| &collider.shape)
+        .collect();
+    assert_eq!(shapes.len(), 4, "{shapes:#?}\n{text}");
+    assert!(
+        shapes.iter().all(|shape| shape.is_primitive()),
+        "{shapes:#?}"
+    );
+}
+
+/// A guide sphere with body schemas besides its collision schema is
+/// geometry: its rigid body and mass properties are read.
+#[test]
+fn a_guide_shape_with_body_schemas_is_read_as_geometry() {
+    let layer = "#usda 1.0\ndef Xform \"Robot\"\n{\n    def Sphere \"Ball\" (\n        prepend apiSchemas = [\"PhysicsCollisionAPI\", \"PhysicsRigidBodyAPI\", \"PhysicsMassAPI\"]\n    )\n    {\n        uniform token purpose = \"guide\"\n        float physics:mass = 2\n        bool physics:kinematicEnabled = 1\n    }\n}\n";
+    let result = decode(layer);
+    let model = &result.ir().model;
+    assert!(
+        model
+            .colliders
+            .iter()
+            .all(|collider| !collider.shape.is_primitive()),
+        "{:#?}",
+        model.colliders
+    );
+    assert_eq!(model.colliders.len(), 1, "{:#?}", model.colliders);
+    assert!(
+        matches!(model.rigid_bodies.as_slice(), [body] if body.kinematic),
+        "{:#?}",
+        model.rigid_bodies
+    );
+    assert!(
+        matches!(model.mass_properties.as_slice(), [mass] if mass.mass.map(cadmpeg_ir::scalar::PositiveReal::get) == Some(2.0)),
+        "{:#?}",
+        model.mass_properties
+    );
+}

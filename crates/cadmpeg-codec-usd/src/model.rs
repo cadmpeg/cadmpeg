@@ -790,12 +790,15 @@ impl Builder<'_, '_, '_, '_> {
         let bodies = match (role, self.folded.get(&prim.path).copied()) {
             (Role::Group, Some(source)) => {
                 let stage = self.stage;
-                let fallbacks: Vec<usize> = prim
-                    .children
-                    .iter()
-                    .copied()
-                    .filter(|child| *child != source)
-                    .collect();
+                let mut fallbacks = Vec::new();
+                for child in prim.children.iter().copied() {
+                    let primitive = stage.prims.get(child).is_some_and(|child| {
+                        crate::schema::physics::is_primitive_collider(child, &mut self.issues)
+                    });
+                    if child != source && !primitive {
+                        fallbacks.push(child);
+                    }
+                }
                 match stage.prims.get(source) {
                     Some(source_prim) => {
                         let bodies = self.brep_array(source_prim, &fallbacks, key, true)?;
