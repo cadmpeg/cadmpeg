@@ -555,9 +555,11 @@ fn curve_body(values: &[f64], size: usize) -> Vec<u8> {
 }
 
 fn spline_body(poles: &[[f64; 2]], knots: &[(u32, f64)]) -> Vec<u8> {
-    let mut body = vec![0_u8; 18 - 8];
+    use crate::layout::{bsp_curve_2d, object_frame};
+
+    let mut body = vec![0_u8; bsp_curve_2d::POLE_COUNT - object_frame::LEN];
     body.extend_from_slice(&u32::try_from(poles.len()).unwrap().to_le_bytes());
-    body.extend_from_slice(&[0; 4]);
+    body.resize(bsp_curve_2d::FIRST_POLE_X - object_frame::LEN, 0);
     for value in poles.iter().flatten() {
         body.extend_from_slice(&value.to_le_bytes());
     }

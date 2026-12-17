@@ -497,3 +497,54 @@ fn a_member_that_is_neither_held_nor_free_is_unread() {
     assert_eq!(messages(&result, "sketch.unread").len(), 1);
     assert!(messages(&result, "sketch.deleted-member-assumed").is_empty());
 }
+
+#[test]
+fn a_polynomial_spline_reading_charges_its_assumption() {
+    let result = spline_profile(&[(4, 0.0), (1, 0.25), (4, 1.0)]);
+    let losses = messages(&result, "sketch.polynomial-assumed");
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].contains("read as polynomial"));
+    assert_eq!(result.ir().design.sketch_entities.len(), 2);
+}
+
+#[test]
+fn an_unread_spline_leaves_the_feature_members_unstated() {
+    let result = spline_profile(&[(4, 0.0), (2, 0.25), (4, 1.0)]);
+    let owner = &result.ir().design.sketches[0].owner;
+    let feature = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|f| &f.id == owner)
+        .unwrap();
+    assert_eq!(
+        feature.unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert_eq!(result.ir().design.sketch_entities.len(), 1);
+    assert_eq!(messages(&result, "sketch.unread").len(), 1);
+}
+
+#[test]
+fn spline_builder_uses_the_record_layout() {
+    use crate::layout::{bsp_curve_2d, object_frame};
+    use cadmpeg_core::decode::View;
+
+    let group = profile_group(
+        SET,
+        &XY,
+        1,
+        200,
+        &[Member2d::Spline(&POLES, &[(4, 0.0), (1, 0.25), (4, 1.0)])],
+    );
+    let body = &group.iter().find(|object| object.form == 14).unwrap().body;
+    assert_eq!(
+        View::u32_le_at(body, bsp_curve_2d::POLE_COUNT - object_frame::LEN),
+        Some(5)
+    );
+    assert_eq!(
+        View::f64_le_at(body, bsp_curve_2d::FIRST_POLE_X - object_frame::LEN),
+        Some(0.0)
+    );
+}

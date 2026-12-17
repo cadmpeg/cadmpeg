@@ -367,8 +367,9 @@ protrusion lists one.
 The identifier `0xFFFFFFFD` is read as an empty entry too, because its
 cluster bits name no cluster of the document. The decoder charges
 `sketch.empty-member-assumed`.
-An identifier that the cluster does not hold and whose serial is in the free
-list of the space map (§3.1) names an object that the document deleted. The
+An identifier with the same cluster number as the first held item, that the
+cluster does not hold, and whose serial is in the free list of the space map
+(§3.1) names an object that the document deleted. The
 decoder reads it as a member that no longer exists and charges
 `sketch.deleted-member-assumed`. Any other identifier that the cluster does
 not hold is an unread curve with `sketch.unread`.
@@ -397,6 +398,10 @@ knots, `m` `u32` multiplicities, and `m` `f64` knot values in increasing
 order. The first multiplicity is the order of the curve, and the
 multiplicities sum to `n` plus the order. A curve that does not meet this
 is unread with `sketch.unread`; the sketch states its other curves.
+If a curve member does not read, the owning feature has unstated members.
+Unread constraints do not set this field.
+No weight field is known. Each readable spline is read as polynomial with
+`sketch.polynomial-assumed`.
 
 A member of class `CLSID_JKeyPoint2d` joins two curves and stores no
 coordinate. Members of other classes are constraints, dimensions and other

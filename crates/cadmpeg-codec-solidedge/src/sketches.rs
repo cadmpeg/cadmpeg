@@ -332,6 +332,7 @@ struct Profile {
     assumed_empty: usize,
     /// Entries that name a deleted object.
     deleted: usize,
+    polynomial_assumed: usize,
 }
 
 /// Read profile `id`. The error is the reason it does not read.
@@ -359,6 +360,7 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         unread: 0,
         assumed_empty: 0,
         deleted: 0,
+        polynomial_assumed: 0,
     };
     let mut seen = BTreeSet::new();
     for member_id in ids {
@@ -379,7 +381,12 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
             continue;
         }
         match member(cluster, types, member_id) {
-            Member::Curve(curve) => profile.curves.push((member_id, curve)),
+            Member::Curve(curve) => {
+                if matches!(&curve, PlanarCurve::Nurbs(_)) {
+                    profile.polynomial_assumed += 1;
+                }
+                profile.curves.push((member_id, curve));
+            }
             Member::Keypoint | Member::Other => profile.unstated += 1,
             Member::Unread => profile.unread += 1,
         }
@@ -614,10 +621,25 @@ pub(crate) fn project(
                 }
             };
             if profile.unread > 0 {
+                if let Some(feature) = ir
+                    .design
+                    .features
+                    .iter_mut()
+                    .find(|feature| feature.id == feature_id(entry.object))
+                {
+                    feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                }
                 losses.push(SolidEdgeLossCode::SketchUnread.note(format!(
                     "profile object {profile_id:#x} has {} curve member(s) that do not read; they \
                      are not stated",
                     profile.unread
+                )));
+            }
+            if profile.polynomial_assumed > 0 {
+                losses.push(SolidEdgeLossCode::SketchPolynomialAssumed.note(format!(
+                    "profile object {profile_id:#x} has {} spline member(s) read as polynomial; \
+                     no weight field is known",
+                    profile.polynomial_assumed
                 )));
             }
             if profile.deleted > 0 {
