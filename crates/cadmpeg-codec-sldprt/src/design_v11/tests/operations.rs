@@ -279,6 +279,61 @@ fn a_fitted_helix_states_its_axis_radius_and_advance() {
 }
 
 #[test]
+fn a_fitted_helix_without_d4_keeps_its_height_and_turns() {
+    use cadmpeg_ir::design::ops::shared::RadialDimension;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::{Angle, NonZeroLength};
+
+    let ir = part_with_history(
+        br#"<Keywords><Feature Name="Coil" id="9"><Dimension Name="D3">20mm</Dimension><Dimension Name="Lead">2mm</Dimension><Dimension Name="D5">10</Dimension><Dimension Name="D7">90deg</Dimension></Feature></Keywords>"#,
+        &[("moHelix_c", "Coil", 9)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let record = native.feature_histories[0]
+        .features
+        .iter()
+        .find(|feature| feature.name == "Coil")
+        .unwrap();
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.helix_fits.insert(
+        record.id.clone(),
+        crate::resolved_features::helix::Fit {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            axis: Vector3::new(0.0, 0.0, 1.0),
+            first: Point3::new(4.0, 0.0, 0.0),
+            radius: PositiveLength::new(4.0).unwrap(),
+            pitch: NonZeroLength::new(2.0).unwrap(),
+            start_angle: Angle::new(0.0).unwrap(),
+            clockwise: false,
+            taper: None,
+        },
+    );
+    let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+    let feature = timeline_feature(&timeline, "Coil");
+    let Operation::Curve(curve) = &feature.definition.operation else {
+        panic!("curve")
+    };
+    let CurveDefinition::Helix(helix) = &curve.definition else {
+        panic!("helix")
+    };
+    assert!(
+        matches!(&helix.shape, HelixShape::Helix { law: Some(HelixLaw::HeightTurns { height: Some(Dimension::Parameter(height)), turns: Some(Dimension::Parameter(_)) }), .. } if typed.bound.iter().any(|(id, _)| id == height))
+    );
+    assert!(
+        matches!(&helix.start, Some(HelixStart::Radius { radius: Some(RadialDimension::Radius(Dimension::Literal(radius))), .. }) if radius.get() == 4.0)
+    );
+    assert!(matches!(
+        &helix.hand,
+        Some(Dimension::Literal(cadmpeg_ir::design::options::Hand::Right))
+    ));
+}
+
+#[test]
 fn a_fitted_conical_helix_states_its_taper_along_the_advance() {
     use cadmpeg_ir::design::ops::swept::HelixTaper;
     use cadmpeg_ir::math::{Point3, Vector3};

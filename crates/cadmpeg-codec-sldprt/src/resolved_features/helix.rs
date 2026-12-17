@@ -80,7 +80,6 @@ pub(crate) fn fitted(
         }
         let Some((rise, revolutions, start_angle)) = (|| {
             let rise = parse_dimension_length_mm(parameters.get("D3")?)?;
-            parse_dimension_length_mm(parameters.get("D4")?)?;
             let turns =
                 cadmpeg_ir::scalar::PositiveReal::new(parameters.get("D5")?.trim().parse().ok()?)?;
             let angle = parse_angle_rad(parameters.get("D7")?)?;
