@@ -3,7 +3,7 @@
 use super::super::CLASS_MARKER;
 use super::{
     configuration_name, edge_mark_spans, keep_settled_marks, legacy_feature_input_section,
-    scalar_archive_classes,
+    scalar_archive_classes, stopped_chamfer_operand_loss,
 };
 use crate::carchive::reader::{MarkOwner, ParameterRecord, V};
 use crate::carchive::{Status, Walk};
@@ -409,5 +409,29 @@ fn a_chamfer_the_walk_stopped_in_does_not_bound_its_edge_references() {
     assert_eq!(
         edge_mark_spans(&marks, None),
         vec![(110, 160), (310, 360), (410, 460)]
+    );
+}
+
+#[test]
+fn a_stopped_chamfer_whose_span_is_dropped_names_itself_in_the_operand_loss() {
+    let mut named = mark(310, Some(300));
+    named.owner = Some("Label A".to_string());
+    let marks = vec![mark(110, Some(100)), named];
+    let note = stopped_chamfer_operand_loss(&marks, Some(300)).expect("a dropped span");
+    assert_eq!(
+        note.code,
+        SldprtLossCode::FeatureChamferStoppedOperandsKept.kind()
+    );
+    assert_eq!(
+        note.message,
+        "chamfer Label A: its edge vectors were kept as operands because the walk stopped inside it"
+    );
+    assert!(stopped_chamfer_operand_loss(&marks, None).is_none());
+    assert!(stopped_chamfer_operand_loss(&marks, Some(999)).is_none());
+    let unnamed = vec![mark(310, Some(300))];
+    let note = stopped_chamfer_operand_loss(&unnamed, Some(300)).expect("a dropped span");
+    assert_eq!(
+        note.message,
+        "chamfer Chamfer_c: its edge vectors were kept as operands because the walk stopped inside it"
     );
 }

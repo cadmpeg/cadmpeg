@@ -8,12 +8,14 @@ use crate::layout::{
     fillet_stream_end_zeros as stream_end,
 };
 
-/// The oldest `swVersion` whose fillets write the short entry tail and end block.
+/// The oldest `swVersion` whose fillets write the short entry tail.
 const SHORT_FORM_FROM: u32 = 6000;
-/// The oldest `swVersion` whose short-form end block holds nine bytes after its head.
+/// The newest `swVersion` whose fillets write the short entry tail.
+const SHORT_FORM_UNTIL: u32 = 9000;
+/// The oldest `swVersion` whose short end block holds nine bytes after its head.
 const SHORT_END_BYTES_FROM: u32 = 7000;
-/// The first `swVersion` whose fillets write the 62-byte entry tail and the 40-byte end block.
-const LONG_FORM_SINCE: u32 = 10000;
+/// A missing or zero `swVersion` reads as this version. It is outside the short form.
+const UNSTATED_VERSION: u32 = 10000;
 /// The oldest `swVersion` whose fillet can end its stream with zero bytes in place of its end
 /// block.
 const STREAM_END_SINCE: u32 = 16000;
@@ -22,9 +24,9 @@ const LONG_TAIL: usize = 62;
 /// The largest flag of a radius entry in a file of the short form.
 const ENTRY_FLAG_MAX: u32 = 1;
 
-/// Whether the file's fillets write the 58-byte entry tail and a short end block.
+/// Whether the file's fillets write the 58-byte entry tail: `swVersion` 6000 to 9000.
 fn short_form(r: &Reader<'_>) -> bool {
-    (SHORT_FORM_FROM..LONG_FORM_SINCE).contains(&ver_or(r, LONG_FORM_SINCE))
+    (SHORT_FORM_FROM..=SHORT_FORM_UNTIL).contains(&ver_or(r, UNSTATED_VERSION))
 }
 
 /// A short-form fillet has been read through an end its radius entries reach, or through its
@@ -68,13 +70,18 @@ fn entry_tail(r: &mut Reader<'_>) -> Res<()> {
 /// The length of a fillet's end block at the reader in a file of the short form: in a file of
 /// `swVersion` 7000 to 9000, the 26-byte head, five zero bytes, a byte `0` or `1` and three zero
 /// bytes, then an object, or zero bytes up to the end of the stream, which the length includes; in
-/// a file of `swVersion` 6000, the head alone before an object.
+/// a file of `swVersion` 6000, the head alone before an object. A file of `swVersion` 6001 to 6999
+/// has the short entry tail and no short end block.
 pub(super) fn short_end_len(r: &Reader<'_>) -> Option<usize> {
     if !(short_form(r) && fillet_end_at(r, r.p, short_end::ZEROS)) {
         return None;
     }
-    if ver_or(r, LONG_FORM_SINCE) < SHORT_END_BYTES_FROM {
+    let version = ver_or(r, UNSTATED_VERSION);
+    if version == SHORT_FORM_FROM {
         return objat(r, r.p + short_end::ZEROS).then_some(short_end::ZEROS);
+    }
+    if !(SHORT_END_BYTES_FROM..=SHORT_FORM_UNTIL).contains(&version) {
+        return None;
     }
     if !(r.zeros(r.p + short_end::ZEROS, short_end::BYTE - short_end::ZEROS)
         && r.byte(r.p + short_end::BYTE).is_ok_and(|byte| byte <= 1)

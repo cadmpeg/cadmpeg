@@ -77,6 +77,26 @@ fn edge_mark_spans(
         .collect()
 }
 
+/// The loss for a chamfer whose mark span `stopped_in` drops. The note names
+/// that chamfer. A stop that drops no span charges no loss.
+fn stopped_chamfer_operand_loss(
+    marks: &[crate::carchive::reader::MarkOwner],
+    stopped_in: Option<usize>,
+) -> Option<LossNote> {
+    let at = stopped_in?;
+    let mut omitted = marks.iter().filter(|mark| mark.holder == Some(at));
+    let first = omitted.next()?;
+    let name = std::iter::once(first)
+        .chain(omitted)
+        .find_map(|mark| mark.owner.clone())
+        .unwrap_or_else(|| "Chamfer_c".to_string());
+    Some(
+        SldprtLossCode::FeatureChamferStoppedOperandsKept.note(format!(
+        "chamfer {name}: its edge vectors were kept as operands because the walk stopped inside it"
+    )),
+    )
+}
+
 /// Mark the compact edge-selection vectors of `lanes` that lie inside a
 /// `moPMarkRecord_c`: they are the record's edge references, not operands of
 /// the feature that holds it.
@@ -184,6 +204,9 @@ pub(crate) fn lanes(
                 losses.push(SldprtLossCode::FeatureDetailCabinetTailUnresolved.note(
                     "the detail cabinet tail values remain native; the u16 word is read as a link before the next object"
                 ));
+            }
+            if let Some(note) = stopped_chamfer_operand_loss(&marks, stopped_in) {
+                losses.push(note);
             }
             mark_spans.insert(lane.id.clone(), edge_mark_spans(&marks, stopped_in));
             if let Some(name) = configuration_name(section) {

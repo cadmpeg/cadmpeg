@@ -48,7 +48,7 @@ fn tail_end(bytes: &[u8], version: u32) -> Option<usize> {
 #[test]
 fn an_entry_of_a_file_from_6000_to_9000_ends_with_58_zero_bytes() {
     let next_entry = end(&[], 58, &[0, 0, 0, 0, 1, 0, 0, 0]);
-    for version in [6000, 7000, 8000, 9000] {
+    for version in [6000, 6999, 7000, 8000, 9000] {
         assert_eq!(tail_end(&next_entry, version), Some(58), "{version}");
         assert_eq!(tail_end(&end(&[], 57, &[1]), version), None, "{version}");
     }
@@ -56,7 +56,7 @@ fn an_entry_of_a_file_from_6000_to_9000_ends_with_58_zero_bytes() {
 
 #[test]
 fn an_entry_of_another_file_skips_62_zero_bytes_when_they_stand() {
-    for version in [5000, 10000, 17000] {
+    for version in [5000, 9001, 9500, 9999, 10000, 17000] {
         assert_eq!(
             tail_end(&end(&[], 62, &[1]), version),
             Some(62),
@@ -100,6 +100,8 @@ fn a_short_end_block_is_35_bytes_before_an_object() {
 fn an_end_block_of_6000_is_its_head_before_an_object() {
     let head = [end_head(0x11).as_slice(), OBJECT].concat();
     assert_eq!(short_len(&head, Some(6000)), Some(26));
+    assert_eq!(short_len(&head, Some(6500)), None);
+    assert_eq!(short_len(&head, Some(6999)), None);
     assert_eq!(short_len(&head, Some(7000)), None);
     assert_eq!(short_len(&head, Some(5000)), None);
     let long = [short_end(0x11, 0).as_slice(), OBJECT].concat();
@@ -123,7 +125,17 @@ fn a_short_end_block_can_end_the_stream_with_zero_bytes() {
 #[test]
 fn a_short_end_block_needs_its_version_head_byte_and_zero_bytes() {
     let exact = [short_end(0x15, 0).as_slice(), OBJECT].concat();
-    for version in [Some(5000), Some(10000), Some(16000), None] {
+    for version in [
+        Some(5000),
+        Some(6500),
+        Some(6999),
+        Some(9001),
+        Some(9500),
+        Some(9999),
+        Some(10000),
+        Some(16000),
+        None,
+    ] {
         assert_eq!(short_len(&exact, version), None, "{version:?}");
     }
     let mut other_word = exact.clone();
@@ -184,6 +196,11 @@ fn a_short_fillet_end_is_noted_when_the_entries_or_the_short_block_reach_it() {
     assert_eq!(noted(9000, 1, false), Some(80));
     assert_eq!(noted(9000, 0, true), Some(80));
     assert_eq!(noted(6000, 2, false), Some(80));
+    assert_eq!(noted(6999, 1, false), Some(80));
+    assert_eq!(noted(6999, 0, false), None);
+    assert_eq!(noted(9001, 1, true), None);
+    assert_eq!(noted(9500, 1, true), None);
+    assert_eq!(noted(9999, 1, true), None);
     assert_eq!(noted(15000, 1, true), None);
     assert_eq!(noted(5000, 1, true), None);
 }

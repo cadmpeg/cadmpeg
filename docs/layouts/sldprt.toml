@@ -21140,11 +21140,35 @@ anchor = "five little-endian u32 (the first `0x5230`)"
 value = 21040
 
 [[record.field]]
-name = "words"
+name = "second_word"
 offset = 10
-type = "bytes[16]"
+type = "u32"
 source = "spec"
 anchor = "five little-endian u32 (the first `0x5230`)"
+
+[[record.field]]
+name = "third_word"
+offset = 14
+type = "u32"
+source = "spec"
+anchor = "the third to fifth u32 are `0x5b2d`, `0x58b7` and `0x59d1`"
+value = 23341
+
+[[record.field]]
+name = "fourth_word"
+offset = 18
+type = "u32"
+source = "spec"
+anchor = "the third to fifth u32 are `0x5b2d`, `0x58b7` and `0x59d1`"
+value = 22711
+
+[[record.field]]
+name = "fifth_word"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "the third to fifth u32 are `0x5b2d`, `0x58b7` and `0x59d1`"
+value = 22993
 
 [[record.field]]
 name = "zeros"
