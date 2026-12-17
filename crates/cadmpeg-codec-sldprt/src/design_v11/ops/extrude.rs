@@ -239,11 +239,12 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             .or(explicit)
             .or_else(|| context.read.extrusion_operation(record))
     };
-    if !stated
-        && op == Some(BooleanOp::Cut)
-        && objects.form_11_cuts.contains(&record.id)
-    {
-        reader.out.extrudes.cut_assumed.push(reader.feature.id.clone());
+    if !stated && op == Some(BooleanOp::Cut) && objects.form_11_cuts.contains(&record.id) {
+        reader
+            .out
+            .extrudes
+            .cut_assumed
+            .push(reader.feature.id.clone());
     }
     let sheet = record.input_class.as_deref().map(native_object_class)
         == Some(NativeClassKind::SurfaceExtrusion);

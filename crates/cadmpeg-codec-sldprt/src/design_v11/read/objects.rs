@@ -19,8 +19,8 @@ use crate::resolved_features::drafts::{draft_operands_of, DraftOperands};
 use crate::resolved_features::holes::{self, HolePositionSketches};
 use crate::resolved_features::lofts::{self, LoftOperands};
 use crate::resolved_features::operations::{
-    extrusion_form_11_cut, extrusion_lane_operation_of, extrusion_operation_of, revolution_operation_of,
-    split_line_projections, sweep_joins,
+    extrusion_form_11_cut, extrusion_lane_operation_of, extrusion_operation_of,
+    revolution_operation_of, split_line_projections, sweep_joins,
 };
 use crate::resolved_features::patterns::{pattern_operands, PatternOperands};
 use crate::resolved_features::scalars::FeatureObjectNames;
