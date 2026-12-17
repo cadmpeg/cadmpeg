@@ -52,11 +52,11 @@ fn bind_path(
                 .iter()
                 .find(|value| &value.id == sketch)?
                 .resolved_placement()?;
-            let curves = paths::planar(lane, native)?;
-            let assumed = assumptions(&curves);
-            let mut ids = Vec::with_capacity(curves.len());
+            let read = paths::planar(lane, native)?;
+            let assumed = assumptions(&read);
+            let mut ids = Vec::with_capacity(read.curves.len());
             let mut pending = Vec::new();
-            for curve in curves {
+            for curve in read.curves {
                 let mut represented = geometry.entities.iter().filter(|entity| {
                     entity.sketch == *sketch
                         && !entity.construction
@@ -95,11 +95,11 @@ fn bind_path(
             Some((SweepPath::Planar(ids), assumed))
         }
         Role::SpatialSketch(Some(sketch)) => {
-            let curves = paths::spatial(lane, native)?;
-            let assumed = assumptions(&curves);
-            let mut ids = Vec::with_capacity(curves.len());
+            let read = paths::spatial(lane, native)?;
+            let assumed = assumptions(&read);
+            let mut ids = Vec::with_capacity(read.curves.len());
             let mut pending = Vec::new();
-            for curve in curves {
+            for curve in read.curves {
                 let mut represented = geometry.spatial_entities.iter_mut().filter(|entity| {
                     entity.sketch == *sketch
                         && entity.construction != Some(true)
@@ -147,25 +147,33 @@ fn bind_path(
     }
 }
 
-fn assumptions<G>(curves: &[paths::Curve<G>]) -> Vec<paths::Assumption> {
-    let mut assumed = curves
+fn assumptions<G>(read: &paths::ReadPath<G>) -> Vec<paths::Assumption> {
+    let mut assumed = read
+        .curves
         .iter()
         .filter_map(|curve| curve.assumed)
         .collect::<Vec<_>>();
+    if read.orientation_assumed {
+        assumed.push(paths::Assumption::Orientation);
+    }
     assumed.sort_unstable();
     assumed.dedup();
     assumed
 }
 
 fn same_curves<G: PartialEq>(
-    left: Option<Vec<paths::Curve<G>>>,
-    right: Option<Vec<paths::Curve<G>>>,
+    left: Option<paths::ReadPath<G>>,
+    right: Option<paths::ReadPath<G>>,
 ) -> bool {
     match (left, right) {
-        (Some(left), Some(right)) => left
-            .iter()
-            .map(|curve| &curve.geometry)
-            .eq(right.iter().map(|curve| &curve.geometry)),
+        (Some(left), Some(right)) => {
+            left.orientation_assumed == right.orientation_assumed
+                && left
+                    .curves
+                    .iter()
+                    .map(|curve| &curve.geometry)
+                    .eq(right.curves.iter().map(|curve| &curve.geometry))
+        }
         _ => false,
     }
 }
@@ -389,6 +397,12 @@ pub(crate) fn sweeps(
                 paths::Assumption::Roster => {
                     SldprtLossCode::FeatureSweepPathRosterAssumed.note(format!(
                         "{} reads path-line endpoints as positions in its sketch point roster.",
+                        node.id
+                    ))
+                }
+                paths::Assumption::Orientation => {
+                    SldprtLossCode::FeatureSweepPathOrientationAssumed.note(format!(
+                        "{} reads a path whose stored curve directions are not one open chain.",
                         node.id
                     ))
                 }
