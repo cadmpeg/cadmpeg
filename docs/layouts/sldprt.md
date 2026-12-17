@@ -4875,7 +4875,7 @@ Unstated regions:
 
 - `4..18` (14 B): Fourteen bytes.
 - `18..22` (4 B): The relation code of the measure, two bytes before its place in later files.
-- `28..30` (2 B): A little-endian u16, `0` or `1`, that marks no placement.
+- `28..30` (2 B): A little-endian u16; below swVersion 9000 it is `0` or `1` and marks no placement, and from 9000 the decoder reads it as the placement flag (EV-44).
 
 ## `sketch_external_handle_block_54`
 
@@ -5618,24 +5618,24 @@ Parsed by:
 
 ## `named_two_sentinel_sketch_handle_before_9000`
 
-Spec §Sketch objects · layout: byte offsets · size: 46 B
+Spec §Sketch objects · layout: byte offsets · size: 42 B
 
-The named two-sentinel sketch handle block in a file whose `swVersion` is below 9000.
+The handle block of a vertex with a name after its six zero bytes, in a file whose `swVersion` is below 9000; the name's string marker follows the block.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 20 | 4 | `first_sentinel` | `i32` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word · value `-12345` |
-| 24 | 4 | `second_sentinel` | `i32` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word · value `-12345` |
-| 28 | 4 | `reserved` | `u32` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word · value `0` |
-| 32 | 4 | `version` | `u32` | little | spec | The version word can be zero |
-| 36 | 10 | `tail` | `bytes[10]` | little | spec | the version word is followed by ten zero bytes in place of eighteen |
+| 16 | 4 | `first_sentinel` | `i32` | little | spec | the two i32 `-12345` stand 16 bytes into it · value `-12345` |
+| 20 | 4 | `second_sentinel` | `i32` | little | spec | the two i32 `-12345` stand 16 bytes into it · value `-12345` |
+| 24 | 4 | `reserved` | `u32` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word · value `0` |
+| 28 | 4 | `version` | `u32` | little | spec | The version word can be zero |
+| 32 | 10 | `tail` | `bytes[10]` | little | spec | the version word is followed by ten zero bytes in place of eighteen |
 
 Unstated regions:
 
-- `0..20` (20 B): Native handle fields.
+- `0..16` (16 B): Native handle fields.
 
 ## `named_two_sentinel_sketch_handle`
 

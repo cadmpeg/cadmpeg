@@ -257,6 +257,30 @@ fn a_circle_dimension_below_swversion_7000_ends_after_its_parameter() {
 }
 
 #[test]
+fn a_circle_dimension_below_swversion_7000_followed_by_no_dimension_reads_the_later_tail() {
+    let (mut bytes, parameter_end) = declared_dimension("sgCircleDim");
+    bytes[parameter_end..parameter_end + 2].copy_from_slice(&[0, 0]);
+    let end = with_reader(&bytes, 0, 6000, |reader| {
+        reader.ptr(None).expect("dimension");
+        reader.p
+    });
+    assert_eq!(end, parameter_end + 34);
+}
+
+#[test]
+fn the_last_circle_dimension_of_a_group_below_swversion_7000_ends_before_the_next_count() {
+    let (mut bytes, parameter_end) = declared_dimension("sgCircleDim");
+    // The next group's count `1` and a dimension's class tag.
+    bytes.splice(parameter_end..parameter_end, [1, 0]);
+    let end = with_reader(&bytes, 0, 6000, |reader| {
+        reader.st.sk.set_dimlast(true);
+        reader.ptr(None).expect("dimension");
+        reader.p
+    });
+    assert_eq!(end, parameter_end);
+}
+
+#[test]
 fn a_point_distance_below_swversion_7000_reads_bytes_after_its_parameter() {
     let (bytes, parameter_end) = declared_dimension("sgPntPntDist");
     let end = with_reader(&bytes, 0, 6000, |reader| {
@@ -330,4 +354,50 @@ fn a_box_after_the_version_is_not_read_from_swversion_9000() {
 fn a_box_after_a_word_that_is_no_version_is_not_read() {
     let (bytes, _) = box_plane_before_9000(4321);
     assert!(read_plane(&bytes, 5000).0.is_err());
+}
+
+/// A `moCompRefPlane_c` declared in place with the body of [`box_plane_before_9000`], and with
+/// eight zero bytes between the version and the box when `gap`.
+fn declared_box_plane(gap: bool) -> Vec<u8> {
+    let (body, _) = box_plane_before_9000(5000);
+    let mut bytes = declaration("moCompRefPlane_c");
+    let lead_end = declaration("moUnitComponent_c").len() + 2 + 41 + 8 + 46;
+    bytes.extend(&body[..lead_end]);
+    if gap {
+        bytes.extend([0; 8]);
+    }
+    bytes.extend(&body[lead_end..]);
+    bytes
+}
+
+/// Whether the walk keeps a plane object for the plane at the start of `bytes`, and whether a
+/// sketch that names that plane resolves it.
+fn plane_binds(bytes: &[u8], version: u32) -> (bool, bool) {
+    with_reader(bytes, 0, version, |reader| {
+        let plane = reader.ptr(None).expect("plane");
+        reader.note_sketch_plane(0, &plane);
+        (
+            !reader.plane_objects.is_empty(),
+            reader
+                .sketch_planes
+                .last()
+                .is_some_and(|p| p.plane.is_some()),
+        )
+    })
+}
+
+#[test]
+fn a_sketch_naming_a_box_plane_below_9000_keeps_no_plane_frame() {
+    for version in [5000, 7000, 8000] {
+        assert_eq!(
+            plane_binds(&declared_box_plane(false), version),
+            (false, false),
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn a_sketch_naming_a_box_plane_from_9000_keeps_its_plane() {
+    assert_eq!(plane_binds(&declared_box_plane(true), 9000), (true, true));
 }

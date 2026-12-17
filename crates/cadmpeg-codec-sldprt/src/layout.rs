@@ -5282,14 +5282,16 @@ pub(crate) mod extrusion_vertex_block_head {
 
 /// Byte offsets for the `named_two_sentinel_sketch_handle_before_9000` record.
 ///
-/// Spec §Sketch objects. Record length 46 B.
+/// Spec §Sketch objects. Record length 42 B.
 ///
 /// ```text
-/// The named two-sentinel sketch handle block in a file whose `swVersion` is below 9000.
+/// The handle block of a vertex with a name after its six zero bytes, in a file whose `swVersion` is below 9000; the name's string marker follows the block.
 /// ```
 pub(crate) mod named_two_sentinel_sketch_handle_before_9000 {
     /// Record length in bytes. Spec §Sketch objects.
-    pub(crate) const LEN: usize = 46;
+    pub(crate) const LEN: usize = 42;
+    /// Offset of `tail` (`bytes[10]`). Spec §Sketch objects.
+    pub(crate) const TAIL: usize = 32;
 }
 
 /// Byte offsets for the `named_two_sentinel_sketch_handle` record.

@@ -17159,7 +17159,7 @@ anchor = "the u32 at trailer +24"
 [[record.gap]]
 offset = 28
 size = 2
-note = "A little-endian u16, `0` or `1`, that marks no placement."
+note = "A little-endian u16; below swVersion 9000 it is `0` or `1` and marks no placement, and from 9000 the decoder reads it as the placement flag (EV-44)."
 
 [[record.field]]
 name = "placement_before_9000"
@@ -19118,35 +19118,35 @@ name = "named_two_sentinel_sketch_handle_before_9000"
 kind = "byte"
 section = "Sketch objects"
 anchor = "In files of `swVersion` below 9000 the version word is followed by ten zero bytes in place of eighteen"
-size = 46
+size = 42
 endianness = "little"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
-note = "The named two-sentinel sketch handle block in a file whose `swVersion` is below 9000."
+note = "The handle block of a vertex with a name after its six zero bytes, in a file whose `swVersion` is below 9000; the name's string marker follows the block."
 
 [[record.gap]]
 offset = 0
-size = 20
+size = 16
 note = "Native handle fields."
 
 [[record.field]]
 name = "first_sentinel"
-offset = 20
+offset = 16
 type = "i32"
 source = "spec"
-anchor = "two little-endian i32 `-12345`, u32 `0`, a version word"
+anchor = "the two i32 `-12345` stand 16 bytes into it"
 value = -12345
 
 [[record.field]]
 name = "second_sentinel"
-offset = 24
+offset = 20
 type = "i32"
 source = "spec"
-anchor = "two little-endian i32 `-12345`, u32 `0`, a version word"
+anchor = "the two i32 `-12345` stand 16 bytes into it"
 value = -12345
 
 [[record.field]]
 name = "reserved"
-offset = 28
+offset = 24
 type = "u32"
 source = "spec"
 anchor = "two little-endian i32 `-12345`, u32 `0`, a version word"
@@ -19154,14 +19154,14 @@ value = 0
 
 [[record.field]]
 name = "version"
-offset = 32
+offset = 28
 type = "u32"
 source = "spec"
 anchor = "The version word can be zero"
 
 [[record.field]]
 name = "tail"
-offset = 36
+offset = 32
 type = "bytes[10]"
 source = "spec"
 anchor = "the version word is followed by ten zero bytes in place of eighteen"

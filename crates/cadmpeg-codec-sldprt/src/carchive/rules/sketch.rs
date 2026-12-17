@@ -134,10 +134,21 @@ const NAMED_VERTEX_LEAD: usize = 6;
 /// `swVersion` below 10000.
 const NAMED_VERTEX_NEAR: usize = 4;
 
+/// The bytes from a named handle block's start to its name: below `swVersion` 9000 ten zero bytes
+/// follow the version, from 9000 eighteen.
+fn named_block_len(reader: &Reader<'_>) -> usize {
+    if before_handle_gap(reader) {
+        two_word::TAIL + named_handle_9000::LEN - named_handle_9000::TAIL
+    } else {
+        two_word::LEN
+    }
+}
+
 /// Whether the named handle block at `block` holds two other u32 in place of its two i32 `-12345`:
-/// a non-zero pair, u32 `0`, a handle-block version, eighteen zero bytes and the name's string
-/// marker.
+/// a non-zero pair, u32 `0`, a handle-block version, zero bytes and the name's string marker at
+/// [`named_block_len`].
 fn named_words_block(reader: &Reader<'_>, block: usize) -> bool {
+    let len = named_block_len(reader);
     !reader.zeros(
         block + two_word::FIRST_WORD,
         two_word::RESERVED - two_word::FIRST_WORD,
@@ -145,8 +156,8 @@ fn named_words_block(reader: &Reader<'_>, block: usize) -> bool {
         block + two_word::RESERVED,
         two_word::VERSION - two_word::RESERVED,
     ) && is_handle_block_version(reader, block + two_word::VERSION)
-        && reader.zeros(block + two_word::TAIL, two_word::LEN - two_word::TAIL)
-        && reader.eq(block + two_word::LEN, &[0xff, 0xfe, 0xff])
+        && reader.zeros(block + two_word::TAIL, len - two_word::TAIL)
+        && reader.eq(block + len, &[0xff, 0xfe, 0xff])
 }
 
 fn named_zero_version_block(reader: &Reader<'_>, at: usize) -> bool {
@@ -4382,12 +4393,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
         } else {
             0
         };
-    // Before 9000 the block's tail is shorter.
-    let block_len = if before_handle_gap(reader) {
-        named_handle_9000::LEN
-    } else {
-        named_handle::LEN
-    };
+    let name_at = block + named_block_len(reader);
     let sentinels = || {
         let version = block + named_handle::VERSION;
         reader.eq(block + named_handle::FIRST_SENTINEL, &M12345[..8])
@@ -4397,13 +4403,16 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
             )
             && (reader.zeros(version, named_handle::TAIL - named_handle::VERSION)
                 || is_handle_block_version(reader, version))
-            && reader.zeros(block + named_handle::TAIL, block_len - named_handle::TAIL)
-            && reader.eq(block + block_len, &[0xff, 0xfe, 0xff])
+            && reader.zeros(
+                block + named_handle::TAIL,
+                name_at.saturating_sub(block + named_handle::TAIL),
+            )
+            && reader.eq(name_at, &[0xff, 0xfe, 0xff])
     };
     let named_len = if sentinels() {
-        Some(block_len)
+        Some(name_at - block)
     } else {
-        named_words_block(reader, block).then_some(two_word::LEN)
+        named_words_block(reader, block).then_some(named_block_len(reader))
     };
     if let Some(len) = named_len.filter(|_| {
         (eclass == Some("moCompVertex_c") || (in_extent && eclass == Some("moCompFace_c")))
@@ -5712,8 +5721,12 @@ pub(crate) fn pntpntdist(r: &mut Reader<'_>) -> Res<V> {
     } else {
         r.obj(None)?
     };
-    if !handle_word(r) && class.as_deref() == Some("sgCircleDim") {
-        // The next dimension or the next group's count follows the parameter.
+    if !handle_word(r)
+        && class.as_deref() == Some("sgCircleDim")
+        && (isdim(r, r.p)? || (r.st.sk.dimlast() && okat(r, r.p)?))
+    {
+        // The next dimension, or after a group's last dimension the next group's count, follows
+        // the parameter.
         return Ok(V::from(p));
     }
     if ver_or(r, FIRST_BLOCK_CONTAINER_VERSION) < FIRST_BLOCK_CONTAINER_VERSION {
@@ -5989,6 +6002,9 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
         None
     };
     if let Some(lead) = box_lead {
+        // The point and normal of a box form below 9000 follow a convention that is open (EV-254):
+        // the plane binds no frame.
+        let unsettled = lead == plane_box_9000::LEN;
         r.skip(lead);
         let bx = f64s(r, 4)?;
         let pn = f64s(r, 6)?;
@@ -6009,6 +6025,7 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
                 ("ts", V::from(ts)),
                 ("box", bx),
                 ("plane", pn),
+                ("unsettled", V::from(unsettled)),
             ]));
         }
         let mut z = 0;
@@ -6088,6 +6105,7 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
             ("ts", V::from(ts)),
             ("box", bx),
             ("plane", pn),
+            ("unsettled", V::from(unsettled)),
         ]));
     }
     if r.eq(r.p + 30, &m3())
@@ -6805,22 +6823,44 @@ pub(crate) fn pgmedge(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(r.u32()?))
 }
 
+/// The f64 values of a temporary axis: a point, a scalar and a unit direction.
+const TEMP_AXIS_VALUES: usize = 7;
+/// The zero bytes between a temporary axis's values and its name below `swVersion` 15000.
+const TEMP_AXIS_NAME_ZEROS_BEFORE_15000: usize = 7;
+
+/// Whether a temporary axis's values start at `at` in a file below `swVersion` 15000: seven
+/// finite f64 whose last three are a unit direction, the zero bytes and the name's `CString`.
+fn temp_axis_values_at(r: &Reader<'_>, at: usize) -> bool {
+    let Ok(values) = (0..TEMP_AXIS_VALUES)
+        .map(|i| r.pf64(at + 8 * i))
+        .collect::<Res<Vec<f64>>>()
+    else {
+        return false;
+    };
+    let length = values[4..].iter().map(|v| v * v).sum::<f64>();
+    let end = at + 8 * TEMP_AXIS_VALUES;
+    values.iter().all(|v| v.is_finite())
+        && (length - 1.0).abs() < UNIT_VECTOR_TOLERANCE
+        && r.zeros(end, TEMP_AXIS_NAME_ZEROS_BEFORE_15000)
+        && r.eq(end + TEMP_AXIS_NAME_ZEROS_BEFORE_15000, &FFFEFF)
+}
+
 /// The temporary axis's handle-block end: twelve zero bytes, i32 -1 and
 /// eight zero bytes, or twenty or sixteen zero bytes.
 fn tempaxis_tail(r: &mut Reader<'_>, what: &str) -> Res<()> {
     if r.ffs(r.p + 12, 4) {
         r.expect_bytes(&zeros12_then(&[0xff; 4]), what)?;
         r.expect_zeros(8, "temp axis 8 zero")
-    } else if r.zeros(r.p, 16) && !r.zeros(r.p + 16, 8) && !r.zeros(r.p, 20) {
-        // Sixteen zero bytes before the axis values.
-        r.skip(16);
-        Ok(())
     } else if before_handle_gap(r)
         && r.zeros(r.p, TEMP_AXIS_ADDRESS_ZEROS_BEFORE_9000)
-        && !r.zeros(r.p + TEMP_AXIS_ADDRESS_ZEROS_BEFORE_9000, 8)
+        && temp_axis_values_at(r, r.p + TEMP_AXIS_ADDRESS_ZEROS_BEFORE_9000)
     {
         // Before 9000, eight zero bytes before the axis values.
         r.skip(TEMP_AXIS_ADDRESS_ZEROS_BEFORE_9000);
+        Ok(())
+    } else if r.zeros(r.p, 16) && !r.zeros(r.p + 16, 8) && !r.zeros(r.p, 20) {
+        // Sixteen zero bytes before the axis values.
+        r.skip(16);
         Ok(())
     } else {
         r.expect_zeros(20, "temp axis 20 zero")
@@ -6872,7 +6912,7 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
             // No name after the axis: the owner reads the axis.
             return Ok(V::from(e));
         }
-        let ax = f64s(r, 7)?;
+        let ax = f64s(r, TEMP_AXIS_VALUES)?;
         r.expect_zeros(z, &format!("temp axis {z} zero"))?;
         let nm = r.cstring()?;
         return Ok(V::List(vec![V::from(e), ax, V::Str(nm)]));
@@ -6931,7 +6971,7 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
             tempaxis_tail(r, "temp axis -1 b")?;
         }
     }
-    let ax = f64s(r, 7)?;
+    let ax = f64s(r, TEMP_AXIS_VALUES)?;
     let z = if ver_or(r, 99999) < 15000 { 7 } else { 59 };
     r.expect_zeros(z, &format!("temp axis {z} zero"))?;
     let nm = r.cstring()?;
