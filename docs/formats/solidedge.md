@@ -999,6 +999,13 @@ link through `other`. The named fin can lie outside every loop, with null
 `backward`, `forward`, and `loop`. The fins of the ring that lie in a loop
 carry the edge's topology.
 
+The decoder inverts each edge endpoint on its carrier. The admitted residual
+is the largest of the document linear resolution, the edge tolerance, that
+endpoint's vertex tolerance, and the carrier chart fit tolerance. A successful
+inverse gives the edge range in carrier parameter units. If either inverse
+fails or both parameters are equal on a nonperiodic carrier, the edge keeps
+its carrier without a range and charges `edge.trim-unresolved`.
+
 A FACE whose `loop` pointer is null on a plane, cylinder, or cone states no
 boundary. The face is stated partial with the loss
 `topology.face-boundary-unstated`.
