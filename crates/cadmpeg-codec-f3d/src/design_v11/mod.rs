@@ -70,6 +70,7 @@ pub(crate) mod states;
 mod stored;
 mod surfaces;
 mod sweep;
+mod tessellate;
 #[cfg(test)]
 mod tests;
 mod thread;

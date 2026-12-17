@@ -626,7 +626,23 @@ pub(super) fn project(
                     ..
                 }
             );
-            if losses.len() == charged && !joint {
+            if let Some(tessellation) = &scope.mesh_tessellation {
+                if let FeatureOperation::Native { native_options, .. }
+                | FeatureOperation::Unresolved { native_options, .. } =
+                    &mut feature.definition.operation
+                {
+                    for (key, option) in super::tessellate::options(tessellation) {
+                        native_options.entry(key).or_insert(option);
+                    }
+                }
+                if losses.len() == charged {
+                    losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
+                        "feature {}: the design operation states the bodies that it tessellates and the mesh bodies that it produces only as record numbers of its {} operands.",
+                        feature.id,
+                        tessellation.operands.len()
+                    )));
+                }
+            } else if losses.len() == charged && !joint {
                 losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
                     "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
                     feature.id,
