@@ -812,10 +812,8 @@ fn packed_legacy_curve_codes_carry_coordinate_roster_indices() {
     assert_eq!(coordinate_roster_endpoint_offset(&payload, 0), Some(48));
     payload[13..17].copy_from_slice(&1u32.to_le_bytes());
     payload[29] = 0x05;
-    assert_eq!(
-        packed_legacy_curve_endpoint_indices(&payload, 0),
-        Some([3, 4])
-    );
+    assert_eq!(packed_legacy_curve_endpoint_indices(&payload, 0), None);
+    assert_eq!(coordinate_roster_endpoint_offset(&payload, 0), None);
 }
 
 #[test]

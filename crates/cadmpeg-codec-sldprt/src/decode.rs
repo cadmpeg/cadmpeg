@@ -3052,6 +3052,7 @@ fn build_ir(
         crate::resolved_features::sketch_lists::report_unread_splines(
             sketch_lanes,
             lane_cache,
+            &|lane| exact_profiles.known_tags(lane),
             &mut pmi_losses,
         );
         (read.spatial_sketches, read.spatial_sketch_entities) =
@@ -3250,6 +3251,7 @@ fn build_ir(
                 spatial_entities: &mut read.spatial_sketch_entities,
             },
             &mut pmi_losses,
+            &|lane| exact_profiles.known_tags(lane),
         );
     }
     let given_up_configurations =

@@ -4277,12 +4277,13 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 8 | `handles` | `bytes[8]` | little | spec | handle pair `c7 cf ff ff c7 cf ff ff` |
+| 8 | 4 | `zero_at_8` | `u32` | little | spec | the u32 at +8 is zero · value `0` |
+| 12 | 4 | `version_word` | `u32` | little | spec | a version word or a zero word |
 | 16 | 32 | `bounds` | `f64[4]` | little | spec | four f64 bounds `[-1,+1,+1,-1]` at +16 |
 | 72 | 24 | `pull_direction` | `f64[3]` | little | spec | signed unit normal at +72 |
 
 Unstated regions:
 
-- `8..16` (8 B): A zero u32 and a version word or a zero word. The pull does not use these bytes.
 - `48..72` (24 B): Bytes between the bounds and the normal. The pull does not use them.
 
 ## `draft_pull_normal_at_28`
@@ -4295,12 +4296,15 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 8 | `handles` | `bytes[8]` | little | spec | handle pair `c7 cf ff ff c7 cf ff ff` |
+| 8 | 4 | `zero_at_8` | `u32` | little | spec | the u32 at +8 is zero · value `0` |
+| 12 | 4 | `version_word` | `u32` | little | spec | a version word or a zero word |
+| 16 | 4 | `extra_zero` | `u32` | little | spec | the extra u32 at +16 is zero · value `0` |
+| 20 | 8 | `pad` | `bytes[8]` | little | spec | the eight bytes at +20 are zero · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
 | 28 | 32 | `bounds` | `f64[4]` | little | spec | four f64 bounds `[-1,+1,+1,-1]` at +28 |
 | 84 | 24 | `pull_direction` | `f64[3]` | little | spec | signed unit normal at +84 |
 
 Unstated regions:
 
-- `8..28` (20 B): A zero u32, a version word or a zero word, one extra zero u32, and an eight-byte pad. The pull does not use these bytes.
 - `60..84` (24 B): Bytes between the bounds and the normal. The pull does not use them.
 
 ## `compact_line_reference_terminated_eight`

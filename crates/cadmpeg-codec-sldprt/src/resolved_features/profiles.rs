@@ -335,7 +335,14 @@ fn unread_curve_records_loss(
                 && helper_record(lane.payload, lane.lists, offset, lane.classes).is_none()
         })
         .filter_map(|offset| {
-            let reason = match listed_entity(lane.payload, lane.lists, offset, &|_| true, project) {
+            let reason = match listed_entity(
+                lane.payload,
+                lane.lists,
+                offset,
+                &|_| true,
+                project,
+                lane.classes,
+            ) {
                 Some(Err(ChordConflict::SplineUnread(_))) => return None,
                 Some(Ok(listed)) => {
                     let marked = listed
@@ -350,9 +357,12 @@ fn unread_curve_records_loss(
                         "point-record-without-marker"
                     }
                 }
-                _ => {
-                    super::sketch_lists::unresolved_handle_reason(lane.payload, lane.lists, offset)
-                }
+                _ => super::sketch_lists::unresolved_handle_reason(
+                    lane.payload,
+                    lane.lists,
+                    offset,
+                    lane.classes,
+                ),
             };
             Some(format!("{offset} ({reason})"))
         })
@@ -1903,13 +1913,22 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
 
     let native_features = crate::records::HistoryFeatures::new(histories);
     let mut marker_owners = HashSet::new();
+    let mut entity_owners = HashSet::new();
     let mut dropped_readings = Vec::new();
-    for owner in lanes
-        .iter()
-        .flat_map(|lane| &lane.sketch_entities)
-        .filter_map(|marker| marker.feature_ref.as_deref())
-    {
+    for marker in lanes.iter().flat_map(|lane| &lane.sketch_entities) {
+        let Some(owner) = marker.feature_ref.as_deref() else {
+            continue;
+        };
         marker_owners.insert(owner);
+        if matches!(
+            marker.kind(),
+            SketchInputKind::Point
+                | SketchInputKind::ConstrainedPoint
+                | SketchInputKind::LineOrCircle
+                | SketchInputKind::Arc
+        ) {
+            entity_owners.insert(owner);
+        }
     }
     let owned_shared_frames;
     let resolved_plane_frames = if let Some(frames) = shared_plane_frames {
@@ -1952,6 +1971,9 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
     );
     let node_positions = NodePositions::new(nodes);
     for lane in lanes {
+        let classes = cached_context
+            .exact
+            .and_then(|exact| exact.known_tags(&lane.id));
         let cached = cache.and_then(|cache| cache.get(lane));
         let lane_marker_ids = std::cell::OnceCell::new();
         let owned_plane_frames;
@@ -1982,15 +2004,15 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         }
         let walked_texts = walked_texts(cached_context, lane);
         if let Some(cached) = cached {
-            for (marker_id, conflict) in cached.unchecked_conflicts() {
+            for (marker_id, conflict) in cached.unchecked_conflicts(classes) {
                 held_geometry
                     .unchecked
-                    .insert((*marker_id).to_owned(), *conflict);
+                    .insert(marker_id.to_owned(), conflict);
             }
         } else {
             for marker in &lane.sketch_entities {
                 if let Some(conflict) = index_from_u64(marker.offset()).and_then(|offset| {
-                    unchecked_record_conflict(&lane.native_payload, record_lists, offset)
+                    unchecked_record_conflict(&lane.native_payload, record_lists, offset, classes)
                 }) {
                     held_geometry
                         .unchecked
@@ -2010,6 +2032,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     offset,
                     &|_| true,
                     &project,
+                    classes,
                 )?
                 .ok()
                 .filter(|read| {
@@ -2138,6 +2161,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             offset,
                             &owns,
                             &|[u, v]: [f64; 2]| Some(Point2::new(u, v)),
+                            classes,
                         )
                     })
                     .is_some_and(|read| read.is_ok())
@@ -2228,12 +2252,21 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 .any(|&offset| {
                     offset != u64_from_index(start) && !object_marker_ids.contains_key(&offset)
                 });
+            let entity_marker = object_markers.iter().any(|marker| {
+                matches!(
+                    marker.kind(),
+                    SketchInputKind::Point
+                        | SketchInputKind::ConstrainedPoint
+                        | SketchInputKind::LineOrCircle
+                        | SketchInputKind::Arc
+                )
+            });
             let records_alone = markers.is_empty()
                 && bound_sketch.is_none()
                 && !block_definition
                 && !foreign_marker
-                && (!object_markers.is_empty()
-                    || !marker_owners.contains(native_feature.id.as_str()))
+                && !entity_marker
+                && !entity_owners.contains(native_feature.id.as_str())
                 && record_lists
                     .curves_in(start..end)
                     .filter(|&offset| !marker_offsets.contains(u64_from_index(offset)))
@@ -2245,6 +2278,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                 offset,
                                 &owns,
                                 &|[u, v]: [f64; 2]| Some(Point2::new(u, v)),
+                                classes,
                             ),
                             Some(Ok(_))
                         )
@@ -2399,6 +2433,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             offset,
                             &owns,
                             &project_coordinates,
+                            classes,
                         )
                     }) {
                         Some(Ok(listed)) => (Some(listed), None),
@@ -3075,6 +3110,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                         record_lists,
                                         offset,
                                         &project_coordinates,
+                                        classes,
                                     )
                                 } else {
                                     listed_entity(
@@ -3083,6 +3119,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                         offset,
                                         &|_| true,
                                         &project_coordinates,
+                                        classes,
                                     )?
                                     .ok()
                                 };
@@ -3161,6 +3198,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                     &lane.native_payload,
                                     record_lists,
                                     offset,
+                                    classes,
                                 ),
                             );
                         }
@@ -3271,6 +3309,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     offset,
                     &owns,
                     &project_coordinates,
+                    classes,
                 ) {
                     Some(Ok(listed)) => listed,
                     Some(Err(ChordConflict::SplineUnread(_))) => continue,

@@ -109,7 +109,9 @@ pub(in crate::resolved_features) fn wire_contact_end(payload: &[u8], body: usize
     body.checked_add(wire::LEN)
 }
 
-pub(super) fn path(lane: &FeatureInputLane, start: usize, end: usize) -> Option<Operand> {
+/// The wire-contact end and the component-profile or reference-curve prefix
+/// of the one wire contact in `start..end`.
+fn path_placement(lane: &FeatureInputLane, start: usize, end: usize) -> Option<(usize, usize)> {
     let payload = lane.native_payload.get(..end)?;
     let mut contacts = lane.classes.iter().filter(|class| {
         class.name == "moWireContact_c"
@@ -128,6 +130,18 @@ pub(super) fn path(lane: &FeatureInputLane, start: usize, end: usize) -> Option<
     let child = class_body(payload, offset, "moGeneralCurveRef_w")?;
     let prefix = class_body(payload, child, "moCompProfile_c")
         .or_else(|| class_body(payload, child, "moCompReferenceCurve_c"))?;
+    Some((offset, prefix))
+}
+
+/// The component-profile or reference-curve prefix of the one wire contact in
+/// `start..end`.
+pub(super) fn path_prefix(lane: &FeatureInputLane, start: usize, end: usize) -> Option<usize> {
+    path_placement(lane, start, end).map(|(_, prefix)| prefix)
+}
+
+pub(super) fn path(lane: &FeatureInputLane, start: usize, end: usize) -> Option<Operand> {
+    let payload = lane.native_payload.get(..end)?;
+    let (offset, prefix) = path_placement(lane, start, end)?;
     let record = component_profile_path_record_at(payload, prefix);
     let radius_mm = record
         .and_then(|(_, end, _)| component_end(payload, end))
