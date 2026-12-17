@@ -414,7 +414,7 @@ pub(super) fn native(values: &[u32]) -> NativeName {
 }
 
 /// The faces of `topology` whose shell's region belongs to one of `bodies`.
-fn faces_of<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Vec<&'t FaceId> {
+pub(crate) fn faces_of<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Vec<&'t FaceId> {
     let bodies = bodies.iter().collect::<HashSet<_>>();
     let regions = topology
         .regions

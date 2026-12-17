@@ -574,6 +574,7 @@ fn wrapped_face_lists_keep_the_face_lists_longer_than_a_native_list() {
     use cadmpeg_ir::ids::{AttributeId, FaceId};
 
     let face = FaceId::mint("sldprt:test:face#1").unwrap();
+    let other = FaceId::mint("sldprt:test:face#2").unwrap();
     let attribute =
         |key: usize, name: &str, target: AttributeTarget, values: &[i64]| SourceAttribute {
             id: AttributeId::mint(format!("sldprt:test:attribute#{key}")).unwrap(),
@@ -617,8 +618,14 @@ fn wrapped_face_lists_keep_the_face_lists_longer_than_a_native_list() {
             AttributeTarget::Face(face.clone()),
             &[-1; 8],
         ),
+        attribute(
+            6,
+            "FACE_ID_2001.field2",
+            AttributeTarget::Face(other),
+            &copy,
+        ),
     ];
-    let wrapped = super::wrapped_face_lists(&attributes);
+    let wrapped = super::wrapped_face_lists(&attributes, &std::iter::once(&face).collect());
     let [identity] = wrapped.as_slice() else {
         panic!("one wrapped list");
     };

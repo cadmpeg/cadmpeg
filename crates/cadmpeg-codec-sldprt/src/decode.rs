@@ -3673,7 +3673,12 @@ fn build_ir(
     let projection = if let (Some(rollback), Some(equations)) = (rollback, equation_managers) {
         let mut tree_histories = native.feature_histories.clone();
         crate::history::enrich_scene_classes(&mut tree_histories, &scene_feature_classes);
-        let wrapped = crate::brep::attrib::wrapped_face_lists(&ir.model.attributes);
+        let wrapped = {
+            let current = crate::design_v11::faces_of(&ir.geometry, &current_bodies)
+                .into_iter()
+                .collect::<std::collections::HashSet<_>>();
+            crate::brep::attrib::wrapped_face_lists(&ir.model.attributes, &current)
+        };
         project_design(
             ctx,
             &mut ir,

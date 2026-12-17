@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::ids::{FaceId, ShellId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Face;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
@@ -34,9 +34,9 @@ const MIN_PLANE_SINE: f64 = 1e-3;
 /// Whether the copies of the circular pattern whose source id is `source`
 /// contradict `axis`: copies test it, and the copies of no seed face stand
 /// about it. A copy is a face whose list in `wrapped` starts with a copy hop
-/// of the pattern; the copies of one seed face carry the same list after the
-/// hop, and the seed face carries that list alone, in `wrapped` or in
-/// `identities`. A turn about the axis keeps the distance of each face's
+/// of the pattern; the copies of one seed face in one shell carry the same
+/// list after the hop, and the seed face carries that list alone, in
+/// `wrapped` or in `identities`. A turn about the axis keeps the distance of each face's
 /// surface from the axis, so the copies of one seed face stand about the
 /// axis where their distances agree within the linear resolution.
 pub(super) fn contradicted(
@@ -58,20 +58,32 @@ pub(super) fn contradicted(
         .iter()
         .filter_map(|face| Some((&face.id, *geometry.get(&face.surface)?)))
         .collect::<HashMap<_, _>>();
-    let mut groups = HashMap::<&[u32], Vec<&FaceId>>::new();
+    let shell_of = faces
+        .iter()
+        .map(|face| (&face.id, &face.shell))
+        .collect::<HashMap<_, _>>();
+    let mut groups = HashMap::<(&[u32], &ShellId), Vec<&FaceId>>::new();
     for identity in wrapped {
-        if let Some(seed) = copied(&identity.values, source) {
-            groups.entry(seed).or_default().push(&identity.target);
+        if let (Some(seed), Some(shell)) = (
+            copied(&identity.values, source),
+            shell_of.get(&identity.target),
+        ) {
+            groups
+                .entry((seed, *shell))
+                .or_default()
+                .push(&identity.target);
         }
     }
     let seeds = identities
         .iter()
         .chain(wrapped)
-        .filter(|identity| groups.contains_key(identity.values.as_slice()))
-        .map(|identity| (identity.values.as_slice(), &identity.target))
+        .filter_map(|identity| {
+            let key = (identity.values.as_slice(), *shell_of.get(&identity.target)?);
+            groups.contains_key(&key).then_some((key, &identity.target))
+        })
         .collect::<Vec<_>>();
-    for (seed, face) in seeds {
-        if let Some(group) = groups.get_mut(seed) {
+    for (key, face) in seeds {
+        if let Some(group) = groups.get_mut(&key) {
             group.push(face);
         }
     }

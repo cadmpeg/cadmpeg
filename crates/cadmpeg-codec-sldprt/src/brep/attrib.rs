@@ -286,10 +286,13 @@ pub(super) fn face_keys(records: &Records) -> Vec<(u32, Vec<u32>)> {
     identity_payloads(records, FACE_KEY, FACE_KEY_FIELDS)
 }
 
-/// Each face's `FACE_ID_2001` lists that are longer than a native list: the
-/// lists whose first hop wraps the list of another face (§5), in the order of
-/// `attributes`.
-pub(crate) fn wrapped_face_lists(attributes: &[SourceAttribute]) -> Vec<NativeIdentity<FaceId>> {
+/// The `FACE_ID_2001` lists of `faces` that are longer than a native list:
+/// the lists whose first hop wraps the list of another face (§5), in the
+/// order of `attributes`.
+pub(crate) fn wrapped_face_lists(
+    attributes: &[SourceAttribute],
+    faces: &std::collections::HashSet<&FaceId>,
+) -> Vec<NativeIdentity<FaceId>> {
     attributes
         .iter()
         .filter(|attribute| {
@@ -302,6 +305,9 @@ pub(crate) fn wrapped_face_lists(attributes: &[SourceAttribute]) -> Vec<NativeId
             let AttributeTarget::Face(face) = &attribute.target.entity else {
                 return None;
             };
+            if !faces.contains(face) {
+                return None;
+            }
             let values = attribute
                 .values
                 .iter()

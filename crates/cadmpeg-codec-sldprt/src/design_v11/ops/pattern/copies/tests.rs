@@ -30,6 +30,11 @@ struct Solid {
 
 impl Solid {
     fn face(&mut self, geometry: SolvedSurfaceGeometry, list: Vec<u32>) {
+        self.face_in(0, geometry, list);
+    }
+
+    /// A face of shell `shell`.
+    fn face_in(&mut self, shell: usize, geometry: SolvedSurfaceGeometry, list: Vec<u32>) {
         let key = self.faces.len();
         let surface = SurfaceId::mint(format!("sldprt:test:surface#{key}")).unwrap();
         let face = FaceId::mint(format!("sldprt:test:face#{key}")).unwrap();
@@ -40,7 +45,7 @@ impl Solid {
         });
         self.faces.push(Face {
             id: face.clone(),
-            shell: ShellId::mint("sldprt:test:shell#0").unwrap(),
+            shell: ShellId::mint(format!("sldprt:test:shell#{shell}")).unwrap(),
             surface,
             sense: Sense::Forward,
             loops: FaceLoops::unspecified(Vec::new()),
@@ -170,4 +175,13 @@ fn the_copies_of_another_pattern_do_not_test_the_axis() {
     other[1] = PATTERN + 1;
     solid.face(hole(2.0, 13.0), other);
     assert!(!solid.contradict([0.0, 0.0, 0.0]));
+}
+
+#[test]
+fn a_seed_face_of_another_shell_does_not_join_the_copies() {
+    let mut solid = Solid::default();
+    solid.face(hole(12.0, 3.0), SEED.to_vec());
+    solid.face(hole(2.0, 13.0), copy(52, 1));
+    solid.face_in(1, hole(40.0, 3.0), SEED.to_vec());
+    assert!(!solid.contradict([2.0, 3.0, 0.0]));
 }

@@ -75,7 +75,7 @@ use crate::rollback::{Reading, StoredMarks, Unread};
 use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
 pub(crate) use equations::{managers as equation_managers, Managers as EquationManagers};
-pub(crate) use names::Persistent;
+pub(crate) use names::{faces_of, Persistent};
 pub(crate) use parameters::{bare_display_number, displayed_length, DisplayedLength};
 pub(crate) use units::{length_places, length_unit};
 
