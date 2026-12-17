@@ -4132,9 +4132,9 @@ The complete `order_table` joins this internal identifier to the `segtab`
 external identifier through `int_id` and `ext_id`. Both identifiers and the
 saved entity must be unique. The dimension value selects the endpoint length
 or absolute section-axis difference. The saved endpoints and solved segment
-endpoints must agree with that value. An accepted operand equation retains its existing binding. Otherwise,
-a missing join or a disagreement retains
-the native relation with `section.dimension-binding-contradiction`.
+endpoints must agree with that value. An accepted operand equation retains
+its existing binding. Otherwise, a missing join or a disagreement retains the
+native relation with `section.dimension-binding-contradiction`.
 `value` and `aux_value` are independently bounded scalar bodies. The encoding
 and decoded numeric value of either field do not constrain the other field.
 Every row is a neutral parameter. An undecoded value leaves its expression and
