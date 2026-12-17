@@ -135,11 +135,8 @@ fn is76_at(bytes: &[u8], at: usize) -> bool {
     is76(&reader, at)
 }
 
-/// An up-to-surface end with `faces` face references (back-references with their support), then
-/// the short tail with `trailing` zero bytes after its flag word `flag`, then a `moFromEndSpec_c`
-/// declaration; returns the bytes, the offset of the tail and the offset of the declaration. With
-/// eight trailing zero bytes, the tail is three bytes and a 76-byte extrusion block.
-fn surface_end(faces: u16, flag: u32, trailing: usize) -> (Vec<u8>, usize, usize) {
+/// An up-to-surface end with `faces` face references (back-references with their support).
+fn surface_faces(faces: u16) -> Vec<u8> {
     let mut bytes = head(4);
     bytes.extend([0, 0, 0, 0, 1]);
     bytes.extend(faces.to_le_bytes());
@@ -147,6 +144,14 @@ fn surface_end(faces: u16, flag: u32, trailing: usize) -> (Vec<u8>, usize, usize
         bytes.extend(5_u16.to_le_bytes());
         bytes.extend(face_support_9000());
     }
+    bytes
+}
+
+/// [`surface_faces`], then the short tail with `trailing` zero bytes after its flag word `flag`,
+/// then a `moFromEndSpec_c` declaration; returns the bytes, the offset of the tail and the offset
+/// of the declaration.
+fn surface_end(faces: u16, flag: u32, trailing: usize) -> (Vec<u8>, usize, usize) {
+    let mut bytes = surface_faces(faces);
     let tail = bytes.len();
     bytes.extend(0xa0_u32.to_le_bytes());
     bytes.extend(0x2b_u32.to_le_bytes());
@@ -179,13 +184,13 @@ fn a_9000_up_to_surface_end_reads_its_short_tail_to_the_from_end_specification()
 }
 
 #[test]
-fn a_9000_end_without_all_of_the_short_tail_reads_as_a_later_end() {
-    for (flag, trailing) in [(2, 4), (1, 3), (1, 5)] {
-        let (bytes, tail, _) = surface_end(1, flag, trailing);
-        assert_eq!(
-            read_endspec(&bytes, 9000),
-            (Ok(()), tail + SURFACE_TAIL),
-            "{flag} {trailing}"
+fn a_9000_short_tail_that_leaves_no_block_or_object_is_refused() {
+    for (flag, trailing) in [(2, 4), (1, 3), (1, 5), (2, 8)] {
+        let (bytes, _, _) = surface_end(1, flag, trailing);
+        let (result, _) = read_endspec(&bytes, 9000);
+        assert!(
+            matches!(result, Err(Stop::Bad(_))),
+            "{flag} {trailing}: {result:?}"
         );
     }
 }
@@ -193,16 +198,14 @@ fn a_9000_end_without_all_of_the_short_tail_reads_as_a_later_end() {
 #[test]
 fn a_9000_end_reads_three_bytes_before_a_76_byte_block() {
     for faces in [0, 1, 2] {
-        for flag in [0, 1] {
-            let (bytes, tail, _) = surface_end(faces, flag, 8);
-            let block = tail + SURFACE_TAIL;
-            assert_eq!(
-                read_endspec(&bytes, 9000),
-                (Ok(()), block),
-                "{faces} faces, flag {flag}"
-            );
-            assert!(is76_at(&bytes, block));
-        }
+        let mut bytes = surface_faces(faces);
+        let block = bytes.len() + SURFACE_TAIL;
+        bytes.extend([0; SURFACE_TAIL]);
+        bytes.extend(block76());
+        bytes.extend(declaration("moFromEndSpec_c"));
+        bytes.extend([0; 32]);
+        assert_eq!(read_endspec(&bytes, 9000), (Ok(()), block), "{faces} faces");
+        assert!(is76_at(&bytes, block));
     }
 }
 
