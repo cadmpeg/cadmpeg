@@ -1271,26 +1271,6 @@ fn a_spline_whose_interior_fit_point_lies_off_the_curve_conflicts() {
     assert!(spline_conflict(&payload, record).contains("passes off a fit point"));
 }
 
-/// The spline [`listed_spline`] reads names its start and end in the
-/// projection's coordinates; a record that states no spline gives none.
-#[test]
-fn a_listed_spline_names_its_projected_ends() {
-    let (payload, points, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 0);
-    let lists = SketchRecordLists::new(&payload);
-    let (spline, ends) =
-        listed_spline(&payload, &lists, record, &millimetres).expect("the spline reads");
-    assert_eq!(spline.endpoints, Some([points[0], points[2]]));
-    for (end, expected) in ends.into_iter().zip([[0.0, 0.0], [20.0, 0.0]]) {
-        assert!((end.u - expected[0]).hypot(end.v - expected[1]) <= EPS_TEST);
-    }
-    let sample = sample();
-    let lists = SketchRecordLists::new(&sample.payload);
-    assert_eq!(
-        listed_spline(&sample.payload, &lists, sample.arc, &millimetres),
-        None
-    );
-}
-
 /// `docs/formats/sldprt.md` §2.3: a record of curve type `1` whose u16 `0`
 /// and u16 `0xffff` precede a `cptsSplineList_c` is a spline. With the knot
 /// and control point fields of curve type `2` after its list it reads as
@@ -1302,7 +1282,7 @@ fn a_curve_type_one_record_with_a_spline_list_is_a_spline() {
     let (mut payload, points, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 0);
     let fields = record + CURRENT_FIELDS;
     payload[fields + SENSE..fields + SENSE + 4].copy_from_slice(&1i32.to_le_bytes());
-    payload[fields + SPLINE_ORDER..fields + SPLINE_ORDER + 2]
+    payload[fields + SPLINE_LIST_MARK..fields + SPLINE_LIST_MARK + 2]
         .copy_from_slice(&TYPE_ONE_SPLINE_MARK.to_le_bytes());
     let entity = read(&payload, record, &millimetres)
         .expect("listed record")

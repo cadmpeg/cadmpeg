@@ -42,8 +42,9 @@ pub(in crate::design_v11) struct BuiltLine {
 
 /// The state `0` curves of a sketch that repeat a state `1` curve record of
 /// the sketch that is no helper: the same geometry, end records, center
-/// record and construction flag. A curve without end records, a full
-/// circle, repeats by its center record. A curve that `keep` admits stays,
+/// record and construction flag. A full circle has no end records and
+/// repeats by its center record; any other curve without end records repeats
+/// nothing. A curve that `keep` admits stays,
 /// as does a curve that a relation names other than a relation without a
 /// value that names the two curves. Those relations leave `constraints`.
 pub(super) fn repeats(
@@ -58,7 +59,9 @@ pub(super) fn repeats(
         let id = dropped.id();
         if !outside_profile.contains(id)
             || keep(id)
-            || (dropped.endpoint_refs.is_empty() && dropped.center_ref.is_none())
+            || (dropped.endpoint_refs.is_empty()
+                && !(matches!(dropped.geometry.definition(), Geometry::Circle { .. })
+                    && dropped.center_ref.is_some()))
             || matches!(dropped.geometry.definition(), Geometry::Point { .. })
         {
             continue;
@@ -868,8 +871,8 @@ mod tests {
 
     /// A state `0` full circle, which has no end records, repeats a state
     /// `1` full circle of the same center record and geometry; a circle of
-    /// another center record or radius, or one with no center record, does
-    /// not.
+    /// another center record or radius, a circle with no center record, and
+    /// an arc whose end records are not admitted repeat nothing.
     #[test]
     fn a_state_zero_full_circle_repeats_by_its_center_record() {
         let center = "synthetic:test:point#1".to_owned();
@@ -898,6 +901,25 @@ mod tests {
         let mut unanchored_kept = kept.clone();
         unanchored_kept.center_ref = None;
         let entities = [&unanchored, &unanchored_kept];
+        assert!(repeats(&entities, &outside, |_| false, &mut Vec::new()).is_empty());
+
+        let arc = |key: &str| {
+            let geometry = SketchGeometry::try_from(Geometry::Arc {
+                center: Point2::new(5.0, 5.0),
+                radius: Length::new(10.0).unwrap(),
+                start_angle: Angle::new(0.0).unwrap(),
+                end_angle: Angle::new(1.0).unwrap(),
+            })
+            .unwrap();
+            let mut arc = read::SketchEntity::new(entity_id(key), sketch(), geometry);
+            arc.center_ref = Some("synthetic:test:point#1".to_owned());
+            arc
+        };
+        let mut dropped_arc = arc("state-0");
+        dropped_arc.native_ref = Some("synthetic:test:record#1".to_owned());
+        let mut kept_arc = arc("state-1");
+        kept_arc.native_ref = Some("synthetic:test:record#2".to_owned());
+        let entities = [&dropped_arc, &kept_arc];
         assert!(repeats(&entities, &outside, |_| false, &mut Vec::new()).is_empty());
     }
 
