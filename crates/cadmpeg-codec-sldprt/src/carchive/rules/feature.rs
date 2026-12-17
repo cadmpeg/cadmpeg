@@ -1693,8 +1693,6 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     {
         found = Some(WORD_LEAD);
     }
-    // Eight zero bytes and a u32 from 1 to 15 in place of the twelve bytes: the walk records no
-    // suppression flag of the block (DI-110).
     let count_head = found.is_none()
         && reader.zeros(reader.p, 8)
         && (1..16).contains(&reader.pu32(reader.p + 8)?)

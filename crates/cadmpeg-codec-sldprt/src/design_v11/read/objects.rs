@@ -15,6 +15,7 @@ use crate::design_read::nodes::Node;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use crate::resolved_features::axes::{revolution_inputs, RevolutionInputs};
 use crate::resolved_features::component_paths::adjacent_extrusion_profiles;
+use crate::resolved_features::curves::{lane_sketch_plane_frames, SketchPlaneFrame};
 use crate::resolved_features::direct_edits::{move_body_translations, move_face_directions};
 use crate::resolved_features::drafts::{draft_operands_of, DraftOperands};
 use crate::resolved_features::holes::{self, HolePositionSketches};
@@ -42,6 +43,9 @@ pub(in crate::design_v11) struct Objects<'a> {
     pub(in crate::design_v11) hole_positions: HashMap<String, &'a Feature>,
     /// The sketch of the profile of each hole that lists no children.
     pub(in crate::design_v11) hole_profiles: HashMap<String, &'a Feature>,
+    /// The plane table of each lane that names the position sketch of a
+    /// hole, by lane id.
+    pub(in crate::design_v11) plane_frames: HashMap<String, HashMap<u32, SketchPlaneFrame>>,
     /// Helix placements fitted from uniquely owned control streams.
     pub(in crate::design_v11) helix_fits: HashMap<String, crate::resolved_features::helix::Fit>,
     pub(in crate::design_v11) patterns: HashMap<String, PatternOperands<'a>>,
@@ -155,6 +159,18 @@ impl<'a> Objects<'a> {
                 }
             }
         }
+        let plane_frames = lane_names
+            .iter()
+            .filter(|(_, names)| {
+                hole_positions
+                    .values()
+                    .any(|sketch| names.of(sketch).is_some())
+            })
+            .map(|(lane, _)| {
+                let frames = lane_sketch_plane_frames(nodes, histories, lane);
+                (lane.id.clone(), frames)
+            })
+            .collect();
         Ok(Self {
             body_moves: move_body_translations(histories, lanes),
             combines: combine_selections(histories, lanes).0,
@@ -162,6 +178,7 @@ impl<'a> Objects<'a> {
             face_moves: move_face_directions(histories, lanes),
             hole_positions,
             hole_profiles,
+            plane_frames,
             helix_fits: crate::resolved_features::helix::fitted(ctx, histories, lanes)?,
             patterns: pattern_operands(nodes, histories, lanes, part_version)?,
             end_specs: extrusion_end_specs(
