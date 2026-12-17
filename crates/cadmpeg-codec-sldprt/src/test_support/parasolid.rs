@@ -117,7 +117,13 @@ pub(crate) fn blend_on_swept_wall_body_along(signed_radius: f64, charted: bool) 
 
 /// A solved blend fixture whose third EDGE names a `BLEND_BOUND`.
 pub(crate) fn blend_bound_edge_body(boundary: u16) -> Vec<u8> {
-    swept_wall_blend(true, 0.0, 0.1, false, Some(boundary))
+    blend_bound_edge_body_with_sense(boundary, b'+')
+}
+
+/// The [`blend_bound_edge_body`] with the `BLEND_BOUND` common-header
+/// `sense` byte.
+pub(crate) fn blend_bound_edge_body_with_sense(boundary: u16, sense: u8) -> Vec<u8> {
+    swept_wall_blend(true, 0.0, 0.1, false, Some((boundary, sense)))
 }
 
 fn swept_wall_blend(
@@ -125,7 +131,7 @@ fn swept_wall_blend(
     vertex_miss: f64,
     signed_radius: f64,
     charted: bool,
-    boundary: Option<u16>,
+    boundary: Option<(u16, u8)>,
 ) -> Vec<u8> {
     let (floor, wall, wall_profile, spine, blend) = (181, 190, 191, 183, 180);
     let mut nodes = XtNodes::new();
@@ -172,7 +178,7 @@ fn swept_wall_blend(
     } else {
         nodes.line(spine, [0.1, 0.0, 0.1], [0.0, 1.0, 0.0]);
     }
-    if let Some(boundary) = boundary {
+    if let Some((boundary, sense)) = boundary {
         use cadmpeg_parasolid::test_support::sequence::{sequence_of, F};
         let (records, start) = sequence_of(&[
             (
@@ -185,7 +191,7 @@ fn swept_wall_blend(
                     F::P(1),
                     F::P(1),
                     F::P(1),
-                    F::C(b'+'),
+                    F::C(sense),
                     F::S(boundary),
                     F::P(blend),
                 ],

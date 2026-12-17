@@ -1092,6 +1092,16 @@ fn decode_stream(
     settle_stream_carriers(state, pass, &mut carriers, &mut intersection_index)?;
     let stated_lanes =
         crate::xt::carrier::blend::CompletedRailOrders::stated_lanes(&state.ir, procedural_start);
+    // An EDGE runs against a type-59 BLEND_BOUND curve whose common-header
+    // sense is `-` (§5.3), as it does against any other curve.
+    if let Some(primary) = parsed.primary(pass.si) {
+        carriers.reversed_curves.extend(
+            primary
+                .nodes()
+                .filter(|node| node.kind() == 59 && node.char("sense") == Some(b'-'))
+                .map(|node| node.index()),
+        );
+    }
     let (topology_projection, intersection_starts) = project_stream_topology(
         ctx,
         state,
