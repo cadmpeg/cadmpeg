@@ -24,8 +24,9 @@ pub(crate) const MIN_SECTIONS: u16 = 2;
 struct Operands {
     /// Section source IDs in stored order.
     sections: Vec<u32>,
-    /// The guide-curve count, or why the guide curves do not read.
-    guides: Result<usize, &'static str>,
+    /// Each guide curve. `None` is an entity-group child. `Some` is the source
+    /// ID of a component-profile child. `Err` is why the guide records do not read.
+    guides: Result<Vec<Option<u32>>, &'static str>,
     /// Whether a section reads through the short source placement or the
     /// short section tail.
     short_form: bool,
@@ -66,20 +67,42 @@ fn section_tail_end(payload: &[u8], start: usize) -> Option<(usize, bool)> {
     long().or_else(short)
 }
 
-/// A guide curve: a `moWireContact_c` followed by a `moGeneralCurveRef_w`
-/// whose `moCompEntGroup_c` child opens with the ten-byte child prefix and
-/// holds no section source record.
-fn guide_at(payload: &[u8], offset: usize) -> bool {
-    (|| {
-        let body = class_body(payload, offset, "moWireContact_c")?;
-        let reference = wire_contact_end(payload, body)?;
-        let child = class_body(payload, reference, "moGeneralCurveRef_w")?;
-        let prefix = class_body(payload, child, "moCompEntGroup_c")?;
-        (component_child_prefix_at(payload, prefix)
-            && component_profile_record_at(payload, prefix).is_none())
-        .then_some(())
-    })()
-    .is_some()
+/// The child of one guide curve.
+enum GuideChild {
+    /// A `moCompEntGroup_c` child with no component source record.
+    EntityGroup,
+    /// A `moCompProfile_c` child and the source it names.
+    Profile(u32),
+}
+
+/// A guide curve at `offset`. [`GuideChild::EntityGroup`] is a
+/// `moCompEntGroup_c` child with the ten-byte child prefix and no section
+/// source record. [`GuideChild::Profile`] is a `moCompProfile_c` child with
+/// that prefix, one complete source record, a section tail and the
+/// component-reference suffix. A high-bit class token matches any class name,
+/// so the entity-group form is tried first.
+fn guide_at(payload: &[u8], offset: usize) -> Option<GuideChild> {
+    let body = class_body(payload, offset, "moWireContact_c")?;
+    let reference = wire_contact_end(payload, body)?;
+    let child = class_body(payload, reference, "moGeneralCurveRef_w")?;
+    if let Some(prefix) = class_body(payload, child, "moCompEntGroup_c") {
+        if component_child_prefix_at(payload, prefix)
+            && component_profile_record_at(payload, prefix).is_none()
+        {
+            return Some(GuideChild::EntityGroup);
+        }
+    }
+    let prefix = class_body(payload, child, "moCompProfile_c")?;
+    if !component_child_prefix_at(payload, prefix) {
+        return None;
+    }
+    let (source, record_end, _) = component_profile_placed_record_at(payload, prefix)?;
+    let (suffix_start, _) = section_tail_end(payload, record_end)?;
+    let end = suffix_start.checked_add(suffix::LEN)?;
+    let closing = payload.get(suffix_start..end)?;
+    (closing[suffix::SENTINEL..suffix::ZEROS] == suffix::SENTINEL_VALUE
+        && closing[suffix::ZEROS..] == suffix::ZEROS_VALUE)
+        .then_some(GuideChild::Profile(source))
 }
 
 fn closes_component(payload: &[u8], end: usize) -> bool {
@@ -95,23 +118,28 @@ fn closes_component(payload: &[u8], end: usize) -> bool {
 /// consecutively: the first immediately, each other immediately after the
 /// component-reference suffix that closes the one before it, and a suffix
 /// after the start of the last.
-fn guide_count(payload: &[u8], count: usize) -> Option<usize> {
+fn guide_count(payload: &[u8], count: usize) -> Option<Vec<Option<u32>>> {
     let declared = usize::from(View::u16_le_at(payload, count)?);
     let mut at = count.checked_add(COUNT)?;
+    let mut guides = Vec::with_capacity(declared);
     for index in 0..declared {
         if index > 0 {
-            at = (at + 1..payload.len()).find(|&next| guide_at(payload, next))?;
+            at = (at + 1..payload.len()).find(|&next| guide_at(payload, next).is_some())?;
             if !closes_component(payload, at) {
                 return None;
             }
-        } else if !guide_at(payload, at) {
+        } else if guide_at(payload, at).is_none() {
             return None;
         }
+        guides.push(match guide_at(payload, at)? {
+            GuideChild::EntityGroup => None,
+            GuideChild::Profile(source) => Some(source),
+        });
     }
     if declared > 0 && !(at + 1..=payload.len()).any(|end| closes_component(payload, end)) {
         return None;
     }
-    Some(declared)
+    Some(guides)
 }
 
 /// Whether a non-zero u32 and a u16 of the same value end at `at`.
@@ -302,8 +330,10 @@ pub(crate) struct LoftOperands {
     /// For each section in stored order, the record of its sketch or why it
     /// names none; or why the section records do not read.
     pub(crate) sections: Result<Vec<Result<String, String>>, String>,
-    /// The guide-curve count, or why the guide curves do not read.
-    pub(crate) guides: Result<usize, &'static str>,
+    /// Each guide curve in stored order. `None` is an entity-group child whose
+    /// curves stay unread. `Some` is the sketch a component-profile child
+    /// names, or why that source names none.
+    pub(crate) guides: Result<Vec<Option<Result<String, String>>>, &'static str>,
     /// Whether a section reads through the short source placement or the
     /// short section tail.
     pub(crate) short_form: bool,
@@ -334,9 +364,15 @@ pub(crate) fn operands(
         .iter()
         .map(|section| section_producer(*section, record, histories))
         .collect();
+    let guides = operands.guides.map(|guides| {
+        guides
+            .into_iter()
+            .map(|source| source.map(|source| section_producer(source, record, histories)))
+            .collect()
+    });
     Some(LoftOperands {
         sections: Ok(sections),
-        guides: operands.guides,
+        guides,
         short_form: operands.short_form,
     })
 }

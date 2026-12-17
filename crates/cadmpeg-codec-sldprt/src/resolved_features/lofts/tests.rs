@@ -264,7 +264,10 @@ fn named<'a>(records: &[&'a str]) -> Vec<Result<&'a str, &'a str>> {
 }
 
 fn guides(operands: &LoftOperands) -> Result<usize, &'static str> {
-    operands.guides
+    match &operands.guides {
+        Ok(guides) => Ok(guides.len()),
+        Err(reason) => Err(*reason),
+    }
 }
 
 const UNREADABLE: &str = "its section records are unreadable";
@@ -435,9 +438,12 @@ fn guide_curves_are_consecutive() {
 }
 
 #[test]
-fn a_section_shaped_child_is_no_guide_curve() {
+fn a_profile_child_names_the_sketch_its_source_names() {
     let record = Record::sections(&[11, 12]).guide_forms(1, &[Guide::SectionChild]);
-    assert_eq!(guides(&read(&record, &[])), Err(GUIDES_UNREADABLE));
+    assert_eq!(
+        read(&record, &[]).guides,
+        Ok(vec![Some(Ok("a".to_owned()))])
+    );
 }
 
 #[test]

@@ -347,6 +347,8 @@ pub(super) struct LoftLosses {
     /// The lofts whose sections read through a short source placement or a
     /// short section tail.
     short_forms: Vec<FeatureId>,
+    /// The lofts that name a guide sketch from a component-profile source.
+    guide_profiles: Vec<FeatureId>,
 }
 
 impl LoftLosses {
@@ -368,10 +370,16 @@ impl LoftLosses {
                 "{feature} reads its sections through a short component source placement or a short section tail."
             ))
         });
+        let guide_profiles = self.guide_profiles.iter().map(|feature| {
+            SldprtLossCode::FeatureLoftGuideProfileAssumed.note(format!(
+                "{feature} names a loft guide from a component profile source."
+            ))
+        });
         sections
             .chain(order)
             .chain(guides)
             .chain(short_forms)
+            .chain(guide_profiles)
             .collect()
     }
 }
@@ -435,16 +443,40 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
             .order
             .push((feature.clone(), sections.len()));
     }
-    let guides = match stored.guides {
-        Ok(count) => (0..count)
-            .map(|_| Guide {
-                path: reader.unread_picks("the guide curves of a loft"),
-                tangency: None,
-                influence: None,
-            })
-            .collect(),
+    let guides = match &stored.guides {
+        Ok(records) => {
+            let mut named_profile = false;
+            let guides = records
+                .iter()
+                .map(|record| {
+                    let path = match record {
+                        Some(Ok(sketch)) => match reader.chain(sketch) {
+                            Some(path) => {
+                                named_profile = true;
+                                path
+                            }
+                            None => reader.unread_picks("the guide curves of a loft"),
+                        },
+                        Some(Err(_)) | None => reader.unread_picks("the guide curves of a loft"),
+                    };
+                    Guide {
+                        path,
+                        tangency: None,
+                        influence: None,
+                    }
+                })
+                .collect();
+            if named_profile {
+                reader.out.lofts.guide_profiles.push(feature);
+            }
+            guides
+        }
         Err(reason) => {
-            reader.out.lofts.guides.push((feature, reason.to_owned()));
+            reader
+                .out
+                .lofts
+                .guides
+                .push((feature, (*reason).to_owned()));
             Vec::new()
         }
     };
