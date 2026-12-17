@@ -25,6 +25,10 @@ use crate::layout::draft_plane_reference_prefix as draft_plane;
 const EPS_DRAFTS_SAME_DRAFT_OPERANDS_E12: f64 = 1.0e-12;
 
 const DIRECTION_FRAME_PREFIX_LEN: usize = 24;
+const PULL_NORMAL_ZERO_AT_8: usize = 8;
+const PULL_NORMAL_EXTRA_ZERO_AT_28: usize = 16;
+const PULL_NORMAL_PAD_AT_28: usize = 20;
+const HANDLE_WORD: usize = 4;
 // resource-cap: MAX_PATH_CELLS = 1
 const MAX_PATH_CELLS: usize = 65;
 
@@ -144,10 +148,19 @@ fn sentinel_normal_at(
     end: usize,
 ) -> Option<UnitVector3> {
     let frame_end = handle.checked_add(len)?;
-    if frame_end > end {
+    if frame_end > end || declared_neutral_frame_shifted_by_one_handle_word(payload, handle, end) {
         return None;
     }
     let frame = payload.get(handle..frame_end)?;
+    if View::u32_le_at(frame, PULL_NORMAL_ZERO_AT_8)? != 0 {
+        return None;
+    }
+    if bounds == crate::layout::draft_pull_normal_at_28::BOUNDS
+        && (View::u32_le_at(frame, PULL_NORMAL_EXTRA_ZERO_AT_28)? != 0
+            || frame.get(PULL_NORMAL_PAD_AT_28..bounds) != Some(&[0; 8]))
+    {
+        return None;
+    }
     for (index, expected) in [-1.0, 1.0, 1.0, -1.0].into_iter().enumerate() {
         if View::f64_le_at(frame, bounds + index * 8)? != expected {
             return None;
@@ -159,6 +172,35 @@ fn sentinel_normal_at(
         View::f64_le_at(frame, pull + 16)?,
     );
     UnitVector3::new(vector).map(without_rounding)
+}
+
+/// The window is one handle word before a declared neutral frame.
+fn declared_neutral_frame_shifted_by_one_handle_word(
+    payload: &[u8],
+    window: usize,
+    end: usize,
+) -> bool {
+    use crate::layout::draft_declared_neutral_frame as neutral;
+    const HANDLES: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
+    let Some(declared) = window.checked_add(HANDLE_WORD) else {
+        return false;
+    };
+    let Some(bounds_end) = declared.checked_add(neutral::BOUNDS + 32) else {
+        return false;
+    };
+    if bounds_end > end {
+        return false;
+    }
+    let Some(frame) = payload.get(declared..bounds_end) else {
+        return false;
+    };
+    frame.get(..HANDLES.len()) == Some(HANDLES.as_slice())
+        && [-1.0, 1.0, 1.0, -1.0]
+            .into_iter()
+            .enumerate()
+            .all(|(index, expected)| {
+                View::f64_le_at(frame, neutral::BOUNDS + index * 8) == Some(expected)
+            })
 }
 
 fn addressed_neutral_operands(
@@ -1138,6 +1180,24 @@ mod tests {
             bytes
         }
 
+        fn declared_frame(origin_z: f64, tail: u8) -> Vec<u8> {
+            use crate::layout::draft_declared_neutral_frame as neutral;
+            let mut bytes = vec![0; neutral::LEN];
+            bytes[..8].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
+            bytes[neutral::ADDRESS..neutral::ADDRESS + 4].copy_from_slice(&13u32.to_le_bytes());
+            for (index, value) in [-1.0f64, 1.0, 1.0, -1.0, 0.0, 0.0, origin_z, 0.0, 0.0, 1.0]
+                .into_iter()
+                .enumerate()
+            {
+                let at = neutral::BOUNDS + index * 8;
+                bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+            }
+            bytes[neutral::ZERO_TAIL] = tail;
+            let mut window = vec![0xc7, 0xcf, 0xff, 0xff];
+            window.extend(bytes);
+            window
+        }
+
         fn decode(frames: &[Vec<u8>]) -> (Option<(f64, f64, f64)>, String) {
             let mut payload = resolved_feature_classes_with_ids(&[("moDraft_c", "Draft1", 9)]);
             for frame in frames {
@@ -1219,5 +1279,40 @@ mod tests {
         ]);
         assert_eq!(pull, None);
         assert!(!note.contains("the pull reference of a draft"));
+
+        let mut missing_zero = frame(at_16::BOUNDS, [0.0, 0.0, 1.0], 7000);
+        missing_zero[8] = 1;
+        let (pull, note) = decode(&[missing_zero]);
+        assert_eq!(pull, None);
+        assert!(!note.contains("the pull reference of a draft"));
+
+        let mut missing_extra = frame(at_28::BOUNDS, [0.0, 1.0, 0.0], 12000);
+        missing_extra[16] = 1;
+        let (pull, note) = decode(&[missing_extra]);
+        assert_eq!(pull, None);
+        assert!(!note.contains("the pull reference of a draft"));
+
+        let mut missing_pad = frame(at_28::BOUNDS, [0.0, 1.0, 0.0], 12000);
+        missing_pad[20] = 1;
+        let (pull, note) = decode(&[missing_pad]);
+        assert_eq!(pull, None);
+        assert!(!note.contains("the pull reference of a draft"));
+
+        for window in [
+            declared_frame(1.0, 0),
+            declared_frame(f64::NAN, 0),
+            declared_frame(1.0, 1),
+        ] {
+            let (pull, note) = decode(&[window]);
+            assert_eq!(pull, None);
+            assert!(!note.contains("the pull reference of a draft"));
+        }
+
+        let (pull, note) = decode(&[
+            frame(at_16::BOUNDS, [-1.0, 0.0, 0.0], 7000),
+            declared_frame(1.0, 0),
+        ]);
+        assert_eq!(pull, Some((-1.0, 0.0, 0.0)));
+        assert!(note.contains("the pull reference of a draft"));
     }
 }
