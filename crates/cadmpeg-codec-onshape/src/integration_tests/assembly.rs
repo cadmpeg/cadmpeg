@@ -613,8 +613,8 @@ fn omitted_or_empty_instance_microversion_binds_the_entrys() {
         let model = read_bytes(Path::new("synthetic.onshape-bundle"), &bytes, &mut report).unwrap();
         assert!(
             !report.losses().iter().any(|loss| {
-                loss.states("external.reference-mismatch", Charge::Any)
-                    || loss.states("assembly.reference-unresolved", Charge::Any)
+                loss.states("onshape/external.reference-mismatch", Charge::Any)
+                    || loss.states("onshape/assembly.reference-unresolved", Charge::Any)
             }),
             "{:?}",
             report.losses()
@@ -659,15 +659,16 @@ fn fetched_external_part_accepts_unpadded_configuration_and_checks_snapshot() {
             assert_eq!(!part.bodies.is_empty(), bound);
         }
         for code in [
-            "external.reference-mismatch",
-            "assembly.reference-unresolved",
+            "onshape/external.reference-mismatch",
+            "onshape/assembly.reference-unresolved",
         ] {
             assert_eq!(
                 report
                     .losses()
                     .iter()
                     .any(|loss| loss.states(code, Charge::Any)),
-                !bound
+                !bound,
+                "{microversion} {configuration} {code}"
             );
         }
     }
