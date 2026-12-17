@@ -1284,6 +1284,9 @@ fn temporary_axis(origin: [f64; 3], direction: [f64; 3]) -> Vec<u8> {
 }
 
 /// One triangular face on a plane of constant x, chained in its shell.
+///
+/// `shared_edge` names an edge another face of the shell already owns. The
+/// two faces then share that edge, so the shell stays one piece.
 #[derive(Clone, Copy)]
 struct ChainedFace {
     base: u16,
@@ -1292,6 +1295,7 @@ struct ChainedFace {
     surface: u16,
     attributes: u16,
     x: f64,
+    shared_edge: Option<u16>,
 }
 
 /// Add `face` to `shell`.
@@ -1307,7 +1311,9 @@ fn face_on_plane(
         surface,
         attributes,
         x,
+        shared_edge,
     } = face;
+    let edges = [shared_edge.unwrap_or(base + 30), base + 31, base + 32];
     nodes
         .face(
             base,
@@ -1327,14 +1333,16 @@ fn face_on_plane(
             base + 20 + (index + 2) % 3,
             base + 40 + index,
             1,
-            base + 30 + index,
+            edges[usize::from(index)],
             true,
         );
     }
     for index in 0..3u16 {
-        nodes
-            .edge(base + 30 + index, base + 20 + index, base + 60 + index)
-            .vertex(base + 40 + index, base + 20 + index, base + 50 + index);
+        nodes.vertex(base + 40 + index, base + 20 + index, base + 50 + index);
+        let edge = edges[usize::from(index)];
+        if edge == base + 30 + index {
+            nodes.edge(edge, base + 20 + index, base + 60 + index);
+        }
     }
     nodes
         .point(base + 50, [x, 0.0, 0.0])
@@ -1389,7 +1397,8 @@ fn current_partition() -> Vec<u8> {
 }
 
 /// A body that is not current: two planes in one shell, 20 mm and 40 mm
-/// from the same axis, each with a longer copy list of one seed.
+/// from the same axis, each with a longer copy list of one seed. The second
+/// face reuses the first face's edge, so the two faces stay one shell.
 fn stored_partition() -> Vec<u8> {
     use crate::test_support::parasolid::int_list_attribute;
     let mut nodes = cadmpeg_parasolid::test_support::xt_nodes::XtNodes::new();
@@ -1407,6 +1416,7 @@ fn stored_partition() -> Vec<u8> {
             surface: 200,
             attributes: 1103,
             x: 0.020,
+            shared_edge: None,
         },
     );
     face_on_plane(
@@ -1419,6 +1429,7 @@ fn stored_partition() -> Vec<u8> {
             surface: 400,
             attributes: 1203,
             x: 0.040,
+            shared_edge: Some(30),
         },
     );
     nodes
