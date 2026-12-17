@@ -4396,6 +4396,13 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     let name_at = block + named_block_len(reader);
     let sentinels = || {
         let version = block + named_handle::VERSION;
+        // A tail that starts past the name, or an offset that does not fit, is not this block.
+        let Some(tail_at) = block.checked_add(named_handle::TAIL) else {
+            return false;
+        };
+        let Some(zero_tail) = name_at.checked_sub(tail_at) else {
+            return false;
+        };
         reader.eq(block + named_handle::FIRST_SENTINEL, &M12345[..8])
             && reader.zeros(
                 block + named_handle::RESERVED,
@@ -4403,10 +4410,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
             )
             && (reader.zeros(version, named_handle::TAIL - named_handle::VERSION)
                 || is_handle_block_version(reader, version))
-            && reader.zeros(
-                block + named_handle::TAIL,
-                name_at.saturating_sub(block + named_handle::TAIL),
-            )
+            && reader.zeros(tail_at, zero_tail)
             && reader.eq(name_at, &[0xff, 0xfe, 0xff])
     };
     let named_len = if sentinels() {
