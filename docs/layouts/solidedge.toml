@@ -3492,6 +3492,11 @@ section = "6.2"
 anchor = "`CLSID_JMKeyPointExtent` object of 360 or 368 bytes."
 size = 360
 
+[[record.gap]]
+offset = 0
+size = 200
+note = "Function parameters before the limiting vertex."
+
 [[record.field]]
 name = "vertex"
 offset = 200
@@ -3499,12 +3504,22 @@ type = "u32"
 source = "spec"
 anchor = "| 200 | `u32` identifier of the limiting `CLSID_JMTopologyProxy` |"
 
+[[record.gap]]
+offset = 204
+size = 24
+note = "Parameter slot framing."
+
 [[record.field]]
 name = "plane"
 offset = 228
 type = "u32"
 source = "spec"
 anchor = "| 228 | `u32` identifier of a `ReferencePlaneObject` |"
+
+[[record.gap]]
+offset = 232
+size = 48
+note = "Parameter slots between the plane and the depth."
 
 [[record.field]]
 name = "depth"
@@ -3519,3 +3534,8 @@ offset = 288
 type = "f64[3]"
 source = "spec"
 anchor = "| 288 | three `f64` direction components |"
+
+[[record.gap]]
+offset = 312
+size = 48
+note = "Trailing parameter slots."
