@@ -710,6 +710,13 @@ stores:
 | 96 | `c` `u32` seed feature identifiers |
 | 325 + 4·`c` | `u32` identifier of the mirror plane |
 
+A fast-mirror group stores its `JMFastMirrorFunction` part identifier at
+object offset 106 and its seed feature identifier at offset 337. The part
+stores the `ReferencePlaneObject` identifier 68 bytes after the end of its
+function name, including its zero byte. The reader assumes these operands
+state one mirror of the seed and reports `feature.mirror-layout-assumed`.
+An unread seed or plane slot leaves the group unresolved.
+
 The mirror plane is a `ReferencePlaneObject`, the plane about which the seed
 is mirrored. Its object stores three `f64` at offset 13, a point on the plane,
 and three `f64` at offset 37, the unit plane normal. The point is in metres.
@@ -730,7 +737,10 @@ within `1e-6`. The construction selector and parent identifiers stay in native
 options. `feature.plane-construction-assumed` states that the plane does not
 follow its parents. A missing point or normal, a non-finite point, or a normal
 outside this tolerance leaves the entry native with `feature.plane-unread`;
-the diagnostic names the unread slot. Mirrors use the same placement reader.
+the diagnostic names the unread slot. A selector or parent slot that lies
+outside the object, or a selector object with no finite value, keeps the
+datum and adds `feature.plane-unread` that names each unread slot. Mirrors use
+the same placement reader.
 
 ## 9. Assembly occurrences
 

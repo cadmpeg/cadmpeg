@@ -880,6 +880,18 @@ pub(crate) mod reference_plane_construction {
     pub(crate) const THIRD_PARENT: usize = 522;
 }
 
+/// Byte offsets for the `fast_mirror_slots` record.
+///
+/// Spec §8.2. Record length 72 B.
+///
+/// ```text
+/// Offsets start after the function name, including its zero byte.
+/// ```
+pub(crate) mod fast_mirror_slots {
+    /// Offset of `plane` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const PLANE: usize = 68;
+}
+
 /// Byte offsets for the `construction_offset_slots` record.
 ///
 /// Spec §12.1. Record length 128 B.

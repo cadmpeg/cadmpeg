@@ -2695,6 +2695,27 @@ source = "spec"
 anchor = "and 522 select construction parents."
 
 [[record]]
+name = "fast_mirror_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/patterns.rs"
+section = "8.2"
+anchor = "A fast-mirror group stores its `JMFastMirrorFunction` part identifier at"
+size = 72
+note = "Offsets start after the function name, including its zero byte."
+
+[[record.gap]]
+offset = 0
+size = 68
+note = "Other function slots are not read."
+
+[[record.field]]
+name = "plane"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "stores the `ReferencePlaneObject` identifier 68 bytes after the end of its"
+
+[[record]]
 name = "construction_offset_slots"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/construction_features.rs"

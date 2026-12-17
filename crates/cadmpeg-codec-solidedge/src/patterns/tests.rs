@@ -356,6 +356,81 @@ fn mirror_without_a_seed_is_unread() {
 }
 
 #[test]
+fn fast_mirror_reads_the_group_seed_and_function_plane() {
+    use crate::features::{Kind, Listed};
+    use crate::layout::{pattern_group, reference_plane};
+    use crate::psm::{Cluster, SpaceMap, TypeTable};
+    use crate::test_support::{cluster_and_map, part_body_with_profile, type_table, Object};
+    let mut group = vec![0; pattern_group::SEED + 4 - 8];
+    group[pattern_group::SEED - 8..pattern_group::SEED - 4].copy_from_slice(&10_u32.to_le_bytes());
+    let mut plane = vec![0; reference_plane::NORMAL + 24 - 8];
+    plane[reference_plane::POINT - 8..reference_plane::POINT]
+        .copy_from_slice(&0.02_f64.to_le_bytes());
+    plane[reference_plane::NORMAL - 8..reference_plane::NORMAL]
+        .copy_from_slice(&1.0_f64.to_le_bytes());
+    let objects = [
+        Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            body: group,
+        },
+        Object {
+            id: 2,
+            form: 1,
+            flags: 0,
+            body: part_body_with_profile("JMFastMirrorFunction", 68, 3),
+        },
+        Object {
+            id: 3,
+            form: 2,
+            flags: 0,
+            body: plane,
+        },
+    ];
+    let (bytes, map) = cluster_and_map(&objects);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let types = TypeTable::parse(&type_table(
+        &["CLSID_JMGroup", "CLSID_JMPart", "ReferencePlaneObject"],
+        &[],
+    ))
+    .unwrap();
+    let listed = [Listed {
+        object: 10,
+        kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+        suppressed: Some(false),
+    }];
+    let part = cluster.object(2).unwrap();
+    let (_, end) = crate::features::function_span(&part).unwrap();
+    let operation = super::read_fast_mirror(
+        &cluster,
+        &types,
+        &listed,
+        &cluster.object(1).unwrap(),
+        &part,
+        end,
+    )
+    .unwrap();
+    let FeatureOperation::Pattern(pattern) = operation else {
+        panic!("expected a pattern")
+    };
+    assert_seed(&pattern);
+    let PatternLayout::Mirror(layout) = pattern.layout else {
+        panic!("expected a mirror")
+    };
+    let plane = layout.plane.resolved.unwrap();
+    assert!(near3(
+        [
+            plane.origin.get().x,
+            plane.origin.get().y,
+            plane.origin.get().z
+        ],
+        [20.0, 0.0, 0.0]
+    ));
+}
+
+#[test]
 fn mirror_with_an_unlisted_seed_is_unread() {
     let result = decode(mirror_document(&MirrorSpec {
         count: 1,
@@ -410,4 +485,33 @@ fn circular_over_one_turn_has_no_sense_note() {
         PatternLayout::Circular(_)
     ));
     assert!(!codes(&result).contains(&"feature.pattern-sense-unread".to_owned()));
+}
+
+#[test]
+fn fast_mirror_decodes_with_an_assumption() {
+    let result = decode(crate::test_support::fast_mirror_document(10, 1, 0));
+    let mut ir = result.ir().clone();
+    ir.source = None;
+    assert!(cadmpeg_ir::validate::validate_neutral(&ir).unwrap().is_ok());
+    assert!(matches!(pattern(&result).layout, PatternLayout::Mirror(_)));
+    assert!(codes(&result).contains(&"feature.mirror-layout-assumed".to_owned()));
+    assert!(!codes(&result).contains(&"feature.pattern-unread".to_owned()));
+}
+
+#[test]
+fn fast_mirror_wrong_slot_classes_stay_unresolved() {
+    for (part_form, plane_form) in [(0, 0), (1, 1)] {
+        let result = decode(crate::test_support::fast_mirror_document(
+            10, part_form, plane_form,
+        ));
+        assert!(unresolved(&result));
+        assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
+    }
+}
+
+#[test]
+fn fast_mirror_unlisted_seed_stays_unresolved() {
+    let result = decode(crate::test_support::fast_mirror_document(999, 1, 0));
+    assert!(unresolved(&result));
+    assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
 }
