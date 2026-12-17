@@ -43,9 +43,9 @@ const HEAVY_MIN_CHUNK_RECORDS: usize = 1;
 const CHUNKS_PER_WORKER: usize = 8;
 
 /// The most bytes of rendered text that wait for the walk.
-const WAITING_BYTES: usize = 64 << 20;
+const WAITING_BYTES: usize = 16 << 20;
 
-pub(super) trait RecordWeight {
+pub(crate) trait RecordWeight {
     const HEAVY: bool;
 }
 
@@ -73,7 +73,7 @@ const HEAVY_ARENA: ArenaConfig = ArenaConfig {
 
 /// Serializes `records` as the JSON array of its records, as `collect_seq`
 /// does, rendering a large arena on worker threads inside a pretty walk.
-pub(super) fn records<V, T, S>(records: &V, serializer: S) -> Result<S::Ok, S::Error>
+pub(crate) fn records<V, T, S>(records: &V, serializer: S) -> Result<S::Ok, S::Error>
 where
     V: AsRef<[T]> + ?Sized,
     T: Serialize + Sync + RecordWeight,
@@ -93,7 +93,7 @@ where
 
 /// Serializes heavy-record arenas (`design.evaluations`, `process.states`) in
 /// parallel starting at 4 records.
-pub(super) fn heavy_records<V, T, S>(records: &V, serializer: S) -> Result<S::Ok, S::Error>
+pub(crate) fn heavy_records<V, T, S>(records: &V, serializer: S) -> Result<S::Ok, S::Error>
 where
     V: AsRef<[T]> + ?Sized,
     T: Serialize + Sync,
