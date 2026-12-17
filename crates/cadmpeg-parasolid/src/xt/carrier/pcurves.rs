@@ -4539,23 +4539,7 @@ fn transferred_pcurve_sample_with_budget(
         seed,
         tolerance,
     };
-    // Try the reverse source-pcurve route before the contact route while
-    // preserving identical certification precedence.
-    let reverse_contact_target_uv = blend_support_parameter_from_source_pcurve(
-        index,
-        &super::blend::SourcePcurveSample {
-            blend: source_surface,
-            support: target_surface,
-            source_pcurve,
-            curve_parameter: parameter,
-        },
-        target,
-        contact_seeds,
-        geometry_budget,
-    )?;
-    let (target_uv, target_certified) = if reverse_contact_target_uv.is_some() {
-        (reverse_contact_target_uv, true)
-    } else if let Some(contact_target_uv) = if let Some(contact) = blend_contact {
+    let contact_target_uv = if let Some(contact) = blend_contact {
         blend_boundary_parameter_from_contact_pcurve(
             index,
             &super::blend::ContactCurveSample {
@@ -4572,8 +4556,23 @@ fn transferred_pcurve_sample_with_budget(
         )?
     } else {
         None
-    } {
-        (Some(contact_target_uv), true)
+    };
+    let reverse_contact_target_uv = blend_support_parameter_from_source_pcurve(
+        index,
+        &super::blend::SourcePcurveSample {
+            blend: source_surface,
+            support: target_surface,
+            source_pcurve,
+            curve_parameter: parameter,
+        },
+        target,
+        contact_seeds,
+        geometry_budget,
+    )?;
+    let (target_uv, target_certified) = if reverse_contact_target_uv.is_some() {
+        (reverse_contact_target_uv, true)
+    } else if contact_target_uv.is_some() {
+        (contact_target_uv, true)
     } else if let Some(target_uv) = blend_boundary_parameter_from_support_pcurve_with_budget(
         index,
         target_surface,

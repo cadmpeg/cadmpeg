@@ -337,38 +337,13 @@ impl<'ir> Piece<'ir> {
         let alpha = use_.alpha;
         let periods = chart.periods();
         let mut count = 4_usize;
-        let mut prev: Vec<(f64, [f64; 2], bool, Point3, f64)> = Vec::new();
         let (mut reference, off_surface) = loop {
             let mut raw_samples: Vec<(f64, [f64; 2], bool)> = Vec::with_capacity(count + 1);
-            let mut next_prev: Vec<(f64, [f64; 2], bool, Point3, f64)> =
-                Vec::with_capacity(count + 1);
             let mut off_surface: f64 = 0.0;
             let mut seed: Option<[f64; 2]> = None;
             for index in 0..=count {
-                let even = index % 2 == 0;
-                let cached_even = if even { prev.get(index / 2) } else { None };
-                if let Some(&(t, raw, singular, point, distance)) = cached_even {
-                    let same_seed = index == 0
-                        || prev
-                            .get(index / 2 - 1)
-                            .is_some_and(|prev_neighbor| seed == Some(prev_neighbor.1));
-                    if same_seed {
-                        seed = Some(raw);
-                        off_surface = off_surface.max(distance);
-                        raw_samples.push((t, raw, singular));
-                        next_prev.push((t, raw, singular, point, distance));
-                        continue;
-                    }
-                }
-                let (t, point, singular) = match cached_even {
-                    Some(&(t, _, singular, point, _)) => (t, point, singular),
-                    None => {
-                        let t = interpolate(t0, t1, index, count);
-                        let point = curve.point(eval, t)?;
-                        let singular = chart.singular_at(point, alpha);
-                        (t, point, singular)
-                    }
-                };
+                let t = interpolate(t0, t1, index, count);
+                let point = curve.point(eval, t)?;
                 let Some((raw, maybe_partials)) =
                     chart.invert_with_partials(eval, point, seed, alpha)?
                 else {
@@ -392,8 +367,7 @@ impl<'ir> Piece<'ir> {
                     ));
                 }
                 off_surface = off_surface.max(distance);
-                raw_samples.push((t, raw, singular));
-                next_prev.push((t, raw, singular, point, distance));
+                raw_samples.push((t, raw, chart.singular_at(point, alpha)));
             }
             if let Some(bracket) = interior_singular_bracket(&raw_samples) {
                 return crossing(eval, chart, &curve, bracket, [t0, t1], alpha)
@@ -414,7 +388,6 @@ impl<'ir> Piece<'ir> {
                     "the piece's parameter image could not be unwrapped within the sample cap",
                 ));
             }
-            prev = next_prev;
             count *= 2;
         };
         let held = held_ends(eval, chart, &curve, &mut reference, alpha)?;
@@ -735,9 +708,6 @@ impl<'ir> Piece<'ir> {
                 Ok([uv[0] + self.shift[0], uv[1] + self.shift[1]])
             }
             Source::Curve(curve) => {
-                if let Some(cached) = self.samples().get(&t.to_bits()).copied() {
-                    return Ok([cached.uv[0] + self.shift[0], cached.uv[1] + self.shift[1]]);
-                }
                 let point = curve.point(eval, t)?;
                 let (lifted, _) = self.lifted(eval, chart, t, point)?;
                 Ok([lifted[0] + self.shift[0], lifted[1] + self.shift[1]])

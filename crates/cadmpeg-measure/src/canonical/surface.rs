@@ -1144,8 +1144,8 @@ impl Chart<'_> {
                 .invert_with_partials(eval, point, seed, tolerance)?
                 .map(|(uv, partials)| (uv, Some(partials)))),
             Self::Procedural(procedural) => Ok(procedural
-                .invert_with_partials(eval, point, seed, tolerance)?
-                .map(|(uv, partials)| (uv, Some(partials)))),
+                .invert(eval, point, seed, tolerance)?
+                .map(|uv| (uv, None))),
             Self::Canal(canal) => Ok(canal
                 .invert(eval, self, point, seed, tolerance)?
                 .map(|uv| (uv, None))),

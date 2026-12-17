@@ -318,32 +318,6 @@ impl StateVersion {
         )
     }
 
-    pub(super) fn is_face_cached(&self, key: Option<&CompactInputKey>) -> bool {
-        key.is_some_and(|key| read_lock(&self.baseline.faces).entries.contains_key(key))
-    }
-
-    pub(super) fn is_face_running(&self, key: Option<&CompactInputKey>) -> bool {
-        key.is_some_and(|key| {
-            read_lock(&self.baseline.faces)
-                .running
-                .get(key)
-                .is_some_and(|flight| flight.runner != std::thread::current().id())
-        })
-    }
-
-    pub(super) fn is_chart_cached(&self, key: Option<&CompactInputKey>) -> bool {
-        key.is_some_and(|key| read_lock(&self.baseline.charts).entries.contains_key(key))
-    }
-
-    pub(super) fn is_chart_running(&self, key: Option<&CompactInputKey>) -> bool {
-        key.is_some_and(|key| {
-            read_lock(&self.baseline.charts)
-                .running
-                .get(key)
-                .is_some_and(|flight| flight.runner != std::thread::current().id())
-        })
-    }
-
     #[cfg(test)]
     pub(super) fn chart(
         &self,
