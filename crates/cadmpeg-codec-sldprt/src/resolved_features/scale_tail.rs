@@ -198,7 +198,10 @@ fn interval_reads(
         };
         let end = interval_end(classes, class.offset, payload.len());
         let mut kept = Vec::new();
-        let last = end.saturating_sub(layout::LEN - 1);
+        // An interval shorter than one tail holds no factors.
+        let Some(last) = end.checked_sub(layout::LEN - 1) else {
+            continue;
+        };
         for at in start..last {
             let Some(tail) = parse_tail(payload, at) else {
                 continue;
@@ -302,7 +305,14 @@ fn accept_bodies(
     part_bodies: usize,
 ) -> bool {
     if tail.bodies == 0 {
-        return end.saturating_sub(tail.at + layout::LEN) <= EMPTY_TAIL_SLACK;
+        // A zero count is the tail that ends the interval, within the slack.
+        let Some(tail_end) = tail.at.checked_add(layout::LEN) else {
+            return false;
+        };
+        let Some(gap) = end.checked_sub(tail_end) else {
+            return false;
+        };
+        return gap <= EMPTY_TAIL_SLACK;
     }
     if let Some(refs) = inplace_bodies(classes, tail.at) {
         return refs == tail.bodies;
