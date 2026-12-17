@@ -1360,10 +1360,10 @@ fn a_macro_part_depth_stop_survives_restore_and_allows_another_stream() {
 }
 
 #[test]
-fn class_map_and_mate_prefix_recovery_propagate_depth_stops() {
+fn class_map_recovery_propagates_a_depth_stop() {
     use cadmpeg_core::decode::{ResourceDimension, ResourceLimits};
-    let config = config_object_stream();
-    let resolved = super::stream(1, &[1, 0x80]);
+    let config = inline_declaration("moPart_c");
+    let resolved = stream(2, &[]);
     let policy = DecodePolicy {
         limits: ResourceLimits {
             max_recursion_depth: 0,
@@ -1372,22 +1372,32 @@ fn class_map_and_mate_prefix_recovery_propagate_depth_stops() {
     };
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&config, &arena, &policy).unwrap();
-    let results = [
-        super::super::configuration_map(&ctx, &config, &resolved, Some(17000)).map(|_| ()),
-        super::super::walk_mates(
-            &ctx,
-            &BTreeMap::from([(1, "moNodeName_c".into())]),
-            &resolved,
-            &[],
-            Some(17000),
-        )
-        .map(|_| ()),
-    ];
-    for result in results {
-        let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) = result else {
-            panic!("archive recovery must propagate the nesting stop");
-        };
-        assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
-    }
+    let result = super::super::configuration_map(&ctx, &config, &resolved, Some(17000));
+    let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) = result else {
+        panic!("class-map recovery must propagate the nesting stop");
+    };
+    assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
+    assert!(ctx.resource_refusal().is_none());
+}
+
+#[test]
+fn mate_prefix_recovery_propagates_a_depth_stop() {
+    use cadmpeg_core::decode::{ResourceDimension, ResourceLimits};
+    let mut object = vec![1, 0x80];
+    object.extend(name_body());
+    let resolved = stream(2, &object);
+    let policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_recursion_depth: 0,
+            ..ResourceLimits::desktop()
+        },
+    };
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&resolved, &arena, &policy).unwrap();
+    let result = super::super::walk_mates(&ctx, &known(), &resolved, &[], Some(17000));
+    let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) = result else {
+        panic!("mate-prefix recovery must propagate the nesting stop");
+    };
+    assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
     assert!(ctx.resource_refusal().is_none());
 }
