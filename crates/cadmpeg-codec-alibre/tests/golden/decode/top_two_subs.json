@@ -4296,23 +4296,78 @@
         "inclusions": [
           {
             "guid": "90437689-1321-4D72-808E-BBA8FDCF945A",
-            "id": "alibre:m0@model:inclusion#90437689-1321-4D72-808E-BBA8FDCF945A"
+            "id": "alibre:m0@model:inclusion#90437689-1321-4D72-808E-BBA8FDCF945A",
+            "members": [
+              {
+                "guid": "C441B953-E343-49AE-B0A8-CF95C40DEE97",
+                "record": 102,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "CF5629DF-5543-44AA-A1F5-BA196D3BC4D1",
-            "id": "alibre:m0@model:inclusion#CF5629DF-5543-44AA-A1F5-BA196D3BC4D1"
+            "id": "alibre:m0@model:inclusion#CF5629DF-5543-44AA-A1F5-BA196D3BC4D1",
+            "members": [
+              {
+                "guid": "9900A340-590E-48C3-A1F3-5267C729AE71",
+                "record": 101,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "F2F4FEA6-87A2-4381-994D-CD88EAF5A9DB",
-            "id": "alibre:m0@model:inclusion#F2F4FEA6-87A2-4381-994D-CD88EAF5A9DB"
+            "id": "alibre:m0@model:inclusion#F2F4FEA6-87A2-4381-994D-CD88EAF5A9DB",
+            "members": [
+              {
+                "guid": "2B71B8A1-6C5D-47DE-95C1-78BC0764F30B",
+                "record": 100,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "1F99E892-39BA-415B-835B-FF5E3D5A1261",
-            "id": "alibre:model:inclusion#1F99E892-39BA-415B-835B-FF5E3D5A1261"
+            "id": "alibre:model:inclusion#1F99E892-39BA-415B-835B-FF5E3D5A1261",
+            "members": [
+              {
+                "guid": "9514D9E2-EF9D-4F7B-BD5F-FBA6AF1CC90A",
+                "record": 102,
+                "target": "2B71B8A1-6C5D-47DE-95C1-78BC0764F30B"
+              },
+              {
+                "guid": "09BACA2D-74A5-43B6-985C-9B0B55EB9D51",
+                "record": 103,
+                "target": "9900A340-590E-48C3-A1F3-5267C729AE71"
+              },
+              {
+                "guid": "56C47722-87A4-468B-A79F-EF54F3C2441E",
+                "record": 104,
+                "target": "C441B953-E343-49AE-B0A8-CF95C40DEE97"
+              }
+            ]
           },
           {
             "guid": "301B1235-DCC6-41E6-ACA4-7102A4FEB41F",
-            "id": "alibre:model:inclusion#301B1235-DCC6-41E6-ACA4-7102A4FEB41F"
+            "id": "alibre:model:inclusion#301B1235-DCC6-41E6-ACA4-7102A4FEB41F",
+            "members": [
+              {
+                "guid": "F02FB695-73D5-4BEE-9056-B767607861BF",
+                "record": 99,
+                "target": "2B71B8A1-6C5D-47DE-95C1-78BC0764F30B"
+              },
+              {
+                "guid": "EF268176-EBE7-48B3-9462-B7E3C117FD69",
+                "record": 100,
+                "target": "9900A340-590E-48C3-A1F3-5267C729AE71"
+              },
+              {
+                "guid": "82AE147F-D4CF-439D-B000-EFD0A478B603",
+                "record": 101,
+                "target": "C441B953-E343-49AE-B0A8-CF95C40DEE97"
+              }
+            ]
           }
         ],
         "mesh_surface_sentinels": [],
@@ -4403,36 +4458,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "assembly.member-guid-unmapped",
-            "kind": "object_records_untransferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "2 inclusion(s) list 6 member(s) that state 12 GUID(s) (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of a subassembly); the occurrence carries the GUID of its inclusion only",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "source.streams-undecoded",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
           }
         },
         "message": "component sub3: streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS, GLOBAL_PARAMETER_DATA_CACHE; the component references of CONSTITUENTS repeat those of STEP_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.member-guid-unmapped",
-            "kind": "object_records_untransferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component sub3: 3 inclusion(s) list 3 member(s) that state 3 GUID(s) (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of a subassembly); the occurrence carries the GUID of its inclusion only",
         "severity": "warning"
       },
       {
@@ -4456,7 +4487,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component sub3/asm_box: streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "component sub3/asm_box: streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -4481,18 +4512,6 @@
           }
         },
         "message": "component sub3/asm_box: state E1 holds a dimension annotation, which the history does not map",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component sub3/asm_box: the logical of a blind end condition is read as the reversal of the sketch normal",
         "severity": "warning"
       },
       {
@@ -4552,7 +4571,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component sub3/asm_cylinder: streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "component sub3/asm_cylinder: streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -4577,18 +4596,6 @@
           }
         },
         "message": "component sub3/asm_cylinder: state E1 holds a dimension annotation, which the history does not map",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component sub3/asm_cylinder: the logical of a blind end condition is read as the reversal of the sketch normal",
         "severity": "warning"
       },
       {
@@ -5653,7 +5660,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "8fd3cfd74aa47ea58601e297495dc5e6e21787a9286c694cb2ca22c7e21d6ea5",
+    "content_digest": "da2e32c7b8501d4ee4c6f59a4e257bbae420967dcdce4f963b872a16f7c3da59",
     "decode_digest": "f402bc466920ce46c68d963755c5ea1dcbe12e1f50202ff44ce4a9edbe4dfcc9",
     "file_digests": {},
     "retained_records": {},

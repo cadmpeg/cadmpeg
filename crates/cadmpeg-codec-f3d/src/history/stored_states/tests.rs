@@ -986,3 +986,69 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
         }
     }
 }
+
+#[test]
+fn wave_streaming_parallel_matches_serial_under_mid_wave_budget_and_duplicate_wants() {
+    use crate::design_v11::states::steps::{Current, Stepper};
+
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 48,
+        bodies: 48,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+    let bytes = scale.history_smbh();
+    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
+    assert!(wanted.len() >= 18);
+
+    // Repeat several wanted states and include both ascending/descending pairs to exercise
+    // multi_use boundary materialization alongside interior O(delta) compaction.
+    let mut targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
+    if let (Some(a), Some(b)) = (wanted.iter().nth(4), wanted.iter().nth(12)) {
+        targets.push(Some(a.clone()));
+        targets.push(Some(b.clone()));
+        targets.push(Some(a.clone()));
+    }
+
+    let current_topology = cadmpeg_ir::document::Topology::default();
+    let current = Current::new(&current_topology);
+    let names = std::collections::HashSet::new();
+
+    let run = |workers: usize, work_limit: usize| {
+        let policy = DecodePolicy::default();
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            let reader = StateReader::new(Tolerances::default(), work_limit);
+            let mut stepper = Stepper::new(targets.clone(), false, &current, &names, "");
+            let held = HeadBodies {
+                prefix: "",
+                current: &current_bodies,
+                keys: &BTreeSet::new(),
+                unnamed: false,
+                unconsumed: &BTreeSet::new(),
+            };
+            let result = reader
+                .read_with_workers(ctx, &blob(&bytes), &held, &wanted, &mut stepper, workers)
+                .unwrap();
+            (
+                result.map(|_| stepper.finish()),
+                reader.work.consumed(),
+                ctx.resource_refusal(),
+            )
+        })
+    };
+
+    let serial_full = run(1, MAX_STATE_WORK);
+    let full_consumed = serial_full.1;
+    assert!(full_consumed > 0);
+    for workers in [2, 4, 8] {
+        assert_eq!(run(workers, MAX_STATE_WORK), serial_full);
+    }
+
+    // Tight budgets forcing mid-wave work exhaustion must remain identical across [1, 2, 4, 8].
+    for budget in [full_consumed / 2, full_consumed / 3, 64] {
+        let expected = run(1, budget);
+        for workers in [2, 4, 8] {
+            assert_eq!(run(workers, budget), expected);
+        }
+    }
+}

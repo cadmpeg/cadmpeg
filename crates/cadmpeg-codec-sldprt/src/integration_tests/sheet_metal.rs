@@ -267,3 +267,41 @@ fn flanges_use_the_design_feature_identity() {
         assert_eq!(design.id, expected, "{name}");
     }
 }
+
+#[test]
+fn a_localized_template_thickness_keeps_its_parameter_link() {
+    let decoded = super::decode(sldprt_with_keyword_classes(
+        br#"<Keywords><Feature Name="Rule" Type="Blech" id="31"><Dimension Name="D1">R3.7mm</Dimension><Dimension Name="Dicke">1.3mm</Dimension></Feature></Keywords>"#,
+        &[("moTemplateSheetMetal_c", "Rule", 31)],
+    ));
+    let ir = decoded.ir();
+    let [rule] = ir.design.sheet_metal_rules.as_slice() else {
+        panic!("one rule");
+    };
+    let Some(Dimension::Parameter(id)) = &rule.thickness else {
+        panic!("linked thickness");
+    };
+    let parameter = ir.design.parameters.iter().find(|p| &p.id == id).unwrap();
+    assert_eq!(parameter.name.as_ref().unwrap().as_str(), "Dicke");
+    let Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) = parameter.value else {
+        panic!("numeric thickness");
+    };
+    assert!((value.get() - 1.3).abs() < 1.0e-12);
+}
+
+#[test]
+fn competing_template_thickness_names_bind_thickness_and_charge_the_conflict() {
+    let decoded = super::decode(sldprt_with_keyword_classes(
+        br#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="D1">R3.7mm</Dimension><Dimension Name="Thickness">1.3mm</Dimension><Dimension Name="Dicke">2mm</Dimension></Feature></Keywords>"#,
+        &[("moTemplateSheetMetal_c", "Rule", 31)],
+    ));
+    let ir = decoded.ir();
+    let Some(Dimension::Parameter(id)) = &ir.design.sheet_metal_rules[0].thickness else {
+        panic!("linked thickness");
+    };
+    let parameter = ir.design.parameters.iter().find(|p| &p.id == id).unwrap();
+    assert_eq!(parameter.name.as_ref().unwrap().as_str(), "Thickness");
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::SldprtLossCode::DesignSheetThicknessNameConflict.kind()
+    }));
+}

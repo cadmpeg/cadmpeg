@@ -329,3 +329,42 @@ fn the_lateral_faces_of_an_extrusion_are_its_sides() {
         assert_eq!(role_at(ir, face), Some(GenerationRole::Side));
     }
 }
+
+#[test]
+fn blind_extrusion_direction_agrees_with_its_caps() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+
+    for (bytes, reversed, end_z) in [
+        (T05A, true, -10.0),
+        (T05B, false, 10.0),
+        (T05C, true, -10.0),
+    ] {
+        let result = decode(bytes);
+        let ir = result.ir();
+        let extrusion = ir
+            .design
+            .features
+            .iter()
+            .find_map(|feature| match &feature.definition.operation {
+                FeatureOperation::Extrude(extrusion) => Some(extrusion),
+                _ => None,
+            })
+            .expect("base extrusion");
+        assert_eq!(
+            extrusion.direction,
+            Some(ExtrudeDirection::ProfileNormal {
+                reversed: Some(Dimension::Literal(reversed)),
+            })
+        );
+        let normal_z = if reversed { -1.0 } else { 1.0 };
+        assert_eq!(
+            role_at(ir, ([0.0, 0.0, normal_z], [0.0, 0.0, end_z])),
+            Some(GenerationRole::End)
+        );
+        assert!(!has_loss(
+            &result,
+            AlibreLossCode::HistoryDirectionFlagAssumed
+        ));
+    }
+}
