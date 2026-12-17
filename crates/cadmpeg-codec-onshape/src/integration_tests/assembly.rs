@@ -631,3 +631,44 @@ fn omitted_or_empty_instance_microversion_binds_the_entrys() {
         }
     }
 }
+
+#[test]
+fn fetched_external_part_accepts_unpadded_configuration_and_checks_snapshot() {
+    let entry = json!({"documentId":"remote","elementId":"studio","versionId":"v","microversionId":"m","configuration":"YT0xO2I9Mg","fetched":"external/0"});
+    for (microversion, configuration, bound) in [
+        ("m", "Yj0yO2E9MQ", true),
+        ("other", "Yj0yO2E9MQ", false),
+        ("m", "YT0zO2I9Mg", false),
+    ] {
+        let bytes = external_bundle(&entry, |row| {
+            row["documentVersion"] = json!("v");
+            row["documentMicroversion"] = json!(microversion);
+            row["configuration"] = json!(configuration);
+        });
+        let mut report = Report::default();
+        let model = read_bytes(Path::new("synthetic.onshape-bundle"), &bytes, &mut report).unwrap();
+        assert_eq!(model.ir.model.occurrences.len(), 2);
+        for occurrence in &model.ir.model.occurrences {
+            let part = model
+                .ir
+                .model
+                .product_definitions
+                .iter()
+                .find(|part| part.id == occurrence.prototype)
+                .unwrap();
+            assert_eq!(!part.bodies.is_empty(), bound);
+        }
+        for code in [
+            "external.reference-mismatch",
+            "assembly.reference-unresolved",
+        ] {
+            assert_eq!(
+                report
+                    .losses()
+                    .iter()
+                    .any(|loss| loss.states(code, Charge::Any)),
+                !bound
+            );
+        }
+    }
+}
