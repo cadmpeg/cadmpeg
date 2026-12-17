@@ -2,10 +2,35 @@
 //! Fixed headers in a Hole Wizard catalogue record.
 
 use crate::carchive::reader::{bad, Reader, Res};
-use crate::layout::{hole_wizard_catalog_tail as tail, hole_wizard_data_header as header};
+use crate::layout::{
+    hole_instance_tail as instance_tail, hole_wizard_catalog_tail as tail,
+    hole_wizard_data_header as header, hole_wizard_face_form_lead as face_lead,
+    hole_wizard_second_data_form as second,
+};
 
 const CATALOG_CELL_OFFSET: usize = tail::SENTINEL + std::mem::size_of::<u32>();
 const CATALOG_CELL_LEN: usize = tail::LEN - CATALOG_CELL_OFFSET;
+
+/// Reads the face form of a data record in place of the data header, when a little-endian u32
+/// `0` or `1` and a `moSingleFaceRef_w` object stand at the reader: the u32, the face reference and
+/// its in-context support, which is the first 36 bytes of the second data form (the face form of
+/// the handle block, four f64 and u32 `0`), then the second form's two identifiers, f64 `0` and
+/// u32 `1` (EV-150). Returns whether the form stood there.
+pub(super) fn read_face_form(reader: &mut Reader<'_>) -> Res<bool> {
+    if !matches!(reader.pu32(reader.p), Ok(0 | 1))
+        || !super::isclass(reader, reader.p + face_lead::LEN, &["moSingleFaceRef_w"])?
+    {
+        return Ok(false);
+    }
+    reader.skip(face_lead::LEN);
+    reader.ptr(Some(&["moSingleFaceRef_w"]))?;
+    crate::carchive::rules::sketch::support(reader, 1)?;
+    reader.skip(second::DEPTH - second::FIRST_IDENTIFIER);
+    if reader.f64()? != second::DEPTH_VALUE || reader.u32()? != second::ONE_VALUE {
+        return Err(bad(format!("hole face form tail at +{}", reader.p)));
+    }
+    Ok(true)
+}
 
 /// Checks the data header and steps past it; the design reader reads its
 /// fields (§2).
@@ -14,6 +39,16 @@ pub(super) fn read_header(reader: &mut Reader<'_>) -> Res<()> {
         return Err(bad("hole data header"));
     }
     reader.skip(header::LEN);
+    Ok(())
+}
+
+/// Reads the bytes after the instance table: 48 zero bytes and a little-endian u32, `0` or `1`
+/// (EV-150).
+pub(super) fn read_instance_tail(reader: &mut Reader<'_>) -> Res<()> {
+    reader.expect_zeros(instance_tail::FLAG, "hole instance tail zero bytes")?;
+    if reader.u32()? > 1 {
+        return Err(bad(format!("hole instance tail flag at +{}", reader.p)));
+    }
     Ok(())
 }
 

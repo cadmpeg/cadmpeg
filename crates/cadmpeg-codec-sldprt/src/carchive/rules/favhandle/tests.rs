@@ -1,11 +1,13 @@
 //! The favourite handle: its strings, its bit-7 tail, its short form and its view flag.
 
-use super::{display_known, flange_display, read_object, with_display_reader};
+use super::favhandle;
 use crate::carchive::reader::{Reader, Stop};
-use crate::carchive::rules::favhandle::favhandle;
+use crate::test_support::carchive::{
+    favourite_handle_end_in, favourite_handle_head, flange_display, read_object,
+    with_display_reader,
+};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
-use std::sync::Arc;
 
 /// A `moFavoriteHandle_c` with empty strings and flag word `0x380096` (bit 7
 /// set), `tail` zero bytes after its last `CString`, then `next`.
@@ -113,40 +115,6 @@ fn a_favourite_handle_from_11000_writes_a_string_after_its_last_40_bytes() {
 fn a_favourite_handle_from_11000_without_a_string_after_its_last_40_bytes_stops() {
     let (result, _) = read_object(&favourite_handle(None), Some(11000), favhandle);
     assert!(matches!(result, Err(Stop::Bad(_))));
-}
-
-/// The body of a favourite handle up to the block that precedes its flag word, `block` bytes long: 206 bytes, four
-/// empty `CString` values, 92 bytes, two empty values, 12 bytes and an empty value.
-pub(super) fn favourite_handle_head(block: usize) -> Vec<u8> {
-    let empty = [0xff, 0xfe, 0xff, 0x00];
-    let mut bytes = vec![0_u8; 206];
-    for _ in 0..4 {
-        bytes.extend(empty);
-    }
-    bytes.extend([0; 92]);
-    bytes.extend(empty);
-    bytes.extend(empty);
-    bytes.extend([0; 12]);
-    bytes.extend(empty);
-    bytes.extend(vec![0_u8; block]);
-    bytes
-}
-
-/// The position after the favourite handle `bytes` of a file of `version`, read with a sketch open when `in_sketch`.
-pub(super) fn favourite_handle_end_in(
-    bytes: &[u8],
-    version: u32,
-    in_sketch: bool,
-) -> Result<usize, Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, display_known(), 0, Some(version));
-    reader.depth = 3;
-    if in_sketch {
-        reader.open.push((Arc::from("sgSketch"), 0));
-    }
-    favhandle(&mut reader).map(|_| reader.p)
 }
 
 #[test]
@@ -497,4 +465,51 @@ fn a_favourite_handle_from_9000_outside_a_sketch_keeps_its_longer_flagged_string
     let end = bytes.len();
     bytes.extend(flange_display());
     assert_ne!(favourite_handle_end_in(&bytes, 9000, false), Ok(end));
+}
+
+/// A swVersion 9000 favourite handle with a zero flag word, `zeros` further zero bytes and the u32
+/// `word`, then a drafted extrusion block: its lead, zero bytes and, when `slot`, a display object in
+/// its pointer slot. Returns the bytes and the offset of the block.
+fn handle_before_drafted_block(zeros: usize, word: u32, slot: bool) -> (Vec<u8>, usize) {
+    let mut bytes = favourite_handle_head(40);
+    bytes.extend([0; 4]);
+    bytes.extend(vec![0; zeros]);
+    bytes.extend(word.to_le_bytes());
+    let block = bytes.len();
+    bytes.extend([0, 0, 1, 0, 0, 1, 0, 0]);
+    bytes.extend([0; 32]);
+    if slot {
+        bytes.extend(flange_display());
+    }
+    bytes.extend([0xaa; 96]);
+    (bytes, block)
+}
+
+#[test]
+fn a_9000_favourite_handle_ends_forty_bytes_after_its_flag_word_before_a_drafted_block() {
+    for word in [0, 0x7fed_9101] {
+        let (bytes, block) = handle_before_drafted_block(36, word, true);
+        assert_eq!(
+            favourite_handle_end_in(&bytes, 9000, false),
+            Ok(block),
+            "{word:#x}"
+        );
+    }
+}
+
+#[test]
+fn the_forty_byte_tail_needs_swversion_9000_36_zero_bytes_and_an_object_in_the_slot() {
+    let word = 0x7fed_9101;
+    let (bytes, block) = handle_before_drafted_block(36, word, true);
+    assert_ne!(favourite_handle_end_in(&bytes, 10000, false), Ok(block));
+    let (bytes, block) = handle_before_drafted_block(36, word, false);
+    assert_ne!(favourite_handle_end_in(&bytes, 9000, false), Ok(block));
+    for zeros in [35, 37] {
+        let (bytes, block) = handle_before_drafted_block(zeros, word, true);
+        assert_ne!(
+            favourite_handle_end_in(&bytes, 9000, false),
+            Ok(block),
+            "{zeros}"
+        );
+    }
 }

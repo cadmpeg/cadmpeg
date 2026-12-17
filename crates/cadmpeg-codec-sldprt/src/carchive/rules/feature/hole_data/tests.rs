@@ -182,3 +182,96 @@ fn a_record_end_needs_u32_one_its_zero_bytes_and_an_object_after_them() {
         assert!(record_end_from(&bytes).is_err(), "{bytes:?}");
     }
 }
+
+/// Reads `bytes` as the bytes after an instance table; returns where the reader stands.
+fn instance_tail_from(bytes: &[u8]) -> Res<usize> {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
+    read_instance_tail(&mut reader)?;
+    Ok(reader.p)
+}
+
+/// `zeros` zero bytes, the little-endian u32 `flag` and an empty `CString`.
+fn instance_tail_bytes(zeros: usize, flag: u32) -> Vec<u8> {
+    let mut bytes = vec![0; zeros];
+    bytes.extend(flag.to_le_bytes());
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    bytes
+}
+
+#[test]
+fn an_instance_tail_is_48_zero_bytes_and_a_flag() {
+    for flag in [0, 1] {
+        assert_eq!(instance_tail_from(&instance_tail_bytes(48, flag)), Ok(52));
+    }
+}
+
+#[test]
+fn an_instance_tail_refuses_another_flag_or_a_short_zero_run() {
+    assert!(matches!(
+        instance_tail_from(&instance_tail_bytes(48, 2)),
+        Err(crate::carchive::reader::Stop::Bad(_))
+    ));
+    assert!(matches!(
+        instance_tail_from(&instance_tail_bytes(44, 1)),
+        Err(crate::carchive::reader::Stop::Bad(_))
+    ));
+}
+
+/// A face form after a mark record: the u32 `word`, a `moSingleFaceRef_w` object (class index 1)
+/// holding a back-reference, its support when `support`, two identifiers, the f64 `depth` and the
+/// u32 `one`, then an empty `CString`. Returns the bytes and the offset of the `CString`.
+fn face_form_bytes(word: u32, support: bool, depth: f64, one: u32) -> (Vec<u8>, usize) {
+    let mut bytes = word.to_le_bytes().to_vec();
+    bytes.extend(0x8001_u16.to_le_bytes());
+    bytes.extend(5_u16.to_le_bytes());
+    if support {
+        bytes.extend(crate::test_support::carchive::face_support_9000());
+    }
+    bytes.extend(0x17c_u32.to_le_bytes());
+    bytes.extend(0x240_u32.to_le_bytes());
+    bytes.extend(depth.to_le_bytes());
+    bytes.extend(one.to_le_bytes());
+    let end = bytes.len();
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    (bytes, end)
+}
+
+/// Runs `read_face_form` over `bytes` in a file of `swVersion` 9000 with `class` at class index 1.
+fn face_form_from(bytes: &[u8], class: &str) -> (Res<bool>, usize) {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let known = HashMap::from([(1, std::sync::Arc::<str>::from(class))]);
+    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, Some(9000));
+    let result = read_face_form(&mut reader);
+    (result, reader.p)
+}
+
+#[test]
+fn a_face_form_reads_its_face_support_identifiers_and_header_end() {
+    for word in [0, 1] {
+        let (bytes, end) = face_form_bytes(word, true, 0.0, 1);
+        assert_eq!(
+            face_form_from(&bytes, "moSingleFaceRef_w"),
+            (Ok(true), end),
+            "{word}"
+        );
+    }
+}
+
+#[test]
+fn a_face_form_needs_its_word_face_reference_support_and_header_end() {
+    let (bytes, _) = face_form_bytes(2, true, 0.0, 1);
+    assert_eq!(face_form_from(&bytes, "moSingleFaceRef_w"), (Ok(false), 0));
+    let (bytes, _) = face_form_bytes(1, true, 0.0, 1);
+    assert_eq!(face_form_from(&bytes, "moSingleEdgeRef_w"), (Ok(false), 0));
+    for (support, depth, one) in [(false, 0.0, 1), (true, 0.5, 1), (true, 0.0, 0)] {
+        let (bytes, _) = face_form_bytes(1, support, depth, one);
+        let (result, _) = face_form_from(&bytes, "moSingleFaceRef_w");
+        assert!(
+            matches!(result, Err(crate::carchive::reader::Stop::Bad(_))),
+            "{support} {depth} {one}: {result:?}"
+        );
+    }
+}

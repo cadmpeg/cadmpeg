@@ -104,7 +104,7 @@ fn dimension_parameter(at_28: u16, at_30: u16, placed: bool) -> Vec<u8> {
 }
 
 #[test]
-fn a_parameter_below_9000_reads_its_operands_after_a_one_at_trailer_28() {
+fn a_compound_parameter_reads_its_operand_handles_after_a_one_at_trailer_28() {
     let bytes = dimension_parameter(1, 0, false);
     let (result, end) = read_object(&bytes, Some(6000), |r| parameter(r, false));
     let value = result.expect("parameter");
@@ -114,7 +114,7 @@ fn a_parameter_below_9000_reads_its_operands_after_a_one_at_trailer_28() {
 }
 
 #[test]
-fn a_parameter_below_9000_reads_fifteen_values_after_a_one_at_trailer_30() {
+fn a_compound_parameter_reads_fifteen_values_after_a_one_at_trailer_30() {
     let bytes = dimension_parameter(0, 1, true);
     let (result, end) = read_object(&bytes, Some(6000), |r| parameter(r, false));
     let value = result.expect("parameter");
@@ -123,16 +123,42 @@ fn a_parameter_below_9000_reads_fifteen_values_after_a_one_at_trailer_30() {
     assert_eq!(value.get("ops").as_list().map(<[V]>::len), Some(2));
 }
 
-#[test]
-fn a_parameter_from_9000_reads_the_placement_flag_at_trailer_28() {
-    let bytes = dimension_parameter(1, 0, false);
-    let (result, _) = read_object(&bytes, Some(9000), |r| parameter(r, false));
-    assert!(result.is_err());
+/// A swVersion 9000 parameter with two operands: its trailer holds u16 `flag` at +28 and u16
+/// `placement` at +30, and `values` f64 and two back-references follow it.
+fn parameter_with_operands(flag: u16, placement: u16, values: usize) -> Vec<u8> {
+    let mut bytes = parameter_object(true, 0.025);
+    let trailer = bytes.len() - 32;
+    bytes[trailer + 22..trailer + 24].copy_from_slice(&2_u16.to_le_bytes());
+    bytes[trailer + 28..trailer + 30].copy_from_slice(&flag.to_le_bytes());
+    bytes[trailer + 30..trailer + 32].copy_from_slice(&placement.to_le_bytes());
+    for _ in 0..values {
+        bytes.extend(0.5_f64.to_le_bytes());
+    }
+    bytes.extend(5_u16.to_le_bytes());
+    bytes.extend(6_u16.to_le_bytes());
+    bytes
 }
 
 #[test]
-fn a_parameter_with_a_one_at_trailer_30_and_no_values_stops() {
-    let bytes = dimension_parameter(0, 1, false);
-    let (result, _) = read_object(&bytes, Some(6000), |r| parameter(r, false));
+fn a_parameter_before_10000_reads_its_placement_flag_at_trailer_30() {
+    let bytes = parameter_with_operands(1, 0, 0);
+    let (result, end) = read_object(&bytes, Some(9000), |r| parameter(r, false));
+    let value = result.expect("parameter");
+    assert_eq!(end, bytes.len());
+    assert!(value.get("placement").as_list().is_none());
+    assert_eq!(value.get("ops").as_list().map(<[_]>::len), Some(2));
+
+    let bytes = parameter_with_operands(0, 1, 15);
+    let (result, end) = read_object(&bytes, Some(9000), |r| parameter(r, false));
+    let value = result.expect("parameter");
+    assert_eq!(end, bytes.len());
+    assert_eq!(value.get("placement").as_list().map(<[_]>::len), Some(15));
+    assert_eq!(value.get("ops").as_list().map(<[_]>::len), Some(2));
+}
+
+#[test]
+fn a_placement_flag_before_10000_needs_its_fifteen_values() {
+    let bytes = parameter_with_operands(0, 1, 0);
+    let (result, _) = read_object(&bytes, Some(9000), |r| parameter(r, false));
     assert!(result.is_err());
 }

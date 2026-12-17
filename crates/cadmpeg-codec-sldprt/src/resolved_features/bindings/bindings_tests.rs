@@ -253,8 +253,10 @@ fn circular_pattern_seed_binds_from_generated_identity_path() {
         sketch_entities: Vec::new(),
     };
     let operands = crate::resolved_features::patterns::pattern_operands(
+        &[],
         std::slice::from_ref(&history),
         std::slice::from_ref(&lane),
+        None,
     )
     .unwrap();
     let pattern = &operands["pattern-native"];
@@ -349,8 +351,10 @@ fn circular_pattern_axis_binds_from_unique_temporary_axis() {
         sketch_entities: Vec::new(),
     };
     let operands = crate::resolved_features::patterns::pattern_operands(
+        &[],
         std::slice::from_ref(&history),
         std::slice::from_ref(&lane),
+        None,
     )
     .unwrap();
     let [axis] = operands["pattern-native"].axes.as_slice() else {

@@ -42,7 +42,7 @@ fn enrich_history_revolution_inputs_test(
     histories: &mut [FeatureHistory],
     lanes: &[FeatureInputLane],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    enrich_history_revolution_inputs(histories, lanes)
+    enrich_history_revolution_inputs(histories, lanes, None)
 }
 
 fn revolution_line_reference_inputs(
