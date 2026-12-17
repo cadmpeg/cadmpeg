@@ -22,7 +22,7 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{NativeOwner, OrderedSelection, PickTarget, Picked};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::super::sketch::pick;
 use super::sizes::{ANGLE, LENGTH};
@@ -33,6 +33,8 @@ use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
 use crate::resolved_features::patterns::PatternOperands;
 use crate::resolved_features::walked_patterns::{walked_circular, EPS_FULL_TURN_RAD};
+
+mod copies;
 
 /// The one value of `values`.
 fn one<T: Clone>(values: &[T]) -> Option<T> {
@@ -324,6 +326,14 @@ impl Reader<'_> {
             .and_then(|walked| walked.axis)
             .map(|(origin, direction)| AxisValue { origin, direction })
             .or_else(|| one(&operands.axes));
+        let (axis, segment) = match axis {
+            Some(stored) if self.copies_contradict(&stored) => {
+                self.out.contradicted_axes.push(self.feature.id.clone());
+                options.extend(stored_axis(&stored));
+                (None, None)
+            }
+            axis => (axis, segment),
+        };
         let reference = self
             .context
             .read
@@ -402,6 +412,36 @@ impl Reader<'_> {
         })
     }
 
+    /// Whether the stored copies of the pattern contradict `axis`
+    /// ([`copies::contradicted`]). The copies of a part with a feature that
+    /// moves bodies or faces do not test it.
+    fn copies_contradict(&self, axis: &AxisValue) -> bool {
+        let Some(source) = self.record.source_value() else {
+            return false;
+        };
+        let moves = self
+            .context
+            .read
+            .histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .any(|record| {
+                matches!(
+                    classify(record),
+                    Some(FeatureClass::MoveBody | FeatureClass::MoveFace)
+                )
+            });
+        !moves
+            && copies::contradicted(
+                axis,
+                source,
+                self.context.names.wrapped(),
+                self.context.names.identities(),
+                self.context.faces,
+                self.context.surfaces,
+            )
+    }
+
     fn along(&mut self, operands: &PatternOperands<'_>) -> PatternLayout {
         let path = one(&operands.paths)
             .and_then(|path| self.sketch(&path.id))
@@ -468,6 +508,24 @@ impl Reader<'_> {
             stitch_tolerance: None,
         })
     }
+}
+
+/// The point and the direction of a circular pattern's stored axis, as
+/// native options.
+fn stored_axis(axis: &AxisValue) -> impl Iterator<Item = (CodecName, NativeOption)> {
+    let direction = FiniteVector3::new(*axis.direction.as_raw()).map(NativeOption::Vector);
+    [
+        Some(("stored_axis_point", NativeOption::Point(axis.origin))),
+        direction.map(|direction| ("stored_axis_direction", direction)),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|(name, option)| {
+        Some((
+            CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name)?,
+            option,
+        ))
+    })
 }
 
 /// The native values of a body pattern, as native options.

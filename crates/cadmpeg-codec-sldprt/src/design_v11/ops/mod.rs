@@ -64,6 +64,9 @@ pub(super) struct Out {
     /// The linear patterns with a direction whose reverse flag the decoder
     /// applies, under an assumed sense.
     assumed_senses: Vec<FeatureId>,
+    /// The circular patterns whose stored copies contradict the axis that
+    /// their objects state.
+    contradicted_axes: Vec<FeatureId>,
     /// The fields whose value no record of their feature stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
 }
@@ -105,6 +108,13 @@ impl Out {
                  that the flag gives (DI-116)"
                 )),
             );
+        }
+        for feature in &self.contradicted_axes {
+            notes.push(SldprtLossCode::DesignPatternAxisContradicted.note(format!(
+                "{feature}: the copies in the stored solid do not stand about the axis that the \
+                 objects of the circular pattern state; the axis keeps its reference, and the \
+                 stored point and direction stay native options"
+            )));
         }
         if !self.sweep_options.is_empty() {
             notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(

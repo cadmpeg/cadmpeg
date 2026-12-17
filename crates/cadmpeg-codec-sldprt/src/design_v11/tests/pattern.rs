@@ -1098,3 +1098,164 @@ fn the_copy_identities_name_the_seeds_without_a_seed_list() {
             [pick] if pick.target == PickTarget::FeatureResult(sketch.clone())));
     });
 }
+
+/// The circular pattern `Pattern1` of a part whose walked axis runs along z
+/// through (0, 5, 0) and whose stored solid holds a seed hole of `Sketch1`
+/// and three copies a quarter turn apart about the line through `centre`
+/// along z, with the losses of the part.
+fn copied_circular(centre: [f64; 2]) -> (Pattern, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    use crate::brep::attrib::NativeIdentity;
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
+    use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
+
+    let history = concat!(
+        r#"<Keywords Name="Part"><Sketch Name="Sketch1" id="8"/>"#,
+        r#"<Feature Name="Pattern1" id="30"><Dimension Name="D1">4</Dimension>"#,
+        r#"<Dimension Name="D3">360°</Dimension></Feature></Keywords>"#,
+    );
+    let mut ir = part_with_history(
+        history.as_bytes(),
+        &[
+            ("moProfileFeature_c", "Sketch1", 8),
+            ("moCirPattern_c", "Pattern1", 30),
+        ],
+    );
+    let seed = [74, 8, 100, 0, 1];
+    let mut identities = Vec::new();
+    for instance in 0..4u32 {
+        let turn = std::f64::consts::TAU * f64::from(instance) / 4.0;
+        let surface = SurfaceId::mint(format!("sldprt:test:surface#hole{instance}")).unwrap();
+        let face = FaceId::mint(format!("sldprt:test:face#hole{instance}")).unwrap();
+        ir.geometry.surfaces.push(Surface {
+            id: surface.clone(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                CylinderSurface::try_new(
+                    Point3::new(
+                        centre[0] + 10.0 * turn.cos(),
+                        centre[1] + 10.0 * turn.sin(),
+                        0.0,
+                    ),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    1.0,
+                )
+                .unwrap(),
+            )),
+            source_object: None,
+        });
+        ir.geometry.faces.push(Face {
+            id: face.clone(),
+            shell: ShellId::mint("sldprt:test:shell#0").unwrap(),
+            surface,
+            sense: Sense::Reversed,
+            loops: FaceLoops::unspecified(Vec::new()),
+            name: None,
+            color: None,
+            tolerance: None,
+        });
+        let mut values = Vec::new();
+        if instance > 0 {
+            values.extend([52, 30, 200, 0, instance]);
+        }
+        values.extend(seed);
+        identities.push(NativeIdentity {
+            target: face,
+            values,
+        });
+    }
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let list = SeedList {
+        at: 40,
+        pattern: Some("Pattern1".into()),
+        seeds: vec![Some("Sketch1".into())],
+        parameters: Vec::new(),
+        axis: Some(([0.01, 0.0, 0.005, 0.0, 0.0, 0.0, 1.0], 0)),
+        body_sources: None,
+        body_carrier: None,
+        axis_line: true,
+        axis_reference: Some(88),
+        mirror_plane: None,
+        reverse: None,
+        other_sources: false,
+    };
+    let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.witnessed.patterns = &walked;
+    let datums = crate::resolved_features::datums::Datums::default();
+    let read = crate::design_read::DesignRead {
+        nodes: crate::design_read::nodes::read(
+            &native.feature_histories,
+            &datums,
+            &native.feature_input_lanes,
+        )
+        .unwrap(),
+        parameters: crate::history::parameters::project_parameters(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &native.feature_histories,
+        )
+        .unwrap(),
+        ..Default::default()
+    };
+    let (wrapped, native_lists) = identities
+        .into_iter()
+        .partition::<Vec<_>, _>(|identity| identity.values.len() > 7);
+    let persistent = super::super::Persistent {
+        faces: Box::leak(native_lists.into_boxed_slice()),
+        wrapped: Box::leak(wrapped.into_boxed_slice()),
+        bodies: &[],
+    };
+    let (timeline, _, typed) =
+        super::typed_timeline_with_ids(&ir, &native, None, objects, &read, None, persistent);
+    let FeatureOperation::Pattern(pattern) =
+        &timeline_feature(&timeline, "Pattern1").definition.operation
+    else {
+        panic!("expected pattern")
+    };
+    ((**pattern).clone(), typed.operations)
+}
+
+/// The stored point of the axis of a pattern, where its native options keep
+/// it.
+fn stored_axis_point(pattern: &Pattern) -> Option<&NativeOption> {
+    let name = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), "stored_axis_point").unwrap();
+    pattern.native_options.get(&name)
+}
+
+#[test]
+fn copies_that_stand_about_the_walked_axis_keep_it() {
+    let (pattern, notes) = copied_circular([0.0, 5.0]);
+    let PatternLayout::Circular(layout) = &pattern.layout else {
+        panic!("the layout is circular");
+    };
+    assert_eq!(
+        layout.axis.resolved.as_ref().map(|axis| axis.origin),
+        Some(point(0.0, 5.0, 0.0))
+    );
+    built_line(&layout.axis);
+    assert!(stored_axis_point(&pattern).is_none());
+    assert!(super::noted(&notes, SldprtLossCode::DesignPatternAxisContradicted).is_none());
+}
+
+#[test]
+fn copies_about_another_line_leave_the_axis_its_reference_and_no_value() {
+    let (pattern, notes) = copied_circular([0.0, 12.0]);
+    let PatternLayout::Circular(layout) = &pattern.layout else {
+        panic!("the layout is circular");
+    };
+    assert_eq!(layout.axis.resolved, None);
+    assert!(matches!(&layout.axis.inputs[..], [input]
+        if matches!(&input.reference, Some(InputReference::Picks(selection))
+            if matches!(selection.picks, Picks::Named(_)))));
+    assert_eq!(
+        stored_axis_point(&pattern),
+        Some(&NativeOption::Point(point(0.0, 5.0, 0.0)))
+    );
+    assert!(super::noted(&notes, SldprtLossCode::DesignPatternAxisContradicted).is_some());
+}
