@@ -5,6 +5,7 @@
 use std::io::Cursor;
 
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::selection::{MemberOrder, Picks, Selection};
 use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
 
 use crate::loss::F3dLossCode;
@@ -42,6 +43,17 @@ fn operand_loss(result: &DecodeResult, feature: &Feature) -> bool {
     })
 }
 
+/// Whether every pick of `selection` resolves to at least one entity.
+fn resolved<O: MemberOrder>(selection: &Selection<O>) -> bool {
+    let Picks::Named(picks) = &selection.picks else {
+        return false;
+    };
+    picks
+        .as_slice()
+        .iter()
+        .all(|pick| pick.resolved.as_ref().is_some_and(|entities| !entities.is_empty()))
+}
+
 #[test]
 fn a_combine_whose_picks_resolve_is_not_counted_incomplete() {
     let document = include_bytes!("../../../../corpus/f3d/combine_join_control.f3d");
@@ -59,15 +71,9 @@ fn a_combine_whose_picks_resolve_is_not_counted_incomplete() {
         let FeatureOperation::Combine(operation) = &combine.definition.operation else {
             unreachable!();
         };
-        for selection in [&operation.target, &operation.tools] {
-            let cadmpeg_ir::design::selection::Picks::Named(picks) = &selection.picks else {
-                panic!("named picks");
-            };
-            assert!(picks
-                .as_slice()
-                .iter()
-                .all(|pick| !pick.resolved.is_empty()));
-        }
+        let target = operation.target.as_ref().expect("a target");
+        assert!(resolved(target));
+        assert!(resolved(&operation.tools));
         assert!(
             incomplete(&result).is_none_or(|message| !message.contains("Combine=")),
             "{:?}",
