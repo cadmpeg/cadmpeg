@@ -215,13 +215,14 @@ pub(super) fn rules(
 }
 
 /// The history records of the templates whose thickness a body's sheet-metal
-/// feature in the same history states as another value in its `D7` scalar.
-/// Parts whose sheet has the `D7` thickness and parts whose sheet has the
-/// template's both occur, and no read byte states which (open item DR-1261).
-/// Both values are the metres of the object stream: the template's thickness
-/// cells and the body's scalar. The stream does not tie a body's feature to
-/// the base flange that starts the body, so one disagreeing body marks the
-/// template. A suppressed body feature states nothing.
+/// feature in the same history states as another value: a feature whose
+/// Keywords record lists `D7` and whose `D7` scalar differs from the
+/// thickness the template's cells state. Both values are metres of the
+/// object stream. A body feature whose Keywords record lists no `D7` can
+/// hold a `D7` scalar that is not the sheet's thickness, and a suppressed
+/// one states nothing. The stream does not tie a body's feature to the base
+/// flange that starts the body (open item DR-1261), so one disagreeing body
+/// marks the template.
 pub(super) fn overridden_templates(
     histories: &[FeatureHistory],
     templates: &[TemplateDimensions],
@@ -233,7 +234,7 @@ pub(super) fn overridden_templates(
             .features
             .iter()
             .filter(|record| record.input_class.as_deref() == Some(BODY_CLASS))
-            .filter(|record| !record.suppressed)
+            .filter(|record| !record.suppressed && record.parameters.contains_key(BODY_THICKNESS))
             .filter_map(|record| bodies.get(&record.id).copied())
             .collect::<Vec<_>>();
         for template in history
@@ -255,6 +256,10 @@ pub(super) fn overridden_templates(
     }
     overridden
 }
+
+/// The Keywords name of the thickness that a body's sheet-metal feature
+/// states.
+const BODY_THICKNESS: &str = "D7";
 
 /// The native class of the profile feature records that a flat pattern's
 /// bend-lines and bounding-box sketches have.
@@ -642,8 +647,17 @@ mod tests {
     const BODY: Option<&str> = Some("moSheetMetal_c");
 
     fn marked(body: f64, suppressed: bool) -> Vec<String> {
+        marked_with(body, suppressed, true)
+    }
+
+    fn marked_with(body: f64, suppressed: bool, listed: bool) -> Vec<String> {
         let mut body_record = record(2, 11, "Label A", BODY);
         body_record.suppressed = suppressed;
+        if listed {
+            body_record
+                .parameters
+                .insert(NonBlankString::new("D7").expect("a name"), "2".to_owned());
+        }
         let histories = history(vec![record(1, 10, "Label A", TEMPLATE), body_record]);
         let templates = [TemplateDimensions {
             feature: "sldprt:history:feature#1".into(),
@@ -663,14 +677,15 @@ mod tests {
         assert!(marked(0.0015, false).is_empty());
         assert!(marked(0.0015 * (1.0 + 1.0e-12), false).is_empty());
         assert!(marked(0.002, true).is_empty());
+        assert!(marked_with(0.002, false, false).is_empty());
     }
 
     #[test]
     fn no_template_thickness_or_no_body_thickness_marks_nothing() {
-        let histories = history(vec![
-            record(1, 10, "Label A", TEMPLATE),
-            record(2, 11, "Label A", BODY),
-        ]);
+        let mut body = record(2, 11, "Label A", BODY);
+        body.parameters
+            .insert(NonBlankString::new("D7").expect("a name"), "2".to_owned());
+        let histories = history(vec![record(1, 10, "Label A", TEMPLATE), body]);
         let unread = [TemplateDimensions {
             feature: "sldprt:history:feature#1".into(),
             thickness: None,

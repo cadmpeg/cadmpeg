@@ -2700,14 +2700,15 @@ between the profile and the flange. A base flange with a
 `moTemplateSheetMetal_c` object before it, after its profile, starts the sheet
 and uses the thickness of that template. A base flange with no such object
 follows a flange that started the sheet. A `moSheetMetal_c` after a template
-can hold `D7`, a thickness. Where the `D7` scalar is not the thickness that the
-template's cells state, the sheet has the thickness `D7` in some parts and the
-template's thickness in others, and no read byte states which (open item
-DR-1261). The stream does not tie a `moSheetMetal_c` to the base flange that
-starts its body, so the decoder keeps every base flange of that template
-native with `design.sheet-wall-unread` where one `moSheetMetal_c` that is not
-suppressed disagrees. A template or a body whose value is not read marks
-nothing.
+can hold `D7`, a thickness. Where its Keywords record lists `D7`, the body's
+sheet has the thickness of the `D7` scalar in metres, which can differ from the
+thickness of the template's cells. Where its Keywords record lists no `D7`, the
+`D7` scalar is not the sheet's thickness. The stream does not tie a
+`moSheetMetal_c` to the base flange that starts its body (open item DR-1261),
+so the decoder keeps every base flange of the template native with
+`design.sheet-wall-unread` where one `moSheetMetal_c` that is not suppressed
+lists `D7` with a scalar other than the template's thickness. A template or a
+body whose value is not read marks nothing.
 
 The closing block of a base flange tail is 55 bytes: four little-endian u32
 words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes. The
