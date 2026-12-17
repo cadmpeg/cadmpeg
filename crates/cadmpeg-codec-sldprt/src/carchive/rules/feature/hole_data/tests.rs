@@ -133,6 +133,42 @@ fn catalogue_flags_hold_a_flag_and_two_words() {
     }
 }
 
+/// Where `take_short_catalog_prefix` leaves the reader, and whether it took the prefix.
+fn short_prefix_at(bytes: &[u8]) -> (bool, usize) {
+    with_reader(bytes, |r| {
+        let took = take_short_catalog_prefix(r);
+        (took, r.p)
+    })
+}
+
+#[test]
+fn a_catalogue_prefix_ends_at_the_sentinel_before_an_object_or_the_stream_end() {
+    let declaration = [&[255, 255, 1, 0, 12, 0][..], b"moNodeName_c"].concat();
+    let mut tagged = words([1, 1, u32::MAX]);
+    tagged.extend(0x8001_u16.to_le_bytes());
+    tagged.extend([0, 0, 0, 0]);
+    for bytes in [
+        words([1, 1, u32::MAX]),
+        [&words([1, 1, u32::MAX])[..], &declaration[..]].concat(),
+        tagged,
+    ] {
+        assert_eq!(short_prefix_at(&bytes), (true, 12), "{bytes:?}");
+    }
+}
+
+#[test]
+fn a_catalogue_prefix_keeps_its_native_bytes_when_a_cstring_follows_or_no_object_does() {
+    let mut native_then_cstring = words([1, 1, u32::MAX]);
+    native_then_cstring.extend(0x8001_u16.to_le_bytes());
+    native_then_cstring.extend([0; 6]);
+    native_then_cstring.extend([0xff, 0xfe, 0xff, 0x00]);
+    let mut other_bytes = words([1, 1, u32::MAX]);
+    other_bytes.extend([0x11, 0x22, 0x33, 0x44]);
+    for bytes in [native_then_cstring, other_bytes, words([1, 1, 0])] {
+        assert_eq!(short_prefix_at(&bytes), (false, 0), "{bytes:?}");
+    }
+}
+
 #[test]
 fn catalogue_flags_with_a_flag_above_one_stop() {
     let bytes = words([2, 0, 0]);

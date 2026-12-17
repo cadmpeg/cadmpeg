@@ -63,6 +63,24 @@ pub(super) fn read_catalog_words(reader: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
+/// Steps past a catalogue prefix that ends at its sentinel. The eight native bytes are absent
+/// when a declared or class-tagged object, or the end of the stream, follows the sentinel and a
+/// Unicode `CString` does not stand eight bytes after it. A prefix that still has those bytes
+/// stays unread. Returns whether the short prefix stood at the reader.
+pub(super) fn take_short_catalog_prefix(reader: &mut Reader<'_>) -> bool {
+    let at = reader.p;
+    let ends = reader.pu32(at + tail::FIRST_ONE) == Ok(tail::FIRST_ONE_VALUE)
+        && reader.pu32(at + tail::SECOND_ONE) == Ok(tail::SECOND_ONE_VALUE)
+        && reader.pu32(at + tail::SENTINEL) == Ok(tail::SENTINEL_VALUE)
+        && (at + CATALOG_CELL_OFFSET == reader.len()
+            || super::objat(reader, at + CATALOG_CELL_OFFSET))
+        && !reader.eq(at + tail::LEN, &[0xff, 0xfe, 0xff]);
+    if ends {
+        reader.skip(CATALOG_CELL_OFFSET);
+    }
+    ends
+}
+
 pub(super) fn read_catalog_tail(reader: &mut Reader<'_>) -> Res<[u8; CATALOG_CELL_LEN]> {
     let start = reader.p;
     if reader.pu32(start + tail::FIRST_ONE)? != tail::FIRST_ONE_VALUE

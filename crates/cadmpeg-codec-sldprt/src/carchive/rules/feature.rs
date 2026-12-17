@@ -7816,19 +7816,24 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     hole_data::read_instance_tail(reader)?;
     reader.cstring()?;
     hole_data::read_catalog_words(reader)?;
-    let catalog_data = hole_data::read_catalog_tail(reader)?;
-    reader.cstring()?;
-    reader.cstring()?;
-    reader.expect_zeros(4, "hole u32 0")?;
-    reader.f64()?;
-    hole_data::read_record_end(reader)?;
+    let catalog_data = if hole_data::take_short_catalog_prefix(reader) {
+        Vec::new()
+    } else {
+        let native = hole_data::read_catalog_tail(reader)?;
+        reader.cstring()?;
+        reader.cstring()?;
+        reader.expect_zeros(4, "hole u32 0")?;
+        reader.f64()?;
+        hole_data::read_record_end(reader)?;
+        native.to_vec()
+    };
     Ok(V::map([
         ("n", count_),
         ("standard", V::from(std)),
         ("type", V::from(ftype)),
         ("size", V::from(size)),
         ("description", V::from(desc)),
-        ("catalog_native", V::Bytes(catalog_data.to_vec())),
+        ("catalog_native", V::Bytes(catalog_data)),
         ("instances", list(inst)),
     ]))
 }
