@@ -63,6 +63,16 @@ use super::topology::{FaceFields, FaceLoopFailure, Graph, Node, OffsetSurface};
 use crate::geometry::Refusal;
 use left_out::LeftOut;
 
+/// What a FACE does with the loops before a LOOP that is missing, or that
+/// another FACE owns.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChainCutLoops {
+    /// The chain is unresolved, and those loops are not stated.
+    Drop,
+    /// Those loops stay in the partial form.
+    Keep,
+}
+
 /// Host facts one projection reads.
 ///
 /// The host states its identity and annotation profiles, its projection
@@ -93,6 +103,8 @@ pub(crate) struct XtProjectionHost<'a> {
     /// surface is given up, and whether the faces of a SHELL that reaches no
     /// stored BODY record join the derived hierarchy.
     pub(crate) stored_ownership: bool,
+    /// Loops before a missing LOOP, or a LOOP another FACE owns.
+    pub(crate) chain_cut_loops: ChainCutLoops,
 }
 
 mod left_out;
@@ -329,6 +341,7 @@ pub(crate) fn emit_topology(
     }
     let mut face_loop_rings: BTreeMap<u32, Vec<(u32, Vec<u32>)>> = BTreeMap::new();
     let mut face_loop_failures: BTreeMap<u32, FaceLoopFailure> = BTreeMap::new();
+    let mut later_cuts: BTreeMap<u32, u32> = BTreeMap::new();
     for face_xmt in &valid_face_xmts {
         match graph.face_loop_rings_reading(*face_xmt, host.unpaired_fin_link) {
             Ok(rings) => {
@@ -339,6 +352,7 @@ pub(crate) fn emit_topology(
                 // its face stated.
                 let mut omitted = BTreeSet::new();
                 let mut next = failure;
+                let mut completed = false;
                 while let Some(loop_xmt) = next.ring_loop() {
                     if !omitted.insert(loop_xmt) {
                         break;
@@ -350,12 +364,43 @@ pub(crate) fn emit_topology(
                     ) {
                         Ok(rings) => {
                             face_loop_rings.insert(*face_xmt, rings);
+                            completed = true;
                             break;
                         }
                         Err(again) => next = again,
                     }
                 }
-                face_loop_failures.insert(*face_xmt, failure);
+                let cut = if host.chain_cut_loops == ChainCutLoops::Keep && !completed {
+                    chain_cut(graph, *face_xmt, next)
+                } else {
+                    None
+                };
+                if let Some(cut_loop) = cut {
+                    match graph.face_loop_rings_before(
+                        *face_xmt,
+                        cut_loop,
+                        &omitted,
+                        host.unpaired_fin_link,
+                    ) {
+                        Ok(prefix) => {
+                            face_loop_rings.insert(*face_xmt, prefix);
+                            if omitted.is_empty() {
+                                face_loop_failures.insert(
+                                    *face_xmt,
+                                    FaceLoopFailure::LoopChainCut { loop_xmt: cut_loop },
+                                );
+                            } else {
+                                face_loop_failures.insert(*face_xmt, failure);
+                                later_cuts.insert(*face_xmt, cut_loop);
+                            }
+                        }
+                        Err(_) => {
+                            face_loop_failures.insert(*face_xmt, failure);
+                        }
+                    }
+                } else {
+                    face_loop_failures.insert(*face_xmt, failure);
+                }
             }
         }
     }
@@ -2136,16 +2181,34 @@ pub(crate) fn emit_topology(
     }
     for pending in pending_faces {
         let boundary_failed = if let Some(failure) = face_loop_failures.remove(&pending.xmt) {
-            projection_issues.push(XtProjectIssue::FaceLoopUnresolved {
-                stream: stream_index,
-                face_xmt: pending.xmt,
-                face: pending.id.clone(),
-                failure,
-            });
+            let separate = match failure {
+                FaceLoopFailure::LoopChainCut { loop_xmt } => {
+                    left_out.get(NodeKind::Loop, loop_xmt).is_some()
+                }
+                _ => false,
+            };
+            if !separate {
+                projection_issues.push(XtProjectIssue::FaceLoopUnresolved {
+                    stream: stream_index,
+                    face_xmt: pending.xmt,
+                    face: pending.id.clone(),
+                    failure,
+                });
+            }
             true
         } else {
             false
         };
+        if let Some(loop_xmt) = later_cuts.remove(&pending.xmt) {
+            if left_out.get(NodeKind::Loop, loop_xmt).is_none() {
+                projection_issues.push(XtProjectIssue::FaceLoopUnresolved {
+                    stream: stream_index,
+                    face_xmt: pending.xmt,
+                    face: pending.id.clone(),
+                    failure: FaceLoopFailure::LoopChainCut { loop_xmt },
+                });
+            }
+        }
         let mut loops = face_loops.remove(&pending.id).unwrap_or_default();
         let face_node = graph.get(NodeKind::Face, pending.xmt);
         let has_null_loop_ref = face_node
@@ -2332,6 +2395,20 @@ pub(crate) fn emit_topology(
         derived_body,
         chart_edges,
     })
+}
+
+/// The LOOP a face's chain names that is missing, or that another face owns.
+fn chain_cut(graph: &Graph, face_xmt: u32, failure: FaceLoopFailure) -> Option<u32> {
+    let FaceLoopFailure::InvalidLoopChain { loop_xmt } = failure else {
+        return None;
+    };
+    match graph.get(NodeKind::Loop, loop_xmt) {
+        None => Some(loop_xmt),
+        Some(node) => node.loop_fields().and_then(|fields| {
+            let owner = u32::from(fields.face?);
+            (owner != face_xmt).then_some(loop_xmt)
+        }),
+    }
 }
 
 /// Leaves out the boundary of each FACE whose loop chain does not resolve,

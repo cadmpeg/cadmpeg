@@ -733,6 +733,10 @@ impl XtHostHooks for SldprtXtHost {
         true
     }
 
+    fn keeps_loops_before_chain_cut(&self) -> bool {
+        true
+    }
+
     fn body_hierarchy_derived(&mut self, source: cadmpeg_parasolid::xt::project::DerivedBodyKind) {
         use cadmpeg_parasolid::xt::project::DerivedBodyKind;
         let stats = &mut self.extras.stats;

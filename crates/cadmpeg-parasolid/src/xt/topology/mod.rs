@@ -241,6 +241,12 @@ pub enum FaceLoopFailure {
         /// EDGE identity, or none when the FIN states no reference.
         edge_xmt: Option<u32>,
     },
+    /// The chain names a LOOP that is missing, or that another FACE owns.
+    /// The loops before that LOOP stay.
+    LoopChainCut {
+        /// LOOP identity.
+        loop_xmt: u32,
+    },
 }
 
 impl FaceLoopFailure {
@@ -252,7 +258,9 @@ impl FaceLoopFailure {
             Self::InvalidFinRing { loop_xmt, .. }
             | Self::UnresolvedLoopVertex { loop_xmt, .. }
             | Self::UnresolvedFinEdge { loop_xmt, .. } => Some(*loop_xmt),
-            Self::InvalidFace { .. } | Self::InvalidLoopChain { .. } => None,
+            Self::InvalidFace { .. }
+            | Self::InvalidLoopChain { .. }
+            | Self::LoopChainCut { .. } => None,
         }
     }
 }
@@ -292,6 +300,10 @@ impl std::fmt::Display for FaceLoopFailure {
                 ),
                 None => write!(f, "FIN {fin_xmt} in LOOP {loop_xmt} has no EDGE reference"),
             },
+            Self::LoopChainCut { loop_xmt } => write!(
+                f,
+                "LOOP {loop_xmt} is missing or another face owns it; the loops before it stay"
+            ),
         }
     }
 }
@@ -1992,6 +2004,30 @@ impl Graph {
         omitted: &BTreeSet<u32>,
         unpaired: UnpairedFinLink,
     ) -> Result<Vec<(u32, Vec<u32>)>, FaceLoopFailure> {
+        self.face_loop_rings_until(face_xmt, omitted, unpaired, None)
+    }
+
+    /// The rings [`Self::face_loop_rings_omitting`] admits before `stop_before`.
+    ///
+    /// The LOOP `stop_before` is not entered. A chain that never names it
+    /// returns every admitted ring.
+    pub(crate) fn face_loop_rings_before(
+        &self,
+        face_xmt: u32,
+        stop_before: u32,
+        omitted: &BTreeSet<u32>,
+        unpaired: UnpairedFinLink,
+    ) -> Result<Vec<(u32, Vec<u32>)>, FaceLoopFailure> {
+        self.face_loop_rings_until(face_xmt, omitted, unpaired, Some(stop_before))
+    }
+
+    fn face_loop_rings_until(
+        &self,
+        face_xmt: u32,
+        omitted: &BTreeSet<u32>,
+        unpaired: UnpairedFinLink,
+        stop_before: Option<u32>,
+    ) -> Result<Vec<(u32, Vec<u32>)>, FaceLoopFailure> {
         let stated = |target: Option<XmtTarget>| target.filter(|target| u32::from(*target) > 1);
         let face = self
             .get(NodeKind::Face, face_xmt)
@@ -2002,6 +2038,9 @@ impl Graph {
         let mut rings = Vec::new();
         while let Some(target) = loop_xmt {
             let current = u32::from(target);
+            if stop_before == Some(current) {
+                return Ok(rings);
+            }
             if seen_loops.contains(&current) {
                 return Err(FaceLoopFailure::InvalidLoopChain { loop_xmt: current });
             }
