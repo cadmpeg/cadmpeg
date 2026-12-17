@@ -652,3 +652,111 @@ fn rescope_record_zero_dom_fast_path_matches_dom_with_escapes_and_nested_transit
         cadmpeg_core::serde_erase::to_json_string(&expected_edge).unwrap(),
     );
 }
+
+#[test]
+fn rescope_record_new_scalar_and_attribute_target_arenas_match_dom_byte_for_byte() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::NativeRecord;
+    use serde_json::{Map, Value};
+
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+    let scope = |id: &str| -> Option<String> { crate::f3z::merge::rescope(id, "member-1") };
+
+    let assert_matches_dom = |arena_name: &str, record_id: &str, mut fields: Map<String, Value>| {
+        let record = NativeRecord::new(record_id.try_into().unwrap(), fields.clone()).unwrap();
+        crate::f3z::merge::rescope_typed_fields(&ctx, arena_name, &mut fields, &scope).unwrap();
+        crate::f3z::merge::rescope_native_reference_fields(&ctx, arena_name, &mut fields, &scope)
+            .unwrap();
+        let expected_id = scope(record.id()).unwrap_or_else(|| record.id().to_string());
+        let expected = NativeRecord::new(expected_id.try_into().unwrap(), fields).unwrap();
+        let actual = crate::f3z::merge::rescope_record(&ctx, &record, arena_name, &scope).unwrap();
+        assert_eq!(
+            cadmpeg_core::serde_erase::to_json_string(&actual).unwrap(),
+            cadmpeg_core::serde_erase::to_json_string(&expected).unwrap(),
+            "fast-path mismatch on arena {arena_name} for record {record_id}"
+        );
+    };
+
+    // 1. design_hidden_occurrences (`stream` native string).
+    let mut hidden = Map::new();
+    hidden.insert(
+        "stream".to_owned(),
+        Value::String("Design/BulkStream.dat".to_owned()),
+    );
+    hidden.insert("occurrence_id".to_owned(), Value::Number(42.into()));
+    assert_matches_dom(
+        "design_hidden_occurrences",
+        "f3d:Design/BulkStream.dat:hidden-occ#1",
+        hidden,
+    );
+
+    // 2. design_body_bounds (empty and multi-element `body_binding_ids` arrays).
+    for bindings in [
+        vec![],
+        vec![Value::String(
+            "f3d:Design/BulkStream.dat:body-binding#1".to_owned(),
+        )],
+        vec![
+            Value::String("f3d:Design/BulkStream.dat:body-binding#1".to_owned()),
+            Value::String("f3d:Design/BulkStream.dat:body-binding#2".to_owned()),
+        ],
+    ] {
+        let mut bounds = Map::new();
+        bounds.insert("body_binding_ids".to_owned(), Value::Array(bindings));
+        bounds.insert("max_x".to_owned(), Value::Number(12.into()));
+        assert_matches_dom(
+            "design_body_bounds",
+            "f3d:Design/BulkStream.dat:body-bound#1",
+            bounds,
+        );
+    }
+
+    // 3-6. Attribute-target arenas across document, record, entity target kinds and escaped strings.
+    for arena_name in [
+        "creation_timestamps",
+        "persistent_design_links",
+        "persistent_subentity_tags",
+        "sketch_curve_links",
+    ] {
+        for (tag, target) in [
+            ("doc", cadmpeg_core::json!({ "kind": "document" })),
+            (
+                "rec",
+                cadmpeg_core::json!({
+                    "kind": "record",
+                    "value": {
+                        "arena": "design_body_bindings",
+                        "id": "f3d:Design/BulkStream.dat:binding#\"esc\""
+                    }
+                }),
+            ),
+            (
+                "body",
+                cadmpeg_core::json!({
+                    "kind": "body",
+                    "value": "f3d:brep:body#7"
+                }),
+            ),
+            (
+                "sketch",
+                cadmpeg_core::json!({
+                    "kind": "sketch",
+                    "value": "f3d:model:sketch#4"
+                }),
+            ),
+        ] {
+            let mut m = Map::new();
+            m.insert("target".to_owned(), target);
+            m.insert(
+                "note".to_owned(),
+                Value::String(format!("escaped \\\"value\\\" {tag}")),
+            );
+            assert_matches_dom(
+                arena_name,
+                &format!("f3d:Design/BulkStream.dat:{arena_name}#{tag}"),
+                m,
+            );
+        }
+    }
+}
