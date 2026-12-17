@@ -852,6 +852,9 @@ pub(crate) enum SldprtLossCode {
     /// Pattern seeds named by the copy identities of their faces. The roster
     /// can lack seeds and can name features that are not seeds.
     DesignPatternSeedsFromCopies,
+    /// Circular patterns whose stored copies contradict the axis that their
+    /// objects state: the axis keeps its reference and no value.
+    DesignPatternAxisContradicted,
     /// Scales whose center word the decoder reads as the centroid or the
     /// model origin. Both readings are assumed.
     DesignScaleCenterAssumed,
@@ -1314,6 +1317,7 @@ impl SldprtLossCode {
             Self::DesignHolePositionsWitnessed => "design.hole-positions-witnessed",
             Self::DesignHolePointTypeAssumed => "design.hole-point-type-assumed",
             Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
+            Self::DesignPatternAxisContradicted => "design.pattern-axis-contradicted",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
@@ -1639,6 +1643,7 @@ impl SldprtLossCode {
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
+            | Self::DesignPatternAxisContradicted
             | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
@@ -1830,6 +1835,7 @@ impl SldprtLossCode {
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
+            | Self::DesignPatternAxisContradicted
             | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
@@ -2511,6 +2517,7 @@ mod tests {
                 "design.hole-positions-witnessed",
                 "design.hole-point-type-assumed",
                 "design.pattern-seeds-from-copies",
+                "design.pattern-axis-contradicted",
                 "design.scale-center-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",

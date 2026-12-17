@@ -61,6 +61,9 @@ pub(super) struct Out {
     /// The linear and mirror patterns whose seeds the copy identities of
     /// their seed faces name.
     copied_seeds: Vec<FeatureId>,
+    /// The circular patterns whose stored copies contradict the axis that
+    /// their objects state.
+    contradicted_axes: Vec<FeatureId>,
     /// The scales whose center word `0` is read as the centroid.
     centroid_centers: Vec<FeatureId>,
     /// The scales whose center word `1` is read as the model origin.
@@ -96,6 +99,13 @@ impl Out {
             notes.push(SldprtLossCode::DesignPatternSeedsFromCopies.note(format!(
                 "{feature}: the copy identities name the seeds; the roster can lack seeds and \
                  can name features that are not seeds (DI-41)"
+            )));
+        }
+        for feature in &self.contradicted_axes {
+            notes.push(SldprtLossCode::DesignPatternAxisContradicted.note(format!(
+                "{feature}: the copies in the stored solid do not stand about the axis that the \
+                 objects of the circular pattern state; the axis keeps its reference, and the \
+                 stored point and direction stay native options"
             )));
         }
         if !self.centroid_centers.is_empty() {

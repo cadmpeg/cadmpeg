@@ -243,6 +243,7 @@ fn seen(case: &Case<'_>) -> Seen {
         .insert(record("Hole1").id.clone(), record("Position"));
     let persistent = super::super::Persistent {
         faces: Box::leak(identities.into_boxed_slice()),
+        wrapped: &[],
         bodies: &[],
     };
     let built = case.built.unwrap_or(classes.len());
