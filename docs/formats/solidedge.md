@@ -503,6 +503,8 @@ store a second model point. The feature keeps its side value at name-end
 and a native vertex pick that names the proxy object. It charges
 `feature.key-point-pick-assumed` because the proxy identifier is used as
 the pick name and its portable persistent topology reference is unresolved.
+A missing extent or vertex slot, a zero reference, or a reference outside
+the cluster leaves the feature unresolved with `feature.extent-unread`.
 The retained finite depth does not replace the point limit. A wrong extent
 or proxy class, a wrong geometry class, or a non-finite point leaves the
 feature unresolved with `feature.extent-unread`.
