@@ -755,3 +755,66 @@ fn circular_feature_pattern_refusals_preserve_native_parameters() {
         review::validate(result);
     }
 }
+
+#[test]
+fn linear_feature_pattern_directions_and_refusals() {
+    for (second, reversed, direction, seed, kind, reason) in [
+        (false, false, "upright", "Plate", "FEATURE", None),
+        (true, false, "upright", "Plate", "FEATURE", None),
+        (false, true, "upright", "Plate", "FEATURE", None),
+        (
+            false,
+            false,
+            "missing",
+            "Plate",
+            "FEATURE",
+            Some("directionOne"),
+        ),
+        (
+            false,
+            false,
+            "upright",
+            "missing",
+            "FEATURE",
+            Some("missing"),
+        ),
+    ] {
+        let parameters = json!([
+            {"btType":"BTMParameterEnum-145","parameterId":"patternType","value":kind},
+            {"btType":"BTMParameterFeatureList-1749","parameterId":"instanceFunction","featureIds":[seed]},
+            query("directionOne", direction),
+            {"parameterId":"distance","expression":"8 mm"},
+            {"parameterId":"instanceCount","expression":"4"},
+            {"parameterId":"oppositeDirection","value":reversed},
+            {"parameterId":"hasSecondDir","value":second},
+            query("directionTwo", "upright"),
+            {"parameterId":"distanceTwo","expression":"16 mm"},
+            {"parameterId":"instanceCountTwo","expression":"2"},
+            {"parameterId":"oppositeDirectionTwo","value":false}
+        ]);
+        let result = review::decode(&bundle("linearPattern", &parameters));
+        let op = review::design_operation(result.ir(), "Corner round");
+        if let Some(reason) = reason {
+            assert_eq!(op["kind"], "unresolved");
+            assert!(result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains(reason)));
+        } else {
+            assert_eq!(op["kind"], "pattern", "{:?}", result.report().losses);
+            assert_eq!(op["value"]["seeds"]["kind"], "features");
+            let layout = &op["value"]["layout"]["value"];
+            assert_eq!(
+                layout["first"]["direction"]["inputs"][0]["reversed"],
+                reversed
+            );
+            assert_eq!(
+                layout["first"]["direction"]["resolved"],
+                json!({"x":0.0,"y":0.0,"z":1.0})
+            );
+            assert_eq!(!layout["second"].is_null(), second);
+        }
+        review::validate(result);
+    }
+}
