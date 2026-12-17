@@ -184,6 +184,17 @@ impl<'a> Index<'a> {
                 {
                     return None;
                 }
+                if records.body_slots.is_populated() {
+                    let state_id = scope.history_state_id()?;
+                    let previous = records
+                        .body_slots
+                        .effective_scope_previous_history_state_id(scope)?;
+                    if !scope_histories.contains_key(&scope.id) {
+                        records
+                            .body_slots
+                            .unique_history_state_pair(state_id, previous)?;
+                    }
+                }
                 let deleted = crate::history::feature_outputs::combine_deletes_solid(
                     scope,
                     &records.histories,
@@ -1060,11 +1071,13 @@ impl<'a> Read<'a> {
         use crate::records::feature::scope::DesignScopePayload;
         let records = self.index.records;
         let current = scope.history_state_id()?;
-        let previous = crate::history_records::states::effective_scope_previous_history_state_id(
-            scope,
-            &records.histories,
-        )?;
+        let previous = records.effective_scope_previous_history_state_id(scope)?;
         let bound = self.index.scope_histories.get(&scope.id);
+        if bound.is_none() && records.body_slots.is_populated() {
+            records
+                .body_slots
+                .unique_history_with_states(current, previous)?;
+        }
         let mut histories = records.histories.iter().filter(|history| {
             bound.is_none_or(|id| *id == history.id)
                 && history

@@ -118,13 +118,31 @@ pub(super) fn exact_lengths(
         let Some(owner) = timeline.features_by_record.get(&template.feature) else {
             continue;
         };
-        for (name, metres) in [("Thickness", template.thickness), ("D1", template.radius)] {
-            if let (Some(id), Some(metres)) = (entries.owned(owner, name), metres) {
+        for (id, metres) in [
+            (thickness_parameter(entries, owner).0, template.thickness),
+            (entries.owned(owner, "D1"), template.radius),
+        ] {
+            if let (Some(id), Some(metres)) = (id, metres) {
                 exact.insert(id.clone(), metres);
             }
         }
     }
     exact
+}
+
+/// The template's thickness parameter: `Thickness`, else `Dicke`. A
+/// `Dicke` parameter beside `Thickness` is returned second, as unused.
+fn thickness_parameter<'a>(
+    entries: &'a Entries<'_>,
+    owner: &FeatureId,
+) -> (Option<&'a ParameterId>, Option<&'a ParameterId>) {
+    match (
+        entries.owned(owner, "Thickness"),
+        entries.owned(owner, "Dicke"),
+    ) {
+        (Some(id), unused) => (Some(id), unused),
+        (None, localized) => (localized, None),
+    }
 }
 
 pub(super) fn rules(
@@ -141,7 +159,14 @@ pub(super) fn rules(
         .filter(|feature| feature.input_class.as_deref() == Some("moTemplateSheetMetal_c"))
         .filter_map(|feature| {
             let owner = timeline.features_by_record.get(&feature.id)?;
-            let thickness = entries.owned(owner, "Thickness").cloned();
+            let (thickness, unused) = thickness_parameter(entries, owner);
+            let thickness = thickness.cloned();
+            if let Some(unused) = unused {
+                losses.push(SldprtLossCode::DesignSheetThicknessNameConflict.note(format!(
+                    "{}: the template states both Thickness and Dicke; Thickness is bound and the Dicke parameter {} is not",
+                    feature.id, unused
+                )));
+            }
             let radius = entries.owned(owner, "D1").cloned();
             if thickness.is_none() && radius.is_none() {
                 return None;

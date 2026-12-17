@@ -144,7 +144,7 @@ struct FrameCache {
 
 /// The section circle at one spine parameter.
 #[derive(Debug, Clone, Copy)]
-struct Frame {
+pub(crate) struct Frame {
     centre: Point3,
     axis: Vector3,
     start: Vector3,
@@ -153,6 +153,8 @@ struct Frame {
     beta: f64,
     seeds: [Option<[f64; 2]>; 2],
 }
+
+pub(crate) type CanalFrame = Frame;
 
 /// The `t`-derivatives of a section's centre, start direction, axis and
 /// angle.
@@ -208,6 +210,10 @@ pub(crate) struct CanalColumn {
 }
 
 impl CanalColumn {
+    pub(crate) const fn centre(&self) -> Frame {
+        self.centre
+    }
+
     /// The point and first partials at section parameter `s`.
     pub(crate) fn partials(&self, canal: &CanalChart<'_>, s: f64) -> Partials {
         let frame = &self.centre;
@@ -1026,14 +1032,35 @@ impl<'ir> CanalChart<'ir> {
         let (column, rates) = eval
             .work
             .charged(eval.ctx, || self.column_of(eval, t, frame, Some(&cache)));
-        if let (Ok(column), Some(units)) = (
+        if let (Ok(column), Some(total_units)) = (
             &column,
             units.zip(rates).and_then(|(a, b)| a.checked_add(b)),
         ) {
-            eval.work
-                .keep_canal_column((self.blend, self.placement), t, *column, units);
+            eval.work.keep_canal_column(
+                (self.blend, self.placement),
+                t,
+                *column,
+                total_units,
+                units,
+            );
         }
         column
+    }
+
+    /// The section frame at `t` from the item slice's cache, or computed and saved.
+    pub(crate) fn cached_frame(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<Frame> {
+        let canal = (self.blend, self.placement);
+        if let Some(frame) = eval.work.known_canal_frame(eval.ctx, canal, t) {
+            return Ok(frame);
+        }
+        let (result, units) = eval
+            .work
+            .charged(eval.ctx, || self.frame_with_cache(eval, t, [None, None]));
+        let (frame, _) = result?;
+        if let Some(units) = units {
+            eval.work.keep_canal_frame(canal, t, frame, units);
+        }
+        Ok(frame)
     }
 
     /// [`Self::column`] computed afresh, never reused.
@@ -1311,7 +1338,7 @@ impl<'ir> CanalChart<'ir> {
             if reached.distance(point) > tolerance {
                 return Ok(None);
             }
-            match self.frame(eval, uv[0], [None, None]) {
+            match self.cached_frame(eval, uv[0]) {
                 Ok(frame) => {
                     let beta = frame.beta.abs();
                     if beta > 0.0 {
@@ -1339,7 +1366,7 @@ impl<'ir> CanalChart<'ir> {
         }
         let mut starts = Vec::new();
         let t = nearest_parameter(eval, &spine, point, None)?;
-        match self.frame(eval, t, [None, None]) {
+        match self.cached_frame(eval, t) {
             Ok(frame) => {
                 let radial = point.vector_from(frame.centre);
                 let angle = frame
@@ -1374,7 +1401,7 @@ impl<'ir> CanalChart<'ir> {
         if let Some([low, high]) = interval {
             for index in 0..=CANAL_INVERSION_SPINE_GRID {
                 let t = grid_parameter(low, high, index, CANAL_INVERSION_SPINE_GRID);
-                let frame = match self.frame(eval, t, [None, None]) {
+                let frame = match self.cached_frame(eval, t) {
                     Ok(frame) => frame,
                     Err(failure) if skipped(&failure) => continue,
                     Err(failure) => return Err(failure),
@@ -1895,5 +1922,155 @@ mod tests {
             .partials(&canal, 0.5);
         let at_0_plus = canal.column(&eval, 0.3).unwrap().partials(&canal, 0.5);
         assert!(at_tau_plus.point.distance(at_0_plus.point) < 1.0e-9);
+    }
+
+    #[test]
+    fn canal_frame_cache_matches_unseeded_frame_and_work_charges() {
+        let mut builder = Builder::new();
+        let floor = builder.plane([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let wall = builder.plane([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+        builder.face(&floor, Sense::Forward, &[], false);
+        builder.face(&wall, Sense::Forward, &[], false);
+        let spine_curve = cadmpeg_ir::geometry::nurbs::NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            cadmpeg_ir::geometry::nurbs::NurbsPoles3::from_lanes(
+                vec![Point3::new(2.0, 0.0, 2.0), Point3::new(2.0, 10.0, 2.0)],
+                None,
+            )
+            .unwrap(),
+            false,
+        )
+        .unwrap();
+        let mut ir = builder.finish(BodyKind::Sheet);
+        let spine_id = cadmpeg_ir::ids::CurveId::mint("test:canal:curve#frame_cache").unwrap();
+        ir.geometry.curves.push(Curve {
+            id: spine_id.clone(),
+            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(spine_curve),
+            ),
+            parameter_range: None,
+            source_object: None,
+        });
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(floor_plane)) =
+            &ir.geometry.surfaces[0].geometry
+        else {
+            panic!("plane floor");
+        };
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(wall_plane)) =
+            &ir.geometry.surfaces[1].geometry
+        else {
+            panic!("plane wall");
+        };
+        let chart_of = |p: &cadmpeg_ir::geometry::analytic::PlaneSurface| {
+            Chart::Plane(PlaneChart {
+                origin: p.origin().get(),
+                eu: *p.frame().reference().as_raw(),
+                ev: p
+                    .frame()
+                    .axis()
+                    .as_raw()
+                    .cross(*p.frame().reference().as_raw()),
+                h: 1.0,
+            })
+        };
+        let floor_chart = chart_of(floor_plane);
+        let wall_chart = chart_of(wall_plane);
+        let spine_record = ir
+            .geometry
+            .curves
+            .iter()
+            .find(|c| c.id == spine_id)
+            .unwrap();
+        let canal = CanalChart {
+            blend: 3,
+            spine: spine_record,
+            supports: [
+                CanalSupport::Surface(Box::new(SupportChart::of(&floor_chart).unwrap())),
+                CanalSupport::Surface(Box::new(SupportChart::of(&wall_chart).unwrap())),
+            ],
+            radius: 2.0,
+            placement: Placement::identity(),
+            normal_reversed: false,
+        };
+        let ctx = service_context();
+        let owners = Owners::new(&ir);
+        let assert_frames_bit_eq = |a: &Frame, b: &Frame| {
+            assert_eq!(a.centre.x.to_bits(), b.centre.x.to_bits());
+            assert_eq!(a.centre.y.to_bits(), b.centre.y.to_bits());
+            assert_eq!(a.centre.z.to_bits(), b.centre.z.to_bits());
+            assert_eq!(a.axis.x.to_bits(), b.axis.x.to_bits());
+            assert_eq!(a.axis.y.to_bits(), b.axis.y.to_bits());
+            assert_eq!(a.axis.z.to_bits(), b.axis.z.to_bits());
+            assert_eq!(a.start.x.to_bits(), b.start.x.to_bits());
+            assert_eq!(a.start.y.to_bits(), b.start.y.to_bits());
+            assert_eq!(a.start.z.to_bits(), b.start.z.to_bits());
+            assert_eq!(a.across.x.to_bits(), b.across.x.to_bits());
+            assert_eq!(a.across.y.to_bits(), b.across.y.to_bits());
+            assert_eq!(a.across.z.to_bits(), b.across.z.to_bits());
+            assert_eq!(a.beta.to_bits(), b.beta.to_bits());
+        };
+
+        let fresh_pass = PassAllowance::new(1 << 24);
+        let fresh_slice = fresh_pass.face_slice();
+        let fresh_eval = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &fresh_slice,
+        };
+        let expected = canal.frame(&fresh_eval, 0.35, [None, None]).unwrap();
+        let expected_work = fresh_pass.used();
+
+        let cached_pass = PassAllowance::new(1 << 24);
+        let cached_slice = cached_pass.face_slice();
+        let cached_eval = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &cached_slice,
+        };
+        let miss = canal.cached_frame(&cached_eval, 0.35).unwrap();
+        let miss_work = cached_pass.used();
+        assert_eq!(miss_work, expected_work);
+        assert_frames_bit_eq(&miss, &expected);
+
+        let before_hit = cached_pass.used();
+        let hit = canal.cached_frame(&cached_eval, 0.35).unwrap();
+        assert_eq!(cached_pass.used() - before_hit, expected_work);
+        assert_frames_bit_eq(&hit, &expected);
+
+        // Column cache also satisfies cached_frame with exact frame_units.
+        let col = canal.column(&cached_eval, 0.65).unwrap();
+        let col_frame_expected = canal.frame(&fresh_eval, 0.65, [None, None]).unwrap();
+        let before_col_frame = cached_pass.used();
+        let col_frame = canal.cached_frame(&cached_eval, 0.65).unwrap();
+        assert_eq!(cached_pass.used() - before_col_frame, expected_work);
+        assert_frames_bit_eq(&col_frame, &col.centre);
+        assert_frames_bit_eq(&col_frame, &col_frame_expected);
+
+        // ahead_slice admits and commits cached_frame, then rejects stale records.
+        let target_pass = PassAllowance::new(1 << 24);
+        let target_slice = target_pass.face_slice();
+        let ahead_pass = PassAllowance::new(1 << 24);
+        let make_ahead_record = || {
+            let memo = target_slice.memo().read().unwrap();
+            let ahead_slice = ahead_pass.ahead_slice(&memo, target_slice.clears());
+            let ahead_eval = Eval {
+                ctx: &ctx,
+                index: &owners.index,
+                work: &ahead_slice,
+            };
+            let f = canal.cached_frame(&ahead_eval, 0.45).unwrap();
+            assert_frames_bit_eq(&f, &canal.frame(&fresh_eval, 0.45, [None, None]).unwrap());
+            ahead_slice.record().unwrap()
+        };
+        let record = make_ahead_record();
+        let stale = make_ahead_record();
+        assert!(target_slice.admits(&ctx, &record));
+        target_slice.commit(record);
+        assert_eq!(target_pass.used(), expected_work);
+        assert!(!target_slice.admits(&ctx, &stale));
+        assert!(target_slice
+            .known_canal_frame(&ctx, (canal.blend, canal.placement), 0.45)
+            .is_some());
     }
 }
