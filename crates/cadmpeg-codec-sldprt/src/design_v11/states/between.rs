@@ -14,7 +14,7 @@ mod tests;
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -32,10 +32,8 @@ use cadmpeg_ir::design::names::{NameEntry, TopoName};
 use cadmpeg_ir::design::ops::sketch::{Planar, Sketch, SketchEntity};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::geometry::Surface;
 use cadmpeg_ir::ids::{BodyId, FaceId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::Face;
 use cadmpeg_parasolid::deltas::replay::{
     Delta, MainLine, Replay, ReplayError, TransmitError, Written,
 };
@@ -54,6 +52,7 @@ use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::rollback::{StoredMarks, StoredSite};
 
+use self::hole_start::CurrentFaces;
 use self::join::{FeatureIndex, Joined, Prefix};
 
 pub(in crate::design_v11) struct Sources<'a> {
@@ -81,13 +80,13 @@ pub(in crate::design_v11) struct Between {
     /// Generated-identity blend edge picks whose geometry is unavailable in
     /// the resolved input state, by feature.
     pub(in crate::design_v11) blend_unavailable: Vec<BlendUnavailable>,
-    /// Hole starts whose input state carries the start list on several faces
-    /// of one plane. The later pass keeps a start only when that plane is
-    /// the placement sketch's plane.
-    pub(in crate::design_v11) hole_plane_starts: Vec<HolePlaneStart>,
+    /// Hole starts whose input state carries the start list on at least one
+    /// face. The later pass names a start only from the faces the current
+    /// body still holds on the placement sketch's plane.
+    pub(in crate::design_v11) hole_start_carriers: Vec<HoleStartCarriers>,
 }
 
-pub(in crate::design_v11) struct HolePlaneStart {
+pub(in crate::design_v11) struct HoleStartCarriers {
     feature: FeatureId,
     faces: Vec<FaceId>,
     at: Evaluated,
@@ -108,7 +107,7 @@ pub(in crate::design_v11) struct BlendUnavailable {
 }
 
 /// Operations, blend edges, and hole starts read from one stored state.
-type ResolvedFromState = (Vec<Resolved>, Vec<BlendUnavailable>, Vec<HolePlaneStart>);
+type ResolvedFromState = (Vec<Resolved>, Vec<BlendUnavailable>, Vec<HoleStartCarriers>);
 
 impl Between {
     /// Keep the resolved picks that read a state of the configuration `active`
@@ -126,7 +125,7 @@ impl Between {
             .retain(|resolved| !elsewhere.contains(&resolved.at));
         self.blend_unavailable
             .retain(|entry| !elsewhere.contains(&entry.at));
-        self.hole_plane_starts
+        self.hole_start_carriers
             .retain(|entry| !elsewhere.contains(&entry.at));
         let mut annotations = AnnotationBuilder::resume(std::mem::take(&mut self.annotations));
         for resolved in &self.resolved {
@@ -138,23 +137,41 @@ impl Between {
     }
 }
 
-/// Name a hole start from the input-state faces the current body still holds.
+/// The current geometry's faces, the stored lists they carry, and the timeline
+/// position of the feature that made each of them.
+pub(in crate::design_v11) fn current_faces<'a>(
+    identities: &'a [NativeIdentity<FaceId>],
+    makers: &'a HashMap<&'a FaceId, usize>,
+    geometry: &'a Topology,
+) -> CurrentFaces<'a> {
+    CurrentFaces {
+        identities,
+        makers,
+        faces: &geometry.faces,
+        surfaces: &geometry.surfaces,
+        shells: &geometry.shells,
+        regions: &geometry.regions,
+    }
+}
+
+/// Name a hole start from the input-state faces the current body still holds
+/// on the placement sketch's plane, or from the faces of one body of the
+/// current geometry when that state supplies none of them.
 pub(in crate::design_v11) fn apply_plane_starts(
     features: &mut [Feature],
-    starts: &[HolePlaneStart],
+    starts: &[HoleStartCarriers],
+    current: &CurrentFaces<'_>,
     sketches: &[Sketch],
     entities: &[SketchEntity<Planar>],
-    faces: &[Face],
-    surfaces: &[Surface],
 ) -> Vec<LossNote> {
     let carriers = starts
         .iter()
-        .map(|start| hole_start::PlaneCarriers {
+        .map(|start| hole_start::StateCarriers {
             feature: &start.feature,
             faces: &start.faces,
         })
         .collect::<Vec<_>>();
-    hole_start::apply_plane_starts(features, &carriers, sketches, entities, faces, surfaces)
+    hole_start::apply_plane_starts(features, &carriers, current, sketches, entities)
 }
 
 /// Emit a named loss when any fillet or chamfer edge selected by generated
@@ -906,11 +923,11 @@ impl Reader<'_, '_> {
             };
 
             if let Some(chain) = &chain {
-                let (resolved, unavailable, plane_starts) =
+                let (resolved, unavailable, start_carriers) =
                     self.resolve_state(end, &feature, chain.state(), &identities)?;
                 output.between.resolved.extend(resolved);
                 output.between.blend_unavailable.extend(unavailable);
-                output.between.hole_plane_starts.extend(plane_starts);
+                output.between.hole_start_carriers.extend(start_carriers);
             }
             let mut held = HashSet::new();
             topology_ids(&content.delta.records, |record| {
@@ -973,7 +990,7 @@ impl Reader<'_, '_> {
         };
         let mut found = Vec::new();
         let mut unavailable = Vec::new();
-        let mut plane_starts = Vec::new();
+        let mut start_carriers = Vec::new();
         let at = Evaluated::State(Position::After(Member::Feature(feature.clone())));
         for next in self.features.iter().skip(index).skip(1) {
             let resolution =
@@ -985,18 +1002,13 @@ impl Reader<'_, '_> {
                     .as_ref()
                     .map_or(&next.definition.operation, |(operation, _)| operation);
                 if let FeatureOperation::Hole(hole) = operation {
-                    hole_start::plane_start_faces(
-                        hole,
-                        identities,
-                        &state.records.faces,
-                        &state.records.surfaces,
-                    )
+                    hole_start::start_carriers(hole, identities, &state.records.faces)
                 } else {
                     None
                 }
             };
             if let Some(faces) = recorded {
-                plane_starts.push(HolePlaneStart {
+                start_carriers.push(HoleStartCarriers {
                     feature: next.id.clone(),
                     faces,
                     at: at.clone(),
@@ -1021,7 +1033,7 @@ impl Reader<'_, '_> {
                 break;
             }
         }
-        Ok((found, unavailable, plane_starts))
+        Ok((found, unavailable, start_carriers))
     }
 }
 
