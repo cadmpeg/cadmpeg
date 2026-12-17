@@ -899,6 +899,7 @@ pub(super) fn unresolved_handle_reason(
     payload: &[u8],
     lists: &SketchRecordLists,
     offset: usize,
+    classes: Option<&HashMap<u16, String>>,
 ) -> &'static str {
     let Some(ListedRecord::Curve { sketch, .. }) = lists.record(offset) else {
         return "sketch-curve-record-not-listed";
@@ -924,9 +925,14 @@ pub(super) fn unresolved_handle_reason(
             return "point-record-coordinates-unread";
         }
     }
-    match listed_entity(payload, lists, offset, &|_| true, &|[u, v]| {
-        Some(Point2::new(u, v))
-    }) {
+    match listed_entity(
+        payload,
+        lists,
+        offset,
+        &|_| true,
+        &|[u, v]| Some(Point2::new(u, v)),
+        classes,
+    ) {
         Some(Err(ChordConflict::NoArc)) => "arc-points-do-not-define-circle",
         Some(Err(_)) => "curve-record-conflict",
         Some(Ok(_)) => "sketch-coordinate-projection-unread",
@@ -1100,11 +1106,15 @@ struct SplineRecord {
 /// spline; the reason when its spline does not read: a layout mismatch, no
 /// fit-point list, a control point off the sketch plane, a weight, or an
 /// empty domain.
-fn spline_record(payload: &[u8], offset: usize) -> Option<Result<SplineRecord, &'static str>> {
+fn spline_record(
+    payload: &[u8],
+    offset: usize,
+    classes: Option<&HashMap<u16, String>>,
+) -> Option<Result<SplineRecord, &'static str>> {
     let fields = curve_fields(payload, offset)?;
     let spline = match sense_word(payload, offset, fields)? {
         SPLINE_SENSE => true,
-        COUNTERCLOCKWISE => type_one_spline(payload, fields),
+        COUNTERCLOCKWISE => type_one_spline(payload, fields, classes),
         _ => false,
     };
     spline.then(|| read_spline(payload, fields))
@@ -1113,8 +1123,10 @@ fn spline_record(payload: &[u8], offset: usize) -> Option<Result<SplineRecord, &
 /// Whether the curve record of curve type `1` whose fields start at
 /// `fields` is a spline: u16 `0xffff` follows its u16 `0`, and a null
 /// pointer, a class declaration of `cptsSplineList_c` or
-/// `modifSplineList_c`, or a class reference follows that.
-fn type_one_spline(payload: &[u8], fields: usize) -> bool {
+/// `modifSplineList_c`, or a class reference that `classes` resolves to
+/// one of those names follows that. A reference with no resolved list
+/// class is not a spline.
+fn type_one_spline(payload: &[u8], fields: usize, classes: Option<&HashMap<u16, String>>) -> bool {
     let spline = || -> Option<bool> {
         if View::u16_le_at(payload, fields.checked_add(SPLINE_LIST_MARK)?)? != TYPE_ONE_SPLINE_MARK
         {
@@ -1128,7 +1140,14 @@ fn type_one_spline(payload: &[u8], fields: usize) -> bool {
             return Some(SPLINE_LIST_CLASSES.contains(&name));
         }
         let tag = View::u16_le_at(payload, list)?;
-        Some(tag == 0 || tag & REFERENCE_BIT != 0)
+        if tag == 0 {
+            return Some(true);
+        }
+        if tag & REFERENCE_BIT == 0 {
+            return Some(false);
+        }
+        let name = classes?.get(&(tag & !REFERENCE_BIT))?;
+        Some(SPLINE_LIST_CLASSES.contains(&name.as_bytes()))
     };
     spline().unwrap_or(false)
 }
@@ -1356,9 +1375,10 @@ const GOLDEN_RATIO_INVERSE: f64 = 0.618_033_988_749_894_9;
 
 /// One loss for each spline record of `lanes` that gives no sketch curve
 /// ([`spline_failure`]): the one place that charges such a record.
-pub(crate) fn report_unread_splines(
+pub(crate) fn report_unread_splines<'map>(
     lanes: &[FeatureInputLane],
     cache: &LaneScanCache<'_>,
+    classes: &impl Fn(&str) -> Option<&'map HashMap<u16, String>>,
     losses: &mut Vec<LossNote>,
 ) {
     for lane in lanes {
@@ -1367,7 +1387,9 @@ pub(crate) fn report_unread_splines(
         };
         let lists = cached.record_lists();
         for offset in lists.curves_in(0..usize::MAX) {
-            if let Some(reason) = spline_failure(&lane.native_payload, lists, offset) {
+            if let Some(reason) =
+                spline_failure(&lane.native_payload, lists, offset, classes(&lane.id))
+            {
                 losses.push(SldprtLossCode::SketchSplineRecordUnread.note(format!(
                     "Sketch curve record at {offset} of lane {} states a spline that gives no sketch curve: {reason}",
                     lane.id
@@ -1386,8 +1408,9 @@ fn spline_failure(
     payload: &[u8],
     lists: &SketchRecordLists,
     offset: usize,
+    classes: Option<&HashMap<u16, String>>,
 ) -> Option<&'static str> {
-    let spline = spline_record(payload, offset)?;
+    let spline = spline_record(payload, offset, classes)?;
     let ListedRecord::Curve { .. } = lists.record(offset)? else {
         return spline.err();
     };
@@ -1502,8 +1525,17 @@ pub(super) fn listed_entity(
     offset: usize,
     owns: &impl Fn(usize) -> bool,
     project: &impl Fn([f64; 2]) -> Option<Point2>,
+    classes: Option<&HashMap<u16, String>>,
 ) -> Option<Result<ListedEntity, ChordConflict>> {
-    read_listed_entity(payload, lists, offset, owns, project, ChordTest::Required)
+    read_listed_entity(
+        payload,
+        lists,
+        offset,
+        owns,
+        project,
+        ChordTest::Required,
+        classes,
+    )
 }
 
 /// The entity [`listed_entity`] reads at `offset` from the point records of
@@ -1516,6 +1548,7 @@ pub(super) fn off_chord_arc(
     lists: &SketchRecordLists,
     offset: usize,
     project: &impl Fn([f64; 2]) -> Option<Point2>,
+    classes: Option<&HashMap<u16, String>>,
 ) -> Option<ListedEntity> {
     read_listed_entity(
         payload,
@@ -1524,6 +1557,7 @@ pub(super) fn off_chord_arc(
         &|_| true,
         project,
         ChordTest::Waived,
+        classes,
     )?
     .ok()
 }
@@ -1544,6 +1578,7 @@ fn read_listed_entity(
     owns: &impl Fn(usize) -> bool,
     project: &impl Fn([f64; 2]) -> Option<Point2>,
     chord: ChordTest,
+    classes: Option<&HashMap<u16, String>>,
 ) -> Option<Result<ListedEntity, ChordConflict>> {
     let ListedRecord::Curve { sketch, .. } = lists.record(offset)? else {
         let position = project(point_coordinates(payload, offset)?)?;
@@ -1571,14 +1606,14 @@ fn read_listed_entity(
             index_basis_loss: point_record_index_basis_loss(payload, offset),
         }))
     };
-    if let Some(spline) = spline_record(payload, offset) {
+    if let Some(spline) = spline_record(payload, offset, classes) {
         return match read_spline_entity(payload, lists, offset, spline, owns, project) {
             Ok((geometry, endpoints)) => entity(geometry, endpoints, None),
             Err(conflict) => Some(Err(conflict)),
         };
     }
     let (start, end, center, counterclockwise) = match curve_form(payload, offset) {
-        None => return unread_form_conflict(payload, lists, offset).map(Err),
+        None => return unread_form_conflict(payload, lists, offset, classes).map(Err),
         Some(CurveForm::Line { start, end }) => {
             let start = sketch.point(start).filter(|&at| owns(at))?;
             let end = sketch.point(end).filter(|&at| owns(at))?;
@@ -1791,6 +1826,7 @@ pub(crate) fn unchecked_record_conflict(
     payload: &[u8],
     lists: &SketchRecordLists,
     offset: usize,
+    classes: Option<&HashMap<u16, String>>,
 ) -> Option<ChordConflict> {
     let ListedRecord::Curve { .. } = lists.record(offset)? else {
         return None;
@@ -1798,7 +1834,7 @@ pub(crate) fn unchecked_record_conflict(
     match curve_form(payload, offset) {
         Some(CurveForm::Arc { .. }) => Some(ChordConflict::Unchecked),
         Some(CurveForm::Line { .. }) => None,
-        None => unread_form_conflict(payload, lists, offset),
+        None => unread_form_conflict(payload, lists, offset, classes),
     }
 }
 
@@ -1810,6 +1846,7 @@ fn unread_form_conflict(
     payload: &[u8],
     lists: &SketchRecordLists,
     offset: usize,
+    classes: Option<&HashMap<u16, String>>,
 ) -> Option<ChordConflict> {
     let fields = curve_fields(payload, offset)?;
     let Some(sense) = sense_word(payload, offset, fields) else {
@@ -1818,8 +1855,8 @@ fn unread_form_conflict(
     if sense & LINE_TYPE_MASK == 0 {
         return None;
     }
-    if spline_record(payload, offset).is_some() {
-        return Some(match spline_failure(payload, lists, offset) {
+    if spline_record(payload, offset, classes).is_some() {
+        return Some(match spline_failure(payload, lists, offset, classes) {
             None => ChordConflict::Unchecked,
             Some(reason) => ChordConflict::SplineUnread(reason),
         });

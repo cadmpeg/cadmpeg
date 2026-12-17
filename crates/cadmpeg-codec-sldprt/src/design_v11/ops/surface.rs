@@ -141,9 +141,10 @@ pub(super) fn patch(mut reader: Reader<'_>) -> FeatureOperation {
 /// faces its record names order their features before it.
 pub(super) fn planar(mut reader: Reader<'_>) -> FeatureOperation {
     super::native_parents(reader.context, reader.feature, reader.record);
-    let stored = reader.context.read.edges(reader.record);
-    let curve = stored
-        .and_then(|stored| reader.edges(&stored.edges, &stored.native))
+    let stored = reader.context.read.faces(reader.record);
+    let curve = (stored.len() == 2)
+        .then(|| reader.faces(&stored))
+        .flatten()
         .unwrap_or_else(|| reader.unread_picks("the boundary of a planar surface"));
     FeatureOperation::Patch(Box::new(Patch {
         bounds: PatchBounds::Loops {
@@ -200,12 +201,11 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
         .get(&reader.record.id)
         .and_then(|fit| fitted_frame(fit).map(|frame| (fit.clone(), frame)));
     let stated_pitch = reader.record.parameters.contains_key("D4");
-    let renamed = reader.record.parameters.keys().any(|name| {
-        !name
-            .as_str()
-            .strip_prefix('D')
-            .is_some_and(|index| !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()))
-    });
+    let renamed = reader
+        .record
+        .parameters
+        .keys()
+        .any(|name| !crate::history::parameters::numbered_dimension(name.as_str()));
     if !stated_pitch && renamed {
         reader.unread("a renamed dimension of a helix");
     }

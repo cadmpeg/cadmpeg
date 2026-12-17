@@ -34,7 +34,6 @@ pub(crate) struct CachedLane<'a> {
     names: OnceCell<FeatureObjectNames<'a>>,
     markers_by_feature: OnceCell<HashMap<&'a str, Vec<&'a SketchInputEntity>>>,
     terminal_carriers: OnceCell<TerminalRelationCarriers<'a>>,
-    unchecked_conflicts: OnceCell<Vec<(&'a str, ChordConflict)>>,
     lane_ids: OnceCell<LaneIds<'a>>,
     explicit_frames: RefCell<HashMap<(usize, usize), Option<PlaneFrame>>>,
 }
@@ -53,7 +52,6 @@ impl<'a> CachedLane<'a> {
             names: OnceCell::new(),
             markers_by_feature: OnceCell::new(),
             terminal_carriers: OnceCell::new(),
-            unchecked_conflicts: OnceCell::new(),
             lane_ids: OnceCell::new(),
             explicit_frames: RefCell::new(HashMap::new()),
         }
@@ -116,20 +114,21 @@ impl<'a> CachedLane<'a> {
             .get_or_init(|| TerminalRelationCarriers::new(self.lane))
     }
 
-    pub(crate) fn unchecked_conflicts(&self) -> &[(&'a str, ChordConflict)] {
-        self.unchecked_conflicts.get_or_init(|| {
-            let lists = self.record_lists();
-            self.lane
-                .sketch_entities
-                .iter()
-                .filter_map(|marker| {
-                    let offset = index_from_u64(marker.offset())?;
-                    let conflict =
-                        unchecked_record_conflict(&self.lane.native_payload, lists, offset)?;
-                    Some((marker.id(), conflict))
-                })
-                .collect()
-        })
+    pub(crate) fn unchecked_conflicts(
+        &self,
+        classes: Option<&HashMap<u16, String>>,
+    ) -> Vec<(&'a str, ChordConflict)> {
+        let lists = self.record_lists();
+        self.lane
+            .sketch_entities
+            .iter()
+            .filter_map(|marker| {
+                let offset = index_from_u64(marker.offset())?;
+                let conflict =
+                    unchecked_record_conflict(&self.lane.native_payload, lists, offset, classes)?;
+                Some((marker.id(), conflict))
+            })
+            .collect()
     }
 
     pub(crate) fn lane_ids(&self) -> &LaneIds<'a> {
