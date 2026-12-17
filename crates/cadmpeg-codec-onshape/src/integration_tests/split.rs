@@ -445,9 +445,16 @@ fn plane_face_witness_is_its_origin_and_normal_in_millimetres() {
 }
 
 #[test]
-fn cylinder_face_witness_is_a_point_and_direction_of_its_axis() {
-    let pick = face_pick(&with_face(&json!({"type":"CYLINDER","radius":0.001,
-        "origin":{"x":0.001,"y":0.0,"z":0.0},"axis":{"x":0.0,"y":0.0,"z":2.0}})));
+fn cylinder_axis_assumption_supplies_the_witness_direction() {
+    let bytes = with_face(&json!({"type":"CYLINDER","radius":0.001,
+        "origin":{"x":0.001,"y":0.0,"z":0.0},"axis":{"x":0.0,"y":0.0,"z":2.0}}));
+    let result = review::decode(&bytes);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| crate::loss::OnshapeLossCode::CylinderAxisAssumed.matches(loss)));
+    let pick = face_pick(&bytes);
     assert_eq!(pick["witness"]["point"], json!({"x":1.0,"y":0.0,"z":0.0}));
     assert_eq!(
         pick["witness"]["direction"],
@@ -823,4 +830,44 @@ fn cylinder_without_axis_charges_loss_and_has_no_direction() {
         .losses
         .iter()
         .any(|loss| crate::loss::OnshapeLossCode::CylinderAxisMissing.matches(loss)));
+}
+
+#[test]
+fn sheet_metal_unfold_fixed_face_has_an_input_witness() {
+    sheet_metal_face_witness("sheetMetalUnfold", "holdEntity", true);
+}
+
+#[test]
+fn sheet_metal_refold_selected_face_has_an_input_witness() {
+    sheet_metal_face_witness("sheetMetalRefold", "toRefold", false);
+}
+
+fn sheet_metal_face_witness(kind: &str, key: &str, unfold: bool) {
+    let bytes = review::edit(
+        &with_face(&json!({"type":"PLANE",
+            "origin":{"x":0.0,"y":0.0,"z":0.002},
+            "normal":{"x":0.0,"y":0.0,"z":1.0}})),
+        |path, value| {
+            if path.ends_with("/features.json") {
+                value["features"][2]["featureType"] = json!(kind);
+                value["features"][2]["parameters"] = if unfold {
+                    json!([query(key, "opening"), {"parameterId":"unfoldAll","value":true}])
+                } else {
+                    json!([query(key, "opening")])
+                };
+            }
+        },
+    );
+    let result = review::decode(&bytes);
+    let operation = review::design_operation(result.ir(), "Corner round");
+    assert_eq!(operation["kind"], "sheet_metal");
+    let value = &operation["value"]["kind"]["value"];
+    let selection = if unfold {
+        &value["fixed"]
+    } else {
+        &value["bends"]
+    };
+    let witness = &selection["picks"]["value"][0]["witness"];
+    assert_eq!(witness["point"], json!({"x":0.0,"y":0.0,"z":2.0}));
+    assert_eq!(witness["direction"], json!({"x":0.0,"y":0.0,"z":1.0}));
 }

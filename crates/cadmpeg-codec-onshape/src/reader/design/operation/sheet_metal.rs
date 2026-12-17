@@ -184,9 +184,13 @@ pub(super) fn project<'a>(
             })
         }
         Some("sheetMetalCornerBreak") => corner_break(source, &positive)?,
-        Some("sheetMetalUnfold") => unfold(source)?,
+        Some("sheetMetalUnfold") => unfold(source, context)?,
         Some("sheetMetalRefold") => SheetMetalKind::Refold {
-            bends: Some(BendSet::Selected(picks::selected(source, "toRefold")?)),
+            bends: Some(BendSet::Selected(picks::selected_in(
+                source,
+                "toRefold",
+                context.state(source).as_deref(),
+            )?)),
         },
         _ => {
             return Err("sheet-metal process or operation has no exact construction mapping".into())
@@ -272,12 +276,16 @@ fn corner_break(
 
 /// An unfold of every bend of the part about its held face. The part
 /// parameter `partToUnfold` has no IR field and stays a native option.
-fn unfold(source: &Source<'_>) -> Reading<SheetMetalKind> {
+fn unfold(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<SheetMetalKind> {
     if !required_flag(source, "unfoldAll")? {
         return Err("unfoldAll is false; no stored parameter names the bends to unfold".into());
     }
     Ok(SheetMetalKind::Unfold {
-        fixed: Some(picks::selected(source, "holdEntity")?),
+        fixed: Some(picks::selected_in(
+            source,
+            "holdEntity",
+            context.state(source).as_deref(),
+        )?),
         bends: Some(BendSet::All),
     })
 }

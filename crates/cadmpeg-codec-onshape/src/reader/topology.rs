@@ -930,12 +930,22 @@ fn load_response(
         .filter_map(|(id, face)| {
             if face.get("surface").is_some_and(|surface| {
                 surface.get("type").and_then(Value::as_str) == Some("CYLINDER")
-                    && surface.get("axis").is_none()
             }) {
+                let (code, message) = if face["surface"].get("axis").is_some() {
+                    (
+                        crate::loss::OnshapeLossCode::CylinderAxisAssumed,
+                        "the cylinder axis is read from the `axis` field, which no recorded sample settles",
+                    )
+                } else {
+                    (
+                        crate::loss::OnshapeLossCode::CylinderAxisMissing,
+                        "cylinder surface axis is missing; omitted the face witness direction",
+                    )
+                };
                 report.push_coded(
                     id,
-                    crate::loss::OnshapeLossCode::CylinderAxisMissing,
-                    format!("rollback index {ordinal}: cylinder surface axis is missing; omitted the face witness direction"),
+                    code,
+                    format!("rollback index {ordinal}: {message}"),
                 );
             }
             face_sample(id, face)
