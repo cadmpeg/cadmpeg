@@ -4606,6 +4606,34 @@ pub(crate) mod loft_section_short_tail {
     pub(crate) const BODY_FLAG_VALUE: u8 = 0;
 }
 
+/// Byte offsets for the `loft_section_reference_tail` record.
+///
+/// Spec §2. Record length 33 B.
+pub(crate) mod loft_section_reference_tail {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 33;
+    /// Offset of `leading_zeros` (`bytes[12]`). Spec §2.
+    pub(crate) const LEADING_ZEROS: usize = 0;
+    /// Stated value of `leading_zeros` (`bytes[12]`). Spec §2.
+    pub(crate) const LEADING_ZEROS_VALUE: [u8; 12] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    /// Offset of `reference_sentinel` (`bytes[4]`). Spec §2.
+    pub(crate) const REFERENCE_SENTINEL: usize = 12;
+    /// Stated value of `reference_sentinel` (`bytes[4]`). Spec §2.
+    pub(crate) const REFERENCE_SENTINEL_VALUE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
+    /// Offset of `second_zeros` (`bytes[8]`). Spec §2.
+    pub(crate) const SECOND_ZEROS: usize = 16;
+    /// Stated value of `second_zeros` (`bytes[8]`). Spec §2.
+    pub(crate) const SECOND_ZEROS_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `unit` (`f64`, little-endian). Spec §2.
+    pub(crate) const UNIT: usize = 24;
+    /// Offset of `body_flag` (`u8`). Spec §2.
+    pub(crate) const BODY_FLAG: usize = 32;
+    /// Stated value of `body_flag` (`u8`). Spec §2.
+    pub(crate) const BODY_FLAG_VALUE: u8 = 0;
+}
+
 /// Byte offsets for the `component_profile_source_placements` record.
 ///
 /// Spec §2. Record length 85 B.
