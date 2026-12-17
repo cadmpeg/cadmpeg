@@ -1359,6 +1359,9 @@ pub(crate) enum F3dLossCode {
     KernelHeaderMetadataUnresolved,
     /// A bounded descriptive manifest payload is unreadable.
     ManifestMetadataUnresolved,
+    /// A listed asset base resolves to its plain and its `[Active]` archive
+    /// folder; the folder that holds `Manifest.dat` is the asset folder.
+    ManifestAssetFolderInferred,
     /// A Design `BulkStream` stores a record run after its last indexed
     /// record; the run is not decoded and its bytes are retained natively.
     UnindexedRecordsRetained,
@@ -2321,6 +2324,7 @@ impl F3dLossCode {
             Self::KernelHeaderToleranceUnresolved => "brep.header-tolerance-unresolved",
             Self::KernelHeaderMetadataUnresolved => "brep.header-metadata-unresolved",
             Self::ManifestMetadataUnresolved => "source.manifest-metadata-unresolved",
+            Self::ManifestAssetFolderInferred => "source.manifest-asset-folder-inferred",
             Self::UnindexedRecordsRetained => "source.unindexed-records-retained",
             Self::DesignIntentUndecoded => "design.intent-undecoded",
             Self::DesignIntentUnreadable => "design.intent-unreadable",
@@ -2986,6 +2990,7 @@ impl F3dLossCode {
             | Self::KernelHeaderToleranceUnresolved
             | Self::KernelHeaderMetadataUnresolved
             | Self::ManifestMetadataUnresolved
+            | Self::ManifestAssetFolderInferred
             | Self::UnindexedRecordsRetained
             | Self::BodyDisplayNameAmbiguous
             | Self::WorkPlaneDisplayNameAmbiguous
@@ -3686,6 +3691,7 @@ impl F3dLossCode {
             Self::KernelHeaderToleranceUnresolved => LossTaxonomy::GeometryNotTransferred,
             Self::KernelHeaderMetadataUnresolved => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::ManifestMetadataUnresolved => LossTaxonomy::NoncanonicalSourceSyntax,
+            Self::ManifestAssetFolderInferred => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::UnindexedRecordsRetained => LossTaxonomy::RecordNotTyped,
         }
     }
@@ -4439,6 +4445,7 @@ mod tests {
                 "brep.header-tolerance-unresolved",
                 "brep.header-metadata-unresolved",
                 "source.manifest-metadata-unresolved",
+                "source.manifest-asset-folder-inferred",
                 "source.unindexed-records-retained",
                 "design.intent-undecoded",
                 "design.intent-unreadable",

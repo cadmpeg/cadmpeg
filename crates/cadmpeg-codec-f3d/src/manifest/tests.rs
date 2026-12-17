@@ -158,6 +158,75 @@ fn design_folder_uses_root_fusion_asset_not_active_guid_or_run_order() {
     assert_eq!(folder.asset_guid, DESIGN_GUID);
 }
 
+fn toolpath_and_design_entries() -> BTreeMap<String, Vec<u8>> {
+    BTreeMap::from([
+        (
+            "FusionAssetName/Manifest.dat".to_string(),
+            encode_design_asset("FusionAssetName", DESIGN_GUID).unwrap(),
+        ),
+        (
+            "FusionAssetName/Design1/BulkStream.dat".to_string(),
+            vec![1],
+        ),
+        (
+            "FusionAssetName[Active]/Previews/small.png".to_string(),
+            vec![2],
+        ),
+        (
+            "Toolpath[Active]/Manifest.dat".to_string(),
+            encode_asset_header("Toolpath", OTHER_GUID, SECONDARY_GUID, "ToolpathAssetType")
+                .unwrap(),
+        ),
+    ])
+}
+
+fn resolve_toolpath_entries(
+    entries: &BTreeMap<String, Vec<u8>>,
+) -> Result<DesignAssetFolder, CodecError> {
+    let manifest =
+        parse_top_level(&encode_top_level(OTHER_GUID, &["FusionAssetName", "Toolpath"]).unwrap())
+            .unwrap();
+    resolve_design_folder(&manifest, entries.keys().map(String::as_str), |name| {
+        entries.get(name).map(Vec::as_slice)
+    })
+}
+
+#[test]
+fn an_active_folder_without_manifest_does_not_shadow_the_plain_design_folder() {
+    let folder = resolve_toolpath_entries(&toolpath_and_design_entries()).unwrap();
+    assert_eq!(folder.folder, "FusionAssetName");
+    assert_eq!(folder.asset_guid, DESIGN_GUID);
+    assert_eq!(
+        folder.shadowed_folder.as_deref(),
+        Some("FusionAssetName[Active]")
+    );
+}
+
+#[test]
+fn a_plain_folder_without_manifest_yields_to_the_active_design_folder() {
+    let mut entries = toolpath_and_design_entries();
+    let manifest = entries.remove("FusionAssetName/Manifest.dat").unwrap();
+    entries.insert("FusionAssetName[Active]/Manifest.dat".to_string(), manifest);
+    let folder = resolve_toolpath_entries(&entries).unwrap();
+    assert_eq!(folder.folder, "FusionAssetName[Active]");
+    assert_eq!(folder.shadowed_folder.as_deref(), Some("FusionAssetName"));
+}
+
+#[test]
+fn two_folders_with_manifests_for_one_base_stay_ambiguous() {
+    let mut entries = toolpath_and_design_entries();
+    entries.insert(
+        "FusionAssetName[Active]/Manifest.dat".to_string(),
+        encode_design_asset("FusionAssetName", DESIGN_GUID).unwrap(),
+    );
+    match resolve_toolpath_entries(&entries) {
+        Err(CodecError::Malformed(message)) => {
+            assert!(message.contains("resolves to multiple archive folders"));
+        }
+        other => panic!("expected a malformed asset-folder run, found {other:?}"),
+    }
+}
+
 /// Resolve the Design folder of a document whose listed bases are Fusion
 /// assets with the given subtypes; an empty subtype is the plain Design asset.
 /// A `PCBAssetSubType` asset carries the Design manifest tail after its subtype.
