@@ -1505,6 +1505,13 @@ impl<'a> ScopeStates<'a> {
         shared_base: Option<&'a SharedBaseGeometry>,
     ) -> Option<Self> {
         let scope = scopes.iter().find(|scope| &scope.definition == scope_def)?;
+        let scope_evals: Vec<&cadmpeg_ir::design::evaluation::Evaluation> = evals
+            .iter()
+            .filter(|eval| &eval.scope == scope_def && eval.content.is_some())
+            .collect();
+        if scope.current.is_empty() && scope.unproduced.is_empty() && scope_evals.is_empty() {
+            return None;
+        }
 
         let mut pool = EntityPool::default();
         let mut topo = TopoIndex::new(geometry, shared_base);
@@ -1527,14 +1534,8 @@ impl<'a> ScopeStates<'a> {
             has_current = true;
         }
 
-        // Resolve all evaluations of `scope_def` by walking from bases.
-        let scope_evals: Vec<&cadmpeg_ir::design::evaluation::Evaluation> = evals
-            .iter()
-            .filter(|eval| &eval.scope == scope_def && eval.content.is_some())
-            .collect();
-        if !has_current && scope_evals.is_empty() {
-            return None;
-        }
+        // Resolve only the evaluations of `scope_def` needed by `Evaluated::State` targets,
+        // moving single-use non-output intermediates instead of cloning their live state.
         for eval in &scope_evals {
             if let Some(content) = &eval.content {
                 topo.record_topology(&content.delta.records);
@@ -1546,36 +1547,92 @@ impl<'a> ScopeStates<'a> {
             .enumerate()
             .map(|(idx, eval)| (eval.id.as_str(), idx))
             .collect();
-        let mut resolved_evals: Vec<Option<LiveState>> = vec![None; scope_evals.len()];
-        let mut progress = true;
-        while progress {
-            progress = false;
-            for (idx, eval) in scope_evals.iter().enumerate() {
-                if resolved_evals[idx].is_some() {
+        let parent: Vec<Option<usize>> = scope_evals
+            .iter()
+            .map(|eval| {
+                eval.content
+                    .as_ref()
+                    .and_then(|content| match &content.base {
+                        StateBase::Evaluation(base_id) => eval_by_id.get(base_id.as_str()).copied(),
+                        _ => None,
+                    })
+            })
+            .collect();
+        let mut visit_state = vec![0u8; scope_evals.len()];
+        let mut resolvable = vec![false; scope_evals.len()];
+        let mut order = Vec::with_capacity(scope_evals.len());
+        let mut stack = Vec::new();
+        for start in 0..scope_evals.len() {
+            if !matches!(scope_evals[start].of, Evaluated::State(_)) || visit_state[start] != 0 {
+                continue;
+            }
+            stack.push((start, false));
+            while let Some((idx, expanded)) = stack.pop() {
+                if expanded {
+                    if visit_state[idx] == 1 {
+                        let can_resolve = match &scope_evals[idx].content {
+                            Some(content) => match &content.base {
+                                StateBase::Empty | StateBase::Current(_) => true,
+                                StateBase::Evaluation(_) => {
+                                    parent[idx].is_some_and(|p| resolvable[p])
+                                }
+                            },
+                            None => false,
+                        };
+                        resolvable[idx] = can_resolve;
+                        visit_state[idx] = 2;
+                        if can_resolve {
+                            order.push(idx);
+                        }
+                    }
                     continue;
                 }
-                let Some(content) = &eval.content else {
+                if visit_state[idx] != 0 {
                     continue;
-                };
-                let base_state = match &content.base {
-                    StateBase::Empty => Some(LiveState::default()),
-                    StateBase::Current(pos) => extents.get(&PosKey::of(pos)).cloned(),
-                    StateBase::Evaluation(base_id) => eval_by_id
-                        .get(base_id.as_str())
-                        .and_then(|&bidx| resolved_evals[bidx].clone()),
-                };
-                let Some(mut live) = base_state else {
-                    continue;
-                };
-                apply_delta(
-                    &mut live,
-                    &content.delta.records,
-                    &content.delta.removed,
-                    &mut pool,
-                );
-                resolved_evals[idx] = Some(live);
-                progress = true;
+                }
+                visit_state[idx] = 1;
+                stack.push((idx, true));
+                if let Some(p) = parent[idx] {
+                    if visit_state[p] == 0 {
+                        stack.push((p, false));
+                    }
+                }
             }
+        }
+        let mut remaining_uses = vec![0usize; scope_evals.len()];
+        for &idx in &order {
+            if let Some(p) = parent[idx] {
+                remaining_uses[p] += 1;
+            }
+        }
+        let mut resolved_evals: Vec<Option<LiveState>> = vec![None; scope_evals.len()];
+        for idx in order {
+            let Some(content) = &scope_evals[idx].content else {
+                continue;
+            };
+            let base_state = match &content.base {
+                StateBase::Empty => Some(LiveState::default()),
+                StateBase::Current(pos) => extents.get(&PosKey::of(pos)).cloned(),
+                StateBase::Evaluation(_) => parent[idx].and_then(|bidx| {
+                    remaining_uses[bidx] -= 1;
+                    let want_output = matches!(scope_evals[bidx].of, Evaluated::State(_));
+                    if remaining_uses[bidx] == 0 && !want_output {
+                        resolved_evals[bidx].take()
+                    } else {
+                        resolved_evals[bidx].clone()
+                    }
+                }),
+            };
+            let Some(mut live) = base_state else {
+                continue;
+            };
+            apply_delta(
+                &mut live,
+                &content.delta.records,
+                &content.delta.removed,
+                &mut pool,
+            );
+            resolved_evals[idx] = Some(live);
         }
 
         let mut evaluations: FastMap<(PosKey, Option<ConfigurationId>), Vec<LiveState>> =

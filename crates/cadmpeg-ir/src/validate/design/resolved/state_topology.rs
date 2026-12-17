@@ -290,7 +290,7 @@ impl<'c, 'd> StateRules<'c, 'd> {
         mut walk: impl FnMut(&mut Checks<'_, 'c, 'd, 'a>) -> Result<T, CodecError>,
     ) -> Result<T, CodecError> {
         // resource-cap: MAX_WORKERS = N
-        const MAX_WORKERS: usize = 2;
+        const MAX_WORKERS: usize = 4;
         let workers = workers.min(MAX_WORKERS).min(found.len());
         if workers >= 2 {
             if let Some(walked) = self.on_workers(workers, found, &mut walk) {

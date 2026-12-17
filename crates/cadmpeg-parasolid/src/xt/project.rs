@@ -404,23 +404,17 @@ pub(crate) fn emit_topology(
     let mut valid_edge_xmts = BTreeSet::new();
     let mut valid_vertex_xmts = BTreeSet::new();
     for xmt in &valid_fin_xmts {
-        if let Some(edge) = graph
-            .get(NodeKind::Fin, *xmt)
-            .and_then(Node::fin_fields)
-            .and_then(|fields| fields.edge.map(u32::from))
-        {
+        let fields = graph.fin_fields_of(*xmt);
+        if let Some(edge) = fields.and_then(|fields| fields.edge.map(u32::from)) {
             valid_edge_xmts.insert(edge);
         }
         {
-            let fields = graph.get(NodeKind::Fin, *xmt).and_then(Node::fin_fields);
             let partner_vertex = fields
                 .filter(|fields| fields.other.is_some_and(|target| u32::from(target) > 1))
-                .and_then(|fields| graph.get_target(NodeKind::Fin, fields.other))
-                .and_then(Node::fin_fields)
+                .and_then(|fields| graph.fin_fields_of(u32::from(fields.other?)))
                 .and_then(|fields| fields.vertex.map(u32::from));
             let vertex_loop_vertex = graph
-                .get(NodeKind::Fin, *xmt)
-                .and_then(Node::vertex_loop_fin_fields)
+                .vertex_loop_fin_fields_of(*xmt)
                 .and_then(|fields| fields.vertex.map(u32::from));
             for vertex in [
                 fields.and_then(|fields| fields.vertex.map(u32::from)),
@@ -896,7 +890,8 @@ pub(crate) fn emit_topology(
                 .is_none_or(|target| u32::from(target) <= 1)
                 .then(|| {
                     graph.of_kind(NodeKind::Fin).find(|fin| {
-                        fin.fin_fields()
+                        graph
+                            .fin_fields_of(fin.xmt())
                             .is_some_and(|fin| fin.edge.map(u32::from) == Some(node.xmt()))
                     })
                 })
@@ -911,7 +906,7 @@ pub(crate) fn emit_topology(
             )?;
             continue;
         };
-        let Some(fin_fields) = fin.fin_fields() else {
+        let Some(fin_fields) = graph.fin_fields_of(fin.xmt()) else {
             left_out.give_up(
                 NodeKind::Edge,
                 node,
@@ -1213,9 +1208,9 @@ pub(crate) fn emit_topology(
             .other
             .filter(|target| u32::from(*target) > 1)
             .or(fin_fields.backward);
-        let Some(end_fields) = graph
-            .get_target(NodeKind::Fin, end_fin)
-            .and_then(Node::fin_fields)
+        let Some(end_fields) = end_fin
+            .map(u32::from)
+            .and_then(|xmt| graph.fin_fields_of(xmt))
         else {
             left_out.drop_with_or_give_up(
                 (NodeKind::Edge, node),
@@ -1582,6 +1577,7 @@ pub(crate) fn emit_topology(
         }
     }
     let mut faces: BTreeMap<u32, FaceId> = BTreeMap::new();
+    let mut face_surfaces_by_xmt: Lookup<u32, &SurfaceId> = Lookup::default();
     let mut pending_faces: Vec<PendingFace> = Vec::new();
     for node in graph
         .of_kind(NodeKind::Face)
@@ -1668,6 +1664,7 @@ pub(crate) fn emit_topology(
             sense,
             tolerance: decoded_tolerance(fields.tolerance()),
         });
+        face_surfaces_by_xmt.insert(node.xmt(), surface_ref);
         faces.insert(node.xmt(), id);
     }
     leave_out_unresolved_boundaries(
@@ -1679,6 +1676,7 @@ pub(crate) fn emit_topology(
         &unresolved,
     )?;
     let mut loops: BTreeMap<u32, LoopId> = BTreeMap::new();
+    let mut loop_surfaces: Lookup<u32, &SurfaceId> = Lookup::default();
     let mut loop_specs: BTreeMap<u32, (LoopId, FaceId)> = BTreeMap::new();
     let mut partial_faces: BTreeSet<FaceId> = BTreeSet::new();
     for &loop_xmt in valid_loop_rings.keys() {
@@ -1715,12 +1713,13 @@ pub(crate) fn emit_topology(
         }
         .unwrap_or_else(|| {
             ring.iter().find_map(|fin_xmt| {
-                let Some(fin) = graph.get(NodeKind::Fin, *fin_xmt) else {
+                let edge = if let Some(fields) = graph.fin_fields_of(*fin_xmt) {
+                    fields.edge.map(u32::from)
+                } else if graph.get(NodeKind::Fin, *fin_xmt).is_none() {
                     return Some(Some((NodeKind::Fin, *fin_xmt)));
+                } else {
+                    None
                 };
-                let edge = fin
-                    .fin_fields()
-                    .and_then(|fields| fields.edge.map(u32::from));
                 (!edge.is_some_and(|xmt| edges.contains_key(&xmt)))
                     .then(|| edge.map(|xmt| (NodeKind::Edge, xmt)))
             })
@@ -1748,20 +1747,22 @@ pub(crate) fn emit_topology(
             node,
             label_for(host.projection, XtProjectionSite::Loop, "LOOP"),
         );
+        if let Some(&surface_ref) = fields
+            .face
+            .and_then(|target| face_surfaces_by_xmt.get(&u32::from(target)))
+        {
+            loop_surfaces.insert(node.xmt(), surface_ref);
+        }
         loop_specs.insert(node.xmt(), (id.clone(), face_ref.clone()));
         loops.insert(node.xmt(), id);
     }
     let mut fin_ids = BTreeMap::new();
     for xmt in &valid_fin_xmts {
-        if graph
-            .get(NodeKind::Fin, *xmt)
-            .and_then(Node::fin_fields)
-            .is_some_and(|fields| {
-                fields
-                    .loop_xmt
-                    .is_some_and(|target| loops.contains_key(&u32::from(target)))
-            })
-        {
+        if graph.fin_fields_of(*xmt).is_some_and(|fields| {
+            fields
+                .loop_xmt
+                .is_some_and(|target| loops.contains_key(&u32::from(target)))
+        }) {
             fin_ids.insert(
                 *xmt,
                 scope.id_from_display_kind::<CoedgeId>(
@@ -1769,18 +1770,18 @@ pub(crate) fn emit_topology(
                     xmt,
                 )?,
             );
-        } else if let Some(node) = graph
-            .get(NodeKind::Fin, *xmt)
-            .filter(|node| node.vertex_loop_fin_fields().is_none())
-        {
-            left_out.drop_with_or_give_up(
-                (NodeKind::Fin, node),
-                left_out_id(XtIdentityKind::Coedge, *xmt)?,
-                node.fin_fields()
-                    .and_then(|fields| fields.loop_xmt)
-                    .map(|target| (NodeKind::Loop, u32::from(target))),
-                || unresolved(format!("FIN {xmt} names no emitted LOOP")),
-            )?;
+        } else if graph.vertex_loop_fin_fields_of(*xmt).is_none() {
+            if let Some(node) = graph.get(NodeKind::Fin, *xmt) {
+                left_out.drop_with_or_give_up(
+                    (NodeKind::Fin, node),
+                    left_out_id(XtIdentityKind::Coedge, *xmt)?,
+                    graph
+                        .fin_fields_of(*xmt)
+                        .and_then(|fields| fields.loop_xmt)
+                        .map(|target| (NodeKind::Loop, u32::from(target))),
+                    || unresolved(format!("FIN {xmt} names no emitted LOOP")),
+                )?;
+            }
         }
     }
     // Preserve the endpoint proof only when the admitted carrier is the exact
@@ -1817,19 +1818,13 @@ pub(crate) fn emit_topology(
         let tasks: Vec<_> = fin_ids
             .keys()
             .filter_map(|fin_xmt| {
-                let fields = graph.get(NodeKind::Fin, *fin_xmt)?.fin_fields()?;
+                let fields = graph.fin_fields_of(*fin_xmt)?;
                 let edge = fields
                     .edge
                     .and_then(|target| edges.get(&u32::from(target)))?;
-                let support = graph
-                    .get_target(NodeKind::Loop, fields.loop_xmt)
-                    .and_then(Node::loop_fields)
-                    .and_then(|loop_| graph.get_target(NodeKind::Face, loop_.face))
-                    .and_then(Node::face_fields)
-                    .and_then(|face| {
-                        face.surface
-                            .and_then(|target| surfaces.get(&u32::from(target)))
-                    })?;
+                let support = *fields
+                    .loop_xmt
+                    .and_then(|target| loop_surfaces.get(&u32::from(target)))?;
                 let carrier_xmt = u32::from(fields.curve_xmt?);
                 if pcurve_supports.get(&carrier_xmt) != Some(support) {
                     return None;
@@ -1913,25 +1908,16 @@ pub(crate) fn emit_topology(
                     return Ok(None);
                 }
                 let candidate = (|| -> Result<Option<_>, CodecError> {
-                    let Some(fields) = graph
-                        .get(NodeKind::Fin, *fin_xmt)
-                        .and_then(Node::fin_fields)
-                    else {
+                    let Some(fields) = graph.fin_fields_of(*fin_xmt) else {
                         return Ok(None);
                     };
                     let Some(edge) = fields.edge.and_then(|target| edges.get(&u32::from(target)))
                     else {
                         return Ok(None);
                     };
-                    let Some(support_ref) = graph
-                        .get_target(NodeKind::Loop, fields.loop_xmt)
-                        .and_then(Node::loop_fields)
-                        .and_then(|loop_| graph.get_target(NodeKind::Face, loop_.face))
-                        .and_then(Node::face_fields)
-                        .and_then(|face| {
-                            face.surface
-                                .and_then(|target| surfaces.get(&u32::from(target)))
-                        })
+                    let Some(&support_ref) = fields
+                        .loop_xmt
+                        .and_then(|target| loop_surfaces.get(&u32::from(target)))
                     else {
                         return Ok(None);
                     };
@@ -1986,10 +1972,7 @@ pub(crate) fn emit_topology(
     let mut deferred_fin_pcurves = Vec::new();
     let mut rejected_fin_pcurves = 0_usize;
     for &fin_xmt in fin_ids.keys() {
-        let Some(node) = graph.get(NodeKind::Fin, fin_xmt) else {
-            continue;
-        };
-        let Some(fields) = node.fin_fields() else {
+        let Some(fields) = graph.fin_fields_of(fin_xmt) else {
             continue;
         };
         let Some(loop_id_ref) = fields
@@ -2001,7 +1984,10 @@ pub(crate) fn emit_topology(
         let Some(edge_ref) = fields.edge.and_then(|target| edges.get(&u32::from(target))) else {
             continue;
         };
-        let Some(id_ref) = fin_ids.get(&node.xmt()) else {
+        let Some(id_ref) = fin_ids.get(&fin_xmt) else {
+            continue;
+        };
+        let Some(node) = graph.get(NodeKind::Fin, fin_xmt) else {
             continue;
         };
         let loop_id: LoopId = loop_id_ref.clone();
@@ -2019,15 +2005,10 @@ pub(crate) fn emit_topology(
             .and_then(|target| fin_ids.get(&u32::from(target)))
             .cloned();
         let radial_next = partner.as_ref().unwrap_or(&id).clone();
-        let support = graph
-            .get_target(NodeKind::Loop, fields.loop_xmt)
-            .and_then(Node::loop_fields)
-            .and_then(|loop_| graph.get_target(NodeKind::Face, loop_.face))
-            .and_then(Node::face_fields)
-            .and_then(|face| {
-                face.surface
-                    .and_then(|target| surfaces.get(&u32::from(target)))
-            })
+        let support = fields
+            .loop_xmt
+            .and_then(|target| loop_surfaces.get(&u32::from(target)))
+            .copied()
             .cloned();
         let pcurve_use_range = fields.curve_xmt.and_then(|target| {
             let range = *trim_ranges.get(&u32::from(target))?;
@@ -2381,9 +2362,7 @@ pub(crate) fn emit_topology(
         if left_out.get(NodeKind::Fin, *fin_xmt).is_none() {
             continue;
         }
-        let fields = graph
-            .get(NodeKind::Fin, *fin_xmt)
-            .and_then(Node::fin_fields);
+        let fields = graph.fin_fields_of(*fin_xmt);
         if let Some(edge) = fields.and_then(|fields| fields.edge) {
             fins_by_edge.entry(u32::from(edge)).or_insert(*fin_xmt);
         }
@@ -2500,10 +2479,10 @@ fn leave_out_unresolved_boundaries(
     }
     let mut fins_by_loop: BTreeMap<u32, Vec<&Node>> = BTreeMap::new();
     for fin in graph.of_kind(NodeKind::Fin) {
-        let loop_xmt = match fin.fin_fields() {
+        let loop_xmt = match graph.fin_fields_of(fin.xmt()) {
             Some(fields) => fields.loop_xmt,
-            None => fin
-                .vertex_loop_fin_fields()
+            None => graph
+                .vertex_loop_fin_fields_of(fin.xmt())
                 .and_then(|fields| fields.loop_xmt),
         };
         if let Some(loop_xmt) = loop_xmt {
@@ -2560,7 +2539,7 @@ fn leave_out_unresolved_boundaries(
             continue;
         };
         for fin in fins_by_loop.get(&node.xmt()).into_iter().flatten() {
-            let (needs, edges, vertex) = match fin.fin_fields() {
+            let (needs, edges, vertex) = match graph.fin_fields_of(fin.xmt()) {
                 Some(fields) => {
                     left_out.drop_with(
                         (NodeKind::Fin, fin.xmt()),
@@ -2581,7 +2560,8 @@ fn leave_out_unresolved_boundaries(
                 None => (
                     loop_entry.clone(),
                     Vec::new(),
-                    fin.vertex_loop_fin_fields()
+                    graph
+                        .vertex_loop_fin_fields_of(fin.xmt())
                         .and_then(|fields| fields.vertex),
                 ),
             };
@@ -2632,7 +2612,7 @@ fn given_up_cause(
             loop_xmt: failed,
             fin_xmt,
         } if failed == loop_xmt => {
-            let fields = graph.get(NodeKind::Fin, fin_xmt).and_then(Node::fin_fields);
+            let fields = graph.fin_fields_of(fin_xmt);
             let mut candidates = vec![(NodeKind::Fin, fin_xmt)];
             if let Some(fields) = fields {
                 candidates.extend(fields.vertex.map(|v| (NodeKind::Vertex, u32::from(v))));
@@ -2869,7 +2849,7 @@ fn edge_fin_curve_xmt(
     let mut visited = BTreeSet::new();
     let mut current = first_fin;
     while visited.insert(current) {
-        let fields = graph.get(NodeKind::Fin, current)?.fin_fields()?;
+        let fields = graph.fin_fields_of(current)?;
         if let Some(xmt) = fields
             .curve_xmt
             .map(u32::from)
@@ -2978,13 +2958,11 @@ fn dummy_fin_ring_end(
         return None;
     }
     let partner_xmt = stated(fin.other)?;
-    let partner = graph.get(NodeKind::Fin, partner_xmt)?.fin_fields()?;
+    let partner = graph.fin_fields_of(partner_xmt)?;
     if stated(partner.other) != Some(fin_xmt) || partner.edge != fin.edge {
         return None;
     }
-    let before = graph
-        .get(NodeKind::Fin, stated(partner.backward)?)?
-        .fin_fields()?;
+    let before = graph.fin_fields_of(stated(partner.backward)?)?;
     let partner_start = stated(before.vertex)?;
     (graph.fin_ring_vertex(fin_xmt)? == partner_start).then_some(partner_start)
 }
@@ -3071,10 +3049,7 @@ fn ring_partner_refusal(
     else {
         return Some("has no partner FIN");
     };
-    let Some(partner) = graph
-        .get(NodeKind::Fin, partner_xmt)
-        .and_then(Node::fin_fields)
-    else {
+    let Some(partner) = graph.fin_fields_of(partner_xmt) else {
         return Some("names a partner FIN that does not decode");
     };
     if partner.other.map(u32::from) != Some(fin_xmt)

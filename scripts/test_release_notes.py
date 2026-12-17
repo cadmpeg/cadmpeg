@@ -52,6 +52,26 @@ class ParseCommits(unittest.TestCase):
         self.assertEqual(notes.parse_commits(""), ([], 0))
 
 
+class PreviousRelease(unittest.TestCase):
+    TAGS = ["v0.6.12", "v0.7.8", "v0.7.10", "v0.7.9", "v0.8.0-rc.1", "v0.8.0", "vendor", "v1.0"]
+
+    def test_takes_the_next_lower_version_not_the_nearest_ancestor(self) -> None:
+        self.assertEqual(notes.previous_release("v0.7.10", self.TAGS), "v0.7.9")
+        self.assertEqual(notes.previous_release("v0.7.8", self.TAGS), "v0.6.12")
+
+    def test_a_pre_release_precedes_its_release(self) -> None:
+        self.assertEqual(notes.previous_release("v0.8.0", self.TAGS), "v0.8.0-rc.1")
+        self.assertEqual(notes.previous_release("v0.8.0-rc.1", self.TAGS), "v0.7.10")
+
+    def test_rewriting_old_notes_ignores_later_releases(self) -> None:
+        self.assertEqual(notes.previous_release("v0.7.9", self.TAGS), "v0.7.8")
+
+    def test_the_first_release_or_a_non_release_tag_refuses(self) -> None:
+        for tag in ("v0.6.12", "vendor"):
+            with self.subTest(tag=tag), self.assertRaises(SystemExit):
+                notes.previous_release(tag, self.TAGS)
+
+
 class ApplyGithub(unittest.TestCase):
     def test_takes_the_pull_request_merged_as_the_commit(self) -> None:
         change = notes.Change(SHA, "f3d: x")

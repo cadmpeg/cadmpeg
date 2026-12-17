@@ -924,3 +924,89 @@ fn old_ref_names_the_old_entity_of_update_and_delete_only() {
     assert_eq!(EntityChange::Delete { old: 8 }.old_ref(), Some(8));
     assert_eq!(EntityChange::Update { old: 9, new: 7 }.old_ref(), Some(9));
 }
+
+#[test]
+fn entity_version_walker_and_slot_versions_match_walk_and_handle_edge_slots() {
+    use std::ops::ControlFlow;
+
+    // Exercise dense 0..active_count slots plus overflow/deleted slots and i64::MIN sentinel.
+    let mut sv = SlotVersions::new(4);
+    assert_eq!(sv.len(), 4);
+    assert!(!sv.is_empty());
+    assert!(!sv.has_overflow());
+    assert_eq!(sv.get(2), Some(2));
+    assert_eq!(sv.remove(2), Some(2));
+    assert_eq!(sv.get(2), None);
+    sv.insert(-5, 99);
+    sv.insert(10, i64::MIN);
+    sv.insert(1, i64::MIN);
+    assert!(sv.has_overflow());
+    assert_eq!(sv.get(-5), Some(99));
+    assert_eq!(sv.get(10), Some(i64::MIN));
+    assert_eq!(sv.get(1), Some(i64::MIN));
+    assert_eq!(sv.len(), 5);
+    assert_eq!(sv.remove(10), Some(i64::MIN));
+    assert_eq!(sv.len(), 4);
+
+    for width in BOTH_WIDTHS {
+        let mut bytes = record_bytes("face");
+        // Head (node 0, state 10) -> previous (-1), next (1).
+        // Changes from node 0: Update(old=100, new=0), Delete(old=101), Insert(new=2).
+        // Wait: in forward bulletin board -> undo: Insert(2) deletes 2, Update(100->0) restores 0->100, Delete(101) inserts 101->101.
+        bytes.extend(&delta_state(
+            width,
+            [10, 1, 0, -1, 1, 0, -1, 0],
+            &[(100, 0), (101, -1), (-1, 2)],
+        ));
+        bytes.extend(&delta_state(
+            width,
+            [20, 1, 0, 0, 2, 1, -1, 0],
+            &[(201, 1), (202, -1)],
+        ));
+        bytes.extend(&delta_state(width, [30, 1, 0, 1, -1, 2, -1, -1], &[]));
+
+        let ChainFraming::Framed(chain) = frame_chain(&bytes, width).expect("framed") else {
+            panic!("expected framed chain");
+        };
+        let views = chain.views(&bytes);
+        // Contiguous archived_ids [101, 102] vs non-contiguous [100, 101, 201, 202].
+        for archived_ids in [vec![100, 101, 201, 202], vec![101]] {
+            let mut walk_steps = Vec::new();
+            let walk_done = try_walk_entity_versions_hashed::<
+                std::collections::hash_map::RandomState,
+            >(&views, 3, &archived_ids, |idx, map| {
+                let mut pairs: Vec<(i64, i64)> = map.iter().map(|(&k, &v)| (k, v)).collect();
+                pairs.sort_unstable();
+                walk_steps.push((idx, pairs));
+                ControlFlow::Continue(())
+            });
+
+            let mut walker = EntityVersionWalker::<std::collections::hash_map::RandomState>::new(
+                &views,
+                3,
+                &archived_ids,
+            );
+            let mut stepped = Vec::new();
+            while let Some(idx) = walker.next_step() {
+                let mut pairs: Vec<(i64, i64)> = walker.versions().iter().collect();
+                pairs.sort_unstable();
+                stepped.push((idx, pairs));
+            }
+            let walker_done = walker.finish();
+
+            assert_eq!(walk_done, ControlFlow::Continue(walker_done));
+            assert_eq!(stepped, walk_steps);
+        }
+
+        // Broken chain -> incomplete walk matches on both paths.
+        let truncated = &views[..2];
+        let mut walker = EntityVersionWalker::<std::collections::hash_map::RandomState>::new(
+            truncated,
+            3,
+            &[100, 101, 201, 202],
+        );
+        while walker.next_step().is_some() {}
+        assert!(!walker.complete());
+        assert!(!walker.finish());
+    }
+}

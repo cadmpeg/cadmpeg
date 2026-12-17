@@ -15,6 +15,9 @@ use crate::loss::AlibreLossCode;
 pub(crate) const SAB_STREAM: &str = "SAB_DATA";
 /// Stream holding the Alibre feature model as STEP text.
 pub(crate) const STEP_STREAM: &str = "STEP_DATA";
+
+/// The stream that repeats the parameters of `STEP_DATA`.
+pub(crate) const PARAMETER_STREAM: &str = "DESIGN_PARAMETER_DATA";
 /// Stream holding the component references of an assembly.
 pub(crate) const CONSTITUENTS_STREAM: &str = "CONSTITUENTS";
 /// The stream of the names of the faces and the topology signatures.
@@ -111,7 +114,7 @@ impl<'a> AlibreContainer<'a> {
     }
 
     /// The loss naming the streams whose content the IR does not carry.
-    pub(crate) fn undecoded_streams_loss(&self) -> Option<LossNote> {
+    pub(crate) fn undecoded_streams_loss(&self, parameters_carried: bool) -> Option<LossNote> {
         let names: Vec<&str> = self
             .snapshot
             .entries()
@@ -124,6 +127,7 @@ impl<'a> AlibreContainer<'a> {
                 [SAB_STREAM, STEP_STREAM, AUTOGRAPH_STREAM]
                     .iter()
                     .all(|read| !name.eq_ignore_ascii_case(read))
+                    && !(parameters_carried && name.eq_ignore_ascii_case(PARAMETER_STREAM))
             })
             .collect();
         (!names.is_empty()).then(|| {
