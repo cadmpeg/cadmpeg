@@ -281,3 +281,84 @@ fn revisions_linear_two_pointer_changes_match_unordered_last_write_wins() {
         assert!(all_historical.contains(slot));
     }
 }
+
+#[test]
+fn revision_diff_from_delta_matches_from_revisions_with_identity_head() {
+    use super::super::steps::step_with_revisions;
+    use cadmpeg_asm::history::SlotVersions;
+
+    // Identity head over slots 0..4: each slot maps to rev == slot.
+    let head: Revisions = [(0, 0), (1, 1), (2, 2), (3, 3)].into_iter().collect();
+    // Before state updated slot 1 to archived rev 101 and inserted overflow slot 4 -> 104.
+    let before: Revisions = [(0, 0), (1, 101), (2, 2), (3, 3), (4, 104)]
+        .into_iter()
+        .collect();
+
+    // After state keeps slot 0 == 0, updates slot 1 -> 201, deletes slot 2, keeps slot 3 == 3,
+    // updates overflow slot 4 -> 204, and inserts overflow slot 5 -> 205.
+    let mut after_slots = SlotVersions::new(4);
+    after_slots.insert(1, 201);
+    after_slots.remove(2);
+    after_slots.insert(4, 204);
+    after_slots.insert(5, 205);
+    let after: Revisions = Revisions::from_slot_versions(&after_slots);
+
+    let mut changed_delta = crate::history::stored_states::Slots::default();
+    changed_delta.insert(1);
+    changed_delta.insert(4);
+    changed_delta.insert(5);
+
+    let ref_diff = RevisionDiff::from_revisions(Some(&before), Some(&after), Some(&head));
+    let delta_diff = RevisionDiff::from_delta(&changed_delta, &after_slots, 4);
+
+    // Check against every slot id in 0..=5 via step_with_revisions on matching Topologies.
+    let topo = Topology {
+        edges: (0..=5)
+            .map(|slot| Edge {
+                id: EdgeId::mint(format!("f3d:brep:entity#{slot}")).unwrap(),
+                carrier: EdgeCarrier::new(
+                    Some(CurveId::mint("f3d:brep:entity#10").unwrap()),
+                    Some([0.0, 5.0]),
+                )
+                .unwrap(),
+                ends: Some(EdgeEnds::new(
+                    VertexId::mint("f3d:brep:entity#30").unwrap(),
+                    VertexId::mint("f3d:brep:entity#32").unwrap(),
+                )),
+                tolerance: None,
+            })
+            .collect(),
+        ..Topology::default()
+    };
+    let current = topology(edge(31, 20.0));
+    let mut out_ref = StateDelta::default();
+    let mut out_delta = StateDelta::default();
+    step_with_revisions(
+        &topo,
+        &topo,
+        Geometry {
+            head: &topo,
+            current: &current,
+        },
+        &Versions::new(&topo, &Current::new(&current)),
+        &ref_diff,
+        None,
+        &mut out_ref,
+    )
+    .unwrap();
+    step_with_revisions(
+        &topo,
+        &topo,
+        Geometry {
+            head: &topo,
+            current: &current,
+        },
+        &Versions::new(&topo, &Current::new(&current)),
+        &delta_diff,
+        None,
+        &mut out_delta,
+    )
+    .unwrap();
+    assert_eq!(out_delta, out_ref);
+    assert_eq!(out_delta.records.edges.len(), 3);
+}

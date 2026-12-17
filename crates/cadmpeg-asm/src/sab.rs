@@ -1252,11 +1252,17 @@ pub struct ExtendedBaseRemoval {
 }
 
 impl ExtendedBaseRemoval {
-    /// Whether the normalization removed no integer with another value than
-    /// the constant of its position.
+    /// Whether the normalization removed nothing.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.base_deviations == 0 && self.body_deviations == 0
+        self.base_integers == 0 && self.body_integers == 0
+    }
+
+    /// Whether a removed integer has another value than the constant of its
+    /// position.
+    #[must_use]
+    pub const fn deviates(&self) -> bool {
+        self.base_deviations != 0 || self.body_deviations != 0
     }
 }
 
@@ -3199,6 +3205,7 @@ mod tests {
             }
         );
         assert!(!removed.is_empty());
+        assert!(removed.deviates());
         assert_eq!(
             *records[0].tokens,
             [reference(-1), Token::Long(5), reference(-1), reference(2)]
@@ -3241,7 +3248,8 @@ mod tests {
         let removed = super::normalize_extended_base(&mut records, Some(3300));
         assert_eq!(removed.base_integers, 2);
         assert_eq!(removed.body_integers, 1);
-        assert!(removed.is_empty());
+        assert!(!removed.is_empty());
+        assert!(!removed.deviates());
         assert_eq!(records[0].tokens.len(), 4);
         assert_eq!(records[1].tokens.len(), 3);
     }

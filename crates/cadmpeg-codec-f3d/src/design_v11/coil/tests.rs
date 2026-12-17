@@ -40,7 +40,10 @@ fn stored() -> DesignCoilScope {
         section_placement: Some(MaybeRecordedValue::Unlocated(
             DesignCoilSectionPlacement::Inside,
         )),
-        clockwise: Some(MaybeRecordedValue::Unlocated(true)),
+        clockwise: Some(MaybeRecordedValue::Located(RecordedValue {
+            value: true,
+            offset: 25,
+        })),
         placement: None,
         transform: Some(DesignCoilTransform {
             transform: [
@@ -420,4 +423,57 @@ fn a_coil_with_an_unread_section_keeps_its_operation() {
             ..
         })
     ));
+}
+
+#[test]
+fn a_long_coil_takes_its_target_group_before_or_after_the_other_references() {
+    for (role, ordinal, read) in [
+        (DesignOperandRole::BODIES_A, 0, true),
+        (DesignOperandRole::BODIES_B, 8, true),
+        (DesignOperandRole::BODIES_B, 0, false),
+        (DesignOperandRole::BODIES_A, 8, false),
+    ] {
+        let mut coil = stored();
+        coil.operation = Some(RecordedValue {
+            value: DesignExtrudeOperation::Cut,
+            offset: 22,
+        });
+        let mut document = document(coil, None);
+        let group_record = 100 + 10 * ordinal;
+        let members: Vec<u32> = (0..10)
+            .map(|position| {
+                if position == ordinal {
+                    group_record
+                } else {
+                    200 + position
+                }
+            })
+            .collect();
+        document.records.design_parameter_scopes[0]
+            .try_edit(|draft| {
+                draft.reference_members =
+                    crate::records::identity::ReferenceRun::unlocated(members.clone());
+                draft.layout_fixture_references();
+                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
+                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        assert!(document.records.design_parameter_scopes[0].coil_has_ten_reference_target());
+        let stated = document
+            .groups([group(ordinal, group_record, &[301], role)])
+            .stated();
+        let Some(Boolean::Apply {
+            op: BooleanOp::Cut,
+            targets: Some(Targets::Selected(targets)),
+        }) = &swept(&stated).output.boolean
+        else {
+            panic!("expected a cut")
+        };
+        assert_eq!(
+            targets.picks != Picks::Unread,
+            read,
+            "{role:?} at {ordinal}"
+        );
+    }
 }

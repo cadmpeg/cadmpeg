@@ -367,6 +367,344 @@ pub fn walk_entity_versions_until(
     )
 }
 
+/// Dense slot-to-revision map storing non-negative slots `0..dense.len()` in a
+/// flat `Vec<i64>` and routing out-of-range slots or `i64::MIN` values to an
+/// overflow map.
+#[derive(Debug, Clone)]
+pub struct SlotVersions {
+    dense: Vec<i64>,
+    overflow: HashMap<i64, i64, cadmpeg_ir::index::FastBuildHasher>,
+    len: usize,
+}
+
+impl SlotVersions {
+    const ABSENT: i64 = i64::MIN;
+
+    /// Build the identity version map `{id: id}` for `0..active_count`.
+    #[must_use]
+    pub fn new(active_count: i64) -> Self {
+        let cap = usize::try_from(active_count).unwrap_or(0);
+        let mut dense = Vec::with_capacity(cap);
+        for id in 0..active_count {
+            dense.push(id);
+        }
+        let len = dense.len();
+        Self {
+            dense,
+            overflow: HashMap::with_hasher(cadmpeg_ir::index::FastBuildHasher::default()),
+            len,
+        }
+    }
+
+    /// Number of live slots in the map.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether the map holds no live slots.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Whether any slot or revision lives outside the dense `0..dense.len()` array.
+    #[must_use]
+    pub fn has_overflow(&self) -> bool {
+        !self.overflow.is_empty()
+    }
+
+    /// Revision of `slot`, if live.
+    #[must_use]
+    pub fn get(&self, slot: i64) -> Option<i64> {
+        if let Ok(idx) = usize::try_from(slot) {
+            if let Some(&rev) = self.dense.get(idx) {
+                if rev != Self::ABSENT {
+                    return Some(rev);
+                }
+                return self.overflow.get(&slot).copied();
+            }
+        }
+        self.overflow.get(&slot).copied()
+    }
+
+    /// Whether `slot` is live in the map.
+    #[must_use]
+    pub fn contains_key(&self, slot: i64) -> bool {
+        self.get(slot).is_some()
+    }
+
+    /// Set `slot` to `rev`, returning the prior revision if `slot` was live.
+    pub fn insert(&mut self, slot: i64, rev: i64) -> Option<i64> {
+        if let Ok(idx) = usize::try_from(slot) {
+            if let Some(cell) = self.dense.get_mut(idx) {
+                if rev != Self::ABSENT {
+                    let prev = if *cell == Self::ABSENT {
+                        self.overflow.remove(&slot)
+                    } else {
+                        Some(*cell)
+                    };
+                    *cell = rev;
+                    if prev.is_none() {
+                        self.len += 1;
+                    }
+                    return prev;
+                }
+                let prev = if *cell == Self::ABSENT {
+                    self.overflow.insert(slot, rev)
+                } else {
+                    let old = *cell;
+                    *cell = Self::ABSENT;
+                    self.overflow.insert(slot, rev);
+                    Some(old)
+                };
+                if prev.is_none() {
+                    self.len += 1;
+                }
+                return prev;
+            }
+        }
+        let prev = self.overflow.insert(slot, rev);
+        if prev.is_none() {
+            self.len += 1;
+        }
+        prev
+    }
+
+    /// Remove `slot` from the map, returning its prior revision if live.
+    pub fn remove(&mut self, slot: i64) -> Option<i64> {
+        if let Ok(idx) = usize::try_from(slot) {
+            if let Some(cell) = self.dense.get_mut(idx) {
+                let prev = if *cell == Self::ABSENT {
+                    self.overflow.remove(&slot)
+                } else {
+                    let old = *cell;
+                    *cell = Self::ABSENT;
+                    Some(old)
+                };
+                if prev.is_some() {
+                    self.len -= 1;
+                }
+                return prev;
+            }
+        }
+        let prev = self.overflow.remove(&slot);
+        if prev.is_some() {
+            self.len -= 1;
+        }
+        prev
+    }
+
+    /// Iterate all live `(slot, revision)` pairs. When [`Self::has_overflow`]
+    /// is false, pairs are yielded in strictly ascending `slot` order.
+    pub fn iter(&self) -> impl Iterator<Item = (i64, i64)> + '_ {
+        self.dense
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, &rev)| {
+                if rev == Self::ABSENT {
+                    None
+                } else {
+                    i64::try_from(idx).ok().map(|slot| (slot, rev))
+                }
+            })
+            .chain(self.overflow.iter().map(|(&slot, &rev)| (slot, rev)))
+    }
+
+    /// Iterate all live slots. When [`Self::has_overflow`] is false, slots are
+    /// yielded in strictly ascending order.
+    pub fn keys(&self) -> impl Iterator<Item = i64> + '_ {
+        self.iter().map(|(slot, _)| slot)
+    }
+
+    /// Undo `state`'s bulletin-board changes on this version map without
+    /// archived-id validation.
+    pub fn apply_undo(&mut self, state: &DeltaStateView<'_>) {
+        for change in &state.changes {
+            match *change {
+                EntityChange::Update { old, new } => {
+                    self.insert(new, old);
+                }
+                EntityChange::Insert { new } => {
+                    self.remove(new);
+                }
+                EntityChange::Delete { old } => {
+                    self.insert(old, old);
+                }
+            }
+        }
+    }
+}
+
+fn contiguous_archived_range(archived_ids: &[i64]) -> Option<(i64, i64)> {
+    let first = *archived_ids.first()?;
+    let last = *archived_ids.last()?;
+    archived_ids
+        .windows(2)
+        .all(|w| w[1].checked_sub(w[0]) == Some(1))
+        .then_some((first, last))
+}
+
+#[inline]
+fn has_archived_id(archived_ids: &[i64], range: Option<(i64, i64)>, id: i64) -> bool {
+    match range {
+        Some((lo, hi)) => id >= lo && id <= hi,
+        None => archived_ids.binary_search(&id).is_ok(),
+    }
+}
+
+enum WalkerState {
+    Start(usize),
+    Yielded(usize),
+    Done(bool),
+}
+
+/// Incremental state-chain walker yielding each state's ordinal and dense
+/// [`SlotVersions`] from head to oldest state.
+pub struct EntityVersionWalker<'a, S = cadmpeg_ir::index::FastBuildHasher> {
+    states: &'a [DeltaStateView<'a>],
+    archived_ids: &'a [i64],
+    archived_range: Option<(i64, i64)>,
+    by_node: HashMap<i64, usize, S>,
+    visited: Vec<bool>,
+    visited_count: usize,
+    versions: SlotVersions,
+    state: WalkerState,
+}
+
+impl<'a, S: std::hash::BuildHasher + Default> EntityVersionWalker<'a, S> {
+    /// Prepare a walker starting at the unique head state of `states`.
+    #[must_use]
+    pub fn new(
+        states: &'a [DeltaStateView<'a>],
+        active_count: i64,
+        archived_ids: &'a [i64],
+    ) -> Self {
+        let mut by_node =
+            HashMap::<i64, usize, S>::with_capacity_and_hasher(states.len(), S::default());
+        for (ordinal, state) in states.iter().enumerate() {
+            by_node.insert(state.node_index, ordinal);
+        }
+        let mut heads = states
+            .iter()
+            .enumerate()
+            .filter(|(_, state)| state.previous_ref.is_none())
+            .map(|(ordinal, _)| ordinal);
+        let head = if by_node.len() == states.len() {
+            match (heads.next(), heads.next()) {
+                (Some(ordinal), None) => Some(ordinal),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let (versions, visited, state) = match head {
+            Some(ordinal) => (
+                SlotVersions::new(active_count),
+                vec![false; states.len()],
+                WalkerState::Start(ordinal),
+            ),
+            None => (SlotVersions::new(0), Vec::new(), WalkerState::Done(false)),
+        };
+        Self {
+            states,
+            archived_ids,
+            archived_range: contiguous_archived_range(archived_ids),
+            by_node,
+            visited,
+            visited_count: 0,
+            versions,
+            state,
+        }
+    }
+
+    /// Advance to the next state in the chain and return its ordinal in `states`.
+    /// [`Self::versions`] holds that state's version map before its own changes apply.
+    pub fn next_step(&mut self) -> Option<usize> {
+        match self.state {
+            WalkerState::Done(_) => None,
+            WalkerState::Start(ordinal) => {
+                if self.visited[ordinal] {
+                    self.state = WalkerState::Done(false);
+                    return None;
+                }
+                self.visited[ordinal] = true;
+                self.visited_count += 1;
+                self.state = WalkerState::Yielded(ordinal);
+                Some(ordinal)
+            }
+            WalkerState::Yielded(prev_ordinal) => {
+                let prev_state = &self.states[prev_ordinal];
+                for change in &prev_state.changes {
+                    match *change {
+                        EntityChange::Update { old, new } => {
+                            if !self.versions.contains_key(new)
+                                || !has_archived_id(self.archived_ids, self.archived_range, old)
+                            {
+                                self.state = WalkerState::Done(false);
+                                return None;
+                            }
+                            self.versions.insert(new, old);
+                        }
+                        EntityChange::Insert { new } => {
+                            if self.versions.remove(new).is_none() {
+                                self.state = WalkerState::Done(false);
+                                return None;
+                            }
+                        }
+                        EntityChange::Delete { old } => {
+                            if self.versions.contains_key(old)
+                                || !has_archived_id(self.archived_ids, self.archived_range, old)
+                            {
+                                self.state = WalkerState::Done(false);
+                                return None;
+                            }
+                            self.versions.insert(old, old);
+                        }
+                    }
+                }
+                let Some(next) = prev_state.next_ref else {
+                    let complete = self.visited_count == self.states.len()
+                        && self.versions.len() == 1
+                        && self.versions.get(0) == Some(0);
+                    self.state = WalkerState::Done(complete);
+                    return None;
+                };
+                let Some(&next_ordinal) = self.by_node.get(&next) else {
+                    self.state = WalkerState::Done(false);
+                    return None;
+                };
+                if self.visited[next_ordinal] {
+                    self.state = WalkerState::Done(false);
+                    return None;
+                }
+                self.visited[next_ordinal] = true;
+                self.visited_count += 1;
+                self.state = WalkerState::Yielded(next_ordinal);
+                Some(next_ordinal)
+            }
+        }
+    }
+
+    /// Version map of the state returned by the latest [`Self::next_step`] call.
+    #[must_use]
+    pub fn versions(&self) -> &SlotVersions {
+        &self.versions
+    }
+
+    /// Whether the full walk finished cleanly and ended at `{0: 0}`.
+    #[must_use]
+    pub fn complete(&self) -> bool {
+        matches!(self.state, WalkerState::Done(true))
+    }
+
+    /// Drain all remaining steps and report whether the full walk is complete.
+    pub fn finish(&mut self) -> bool {
+        while self.next_step().is_some() {}
+        self.complete()
+    }
+}
+
 /// Hash-map variant of [`walk_entity_versions`] avoiding `BTreeMap` overhead
 /// when callers only need O(1) slot-to-revision lookups.
 pub fn walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
@@ -393,6 +731,7 @@ pub fn try_walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
     archived_ids: &[i64],
     mut visit: impl FnMut(usize, &HashMap<i64, i64, S>) -> ControlFlow<()>,
 ) -> ControlFlow<(), bool> {
+    let archived_range = contiguous_archived_range(archived_ids);
     let mut by_node =
         HashMap::<i64, usize, S>::with_capacity_and_hasher(states.len(), S::default());
     for (ordinal, state) in states.iter().enumerate() {
@@ -428,7 +767,9 @@ pub fn try_walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
         for change in &state.changes {
             match *change {
                 EntityChange::Update { old, new } => {
-                    if !versions.contains_key(&new) || archived_ids.binary_search(&old).is_err() {
+                    if !versions.contains_key(&new)
+                        || !has_archived_id(archived_ids, archived_range, old)
+                    {
                         return ControlFlow::Continue(false);
                     }
                     versions.insert(new, old);
@@ -439,7 +780,9 @@ pub fn try_walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
                     }
                 }
                 EntityChange::Delete { old } => {
-                    if versions.contains_key(&old) || archived_ids.binary_search(&old).is_err() {
+                    if versions.contains_key(&old)
+                        || !has_archived_id(archived_ids, archived_range, old)
+                    {
                         return ControlFlow::Continue(false);
                     }
                     versions.insert(old, old);
