@@ -5240,19 +5240,52 @@
         "inclusions": [
           {
             "guid": "5D0E9423-DD53-4DC1-A153-05891E5704BF",
-            "id": "alibre:m1@model:inclusion#5D0E9423-DD53-4DC1-A153-05891E5704BF"
+            "id": "alibre:m1@model:inclusion#5D0E9423-DD53-4DC1-A153-05891E5704BF",
+            "members": [
+              {
+                "guid": "2ED3443E-1FED-4E76-9A5F-EDE315570D05",
+                "record": 100,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "615DEADA-B1A9-4459-9ACB-07C2D227EEEC",
-            "id": "alibre:m1@model:inclusion#615DEADA-B1A9-4459-9ACB-07C2D227EEEC"
+            "id": "alibre:m1@model:inclusion#615DEADA-B1A9-4459-9ACB-07C2D227EEEC",
+            "members": [
+              {
+                "guid": "D0FB3E3D-4A76-4BC2-9D12-7FBAF31D6E26",
+                "record": 101,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "00466848-BF40-4288-8BE7-C5A5DF66FC11",
-            "id": "alibre:model:inclusion#00466848-BF40-4288-8BE7-C5A5DF66FC11"
+            "id": "alibre:model:inclusion#00466848-BF40-4288-8BE7-C5A5DF66FC11",
+            "members": [
+              {
+                "guid": "7A059098-3FA2-44C2-83E9-3C913997D321",
+                "record": 101,
+                "target": "2ED3443E-1FED-4E76-9A5F-EDE315570D05"
+              },
+              {
+                "guid": "8B47C122-B7D9-441D-8F4C-0363B2485E8F",
+                "record": 102,
+                "target": "D0FB3E3D-4A76-4BC2-9D12-7FBAF31D6E26"
+              }
+            ]
           },
           {
             "guid": "4E2F0B49-450E-4691-A6AB-5B410E3B43B9",
-            "id": "alibre:model:inclusion#4E2F0B49-450E-4691-A6AB-5B410E3B43B9"
+            "id": "alibre:model:inclusion#4E2F0B49-450E-4691-A6AB-5B410E3B43B9",
+            "members": [
+              {
+                "guid": "950CA7AE-9B7E-4047-BCC3-C95B9400E889",
+                "record": 100,
+                "target": null
+              }
+            ]
           }
         ],
         "mesh_surface_sentinels": [],
@@ -5343,18 +5376,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "assembly.member-guid-unmapped",
-            "kind": "object_records_untransferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "2 inclusion(s) list 3 member(s) that state 5 GUID(s) (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of a subassembly); the occurrence carries the GUID of its inclusion only",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "source.record-extensions-unprojected",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
@@ -5397,18 +5418,6 @@
           }
         },
         "message": "component asm_cylinder: state E1 holds a dimension annotation, which the history does not map",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component asm_cylinder: the logical of a blind end condition is read as the reversal of the sketch normal",
         "severity": "warning"
       },
       {
@@ -5463,18 +5472,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "assembly.member-guid-unmapped",
-            "kind": "object_records_untransferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component asm_two: 2 inclusion(s) list 2 member(s) that state 2 GUID(s) (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of a subassembly); the occurrence carries the GUID of its inclusion only",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "source.record-extensions-unprojected",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
@@ -5517,18 +5514,6 @@
           }
         },
         "message": "component asm_two/asm_box: state E1 holds a dimension annotation, which the history does not map",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component asm_two/asm_box: the logical of a blind end condition is read as the reversal of the sketch normal",
         "severity": "warning"
       },
       {
@@ -5613,18 +5598,6 @@
           }
         },
         "message": "component asm_two/asm_cylinder: state E1 holds a dimension annotation, which the history does not map",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component asm_two/asm_cylinder: the logical of a blind end condition is read as the reversal of the sketch normal",
         "severity": "warning"
       },
       {
@@ -6931,7 +6904,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "693467afc80756beefb86591e578bf8ca5699e36aa9384b56b204376d1070bdb",
+    "content_digest": "c054741b469120aa333b2996392b8e783946c309e19893d90498dc72d9fde543",
     "decode_digest": "e71d533bcaf22eefc813ae6348b0723263450dcd4e595a14abbc7f90f244cbcc",
     "file_digests": {},
     "retained_records": {},

@@ -365,6 +365,9 @@
                 },
                 "native_options": {},
                 "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
                   "boolean": {
                     "kind": "new_body"
                   }
@@ -6886,7 +6889,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "c679005e9e9d99b735fad7036222fb5fe767a48c947a0f0c2e388071b0360a17",
+    "content_digest": "f7b25984637a983601e07b36dcbcdb5aebce4a8d7174e194a25e2e29a5f92b6f",
     "decode_digest": "3d546126b54b07fd2c03b5f3c9ba1f8a409d1dec335bffabd842ac08cdf42f57",
     "file_digests": {},
     "retained_records": {

@@ -146,7 +146,48 @@
                 "kind": {
                   "kind": "concentric"
                 },
-                "native_options": {},
+                "native_options": {
+                  "alibre:mate-logicals": {
+                    "kind": "list",
+                    "value": [
+                      {
+                        "kind": "bool",
+                        "value": {
+                          "kind": "literal",
+                          "value": true
+                        }
+                      },
+                      {
+                        "kind": "bool",
+                        "value": {
+                          "kind": "literal",
+                          "value": true
+                        }
+                      },
+                      {
+                        "kind": "bool",
+                        "value": {
+                          "kind": "literal",
+                          "value": true
+                        }
+                      },
+                      {
+                        "kind": "bool",
+                        "value": {
+                          "kind": "literal",
+                          "value": false
+                        }
+                      },
+                      {
+                        "kind": "bool",
+                        "value": {
+                          "kind": "literal",
+                          "value": true
+                        }
+                      }
+                    ]
+                  }
+                },
                 "source_settings": {}
               }
             }
@@ -4905,11 +4946,25 @@
         "inclusions": [
           {
             "guid": "14716F6C-C797-434D-9470-8A29619EA1BF",
-            "id": "alibre:model:inclusion#14716F6C-C797-434D-9470-8A29619EA1BF"
+            "id": "alibre:model:inclusion#14716F6C-C797-434D-9470-8A29619EA1BF",
+            "members": [
+              {
+                "guid": "FCCD0B7B-5FEE-4457-8FA9-720494F463C7",
+                "record": 106,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "1732F051-3CAC-4B20-9820-C8D90AAD87C8",
-            "id": "alibre:model:inclusion#1732F051-3CAC-4B20-9820-C8D90AAD87C8"
+            "id": "alibre:model:inclusion#1732F051-3CAC-4B20-9820-C8D90AAD87C8",
+            "members": [
+              {
+                "guid": "61339F4B-ECAB-4095-9D91-292DC4D4B195",
+                "record": 107,
+                "target": null
+              }
+            ]
           }
         ],
         "mesh_surface_sentinels": [],
@@ -5005,19 +5060,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "1 constraint(s) state attributes that no joint carries: the logicals at attributes 3 to 6 and 8 of the mate operation, attributes 10 to 12 of a distance or angle mate, and attributes 2 to 5 of each operand; #111 \"AxisAlign\" states the logicals TTTFT",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.member-guid-unmapped",
-            "kind": "object_records_untransferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "2 inclusion(s) list 2 member(s) that state 2 GUID(s) (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of a subassembly); the occurrence carries the GUID of its inclusion only",
+        "message": "1 constraint(s) state unmapped fields; mapped joints retain the logicals at attributes 3 to 6 and 8 as alibre:mate-logicals with unknown semantics; the joint omits attributes 10 to 12 of a distance or angle mate, and attributes 2 to 5 of each operand; #111 \"AxisAlign\" states the logicals TTTFT",
         "severity": "warning"
       },
       {
@@ -5066,18 +5109,6 @@
           }
         },
         "message": "component P03a: state Extrude2 holds a dimension annotation, which the history does not map",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component P03a: the logical of a blind end condition is read as the reversal of the sketch normal",
         "severity": "warning"
       },
       {
@@ -5162,18 +5193,6 @@
           }
         },
         "message": "component P16a: state Extrude2 holds a dimension annotation, which the history does not map",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component P16a: the logical of a blind end condition is read as the reversal of the sketch normal",
         "severity": "warning"
       },
       {
@@ -6389,7 +6408,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "0715cbf3f1334a7185720a475217e691a43ec825f9a432901494e7871f8ed4f5",
+    "content_digest": "a50849f383dac9912c10b8dce0c927bbe7b41eed14ba704d7b6d62a85d1f8b32",
     "decode_digest": "3938cc48923200112f67bb006ab4865f7934fabbdcbc468d46a08e5e4257d029",
     "file_digests": {},
     "retained_records": {},

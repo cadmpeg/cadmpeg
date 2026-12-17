@@ -127,7 +127,48 @@
                     }
                   }
                 },
-                "native_options": {},
+                "native_options": {
+                  "alibre:mate-logicals": {
+                    "kind": "list",
+                    "value": [
+                      {
+                        "kind": "bool",
+                        "value": {
+                          "kind": "literal",
+                          "value": false
+                        }
+                      },
+                      {
+                        "kind": "bool",
+                        "value": {
+                          "kind": "literal",
+                          "value": true
+                        }
+                      },
+                      {
+                        "kind": "bool",
+                        "value": {
+                          "kind": "literal",
+                          "value": false
+                        }
+                      },
+                      {
+                        "kind": "bool",
+                        "value": {
+                          "kind": "literal",
+                          "value": false
+                        }
+                      },
+                      {
+                        "kind": "bool",
+                        "value": {
+                          "kind": "literal",
+                          "value": false
+                        }
+                      }
+                    ]
+                  }
+                },
                 "source_settings": {}
               }
             }
@@ -3323,11 +3364,25 @@
         "inclusions": [
           {
             "guid": "0B70C0E2-6862-4FDD-AA68-D93AD1AD463C",
-            "id": "alibre:model:inclusion#0B70C0E2-6862-4FDD-AA68-D93AD1AD463C"
+            "id": "alibre:model:inclusion#0B70C0E2-6862-4FDD-AA68-D93AD1AD463C",
+            "members": [
+              {
+                "guid": "4977D932-DF04-459E-8996-143A26E9DC3A",
+                "record": 105,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "135E2356-E575-4053-9178-DC922F68143E",
-            "id": "alibre:model:inclusion#135E2356-E575-4053-9178-DC922F68143E"
+            "id": "alibre:model:inclusion#135E2356-E575-4053-9178-DC922F68143E",
+            "members": [
+              {
+                "guid": "280D5FD5-A51C-4D4B-803D-A622BBB001D5",
+                "record": 106,
+                "target": null
+              }
+            ]
           }
         ],
         "mesh_surface_sentinels": [],
@@ -3423,19 +3478,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "1 constraint(s) state attributes that no joint carries: the logicals at attributes 3 to 6 and 8 of the mate operation, attributes 10 to 12 of a distance or angle mate, and attributes 2 to 5 of each operand; #110 \"Mate\" states the logicals FTFFF",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.member-guid-unmapped",
-            "kind": "object_records_untransferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "2 inclusion(s) list 2 member(s) that state 2 GUID(s) (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of a subassembly); the occurrence carries the GUID of its inclusion only",
+        "message": "1 constraint(s) state unmapped fields; mapped joints retain the logicals at attributes 3 to 6 and 8 as alibre:mate-logicals with unknown semantics; the joint omits attributes 10 to 12 of a distance or angle mate, and attributes 2 to 5 of each operand; #110 \"Mate\" states the logicals FTFFF",
         "severity": "warning"
       },
       {
@@ -3484,18 +3527,6 @@
           }
         },
         "message": "component P01a: state Extrude2 holds a dimension annotation, which the history does not map",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component P01a: the logical of a blind end condition is read as the reversal of the sketch normal",
         "severity": "warning"
       },
       {
@@ -4306,7 +4337,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "0d2204c274dbedad62606ed9a8ea045e3222e79d98ebaf6207f33901b730312b",
+    "content_digest": "2ba86f94bd6c226deddcb6568de6b2a6149eea312a46c5e129cad00ddc1607af",
     "decode_digest": "6b1ddf770916fe83365766e0d82a756504981247785628781b4de044f273c139",
     "file_digests": {},
     "retained_records": {},

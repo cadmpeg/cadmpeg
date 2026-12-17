@@ -344,6 +344,9 @@
                   "kind": "profile_plane"
                 },
                 "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
                   "boolean": {
                     "kind": "new_body"
                   }
@@ -501,7 +504,11 @@
                 "origin": {
                   "kind": "profile_plane"
                 },
-                "output": {},
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  }
+                },
                 "profile": {
                   "at": {
                     "kind": "input"
@@ -564,7 +571,11 @@
                 "origin": {
                   "kind": "profile_plane"
                 },
-                "output": {},
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  }
+                },
                 "profile": {
                   "at": {
                     "kind": "input"
@@ -9603,7 +9614,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "a852e687adddb1971544a8d08973b845046eec68d057c720d1276063a0b92e4b",
+    "content_digest": "4114cc7fddbb63f15f5a3b4507364d7e33c1fbb23a51161b866c9623de877c07",
     "decode_digest": "b598f9b6fc90607ca5d5fdb669b841371d72853d860a9d2edfefd26d4441eb68",
     "file_digests": {},
     "retained_records": {},

@@ -4212,15 +4212,36 @@
         "inclusions": [
           {
             "guid": "90437689-1321-4D72-808E-BBA8FDCF945A",
-            "id": "alibre:model:inclusion#90437689-1321-4D72-808E-BBA8FDCF945A"
+            "id": "alibre:model:inclusion#90437689-1321-4D72-808E-BBA8FDCF945A",
+            "members": [
+              {
+                "guid": "C441B953-E343-49AE-B0A8-CF95C40DEE97",
+                "record": 102,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "CF5629DF-5543-44AA-A1F5-BA196D3BC4D1",
-            "id": "alibre:model:inclusion#CF5629DF-5543-44AA-A1F5-BA196D3BC4D1"
+            "id": "alibre:model:inclusion#CF5629DF-5543-44AA-A1F5-BA196D3BC4D1",
+            "members": [
+              {
+                "guid": "9900A340-590E-48C3-A1F3-5267C729AE71",
+                "record": 101,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "F2F4FEA6-87A2-4381-994D-CD88EAF5A9DB",
-            "id": "alibre:model:inclusion#F2F4FEA6-87A2-4381-994D-CD88EAF5A9DB"
+            "id": "alibre:model:inclusion#F2F4FEA6-87A2-4381-994D-CD88EAF5A9DB",
+            "members": [
+              {
+                "guid": "2B71B8A1-6C5D-47DE-95C1-78BC0764F30B",
+                "record": 100,
+                "target": null
+              }
+            ]
           }
         ],
         "mesh_surface_sentinels": [],
@@ -4311,18 +4332,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "assembly.member-guid-unmapped",
-            "kind": "object_records_untransferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "3 inclusion(s) list 3 member(s) that state 3 GUID(s) (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of a subassembly); the occurrence carries the GUID of its inclusion only",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "source.record-extensions-unprojected",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
@@ -4365,18 +4374,6 @@
           }
         },
         "message": "component asm_box: state E1 holds a dimension annotation, which the history does not map",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component asm_box: the logical of a blind end condition is read as the reversal of the sketch normal",
         "severity": "warning"
       },
       {
@@ -4461,18 +4458,6 @@
           }
         },
         "message": "component asm_cylinder: state E1 holds a dimension annotation, which the history does not map",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component asm_cylinder: the logical of a blind end condition is read as the reversal of the sketch normal",
         "severity": "warning"
       },
       {
@@ -5525,7 +5510,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "ee110bbc59b2cbeb70183ba621cbfa06370202a2fe8006a7b9e634d45673da5e",
+    "content_digest": "a6a554166b903fbb33fcf5ed20500a671992b103e7e2d89ba2fe6251439999c0",
     "decode_digest": "00ce2719cd98942ccd85a72a548125189f93c01d44edd24f3d88e1b212e33ef3",
     "file_digests": {},
     "retained_records": {},
