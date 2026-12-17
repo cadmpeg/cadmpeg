@@ -44,6 +44,7 @@ use crate::layout::{
     component_face_nested_reference_prefix as nested_face,
     component_face_shell_extended_operation_prefix as extended_shell_face,
     component_face_shell_operation_prefix as shell_face,
+    component_profile_short_child_prefix as short_prefix,
     component_source_three_handle_record as three, component_source_two_handle_record as two,
     cosmetic_thread_component_edge_wrapper_prefix as component_edge,
     cosmetic_thread_repeated_edge_ref_prefix as repeated_edge_ref,
@@ -3597,7 +3598,7 @@ pub(super) fn component_profile_record_at(payload: &[u8], prefix: usize) -> Opti
     let placements: &[usize] = if payload.get(prefix + 45..prefix + 61) == Some(&[0xff; 16]) {
         &[69, 81]
     } else {
-        &[45]
+        &[short_prefix::LEN, 45]
     };
     let mut sources = placements
         .iter()

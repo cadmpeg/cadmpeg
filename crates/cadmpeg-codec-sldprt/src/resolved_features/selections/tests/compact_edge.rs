@@ -189,6 +189,19 @@ fn component_source_without_ff_run_starts_at_prefix_45() {
 }
 
 #[test]
+fn component_source_of_a_short_child_prefix_starts_at_prefix_41() {
+    let (long, prefix) = short_component_source(0x80d4);
+    let mut payload = long[..prefix + 41].to_vec();
+    payload.extend_from_slice(&long[prefix + 45..]);
+    payload[prefix + 17..prefix + 19].copy_from_slice(&0x271au16.to_le_bytes());
+    assert_eq!(component_profile_source_at(&payload, prefix), Some(166));
+
+    let mut zero_stamp = payload.clone();
+    zero_stamp[prefix + 45..prefix + 49].fill(0);
+    assert_eq!(component_profile_source_at(&zero_stamp, prefix), None);
+}
+
+#[test]
 fn component_source_after_ff_run_does_not_pin_the_version_word() {
     let mut payload = vec![0; 200];
     let prefix = 24;

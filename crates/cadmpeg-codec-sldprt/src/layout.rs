@@ -4473,6 +4473,32 @@ pub(crate) mod loft_section_tail {
     pub(crate) const BODY_FLAG_VALUE: u8 = 0;
 }
 
+/// Byte offsets for the `loft_section_short_tail` record.
+///
+/// Spec §2. Record length 17 B.
+pub(crate) mod loft_section_short_tail {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 17;
+    /// Offset of `zeros` (`bytes[8]`). Spec §2.
+    pub(crate) const ZEROS: usize = 0;
+    /// Stated value of `zeros` (`bytes[8]`). Spec §2.
+    pub(crate) const ZEROS_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `unit` (`f64`, little-endian). Spec §2.
+    pub(crate) const UNIT: usize = 8;
+    /// Offset of `body_flag` (`u8`). Spec §2.
+    pub(crate) const BODY_FLAG: usize = 16;
+    /// Stated value of `body_flag` (`u8`). Spec §2.
+    pub(crate) const BODY_FLAG_VALUE: u8 = 0;
+}
+
+/// Byte offsets for the `component_profile_short_child_prefix` record.
+///
+/// Spec §2. Record length 41 B.
+pub(crate) mod component_profile_short_child_prefix {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 41;
+}
+
 /// Byte offsets for the `sweep_reference_blob_prefix` record.
 ///
 /// Spec §2. Record length 10 B.

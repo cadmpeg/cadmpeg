@@ -16858,6 +16858,67 @@ anchor = "a body flag byte `0`"
 value = 0
 
 [[record]]
+name = "loft_section_short_tail"
+kind = "byte"
+section = "2"
+anchor = "In a compound-file part, the zero block of the tail has eight bytes"
+size = 17
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/lofts.rs"
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "the zero block of the tail has eight bytes"
+value = [0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "unit"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "a unit f64 `1`"
+
+[[record.field]]
+name = "body_flag"
+offset = 16
+type = "u8"
+source = "spec"
+anchor = "a body flag byte `0`"
+value = 0
+
+[[record]]
+name = "component_profile_short_child_prefix"
+kind = "byte"
+section = "2"
+anchor = "its source record starts at prefix +41"
+size = 41
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs"
+
+[[record.field]]
+name = "class_token"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "a lane-local non-sentinel high-bit u16 class token"
+
+[[record.field]]
+name = "child_kind"
+offset = 2
+type = "bytes[8]"
+source = "spec"
+anchor = "byte `02`, and seven zero bytes"
+value = [2, 0, 0, 0, 0, 0, 0, 0]
+
+[[record.gap]]
+offset = 10
+size = 31
+note = "The specification assigns no meaning to prefix +10 through +40."
+
+[[record]]
 name = "sweep_reference_blob_prefix"
 kind = "byte"
 section = "2"

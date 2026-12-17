@@ -16,6 +16,9 @@ const LOFT_NAME: u64 = 10;
 #[derive(Clone, Copy, PartialEq)]
 enum Tail {
     Loft,
+    /// The compound-file form: a two-handle source record at child prefix +41
+    /// and a tail of eight zero bytes.
+    Compound,
     Sweep,
     NotUnit,
     BodyFlag,
@@ -65,6 +68,10 @@ impl Record {
 fn section(payload: &mut Vec<u8>, source: u32, tail: Tail) {
     payload.extend(GENERAL_CURVE_REF.to_le_bytes());
     payload.extend(COMPONENT_PROFILE.to_le_bytes());
+    if tail == Tail::Compound {
+        compound_section(payload, source);
+        return;
+    }
     let prefix = payload.len();
     payload.resize(prefix + 81, 0);
     payload[prefix..prefix + 10].copy_from_slice(&[0x2d, 0x80, 2, 0, 0, 0, 0, 0, 0, 0]);
@@ -90,6 +97,27 @@ fn section(payload: &mut Vec<u8>, source: u32, tail: Tail) {
     payload.extend(unit.to_le_bytes());
     payload.push(u8::from(tail == Tail::BodyFlag));
     payload.extend([if tail == Tail::Suffix { 0 } else { 0xff }; 8]);
+    payload.extend([0; 6]);
+}
+
+fn compound_section(payload: &mut Vec<u8>, source: u32) {
+    let prefix = payload.len();
+    payload.resize(prefix + 41, 0);
+    payload[prefix..prefix + 10].copy_from_slice(&[0x2d, 0x80, 2, 0, 0, 0, 0, 0, 0, 0]);
+    payload[prefix + 17..prefix + 19].copy_from_slice(&0x273cu16.to_le_bytes());
+    let mut record = [0; 48];
+    record[0..4].copy_from_slice(&source.to_le_bytes());
+    record[4..8].copy_from_slice(&0x4f53_9d95u32.to_le_bytes());
+    record[16..20].copy_from_slice(&0x65u32.to_le_bytes());
+    for handle in [32, 36] {
+        record[handle..handle + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+    }
+    record[44..48].copy_from_slice(&4_400u32.to_le_bytes());
+    payload.extend(record);
+    payload.extend([0; 8]);
+    payload.extend(1.0f64.to_le_bytes());
+    payload.push(0);
+    payload.extend([0xff; 8]);
     payload.extend([0; 6]);
 }
 
@@ -245,6 +273,19 @@ const GUIDES_UNREADABLE: &str = "its guide-curve records are unreadable";
 #[test]
 fn sections_name_their_sketches_by_source_in_stored_order() {
     let read = read(&Record::sections(&[12, 11]), &[]);
+    assert_eq!(sections(&read), Ok(named(&["b", "a"])));
+    assert_eq!(guides(&read), Ok(0));
+}
+
+#[test]
+fn compound_file_sections_read_at_prefix_41_with_a_short_tail() {
+    let read = read(
+        &Record {
+            tail: Tail::Compound,
+            ..Record::sections(&[12, 11])
+        },
+        &[],
+    );
     assert_eq!(sections(&read), Ok(named(&["b", "a"])));
     assert_eq!(guides(&read), Ok(0));
 }

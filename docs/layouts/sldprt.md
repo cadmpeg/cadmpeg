@@ -4735,6 +4735,35 @@ Parsed by:
 | 20 | 8 | `unit` | `f64` | little | spec | a unit f64 `1` |
 | 28 | 1 | `body_flag` | `u8` | little | spec | a body flag byte `0` · value `0` |
 
+## `loft_section_short_tail`
+
+Spec §2 · layout: byte offsets · size: 17 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/lofts.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `zeros` | `bytes[8]` | little | spec | the zero block of the tail has eight bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+| 8 | 8 | `unit` | `f64` | little | spec | a unit f64 `1` |
+| 16 | 1 | `body_flag` | `u8` | little | spec | a body flag byte `0` · value `0` |
+
+## `component_profile_short_child_prefix`
+
+Spec §2 · layout: byte offsets · size: 41 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `class_token` | `u16` | little | spec | a lane-local non-sentinel high-bit u16 class token |
+| 2 | 8 | `child_kind` | `bytes[8]` | little | spec | byte `02`, and seven zero bytes · value `[2, 0, 0, 0, 0, 0, 0, 0]` |
+
+Unstated regions:
+
+- `10..41` (31 B): The specification assigns no meaning to prefix +10 through +40.
+
 ## `sweep_reference_blob_prefix`
 
 Spec §2 · layout: byte offsets · size: 10 B

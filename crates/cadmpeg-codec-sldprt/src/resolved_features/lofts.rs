@@ -5,7 +5,10 @@ use super::scalars::FeatureObjectNames;
 use super::selections::{component_child_prefix_at, component_profile_record_at};
 use super::sweeps::read::{class_body, wire_contact_end};
 use crate::classification::{native_object_class, NativeClassKind};
-use crate::layout::{loft_section_tail as tail, sweep_component_suffix as suffix};
+use crate::layout::{
+    loft_section_short_tail as short_tail, loft_section_tail as tail,
+    sweep_component_suffix as suffix,
+};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
 use cadmpeg_core::decode::View;
 use std::collections::HashSet;
@@ -29,16 +32,32 @@ fn section_at(payload: &[u8], offset: usize) -> Option<(u32, usize)> {
     let child = class_body(payload, offset, "moGeneralCurveRef_w")?;
     let prefix = class_body(payload, child, "moCompProfile_c")?;
     let (source, record_end) = component_profile_record_at(payload, prefix)?;
-    let suffix_start = record_end.checked_add(tail::LEN)?;
+    let suffix_start = section_tail_end(payload, record_end)?;
     let end = suffix_start.checked_add(suffix::LEN)?;
-    let frame = payload.get(record_end..suffix_start)?;
     let closing = payload.get(suffix_start..end)?;
-    (frame[tail::ZEROS..tail::UNIT] == tail::ZEROS_VALUE
-        && View::f64_le_at(frame, tail::UNIT)? == 1.0
-        && frame[tail::BODY_FLAG] == tail::BODY_FLAG_VALUE
-        && closing[suffix::SENTINEL..suffix::ZEROS] == suffix::SENTINEL_VALUE
+    (closing[suffix::SENTINEL..suffix::ZEROS] == suffix::SENTINEL_VALUE
         && closing[suffix::ZEROS..] == suffix::ZEROS_VALUE)
         .then_some((source, end))
+}
+
+/// The end of the loft section tail at `start`, in its long or its
+/// compound-file form.
+fn section_tail_end(payload: &[u8], start: usize) -> Option<usize> {
+    let long = || {
+        let frame = payload.get(start..start.checked_add(tail::LEN)?)?;
+        (frame[tail::ZEROS..tail::UNIT] == tail::ZEROS_VALUE
+            && View::f64_le_at(frame, tail::UNIT)? == 1.0
+            && frame[tail::BODY_FLAG] == tail::BODY_FLAG_VALUE)
+            .then_some(start + tail::LEN)
+    };
+    let short = || {
+        let frame = payload.get(start..start.checked_add(short_tail::LEN)?)?;
+        (frame[short_tail::ZEROS..short_tail::UNIT] == short_tail::ZEROS_VALUE
+            && View::f64_le_at(frame, short_tail::UNIT)? == 1.0
+            && frame[short_tail::BODY_FLAG] == short_tail::BODY_FLAG_VALUE)
+            .then_some(start + short_tail::LEN)
+    };
+    long().or_else(short)
 }
 
 /// A guide curve: a `moWireContact_c` followed by a `moGeneralCurveRef_w`
