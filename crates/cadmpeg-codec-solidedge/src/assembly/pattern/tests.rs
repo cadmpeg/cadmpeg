@@ -438,5 +438,5 @@ fn patterns_state_a_container_apart_from_the_part_timeline() {
     assert_eq!(design.containers.len(), 1);
     let id = design.containers[0].id();
     assert_ne!(*id, crate::features::container_id());
-    assert_eq!(design.scopes[0].roots, [id.clone()]);
+    assert_eq!(design.scopes[0].roots, std::slice::from_ref(id));
 }

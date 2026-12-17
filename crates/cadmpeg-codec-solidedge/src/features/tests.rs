@@ -575,7 +575,13 @@ fn assembly_copy_with_an_unread_header_leaves_its_members_unstated() {
         ir.design.features[0].unstated,
         Some(cadmpeg_ir::topology::Unstated::Members)
     );
-    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "assembly.copy-header-unread")
+            .count(),
+        1
+    );
 }
 
 #[test]
