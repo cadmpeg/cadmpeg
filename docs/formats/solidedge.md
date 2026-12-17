@@ -741,6 +741,23 @@ A pattern or mirror whose seed identifier does not name a readable feature that
 the navigator lists before the group stays unresolved and reports
 `feature.pattern-unread`.
 
+A reference plane stores a `Double Value Object` identifier at offset 438.
+The referenced scalar is the construction selector.
+Object identifiers at offsets 466, 494
+and 522 select construction parents. A parent can be a reference plane or
+a topology proxy.
+
+A navigator entry of this class reads as a CADIR v11 datum plane at the
+stored placement when the point is finite and the normal has unit length
+within `1e-6`. The construction selector and parent identifiers stay in native
+options. `feature.plane-construction-assumed` states that the plane does not
+follow its parents. A missing point or normal, a non-finite point, or a normal
+outside this tolerance leaves the entry native with `feature.plane-unread`;
+the diagnostic names the unread slot. A selector or parent slot that lies
+outside the object, or a selector object with no finite value, keeps the
+datum and adds `feature.plane-unread` that names each unread slot. Mirrors use
+the same placement reader.
+
 ## 9. Assembly occurrences
 
 ### 9.1 Occurrence list

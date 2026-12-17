@@ -344,6 +344,7 @@ fn operation(kind: &Kind) -> Option<(FeatureOperation, Option<String>)> {
     let family = match kind {
         Kind::Group => Some(OperationFamily::Pattern),
         Kind::Function(Some(function)) => function_family(function),
+        Kind::Other(class) if class == "ReferencePlaneObject" => Some(OperationFamily::Datum),
         Kind::Function(None) | Kind::Other(_) => None,
         Kind::Folder(_) | Kind::Unreadable => return None,
     };
@@ -824,6 +825,7 @@ pub(crate) fn project<'a>(
     crate::lofts::project(&cluster, &types, &listed, ir, losses);
     crate::extents::create_first_body(&listed, ir);
     crate::dressup::project(&cluster, &types, &listed, ir, losses);
+    crate::reference_planes::project(&cluster, &types, &listed, ir, losses);
     crate::patterns::project(&cluster, &types, &listed, ir, losses);
     crate::sketches::name_untyped_profiles(&listed, ir);
     let pending = ir
