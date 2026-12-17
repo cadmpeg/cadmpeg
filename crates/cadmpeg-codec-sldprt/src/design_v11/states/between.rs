@@ -1050,6 +1050,7 @@ fn read_state_written(
     let names = names.state_entries(
         Persistent {
             faces: &decoded.faces,
+            wrapped: &[],
             bodies: &decoded.body_identities,
         },
         &records,

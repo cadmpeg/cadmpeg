@@ -186,12 +186,15 @@ pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
     if stored.is_some_and(|stored| stored.roles_assumed) {
         reader.out.draft_roles.push(reader.feature.id.clone());
     }
+    // A pull-normal alignment stores no face records. An empty path list
+    // would become a named selection and drop the unread loss.
     let faces = stored
+        .filter(|stored| !stored.faces.is_empty())
         .and_then(|stored| reader.faces(&context.read.paths(&stored.faces)))
         .unwrap_or_else(|| reader.unread_picks("the faces of a draft"));
     let mut neutral = None;
     let mut parting = None;
-    match stored.map(|stored| &stored.anchor) {
+    match stored.and_then(|stored| stored.anchor.as_ref()) {
         Some(DraftAnchor::NeutralPlane(path)) => {
             let plane = reader.faces(&context.read.paths(std::slice::from_ref(path)));
             neutral = plane.map(picks::coincident);

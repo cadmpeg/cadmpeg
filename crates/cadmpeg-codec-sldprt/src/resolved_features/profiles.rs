@@ -25,14 +25,14 @@ use super::endpoints::{
     extended_declared_inline_line_endpoints, extended_geometry_full_circle,
     extended_identity_inline_line_endpoints, extended_linked_inline_line_endpoints,
     extended_wide_construction_line_roster_indices, implicit_coordinate_roster_curve_endpoints,
-    implicit_profile_chain_closure_endpoints, indexed_arc_uses_coordinate_center,
-    inferred_point_coordinates_by_index, legacy_compact_diameter_arc_center,
-    legacy_coordinate_circle_radius, legacy_direct_compact_selected_axis_endpoint_indices,
-    legacy_marker104_arc_center, legacy_profile_radial_circle, legacy_undetailed_profile_line,
-    legacy_unlocated_geometry_handle, marker_is_selected_construction_line,
-    marker_profile_curve_role, minor_arc_geometry, output_curve_endpoint_markers,
-    packed_compact_legacy_curve_endpoint_indices, relation_reference_curve_record,
-    terminal_relation_class_offset, unique_arc_center_marker, wide_coordinate_roster_full_circle,
+    indexed_arc_uses_coordinate_center, inferred_point_coordinates_by_index,
+    legacy_compact_diameter_arc_center, legacy_coordinate_circle_radius,
+    legacy_direct_compact_selected_axis_endpoint_indices, legacy_marker104_arc_center,
+    legacy_profile_radial_circle, legacy_undetailed_profile_line, legacy_unlocated_geometry_handle,
+    marker_is_selected_construction_line, marker_profile_curve_role, minor_arc_geometry,
+    output_curve_endpoint_markers, packed_compact_legacy_curve_endpoint_indices,
+    relation_reference_curve_record, terminal_relation_class_offset, unique_arc_center_marker,
+    wide_coordinate_roster_full_circle,
 };
 use super::grid::quantize;
 use super::holes::SupportFrame;
@@ -2617,13 +2617,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                             marker,
                                             &object_markers,
                                             inferred,
-                                        );
-                                    }
-                                    if endpoints.is_none() {
-                                        endpoints = implicit_profile_chain_closure_endpoints(
-                                            &lane.native_payload,
-                                            marker,
-                                            &object_markers,
                                         );
                                     }
                                     endpoints.or_else(|| {

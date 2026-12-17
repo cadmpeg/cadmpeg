@@ -9924,6 +9924,53 @@ anchor = "and u32 `0`"
 value = 0
 
 [[record]]
+name = "scale_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "then its scale tail"
+size = 36
+endianness = "little"
+note = "Offsets from the end of the scale's `moPMarkRecord_c`. The scaled bodies follow the body count."
+
+[[record.field]]
+name = "lead_word"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "then its scale tail: a little-endian u32 (`0` or `1`)"
+
+[[record.field]]
+name = "factors"
+offset = 4
+type = "f64[3]"
+source = "spec"
+anchor = "three little-endian f64 scale factors"
+
+[[record.field]]
+name = "center"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "a little-endian u32 center word"
+note = "`0` is read as the centroid of the scaled bodies and `1` as the model origin. Both readings are assumed."
+
+[[record.field]]
+name = "zero"
+offset = 32
+type = "u16"
+source = "spec"
+anchor = "a little-endian u32 center word, u16 `0`"
+value = 0
+
+[[record.field]]
+name = "body_count"
+offset = 34
+type = "u16"
+source = "spec"
+anchor = "a little-endian u16 count *b* of scaled bodies"
+
+[[record]]
 
 name = "weldment_feature_own_bytes"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
@@ -15067,6 +15114,85 @@ type = "bytes[16]"
 source = "spec"
 anchor = "sixteen zero bytes at +104"
 
+[[record]]
+name = "draft_pull_normal_at_16"
+kind = "byte"
+section = "2"
+anchor = "When the eight-byte pad is absent, the bounds begin at +16 and the signed unit normal begins at +72."
+size = 96
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/drafts.rs"
+
+[[record.field]]
+name = "handles"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "handle pair `c7 cf ff ff c7 cf ff ff`"
+
+[[record.gap]]
+offset = 8
+size = 8
+note = "A zero u32 and a version word or a zero word. The pull does not use these bytes."
+
+[[record.field]]
+name = "bounds"
+offset = 16
+type = "f64[4]"
+source = "spec"
+anchor = "four f64 bounds `[-1,+1,+1,-1]` at +16"
+
+[[record.gap]]
+offset = 48
+size = 24
+note = "Bytes between the bounds and the normal. The pull does not use them."
+
+[[record.field]]
+name = "pull_direction"
+offset = 72
+type = "f64[3]"
+source = "spec"
+anchor = "signed unit normal at +72"
+
+[[record]]
+name = "draft_pull_normal_at_28"
+kind = "byte"
+section = "2"
+anchor = "When one extra zero u32 precedes the eight-byte pad, the bounds begin at +28 and the signed unit normal begins at +84."
+size = 108
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/drafts.rs"
+
+[[record.field]]
+name = "handles"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "handle pair `c7 cf ff ff c7 cf ff ff`"
+
+[[record.gap]]
+offset = 8
+size = 20
+note = "A zero u32, a version word or a zero word, one extra zero u32, and an eight-byte pad. The pull does not use these bytes."
+
+[[record.field]]
+name = "bounds"
+offset = 28
+type = "f64[4]"
+source = "spec"
+anchor = "four f64 bounds `[-1,+1,+1,-1]` at +28"
+
+[[record.gap]]
+offset = 60
+size = 24
+note = "Bytes between the bounds and the normal. The pull does not use them."
+
+[[record.field]]
+name = "pull_direction"
+offset = 84
+type = "f64[3]"
+source = "spec"
+anchor = "signed unit normal at +84"
 
 [[record]]
 name = "compact_line_reference_terminated_eight"

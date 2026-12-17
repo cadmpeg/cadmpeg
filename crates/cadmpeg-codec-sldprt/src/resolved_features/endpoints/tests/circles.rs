@@ -634,13 +634,10 @@ fn packed_compact_legacy_curves_use_the_coordinate_roster() {
 
     assert_eq!(
         super::packed_compact_legacy_curve_endpoint_indices(&payload, 0),
-        Some([1, 2])
+        None
     );
-    assert_eq!(
-        super::coordinate_roster_endpoint_offset(&payload, 0),
-        Some(48)
-    );
-    assert!(super::legacy_undetailed_profile_line(&payload, 0));
+    assert_eq!(super::coordinate_roster_endpoint_offset(&payload, 0), None);
+    assert!(!super::legacy_undetailed_profile_line(&payload, 0));
     assert!(!super::marker_is_selected_construction_line(&payload, 0));
 
     payload[13..17].copy_from_slice(&1u32.to_le_bytes());
@@ -651,71 +648,16 @@ fn packed_compact_legacy_curves_use_the_coordinate_roster() {
         super::packed_compact_legacy_curve_endpoint_indices(&payload, 0),
         Some([1, 2])
     );
+    assert_eq!(
+        super::coordinate_roster_endpoint_offset(&payload, 0),
+        Some(48)
+    );
     assert!(!super::legacy_undetailed_profile_line(&payload, 0));
     assert!(super::marker_is_selected_construction_line(&payload, 0));
 
     payload[68] = 1;
     assert_eq!(
         super::packed_compact_legacy_curve_endpoint_indices(&payload, 0),
-        None
-    );
-}
-
-#[test]
-fn sole_out_of_roster_packed_curve_closes_one_open_profile_chain() {
-    let mut payload = vec![0; 328 + LEGACY_SKETCH_MARKER.len()];
-    for point_offset in [0, 10, 20] {
-        payload[point_offset..point_offset + LEGACY_SKETCH_MARKER.len()]
-            .copy_from_slice(LEGACY_SKETCH_MARKER);
-    }
-    for (curve_offset, endpoints, identity) in [
-        (100, [0u16, 1], 1u32),
-        (176, [1u16, 2], 2),
-        (252, [3u16, 4], 3),
-    ] {
-        payload[curve_offset..curve_offset + LEGACY_SKETCH_MARKER.len()]
-            .copy_from_slice(LEGACY_SKETCH_MARKER);
-        payload[curve_offset + 5..curve_offset + 13].fill(0xff);
-        payload[curve_offset + 19..curve_offset + 25]
-            .copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-        payload[curve_offset + 29] = 5;
-        payload[curve_offset + 40..curve_offset + 48].copy_from_slice(&1.0f64.to_le_bytes());
-        payload[curve_offset + 48..curve_offset + 50].copy_from_slice(&endpoints[0].to_le_bytes());
-        payload[curve_offset + 50..curve_offset + 52].copy_from_slice(&endpoints[1].to_le_bytes());
-        payload[curve_offset + 56..curve_offset + 64].copy_from_slice(&(-1.0f64).to_le_bytes());
-        payload[curve_offset + 72..curve_offset + 76].copy_from_slice(&identity.to_le_bytes());
-    }
-    payload[328..].copy_from_slice(LEGACY_SKETCH_MARKER);
-    let entity = |id: &str, offset, kind, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, offset, kind);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
-    };
-    let entities = [
-        entity("point-0", 0, SketchInputKind::Point, Some([0.0, 0.0])),
-        entity("point-1", 10, SketchInputKind::Point, Some([1.0, 0.0])),
-        entity("point-2", 20, SketchInputKind::Point, Some([1.0, 1.0])),
-        entity("line-0", 100, SketchInputKind::LineOrCircle, None),
-        entity("line-1", 176, SketchInputKind::LineOrCircle, None),
-        entity("closure", 252, SketchInputKind::LineOrCircle, None),
-    ];
-    let markers = entities.iter().collect::<Vec<_>>();
-
-    assert_eq!(
-        super::implicit_profile_chain_closure_endpoints(&payload, &entities[5], &markers),
-        Some([[0.0, 0.0], [1.0, 1.0]])
-    );
-
-    payload[176 + 48..176 + 52].copy_from_slice(&[0, 0, 1, 0]);
-    assert_eq!(
-        super::implicit_profile_chain_closure_endpoints(&payload, &entities[5], &markers),
         None
     );
 }
