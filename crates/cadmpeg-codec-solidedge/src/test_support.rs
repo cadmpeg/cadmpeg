@@ -852,10 +852,13 @@ pub(crate) fn extent_document(
     feature_with_groups(body, extra, &EXTENT_CLASSES)
 }
 
+/// A feature of `count` profiles. Profile `broken` has a frame without a
+/// normal, which does not read.
 pub(crate) fn multi_profile_extent_document(
     function: &str,
     count: usize,
     duplicate: bool,
+    broken: Option<usize>,
     profile_side: Slot,
     depth: Slot,
 ) -> Vec<u8> {
@@ -888,6 +891,14 @@ pub(crate) fn multi_profile_extent_with_side(
         };
         let at = end + 72 + 20 * index;
         body[at..at + 4].copy_from_slice(&profile.to_le_bytes());
+        let frame = ProfileFrame {
+            normal: if broken == Some(index) {
+                [0.0; 3]
+            } else {
+                frame.normal
+            },
+            ..frame
+        };
         extra.extend(profile_group(
             set,
             &frame,
