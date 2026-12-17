@@ -1462,6 +1462,13 @@ Parsed by:
 | 280 | 8 | `depth` | `f64` | little | spec | \| 280 \| `f64` finite depth in metres \| |
 | 288 | 24 | `direction` | `f64[3]` | little | spec | \| 288 \| three `f64` direction components \| |
 
+Unstated regions:
+
+- `0..200` (200 B): Function parameters before the limiting vertex.
+- `204..228` (24 B): Parameter slot framing.
+- `232..280` (48 B): Parameter slots between the plane and the depth.
+- `312..360` (48 B): Trailing parameter slots.
+
 ## `between_planes_slots`
 
 Spec §6.2 · layout: byte offsets · size: 300 B
