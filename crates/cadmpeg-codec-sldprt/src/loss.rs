@@ -848,6 +848,10 @@ pub(crate) enum SldprtLossCode {
     /// Pattern seeds named by the copy identities of their faces. The roster
     /// can lack seeds and can name features that are not seeds.
     DesignPatternSeedsFromCopies,
+    /// Pattern seeds named by the hops that the copy faces wrap, where a copy
+    /// face names a producer that no single earlier history record carries:
+    /// the roster omits that entry.
+    DesignPatternSeedsPartlyNamed,
     /// Circular patterns whose stored copies contradict the axis that their
     /// objects state: the axis keeps its reference and no value.
     DesignPatternAxisContradicted,
@@ -1310,6 +1314,7 @@ impl SldprtLossCode {
             Self::DesignHolePositionsWitnessed => "design.hole-positions-witnessed",
             Self::DesignHolePointTypeAssumed => "design.hole-point-type-assumed",
             Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
+            Self::DesignPatternSeedsPartlyNamed => "design.pattern-seeds-partly-named",
             Self::DesignPatternAxisContradicted => "design.pattern-axis-contradicted",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
@@ -1633,6 +1638,7 @@ impl SldprtLossCode {
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
+            | Self::DesignPatternSeedsPartlyNamed
             | Self::DesignPatternAxisContradicted
             | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
@@ -1826,6 +1832,7 @@ impl SldprtLossCode {
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
+            | Self::DesignPatternSeedsPartlyNamed
             | Self::DesignPatternAxisContradicted
             | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
@@ -2501,6 +2508,7 @@ mod tests {
                 "design.hole-positions-witnessed",
                 "design.hole-point-type-assumed",
                 "design.pattern-seeds-from-copies",
+                "design.pattern-seeds-partly-named",
                 "design.pattern-axis-contradicted",
                 "design.scale-center-assumed",
                 "design.extrude-sketch-empty",

@@ -41,7 +41,7 @@ mod copies;
 fn pattern_wraps(class: &str) -> Option<&'static [(u32, usize)]> {
     match class {
         "moLPattern_c" => Some(&[(57, 2)]),
-        "moCirPattern_c" => Some(&[(52, 1), (124, 2)]),
+        "moCirPattern_c" => Some(&copies::COPY_HOPS[..]),
         "moMirrorPattern_c" => Some(&[(59, 0), (132, 1)]),
         _ => None,
     }
@@ -159,7 +159,8 @@ impl Reader<'_> {
     }
 
     /// The features that the seed list of the pattern holds, else the ones
-    /// that its copy faces repeat, else the ones that its other records name.
+    /// that its record states, else the ones that its copy faces repeat, else
+    /// the ones that its copy identities name.
     fn seeds(&mut self, operands: &PatternOperands<'_>) -> OrderedSelection {
         let context = self.context;
         let current = self.feature.id.clone();
@@ -203,17 +204,6 @@ impl Reader<'_> {
                 seed.or_else(|| native_seed(&lane.id, list.at, slot, name.as_deref()))
             });
             picks::named(seeds)
-        } else if let Some(faces) = self.copied_face_seeds() {
-            picks::named(faces.into_iter().map(Some))
-        } else if let Some(seed) = one(&operands.seeds) {
-            if let Some(sources) = self.record.properties.get("Seeds") {
-                let selected = sources.trim().parse::<u32>().ok();
-                if !matches!((selected, seed.source_value()), (Some(stated), Some(selected)) if stated == selected)
-                {
-                    self.configuration_conflict();
-                }
-            }
-            picks::named(std::iter::once(result(seed)))
         } else if let Some(sources) = self.record.properties.get("Seeds") {
             let seeds = sources.split(',').map(str::trim).map(|source| {
                 let record = source.parse::<u32>().ok().and_then(|id| {
@@ -242,6 +232,20 @@ impl Reader<'_> {
                 picks::text(source, None)
             });
             picks::named(seeds)
+        } else if let Some((faces, partly)) = self.copy_face_seeds() {
+            if partly {
+                self.out.partly_named_seeds.push(self.feature.id.clone());
+            }
+            picks::named(faces.into_iter().map(Some))
+        } else if let Some(seed) = one(&operands.seeds) {
+            if let Some(sources) = self.record.properties.get("Seeds") {
+                let selected = sources.trim().parse::<u32>().ok();
+                if !matches!((selected, seed.source_value()), (Some(stated), Some(selected)) if stated == selected)
+                {
+                    self.configuration_conflict();
+                }
+            }
+            picks::named(std::iter::once(result(seed)))
         } else if operands.copied_seeds.is_empty() {
             None
         } else {
@@ -258,10 +262,11 @@ impl Reader<'_> {
     }
 
     /// The features whose faces this pattern's copy faces repeat, in the
-    /// order those faces first name them. Empty when no copy face names an
-    /// earlier feature. The archive list wins where the walk read it; this
-    /// roster is the one the copy faces store when the walk did not.
-    fn copied_face_seeds(&self) -> Option<Vec<Picked>> {
+    /// order those faces first name them, with whether a copy face names a
+    /// producer that supplies no seed. `None` when no copy face names an
+    /// earlier feature. A roster that the seed list or the record states wins
+    /// over this one.
+    fn copy_face_seeds(&self) -> Option<(Vec<Picked>, bool)> {
         let source = self.record.source_value()?;
         let wraps = pattern_wraps(self.record.input_class.as_deref()?)?;
         let current = &self.feature.id;
@@ -274,16 +279,21 @@ impl Reader<'_> {
                 producers.push(producer);
             }
         }
-        let seeds = producers
-            .into_iter()
-            .filter_map(|producer| {
-                let feature = self.context.names.producer_feature(producer)?.clone();
-                self.context
-                    .precedes(&feature, current)
-                    .then(|| pick(PickTarget::FeatureResult(feature)))
-            })
-            .collect::<Vec<_>>();
-        (!seeds.is_empty()).then_some(seeds)
+        let mut partly = false;
+        let mut seeds = Vec::new();
+        for producer in producers {
+            let named = self
+                .context
+                .names
+                .producer_feature(producer)
+                .cloned()
+                .filter(|feature| self.context.precedes(feature, current));
+            match named {
+                Some(feature) => seeds.push(pick(PickTarget::FeatureResult(feature))),
+                None => partly = true,
+            }
+        }
+        (!seeds.is_empty()).then_some((seeds, partly))
     }
 
     fn linear_run(
