@@ -736,6 +736,86 @@ fn a_plane_trailer_holds_a_block_definition_identity_before_six_or_eight_zero_by
     }
 }
 
+/// A long plane trailer with `hops` first-list hops, then `end`.
+fn long_trailer_ending(hops: &[u16], end: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0, 0, 0];
+    bytes.extend_from_slice(&3_u32.to_le_bytes());
+    bytes.extend_from_slice(&(-1_i32).to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&101_u32.to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&u16::try_from(hops.len()).expect("hop count").to_le_bytes());
+    for hop in hops {
+        bytes.extend_from_slice(&hop.to_le_bytes());
+    }
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(end);
+    bytes
+}
+
+/// Reads an unpadded long plane trailer. The padded helper cannot see the end of the stream.
+fn read_unpadded_plane_trailer(bytes: &[u8]) -> (Result<(), Stop>, usize) {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(11000));
+    (planetrailer(&mut reader, false), reader.p)
+}
+
+#[test]
+fn a_plane_trailer_closing_back_reference_can_be_the_last_bytes_of_the_stream() {
+    let pointer = 0x0231_u16.to_le_bytes();
+    let mut followed_by_zeros = pointer.to_vec();
+    followed_by_zeros.extend_from_slice(&[0; 4]);
+    for end in [&pointer[..], &followed_by_zeros[..]] {
+        let bytes = long_trailer_ending(&[], end);
+        assert_eq!(
+            read_unpadded_plane_trailer(&bytes),
+            (Ok(()), bytes.len()),
+            "{end:?}"
+        );
+    }
+}
+
+#[test]
+fn a_plane_trailer_closing_back_reference_can_stand_before_the_next_object() {
+    let mut end = 0x0231_u16.to_le_bytes().to_vec();
+    end.extend_from_slice(NEXT_DECLARATION);
+    let bytes = long_trailer_ending(&[], &end);
+    assert_eq!(
+        read_unpadded_plane_trailer(&bytes),
+        (Ok(()), bytes.len() - NEXT_DECLARATION.len())
+    );
+}
+
+#[test]
+fn a_plane_trailer_closing_back_reference_stops_when_the_stream_does_not_end_there() {
+    let bytes = long_trailer_ending(&[], &[0x31, 0x02, 0x11, 0x22, 0x33, 0x44]);
+    assert!(matches!(
+        read_unpadded_plane_trailer(&bytes).0,
+        Err(Stop::Bad(_))
+    ));
+    let mut end = 0x0231_u16.to_le_bytes().to_vec();
+    end.extend_from_slice(&[0; 4]);
+    end.extend_from_slice(NEXT_DECLARATION);
+    let bytes = long_trailer_ending(&[], &end);
+    assert!(matches!(
+        read_unpadded_plane_trailer(&bytes).0,
+        Err(Stop::Bad(_))
+    ));
+}
+
+#[test]
+fn a_plane_trailer_with_a_hop_does_not_close_at_the_stream_end() {
+    let mut end = 0x0231_u16.to_le_bytes().to_vec();
+    end.extend_from_slice(&[0; 4]);
+    let bytes = long_trailer_ending(&[0x0231], &end);
+    assert!(matches!(
+        read_unpadded_plane_trailer(&bytes).0,
+        Err(Stop::Bad(_))
+    ));
+}
+
 #[test]
 fn a_plane_trailer_with_a_block_definition_identity_and_another_zero_run_stops() {
     for zeros in [4, 7] {
