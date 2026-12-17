@@ -45,7 +45,7 @@ pub(super) fn project(
         .filter_map(|source| assignment(source, parameters))
         .collect();
     let (variables, barriers) = variables(sources, parameters, &assignments);
-    let position = positions(sources, parameters);
+    let position = positions(sources);
     let mut texts = Vec::new();
     let projected = parameters
         .iter()
@@ -93,13 +93,15 @@ fn assigned(parameter: &Parameter) -> bool {
 /// The captured variable table is the list of the scope's variables. It also
 /// holds the variables that features assign, so such a variable takes its row
 /// there. Without a table the assignments are the list, in feature order.
-fn positions<'a>(
-    sources: &'a Sources<'_>,
-    parameters: &'a [Parameter],
-) -> impl Fn(&Parameter) -> Option<usize> + 'a {
+fn positions<'a>(sources: &'a Sources<'_>) -> impl Fn(&Parameter) -> Option<usize> + 'a {
     let mut uses: BTreeMap<&str, usize> = BTreeMap::new();
-    for parameter in parameters.iter().filter(|parameter| assigned(parameter)) {
-        *uses.entry(parameter.name.as_str()).or_default() += 1;
+    for source in sources.features.iter().filter(|source| {
+        source.kind() == Some("assignVariable")
+            && super::super::suppression(source.record) == Ok(false)
+    }) {
+        if let Some(name) = source.tag("name") {
+            *uses.entry(name).or_default() += 1;
+        }
     }
     move |parameter| {
         if sources.variable_rows.is_empty() || !assigned(parameter) {

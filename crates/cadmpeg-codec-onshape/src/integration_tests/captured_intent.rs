@@ -767,6 +767,60 @@ fn assigned_variables_take_their_row_of_the_captured_variable_table() {
 }
 
 #[test]
+fn repeated_assignments_have_no_captured_variable_table_position() {
+    let bytes = edit_members(&fixture("plate-fillet"), |members| {
+        let mut features: Value =
+            json::from_slice(members.get("partstudios/studio/features.json").unwrap()).unwrap();
+        let assignment = |id: &str| {
+            json!({
+                "featureId": id, "featureType": "assignVariable", "suppressed": false,
+                "parameters": [
+                    {"parameterId": "mode", "value": "ASSIGNED"},
+                    {"parameterId": "variableType", "value": "LENGTH"},
+                    {"parameterId": "name", "value": "x"},
+                    {"parameterId": "lengthValue", "expression": "9 mm"}
+                ]
+            })
+        };
+        features["features"] = json!([
+            {"featureId": "extrude1", "featureType": "extrude", "parameters": []},
+            {"featureId": "extrude2", "featureType": "extrude", "parameters": []},
+            assignment("id1"),
+            assignment("id2")
+        ]);
+        members.insert(
+            "partstudios/studio/features.json".into(),
+            json::to_vec(&features).unwrap(),
+        );
+        members.insert(
+            "partstudios/studio/variables.json".into(),
+            json::to_vec(&json!({"variables": [
+                {"name": "a", "type": "LENGTH", "value": 0.009, "expression": "9 mm"},
+                {"name": "x", "type": "LENGTH", "value": 0.009, "expression": "9 mm"}
+            ]}))
+            .unwrap(),
+        );
+    });
+    let result = review::decode(&bytes);
+    let mut variables: Vec<_> = result
+        .ir()
+        .design
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.owner.is_none())
+        .map(|parameter| {
+            (
+                parameter.name.as_ref().unwrap().as_str(),
+                parameter.position,
+            )
+        })
+        .collect();
+    variables.sort();
+    assert_eq!(variables, [("a", Some(0)), ("x", None)]);
+    review::validate(result);
+}
+
+#[test]
 fn region_refuses_construction_boundary_tangent_ambiguity_and_overlapping_interiors() {
     // 1. Construction geometry selected as a physical boundary must refuse.
     let constr = review::edit(
