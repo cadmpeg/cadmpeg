@@ -1332,6 +1332,19 @@ fn helper_records_are_open_records_and_helper_point_types() {
         sample.payload[point_type..point_type + 2].copy_from_slice(&kind.to_le_bytes());
         assert_eq!(helper(&sample.payload, sample.points[1]), expected);
     }
+    sample.payload[point_type..point_type + 2].copy_from_slice(&0u16.to_le_bytes());
+    sample.payload[sample.points[1] + 37] = 0;
+    assert_eq!(
+        helper(&sample.payload, sample.points[1]),
+        Some(Helper::SelectorZero)
+    );
+    sample.payload[point_type..point_type + 2].copy_from_slice(&2u16.to_le_bytes());
+    assert_eq!(
+        helper(&sample.payload, sample.points[1]),
+        Some(Helper::Stated)
+    );
+    sample.payload[sample.line + 37] = 0;
+    assert_eq!(helper(&sample.payload, sample.line), None);
     sample.payload[sample.points[0] + 37] = 5;
     assert_eq!(
         helper(&sample.payload, sample.points[0]),

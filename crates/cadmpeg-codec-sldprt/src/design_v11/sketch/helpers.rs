@@ -225,6 +225,10 @@ pub(in crate::design_v11) struct Helpers {
     /// text record and any other helper are not curves, so an operation that
     /// takes open curves does not keep them.
     pub(in crate::design_v11) curves: HashSet<SketchEntityId>,
+    /// Point records of selector 0 and point type 0
+    /// ([`Helper::SelectorZero`]). They leave even where a curve that stays
+    /// ends or centres on them.
+    pub(in crate::design_v11) selector_zero: HashSet<SketchEntityId>,
     /// The points the decoder derived whose roles are all on those helper
     /// curves.
     pub(in crate::design_v11) derived: Vec<SketchEntityId>,
@@ -294,6 +298,11 @@ pub(super) fn sketch_helpers<'a>(
         })
         .map(|entity| entity.id().clone())
         .collect();
+    let selector_zero = helpers
+        .iter()
+        .filter(|entity| matches!(entity.helper, Some(Helper::SelectorZero)))
+        .map(|entity| entity.id().clone())
+        .collect();
     let curves = records.iter().collect::<HashSet<_>>();
     let derived = derived
         .filter(|point| {
@@ -307,6 +316,7 @@ pub(super) fn sketch_helpers<'a>(
         records,
         point_types,
         curves: helper_curves,
+        selector_zero,
         derived,
         relations,
     }
@@ -321,7 +331,8 @@ fn bare(relation: &SketchRelation<Planar>) -> bool {
 /// nothing else in it names, the relations of `helpers.relations` that name
 /// only entities left out, and the roles on those entities. A helper stays
 /// where a relation still names it, where it holds a role on a curve that
-/// stays, for a point record of type 6 or 8 where an operation that keeps
+/// stays, except a point record of selector 0 and point type 0, which leaves
+/// even then, for a point record of type 6 or 8 where an operation that keeps
 /// the type picks its sketch as a whole ([`keeps`]), and for a line, arc or
 /// circle record where an operation that can take open profile curves picks
 /// its sketch as a whole ([`takes_open_curves`]). The entities and the
@@ -384,6 +395,11 @@ pub(in crate::design_v11) fn leave_out(
         .iter()
         .map(SketchEntityId::as_str)
         .collect::<HashSet<_>>();
+    let selector_zero = helpers
+        .selector_zero
+        .iter()
+        .map(SketchEntityId::as_str)
+        .collect::<HashSet<_>>();
     let point_types = helpers
         .point_types
         .iter()
@@ -436,6 +452,7 @@ pub(in crate::design_v11) fn leave_out(
         for entity in &design.sketch_entities {
             let id = entity.id.as_str();
             if gone.contains(id)
+                && !selector_zero.contains(id)
                 && entity
                     .roles
                     .iter()
@@ -740,6 +757,7 @@ mod tests {
             records: vec![entity_id("helper-a"), entity_id("helper-b")],
             point_types: Vec::new(),
             curves: HashSet::new(),
+            selector_zero: HashSet::new(),
             derived: Vec::new(),
             relations: vec![relation_id("only-a"), relation_id("b-and-kept")],
         };
@@ -944,12 +962,72 @@ mod tests {
             records: vec![entity_id("helper")],
             point_types: Vec::new(),
             curves: HashSet::new(),
+            selector_zero: HashSet::new(),
             derived: Vec::new(),
             relations: Vec::new(),
         };
         let (entities, _) = leave_out(&mut design, &helpers);
         assert!(entities.is_empty());
         assert_eq!(design.sketch_entities.len(), 2);
+    }
+
+    /// A point record of selector 0 and point type 0 leaves even where a
+    /// curve that stays ends on it. A stated helper with that role stays.
+    #[test]
+    fn a_selector_zero_point_leaves_where_a_curve_ends_on_it() {
+        let mut design = Design::default();
+        let end = || EntityRole {
+            of: entity_id("curve"),
+            role: DefiningRole::End,
+        };
+        design.sketch_entities = vec![
+            point("curve", Vec::new()),
+            point("stated", vec![end()]),
+            point("selector-zero", vec![end()]),
+        ];
+        let helpers = Helpers {
+            records: vec![entity_id("stated"), entity_id("selector-zero")],
+            point_types: Vec::new(),
+            curves: HashSet::new(),
+            selector_zero: HashSet::from([entity_id("selector-zero")]),
+            derived: Vec::new(),
+            relations: Vec::new(),
+        };
+        let (entities, _) = leave_out(&mut design, &helpers);
+        assert_eq!(entities, [entity_id("selector-zero")]);
+        let kept = design
+            .sketch_entities
+            .iter()
+            .map(|entity| entity.id.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(kept, [entity_id("curve"), entity_id("stated")]);
+    }
+
+    /// A selector-0 point record is a helper the sketch can leave out. A
+    /// relation with a value names it, so it stays.
+    #[test]
+    fn a_selector_zero_point_record_stays_when_a_relation_names_it() {
+        let geometry = SketchGeometry::try_from(Geometry::Point {
+            position: Point2::new(0.0, 0.0),
+        })
+        .unwrap();
+        let mut record = read::SketchEntity::new(entity_id("selector-zero"), sketch(), geometry);
+        record.helper = Some(Helper::SelectorZero);
+        let curve = line("curve", [0.0, 0.0], [10.0, 0.0]);
+        let helpers = sketch_helpers(&[&record, &curve], std::iter::empty(), &HashSet::new(), &[]);
+        assert_eq!(helpers.records, [entity_id("selector-zero")]);
+        assert_eq!(
+            helpers.selector_zero,
+            HashSet::from([entity_id("selector-zero")])
+        );
+        let helpers = sketch_helpers(
+            &[&record, &curve],
+            std::iter::empty(),
+            &HashSet::new(),
+            &[distance("selector-zero", "curve")],
+        );
+        assert!(helpers.records.is_empty());
+        assert!(helpers.selector_zero.is_empty());
     }
 
     /// A hole that picks `sketch` as a whole, with the center source that a
@@ -1201,6 +1279,7 @@ mod tests {
             records: vec![entity_id("helper-curve")],
             point_types: Vec::new(),
             curves: HashSet::new(),
+            selector_zero: HashSet::new(),
             derived: vec![entity_id("derived")],
             relations: vec![relation_id("curve-and-kept")],
         };
@@ -1300,6 +1379,7 @@ mod tests {
             ],
             point_types: Vec::new(),
             curves: HashSet::from([entity_id("helper-line")]),
+            selector_zero: HashSet::new(),
             derived: Vec::new(),
             relations: Vec::new(),
         };

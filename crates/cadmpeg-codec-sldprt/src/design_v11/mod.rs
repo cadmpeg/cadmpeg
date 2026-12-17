@@ -169,10 +169,12 @@ fn sketch_helper_left_out_note(
     SldprtLossCode::DesignSketchHelperLeftOut.note(format!(
         "{} sketch points, curves and text records that state a helper (a text's record, \
          a point record with selector bit 0 set, a line, arc or circle record of selector \
-         1, 5 or 13, or a point record of type 2, 6, 8 or 19), or that the decoder derived \
-         on such a record, leave the design, as no profile loop, feature or name and no \
-         relation with a value names them and no curve that stays ends or centres on them, \
-         with the {} native relations without a value that name only them: {}",
+         1, 5 or 13, a point record of type 2, 6, 8 or 19, or a point record of selector 0 \
+         and point type 0), or that the decoder derived on such a record, leave the design. \
+         A point record of selector 0 and point type 0 leaves even where a curve that stays \
+         ends or centres on it. Every other helper leaves as no profile loop, feature or \
+         name and no relation with a value names it and no curve that stays ends or centres \
+         on it, with the {} native relations without a value that name only them: {}",
         left_out.len(),
         relations.len(),
         typed::listed(left_out.iter().map(|id| id.as_str().to_owned())),

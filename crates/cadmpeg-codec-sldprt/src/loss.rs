@@ -882,15 +882,17 @@ pub(crate) enum SldprtLossCode {
     DesignSketchRelationSinglePoint,
     /// Sketch points, curves and text records that state a helper (a text's
     /// record, a point record with selector bit 0 set, a line, arc or circle
-    /// record of selector 1, 5 or 13, or a point record of type 2, 6, 8 or
-    /// 19), and the points the decoder derived on such records, that the
-    /// design leaves out: no profile loop uses them, no feature or name names
-    /// them, every relation that names them has no value and names only
-    /// helpers that leave, and no curve that stays ends or centres on them. A
-    /// point of type 6 or 8 also stays where an operation that keeps the type
-    /// picks its whole sketch, and a helper curve where a rib, a sweep, a
-    /// sheet metal flange or an operation with a thin-wall or sheet result
-    /// does.
+    /// record of selector 1, 5 or 13, a point record of type 2, 6, 8 or 19,
+    /// or a point record of selector 0 and point type 0), and the points the
+    /// decoder derived on such records, that the design leaves out. A point
+    /// record of selector 0 and point type 0 leaves even where a curve that
+    /// stays ends or centres on it. Every other helper leaves where no
+    /// profile loop uses it, no feature or name names it, every relation that
+    /// names it has no value and names only helpers that leave, and no curve
+    /// that stays ends or centres on it. A point of type 6 or 8 also stays
+    /// where an operation that keeps the type picks its whole sketch, and a
+    /// helper curve where a rib, a sweep, a sheet metal flange or an
+    /// operation with a thin-wall or sheet result does.
     DesignSketchHelperLeftOut,
     /// Sketch curves that repeat a curve record of the same sketch: a state
     /// `0` record that repeats a state `1` curve record, where the design
