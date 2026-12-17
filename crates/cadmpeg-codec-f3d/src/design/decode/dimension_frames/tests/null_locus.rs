@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 const REGISTERED: NullLocus = NullLocus(AssetSettingsRegistration::Record(4));
 const OTHER: NullLocus = NullLocus(AssetSettingsRegistration::Record(5));
 /// A registration that names a record the stream also types as sketch geometry.
-const GEOMETRY: NullLocus = NullLocus(AssetSettingsRegistration::Record(354));
+const GEOMETRY: NullLocus = NullLocus(AssetSettingsRegistration::Record(360));
 
 #[test]
 fn the_null_locus_names_record_zero_and_the_registered_settings_record() {
@@ -62,6 +62,14 @@ fn annotation_frame(null_slot: u32) -> Vec<u8> {
 }
 
 fn parse_annotation(bytes: &[u8], null_locus: NullLocus) -> Option<Vec<Option<u32>>> {
+    parse_annotation_with_geometry(bytes, null_locus, &HashSet::from([354, 376]))
+}
+
+fn parse_annotation_with_geometry(
+    bytes: &[u8],
+    null_locus: NullLocus,
+    geometry_indices: &HashSet<u32>,
+) -> Option<Vec<Option<u32>>> {
     parse_dimension_annotation_frame(
         bytes,
         0,
@@ -69,7 +77,7 @@ fn parse_annotation(bytes: &[u8], null_locus: NullLocus) -> Option<Vec<Option<u3
         None,
         &HashMap::from([(390, 391)]),
         FrameReferences {
-            geometry_indices: &HashSet::from([354, 376]),
+            geometry_indices,
             sketch_entities: &HashSet::from([201]),
             null_locus,
         },
@@ -104,14 +112,14 @@ fn an_annotation_frame_reads_the_registered_settings_record_as_its_null_locus() 
 
 #[test]
 fn an_annotation_operand_that_stores_registered_geometry_stays_geometry() {
-    let stored = annotation_frame(354);
+    let geometry = HashSet::from([354, 360, 376]);
+    let stored = annotation_frame(360);
+    let parse = |null_locus| parse_annotation_with_geometry(&stored, null_locus, &geometry);
+    assert_eq!(parse(GEOMETRY), parse(UNREGISTERED));
+    assert_ne!(parse(GEOMETRY), Some(vec![None, Some(354), Some(376)]));
     assert_eq!(
-        parse_annotation(&stored, GEOMETRY),
-        parse_annotation(&stored, UNREGISTERED)
-    );
-    assert_ne!(
-        parse_annotation(&stored, GEOMETRY),
-        Some(vec![None, Some(354), Some(376)])
+        parse_annotation_with_geometry(&annotation_frame(360), REGISTERED, &geometry),
+        parse(UNREGISTERED)
     );
 }
 
