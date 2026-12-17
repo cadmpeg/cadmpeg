@@ -4031,6 +4031,30 @@ pub(crate) mod draft_declared_neutral_frame {
     pub(crate) const ZERO_TAIL: usize = 104;
 }
 
+/// Byte offsets for the `draft_pull_normal_at_16` record.
+///
+/// Spec §2. Record length 96 B.
+pub(crate) mod draft_pull_normal_at_16 {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 96;
+    /// Offset of `bounds` (`f64[4]`, little-endian). Spec §2.
+    pub(crate) const BOUNDS: usize = 16;
+    /// Offset of `pull_direction` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const PULL_DIRECTION: usize = 72;
+}
+
+/// Byte offsets for the `draft_pull_normal_at_28` record.
+///
+/// Spec §2. Record length 108 B.
+pub(crate) mod draft_pull_normal_at_28 {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 108;
+    /// Offset of `bounds` (`f64[4]`, little-endian). Spec §2.
+    pub(crate) const BOUNDS: usize = 28;
+    /// Offset of `pull_direction` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const PULL_DIRECTION: usize = 84;
+}
+
 /// Byte offsets for the `relation_handle_cell_narrow` record.
 ///
 /// Spec §2. Record length 12 B.

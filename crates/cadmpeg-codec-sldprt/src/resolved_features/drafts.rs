@@ -30,7 +30,9 @@ const MAX_PATH_CELLS: usize = 65;
 
 #[derive(Clone, Debug)]
 pub(crate) struct DraftOperands {
-    pub(crate) anchor: DraftAnchor,
+    /// The neutral plane or the parting element, when that record parses.
+    /// A pull-normal alignment stores the direction and leaves this absent.
+    pub(crate) anchor: Option<DraftAnchor>,
     pub(crate) faces: Vec<Vec<FeatureInputComponentPathEntry>>,
     pub(crate) pull_direction: UnitVector3,
     /// Whether the roles come from the addressed wrapper order alone, which
@@ -49,7 +51,11 @@ fn same_draft_operands(left: &DraftOperands, right: &DraftOperands) -> bool {
     let left_direction = left.pull_direction.as_raw();
     let right_direction = right.pull_direction.as_raw();
     left.roles_assumed == right.roles_assumed
-        && same_draft_anchor(&left.anchor, &right.anchor)
+        && match (&left.anchor, &right.anchor) {
+            (Some(left), Some(right)) => same_draft_anchor(left, right),
+            (None, None) => true,
+            _ => false,
+        }
         && left.faces.len() == right.faces.len()
         && left
             .faces
@@ -78,7 +84,81 @@ fn draft_operands(
     if let Some(operands) = addressed_neutral_operands(lane, object_start, object_end) {
         return Ok(Some(operands));
     }
-    compact_parting_line_draft_operands(lane, object_start, object_end)
+    if let Some(operands) = compact_parting_line_draft_operands(lane, object_start, object_end)? {
+        return Ok(Some(operands));
+    }
+    Ok(sentinel_pull_operands(
+        &lane.native_payload,
+        object_start,
+        object_end,
+    ))
+}
+
+/// The pull of one sentinel alignment, when the interval holds exactly one.
+fn sentinel_pull_operands(payload: &[u8], start: usize, end: usize) -> Option<DraftOperands> {
+    Some(DraftOperands {
+        anchor: None,
+        faces: Vec::new(),
+        pull_direction: sentinel_pull_direction(payload, start, end)?,
+        roles_assumed: false,
+    })
+}
+
+/// The signed unit normal 56 bytes after sentinel bounds at +16 or +28.
+///
+/// More than one parsed alignment in the interval reads none.
+fn sentinel_pull_direction(payload: &[u8], start: usize, end: usize) -> Option<UnitVector3> {
+    use crate::layout::draft_pull_normal_at_16 as at_16;
+    use crate::layout::draft_pull_normal_at_28 as at_28;
+    const HANDLES: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
+    let alignments = [
+        (at_16::LEN, at_16::BOUNDS, at_16::PULL_DIRECTION),
+        (at_28::LEN, at_28::BOUNDS, at_28::PULL_DIRECTION),
+    ];
+    let last = end
+        .checked_sub(HANDLES.len())
+        .filter(|last| *last >= start)?;
+    let mut direction = None;
+    for offset in start..=last {
+        if payload.get(offset..offset.checked_add(HANDLES.len())?) != Some(HANDLES.as_slice()) {
+            continue;
+        }
+        for (len, bounds, pull) in alignments {
+            let Some(normal) = sentinel_normal_at(payload, offset, len, bounds, pull, end) else {
+                continue;
+            };
+            if direction.replace(normal).is_some() {
+                return None;
+            }
+        }
+    }
+    direction
+}
+
+fn sentinel_normal_at(
+    payload: &[u8],
+    handle: usize,
+    len: usize,
+    bounds: usize,
+    pull: usize,
+    end: usize,
+) -> Option<UnitVector3> {
+    let frame_end = handle.checked_add(len)?;
+    if frame_end > end {
+        return None;
+    }
+    let frame = payload.get(handle..frame_end)?;
+    for (index, expected) in [-1.0, 1.0, 1.0, -1.0].into_iter().enumerate() {
+        if View::f64_le_at(frame, bounds + index * 8)? != expected {
+            return None;
+        }
+    }
+    let vector = Vector3::new(
+        View::f64_le_at(frame, pull)?,
+        View::f64_le_at(frame, pull + 8)?,
+        View::f64_le_at(frame, pull + 16)?,
+    );
+    UnitVector3::new(vector).map(without_rounding)
 }
 
 fn addressed_neutral_operands(
@@ -165,7 +245,7 @@ fn addressed_neutral_operands(
         }
     }
     Some(DraftOperands {
-        anchor: DraftAnchor::NeutralPlane(neutral.clone()),
+        anchor: Some(DraftAnchor::NeutralPlane(neutral.clone())),
         faces,
         pull_direction: direction?,
         roles_assumed: true,
@@ -223,7 +303,7 @@ fn declared_draft_operands(
             }
         }
         (!faces.is_empty()).then_some(DraftOperands {
-            anchor: DraftAnchor::NeutralPlane(neutral_plane),
+            anchor: Some(DraftAnchor::NeutralPlane(neutral_plane)),
             roles_assumed: false,
             faces,
             pull_direction,
@@ -309,7 +389,7 @@ fn compact_parting_line_draft_operands(
         return Ok(None);
     };
     Ok((!faces.is_empty()).then_some(DraftOperands {
-        anchor: DraftAnchor::PartingTool(parting_paths),
+        anchor: Some(DraftAnchor::PartingTool(parting_paths)),
         roles_assumed: false,
         faces,
         pull_direction,
@@ -840,7 +920,9 @@ mod tests {
         let operands = draft_operands(&feature, &lane, object_start, object_end)
             .expect("draft parse")
             .expect("compact parting-line draft operands");
-        assert!(matches!(operands.anchor, DraftAnchor::PartingTool(ref paths) if paths.len() == 2));
+        assert!(
+            matches!(operands.anchor, Some(DraftAnchor::PartingTool(ref paths)) if paths.len() == 2)
+        );
         assert_eq!(operands.faces.len(), 2);
         assert_eq!(
             *operands.pull_direction.as_raw(),
@@ -917,7 +999,7 @@ mod tests {
             .expect("complete draft operands");
         assert!(matches!(
             operands.anchor,
-            DraftAnchor::NeutralPlane(ref path) if path.last().unwrap().local_id == Some(3)
+            Some(DraftAnchor::NeutralPlane(ref path)) if path.last().unwrap().local_id == Some(3)
         ));
         assert_eq!(operands.faces.len(), 1);
         assert_eq!(operands.faces[0].last().unwrap().local_id, Some(8));
@@ -951,7 +1033,7 @@ mod tests {
             super::addressed_neutral_operands(&addressed, 0, addressed.native_payload.len())
                 .expect("addressed operands");
         assert!(
-            matches!(operands.anchor, DraftAnchor::NeutralPlane(ref path)
+            matches!(operands.anchor, Some(DraftAnchor::NeutralPlane(ref path))
             if path.last().unwrap().local_id == Some(3))
         );
         assert_eq!(operands.faces[0].last().unwrap().local_id, Some(8));
@@ -1015,12 +1097,127 @@ mod tests {
         let stated = super::draft_operands_of(&[history], &[lane]).expect("draft readings");
         let operands = &stated["draft"];
         assert!(
-            matches!(&operands.anchor, DraftAnchor::NeutralPlane(path) if path.last().unwrap().local_id == Some(3))
+            matches!(&operands.anchor, Some(DraftAnchor::NeutralPlane(path)) if path.last().unwrap().local_id == Some(3))
         );
         assert_eq!(operands.faces[0].last().unwrap().local_id, Some(8));
         assert_eq!(
             *operands.pull_direction.as_raw(),
             Vector3::new(0.0, 0.0, 1.0)
         );
+    }
+
+    #[test]
+    fn pull_normal_alignments_emit_the_signed_normal_through_decode() {
+        use std::io::Cursor;
+
+        use cadmpeg_ir::codec::{Codec, DecodeOptions};
+        use cadmpeg_ir::design::feature::FeatureOperation;
+        use cadmpeg_ir::design::selection::Picks;
+
+        use crate::layout::draft_pull_normal_at_16 as at_16;
+        use crate::layout::draft_pull_normal_at_28 as at_28;
+        use crate::loss::SldprtLossCode;
+        use crate::test_support::container::{make_block, sldprt_with_body};
+        use crate::test_support::history::resolved_feature_classes_with_ids;
+        use crate::test_support::parasolid::triangle_body;
+        use crate::SldprtCodec;
+
+        fn frame(bounds_at: usize, normal: [f64; 3], version: u32) -> Vec<u8> {
+            let mut bytes = vec![0; bounds_at + 56 + 24];
+            bytes[..8].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
+            bytes[12..16].copy_from_slice(&version.to_le_bytes());
+            for (index, value) in [-1.0f64, 1.0, 1.0, -1.0]
+                .into_iter()
+                .chain([0.1, 0.2, 0.3])
+                .chain(normal)
+                .enumerate()
+            {
+                let at = bounds_at + index * 8;
+                bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+            }
+            bytes
+        }
+
+        fn decode(frames: &[Vec<u8>]) -> (Option<(f64, f64, f64)>, String) {
+            let mut payload = resolved_feature_classes_with_ids(&[("moDraft_c", "Draft1", 9)]);
+            for frame in frames {
+                payload.extend_from_slice(frame);
+            }
+            let mut source = sldprt_with_body(&triangle_body());
+            source.extend(make_block(
+                0x42,
+                "swXmlContents/KeyWords",
+                br#"<Keywords Name="Part"><Draft Name="Draft1" Type="Draft" id="9"><Dimension Name="D1">15deg</Dimension></Draft></Keywords>"#,
+            ));
+            source.extend(make_block(
+                0x42,
+                "Contents/Config-0-ResolvedFeatures",
+                &payload,
+            ));
+            let decoded = SldprtCodec
+                .decode(&mut Cursor::new(source), &DecodeOptions::default())
+                .expect("decode");
+            let feature = decoded
+                .ir()
+                .design
+                .features
+                .iter()
+                .find(|feature| feature.name.as_deref() == Some("Draft1"))
+                .expect("draft feature");
+            let FeatureOperation::Draft(draft) = &feature.definition.operation else {
+                panic!("draft operation");
+            };
+            assert!(draft.sets[0].angle.is_some());
+            assert!(draft.neutral.is_none());
+            assert!(draft.parting.is_none());
+            assert!(matches!(
+                draft.sets[0].faces.as_ref().map(|faces| &faces.picks),
+                Some(Picks::Unread)
+            ));
+            let pull = draft.pull.as_ref().and_then(|pull| {
+                pull.resolved.as_ref().map(|direction| {
+                    let raw = direction.as_raw();
+                    (raw.x, raw.y, raw.z)
+                })
+            });
+            let note = decoded
+                .report()
+                .losses
+                .iter()
+                .find(|loss| loss.code == SldprtLossCode::DesignOperandUnread.kind())
+                .map(|loss| loss.message.clone())
+                .unwrap_or_default();
+            assert!(note.contains(feature.id.as_str()));
+            assert!(note.contains("the faces of a draft"));
+            assert!(note.contains("the neutral plane or the parting element of a draft"));
+            assert!(!decoded.report().losses.iter().any(|loss| {
+                loss.code == SldprtLossCode::FeatureDraftAddressedRolesAssumed.kind()
+            }));
+            (pull, note)
+        }
+
+        assert_eq!(at_16::PULL_DIRECTION, at_16::BOUNDS + 56);
+        assert_eq!(at_28::PULL_DIRECTION, at_28::BOUNDS + 56);
+        assert_eq!(at_16::LEN, at_16::PULL_DIRECTION + 24);
+        assert_eq!(at_28::LEN, at_28::PULL_DIRECTION + 24);
+
+        let (pull, note) = decode(&[frame(at_16::BOUNDS, [-1.0, 0.0, 0.0], 7000)]);
+        assert_eq!(pull, Some((-1.0, 0.0, 0.0)));
+        assert!(note.contains("the pull reference of a draft"));
+
+        let (pull, note) = decode(&[frame(at_28::BOUNDS, [0.0, 0.0, 1.0], 12000)]);
+        assert_eq!(pull, Some((0.0, 0.0, 1.0)));
+        assert!(note.contains("the pull reference of a draft"));
+
+        let (pull, note) = decode(&[frame(at_16::BOUNDS, [2.0, 0.0, 0.0], 7000)]);
+        assert_eq!(pull, None);
+        assert!(!note.contains("the pull reference of a draft"));
+
+        let (pull, note) = decode(&[
+            frame(at_16::BOUNDS, [1.0, 0.0, 0.0], 7000),
+            frame(at_28::BOUNDS, [0.0, 1.0, 0.0], 12000),
+        ]);
+        assert_eq!(pull, None);
+        assert!(!note.contains("the pull reference of a draft"));
     }
 }
