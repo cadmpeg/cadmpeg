@@ -1159,6 +1159,27 @@ impl std::fmt::Display for XtProjectIssue {
             Self::FaceLoopUnresolved {
                 face_xmt,
                 face,
+                failure:
+                    FaceLoopFailure::LoopChainCut {
+                        loop_xmt,
+                        previous_xmt,
+                    },
+                ..
+            } => {
+                write!(f, "the loop chain of FACE {face_xmt} names LOOP {loop_xmt}")?;
+                if let Some(previous_xmt) = previous_xmt {
+                    write!(f, " after LOOP {previous_xmt}")?;
+                }
+                write!(
+                    f,
+                    "; that LOOP is missing, names no FACE, or another FACE owns it, and face {} \
+                     keeps the loops before it",
+                    face.as_str()
+                )
+            }
+            Self::FaceLoopUnresolved {
+                face_xmt,
+                face,
                 failure,
                 ..
             } => write!(
