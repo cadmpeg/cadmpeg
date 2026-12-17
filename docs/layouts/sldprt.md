@@ -2540,6 +2540,29 @@ Parsed by:
 | 32 | 2 | `zero` | `u16` | little | spec | a little-endian u32 center word, u16 `0` · value `0` |
 | 34 | 2 | `body_count` | `u16` | little | spec | a little-endian u16 count *b* of scaled bodies |
 
+## `scale_body_reference`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 63 B
+
+One scaled-body reference. The first starts at the body count. Later references of the same tag pair sit later in the interval.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/scale_tail.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `body_tag` | `u16` | little | spec | A reference is a class tag |
+| 2 | 2 | `child_tag` | `u16` | little | spec | a second class tag |
+| 4 | 4 | `form` | `u32` | little | spec | u32 `2` · value `2` |
+| 8 | 3 | `flags` | `bytes[3]` | little | spec | three zero bytes · value `[0, 0, 0]` |
+| 11 | 4 | `identity` | `u32` | little | spec | a nonzero u32 identity |
+| 15 | 4 | `identity_copy` | `u32` | little | spec | the same identity again |
+| 47 | 16 | `sentinel` | `bytes[16]` | little | spec | sixteen `ff` bytes · value `[255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]` |
+
+Unstated regions:
+
+- `19..47` (28 B): Zero bytes.
+
 ## `weldment_feature_own_bytes`
 
 Spec §2.3 · layout: byte offsets · size: 8 B

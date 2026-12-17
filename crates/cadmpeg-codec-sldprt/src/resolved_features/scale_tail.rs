@@ -14,6 +14,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::carchive::reader::{Scale, ScaleCenter, ScaleTail};
+use crate::layout::scale_body_reference as body_ref;
 use crate::layout::scale_tail as layout;
 use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName};
 
@@ -429,7 +430,10 @@ fn accept_bodies(payload: &[u8], classes: &[FeatureInputClass], tail: &Tail, end
     if inplace_bodies(classes, tail.at, end) == Some(tail.bodies) {
         return true;
     }
-    body_lists(payload, tail_end, tail.bodies, end)
+    if body_lists(payload, tail_end, tail.bodies, end) {
+        return true;
+    }
+    tagged_references(payload, tail_end, tail.bodies, end)
 }
 
 /// Body classes that start at the tail and do not pass `end`. The class list
@@ -540,6 +544,94 @@ fn identifier_list(payload: &[u8], at: usize, end: usize, last: bool) -> Option<
         return Some(end);
     }
     None
+}
+
+/// One class-tag pair, repeated `bodies` times, each identity already in the stream.
+///
+/// The first reference starts at the body count. A later reference is any later
+/// copy of that same tag pair in the interval. The nineteen-byte head may use
+/// other class tags where it occurs earlier; the identity, the u32 `2`, and the
+/// three zero bytes are the same.
+fn tagged_references(payload: &[u8], at: usize, bodies: u16, end: usize) -> bool {
+    let Some(ids) = reference_run(payload, at, bodies, end) else {
+        return false;
+    };
+    let earlier = identity_heads(payload, at);
+    ids.iter().all(|id| earlier.contains(id))
+}
+
+fn reference_run(payload: &[u8], at: usize, bodies: u16, end: usize) -> Option<Vec<u32>> {
+    if bodies == 0 || u32::from(bodies) > BODY_SELECTOR_IDS {
+        return None;
+    }
+    let (body_tag, child_tag, first) = reference_at(payload, at, end)?;
+    let mut ids = vec![first];
+    let mut cursor = at.checked_add(body_ref::LEN)?;
+    while ids.len() <= usize::from(bodies) {
+        let last = end.checked_sub(body_ref::LEN)?;
+        if cursor > last {
+            break;
+        }
+        if let Some((tag, child, id)) = reference_at(payload, cursor, end) {
+            if tag == body_tag && child == child_tag {
+                ids.push(id);
+                cursor = cursor.checked_add(body_ref::LEN)?;
+                continue;
+            }
+        }
+        cursor = cursor.checked_add(1)?;
+    }
+    (ids.len() == usize::from(bodies)).then_some(ids)
+}
+
+fn reference_at(payload: &[u8], at: usize, end: usize) -> Option<(u16, u16, u32)> {
+    let record_end = at.checked_add(body_ref::LEN)?;
+    if record_end > end {
+        return None;
+    }
+    let (body_tag, child_tag, id) = head_at(payload, at)?;
+    let pad = at + body_ref::IDENTITY_COPY + 4;
+    let pad_len = body_ref::SENTINEL - (body_ref::IDENTITY_COPY + 4);
+    if !zeros(payload, pad, pad_len) {
+        return None;
+    }
+    let sentinel = payload.get(at + body_ref::SENTINEL..record_end)?;
+    (sentinel == body_ref::SENTINEL_VALUE.as_slice()).then_some((body_tag, child_tag, id))
+}
+
+/// Class tags, u32 `2`, three zero bytes, and a repeated nonzero identity.
+fn head_at(payload: &[u8], at: usize) -> Option<(u16, u16, u32)> {
+    let body_tag = View::u16_le_at(payload, at + body_ref::BODY_TAG)?;
+    let child_tag = View::u16_le_at(payload, at + body_ref::CHILD_TAG)?;
+    if !super::is_class_token(body_tag) || !super::is_class_token(child_tag) {
+        return None;
+    }
+    if View::u32_le_at(payload, at + body_ref::FORM)? != body_ref::FORM_VALUE {
+        return None;
+    }
+    let flags = payload.get(at + body_ref::FLAGS..at + body_ref::IDENTITY)?;
+    if flags != body_ref::FLAGS_VALUE.as_slice() {
+        return None;
+    }
+    let id = View::u32_le_at(payload, at + body_ref::IDENTITY)?;
+    if id == 0 || id == u32::MAX || View::u32_le_at(payload, at + body_ref::IDENTITY_COPY)? != id {
+        return None;
+    }
+    Some((body_tag, child_tag, id))
+}
+
+fn identity_heads(payload: &[u8], before: usize) -> BTreeSet<u32> {
+    let mut found = BTreeSet::new();
+    let head = body_ref::IDENTITY_COPY + 4;
+    let Some(last) = before.checked_sub(head) else {
+        return found;
+    };
+    for at in 0..=last {
+        if let Some((_, _, id)) = head_at(payload, at) {
+            found.insert(id);
+        }
+    }
+    found
 }
 
 fn zeros(payload: &[u8], at: usize, len: usize) -> bool {
