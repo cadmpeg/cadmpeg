@@ -130,7 +130,24 @@ pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
 
 pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
     let read = reader.context.read;
+    let body_split =
+        reader.record.input_class.as_deref() == Some(super::super::operation::BODY_SPLIT_CLASS);
+    if body_split {
+        super::native_parents(reader.context, reader.feature, reader.record);
+    }
     let mode = match classify(reader.record) {
+        _ if body_split => {
+            reader.unread("the pieces of a body split");
+            SplitMode::ByTools {
+                targets: Some(reader.unread_picks("the bodies of a body split")),
+                tools: SplitTool::Geometry {
+                    tools: reader.unread_picks("the tools of a body split"),
+                    extend: None,
+                },
+                method: None,
+                kept: None,
+            }
+        }
         Some(FeatureClass::SplitFace) => {
             let tool = read.objects.split_lines.get(&reader.record.id);
             if tool.is_none() {

@@ -3,14 +3,14 @@
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::ops::body::{ScaleFactors, SplitMode, TransformStep};
+use cadmpeg_ir::design::ops::body::{ScaleFactors, SplitMode, SplitTool, TransformStep};
 use cadmpeg_ir::design::ops::dressup::{
     ChamferSize, DraftAngle, FilletSet, FilletSize, OffsetResult,
 };
 use cadmpeg_ir::design::ops::shared::{Limit, PatternLayout, Spacing, Span};
 use cadmpeg_ir::design::ops::surface::{CurveDefinition, ExtendLimit, PatchBounds};
 use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape, HelixStart, SweepSection};
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, Thickness};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, Solidify, Thickness};
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::PositiveLength;
@@ -124,6 +124,67 @@ fn the_surface_features_state_their_distances() {
         };
         assert!(matches!(outer.as_slice(), [edge] if is_unread(&edge.curve)));
     });
+}
+
+#[test]
+fn a_planar_surface_is_the_plane_through_its_boundary_as_a_new_sheet() {
+    dressed(
+        ("Feature", "moPlanarSurface_c"),
+        &[],
+        |_| Vec::new(),
+        |feature, _, typed| {
+            let Operation::Patch(patch) = &feature.definition.operation else {
+                panic!("expected patch")
+            };
+            assert_eq!(patch.planar, Some(Dimension::Literal(true)));
+            assert_eq!(patch.output.solid, Some(Solidify::Sheet));
+            assert_eq!(patch.output.boolean, Some(Boolean::NewBody));
+            let PatchBounds::Loops { outer, inner } = &patch.bounds else {
+                panic!("expected loops")
+            };
+            assert!(
+                matches!(outer.as_slice(), [edge] if is_unread(&edge.curve) && edge.condition.is_none())
+            );
+            assert!(inner.is_empty());
+            assert!(unread(feature, typed).contains("the boundary of a planar surface"));
+        },
+    );
+}
+
+#[test]
+fn a_body_split_cuts_bodies_whose_operands_stay_unread() {
+    dressed(
+        ("Feature", "moSplit_c"),
+        &[],
+        |_| Vec::new(),
+        |feature, _, typed| {
+            let Operation::Split(split) = &feature.definition.operation else {
+                panic!("expected split")
+            };
+            let SplitMode::ByTools {
+                targets: Some(targets),
+                tools:
+                    SplitTool::Geometry {
+                        tools,
+                        extend: None,
+                    },
+                method: None,
+                kept: None,
+            } = &split.mode
+            else {
+                panic!("expected a split by tools")
+            };
+            assert!(is_unread(targets) && is_unread(tools));
+            let message = unread(feature, typed);
+            for operand in [
+                "the pieces of a body split",
+                "the bodies of a body split",
+                "the tools of a body split",
+            ] {
+                assert!(message.contains(operand), "{operand}");
+            }
+        },
+    );
 }
 
 #[test]
@@ -571,7 +632,6 @@ fn surface_cut_uses_the_target_and_tool_in_stored_order() {
         FeatureInputSurfaceSelectionKind,
     };
     use crate::test_support::hops::EdgeLane;
-    use cadmpeg_ir::design::ops::body::SplitTool;
     use cadmpeg_ir::design::selection::NativeOwner;
 
     let ir = part_with_history(
@@ -787,7 +847,7 @@ fn native_surface_paths_order_their_named_producers_before_the_consumer() {
     let feature = timeline_feature(&timeline, "Plane");
     assert!(matches!(
         &feature.definition.operation,
-        Operation::Native { .. }
+        Operation::Patch(patch) if patch.planar == Some(Dimension::Literal(true))
     ));
     assert_eq!(
         feature

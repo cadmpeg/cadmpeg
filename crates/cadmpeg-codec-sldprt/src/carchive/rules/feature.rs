@@ -10,7 +10,7 @@ mod bounding_box;
 pub(crate) use bounding_box::bbox;
 pub(crate) mod component_transform;
 pub(crate) mod dimension;
-mod extrusion_block;
+pub(crate) mod extrusion_block;
 mod hole_data;
 pub(crate) mod pattern;
 pub(crate) mod ref_plane;
@@ -152,120 +152,6 @@ fn bbox_bodies(r: &mut Reader<'_>) -> Res<V> {
 
 /// The byte counts a base flange writes between its `moCompSheetmetalFeat_c` and the next object.
 const BASE_FLANGE_TAILS: &[usize] = &[71, 74, 75, 77, 79];
-
-/// Length of the short extrusion block of older files.
-const SHORT_BLOCK: usize = 72;
-
-/// Bytes that a drafted extrusion's block leads with before the reader's position, in files that
-/// write two zero bytes more than the favourite handle's tail accounts for.
-const DRAFTED_BLOCK_LEAD: usize = 2;
-
-/// Bytes that a short extrusion block leads with before the reader's position.
-const SHORT_BLOCK_LEAD: usize = 4;
-
-/// The distances from the reader back to the start of a short extrusion block: the lead of the
-/// older files, then none.
-const SHORT_BLOCK_LEADS: [usize; 2] = [SHORT_BLOCK_LEAD, 0];
-
-fn drafted_tail_len(reader: &Reader<'_>) -> Res<Option<usize>> {
-    if ver_or(reader, 99999) == 10000
-        && reader.zeros(
-            reader.p + compact_drafted_tail::LEADING_ZEROS,
-            compact_drafted_tail::FLAG,
-        )
-        && reader.pu32(reader.p + compact_drafted_tail::FLAG)? == compact_drafted_tail::FLAG_VALUE
-        && reader.zeros(
-            reader.p + compact_drafted_tail::TRAILING_ZEROS,
-            compact_drafted_tail::LEN - compact_drafted_tail::TRAILING_ZEROS,
-        )
-        && objat(reader, reader.p + compact_drafted_tail::LEN)
-        && isclass(
-            reader,
-            reader.p + compact_drafted_tail::LEN,
-            &["moFromEndSpec_c"],
-        )?
-    {
-        return Ok(Some(compact_drafted_tail::LEN));
-    }
-    let t = reader.slice(reader.p, 34);
-    let sub = |a: usize, b: usize| t.get(a.min(t.len())..b.min(t.len())).unwrap_or(&[]);
-    let head = sub(drafted_tail::LEADING_ZEROS, drafted_tail::FLAG) == [0; 22]
-        && (sub(drafted_tail::FLAG, drafted_tail::TRAILING_ZEROS) == [1, 0, 0, 0]
-            || sub(drafted_tail::FLAG, drafted_tail::TRAILING_ZEROS) == [0, 0, 0, 0]);
-    if head && sub(26, 34) == [0; 8] {
-        return Ok(Some(34));
-    }
-    Ok((head
-        && ver_or(reader, 99999) == EXTRUSION_OVERLAP_VERSION
-        && reader.pu32(reader.p + drafted_tail::FLAG)? == drafted_tail::FLAG_VALUE
-        && sub(drafted_tail::TRAILING_ZEROS, drafted_tail::LEN) == [0; 4]
-        && objat(reader, reader.p + drafted_tail::LEN)
-        && isclass(reader, reader.p + drafted_tail::LEN, &["moFromEndSpec_c"])?)
-    .then_some(drafted_tail::LEN))
-}
-
-fn drafted_block(reader: &mut Reader<'_>) -> Res<()> {
-    reader.skip(40);
-    reader.ptr(None)?;
-    if isclass(reader, reader.p, DISPLAY)? {
-        reader.ptr(Some(DISPLAY))?;
-    }
-    let Some(tail) = drafted_tail_len(reader)? else {
-        return Err(bad("drafted extrusion block tail"));
-    };
-    reader.skip(tail);
-    Ok(())
-}
-
-const EXTRUSION_OVERLAP_VERSION: u32 = 9000;
-
-fn face_block_start(reader: &Reader<'_>) -> Res<Option<usize>> {
-    if reader.eq(reader.p, &[0, 0, 1, 1, 0]) && objat(reader, reader.p + 5) {
-        return Ok(Some(reader.p));
-    }
-    let Some(start) = reader.p.checked_sub(SHORT_BLOCK_LEAD) else {
-        return Ok(None);
-    };
-    Ok((ver_or(reader, 99999) == EXTRUSION_OVERLAP_VERSION
-        && reader.eq(start, &[0, 0, 1, 1, 0])
-        && objat(reader, start + 5)
-        && isclass(reader, start + 5, &["moSingleFaceRef_w"])?)
-    .then_some(start))
-}
-
-fn drafted_block_start(reader: &Reader<'_>) -> Res<Option<usize>> {
-    let mut found = None;
-    for lead in [DRAFTED_BLOCK_LEAD, SHORT_BLOCK_LEAD] {
-        let Some(start) = reader.p.checked_sub(lead) else {
-            continue;
-        };
-        if lead == SHORT_BLOCK_LEAD
-            && (ver_or(reader, 99999) != EXTRUSION_OVERLAP_VERSION
-                || !reader.eq(start, &[0, 0, 1, 0])
-                || !objat(reader, start + 40)
-                || !isclass(reader, start + 40, &["moDisplayAngularDim_c"])?)
-        {
-            continue;
-        }
-        if reader.zeros(start, DRAFTED_BLOCK_LEAD)
-            && reader.eq(start + 4, &[0, 1, 0, 0])
-            && objat(reader, start + 40)
-            && found.replace(start).is_some()
-        {
-            return Err(bad("ambiguous drafted extrusion block start"));
-        }
-    }
-    Ok(found)
-}
-
-fn drafted_block_behind(reader: &mut Reader<'_>) -> Res<bool> {
-    let Some(start) = drafted_block_start(reader)? else {
-        return Ok(false);
-    };
-    reader.p = start;
-    drafted_block(reader)?;
-    Ok(true)
-}
 
 /// The lead of a fillet's end block: u32 `6` and a zero u16.
 const FILLET_END_LEAD: [u8; 6] = [6, 0, 0, 0, 0, 0];
@@ -1318,8 +1204,7 @@ use crate::layout::cut_list_sort_head as sort_head;
 use crate::layout::detail_cabinet_link_tail as cabinet_link;
 use crate::layout::detail_folder_item_tail as folder_item_tail;
 use crate::layout::display_object_lead as display_lead;
-use crate::layout::extrusion_drafted_compact_tail as compact_drafted_tail;
-use crate::layout::extrusion_drafted_short_tail as drafted_tail;
+use crate::layout::extrusion_start_block as extrusion_block_layout;
 use crate::layout::feature_object_block_head as block_head;
 use crate::layout::flange_edge_data_lead as edge_lead;
 use crate::layout::flange_edge_zeros as edge_zeros;
@@ -1332,7 +1217,10 @@ use dimension::{
     DISPLAY,
 };
 use dimension::{placement, PLACEMENT_HANDLE_ZEROS};
-use extrusion_block::{block74_at, block_after_zero_word, short_block_behind, vertex_block_at};
+use extrusion_block::{
+    block74_at, block_after_zero_word, drafted_block, drafted_block_behind, face_block_start,
+    short_block_behind, vertex_block_at,
+};
 
 use crate::layout::profile_block_after_instance_prefix as profile_instance;
 
@@ -1775,6 +1663,7 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         // The children reach the stream's end: the block has no tail.
         return Ok(V::from(kids));
     }
+    let hole_flag = hole_flag_without_input_word(reader, class, count)?;
     let mut word = reader.pu16(reader.p)?;
     if count != 0
         && reader.eq(reader.p, &[1, 0, 0, 0])
@@ -1784,13 +1673,14 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         reader.skip(4);
         word = 0;
     }
-    if count != 0 && word != 0 && word & 0x8000 == 0 {
+    if count != 0 && word != 0 && word & 0x8000 == 0 && hole_flag.is_none() {
         ftrlink(reader, &format!("{class} children"))?;
     }
     let inputs_end = reader.p;
-    let mut found = None;
+    let mut found = hole_flag.map(|_| HOLE_INPUTS_END_TO_STRING - fixed(class));
     for zeros_ in [12_usize, 14, 10, 16, 8, 2] {
-        if reader.zeros(reader.p, zeros_)
+        if found.is_none()
+            && reader.zeros(reader.p, zeros_)
             && tailat(reader, reader.p + zeros_ + fixed(class))?.is_some()
         {
             found = Some(zeros_);
@@ -1803,12 +1693,16 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     {
         found = Some(WORD_LEAD);
     }
+    // Eight zero bytes and a u32 from 1 to 15 in place of the twelve bytes: the walk records no
+    // suppression flag of the block (DI-110).
+    let count_head = found.is_none()
+        && reader.zeros(reader.p, 8)
+        && (1..16).contains(&reader.pu32(reader.p + 8)?)
+        && tailat(reader, reader.p + 12 + fixed(class))?.is_some();
     let zeros_ = match found {
         Some(zeros_) => zeros_,
         None => {
-            if (reader.zeros(reader.p, 8)
-                && (1..16).contains(&reader.pu32(reader.p + 8)?)
-                && tailat(reader, reader.p + 12 + fixed(class))?.is_some())
+            if count_head
                 || (class == "moSketchBlockInst_c" && count != 0 && {
                     let mut found_ = None;
                     for q in reader.p..reader.p + 2000 {
@@ -1868,9 +1762,11 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     let Some(kind) = tailat(reader, reader.p)? else {
         return Err(bad(format!("{class}: block +55 string and tail")));
     };
-    let flag = (reader.p == inputs_end + INPUTS_END_TO_STRING)
-        .then(|| suppression_flag(reader, inputs_end))
-        .flatten();
+    let flag = hole_flag.or_else(|| {
+        (!count_head && reader.p == inputs_end + INPUTS_END_TO_STRING)
+            .then(|| suppression_flag(reader, inputs_end))
+            .flatten()
+    });
     let identifier = class == "moSketchBlockMgr_c";
     let end = if before_named_string(reader) {
         BLOCK_END_BEFORE_NAMED_STRING
@@ -1943,6 +1839,37 @@ fn suppression_flag(reader: &Reader<'_>, inputs_end: usize) -> Option<usize> {
     let zero = inputs_end + (block_head::ZERO_14 - block_head::INPUT_WORD);
     (reader.pu16(at).is_ok_and(|flag| flag <= 1) && reader.pu16(zero).is_ok_and(|word| word == 0))
         .then_some(at)
+}
+
+/// The first `swVersion` whose Hole Wizard blocks write the twelve bytes after
+/// their inputs written in place.
+const HOLE_INPUT_WORD_VERSION: u32 = 12000;
+
+/// The bytes from the end of a Hole Wizard block's inputs written in place to
+/// its +55 string in a file before [`HOLE_INPUT_WORD_VERSION`]: the twelve
+/// bytes without their u32 at +8, then the fixed bytes.
+const HOLE_INPUTS_END_TO_STRING: usize = block_head::LEN - block_head::SUPPRESSED;
+
+/// The offset of the suppression flag of the Hole Wizard block of a file
+/// before [`HOLE_INPUT_WORD_VERSION`] whose inputs written in place end at the
+/// reader: the flag, `0` (built) or `1` (suppressed), opens the eight bytes,
+/// the other six bytes are zero, and the fixed bytes and the +55 string
+/// follow.
+fn hole_flag_without_input_word(
+    reader: &Reader<'_>,
+    class: &str,
+    count: u16,
+) -> Res<Option<usize>> {
+    if class != "moHoleWzd_c" || count == 0 || ver_or(reader, u32::MAX) >= HOLE_INPUT_WORD_VERSION {
+        return Ok(None);
+    }
+    let at = reader.p;
+    let zeros_at = block_head::ZERO_14 - block_head::SUPPRESSED;
+    let zeros = HOLE_INPUTS_END_TO_STRING - fixed(class) - zeros_at;
+    if !reader.pu16(at).is_ok_and(|flag| flag <= 1) || !reader.zeros(at + zeros_at, zeros) {
+        return Ok(None);
+    }
+    Ok(tailat(reader, at + HOLE_INPUTS_END_TO_STRING)?.map(|_| at))
 }
 
 /// The block tail length of a cosmetic thread whose tail, ending at `kind` with `end` bytes, is
@@ -3521,24 +3448,30 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
     }
     let oid = r.pu32(q)?;
     // Before 10000 the trailer holds two fewer zero bytes before its measure word and two more
-    // after the role, so the count and role stand two bytes earlier.
-    let (count_at, role_at) = if before_named_string(r) {
+    // after the role, so the count and role stand two bytes earlier; the placement flag keeps
+    // its place.
+    let (count_at, role_at, placement_at) = if before_named_string(r) {
         (
             trailer_before_10000::OPERAND_COUNT,
             trailer_before_10000::WORD,
+            trailer_before_10000::PLACEMENT,
         )
     } else {
-        (trailer::OPERAND_COUNT + x, trailer::WORD + x)
+        (
+            trailer::OPERAND_COUNT + x,
+            trailer::WORD + x,
+            trailer::PLACEMENT + x,
+        )
     };
     if tlen < count_at + U16_LEN {
         return Err(Stop::End(r.p));
     }
     let cnt = r.pu16(q + count_at)?;
-    if tlen < role_at + U32_LEN {
+    if tlen < placement_at + U16_LEN {
         return Err(Stop::End(r.p));
     }
     let role = r.pu32(q + role_at)?;
-    let placement = if r.pu16(q + role_at + U32_LEN)? == 1 && cnt != 0 {
+    let placement = if r.pu16(q + placement_at)? == 1 && cnt != 0 {
         V::List(f64s(r, PARAMETER_PLACEMENT_VALUES)?)
     } else {
         V::None
@@ -4431,7 +4364,7 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         uptoface(reader)?;
     } else if reader.eq(reader.p, &[0])
         && reader.eq(reader.p + 4, &[0, 1, 0, 0])
-        && objat(reader, reader.p + 40)
+        && objat(reader, reader.p + extrusion_block_layout::POINTER_SLOT)
     {
         drafted_block(reader)?;
     } else if block_after_zero_word(reader) {
@@ -7841,7 +7774,9 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
         reader.p = at;
     }
     reader.ptr(Some(PMARK))?;
-    hole_data::read_header(reader)?;
+    if !hole_data::read_face_form(reader)? {
+        hole_data::read_header(reader)?;
+    }
     reader.cstring()?;
     reader.cstring()?;
     reader.u32()?;
@@ -7872,7 +7807,7 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
         let x_value = reader.f64()?;
         inst.push(list(vec![V::from(cursor), V::from(x_value)]));
     }
-    reader.expect_zeros(52, "hole 52 zero")?;
+    hole_data::read_instance_tail(reader)?;
     reader.cstring()?;
     hole_data::read_catalog_words(reader)?;
     let catalog_data = hole_data::read_catalog_tail(reader)?;

@@ -2,6 +2,7 @@
 //! face (its face reference block).
 
 use super::super::reader::{bad, Reader, Res, V};
+use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
     f64s, flag_run_end, is76, isblob, isclass, isver, list, objat, two_handle_at, ver_or, FFFEFF,
     M12345, SURFACE_BODY_HANDLE_REACH, TWO_HANDLE_RUN,
@@ -9,6 +10,7 @@ use super::feature::{
 use super::refs::refblock;
 use super::sketch;
 use crate::layout::from_end_spec_stamped_start as from_end;
+use crate::layout::up_to_surface_short_tail as surface_tail_short;
 
 /// An up-to-body end's handle block after its body selector: eight zero
 /// bytes, an identifier, u32 `0`, i32 `-1`, u32 `0`, three i32 `-12345`, u32
@@ -312,7 +314,10 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
         return Ok(list(vec![V::from("blind-ish"), V::from(typ)]));
     }
     if matches!(typ, 1 | 2) {
-        r.skip(2);
+        // The display object of the end's depth dimension stands in place of the two bytes.
+        if !isclass(r, r.p, super::feature::dimension::DISPLAY)? {
+            r.skip(2);
+        }
         if is76(r, r.p) && is76(r, r.p + 76) {
             r.skip(76);
         }
@@ -347,6 +352,34 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
                 // A plane reference reads its own geometry; the next object follows it.
                 sketch::support(r, 1)?;
             }
+        }
+        let at = r.p;
+        if ver_or(r, 0) == EXTRUSION_OVERLAP_VERSION
+            && r.eq(
+                at + surface_tail_short::LEAD,
+                &surface_tail_short::LEAD_VALUE,
+            )
+        {
+            // The target's two identifiers and the 67-byte remainder of the extrusion's block,
+            // up to the from-end specification.
+            let tail = r
+                .pf64(at + surface_tail_short::SURFACE_OFFSET)
+                .is_ok_and(f64::is_finite)
+                && r.zeros(
+                    at + surface_tail_short::ZEROS,
+                    surface_tail_short::FLAG - surface_tail_short::ZEROS,
+                )
+                && matches!(r.pu32(at + surface_tail_short::FLAG), Ok(0 | 1))
+                && r.zeros(
+                    at + surface_tail_short::TRAILING_ZEROS,
+                    surface_tail_short::LEN - surface_tail_short::TRAILING_ZEROS,
+                )
+                && isclass(r, at + surface_tail_short::LEN, &["moFromEndSpec_c"])?;
+            if !tail {
+                return Err(bad(format!("up-to-surface short tail at +{at}")));
+            }
+            r.skip(surface_tail_short::LEN);
+            return Ok(list(vec![V::from("up-to-surface"), V::from(n)]));
         }
         let mut found = false;
         for l in [5_usize, 3] {
@@ -645,3 +678,6 @@ pub(crate) fn id_list_box_end(r: &Reader<'_>, values: &[V]) -> Res<Option<V>> {
         ("more", V::Bool(more)),
     ])))
 }
+
+#[cfg(test)]
+mod tests;

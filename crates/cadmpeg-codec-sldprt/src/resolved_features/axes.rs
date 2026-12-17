@@ -152,14 +152,22 @@ pub(super) struct LineBlock {
 /// The line blocks whose handle words start in an object interval and whose
 /// tails end before `object_end`, in stream order. The handle run at `+223`
 /// of an `moTempAxisRef_w` declaration belongs to that record, which
-/// [`temporary_axis_reference`] reads.
+/// [`temporary_axis_reference`] reads. A part whose `part_version` is below
+/// the first version with known line blocks holds none that this reads: at
+/// version 3400 a handle pair, a zero u32 and a point and a unit direction
+/// form a record with no length (open item DI-32).
 pub(super) fn line_blocks(
     payload: &[u8],
     object_start: usize,
     object_end: usize,
+    part_version: Option<u32>,
 ) -> Vec<LineBlock> {
     const HANDLE: [u8; 4] = [0xc7, 0xcf, 0xff, 0xff];
     const GAPS: std::ops::RangeInclusive<usize> = 8..=40;
+    const FIRST_VERSION: u32 = 3800;
+    if part_version.is_some_and(|version| version < FIRST_VERSION) {
+        return Vec::new();
+    }
     let Some(end) = super::DeclaredEnd::of(object_end, payload.len()).map(super::DeclaredEnd::get)
     else {
         return Vec::new();
@@ -245,9 +253,10 @@ fn line_reference_tail_axes(
     payload: &[u8],
     object_start: usize,
     object_end: usize,
+    part_version: Option<u32>,
 ) -> Vec<(cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
     let mut axes = Vec::new();
-    for block in line_blocks(payload, object_start, object_end) {
+    for block in line_blocks(payload, object_start, object_end, part_version) {
         let axis = (block.line.origin, block.line.direction);
         if block.terminated && !axes.contains(&axis) {
             axes.push(axis);
@@ -1134,6 +1143,7 @@ pub(crate) struct RevolutionInputs<'a> {
 pub(crate) fn revolution_inputs<'a>(
     histories: &'a [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    part_version: Option<u32>,
 ) -> RevolutionInputs<'a> {
     let mut name_counts = HashMap::<String, usize>::new();
     for feature in histories.iter().flat_map(|history| &history.features) {
@@ -1235,7 +1245,7 @@ pub(crate) fn revolution_inputs<'a>(
                     known_profiles,
                 );
                 let tail_axes = if line_reference.is_none() {
-                    line_reference_tail_axes(&lane.native_payload, start, end)
+                    line_reference_tail_axes(&lane.native_payload, start, end, part_version)
                 } else {
                     Vec::new()
                 };
@@ -1321,8 +1331,9 @@ fn agreed<T: Copy + PartialEq>(votes: &[Option<T>]) -> Option<T> {
 pub(crate) fn enrich_history_revolution_inputs(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    part_version: Option<u32>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let RevolutionInputs { sources, inputs } = revolution_inputs(histories, lanes);
+    let RevolutionInputs { sources, inputs } = revolution_inputs(histories, lanes, part_version);
     let sources = sources
         .into_iter()
         .map(|(id, source)| (id.to_owned(), source))

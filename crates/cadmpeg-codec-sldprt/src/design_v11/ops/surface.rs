@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ops::swept::{
     Helix, HelixLaw, HelixShape, HelixStart, HelixTaper, SpineLimits,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Hand, NativeOptions, SheetOutput, SolidOutput, Thickness,
+    BodyForm, Boolean, Hand, NativeOptions, SheetOutput, SolidOutput, Solidify, Thickness,
 };
 use cadmpeg_ir::math::{portable::Portable, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
@@ -132,6 +132,34 @@ pub(super) fn patch(mut reader: Reader<'_>) -> FeatureOperation {
         planar: None,
         simplified: None,
         output: UNREAD_OUTPUT,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
+}
+
+/// A planar surface: the plane through its boundary, a new sheet body. The
+/// faces its record names order their features before it.
+pub(super) fn planar(mut reader: Reader<'_>) -> FeatureOperation {
+    super::native_parents(reader.context, reader.feature, reader.record);
+    let stored = reader.context.read.edges(reader.record);
+    let curve = stored
+        .and_then(|stored| reader.edges(&stored.edges, &stored.native))
+        .unwrap_or_else(|| reader.unread_picks("the boundary of a planar surface"));
+    FeatureOperation::Patch(Box::new(Patch {
+        bounds: PatchBounds::Loops {
+            outer: vec![PatchEdge {
+                curve,
+                condition: None,
+            }],
+            inner: Vec::new(),
+        },
+        passing: None,
+        planar: Some(Dimension::Literal(true)),
+        simplified: None,
+        output: SheetOutput {
+            solid: Some(Solidify::Sheet),
+            boolean: Some(Boolean::NewBody),
+        },
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))

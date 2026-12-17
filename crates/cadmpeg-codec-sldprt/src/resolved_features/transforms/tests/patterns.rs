@@ -486,8 +486,10 @@ fn pattern_inputs_keep_curve_bindings_and_directions_without_guessed_seeds() {
     }
 
     let operands = crate::resolved_features::patterns::pattern_operands(
+        &[],
         std::slice::from_ref(&history),
         std::slice::from_ref(&lane),
+        None,
     )
     .unwrap();
     let curve = &operands["pattern-native"];
@@ -511,8 +513,10 @@ fn pattern_inputs_keep_curve_bindings_and_directions_without_guessed_seeds() {
     let mut ambiguous = lane.clone();
     ambiguous.names.insert(2, name(450, 20, "PathSketch"));
     let operands = crate::resolved_features::patterns::pattern_operands(
+        &[],
         std::slice::from_ref(&history),
         std::slice::from_ref(&ambiguous),
+        None,
     )
     .unwrap();
     assert!(operands["pattern-native"].paths.is_empty());
@@ -520,8 +524,10 @@ fn pattern_inputs_keep_curve_bindings_and_directions_without_guessed_seeds() {
     let mut linear_history = history.clone();
     linear_history.features[1].input_class = Some("moLPattern_c".into());
     let operands = crate::resolved_features::patterns::pattern_operands(
+        &[],
         std::slice::from_ref(&linear_history),
         std::slice::from_ref(&lane),
+        None,
     )
     .unwrap();
     let linear = &operands["pattern-native"];

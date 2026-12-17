@@ -1335,9 +1335,16 @@ fn project_hole_with_witnessed<'a>(
         None,
         std::collections::HashMap::new(),
     ));
-    let mut objects =
-        super::super::read::objects::Objects::read(&ctx, histories, &lanes, None, witnessed)
-            .unwrap();
+    let mut objects = super::super::read::objects::Objects::read(
+        &ctx,
+        &[],
+        histories,
+        &lanes,
+        None,
+        witnessed,
+        None,
+    )
+    .unwrap();
     if let (Some(hole_rec), Some(pos_rec)) = (
         histories[0].features.iter().find(|f| f.name == "Hole1"),
         histories[0].features.iter().find(|f| f.name == "Sketch1"),

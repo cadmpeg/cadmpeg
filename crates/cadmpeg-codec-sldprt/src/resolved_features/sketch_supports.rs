@@ -55,7 +55,7 @@ pub(crate) fn sketch_supports<'a>(
                     principal_plane_feature(&plane_frames, &by_object, placement.plane)
                 }
                 None => index
-                    .profile_source(context, start, end)
+                    .profile_source([context, start, end], &plane_frames)
                     .and_then(|source| source.feature(&plane_frames))
                     .and_then(|object| by_object.get(&object).copied().flatten()),
             };

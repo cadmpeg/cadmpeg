@@ -148,9 +148,9 @@ impl Out {
             let features = self.chamfer_record_edges.iter();
             notes.push(
                 SldprtLossCode::FeatureChamferRecordEdgesAssumed.note(format!(
-                    "{} chamfers in compound-file lanes hold one edge vector outside their mark \
-                 records, which repeats a reference of the records; the edge references of \
-                 the records are taken as the chamfered edges: {}",
+                    "{} chamfers hold one edge vector outside their mark records, which \
+                 repeats a reference of the records; the edge references of the records \
+                 are taken as the chamfered edges: {}",
                     self.chamfer_record_edges.len(),
                     listed(features.map(|feature| feature.as_str().to_owned()))
                 )),
@@ -366,6 +366,12 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::ImplicitSweep => Some(surface::ruled(reader)),
         OperationFamily::Knit => Some(surface::knit(reader)),
         OperationFamily::Offset => Some(surface::offset(reader)),
+        OperationFamily::Patch
+            if reader.record.input_class.as_deref()
+                == Some(super::operation::PLANAR_SURFACE_CLASS) =>
+        {
+            Some(surface::planar(reader))
+        }
         OperationFamily::Patch => Some(surface::patch(reader)),
         OperationFamily::Thicken => Some(surface::thicken(reader)),
         OperationFamily::Curve => Some(surface::curve(reader)),
