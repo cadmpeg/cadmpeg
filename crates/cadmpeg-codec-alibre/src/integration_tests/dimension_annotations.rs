@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::assembly::{decode_with, Files};
 use cadmpeg_ir::design::options::NativeOption;
 
 fn check(bytes: &[u8], expected: usize) {
-    let result = super::decode(bytes);
+    let result = decode_with(bytes, &Files::corpus());
     let mut count = 0;
     for parameter in &result.ir().design.parameters {
         for (key, value) in &parameter.native_options {

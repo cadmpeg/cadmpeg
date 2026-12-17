@@ -1735,9 +1735,8 @@ impl<'a> Reader<'a> {
                 Err(reason) => format!("dimension record unread: {reason}"),
             };
             self.history.losses.push(
-                AlibreLossCode::HistoryDimensionAnnotationUnmapped.note(format!(
-                    "state {state}: {detail}"
-                )),
+                AlibreLossCode::HistoryDimensionAnnotationUnmapped
+                    .note(format!("state {state}: {detail}")),
             );
         }
     }
