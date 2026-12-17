@@ -2,18 +2,21 @@
 //! Referenced construction carriers cannot become independent export roots.
 
 use cadmpeg_core::{decode::DecodeContext, CodecError};
-use cadmpeg_ir::{geometry::SolvedCurveGeometry, schema::EntitySchema, CadIr};
-use std::collections::{BTreeMap, BTreeSet};
+use cadmpeg_ir::{
+    geometry::SolvedCurveGeometry, index::FastBuildHasher, schema::EntitySchema, CadIr,
+};
 
-pub(super) fn construction_supports(
-    ir: &CadIr,
+use super::{FastMap, FastSet};
+
+pub(super) fn construction_supports<'a>(
+    ir: &'a CadIr,
     ctx: &DecodeContext<'_>,
-) -> Result<BTreeSet<String>, CodecError> {
-    let mut supports = BTreeSet::new();
+    resolve: impl Fn(&str) -> Option<&'a str>,
+) -> Result<FastSet<&'a str>, CodecError> {
+    let mut supports = FastSet::default();
     let mut visit = |id: &str| {
-        if !supports.contains(id) {
-            let id = id.to_owned();
-            supports.insert(id);
+        if let Some(borrowed) = resolve(id) {
+            supports.insert(borrowed);
         }
         Ok(())
     };
@@ -45,7 +48,7 @@ pub(super) fn construction_supports(
 pub(super) fn is_support(
     id: &str,
     source: Option<&cadmpeg_ir::SourceObjectAssociation>,
-    construction_supports: &BTreeSet<String>,
+    construction_supports: &FastSet<&str>,
 ) -> bool {
     let role = source.and_then(|source| source.geometry_role);
     role == Some(cadmpeg_ir::SourceGeometryRole::Support)
@@ -61,37 +64,24 @@ pub(super) fn is_support(
 /// local curve. A carrier that a procedural surface, a pcurve, a composite
 /// curve, a face, an edge or a vertex names is not construction-only.
 #[derive(Default)]
-pub(super) struct ConstructionOnly {
+pub(super) struct ConstructionOnly<'a> {
     /// Owning curve of each procedural curve that names the key.
-    procedural_owners: BTreeMap<String, BTreeSet<String>>,
+    procedural_owners: FastMap<&'a str, Vec<&'a str>>,
     /// Edge of each coedge that holds the key as its local curve.
-    coedge_edges: BTreeMap<String, BTreeSet<String>>,
+    coedge_edges: FastMap<&'a str, Vec<&'a str>>,
 }
 
-impl ConstructionOnly {
-    pub(super) fn new(ir: &CadIr, ctx: &DecodeContext<'_>) -> Result<Self, CodecError> {
-        let mut named_elsewhere = BTreeSet::new();
-        let mut procedural_owners: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        let owners = ir.geometry.procedural_curve_owners();
-        for curve in &ir.geometry.procedural_curves {
-            let owner = owners.get(curve.id.as_str());
-            curve.visit_references(ctx, &mut |id| {
-                match owner {
-                    Some(owner) => {
-                        procedural_owners
-                            .entry(id.to_owned())
-                            .or_default()
-                            .insert(owner.as_str().to_owned());
-                    }
-                    None => {
-                        named_elsewhere.insert(id.to_owned());
-                    }
-                }
-                Ok(())
-            })?;
-        }
+impl<'a> ConstructionOnly<'a> {
+    pub(super) fn new(
+        ir: &'a CadIr,
+        ctx: &DecodeContext<'_>,
+        resolve: impl Fn(&str) -> Option<&'a str>,
+    ) -> Result<Self, CodecError> {
+        let mut named_elsewhere = FastSet::default();
         let mut name = |id: &str| {
-            named_elsewhere.insert(id.to_owned());
+            if let Some(borrowed) = resolve(id) {
+                named_elsewhere.insert(borrowed);
+            }
             Ok(())
         };
         for surface in &ir.geometry.procedural_surfaces {
@@ -115,27 +105,62 @@ impl ConstructionOnly {
         }
         for edge in &ir.geometry.edges {
             if let Some(curve) = edge.carrier.curve() {
-                named_elsewhere.insert(curve.as_str().to_owned());
+                name(curve.as_str())?;
             }
         }
         for face in &ir.geometry.faces {
-            named_elsewhere.insert(face.surface.as_str().to_owned());
+            name(face.surface.as_str())?;
         }
         for vertex in &ir.geometry.vertices {
-            named_elsewhere.insert(vertex.point.as_str().to_owned());
+            name(vertex.point.as_str())?;
         }
-        let mut coedge_edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+
+        let mut procedural_owners: FastMap<&'a str, Vec<&'a str>> = FastMap::default();
+        let owners = ir.geometry.procedural_curve_owners();
+        for curve in &ir.geometry.procedural_curves {
+            let owner = owners.get(curve.id.as_str());
+            curve.visit_references(ctx, &mut |id| {
+                let Some(borrowed) = resolve(id) else {
+                    return Ok(());
+                };
+                if named_elsewhere.contains(borrowed) {
+                    return Ok(());
+                }
+                match owner {
+                    Some(owner) => {
+                        procedural_owners
+                            .entry(borrowed)
+                            .or_default()
+                            .push(owner.as_str());
+                    }
+                    None => {
+                        named_elsewhere.insert(borrowed);
+                        procedural_owners.remove(borrowed);
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        let mut coedge_edges: FastMap<&'a str, Vec<&'a str>> =
+            FastMap::with_capacity_and_hasher(0, FastBuildHasher::default());
         for coedge in &ir.geometry.coedges {
             if let Some(use_) = &coedge.use_curve {
-                coedge_edges
-                    .entry(use_.curve.as_str().to_owned())
-                    .or_default()
-                    .insert(coedge.edge.as_str().to_owned());
+                let curve_id = use_.curve.as_str();
+                if !named_elsewhere.contains(curve_id) {
+                    coedge_edges
+                        .entry(curve_id)
+                        .or_default()
+                        .push(coedge.edge.as_str());
+                }
             }
         }
-        for id in &named_elsewhere {
-            procedural_owners.remove(id);
-            coedge_edges.remove(id);
+        for list in procedural_owners.values_mut() {
+            list.sort_unstable();
+            list.dedup();
+        }
+        for list in coedge_edges.values_mut() {
+            list.sort_unstable();
+            list.dedup();
         }
         Ok(Self {
             procedural_owners,
@@ -147,7 +172,7 @@ impl ConstructionOnly {
     /// geometry stands without it: every procedural curve naming it has its
     /// own solved carrier written, and every coedge that holds it has its edge
     /// written on a written curve.
-    pub(super) fn is_written_around<'a>(
+    pub(super) fn is_written_around(
         &self,
         id: &str,
         curve_written: impl Fn(&str) -> bool,
