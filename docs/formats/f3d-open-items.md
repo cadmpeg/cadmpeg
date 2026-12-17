@@ -1955,7 +1955,7 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 Bounded-face Chamfer members are tracked in DR-481.
 
-### DR-390. Fillet set flag of the chordal, compact, and weighted two-offset forms, marker bytes, and compact flag run
+### DR-390. Fillet set flag of the chordal and compact forms, marker bytes, and compact flag run
 
 **Question.** Do the flag bytes of the chordal, compact, and 107-byte asymmetric fillet set forms encode tangent chain, do the chordal and compact forms store curvature continuity, and what do the set marker byte, the `00 01` tail of the current flag run, and the compact flag-run form encode?
 
