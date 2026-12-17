@@ -485,7 +485,14 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         return Err(bad(format!("lpattern end {zeros_}")));
     }
     if class == "moCirPattern_c" {
-        reader.expect_bytes(&[0, 0], "cirpattern u16 0")?;
+        // A favourite handle's zero bytes can take the u16 `0` before a
+        // temporary axis.
+        let taken = reader.p >= 2
+            && reader.zeros(reader.p - 2, 2)
+            && isclass(reader, reader.p, &["moTempAxisRef_w"])?;
+        if !taken {
+            reader.expect_bytes(&[0, 0], "cirpattern u16 0")?;
+        }
         if reader.zeros(reader.p, 4) && objat(reader, reader.p + 4) {
             reader.skip(4);
         }
