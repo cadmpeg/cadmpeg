@@ -97,6 +97,7 @@ pub(in crate::design_v11) fn project_from_read(
             bodies,
             persistent: super::super::Persistent {
                 faces: &[],
+                merged_faces: &[],
                 bodies: &[],
             },
             body_modifiers: &[],

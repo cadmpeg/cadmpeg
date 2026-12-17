@@ -222,6 +222,7 @@ fn try_replayed_on(
         let names = Names::new(
             Persistent {
                 faces: &[],
+                merged_faces: &[],
                 bodies: &[],
             },
             &[],
@@ -1011,6 +1012,7 @@ fn ahead_decoupled_in_flight_does_not_stall_on_slow_head_state() {
         let names = Names::new(
             Persistent {
                 faces: &[],
+                merged_faces: &[],
                 bodies: &[],
             },
             &[],

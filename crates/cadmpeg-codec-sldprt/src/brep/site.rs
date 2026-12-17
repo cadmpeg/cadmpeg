@@ -301,7 +301,12 @@ pub(crate) fn bind_face_facts(
     for (owner, values) in attrib::unique_payloads(std::mem::take(&mut entity_facts.face_payloads))
     {
         if let Some(face) = emitted_faces.get(id_face(owner).as_str()) {
-            extras.native_face_identities.push(attrib::NativeIdentity {
+            let identities = if attrib::is_merged_face(&values) {
+                &mut extras.native_merged_face_identities
+            } else {
+                &mut extras.native_face_identities
+            };
+            identities.push(attrib::NativeIdentity {
                 target: (*face).clone(),
                 values,
             });
@@ -388,6 +393,8 @@ pub(crate) struct HostExtras {
     pub(crate) face_colors: Vec<OwnedFaceColor>,
     pub(crate) face_atoms: Vec<attrib::FaceAtom>,
     pub(crate) native_face_identities: Vec<attrib::NativeIdentity<FaceId>>,
+    /// The faces that carry the lists of several merged faces.
+    pub(crate) native_merged_face_identities: Vec<attrib::NativeIdentity<FaceId>>,
     pub(crate) face_keys: Vec<(FaceId, u32)>,
     pub(crate) native_body_identities: Vec<attrib::NativeIdentity<BodyId>>,
     pub(crate) face_bridge_sequences: Vec<(u32, u32)>,
@@ -430,6 +437,8 @@ pub(crate) struct Brep {
     pub(crate) face_colors: Vec<OwnedFaceColor>,
     pub(crate) face_atoms: Vec<attrib::FaceAtom>,
     pub(crate) native_face_identities: Vec<attrib::NativeIdentity<FaceId>>,
+    /// The faces that carry the lists of several merged faces.
+    pub(crate) native_merged_face_identities: Vec<attrib::NativeIdentity<FaceId>>,
     pub(crate) face_keys: Vec<(FaceId, u32)>,
     pub(crate) native_body_identities: Vec<attrib::NativeIdentity<BodyId>>,
     /// The linear precision of each decoded site whose bodies state one: the
@@ -486,6 +495,7 @@ impl Brep {
             face_colors: extras.face_colors,
             face_atoms: extras.face_atoms,
             native_face_identities: extras.native_face_identities,
+            native_merged_face_identities: extras.native_merged_face_identities,
             face_keys: extras.face_keys,
             native_body_identities: extras.native_body_identities,
             body_linear_precisions: body_linear_precision.into_iter().collect(),
@@ -824,7 +834,11 @@ impl Brep {
         for atom in &mut self.face_atoms {
             atom.face = qualified(&atom.face, &tail);
         }
-        for identity in &mut self.native_face_identities {
+        for identity in self
+            .native_face_identities
+            .iter_mut()
+            .chain(&mut self.native_merged_face_identities)
+        {
             identity.target = qualified(&identity.target, &tail);
         }
         for (face, _) in &mut self.face_keys {

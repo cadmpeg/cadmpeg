@@ -2089,6 +2089,9 @@ fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
     target
         .native_face_identities
         .append(&mut source.native_face_identities);
+    target
+        .native_merged_face_identities
+        .append(&mut source.native_merged_face_identities);
     target.face_keys.append(&mut source.face_keys);
     target
         .native_body_identities
@@ -3925,6 +3928,7 @@ fn build_ir(
                 bodies: current_bodies,
                 persistent: crate::design_v11::Persistent {
                     faces: &brep.native_face_identities,
+                    merged_faces: &brep.native_merged_face_identities,
                     bodies: &brep.native_body_identities,
                 },
                 body_modifiers: topology

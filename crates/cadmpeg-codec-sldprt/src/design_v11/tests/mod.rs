@@ -128,6 +128,7 @@ fn objects<'a>(
 fn no_ids() -> super::Persistent<'static> {
     super::Persistent {
         faces: &[],
+        merged_faces: &[],
         bodies: &[],
     }
 }
@@ -1899,6 +1900,7 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
     let names = super::names::Names::new(
         super::Persistent {
             faces: &[],
+            merged_faces: &[],
             bodies: &[],
         },
         &[],

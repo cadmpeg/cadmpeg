@@ -40,7 +40,7 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 
-use crate::brep::attrib::NativeIdentity;
+use crate::brep::attrib::{is_merged_face, NativeIdentity};
 use crate::records::FeatureHistory;
 
 /// The `mo*SurfIdRep_c` classes whose role the hop states, by class code.
@@ -67,6 +67,8 @@ mod class {
 pub(crate) struct Persistent<'a> {
     /// Each face's whole `FACE_ID_2001` list.
     pub(crate) faces: &'a [NativeIdentity<FaceId>],
+    /// Each merged face's lists, end to end.
+    pub(crate) merged_faces: &'a [NativeIdentity<FaceId>],
     /// Each body's whole `ATOM_ID_2001` list.
     pub(crate) bodies: &'a [NativeIdentity<BodyId>],
 }
@@ -80,6 +82,7 @@ impl<'a> Persistent<'a> {
         (
             self.faces
                 .iter()
+                .chain(self.merged_faces)
                 .map(|identity| (identity.target.as_str(), identity.values.as_slice()))
                 .collect(),
             self.bodies
@@ -250,10 +253,13 @@ impl<'a> Names<'a> {
             if !matches!(values, [_, _, _, 0, ..]) {
                 continue;
             }
+            let name = (!is_merged_face(values))
+                .then(|| self.face(values, &depends))
+                .flatten();
             table.insert(
                 EntityRef::Face(face.clone()),
                 NameEntry {
-                    name: self.face(values, &depends),
+                    name,
                     native: Some(native(values)),
                 },
             );

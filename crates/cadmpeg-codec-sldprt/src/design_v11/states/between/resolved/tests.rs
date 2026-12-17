@@ -308,6 +308,7 @@ fn read(features: &[Feature], base: StateBase, status: EvaluationStatus) -> Vec<
     let records = HashMap::new();
     let persistent = Persistent {
         faces: &[],
+        merged_faces: &[],
         bodies: &[],
     };
     let names = Names::new(persistent, &[], &records);

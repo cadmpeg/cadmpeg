@@ -1254,6 +1254,7 @@ fn project_hole_with_witnessed<'a>(
     let lanes = [lane];
     let persistent = crate::design_v11::Persistent {
         faces: persistent_faces,
+        merged_faces: &[],
         bodies: &[],
     };
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();

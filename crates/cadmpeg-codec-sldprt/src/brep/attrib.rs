@@ -255,12 +255,7 @@ fn identity_payloads(
             continue;
         };
         let valid = if family == FACE_ID {
-            NATIVE_FACE_ID_WIDTHS.contains(&values.len())
-                && values.get(FACE_ID_GUARD) == Some(&0)
-                && (values.len() != 4 || values[0] == 36)
-                && FeatureSourceId::try_from(values[FACE_ID_FEATURE]).is_ok()
-                && values[2] != 0
-                && values[2] != u32::MAX
+            valid_face_list(values)
         } else {
             values.len() == 1 && values[0] != 0 && values[0] != u32::MAX
         };
@@ -276,8 +271,49 @@ fn identity_payloads(
     out
 }
 
+/// The `FACE_ID_2001` list of each face. A face that a later feature merged
+/// from several faces carries the list of each; its value holds the distinct
+/// lists end to end, in ascending order.
 pub(super) fn face_payloads(records: &Records) -> Vec<(u32, Vec<u32>)> {
-    identity_payloads(records, FACE_ID, FACE_FIELDS)
+    let supported = supported_definitions(records);
+    let mut found = HashMap::<u32, Vec<Vec<u32>>>::new();
+    for instance in records.instances_of(&supported, FACE_ID) {
+        if instance.owner <= 1 {
+            continue;
+        }
+        let Some(values) = records.payload(instance, FACE_FIELDS) else {
+            continue;
+        };
+        if valid_face_list(values) {
+            let lists = found.entry(instance.owner).or_default();
+            if !lists.iter().any(|list| list == values) {
+                lists.push(values.to_vec());
+            }
+        }
+    }
+    let mut out: Vec<_> = found
+        .into_iter()
+        .map(|(owner, mut lists)| {
+            lists.sort();
+            (owner, lists.concat())
+        })
+        .collect();
+    out.sort_by_key(|(owner, _)| *owner);
+    out
+}
+
+fn valid_face_list(values: &[u32]) -> bool {
+    NATIVE_FACE_ID_WIDTHS.contains(&values.len())
+        && values.get(FACE_ID_GUARD) == Some(&0)
+        && (values.len() != 4 || values[0] == 36)
+        && FeatureSourceId::try_from(values[FACE_ID_FEATURE]).is_ok()
+        && values[2] != 0
+        && values[2] != u32::MAX
+}
+
+/// Whether a face's identity `values` hold the lists of a merged face.
+pub(crate) fn is_merged_face(values: &[u32]) -> bool {
+    values.len() > *NATIVE_FACE_ID_WIDTHS.end()
 }
 
 pub(super) fn body_payloads(records: &Records) -> Vec<(u32, Vec<u32>)> {
