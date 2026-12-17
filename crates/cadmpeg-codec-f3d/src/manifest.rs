@@ -91,8 +91,8 @@ struct AssetManifestHeader<'a> {
 pub(crate) struct DesignAssetFolder {
     pub(crate) folder: String,
     pub(crate) asset_guid: String,
-    /// The sibling `[Active]` archive folder of the same listed base that holds
-    /// no `Manifest.dat`, when the plain folder was chosen over it.
+    /// The other archive folder of the same listed base, which holds no
+    /// `Manifest.dat`, when the base resolves to both `<base>` and `<base>[Active]`.
     pub(crate) shadowed_folder: Option<String>,
 }
 
