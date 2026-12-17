@@ -1119,8 +1119,9 @@ Subtype E uses the shared constant circular canal reading and charges
 ([`parasolid.md`](parasolid.md) §6.5). Other blend subtypes and support pairs
 retain an unknown carrier and charge `surface.unsupported`. Failed
 construction attempts retain no new dependency records or assumption losses.
-Swept supports (67) resolve recursively before the dependent blend or offset;
-they follow the rules below.
+Swept (67) and spun (68) supports resolve recursively before the dependent
+blend or offset, whatever their order in the stream; they follow the rules
+below.
 
 A spun surface (type 68) revolves its `profile` curve about the axis through
 `base`, under the shared Parasolid reading ([`parasolid.md`](parasolid.md)

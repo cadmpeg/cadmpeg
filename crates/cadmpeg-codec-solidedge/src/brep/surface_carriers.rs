@@ -246,6 +246,15 @@ fn construction_surface_inner(
     let dependency = |index, ir: &mut CadIr, emitted: &mut Emitted, losses: &mut Vec<LossNote>| {
         construction_surface(ctx, source, ir, emitted, index, depth + 1, losses)
     };
+    if node.kind() == kind::SPUN_SURF {
+        spun_surface(source, ir, emitted, index, node, losses)?;
+        return Ok(ir.geometry.surfaces.last().is_some_and(|surface| {
+            !matches!(
+                surface.geometry.solved(),
+                Some(SolvedSurfaceGeometry::Unknown { .. })
+            )
+        }));
+    }
     if node.kind() == kind::SWEPT_SURF {
         super::swept_surface(source, ir, emitted, index, node, losses)?;
         return Ok(ir.geometry.surfaces.last().is_some_and(|surface| {
