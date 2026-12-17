@@ -3,14 +3,14 @@
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::ops::body::{ScaleFactors, SplitMode, TransformStep};
+use cadmpeg_ir::design::ops::body::{ScaleFactors, SplitMode, SplitTool, TransformStep};
 use cadmpeg_ir::design::ops::dressup::{
     ChamferSize, DraftAngle, FilletSet, FilletSize, OffsetResult,
 };
 use cadmpeg_ir::design::ops::shared::{Limit, PatternLayout, Spacing, Span};
 use cadmpeg_ir::design::ops::surface::{CurveDefinition, ExtendLimit, PatchBounds};
 use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape, HelixStart, SweepSection};
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, Thickness};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, Solidify, Thickness};
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::PositiveLength;
@@ -124,6 +124,67 @@ fn the_surface_features_state_their_distances() {
         };
         assert!(matches!(outer.as_slice(), [edge] if is_unread(&edge.curve)));
     });
+}
+
+#[test]
+fn a_planar_surface_is_the_plane_through_its_boundary_as_a_new_sheet() {
+    dressed(
+        ("Feature", "moPlanarSurface_c"),
+        &[],
+        |_| Vec::new(),
+        |feature, _, typed| {
+            let Operation::Patch(patch) = &feature.definition.operation else {
+                panic!("expected patch")
+            };
+            assert_eq!(patch.planar, Some(Dimension::Literal(true)));
+            assert_eq!(patch.output.solid, Some(Solidify::Sheet));
+            assert_eq!(patch.output.boolean, Some(Boolean::NewBody));
+            let PatchBounds::Loops { outer, inner } = &patch.bounds else {
+                panic!("expected loops")
+            };
+            assert!(
+                matches!(outer.as_slice(), [edge] if is_unread(&edge.curve) && edge.condition.is_none())
+            );
+            assert!(inner.is_empty());
+            assert!(unread(feature, typed).contains("the boundary of a planar surface"));
+        },
+    );
+}
+
+#[test]
+fn a_body_split_cuts_bodies_whose_operands_stay_unread() {
+    dressed(
+        ("Feature", "moSplit_c"),
+        &[],
+        |_| Vec::new(),
+        |feature, _, typed| {
+            let Operation::Split(split) = &feature.definition.operation else {
+                panic!("expected split")
+            };
+            let SplitMode::ByTools {
+                targets: Some(targets),
+                tools:
+                    SplitTool::Geometry {
+                        tools,
+                        extend: None,
+                    },
+                method: None,
+                kept: None,
+            } = &split.mode
+            else {
+                panic!("expected a split by tools")
+            };
+            assert!(is_unread(targets) && is_unread(tools));
+            let message = unread(feature, typed);
+            for operand in [
+                "the pieces of a body split",
+                "the bodies of a body split",
+                "the tools of a body split",
+            ] {
+                assert!(message.contains(operand), "{operand}");
+            }
+        },
+    );
 }
 
 #[test]
@@ -276,6 +337,62 @@ fn a_fitted_helix_states_its_axis_radius_and_advance() {
         .iter()
         .any(|(id, path)| id == &feature.id && path.ends_with("placement.resolved")));
     assert_eq!(record.parameters.get("D4").map(String::as_str), Some("2mm"));
+}
+
+#[test]
+fn a_fitted_helix_without_d4_keeps_its_height_and_turns() {
+    use cadmpeg_ir::design::ops::shared::RadialDimension;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::{Angle, NonZeroLength};
+
+    let ir = part_with_history(
+        br#"<Keywords><Feature Name="Coil" id="9"><Dimension Name="D3">20mm</Dimension><Dimension Name="Lead">2mm</Dimension><Dimension Name="D5">10</Dimension><Dimension Name="D7">90deg</Dimension></Feature></Keywords>"#,
+        &[("moHelix_c", "Coil", 9)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let record = native.feature_histories[0]
+        .features
+        .iter()
+        .find(|feature| feature.name == "Coil")
+        .unwrap();
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.helix_fits.insert(
+        record.id.clone(),
+        crate::resolved_features::helix::Fit {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            axis: Vector3::new(0.0, 0.0, 1.0),
+            first: Point3::new(4.0, 0.0, 0.0),
+            radius: PositiveLength::new(4.0).unwrap(),
+            pitch: NonZeroLength::new(2.0).unwrap(),
+            start_angle: Angle::new(0.0).unwrap(),
+            clockwise: false,
+            taper: None,
+        },
+    );
+    let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+    let feature = timeline_feature(&timeline, "Coil");
+    let Operation::Curve(curve) = &feature.definition.operation else {
+        panic!("curve")
+    };
+    let CurveDefinition::Helix(helix) = &curve.definition else {
+        panic!("helix")
+    };
+    assert!(
+        matches!(&helix.shape, HelixShape::Helix { law: Some(HelixLaw::HeightTurns { height: Some(Dimension::Parameter(height)), turns: Some(Dimension::Parameter(_)) }), .. } if typed.bound.iter().any(|(id, _)| id == height))
+    );
+    assert!(
+        matches!(&helix.start, Some(HelixStart::Radius { radius: Some(RadialDimension::Radius(Dimension::Literal(radius))), .. }) if radius.get() == 4.0)
+    );
+    assert!(matches!(
+        &helix.hand,
+        Some(Dimension::Literal(cadmpeg_ir::design::options::Hand::Right))
+    ));
+    assert!(unread(feature, &typed).contains("a renamed dimension of a helix"));
 }
 
 #[test]
@@ -516,7 +633,6 @@ fn surface_cut_uses_the_target_and_tool_in_stored_order() {
         FeatureInputSurfaceSelectionKind,
     };
     use crate::test_support::hops::EdgeLane;
-    use cadmpeg_ir::design::ops::body::SplitTool;
     use cadmpeg_ir::design::selection::NativeOwner;
 
     let ir = part_with_history(
@@ -732,7 +848,7 @@ fn native_surface_paths_order_their_named_producers_before_the_consumer() {
     let feature = timeline_feature(&timeline, "Plane");
     assert!(matches!(
         &feature.definition.operation,
-        Operation::Native { .. }
+        Operation::Patch(patch) if patch.planar == Some(Dimension::Literal(true))
     ));
     assert_eq!(
         feature
@@ -1409,6 +1525,7 @@ fn a_loft_picks_the_sketches_its_lanes_name_and_counts_its_guides() {
         |sketch, _| LoftOperands {
             sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
             guides: Ok(2),
+            short_form: false,
         },
         |loft, feature, typed| {
             assert_eq!(loft.sections.len(), 2);
@@ -1430,11 +1547,32 @@ fn a_loft_picks_the_sketches_its_lanes_name_and_counts_its_guides() {
 }
 
 #[test]
+fn a_loft_read_through_a_short_form_states_the_assumed_form() {
+    loft_of(
+        |sketch, _| LoftOperands {
+            sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
+            guides: Ok(0),
+            short_form: true,
+        },
+        |loft, feature, typed| {
+            assert_eq!(sketch_sections(loft), 2);
+            let note = noted(
+                &typed.operations,
+                SldprtLossCode::FeatureComponentSourceFormAssumed,
+            )
+            .expect("the short form is named");
+            assert!(note.message.contains(feature.id.as_str()));
+        },
+    );
+}
+
+#[test]
 fn a_loft_of_three_sections_states_their_assumed_order() {
     loft_of(
         |sketch, _| LoftOperands {
             sections: Ok(vec![Ok(sketch.to_owned()); 3]),
             guides: Ok(0),
+            short_form: false,
         },
         |loft, feature, typed| {
             assert_eq!(sketch_sections(loft), 3);
@@ -1458,6 +1596,7 @@ fn a_loft_whose_section_records_do_not_read_keeps_two_unread_sections_and_no_gui
         |_, _| LoftOperands {
             sections: Err("its section records are unreadable".into()),
             guides: Err("its section records are unreadable"),
+            short_form: false,
         },
         |loft, feature, typed| {
             assert_eq!(loft.sections.len(), 2);
@@ -1521,6 +1660,7 @@ fn a_section_that_names_no_sketch_stays_unread_beside_the_others() {
                 LoftOperands {
                     sections: Ok(vec![Ok(sketch.to_owned()), record]),
                     guides: Ok(1),
+                    short_form: false,
                 }
             },
             |loft, feature, typed| {
@@ -1559,6 +1699,7 @@ fn a_loft_with_unreadable_guides_keeps_its_sections() {
         |sketch, _| LoftOperands {
             sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
             guides: Err("its guide-curve records are unreadable"),
+            short_form: false,
         },
         |loft, feature, typed| {
             assert_eq!(sketch_sections(loft), 2);

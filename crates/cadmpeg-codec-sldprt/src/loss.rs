@@ -349,6 +349,10 @@ pub(crate) enum SldprtLossCode {
     /// A loft with three or more sections takes their stored order as the
     /// section order.
     FeatureLoftSectionOrderAssumed,
+    /// A sweep or loft names a sketch through a component source record at
+    /// child prefix +41, or a loft reads a section tail of eight zero bytes:
+    /// forms whose sketch no stored surface confirms.
+    FeatureComponentSourceFormAssumed,
     /// A chamfer of two distances whose dimension names give no order takes
     /// their record order as the first and the second distance.
     FeatureChamferDistanceOrderAssumed,
@@ -1089,6 +1093,7 @@ impl SldprtLossCode {
             Self::FeatureDraftAddressedRolesAssumed => "feature.draft-addressed-roles-assumed",
             Self::FeatureLoftSectionsUnresolved => "feature.loft-sections-unresolved",
             Self::FeatureLoftSectionOrderAssumed => "feature.loft-section-order-assumed",
+            Self::FeatureComponentSourceFormAssumed => "feature.component-source-form-assumed",
             Self::FeatureChamferDistanceOrderAssumed => "feature.chamfer-distance-order-assumed",
             Self::FeatureChamferRecordEdgesAssumed => "feature.chamfer-record-edges-assumed",
             Self::FeatureLoftGuidesUnresolved => "feature.loft-guides-unresolved",
@@ -1501,6 +1506,7 @@ impl SldprtLossCode {
             | Self::FeatureDraftAddressedRolesAssumed
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
+            | Self::FeatureComponentSourceFormAssumed
             | Self::FeatureChamferDistanceOrderAssumed
             | Self::FeatureChamferRecordEdgesAssumed
             | Self::FeatureLoftGuidesUnresolved
@@ -2020,6 +2026,7 @@ impl SldprtLossCode {
             | Self::FeatureDraftAddressedRolesAssumed
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
+            | Self::FeatureComponentSourceFormAssumed
             | Self::FeatureChamferDistanceOrderAssumed
             | Self::FeatureChamferRecordEdgesAssumed
             | Self::FeatureLoftGuidesUnresolved
@@ -2319,6 +2326,7 @@ mod tests {
                 "feature.draft-addressed-roles-assumed",
                 "feature.loft-sections-unresolved",
                 "feature.loft-section-order-assumed",
+                "feature.component-source-form-assumed",
                 "feature.chamfer-distance-order-assumed",
                 "feature.chamfer-record-edges-assumed",
                 "feature.loft-guides-unresolved",
