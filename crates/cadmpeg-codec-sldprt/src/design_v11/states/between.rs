@@ -4,9 +4,12 @@
 //! Feature records name persistent PMARK IDs. The linked main line supplies
 //! their regeneration order and the deltas to replay from the partition.
 
+mod hole_start;
 mod join;
 mod name_order;
 mod resolved;
+
+pub(in crate::design_v11) use hole_start::fill_shared_plane_starts;
 #[cfg(test)]
 mod tests;
 
