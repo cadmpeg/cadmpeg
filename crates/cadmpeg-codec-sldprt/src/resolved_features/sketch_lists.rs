@@ -31,7 +31,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::f64::consts::TAU;
 
 /// The largest difference, in metres, between an arc's two endpoint radii.
@@ -74,6 +74,9 @@ const STATE_OUTSIDE_PROFILE: u16 = 0;
 /// The selectors of the curve records whose kind [`framed_curve`] and
 /// [`SketchRecordLists::listed_curve`] decide.
 const ROSTER_SELECTORS: [u16; 2] = [4, 12];
+/// The head words a curve record of a sketch's profile can hold in place of
+/// the schema version, which no reader reads (open item EV-16).
+const UNREAD_HEAD_WORDS: [u16; 3] = [0x0018, 0x0019, 0x001b];
 /// The locus of a geometry curve record.
 const OBJECT_INDEX_LOCUS: [u8; 4] = [0x05, 0x00, 0x01, 0x00];
 /// The locus of a profile record.
@@ -369,6 +372,8 @@ pub(crate) struct SketchRecordLists {
     /// The outcome of [`fit_point_records`] for each spline record offset,
     /// computed once.
     fit_checks: RefCell<HashMap<usize, Result<[usize; 2], &'static str>>>,
+    /// The curve records whose head word no reader reads, with that word.
+    unread_heads: Vec<(usize, u16)>,
 }
 
 impl SketchRecordLists {
@@ -434,7 +439,14 @@ impl SketchRecordLists {
             lists,
             records,
             fit_checks: RefCell::default(),
+            unread_heads: unread_head_records(payload),
         }
+    }
+
+    /// The curve records of the payload whose head word no reader reads, with
+    /// that word.
+    pub(crate) fn unread_heads(&self) -> &[(usize, u16)] {
+        &self.unread_heads
     }
 
     /// The offsets of the curve records that start in `range`.
@@ -688,6 +700,37 @@ fn record_head(payload: &[u8], offset: usize) -> bool {
         && at(head::ATTRIBUTE_MINUS_ONE, 4) == Some(&F32_MINUS_ONE[..])
         && at(head::MINUS_ONE, 4) == Some(&F32_MINUS_ONE[..]);
     full || shorter_head_record(payload, offset)
+}
+
+/// The sketch curve records of `payload` whose head word no reader reads
+/// ([`UNREAD_HEAD_WORDS`]), with that word.
+fn unread_head_records(payload: &[u8]) -> Vec<(usize, u16)> {
+    let Some(end) = payload.len().checked_sub(arc::MINUS_ONE + 8) else {
+        return Vec::new();
+    };
+    memchr::memchr_iter(0xff, &payload[..end])
+        .filter(|&offset| payload[offset + 1] == 0xff)
+        .filter_map(|offset| Some((offset, unread_head_record(payload, offset)?)))
+        .collect()
+}
+
+/// The head word of the record at `offset` when no reader reads it
+/// ([`UNREAD_HEAD_WORDS`]) on a curve record of a sketch's profile: f32 `-1`
+/// at +13 and +31, a sketch locus at +23, selector bit 0 clear and f64 `-1`
+/// at +72.
+fn unread_head_record(payload: &[u8], offset: usize) -> Option<u16> {
+    let at = |start: usize, len: usize| {
+        let start = offset.checked_add(start)?;
+        payload.get(start..start.checked_add(len)?)
+    };
+    let field = |field: usize| View::u16_le_at(payload, offset.checked_add(field)?);
+    let word = field(head::SCHEMA).filter(|word| UNREAD_HEAD_WORDS.contains(word))?;
+    (at(head::ATTRIBUTE_MINUS_ONE, 4) == Some(&F32_MINUS_ONE[..])
+        && at(head::MINUS_ONE, 4) == Some(&F32_MINUS_ONE[..])
+        && matches!(at(head::LOCUS, 4), Some(locus) if locus == PROFILE_LOCUS || locus == OBJECT_INDEX_LOCUS)
+        && field(SELECTOR).is_some_and(|selector| selector & SELECTOR_OPEN_BIT == 0)
+        && at(arc::MINUS_ONE, 8) == Some(&F64_MINUS_ONE[..]))
+    .then_some(word)
 }
 
 /// Whether the record at `offset` writes an `sgExtEnt_c` object at its object
@@ -1396,6 +1439,42 @@ pub(crate) fn report_unread_splines<'map>(
                 )));
             }
         }
+    }
+}
+
+/// One loss for each lane of `lanes` that holds curve records whose head word
+/// no reader reads ([`unread_head_records`]): the curves such a record states
+/// join no sketch curve.
+pub(crate) fn report_unread_record_heads(
+    lanes: &[FeatureInputLane],
+    cache: &LaneScanCache<'_>,
+    losses: &mut Vec<LossNote>,
+) {
+    for lane in lanes {
+        let Some(cached) = cache.get(lane) else {
+            continue;
+        };
+        let heads = cached.record_lists().unread_heads();
+        if heads.is_empty() {
+            continue;
+        }
+        let words = heads
+            .iter()
+            .map(|&(_, word)| format!("{word:02x} 00"))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+            .join(", ");
+        let offsets = heads
+            .iter()
+            .map(|&(offset, _)| offset.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        losses.push(SldprtLossCode::SketchRecordHeadUnread.note(format!(
+            "{} sketch curve records of lane {} head {words}; the curves they state join no sketch curve, at {offsets}",
+            heads.len(),
+            lane.id
+        )));
     }
 }
 

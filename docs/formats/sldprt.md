@@ -2357,6 +2357,8 @@ A `moSketchExtRef_w`, `moSingleFaceRef_w`, `moLoopRef_w`, `moLineRef_w`, `moProf
 
 A sketch that states no curve and no point of itself gives no entity. Where an extrude or a revolve picks that sketch, the decoder charges `sketch.records-unread` with the sketch and the picking feature.
 
+A record head can hold `18 00`, `19 00` or `1b 00` at +2 in place of the schema version, with the curve fields at +64 in the layout a `1f 00` head writes (open item EV-16). No reader reads a curve of such a record. The decoder charges `sketch.record-head-unread` once for each stream that holds one, with the record offsets and the head words.
+
 The relation groups' meaning, the fields this section leaves unnamed, and the optional four zero bytes after the relation groups are open item EV-16.
 
 #### In-context references
