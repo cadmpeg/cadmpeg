@@ -8,6 +8,9 @@
 
 use std::io::Cursor;
 
+#[cfg(feature = "alibre")]
+use cadmpeg_codec_alibre::AlibreCodec;
+
 #[cfg(feature = "catia")]
 use cadmpeg_codec_catia::CatiaCodec;
 #[cfg(feature = "creo")]
@@ -78,6 +81,8 @@ fuzz_target!(|data: &[u8]| {
     let mutated = mutate_bytes(file_data, seed);
 
     let codecs: Vec<Box<dyn Codec>> = vec![
+        #[cfg(feature = "alibre")]
+        Box::new(AlibreCodec),
         #[cfg(feature = "f3d")]
         Box::new(F3dCodec),
         #[cfg(feature = "inventor")]
