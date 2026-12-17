@@ -169,13 +169,18 @@ pub(crate) fn decode_kernel_stream(
     Ok((brep, removed))
 }
 
-/// The one note of a stream whose records stored the extended entity base. The
-/// decoder reads the shared entity fields and drops the integers the base adds.
+/// The one note of a stream whose extended entity base stores an integer other
+/// than the constant of its position. The decoder reads the shared entity
+/// fields and drops the integers the base adds; a constant integer loses
+/// nothing.
 fn extensions_loss(removed: sab::ExtendedBaseRemoval) -> Option<LossNote> {
     (!removed.is_empty()).then(|| {
         AlibreLossCode::SourceRecordExtensionsUnprojected.note(format!(
-            "the extended entity base stores an integer in {} record(s), and a body record stores one more in {}; the source states neither, and the decoder drops them",
-            removed.base_integers, removed.body_integers
+            "the extended entity base stores an integer other than {} in {} record(s), and a body record stores one other than {} in {}; the source states neither, and the decoder drops them",
+            sab::EXTENDED_BASE_INTEGER,
+            removed.base_deviations,
+            sab::EXTENDED_BODY_INTEGER,
+            removed.body_deviations
         ))
     })
 }

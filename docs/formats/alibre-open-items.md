@@ -114,7 +114,7 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What do the extra integer of the entity base and the extra integer of the `body` record mean?
 
-**Known.** The extra base integer takes the value `-1`, and the `body` integer the value `0`. The decoder removes both before it reads the class fields, and it reports the removal as `alibre/source.record-extensions-unprojected`.
+**Known.** The extra base integer takes the value `-1`, and the `body` integer the value `0`. Every record of the corpus parts stores these constants, and the entity id integer of every record is also `-1`. The decoder removes both before it reads the class fields, and it reports `alibre/source.record-extensions-unprojected` only for a record that stores another value.
 
 **Need.** A save of a part with several bodies, with the `body` integers compared.
 
