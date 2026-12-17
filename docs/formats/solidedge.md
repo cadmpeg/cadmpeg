@@ -1077,14 +1077,19 @@ the bodies of every primary partition.
 A REGION node has a `type` character, `S` for a solid region or `V` for a
 void region, a `body` pointer, and a `shell` pointer that heads the region's
 shells, chained through `SHELL.next`. A SHELL names its `region`, and its
-`face` pointer heads its faces, chained through `FACE.next`. A void region that
+`face` pointer heads its faces, chained through `FACE.next`. Its `edge` and
+`vertex` pointers head free edges and free vertices, chained through `next`.
+These transfer as shell members, with edge carriers, endpoint vertices, and
+vertex points in millimetres. A broken chain or unread member leaves the shell
+partial and charges the corresponding topology or record loss. A void region that
 owns no face has its boundary in the shell of the neighbouring region, and it
 transfers no neutral region when its body also has a solid region or a region
 that owns a face. A void region that owns a face transfers as its own region,
 which holds those faces. A body that has no region records its shells through
 the BODY `shell` pointer, which heads the chain of the body's shells. A BODY's
 `ref_instance` is null in a primary partition: the partition holds the body in
-its own coordinates.
+its own coordinates. A body of type 2 whose shell holds only edges
+transfers as a wire body.
 
 An edge's `halfedge` names one fin of the edge's radial ring, which the fins
 link through `other`. The named fin can lie outside every loop, with null

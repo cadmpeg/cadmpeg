@@ -80,7 +80,6 @@ pub(crate) enum SolidEdgeLossCode {
     KernelUnverified,
     KernelSchemaFieldsAssumed,
     AttributesPending,
-    WireTopologyUnsupported,
     BodyKindAssumed,
     IntersectionChartReduced,
     EdgeCarrierSampled,
@@ -375,10 +374,6 @@ impl SolidEdgeLossCode {
                 LossTaxonomy::MetadataNotTransferred,
             ),
             Self::BodyKindAssumed => ("body.kind-assumed", LossTaxonomy::TopologyGaugeSubstituted),
-            Self::WireTopologyUnsupported => (
-                "topology.wire-unsupported",
-                LossTaxonomy::TopologyNotTransferred,
-            ),
             Self::SurfaceUnresolved => ("surface.unresolved", LossTaxonomy::GeometryNotTransferred),
             Self::CurveUnresolved => ("curve.unresolved", LossTaxonomy::GeometryNotTransferred),
             Self::TopologyFaceBoundaryUnstated => (
