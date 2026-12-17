@@ -1659,6 +1659,7 @@ impl<'a> F3dDecodeSession<'a> {
             scan,
             Some(&primary_model_brep.name),
             &brep.asm.body_native_keys,
+            &brep.ordinal_blobs,
         )?;
         let (prefetched_act, ir_res) = if cadmpeg_core::parallelism() > 1 {
             crate::scoped::join(
@@ -2128,6 +2129,7 @@ impl<'a> F3dDecodeSession<'a> {
                     self.scan,
                     None,
                     &self.native.body_native_keys,
+                    &std::collections::BTreeSet::new(),
                 )?
             }
         };
@@ -3114,8 +3116,13 @@ fn decode_scanned_document<'a>(
     }
 
     let model_selection = crate::design::decode::body::design_model_selection(scan)?;
-    let unbound_body_bindings =
-        crate::design::decode::body::decode_design_body_bindings(ctx, scan, None, &[])?;
+    let unbound_body_bindings = crate::design::decode::body::decode_design_body_bindings(
+        ctx,
+        scan,
+        None,
+        &[],
+        &std::collections::BTreeSet::new(),
+    )?;
     let model_breps = model_brep_candidates(scan, &model_selection.blob_names)?;
     let only_history_bodies = !unbound_body_bindings.is_empty()
         && unbound_body_bindings
@@ -5324,10 +5331,9 @@ impl SelectedBreps {
                 .map_or(0, std::collections::HashSet::len),
         )?;
         if let Some(selectors) = map_selectors.get(blob_name) {
-            part.ordinal_body_maps = usize::from(crate::brep::body_map_reads_ordinals(
-                part.asm.body_native_keys.iter(),
-                selectors,
-            )?);
+            if crate::brep::body_map_reads_ordinals(part.asm.body_native_keys.iter(), selectors)? {
+                part.ordinal_blobs.insert(blob_name.to_owned());
+            }
         }
         let no_bodies = part.sketch_region_bodies_omitted != 0 && part.asm.bodies.is_empty();
         let holds_geometry = !part.asm.surfaces.is_empty()
@@ -5513,7 +5519,7 @@ fn build_geometry_ir(
         persistent_subentity_tags,
         creation_timestamps,
         sketch_region_bodies_omitted: _,
-        ordinal_body_maps: _,
+        ordinal_blobs: _,
     } = brep;
     let (records, remainder) = transfer_typed(ctx, &mut ir, asm)?;
     let native = F3dNative {
@@ -5670,13 +5676,12 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
             ),
         );
     }
-    if decoded.ordinal_body_maps > 0 {
+    for blob in &decoded.ordinal_blobs {
         push_loss_vec(
             &mut losses,
             F3dLossCode::BodyMapSelectorsOrdinalAssumed,
             format_args!(
-                "{} Design body map(s) name a body twice when their selectors are read as ASM body keys; their selectors are read as the zero-based ordinals of the blob's bodies.",
-                decoded.ordinal_body_maps
+                "The Design body maps of BREP blob {blob} name a body twice when their selectors are read as ASM body keys; their selectors are read as the zero-based ordinals of the blob's bodies."
             ),
         );
     }

@@ -49,9 +49,10 @@ pub(crate) struct Brep {
     /// Sketch-region bodies removed from keyless blobs.
     #[serde(skip)]
     pub(crate) sketch_region_bodies_omitted: usize,
-    /// Design body maps whose selectors name this graph's bodies by ordinal.
+    /// Basenames of the blobs whose Design body maps name their bodies by
+    /// ordinal.
     #[serde(skip)]
-    pub(crate) ordinal_body_maps: usize,
+    pub(crate) ordinal_blobs: BTreeSet<String>,
 }
 
 impl Brep {
@@ -82,7 +83,7 @@ impl Brep {
             persistent_subentity_tags,
             creation_timestamps,
             sketch_region_bodies_omitted: 0,
-            ordinal_body_maps: 0,
+            ordinal_blobs: BTreeSet::new(),
         })
     }
 
@@ -123,7 +124,7 @@ impl Brep {
             let Some(body) = resolve_map_selector(
                 self.asm.body_native_keys.iter(),
                 selector,
-                self.ordinal_body_maps != 0,
+                !self.ordinal_blobs.is_empty(),
             )?
             else {
                 continue;
@@ -139,9 +140,9 @@ impl Brep {
     }
 
     /// Append a disjoint, already-qualified BREP graph.
-    pub(crate) fn append(&mut self, other: Self) {
+    pub(crate) fn append(&mut self, mut other: Self) {
         self.sketch_region_bodies_omitted += other.sketch_region_bodies_omitted;
-        self.ordinal_body_maps += other.ordinal_body_maps;
+        self.ordinal_blobs.append(&mut other.ordinal_blobs);
         let mut asm = other.asm;
         macro_rules! append_vecs {
             ($($field:ident),+ $(,)?) => {
@@ -383,8 +384,9 @@ pub(crate) fn decode_history_with_subtypes(
 }
 
 /// Whether the selectors of a blob's Design body maps name its bodies by
-/// ordinal: the key-first reading names one body twice, and the selectors are
-/// exactly the zero-based ordinals of the blob's bodies.
+/// ordinal: the key-first reading resolves every selector and names one body
+/// twice, and the selectors are exactly the zero-based ordinals of the blob's
+/// bodies.
 pub(crate) fn body_map_reads_ordinals<'a>(
     body_keys: impl Iterator<Item = &'a BodyNativeKey> + Clone,
     selectors: &BTreeSet<u64>,
@@ -392,8 +394,11 @@ pub(crate) fn body_map_reads_ordinals<'a>(
     let mut named = HashSet::new();
     let mut twice = false;
     for selector in selectors {
-        if let Some(body) = resolve_body_selector(body_keys.clone(), *selector)? {
-            twice |= !named.insert(body);
+        match resolve_body_selector(body_keys.clone(), *selector) {
+            Ok(Some(body)) => twice |= !named.insert(body),
+            Ok(None) => {}
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(_) => return Ok(false),
         }
     }
     if !twice {
@@ -431,45 +436,6 @@ pub(crate) fn resolve_map_selector<'a>(
         }
     }
     Ok(matched)
-}
-
-/// The ids of the history-only Design body bindings whose blob's body maps in
-/// their Design stream read their selectors as ordinals.
-pub(crate) fn ordinal_history_only_bindings(
-    bindings: &[crate::records::bodies::DesignBodyBinding],
-    body_keys: &[BodyNativeKey],
-) -> Result<HashSet<String>, CodecError> {
-    let mut selectors = BTreeMap::<(&str, &str), BTreeSet<u64>>::new();
-    for binding in bindings {
-        selectors
-            .entry((binding.stream(), binding.blob_name()))
-            .or_default()
-            .insert(binding.asm_body_key);
-    }
-    let mut decided = HashMap::new();
-    let mut ordinal = HashSet::new();
-    for binding in bindings.iter().filter(|binding| binding.history_only) {
-        let map = (binding.stream(), binding.blob_name());
-        let reads_ordinals = if let Some(reads_ordinals) = decided.get(&map) {
-            *reads_ordinals
-        } else {
-            let keys = body_keys.iter().filter(|key| {
-                crate::ids::same_native_occurrence(key.source_namespace.as_str(), binding.id())
-                    && key.source_brep.as_deref() == Some(binding.blob_name())
-            });
-            let reads_ordinals = match body_map_reads_ordinals(keys, &selectors[&map]) {
-                Ok(reads_ordinals) => reads_ordinals,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(_) => false,
-            };
-            decided.insert(map, reads_ordinals);
-            reads_ordinals
-        };
-        if reads_ordinals {
-            ordinal.insert(binding.id().clone());
-        }
-    }
-    Ok(ordinal)
 }
 
 /// Resolve one Design body selector within one BREP blob. Exact native keys

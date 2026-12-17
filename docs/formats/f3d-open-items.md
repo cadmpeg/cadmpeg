@@ -941,18 +941,18 @@ option `2`, and side extents `[1, 0]`.
 
 **Need.** One model saved to the cloud and exported, and the same model exported unsaved, on one Fusion build.
 
-
-### DR-1265. Body-map selectors read as ordinals
+### DR-1282. Body-map selectors read as ordinals
 
 **Question.** When does Fusion write a Design body map whose selectors are body ordinals in a blob whose body records all carry nonnegative ASM body keys?
 
-**Known.** `f3d.md` §3.1 gives the body-map pair `(u64 body_selector, u64 entity_suffix)` and the key-first selector reading. A body map of `n` pairs can store the selectors `0` to `n - 1` in pair order for a blob of `n` body records that each carry a nonnegative key, where some selectors equal the key of another body record. The key-first reading then names one body record by two selectors; the ordinal reading names each body record once.
+**Known.** `f3d.md` §3.1 gives the body-map pair `(u64 body_selector, u64 entity_suffix)` and the key-first selector reading. A body map of `n` pairs can store the selectors `0` to `n - 1` in pair order for a blob of `n` body records that each carry a nonnegative key, where some selectors equal the key of another body record. The key-first reading then names one body record by two selectors; the ordinal reading names each body record once. No file under `corpus/` stores such a map.
 
 **Need.** A save in which a body-map selector equals the ASM body key of a body record other than the one at that ordinal, with the Fusion version and the edit that wrote the map.
 
 **Conflict.** None.
 
-**Note.** The decoder reads every selector of a blob's body maps as a zero-based ordinal when the key-first reading names one body record twice and the selectors are exactly the ordinals of the blob's body records, and reports `geometry.body-map-selectors-ordinal-assumed` once for each such blob. Every other doubly named body record refuses the container.
+**Note.** The decoder decides the reading once for each blob, from the selectors of every Design body map that names the blob and from the blob's body records before it drops any body record. When the key-first reading resolves every selector, names one body record twice, and the selectors are exactly the ordinals of the blob's body records, the decoder reads every selector of those maps as a zero-based ordinal, records the reading on each body binding, and reports `geometry.body-map-selectors-ordinal-assumed` once for the blob. The encoder refuses a body-key edit in such a blob.
+
 ### DR-308. Canvas flag byte before the second boundary
 
 **Question.** What does the flag byte before the second boundary segment of a Canvas geometry record select, and does a zero value change the image placement or display?

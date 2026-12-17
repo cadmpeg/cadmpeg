@@ -386,7 +386,7 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
             },
         ],
         sketch_region_bodies_omitted: 0,
-        ordinal_body_maps: 0,
+        ordinal_blobs: std::collections::BTreeSet::new(),
     };
 
     with_context(|ctx| brep.retain_body_keys(ctx, &HashSet::from([10])))
@@ -548,6 +548,37 @@ fn a_body_map_reads_ordinals_only_when_keys_name_a_body_twice_and_ordinals_name_
     assert!(!reads(&keys, &[0, 2]));
     assert!(!reads(&[keyed(0, 1), keyed(1, 0), keyed(2, 2)], &[0, 1, 2]));
     assert!(!reads(&[keyed(1, 2), keyed(2, 5), keyed(3, 9)], &[1, 2, 3]));
+}
+
+fn keyed_body(body: u32, ordinal: u32, key: u64) -> BodyNativeKey {
+    BodyNativeKey {
+        body: BodyId::mint(format!("f3d:brep:entity#{body}")).expect("identity grammar"),
+        ..keyed(ordinal, key)
+    }
+}
+
+#[test]
+fn a_body_map_keeps_the_key_reading_when_two_bodies_share_an_ordinal() {
+    let keys = [keyed(0, 1), keyed(1, 5), keyed_body(2, 1, 9)];
+    let selectors = [0, 1].into_iter().collect();
+    assert!(!super::body_map_reads_ordinals(keys.iter(), &selectors).expect("selectors resolve"));
+}
+
+#[test]
+fn a_body_map_keeps_the_key_reading_when_a_selector_matches_two_keys() {
+    let keys = [keyed(0, 1), keyed(1, 1), keyed(2, 0)];
+    let selectors = [0, 1, 2].into_iter().collect();
+    assert!(!super::body_map_reads_ordinals(keys.iter(), &selectors).expect("no refusal"));
+}
+
+#[test]
+fn an_ordinal_selector_that_matches_two_bodies_is_refused() {
+    let keys = [keyed(0, 1), keyed(1, 5), keyed_body(2, 1, 9)];
+    let error = super::resolve_map_selector(keys.iter(), 1, true).unwrap_err();
+    assert!(
+        error.to_string().contains("matches multiple body ordinals"),
+        "{error}"
+    );
 }
 
 #[test]

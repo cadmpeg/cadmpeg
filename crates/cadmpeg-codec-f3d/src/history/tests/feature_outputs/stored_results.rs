@@ -112,7 +112,6 @@ fn outputs_follow_the_records_of_a_scope() {
             &Default::default(),
             Some("BREP.selected.smbh"),
             &[],
-            &Default::default(),
         )
         .unwrap();
         let expected = (!stated).then(|| (scope.id.clone(), vec![body.id.clone()]));
@@ -175,7 +174,6 @@ fn history_only_base_bindings_require_one_active_body_in_their_namespace() {
                 &Default::default(),
                 Some("BREP.selected.smbh"),
                 &keys,
-                &Default::default(),
             )
             .unwrap();
             assert_eq!(

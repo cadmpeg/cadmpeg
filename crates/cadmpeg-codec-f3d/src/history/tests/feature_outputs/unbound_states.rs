@@ -366,7 +366,6 @@ fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
         &none,
         None,
         &[],
-        &Default::default(),
     )
     .unwrap();
     let losses = bound.losses;
@@ -386,7 +385,6 @@ fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
         &none,
         None,
         &[],
-        &Default::default(),
     )
     .unwrap();
     let losses = unbound.losses;
@@ -492,6 +490,7 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
         component_owner: None,
         component_owner_unresolved: false,
         history_only: false,
+        selector_ordinal: false,
     })
     .unwrap();
     let scopes = [scope];
@@ -523,7 +522,6 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
             &scope_histories,
             None,
             &[],
-            &Default::default(),
         )
         .unwrap();
         let outputs = producers[0]

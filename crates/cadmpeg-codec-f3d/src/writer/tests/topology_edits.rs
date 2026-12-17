@@ -106,6 +106,65 @@ fn body_key_edit_does_not_rewrite_ordinal_design_selector() {
 }
 
 #[test]
+fn body_key_edit_in_a_blob_read_by_ordinal_is_refused() {
+    let body = cadmpeg_ir::ids::BodyId::mint("f3d:brep:entity#1").expect("identity grammar");
+    let mut baseline = crate::native::F3dNative::default();
+    baseline
+        .body_native_keys
+        .push(cadmpeg_asm::brep::records::BodyNativeKey {
+            source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
+                crate::ids::ID_FORMAT,
+            ),
+            body: body.clone(),
+            record_index: 1,
+            body_ordinal: 0,
+            source_brep: Some("BREP.source.smb".into()),
+            asm_body_key: Some(436),
+        });
+    baseline.design_body_bindings.push(
+        crate::records::bodies::DesignBodyBinding::try_from(
+            crate::records::bodies::DesignBodyBindingWire {
+                id: "f3d:Design1/BulkStream.dat:design-body-binding#40".into(),
+                stream: "Design1/BulkStream.dat".into(),
+                pair_count: 1,
+                pair_ordinal: 0,
+                asm_body_key: 0,
+                asm_body_key_offset: 40,
+                entity_suffix: 1,
+                entity_suffix_offset: 48,
+                blob_name: "BREP.source.smb".into(),
+                blob_name_offset: 60,
+                body: Some(body),
+                component_owner: None,
+                component_owner_unresolved: false,
+                history_only: false,
+                selector_ordinal: true,
+                consumers: Vec::new(),
+            },
+        )
+        .unwrap(),
+    );
+    let mut target = baseline.clone();
+    target.body_native_keys[0].asm_body_key = Some(500);
+
+    let Err(error) = crate::writer::patch::edits::validate_body_native_key_edits(
+        crate::writer::patch::edits::PatchNatives {
+            baseline: Some(&baseline),
+            target: Some(&target),
+        },
+    ) else {
+        panic!("a body-key edit in a blob read by ordinal is refused");
+    };
+
+    assert!(
+        error
+            .to_string()
+            .contains("blob whose body maps are read as ordinals"),
+        "{error}"
+    );
+}
+
+#[test]
 fn generated_f3d_rewrites_body_rgb_color() {
     let source = f3d_with_smbh(&synthetic_geometry_with_body_color_smbh());
     let decoded = F3dCodec

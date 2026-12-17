@@ -108,3 +108,60 @@ fn selectors_that_the_key_reading_maps_one_to_one_keep_that_reading() {
     );
     assert_eq!(ordinal_losses(&result), 0);
 }
+
+#[test]
+fn a_history_only_pair_keeps_the_ordinal_reading_of_the_bodies_that_remain() {
+    use crate::test_support::component_body_fixture::{
+        history_only_pairs_design, HistoryOnlyContainer as Container,
+    };
+    let bodies = [9, 2, 7]
+        .map(|key| TriangleBody { key, ..MODEL_BODY })
+        .to_vec();
+    const HISTORY_BLOB: &str = "BREP.history.smbh";
+    let (bulk, meta) = history_only_pairs_design(
+        HISTORY_BLOB,
+        &[
+            (0, 350, Some(true)),
+            (1, 351, Some(false)),
+            (2, 352, Some(false)),
+        ],
+        Container::Lists(&[351, 352]),
+    );
+    let smbh = triangle_bodies_smbh(&bodies);
+    let result = super::decode(f3d_with_breps_and_design(
+        &[(HISTORY_BLOB, &smbh)],
+        &bulk,
+        &meta,
+    ));
+    assert_eq!(result.ir().geometry.bodies.len(), 2);
+    assert_eq!(
+        bound_ordinals(&result),
+        [(350, None), (351, Some(1)), (352, Some(2))]
+    );
+    assert_eq!(ordinal_losses(&result), 1);
+    assert!(
+        !native_findings(&result)
+            .iter()
+            .any(|message| message.contains("body binding")),
+        "{:?}",
+        native_findings(&result)
+    );
+}
+
+#[test]
+fn the_validator_resolves_each_binding_under_its_recorded_reading() {
+    for flipped in [&[0][..], &[0, 1, 2][..]] {
+        let mut result = super::decode(archive(&[1, 5, 9], &[(0, 350), (1, 351), (2, 352)]));
+        crate::test_support::native_fixture::update_f3d_native(&mut result.ir_mut(), |native| {
+            for index in flipped {
+                native.design_body_bindings[*index].selector_ordinal = false;
+            }
+        });
+        assert!(
+            native_findings(&result)
+                .iter()
+                .any(|message| message.contains("body binding")),
+            "{flipped:?}"
+        );
+    }
+}

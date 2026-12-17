@@ -1417,8 +1417,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 &ordinals,
                 body_bindings_ref,
             );
-            let ordinal_bindings =
-                crate::brep::ordinal_history_only_bindings(body_bindings_ref, geometry.body_keys)?;
             let bound_outputs = crate::history::feature_outputs::bind_source_outputs(
                 &producers,
                 asm_histories_mut,
@@ -1426,7 +1424,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 &scope_histories,
                 geometry.primary_brep,
                 geometry.body_keys,
-                &ordinal_bindings,
             )?;
             let changes = producers
                 .iter()
