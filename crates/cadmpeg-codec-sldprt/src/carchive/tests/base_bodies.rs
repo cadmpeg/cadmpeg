@@ -154,6 +154,7 @@ fn a_standalone_imported_head_uses_its_named_field_classes() {
     let body =
         super::super::recover_base_body(&ctx, &bytes, imported_name_offset(), "Base", Some(17000))
             .unwrap()
+            .body
             .unwrap();
     assert!(body.assumed);
     assert_eq!(body.name, "Base");
@@ -171,6 +172,7 @@ fn a_standalone_imported_head_keeps_fields_before_an_unread_mark() {
     let body =
         super::super::recover_base_body(&ctx, &bytes, imported_name_offset(), "Base", Some(17000))
             .unwrap()
+            .body
             .unwrap();
     assert!(body.assumed);
     assert_eq!(body.properties["BaseBodyHead_h"], "1");
@@ -191,6 +193,7 @@ fn a_standalone_imported_head_does_not_bind_another_name() {
         Some(17000)
     )
     .unwrap()
+    .body
     .is_none());
 }
 
@@ -229,6 +232,7 @@ fn a_short_block_tail_locates_a_checked_imported_head() {
     let body =
         super::super::recover_base_body(&ctx, &bytes, imported_name_offset(), "Base", Some(17000))
             .unwrap()
+            .body
             .unwrap();
     assert!(body.assumed);
     assert_eq!(body.properties["BaseBodyHead_M_0"], "17");
@@ -245,6 +249,7 @@ fn a_short_block_tail_keeps_a_head_before_an_unread_mark() {
     let body =
         super::super::recover_base_body(&ctx, &bytes, imported_name_offset(), "Base", Some(17000))
             .unwrap()
+            .body
             .unwrap();
     assert_eq!(body.properties["BaseBodyHead_m"], "2");
     assert!(!body.properties.contains_key("BaseBodyTrailerWord"));
@@ -268,6 +273,7 @@ fn a_short_block_tail_requires_its_two_field() {
         Some(17000)
     )
     .unwrap()
+    .body
     .is_none());
 }
 
@@ -328,6 +334,7 @@ fn compact_imported_heads_retain_inline_atom_regions() {
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
     let body = super::super::recover_base_body(&ctx, &bytes, imported_name_offset(), "Base", None)
         .unwrap()
+        .body
         .unwrap();
     assert!(body.assumed);
     assert!(!body.tail_unread);
@@ -356,6 +363,7 @@ fn compact_imported_heads_keep_fields_before_an_unread_tail() {
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
     let body = super::super::recover_base_body(&ctx, &bytes, imported_name_offset(), "Base", None)
         .unwrap()
+        .body
         .unwrap();
     assert!(body.tail_unread);
     assert_eq!(body.properties["BaseBodyHead_M_0"], "17");
@@ -399,4 +407,128 @@ fn a_compact_atom_requires_a_null_name_pointer() {
     let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 1, None);
     reader.compact_base_body = true;
     assert!(super::super::rules::feature::base_body::atom(&mut reader).is_err());
+}
+
+fn imported_history() -> Vec<crate::records::FeatureHistory> {
+    vec![crate::records::FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![crate::records::Feature {
+            id: "base".into(),
+            parent: "history".into(),
+            xml_tag: "Feature".into(),
+            tree_parent: None,
+            source_id: None,
+            ordinal: 0,
+            name: "Base".into(),
+            kind: "Imported".into(),
+            input_class: Some("moBaseBody_c".into()),
+            suppressed: false,
+            parameters: BTreeMap::new(),
+            dimension_properties: BTreeMap::new(),
+            properties: BTreeMap::new(),
+            text: None,
+            content: Vec::new(),
+        }],
+    }]
+}
+
+#[test]
+fn standalone_imported_depth_stops_charge_a_loss_and_keep_existing_fields() {
+    use crate::loss::SldprtLossCode;
+    use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName};
+    use crate::resolved_features::imported;
+    use cadmpeg_core::decode::ResourceLimits;
+    for limit in [1, 2] {
+        let mut bytes = base_body_stream(true);
+        if limit == 2 {
+            bytes = base_body_stream_with_parts(false, &[], false);
+            bytes.extend_from_slice(&[2, 0x80]);
+            bytes.extend_from_slice(&31_u32.to_le_bytes());
+            bytes.extend_from_slice(&0_u32.to_le_bytes());
+            bytes.extend_from_slice(&[0; 12 + 16 + 8]);
+            bytes.extend_from_slice(&[1, 0x80]);
+            bytes.extend(cstring("Tail"));
+        }
+        let policy = DecodePolicy {
+            limits: ResourceLimits {
+                max_recursion_depth: limit,
+                ..ResourceLimits::desktop()
+            },
+        };
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+        let reading = super::super::recover_base_body(
+            &ctx,
+            &bytes,
+            imported_name_offset(),
+            "Base",
+            Some(17000),
+        )
+        .unwrap();
+        assert!(reading.depth_stopped);
+        if limit == 1 {
+            assert!(reading.body.is_none());
+        } else {
+            assert_eq!(reading.body.unwrap().properties["BaseBodyHead_h"], "1");
+        }
+        let lane = FeatureInputLane {
+            id: "lane".into(),
+            native_payload: bytes.into(),
+            classes: vec![FeatureInputClass {
+                id: "class".into(),
+                parent: "lane".into(),
+                ordinal: 0,
+                offset: 6,
+                name: "moBaseBody_c".into(),
+            }],
+            names: vec![FeatureInputName {
+                id: "name".into(),
+                parent: "lane".into(),
+                ordinal: 0,
+                offset: u64::try_from(imported_name_offset()).unwrap(),
+                value: "Base".into(),
+                object_id: None,
+            }],
+            configuration: None,
+            scalars: Vec::new(),
+            relation_bindings: Vec::new(),
+            relation_instances: Vec::new(),
+            body_selections: Vec::new(),
+            edge_selections: Vec::new(),
+            surface_selections: Vec::new(),
+            generated_surface_identities: Vec::new(),
+            references: Vec::new(),
+            sketch_entities: Vec::new(),
+        };
+        let mut histories = imported_history();
+        histories[0].features[0].properties.insert(
+            cadmpeg_core::text::NonBlankString::new("Kept".into()).unwrap(),
+            "value".into(),
+        );
+        let mut bodies = Vec::new();
+        let mut losses = Vec::new();
+        imported::recover(
+            &ctx,
+            &histories,
+            &[lane],
+            &mut bodies,
+            Some(17000),
+            &mut losses,
+        )
+        .unwrap();
+        imported::enrich(&mut histories, &bodies, &mut losses);
+        assert_eq!(histories[0].features[0].properties["Kept"], "value");
+        assert!(losses.iter().any(|loss| loss.code
+            == SldprtLossCode::FeatureInputArchiveWalkStopped.kind()
+            && loss.message.contains("Base")
+            && loss.message.contains(&format!("nesting limit {limit}"))));
+        if limit == 2 {
+            assert_eq!(histories[0].features[0].properties["BaseBodyHead_h"], "1");
+        }
+        assert!(ctx.resource_refusal().is_none());
+    }
 }

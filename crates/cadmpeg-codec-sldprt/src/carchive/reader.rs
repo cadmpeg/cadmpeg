@@ -1013,7 +1013,7 @@ impl<'b> Reader<'b> {
         }
     }
 
-    fn check_depth_stop(&self) -> Res<()> {
+    pub(super) fn check_depth_stop(&self) -> Res<()> {
         if self.depth_stopped {
             Err(Stop::DepthLimit)
         } else {

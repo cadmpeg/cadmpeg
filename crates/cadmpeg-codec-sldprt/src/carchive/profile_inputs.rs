@@ -26,6 +26,7 @@ pub(super) fn recover_profile_inputs(
             block_inputs(&mut recovery, "moRevolution_c")?;
             Ok(recovery.profile_inputs[count..].to_vec())
         })();
+        recovery.check_depth_stop()?;
         match result {
             Ok(inputs) => {
                 for input in inputs {

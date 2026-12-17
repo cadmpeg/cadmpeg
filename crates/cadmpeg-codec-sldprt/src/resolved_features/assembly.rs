@@ -305,7 +305,7 @@ fn type_scalars_from_archive(
     };
     let Some(mut walk) =
         crate::carchive::walk_configuration(ctx, &map, resolved, Some(version), &lane.names)?
-            .filter(|walk| confirmed || walk.status == crate::carchive::Status::End)
+            .filter(|walk| keep_archive_walk(confirmed, &walk.status))
     else {
         return Ok((
             Vec::new(),
@@ -543,3 +543,8 @@ fn legacy_sketch_object_stream(payload: &[u8]) -> Result<bool, cadmpeg_core::Cod
 
 #[cfg(test)]
 mod assembly_tests;
+
+fn keep_archive_walk(confirmed: bool, status: &crate::carchive::Status) -> bool {
+    use crate::carchive::{reader::Stop, Status};
+    confirmed || matches!(status, Status::End | Status::Stop(Stop::DepthLimit))
+}

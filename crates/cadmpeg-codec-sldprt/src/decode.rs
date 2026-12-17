@@ -2897,6 +2897,7 @@ fn build_ir(
             &lanes,
             &mut base_bodies,
             crate::container::declared_sw_version(scan).and_then(|value| value.trim().parse().ok()),
+            &mut pmi_losses,
         )?;
         crate::resolved_features::imported::enrich(&mut histories, &base_bodies, &mut pmi_losses);
         crate::resolved_features::walked_profiles::bind(

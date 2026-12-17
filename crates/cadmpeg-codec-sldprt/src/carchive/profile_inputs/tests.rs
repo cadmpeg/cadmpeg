@@ -109,3 +109,42 @@ fn profile_recovery_uses_a_separate_reader_after_a_depth_stop() {
     assert_eq!(reader.ptr(None), Err(Stop::DepthLimit));
     assert!(ctx.resource_refusal().is_none());
 }
+
+#[test]
+fn profile_recovery_propagates_its_own_depth_stop() {
+    use crate::carchive::reader::Stop;
+    let bytes = feature_input(7);
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = Reader::new(
+        &ctx,
+        &bytes,
+        0,
+        HashMap::from([(1, "moNodeName_c".into())]),
+        10,
+        Some(16000),
+    );
+    reader.profile_inputs.push(("Kept".into(), "Sketch".into()));
+    let mut guards = Vec::new();
+    while ctx.nesting_headroom() > 0 {
+        guards.push(
+            ctx.enter_nested_limit("test profile recovery nesting")
+                .unwrap(),
+        );
+    }
+    let name = FeatureInputName {
+        id: "name".into(),
+        parent: "lane".into(),
+        ordinal: 0,
+        offset: 0,
+        value: "Revolve1".into(),
+        object_id: ObjectId::from_value(34),
+    };
+    assert_eq!(
+        recover_profile_inputs(&mut reader, &[name]),
+        Err(Stop::DepthLimit)
+    );
+    assert_eq!(reader.profile_inputs, [("Kept".into(), "Sketch".into())]);
+    assert!(ctx.resource_refusal().is_none());
+}

@@ -25,6 +25,19 @@ mod tests;
 pub(crate) mod reader;
 pub(crate) mod rules;
 
+pub(crate) fn depth_refusal(ctx: &DecodeContext<'_>) -> cadmpeg_core::CodecError {
+    use cadmpeg_core::decode::{ResourceDimension, ResourceLimit};
+    let limit = ctx.policy().limits.max_recursion_depth;
+    ResourceLimit::budget_exceeded(
+        ResourceDimension::RecursionDepth,
+        limit,
+        limit,
+        1,
+        "recover SLDPRT archive object",
+    )
+    .into()
+}
+
 /// How a walk ended.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Status {
@@ -322,6 +335,9 @@ pub(crate) fn walk_mates(
     if let Status::Stop(reader::Stop::Refused(limit)) = &first.status {
         return Err((*limit).into());
     }
+    if first.status == Status::Stop(reader::Stop::DepthLimit) {
+        return Err(depth_refusal(ctx));
+    }
     if first.status != Status::End || View::u32_le_at(mates, 0) != Some(rest.counter) {
         return Ok(None);
     }
@@ -425,6 +441,9 @@ fn exact_class_index_map(
     if let Err(reader::Stop::Refused(limit)) = read {
         return Err(limit.into());
     }
+    if r.check_depth_stop().is_err() {
+        return Err(depth_refusal(ctx));
+    }
     let checkpoints = std::mem::take(&mut r.checkpoints);
     let Some(last) = checkpoints.last() else {
         return Ok(ExactMap::None);
@@ -467,24 +486,31 @@ pub(crate) fn walk_version(declared: Option<&str>, config: &[u8]) -> Option<u32>
     View::u32_le_at(config, 22).filter(|value| (9000..=40000).contains(value))
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct BaseBodyRecovery {
+    pub(crate) body: Option<reader::BaseBody>,
+    pub(crate) depth_stopped: bool,
+}
+
 pub(crate) fn recover_base_body(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
     name_offset: usize,
     expected_name: &str,
     version: Option<u32>,
-) -> Result<Option<reader::BaseBody>, cadmpeg_core::CodecError> {
+) -> Result<BaseBodyRecovery, cadmpeg_core::CodecError> {
     use crate::layout::{
         feature_object_block_tail_compact as compact, feature_object_block_tail_short as short,
     };
 
     ctx.charge_entities(1, "read standalone SLDPRT imported head")?;
     let _guard = ctx.enter_nested_limit("read standalone SLDPRT imported head")?;
-    if let Some(body) = read_base_body(ctx, payload, name_offset, expected_name, version, None)? {
-        return Ok(Some(body));
+    let reading = read_base_body(ctx, payload, name_offset, expected_name, version, None)?;
+    if reading.body.is_some() || reading.depth_stopped {
+        return Ok(reading);
     }
     let Some(search) = payload.get(name_offset..) else {
-        return Ok(None);
+        return Ok(BaseBodyRecovery::default());
     };
     for relative in memchr::memmem::find_iter(search, &[0, 0xff, 0xff, 0, 0]) {
         let marker = name_offset + relative;
@@ -503,7 +529,7 @@ pub(crate) fn recover_base_body(
             else {
                 continue;
             };
-            if let Some(body) = read_base_body(
+            let reading = read_base_body(
                 ctx,
                 payload,
                 name_offset,
@@ -514,12 +540,13 @@ pub(crate) fn recover_base_body(
                     head,
                     compact,
                 }),
-            )? {
-                return Ok(Some(body));
+            )?;
+            if reading.body.is_some() || reading.depth_stopped {
+                return Ok(reading);
             }
         }
     }
-    Ok(None)
+    Ok(BaseBodyRecovery::default())
 }
 
 #[derive(Clone, Copy)]
@@ -536,7 +563,7 @@ fn read_base_body(
     expected_name: &str,
     version: Option<u32>,
     body_offset: Option<BodyFrame>,
-) -> Result<Option<reader::BaseBody>, cadmpeg_core::CodecError> {
+) -> Result<BaseBodyRecovery, cadmpeg_core::CodecError> {
     let mut r = reader::Reader::new(
         ctx,
         payload,
@@ -594,9 +621,11 @@ fn read_base_body(
         }))
     })();
     match result {
-        Ok(value) => Ok(value),
         Err(reader::Stop::Refused(limit)) => Err(limit.into()),
-        Err(_) => Ok(None),
+        result => Ok(BaseBodyRecovery {
+            depth_stopped: r.check_depth_stop().is_err(),
+            body: result.unwrap_or_default(),
+        }),
     }
 }
 

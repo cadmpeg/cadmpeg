@@ -1358,3 +1358,36 @@ fn a_macro_part_depth_stop_survives_restore_and_allows_another_stream() {
     assert_eq!(walk.status, Status::End);
     assert_eq!(walk.tops, 1);
 }
+
+#[test]
+fn class_map_and_mate_prefix_recovery_propagate_depth_stops() {
+    use cadmpeg_core::decode::{ResourceDimension, ResourceLimits};
+    let config = config_object_stream();
+    let resolved = super::stream(1, &[1, 0x80]);
+    let policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_recursion_depth: 0,
+            ..ResourceLimits::desktop()
+        },
+    };
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&config, &arena, &policy).unwrap();
+    let results = [
+        super::super::configuration_map(&ctx, &config, &resolved, Some(17000)).map(|_| ()),
+        super::super::walk_mates(
+            &ctx,
+            &BTreeMap::from([(1, "moNodeName_c".into())]),
+            &resolved,
+            &[],
+            Some(17000),
+        )
+        .map(|_| ()),
+    ];
+    for result in results {
+        let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) = result else {
+            panic!("archive recovery must propagate the nesting stop");
+        };
+        assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
+    }
+    assert!(ctx.resource_refusal().is_none());
+}

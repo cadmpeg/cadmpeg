@@ -102,6 +102,7 @@ pub(crate) fn recover(
     lanes: &[crate::records::FeatureInputLane],
     bodies: &mut Vec<BaseBody>,
     version: Option<u32>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     use super::scalars::{FeatureObjectNames, FeatureObjectStarts};
     use crate::layout::mfc_new_class_header;
@@ -149,14 +150,20 @@ pub(crate) fn recover(
             }
             let end = FeatureObjectStarts::new(histories, &names)
                 .end(name.offset, lane.native_payload.len());
-            if let Some(body) = crate::carchive::recover_base_body(
+            let reading = crate::carchive::recover_base_body(
                 ctx,
                 &lane.native_payload[..end],
                 offset,
                 &feature.name,
                 version,
-            )? {
-                let mut body = body;
+            )?;
+            if reading.depth_stopped {
+                losses.push(crate::loss::SldprtLossCode::FeatureInputArchiveWalkStopped.note(format!(
+                    "feature {} ({}), lane {}: the archive object nesting limit {} stopped imported head or tail recovery; decoded fields are kept and unread fields remain in native input bytes.",
+                    feature.id, feature.name, lane.id, ctx.policy().limits.max_recursion_depth
+                )));
+            }
+            if let Some(mut body) = reading.body {
                 body.lane.clone_from(&lane.id);
                 bodies.push(body);
             }

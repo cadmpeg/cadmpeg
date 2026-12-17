@@ -186,3 +186,34 @@ fn a_macro_part_depth_stop_charges_the_archive_walk_loss() {
     }));
     assert!(ctx.resource_refusal().is_none());
 }
+
+#[test]
+fn an_unconfirmed_map_keeps_a_walk_that_stopped_at_the_nesting_limit() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
+    let bytes = crate::test_support::carchive::macro_feature_depth_stream();
+    let policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_recursion_depth: 1,
+            ..ResourceLimits::desktop()
+        },
+    };
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let known = std::collections::BTreeMap::from([
+        (4, "moNodeName_c".into()),
+        (7, "moMacroFeature_c".into()),
+    ]);
+    let walk = crate::carchive::walk_configuration(&ctx, &known, &bytes, Some(17000), &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        walk.status,
+        Status::Stop(crate::carchive::reader::Stop::DepthLimit)
+    );
+    assert!(super::keep_archive_walk(false, &walk.status));
+    assert!(walk.stop_description().unwrap().contains("nesting limit"));
+    assert!(!super::keep_archive_walk(
+        false,
+        &Status::Stop(crate::carchive::reader::Stop::End(0))
+    ));
+}
