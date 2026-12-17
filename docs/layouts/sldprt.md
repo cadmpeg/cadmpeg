@@ -2523,6 +2523,23 @@ Parsed by:
 | 0 | 6 | `ones` | `bytes[6]` | little | spec | u16 `1` three times · value `[1, 0, 1, 0, 1, 0]` |
 | 6 | 4 | `zero` | `u32` | little | spec | and u32 `0` · value `0` |
 
+## `scale_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 36 B
+
+Offsets from the end of the scale's `moPMarkRecord_c`. The scaled bodies follow the body count.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `lead_word` | `u32` | little | spec | then its scale tail: a little-endian u32 (`0` or `1`) |
+| 4 | 24 | `factors` | `f64[3]` | little | spec | three little-endian f64 scale factors |
+| 28 | 4 | `center` | `u32` | little | spec | `0` is read as the centroid of the scaled bodies and `1` as the model origin. Both readings are assumed. |
+| 32 | 2 | `zero` | `u16` | little | spec | a little-endian u32 center word, u16 `0` · value `0` |
+| 34 | 2 | `body_count` | `u16` | little | spec | a little-endian u16 count *b* of scaled bodies |
+
 ## `weldment_feature_own_bytes`
 
 Spec §2.3 · layout: byte offsets · size: 8 B

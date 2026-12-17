@@ -1225,6 +1225,7 @@ use extrusion_block::{
 use crate::layout::profile_block_after_instance_prefix as profile_instance;
 
 use crate::layout::revolution_turn_block as turn;
+use crate::layout::scale_tail as scale_layout;
 use crate::layout::sheet_metal_flag_words as sheet_flags;
 use crate::layout::sketch_dimension_parameter_trailer as trailer;
 use crate::layout::sketch_dimension_parameter_trailer_before_10000 as trailer_before_10000;
@@ -3573,34 +3574,36 @@ pub(crate) fn scale(r: &mut Reader<'_>) -> Res<V> {
     r.ptr(Some(&["moPMarkRecord_c"]))?;
     let start = r.p;
     let factors = scale_tail(r, n.get("name").as_str())?;
-    let flag = r.pu32(start + 28)?;
-    let bodies = r.pu16(start + 34)?;
+    let center = r.pu32(start + scale_layout::CENTER)?;
+    let bodies = r.pu16(start + scale_layout::BODY_COUNT)?;
     Ok(V::map([
         ("n", n),
         ("factors", V::List(factors)),
-        ("flag", V::from(flag)),
+        ("center", V::from(center)),
         ("bodies", V::from(bodies)),
     ]))
 }
 
 /// The bytes of a `moScale_c` after its `moPMarkRecord_c`: a u32, the three
-/// scale factors, the flag word, u16 `0` and the scaled bodies. The factors
-/// are recorded under `name`.
+/// scale factors, the center word, u16 `0` and the scaled bodies. The factors
+/// and the center are recorded under `name`.
 fn scale_tail(r: &mut Reader<'_>, name: Option<&str>) -> Res<Vec<V>> {
     r.u32()?;
     let mut k = Vec::new();
     for _ in 0..3 {
         k.push(V::from(r.f64()?));
     }
-    let flag = r.u32()?;
-    if flag > 1 {
-        return Err(bad("scale flag"));
-    }
+    let Some(center) = crate::carchive::reader::ScaleCenter::from_word(r.u32()?) else {
+        return Err(bad("scale center word"));
+    };
     r.expect_zeros(2, "scale u16 0")?;
     if let [Some(x), Some(y), Some(z)] = [k[0].as_f64(), k[1].as_f64(), k[2].as_f64()] {
         r.scale_tails.push(crate::carchive::reader::ScaleTail {
             name: name.map(str::to_owned),
-            factors: [x, y, z],
+            scale: crate::carchive::reader::Scale {
+                factors: [x, y, z],
+                center,
+            },
         });
     }
     scaled_bodies(r)?;
