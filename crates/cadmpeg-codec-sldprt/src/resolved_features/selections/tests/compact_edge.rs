@@ -28,6 +28,7 @@ use crate::resolved_features::selections::component_reference_curve_path_at;
 use crate::resolved_features::selections::coordinate_marker_local_links;
 use crate::resolved_features::selections::declared_general_curve_profile_prefix;
 use crate::resolved_features::selections::fillet_edge_roster_end;
+use crate::resolved_features::selections::holds_short_component_source;
 use crate::resolved_features::selections::is_component_vector_selector;
 use crate::resolved_features::selections::marker_local_links;
 use crate::resolved_features::selections::operation_surface_selection_candidates;
@@ -195,6 +196,8 @@ fn component_source_of_a_short_child_prefix_starts_at_prefix_41() {
     payload.extend_from_slice(&long[prefix + 45..]);
     payload[prefix + 17..prefix + 19].copy_from_slice(&0x271au16.to_le_bytes());
     assert_eq!(component_profile_source_at(&payload, prefix), Some(166));
+    assert!(holds_short_component_source(&payload, 0, payload.len()));
+    assert!(!holds_short_component_source(&long, 0, long.len()));
 
     let mut zero_stamp = payload.clone();
     zero_stamp[prefix + 45..prefix + 49].fill(0);

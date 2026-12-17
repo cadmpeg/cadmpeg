@@ -200,6 +200,15 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
         .get(&reader.record.id)
         .and_then(|fit| fitted_frame(fit).map(|frame| (fit.clone(), frame)));
     let stated_pitch = reader.record.parameters.contains_key("D4");
+    let renamed = reader.record.parameters.keys().any(|name| {
+        !name
+            .as_str()
+            .strip_prefix('D')
+            .is_some_and(|index| !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()))
+    });
+    if !stated_pitch && renamed {
+        reader.unread("a renamed dimension of a helix");
+    }
     let pitch = reader
         .named_size("D4", &LENGTH, PositiveLength::new)
         .or_else(|| {

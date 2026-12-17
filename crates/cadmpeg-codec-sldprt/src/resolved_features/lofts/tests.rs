@@ -16,9 +16,9 @@ const LOFT_NAME: u64 = 10;
 #[derive(Clone, Copy, PartialEq)]
 enum Tail {
     Loft,
-    /// The compound-file form: a two-handle source record at child prefix +41
-    /// and a tail of eight zero bytes.
-    Compound,
+    /// The short form: a two-handle source record at child prefix +41 and a
+    /// tail of eight zero bytes.
+    Short,
     Sweep,
     NotUnit,
     BodyFlag,
@@ -68,8 +68,8 @@ impl Record {
 fn section(payload: &mut Vec<u8>, source: u32, tail: Tail) {
     payload.extend(GENERAL_CURVE_REF.to_le_bytes());
     payload.extend(COMPONENT_PROFILE.to_le_bytes());
-    if tail == Tail::Compound {
-        compound_section(payload, source);
+    if tail == Tail::Short {
+        short_section(payload, source);
         return;
     }
     let prefix = payload.len();
@@ -100,7 +100,7 @@ fn section(payload: &mut Vec<u8>, source: u32, tail: Tail) {
     payload.extend([0; 6]);
 }
 
-fn compound_section(payload: &mut Vec<u8>, source: u32) {
+fn short_section(payload: &mut Vec<u8>, source: u32) {
     let prefix = payload.len();
     payload.resize(prefix + 41, 0);
     payload[prefix..prefix + 10].copy_from_slice(&[0x2d, 0x80, 2, 0, 0, 0, 0, 0, 0, 0]);
@@ -275,19 +275,21 @@ fn sections_name_their_sketches_by_source_in_stored_order() {
     let read = read(&Record::sections(&[12, 11]), &[]);
     assert_eq!(sections(&read), Ok(named(&["b", "a"])));
     assert_eq!(guides(&read), Ok(0));
+    assert!(!read.short_form);
 }
 
 #[test]
-fn compound_file_sections_read_at_prefix_41_with_a_short_tail() {
+fn short_form_sections_read_at_prefix_41_with_a_short_tail() {
     let read = read(
         &Record {
-            tail: Tail::Compound,
+            tail: Tail::Short,
             ..Record::sections(&[12, 11])
         },
         &[],
     );
     assert_eq!(sections(&read), Ok(named(&["b", "a"])));
     assert_eq!(guides(&read), Ok(0));
+    assert!(read.short_form);
 }
 
 #[test]

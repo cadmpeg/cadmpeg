@@ -16861,7 +16861,7 @@ value = 0
 name = "loft_section_short_tail"
 kind = "byte"
 section = "2"
-anchor = "In a compound-file part, the zero block of the tail has eight bytes"
+anchor = "A short section tail holds a zero block of eight bytes"
 size = 17
 endianness = "little"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/lofts.rs"
@@ -16871,7 +16871,7 @@ name = "zeros"
 offset = 0
 type = "bytes[8]"
 source = "spec"
-anchor = "the zero block of the tail has eight bytes"
+anchor = "a zero block of eight bytes in place of the twenty"
 value = [0, 0, 0, 0, 0, 0, 0, 0]
 
 [[record.field]]
@@ -16890,11 +16890,11 @@ anchor = "a body flag byte `0`"
 value = 0
 
 [[record]]
-name = "component_profile_short_child_prefix"
+name = "component_profile_source_placements"
 kind = "byte"
 section = "2"
-anchor = "its source record starts at prefix +41"
-size = 41
+anchor = "Exactly one of these placements holds a complete source record"
+size = 85
 endianness = "little"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs"
 
@@ -16916,7 +16916,45 @@ value = [2, 0, 0, 0, 0, 0, 0, 0]
 [[record.gap]]
 offset = 10
 size = 31
-note = "The specification assigns no meaning to prefix +10 through +40."
+note = "Zero bytes of the child prefix before the short placement."
+
+[[record.field]]
+name = "short_source"
+offset = 41
+type = "u32"
+source = "spec"
+anchor = "with four fewer zero bytes before it, at prefix +41"
+
+[[record.field]]
+name = "source"
+offset = 45
+type = "u32"
+source = "spec"
+anchor = "Other unextended children place the source record at prefix +45"
+
+[[record.gap]]
+offset = 49
+size = 20
+note = "Source record fields, or the `ff` block of an extended child."
+
+[[record.field]]
+name = "extended_source"
+offset = 69
+type = "u32"
+source = "spec"
+anchor = "the source record starts at prefix +69 or at prefix +81"
+
+[[record.gap]]
+offset = 73
+size = 8
+note = "Source record fields of the +69 placement."
+
+[[record.field]]
+name = "late_extended_source"
+offset = 81
+type = "u32"
+source = "spec"
+anchor = "the source record starts at prefix +69 or at prefix +81"
 
 [[record]]
 name = "sweep_reference_blob_prefix"

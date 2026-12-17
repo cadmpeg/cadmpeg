@@ -344,6 +344,9 @@ pub(super) struct LoftLosses {
     order: Vec<(FeatureId, usize)>,
     /// The lofts that keep no guide curves, and why.
     guides: Vec<(FeatureId, String)>,
+    /// The lofts whose sections read through a short source placement or a
+    /// short section tail.
+    short_forms: Vec<FeatureId>,
 }
 
 impl LoftLosses {
@@ -360,7 +363,16 @@ impl LoftLosses {
             SldprtLossCode::FeatureLoftGuidesUnresolved
                 .note(format!("{feature} keeps no guide curves: {reason}."))
         });
-        sections.chain(order).chain(guides).collect()
+        let short_forms = self.short_forms.iter().map(|feature| {
+            SldprtLossCode::FeatureComponentSourceFormAssumed.note(format!(
+                "{feature} reads its sections through a short component source placement or a short section tail."
+            ))
+        });
+        sections
+            .chain(order)
+            .chain(guides)
+            .chain(short_forms)
+            .collect()
     }
 }
 
@@ -390,6 +402,9 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
             return None;
         }
     };
+    if stored.short_form {
+        reader.out.lofts.short_forms.push(feature.clone());
+    }
     let mut sections = Vec::with_capacity(records.len());
     let mut unread = Vec::new();
     for (index, record) in records.iter().enumerate() {

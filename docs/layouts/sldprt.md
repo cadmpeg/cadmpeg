@@ -4744,13 +4744,13 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 8 | `zeros` | `bytes[8]` | little | spec | the zero block of the tail has eight bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+| 0 | 8 | `zeros` | `bytes[8]` | little | spec | a zero block of eight bytes in place of the twenty · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
 | 8 | 8 | `unit` | `f64` | little | spec | a unit f64 `1` |
 | 16 | 1 | `body_flag` | `u8` | little | spec | a body flag byte `0` · value `0` |
 
-## `component_profile_short_child_prefix`
+## `component_profile_source_placements`
 
-Spec §2 · layout: byte offsets · size: 41 B
+Spec §2 · layout: byte offsets · size: 85 B
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs`
@@ -4759,10 +4759,16 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 2 | `class_token` | `u16` | little | spec | a lane-local non-sentinel high-bit u16 class token |
 | 2 | 8 | `child_kind` | `bytes[8]` | little | spec | byte `02`, and seven zero bytes · value `[2, 0, 0, 0, 0, 0, 0, 0]` |
+| 41 | 4 | `short_source` | `u32` | little | spec | with four fewer zero bytes before it, at prefix +41 |
+| 45 | 4 | `source` | `u32` | little | spec | Other unextended children place the source record at prefix +45 |
+| 69 | 4 | `extended_source` | `u32` | little | spec | the source record starts at prefix +69 or at prefix +81 |
+| 81 | 4 | `late_extended_source` | `u32` | little | spec | the source record starts at prefix +69 or at prefix +81 |
 
 Unstated regions:
 
-- `10..41` (31 B): The specification assigns no meaning to prefix +10 through +40.
+- `10..41` (31 B): Zero bytes of the child prefix before the short placement.
+- `49..69` (20 B): Source record fields, or the `ff` block of an extended child.
+- `73..81` (8 B): Source record fields of the +69 placement.
 
 ## `sweep_reference_blob_prefix`
 

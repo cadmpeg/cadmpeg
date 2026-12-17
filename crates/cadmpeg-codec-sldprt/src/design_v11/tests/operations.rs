@@ -392,6 +392,7 @@ fn a_fitted_helix_without_d4_keeps_its_height_and_turns() {
         &helix.hand,
         Some(Dimension::Literal(cadmpeg_ir::design::options::Hand::Right))
     ));
+    assert!(unread(feature, &typed).contains("a renamed dimension of a helix"));
 }
 
 #[test]
@@ -1524,6 +1525,7 @@ fn a_loft_picks_the_sketches_its_lanes_name_and_counts_its_guides() {
         |sketch, _| LoftOperands {
             sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
             guides: Ok(2),
+            short_form: false,
         },
         |loft, feature, typed| {
             assert_eq!(loft.sections.len(), 2);
@@ -1545,11 +1547,32 @@ fn a_loft_picks_the_sketches_its_lanes_name_and_counts_its_guides() {
 }
 
 #[test]
+fn a_loft_read_through_a_short_form_states_the_assumed_form() {
+    loft_of(
+        |sketch, _| LoftOperands {
+            sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
+            guides: Ok(0),
+            short_form: true,
+        },
+        |loft, feature, typed| {
+            assert_eq!(sketch_sections(loft), 2);
+            let note = noted(
+                &typed.operations,
+                SldprtLossCode::FeatureComponentSourceFormAssumed,
+            )
+            .expect("the short form is named");
+            assert!(note.message.contains(feature.id.as_str()));
+        },
+    );
+}
+
+#[test]
 fn a_loft_of_three_sections_states_their_assumed_order() {
     loft_of(
         |sketch, _| LoftOperands {
             sections: Ok(vec![Ok(sketch.to_owned()); 3]),
             guides: Ok(0),
+            short_form: false,
         },
         |loft, feature, typed| {
             assert_eq!(sketch_sections(loft), 3);
@@ -1573,6 +1596,7 @@ fn a_loft_whose_section_records_do_not_read_keeps_two_unread_sections_and_no_gui
         |_, _| LoftOperands {
             sections: Err("its section records are unreadable".into()),
             guides: Err("its section records are unreadable"),
+            short_form: false,
         },
         |loft, feature, typed| {
             assert_eq!(loft.sections.len(), 2);
@@ -1636,6 +1660,7 @@ fn a_section_that_names_no_sketch_stays_unread_beside_the_others() {
                 LoftOperands {
                     sections: Ok(vec![Ok(sketch.to_owned()), record]),
                     guides: Ok(1),
+                    short_form: false,
                 }
             },
             |loft, feature, typed| {
@@ -1674,6 +1699,7 @@ fn a_loft_with_unreadable_guides_keeps_its_sections() {
         |sketch, _| LoftOperands {
             sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
             guides: Err("its guide-curve records are unreadable"),
+            short_form: false,
         },
         |loft, feature, typed| {
             assert_eq!(sketch_sections(loft), 2);

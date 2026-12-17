@@ -4493,12 +4493,24 @@ pub(crate) mod loft_section_short_tail {
     pub(crate) const BODY_FLAG_VALUE: u8 = 0;
 }
 
-/// Byte offsets for the `component_profile_short_child_prefix` record.
+/// Byte offsets for the `component_profile_source_placements` record.
 ///
-/// Spec §2. Record length 41 B.
-pub(crate) mod component_profile_short_child_prefix {
-    /// Record length in bytes. Spec §2.
-    pub(crate) const LEN: usize = 41;
+/// Spec §2. Record length 85 B.
+pub(crate) mod component_profile_source_placements {
+    /// Offset of `class_token` (`u16`, little-endian). Spec §2.
+    pub(crate) const CLASS_TOKEN: usize = 0;
+    /// Offset of `child_kind` (`bytes[8]`). Spec §2.
+    pub(crate) const CHILD_KIND: usize = 2;
+    /// Stated value of `child_kind` (`bytes[8]`). Spec §2.
+    pub(crate) const CHILD_KIND_VALUE: [u8; 8] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `short_source` (`u32`, little-endian). Spec §2.
+    pub(crate) const SHORT_SOURCE: usize = 41;
+    /// Offset of `source` (`u32`, little-endian). Spec §2.
+    pub(crate) const SOURCE: usize = 45;
+    /// Offset of `extended_source` (`u32`, little-endian). Spec §2.
+    pub(crate) const EXTENDED_SOURCE: usize = 69;
+    /// Offset of `late_extended_source` (`u32`, little-endian). Spec §2.
+    pub(crate) const LATE_EXTENDED_SOURCE: usize = 81;
 }
 
 /// Byte offsets for the `sweep_reference_blob_prefix` record.
