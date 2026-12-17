@@ -39,9 +39,9 @@ const CUSTOM_NAMING_FAMILY: &str = "INV_NMX_GEN_TAG";
 const CURVE_LINK_ENTITY_TYPE: u32 = 2;
 /// Entity type of an entity-style link that names a sketch block instance.
 const BLOCK_INSTANCE_LINK_ENTITY_TYPE: u32 = 0x0800_0000;
-/// Offset from a block instance's associative id to the first id of the
+/// Offset from a block instance's base associative id to the first id of the
 /// geometry it places.
-const BLOCK_CURVE_FIRST_ID_OFFSET: i64 = 2;
+const BLOCK_CURVE_FIRST_ID_OFFSET: i64 = 1;
 /// Largest distance, in millimetres, between a profile wire vertex and the
 /// sketch-curve end or plane it lies on: one kernel linear tolerance.
 pub(crate) const EPS_PROFILE_WIRE_POINT_MM: f64 = 1.0e-5;
@@ -479,21 +479,33 @@ impl<'a> ProfileIndex<'a> {
                     .or_insert(Some(id));
             }
         };
-        for link in entity_style_links {
+        let resolve_link = |link: &'a crate::feature::PmDcEntityStyleLink| {
             let token = link.identity.segment_token.as_str();
-            let Some(entity) = link
+            let entity = link
                 .header
                 .owner
                 .index()
                 .checked_sub(1)
-                .and_then(|ordinal| raw.get(&(token, ordinal)))
-            else {
+                .and_then(|ordinal| raw.get(&(token, ordinal)))?;
+            let sketch = entity.sketch.index().checked_sub(1)?;
+            Some((token, sketch, *entity, i64::from(link.associative_id)))
+        };
+        let mut owner_associative_ids = HashMap::new();
+        let mut max_sketch_associative_ids = HashMap::<_, i64>::new();
+        for link in entity_style_links {
+            let Some((token, sketch, entity, associative_id)) = resolve_link(link) else {
                 continue;
             };
-            let Some(sketch) = entity.sketch.index().checked_sub(1) else {
+            owner_associative_ids.insert((token, entity.identity.record_ordinal), associative_id);
+            max_sketch_associative_ids
+                .entry((token, sketch))
+                .and_modify(|max| *max = (*max).max(associative_id))
+                .or_insert(associative_id);
+        }
+        for link in entity_style_links {
+            let Some((token, sketch, entity, associative_id)) = resolve_link(link) else {
                 continue;
             };
-            let associative_id = i64::from(link.associative_id);
             match (link.entity_type, &entity.kind) {
                 (CURVE_LINK_ENTITY_TYPE, _) => name(
                     (token, sketch, associative_id),
@@ -502,16 +514,32 @@ impl<'a> ProfileIndex<'a> {
                 (BLOCK_INSTANCE_LINK_ENTITY_TYPE, PmDcSketchEntityKind::BlockInstance { .. }) => {
                     // A block instance names the curves it places with ids
                     // of its own, which no entity-style link stores.
-                    let definition = crate::sketch::block_definition_curves(entity, raw_entities);
+                    let definition = crate::sketch::block_definition_curves_ordered(
+                        entity,
+                        raw_entities,
+                        |curve| {
+                            owner_associative_ids
+                                .get(&(
+                                    curve.identity.segment_token.as_str(),
+                                    curve.identity.record_ordinal,
+                                ))
+                                .copied()
+                        },
+                    );
                     let Some(offsets) = crate::sketch::block_curve_offsets(&definition) else {
                         continue;
                     };
+                    let base_id = max_sketch_associative_ids
+                        .get(&(token, sketch))
+                        .copied()
+                        .unwrap_or(associative_id)
+                        .max(associative_id);
                     for (curve, offset) in definition.into_iter().zip(offsets) {
                         name(
                             (
                                 token,
                                 sketch,
-                                associative_id + BLOCK_CURVE_FIRST_ID_OFFSET + i64::from(offset),
+                                base_id + BLOCK_CURVE_FIRST_ID_OFFSET + i64::from(offset),
                             ),
                             crate::sketch::block_curve_id(entity, curve)
                                 .map(|id| id.as_str().to_owned()),

@@ -10,8 +10,12 @@
 //! populates `Picked.resolved` with derived or inferred exactness annotations.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::OnceLock;
 
+use crate::history_records::fast_map::FastMap;
 use cadmpeg_core::CodecError;
+
+type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::evaluation::StateBase;
@@ -79,6 +83,21 @@ pub(crate) struct Inputs<'a> {
     pub(crate) bound_move_faces: &'a BTreeSet<FeatureId>,
 }
 
+/// Shared geometry and reachability index reused across scopes when `ir.geometry` is static.
+pub(crate) struct SharedBaseGeometry {
+    base: OwnedBaseTopo,
+    reach: OwnedReach,
+}
+
+impl SharedBaseGeometry {
+    pub(crate) fn new(geometry: &Topology) -> Self {
+        Self {
+            base: OwnedBaseTopo::from_topology(geometry),
+            reach: OwnedReach::from_topology(geometry),
+        }
+    }
+}
+
 /// Populate `Picked.resolved` on features of `scope_definition` whose picks
 /// anchor in a stored state of `ir` and whose ASM slots are already resolved in
 /// `records`.
@@ -90,18 +109,62 @@ pub(crate) fn resolve(
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    resolve_inner(ir, None, records, scope_definition, inputs, marks, losses)
+}
+
+/// [`resolve`] reusing a caller-owned [`SharedBaseGeometry`] built once from
+/// `ir.geometry`.
+pub(crate) fn resolve_with_base(
+    ir: &mut CadIr,
+    base: &SharedBaseGeometry,
+    records: &Records,
+    scope_definition: &ProductDefinitionId,
+    inputs: &Inputs<'_>,
+    marks: &mut Vec<Mark>,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    resolve_inner(
+        ir,
+        Some(base),
+        records,
+        scope_definition,
+        inputs,
+        marks,
+        losses,
+    )
+}
+
+fn resolve_inner(
+    ir: &mut CadIr,
+    shared_base: Option<&SharedBaseGeometry>,
+    records: &Records,
+    scope_definition: &ProductDefinitionId,
+    inputs: &Inputs<'_>,
+    marks: &mut Vec<Mark>,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
     let Inputs {
         scope_histories,
         body_tails,
         bound_move_faces,
     } = *inputs;
-    let Some(states) = ScopeStates::build(ir, scope_definition) else {
+    let Some(meta) = ScopeMeta::collect(ir, scope_definition) else {
+        return Ok(());
+    };
+    let Some(states) = ScopeStates::build(
+        &ir.geometry,
+        &ir.design.scopes,
+        &ir.design.evaluations,
+        scope_definition,
+        meta,
+        shared_base,
+    ) else {
         return Ok(());
     };
     let slots = OperandSlots::new(records, scope_histories);
     let prefix = history_prefix(scope_definition.as_str());
     let tails = TailBodies::new(records, scope_histories, &prefix, body_tails);
-    let scopes_by_id: HashMap<&str, (&str, u32)> = records
+    let scopes_by_id: FastMap<&str, (&str, u32)> = records
         .design_parameter_scopes
         .iter()
         .filter_map(|scope| {
@@ -197,8 +260,8 @@ pub(crate) fn resolve(
 
 fn groups_by_scope(
     records: &Records,
-) -> HashMap<(&str, u32), Vec<&DesignConstructionOperandGroup>> {
-    let mut map = HashMap::<_, Vec<_>>::new();
+) -> FastMap<(&str, u32), Vec<&DesignConstructionOperandGroup>> {
+    let mut map = FastMap::<_, Vec<_>>::default();
     for group in &records.design_construction_operand_groups {
         if let Some(stream) = native_stream(&group.id) {
             map.entry((stream, group.scope_record_index))
@@ -659,23 +722,23 @@ impl PosKey {
 /// Live entity sets of a single resolved state, indexed by interned entity ids.
 #[derive(Clone, Default)]
 struct LiveState {
-    bodies: HashSet<usize>,
-    faces: HashSet<usize>,
-    edges: HashSet<usize>,
-    vertices: HashSet<usize>,
+    bodies: FastSet<usize>,
+    faces: FastSet<usize>,
+    edges: FastSet<usize>,
+    vertices: FastSet<usize>,
 }
 
 /// Interned pool of body, face, edge, and vertex ids for one scope's states.
 #[derive(Default)]
 struct EntityPool {
     bodies: Vec<BodyId>,
-    body_index: HashMap<BodyId, usize>,
+    body_index: FastMap<BodyId, usize>,
     faces: Vec<FaceId>,
-    face_index: HashMap<FaceId, usize>,
+    face_index: FastMap<FaceId, usize>,
     edges: Vec<EdgeId>,
-    edge_index: HashMap<EdgeId, usize>,
+    edge_index: FastMap<EdgeId, usize>,
     vertices: Vec<VertexId>,
-    vertex_index: HashMap<VertexId, usize>,
+    vertex_index: FastMap<VertexId, usize>,
 }
 
 impl EntityPool {
@@ -734,39 +797,40 @@ struct FaceTopo {
 }
 
 #[derive(Default)]
-struct TopoIndex {
-    points: HashMap<PointId, FinitePoint3>,
-    vertex_points: HashMap<VertexId, PointId>,
-    curves: HashMap<CurveId, InlineCurve>,
-    surfaces: HashMap<SurfaceId, InlineSurface>,
-    edges: HashMap<EdgeId, EdgeTopo>,
-    coedges: HashMap<CoedgeId, (EdgeId, Sense, Option<CurveId>)>,
-    loops: HashMap<LoopId, Vec<CoedgeId>>,
-    faces: HashMap<FaceId, FaceTopo>,
+struct OverlayTopoLayer {
+    points: FastMap<String, FinitePoint3>,
+    vertex_points: FastMap<String, PointId>,
+    curves: FastMap<String, InlineCurve>,
+    surfaces: FastMap<String, InlineSurface>,
+    edges: FastMap<String, EdgeTopo>,
+    coedges: FastMap<String, (EdgeId, Sense, Option<CurveId>)>,
+    loops: FastMap<String, Vec<CoedgeId>>,
+    faces: FastMap<String, FaceTopo>,
 }
 
-impl TopoIndex {
+impl OverlayTopoLayer {
     fn record_topology(&mut self, topology: &Topology) {
         for point in &topology.points {
-            self.points.insert(point.id.clone(), point.position());
+            self.points
+                .insert(point.id.as_str().to_owned(), point.position());
         }
         for vertex in &topology.vertices {
             self.vertex_points
-                .insert(vertex.id.clone(), vertex.point.clone());
+                .insert(vertex.id.as_str().to_owned(), vertex.point.clone());
         }
         for curve in &topology.curves {
             if let Some(inline) = curve.geometry.solved().and_then(solved_curve_to_inline) {
-                self.curves.insert(curve.id.clone(), inline);
+                self.curves.insert(curve.id.as_str().to_owned(), inline);
             }
         }
         for surface in &topology.surfaces {
             if let Some(inline) = surface.geometry.solved().and_then(solved_surface_to_inline) {
-                self.surfaces.insert(surface.id.clone(), inline);
+                self.surfaces.insert(surface.id.as_str().to_owned(), inline);
             }
         }
         for edge in &topology.edges {
             self.edges.insert(
-                edge.id.clone(),
+                edge.id.as_str().to_owned(),
                 EdgeTopo {
                     curve: edge.carrier.curve().cloned(),
                     ends: edge
@@ -782,54 +846,361 @@ impl TopoIndex {
                 .as_ref()
                 .map(|use_curve| use_curve.curve.clone());
             self.coedges.insert(
-                coedge.id.clone(),
+                coedge.id.as_str().to_owned(),
                 (coedge.edge.clone(), coedge.sense, local_curve),
             );
         }
         for loop_rec in &topology.loops {
             if let LoopBoundary::Ring(ring) = &loop_rec.boundary {
                 self.loops
-                    .insert(loop_rec.id.clone(), ring.coedges().to_vec());
+                    .insert(loop_rec.id.as_str().to_owned(), ring.coedges().to_vec());
             }
         }
         for face in &topology.faces {
-            let (loops, partial) = match &face.loops {
-                FaceLoops::Unspecified { loops } => (loops.clone(), false),
-                FaceLoops::Classified { outer, inner } => (
-                    std::iter::once(outer.clone())
-                        .chain(inner.iter().cloned())
-                        .collect(),
-                    false,
-                ),
-                FaceLoops::PartialUnspecified { loops } => (loops.clone(), true),
-                FaceLoops::PartialClassified { outer, inner } => (
-                    outer.iter().cloned().chain(inner.iter().cloned()).collect(),
-                    true,
-                ),
-            };
-            self.faces.insert(
-                face.id.clone(),
-                FaceTopo {
-                    surface: face.surface.clone(),
-                    loops,
-                    partial,
+            self.faces
+                .insert(face.id.as_str().to_owned(), face_topo_from(face));
+        }
+    }
+}
+
+fn face_topo_from(face: &cadmpeg_ir::topology::Face) -> FaceTopo {
+    let (loops, partial) = match &face.loops {
+        FaceLoops::Unspecified { loops } => (loops.clone(), false),
+        FaceLoops::Classified { outer, inner } => (
+            std::iter::once(outer.clone())
+                .chain(inner.iter().cloned())
+                .collect(),
+            false,
+        ),
+        FaceLoops::PartialUnspecified { loops } => (loops.clone(), true),
+        FaceLoops::PartialClassified { outer, inner } => (
+            outer.iter().cloned().chain(inner.iter().cloned()).collect(),
+            true,
+        ),
+    };
+    FaceTopo {
+        surface: face.surface.clone(),
+        loops,
+        partial,
+    }
+}
+
+struct OwnedBaseTopo {
+    points: FastMap<String, FinitePoint3>,
+    vertex_points: FastMap<String, PointId>,
+    curves: FastMap<String, (SolvedCurveGeometry, OnceLock<Option<InlineCurve>>)>,
+    surfaces: FastMap<String, (SolvedSurfaceGeometry, OnceLock<Option<InlineSurface>>)>,
+    edges: FastMap<String, EdgeTopo>,
+    coedges: FastMap<String, (EdgeId, Sense, Option<CurveId>)>,
+    loops: FastMap<String, Vec<CoedgeId>>,
+    faces: FastMap<String, FaceTopo>,
+}
+
+impl OwnedBaseTopo {
+    fn from_topology(topology: &Topology) -> Self {
+        let mut points = FastMap::with_capacity_and_hasher(
+            topology.points.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for point in &topology.points {
+            points.insert(point.id.as_str().to_owned(), point.position());
+        }
+        let mut vertex_points = FastMap::with_capacity_and_hasher(
+            topology.vertices.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for vertex in &topology.vertices {
+            vertex_points.insert(vertex.id.as_str().to_owned(), vertex.point.clone());
+        }
+        let mut curves = FastMap::with_capacity_and_hasher(
+            topology.curves.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for curve in &topology.curves {
+            if let Some(solved) = curve.geometry.solved() {
+                curves.insert(
+                    curve.id.as_str().to_owned(),
+                    (solved.clone(), OnceLock::new()),
+                );
+            }
+        }
+        let mut surfaces = FastMap::with_capacity_and_hasher(
+            topology.surfaces.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for surface in &topology.surfaces {
+            if let Some(solved) = surface.geometry.solved() {
+                surfaces.insert(
+                    surface.id.as_str().to_owned(),
+                    (solved.clone(), OnceLock::new()),
+                );
+            }
+        }
+        let mut edges = FastMap::with_capacity_and_hasher(
+            topology.edges.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for edge in &topology.edges {
+            edges.insert(
+                edge.id.as_str().to_owned(),
+                EdgeTopo {
+                    curve: edge.carrier.curve().cloned(),
+                    ends: edge
+                        .ends
+                        .as_ref()
+                        .map(|ends| [ends.start.clone(), ends.end.clone()]),
                 },
             );
         }
+        let mut coedges = FastMap::with_capacity_and_hasher(
+            topology.coedges.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for coedge in &topology.coedges {
+            let local_curve = coedge
+                .use_curve
+                .as_ref()
+                .map(|use_curve| use_curve.curve.clone());
+            coedges.insert(
+                coedge.id.as_str().to_owned(),
+                (coedge.edge.clone(), coedge.sense, local_curve),
+            );
+        }
+        let mut loops = FastMap::with_capacity_and_hasher(
+            topology.loops.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for loop_rec in &topology.loops {
+            if let LoopBoundary::Ring(ring) = &loop_rec.boundary {
+                loops.insert(loop_rec.id.as_str().to_owned(), ring.coedges().to_vec());
+            }
+        }
+        let mut faces = FastMap::with_capacity_and_hasher(
+            topology.faces.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for face in &topology.faces {
+            faces.insert(face.id.as_str().to_owned(), face_topo_from(face));
+        }
+        Self {
+            points,
+            vertex_points,
+            curves,
+            surfaces,
+            edges,
+            coedges,
+            loops,
+            faces,
+        }
+    }
+}
+
+struct BorrowedBaseTopo<'a> {
+    points: FastMap<&'a str, FinitePoint3>,
+    vertex_points: FastMap<&'a str, &'a PointId>,
+    curves: FastMap<&'a str, (&'a SolvedCurveGeometry, OnceLock<Option<InlineCurve>>)>,
+    surfaces: FastMap<&'a str, (&'a SolvedSurfaceGeometry, OnceLock<Option<InlineSurface>>)>,
+    edges: FastMap<&'a str, EdgeTopo>,
+    coedges: FastMap<&'a str, (&'a EdgeId, Sense, Option<&'a CurveId>)>,
+    loops: FastMap<&'a str, &'a [CoedgeId]>,
+    faces: FastMap<&'a str, &'a cadmpeg_ir::topology::Face>,
+}
+
+impl<'a> BorrowedBaseTopo<'a> {
+    fn from_topology(topology: &'a Topology) -> Self {
+        let mut points = FastMap::with_capacity_and_hasher(
+            topology.points.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for point in &topology.points {
+            points.insert(point.id.as_str(), point.position());
+        }
+        let mut vertex_points = FastMap::with_capacity_and_hasher(
+            topology.vertices.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for vertex in &topology.vertices {
+            vertex_points.insert(vertex.id.as_str(), &vertex.point);
+        }
+        let mut curves = FastMap::with_capacity_and_hasher(
+            topology.curves.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for curve in &topology.curves {
+            if let Some(solved) = curve.geometry.solved() {
+                curves.insert(curve.id.as_str(), (solved, OnceLock::new()));
+            }
+        }
+        let mut surfaces = FastMap::with_capacity_and_hasher(
+            topology.surfaces.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for surface in &topology.surfaces {
+            if let Some(solved) = surface.geometry.solved() {
+                surfaces.insert(surface.id.as_str(), (solved, OnceLock::new()));
+            }
+        }
+        let mut edges = FastMap::with_capacity_and_hasher(
+            topology.edges.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for edge in &topology.edges {
+            edges.insert(
+                edge.id.as_str(),
+                EdgeTopo {
+                    curve: edge.carrier.curve().cloned(),
+                    ends: edge
+                        .ends
+                        .as_ref()
+                        .map(|ends| [ends.start.clone(), ends.end.clone()]),
+                },
+            );
+        }
+        let mut coedges = FastMap::with_capacity_and_hasher(
+            topology.coedges.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for coedge in &topology.coedges {
+            let local_curve = coedge.use_curve.as_ref().map(|use_curve| &use_curve.curve);
+            coedges.insert(
+                coedge.id.as_str(),
+                (&coedge.edge, coedge.sense, local_curve),
+            );
+        }
+        let mut loops = FastMap::with_capacity_and_hasher(
+            topology.loops.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for loop_rec in &topology.loops {
+            if let LoopBoundary::Ring(ring) = &loop_rec.boundary {
+                loops.insert(loop_rec.id.as_str(), ring.coedges());
+            }
+        }
+        let mut faces = FastMap::with_capacity_and_hasher(
+            topology.faces.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for face in &topology.faces {
+            faces.insert(face.id.as_str(), face);
+        }
+        Self {
+            points,
+            vertex_points,
+            curves,
+            surfaces,
+            edges,
+            coedges,
+            loops,
+            faces,
+        }
+    }
+}
+
+enum BaseTopoLayer<'a> {
+    Borrowed(Box<BorrowedBaseTopo<'a>>),
+    Shared(&'a OwnedBaseTopo),
+}
+
+struct TopoIndex<'a> {
+    base: BaseTopoLayer<'a>,
+    overlay: OverlayTopoLayer,
+}
+
+impl<'a> TopoIndex<'a> {
+    fn new(geometry: &'a Topology, shared: Option<&'a SharedBaseGeometry>) -> Self {
+        let base = match shared {
+            Some(shared) => BaseTopoLayer::Shared(&shared.base),
+            None => BaseTopoLayer::Borrowed(Box::new(BorrowedBaseTopo::from_topology(geometry))),
+        };
+        Self {
+            base,
+            overlay: OverlayTopoLayer::default(),
+        }
+    }
+
+    fn record_topology(&mut self, topology: &Topology) {
+        self.overlay.record_topology(topology);
+    }
+
+    fn point_pos(&self, point: &str) -> Option<FinitePoint3> {
+        self.overlay
+            .points
+            .get(point)
+            .copied()
+            .or_else(|| match &self.base {
+                BaseTopoLayer::Borrowed(b) => b.points.get(point).copied(),
+                BaseTopoLayer::Shared(s) => s.points.get(point).copied(),
+            })
     }
 
     fn vertex_position(&self, vertex: &VertexId) -> Option<FinitePoint3> {
-        let point = self.vertex_points.get(vertex)?;
-        self.points.get(point).copied()
+        let point_id = self
+            .overlay
+            .vertex_points
+            .get(vertex.as_str())
+            .or_else(|| match &self.base {
+                BaseTopoLayer::Borrowed(b) => b.vertex_points.get(vertex.as_str()).copied(),
+                BaseTopoLayer::Shared(s) => s.vertex_points.get(vertex.as_str()),
+            })?;
+        self.point_pos(point_id.as_str())
     }
 
     fn edge_ends(&self, edge: &EdgeId) -> Option<&[VertexId; 2]> {
-        self.edges.get(edge)?.ends.as_ref()
+        self.overlay
+            .edges
+            .get(edge.as_str())
+            .or_else(|| match &self.base {
+                BaseTopoLayer::Borrowed(b) => b.edges.get(edge.as_str()),
+                BaseTopoLayer::Shared(s) => s.edges.get(edge.as_str()),
+            })?
+            .ends
+            .as_ref()
+    }
+
+    fn inline_curve(&self, curve_id: &str) -> Option<InlineCurve> {
+        if let Some(curve) = self.overlay.curves.get(curve_id) {
+            return Some(curve.clone());
+        }
+        match &self.base {
+            BaseTopoLayer::Borrowed(b) => {
+                let (solved, cell) = b.curves.get(curve_id)?;
+                cell.get_or_init(|| solved_curve_to_inline(solved)).clone()
+            }
+            BaseTopoLayer::Shared(s) => {
+                let (solved, cell) = s.curves.get(curve_id)?;
+                cell.get_or_init(|| solved_curve_to_inline(solved)).clone()
+            }
+        }
+    }
+
+    fn inline_surface(&self, surface_id: &str) -> Option<InlineSurface> {
+        if let Some(surface) = self.overlay.surfaces.get(surface_id) {
+            return Some(surface.clone());
+        }
+        match &self.base {
+            BaseTopoLayer::Borrowed(b) => {
+                let (solved, cell) = b.surfaces.get(surface_id)?;
+                cell.get_or_init(|| solved_surface_to_inline(solved))
+                    .clone()
+            }
+            BaseTopoLayer::Shared(s) => {
+                let (solved, cell) = s.surfaces.get(surface_id)?;
+                cell.get_or_init(|| solved_surface_to_inline(solved))
+                    .clone()
+            }
+        }
     }
 
     fn edge_inline_curve(&self, edge: &EdgeId, forward: bool) -> Option<InlineCurve> {
-        let topo = self.edges.get(edge)?;
-        let mut curve = self.curves.get(topo.curve.as_ref()?)?.clone();
+        let topo = self
+            .overlay
+            .edges
+            .get(edge.as_str())
+            .or_else(|| match &self.base {
+                BaseTopoLayer::Borrowed(b) => b.edges.get(edge.as_str()),
+                BaseTopoLayer::Shared(s) => s.edges.get(edge.as_str()),
+            })?;
+        let mut curve = self.inline_curve(topo.curve.as_ref()?.as_str())?;
         if !forward {
             reverse_inline_curve(&mut curve);
         }
@@ -867,20 +1238,91 @@ impl TopoIndex {
         &self,
         face: &FaceId,
     ) -> Option<(Option<InlineSurface>, Vec<InlineCurve>)> {
-        let topo = self.faces.get(face)?;
-        let surface = self.surfaces.get(&topo.surface).cloned();
-        let [loop_id] = topo.loops.as_slice() else {
-            return None;
+        let (surface_id, loop_id): (&SurfaceId, &LoopId) =
+            if let Some(topo) = self.overlay.faces.get(face.as_str()) {
+                let [loop_id] = topo.loops.as_slice() else {
+                    return None;
+                };
+                (&topo.surface, loop_id)
+            } else {
+                match &self.base {
+                    BaseTopoLayer::Borrowed(b) => {
+                        let face_rec = b.faces.get(face.as_str())?;
+                        let loop_id = match &face_rec.loops {
+                            FaceLoops::Unspecified { loops }
+                            | FaceLoops::PartialUnspecified { loops } => match loops.as_slice() {
+                                [only] => only,
+                                _ => return None,
+                            },
+                            FaceLoops::Classified { outer, inner } => {
+                                if !inner.is_empty() {
+                                    return None;
+                                }
+                                outer
+                            }
+                            FaceLoops::PartialClassified { outer, inner } => {
+                                match (outer.as_ref(), inner.as_slice()) {
+                                    (Some(only), []) => only,
+                                    (None, [only]) => only,
+                                    _ => return None,
+                                }
+                            }
+                        };
+                        (&face_rec.surface, loop_id)
+                    }
+                    BaseTopoLayer::Shared(s) => {
+                        let topo = s.faces.get(face.as_str())?;
+                        let [loop_id] = topo.loops.as_slice() else {
+                            return None;
+                        };
+                        (&topo.surface, loop_id)
+                    }
+                }
+            };
+        let surface = self.inline_surface(surface_id.as_str());
+        let coedges: &[CoedgeId] = if let Some(list) = self.overlay.loops.get(loop_id.as_str()) {
+            list.as_slice()
+        } else {
+            match &self.base {
+                BaseTopoLayer::Borrowed(b) => b.loops.get(loop_id.as_str()).copied()?,
+                BaseTopoLayer::Shared(s) => s.loops.get(loop_id.as_str()).map(Vec::as_slice)?,
+            }
         };
-        let coedges = self.loops.get(loop_id)?;
         let mut curves = Vec::with_capacity(coedges.len());
         for coedge_id in coedges {
-            let (edge_id, sense, local_curve) = self.coedges.get(coedge_id)?;
-            let forward = *sense == Sense::Forward;
+            let (edge_id, forward, local_curve): (&EdgeId, bool, Option<&str>) =
+                if let Some((edge_id, sense, local_curve)) =
+                    self.overlay.coedges.get(coedge_id.as_str())
+                {
+                    (
+                        edge_id,
+                        *sense == Sense::Forward,
+                        local_curve.as_ref().map(cadmpeg_ir::ids::CurveId::as_str),
+                    )
+                } else {
+                    match &self.base {
+                        BaseTopoLayer::Borrowed(b) => {
+                            let (edge_id, sense, local_curve) =
+                                b.coedges.get(coedge_id.as_str())?;
+                            (
+                                *edge_id,
+                                *sense == Sense::Forward,
+                                local_curve.map(cadmpeg_ir::ids::CurveId::as_str),
+                            )
+                        }
+                        BaseTopoLayer::Shared(s) => {
+                            let (edge_id, sense, local_curve) =
+                                s.coedges.get(coedge_id.as_str())?;
+                            (
+                                edge_id,
+                                *sense == Sense::Forward,
+                                local_curve.as_ref().map(cadmpeg_ir::ids::CurveId::as_str),
+                            )
+                        }
+                    }
+                };
             let curve = local_curve
-                .as_ref()
-                .and_then(|curve_id| self.curves.get(curve_id))
-                .cloned()
+                .and_then(|curve_id| self.inline_curve(curve_id))
                 .map(|mut c| {
                     if !forward {
                         reverse_inline_curve(&mut c);
@@ -894,33 +1336,65 @@ impl TopoIndex {
         }
         Some((surface, curves))
     }
+
+    fn face_loop_info(&self, face: &FaceId) -> Option<(bool, usize)> {
+        if let Some(topo) = self.overlay.faces.get(face.as_str()) {
+            return Some((topo.partial, topo.loops.len()));
+        }
+        match &self.base {
+            BaseTopoLayer::Borrowed(b) => {
+                let face_rec = b.faces.get(face.as_str())?;
+                Some(match &face_rec.loops {
+                    FaceLoops::Unspecified { loops } => (false, loops.len()),
+                    FaceLoops::Classified { inner, .. } => (false, 1 + inner.len()),
+                    FaceLoops::PartialUnspecified { loops } => (true, loops.len()),
+                    FaceLoops::PartialClassified { outer, inner } => {
+                        (true, usize::from(outer.is_some()) + inner.len())
+                    }
+                })
+            }
+            BaseTopoLayer::Shared(s) => {
+                let topo = s.faces.get(face.as_str())?;
+                Some((topo.partial, topo.loops.len()))
+            }
+        }
+    }
 }
 
 /// Resolved live states and ordered-container topology for one scope.
-struct ScopeStates {
+struct ScopeStates<'a> {
     pool: EntityPool,
-    topo: TopoIndex,
+    topo: TopoIndex<'a>,
     /// Features belonging to containers reachable from this scope.
-    owned_features: HashSet<FeatureId>,
+    owned_features: FastSet<FeatureId>,
     /// Entering position of each feature in an ordered container of this scope.
-    entering: HashMap<FeatureId, PosKey>,
+    entering: FastMap<FeatureId, PosKey>,
     /// Rollback position of each ordered container in this scope.
-    rollbacks: HashMap<ContainerId, PosKey>,
+    rollbacks: FastMap<ContainerId, PosKey>,
     /// Configurations of this scope (`vec![None]` if unconfigured).
     configurations: Vec<Option<ConfigurationId>>,
     active_configuration: Option<ConfigurationId>,
     /// Precomputed statelessness `(feature, config_index) -> bool`.
-    stateless: HashMap<(FeatureId, usize), bool>,
+    stateless: FastMap<(FeatureId, usize), bool>,
     /// Stored current-state extents keyed by `CurrentState.at`.
-    extents: HashMap<PosKey, LiveState>,
+    extents: FastMap<PosKey, LiveState>,
     /// Union of all current-state extents + unproduced bodies (for `Anchor::Current`).
     current_union: Option<LiveState>,
     /// Stored evaluations keyed by `(Position, configuration)`.
-    evaluations: HashMap<(PosKey, Option<ConfigurationId>), Vec<LiveState>>,
+    evaluations: FastMap<(PosKey, Option<ConfigurationId>), Vec<LiveState>>,
 }
 
-impl ScopeStates {
-    fn build(ir: &CadIr, scope_def: &ProductDefinitionId) -> Option<Self> {
+struct ScopeMeta {
+    owned_features: FastSet<FeatureId>,
+    entering: FastMap<FeatureId, PosKey>,
+    rollbacks: FastMap<ContainerId, PosKey>,
+    configurations: Vec<Option<ConfigurationId>>,
+    active_configuration: Option<ConfigurationId>,
+    stateless: FastMap<(FeatureId, usize), bool>,
+}
+
+impl ScopeMeta {
+    fn collect(ir: &CadIr, scope_def: &ProductDefinitionId) -> Option<Self> {
         let scope = ir
             .design
             .scopes
@@ -928,17 +1402,17 @@ impl ScopeStates {
             .find(|scope| &scope.definition == scope_def)?;
 
         // Collect all containers and features reachable from `scope.roots`.
-        let containers_by_id: HashMap<&ContainerId, &Container> = ir
+        let containers_by_id: FastMap<&ContainerId, &Container> = ir
             .design
             .containers
             .iter()
             .map(|container| (container.id(), container))
             .collect();
-        let mut owned_features = HashSet::new();
-        let mut entering = HashMap::new();
-        let mut rollbacks = HashMap::new();
+        let mut owned_features = FastSet::default();
+        let mut entering = FastMap::default();
+        let mut rollbacks = FastMap::default();
         let mut stack: Vec<&ContainerId> = scope.roots.iter().collect();
-        let mut visited_containers = HashSet::new();
+        let mut visited_containers = FastSet::default();
         while let Some(cid) = stack.pop() {
             if !visited_containers.insert(cid) {
                 continue;
@@ -1001,7 +1475,7 @@ impl ScopeStates {
         };
         let active_configuration = scope.active_configuration.clone();
 
-        let mut stateless = HashMap::new();
+        let mut stateless = FastMap::default();
         for fid in &owned_features {
             for (cidx, config) in scope_configs.iter().enumerate() {
                 if ir.is_stateless(fid, config.as_ref()) == Ok(true) {
@@ -1010,11 +1484,42 @@ impl ScopeStates {
             }
         }
 
+        Some(Self {
+            owned_features,
+            entering,
+            rollbacks,
+            configurations: scope_configs,
+            active_configuration,
+            stateless,
+        })
+    }
+}
+
+impl<'a> ScopeStates<'a> {
+    fn build(
+        geometry: &'a Topology,
+        scopes: &[cadmpeg_ir::design::scope::DesignScope],
+        evals: &[cadmpeg_ir::design::evaluation::Evaluation],
+        scope_def: &ProductDefinitionId,
+        meta: ScopeMeta,
+        shared_base: Option<&'a SharedBaseGeometry>,
+    ) -> Option<Self> {
+        let scope = scopes.iter().find(|scope| &scope.definition == scope_def)?;
+        let scope_evals: Vec<&cadmpeg_ir::design::evaluation::Evaluation> = evals
+            .iter()
+            .filter(|eval| &eval.scope == scope_def && eval.content.is_some())
+            .collect();
+        if scope.current.is_empty() && scope.unproduced.is_empty() && scope_evals.is_empty() {
+            return None;
+        }
+
         let mut pool = EntityPool::default();
-        let mut topo = TopoIndex::default();
-        topo.record_topology(&ir.geometry);
-        let reach = GeometryReach::new(&ir.geometry);
-        let mut extents = HashMap::new();
+        let mut topo = TopoIndex::new(geometry, shared_base);
+        let reach = match shared_base {
+            Some(shared) => GeometryReach::Shared(&shared.reach),
+            None => GeometryReach::Borrowed(Box::new(BorrowedReach::from_topology(geometry))),
+        };
+        let mut extents = FastMap::default();
         let mut current_union = LiveState::default();
         let mut has_current = false;
         for state in &scope.current {
@@ -1029,61 +1534,109 @@ impl ScopeStates {
             has_current = true;
         }
 
-        // Resolve all evaluations of `scope_def` by walking from bases.
-        let scope_evals: Vec<&cadmpeg_ir::design::evaluation::Evaluation> = ir
-            .design
-            .evaluations
-            .iter()
-            .filter(|eval| &eval.scope == scope_def && eval.content.is_some())
-            .collect();
-        if !has_current && scope_evals.is_empty() {
-            return None;
-        }
+        // Resolve only the evaluations of `scope_def` needed by `Evaluated::State` targets,
+        // moving single-use non-output intermediates instead of cloning their live state.
         for eval in &scope_evals {
             if let Some(content) = &eval.content {
                 topo.record_topology(&content.delta.records);
             }
         }
 
-        let eval_by_id: HashMap<&str, usize> = scope_evals
+        let eval_by_id: FastMap<&str, usize> = scope_evals
             .iter()
             .enumerate()
             .map(|(idx, eval)| (eval.id.as_str(), idx))
             .collect();
-        let mut resolved_evals: Vec<Option<LiveState>> = vec![None; scope_evals.len()];
-        let mut progress = true;
-        while progress {
-            progress = false;
-            for (idx, eval) in scope_evals.iter().enumerate() {
-                if resolved_evals[idx].is_some() {
+        let parent: Vec<Option<usize>> = scope_evals
+            .iter()
+            .map(|eval| {
+                eval.content
+                    .as_ref()
+                    .and_then(|content| match &content.base {
+                        StateBase::Evaluation(base_id) => eval_by_id.get(base_id.as_str()).copied(),
+                        _ => None,
+                    })
+            })
+            .collect();
+        let mut visit_state = vec![0u8; scope_evals.len()];
+        let mut resolvable = vec![false; scope_evals.len()];
+        let mut order = Vec::with_capacity(scope_evals.len());
+        let mut stack = Vec::new();
+        for start in 0..scope_evals.len() {
+            if !matches!(scope_evals[start].of, Evaluated::State(_)) || visit_state[start] != 0 {
+                continue;
+            }
+            stack.push((start, false));
+            while let Some((idx, expanded)) = stack.pop() {
+                if expanded {
+                    if visit_state[idx] == 1 {
+                        let can_resolve = match &scope_evals[idx].content {
+                            Some(content) => match &content.base {
+                                StateBase::Empty | StateBase::Current(_) => true,
+                                StateBase::Evaluation(_) => {
+                                    parent[idx].is_some_and(|p| resolvable[p])
+                                }
+                            },
+                            None => false,
+                        };
+                        resolvable[idx] = can_resolve;
+                        visit_state[idx] = 2;
+                        if can_resolve {
+                            order.push(idx);
+                        }
+                    }
                     continue;
                 }
-                let Some(content) = &eval.content else {
+                if visit_state[idx] != 0 {
                     continue;
-                };
-                let base_state = match &content.base {
-                    StateBase::Empty => Some(LiveState::default()),
-                    StateBase::Current(pos) => extents.get(&PosKey::of(pos)).cloned(),
-                    StateBase::Evaluation(base_id) => eval_by_id
-                        .get(base_id.as_str())
-                        .and_then(|&bidx| resolved_evals[bidx].clone()),
-                };
-                let Some(mut live) = base_state else {
-                    continue;
-                };
-                apply_delta(
-                    &mut live,
-                    &content.delta.records,
-                    &content.delta.removed,
-                    &mut pool,
-                );
-                resolved_evals[idx] = Some(live);
-                progress = true;
+                }
+                visit_state[idx] = 1;
+                stack.push((idx, true));
+                if let Some(p) = parent[idx] {
+                    if visit_state[p] == 0 {
+                        stack.push((p, false));
+                    }
+                }
             }
         }
+        let mut remaining_uses = vec![0usize; scope_evals.len()];
+        for &idx in &order {
+            if let Some(p) = parent[idx] {
+                remaining_uses[p] += 1;
+            }
+        }
+        let mut resolved_evals: Vec<Option<LiveState>> = vec![None; scope_evals.len()];
+        for idx in order {
+            let Some(content) = &scope_evals[idx].content else {
+                continue;
+            };
+            let base_state = match &content.base {
+                StateBase::Empty => Some(LiveState::default()),
+                StateBase::Current(pos) => extents.get(&PosKey::of(pos)).cloned(),
+                StateBase::Evaluation(_) => parent[idx].and_then(|bidx| {
+                    remaining_uses[bidx] -= 1;
+                    let want_output = matches!(scope_evals[bidx].of, Evaluated::State(_));
+                    if remaining_uses[bidx] == 0 && !want_output {
+                        resolved_evals[bidx].take()
+                    } else {
+                        resolved_evals[bidx].clone()
+                    }
+                }),
+            };
+            let Some(mut live) = base_state else {
+                continue;
+            };
+            apply_delta(
+                &mut live,
+                &content.delta.records,
+                &content.delta.removed,
+                &mut pool,
+            );
+            resolved_evals[idx] = Some(live);
+        }
 
-        let mut evaluations: HashMap<(PosKey, Option<ConfigurationId>), Vec<LiveState>> =
-            HashMap::new();
+        let mut evaluations: FastMap<(PosKey, Option<ConfigurationId>), Vec<LiveState>> =
+            FastMap::default();
         for (eval, live) in scope_evals.into_iter().zip(resolved_evals) {
             let Some(live) = live else {
                 continue;
@@ -1099,12 +1652,12 @@ impl ScopeStates {
         Some(Self {
             pool,
             topo,
-            owned_features,
-            entering,
-            rollbacks,
-            configurations: scope_configs,
-            active_configuration,
-            stateless,
+            owned_features: meta.owned_features,
+            entering: meta.entering,
+            rollbacks: meta.rollbacks,
+            configurations: meta.configurations,
+            active_configuration: meta.active_configuration,
+            stateless: meta.stateless,
             extents,
             current_union: has_current.then_some(current_union),
             evaluations,
@@ -1221,7 +1774,7 @@ impl ScopeStates {
             EntityKind::Edge => self.pool.edges[index].as_str(),
             EntityKind::Vertex => self.pool.vertices[index].as_str(),
         };
-        let mut found = HashSet::new();
+        let mut found = FastSet::default();
         for state in stored {
             let held = match kind {
                 EntityKind::Body => &state.bodies,
@@ -1246,7 +1799,7 @@ impl ScopeStates {
         kind: EntityKind,
         slot: i64,
     ) -> bool {
-        let excluded_ptrs: HashSet<*const LiveState> = excluded
+        let excluded_ptrs: FastSet<*const LiveState> = excluded
             .iter()
             .map(|state| std::ptr::from_ref::<LiveState>(*state))
             .collect();
@@ -1570,44 +2123,147 @@ fn apply_delta(
     }
 }
 
-/// Reachability graph over `ir.geometry` for extracting current-state extents.
-struct GeometryReach<'a> {
-    body_regions: HashMap<&'a str, Vec<&'a str>>,
-    region_shells: HashMap<&'a str, Vec<&'a str>>,
-    shell_faces: HashMap<&'a str, Vec<&'a FaceId>>,
-    shell_edges: HashMap<&'a str, Vec<&'a EdgeId>>,
-    shell_vertices: HashMap<&'a str, Vec<&'a VertexId>>,
-    face_loops: HashMap<&'a str, Vec<&'a str>>,
-    loop_edges: HashMap<&'a str, Vec<&'a EdgeId>>,
-    loop_vertices: HashMap<&'a str, Vec<&'a VertexId>>,
-    edge_vertices: HashMap<&'a str, Vec<&'a VertexId>>,
-    body_set: HashSet<&'a str>,
+/// Owned reachability graph over `ir.geometry` for extracting current-state extents.
+struct OwnedReach {
+    body_regions: FastMap<String, Vec<String>>,
+    region_shells: FastMap<String, Vec<String>>,
+    shell_faces: FastMap<String, Vec<FaceId>>,
+    shell_edges: FastMap<String, Vec<EdgeId>>,
+    shell_vertices: FastMap<String, Vec<VertexId>>,
+    face_loops: FastMap<String, Vec<String>>,
+    loop_edges: FastMap<String, Vec<EdgeId>>,
+    loop_vertices: FastMap<String, Vec<VertexId>>,
+    edge_vertices: FastMap<String, Vec<VertexId>>,
+    body_set: FastSet<String>,
 }
 
-impl<'a> GeometryReach<'a> {
-    fn new(geometry: &'a Topology) -> Self {
-        let mut body_regions = HashMap::<&'a str, Vec<&'a str>>::new();
+impl OwnedReach {
+    fn from_topology(geometry: &Topology) -> Self {
+        let mut body_regions = FastMap::<String, Vec<String>>::default();
+        for region in &geometry.regions {
+            body_regions
+                .entry(region.body.as_str().to_owned())
+                .or_default()
+                .push(region.id.as_str().to_owned());
+        }
+        let edge_by_id: FastMap<&str, &EdgeId> = geometry
+            .edges
+            .iter()
+            .map(|edge| (edge.id.as_str(), &edge.id))
+            .collect();
+        let mut edge_vertices = FastMap::<String, Vec<VertexId>>::default();
+        for edge in &geometry.edges {
+            let vertices: Vec<VertexId> = edge.vertices().cloned().collect();
+            if !vertices.is_empty() {
+                edge_vertices.insert(edge.id.as_str().to_owned(), vertices);
+            }
+        }
+        let mut region_shells = FastMap::<String, Vec<String>>::default();
+        let mut shell_edges = FastMap::<String, Vec<EdgeId>>::default();
+        let mut shell_vertices = FastMap::<String, Vec<VertexId>>::default();
+        for shell in &geometry.shells {
+            region_shells
+                .entry(shell.region.as_str().to_owned())
+                .or_default()
+                .push(shell.id.as_str().to_owned());
+            for member in &shell.members {
+                if let Some(&edge) = edge_by_id.get(member.as_str()) {
+                    shell_edges
+                        .entry(shell.id.as_str().to_owned())
+                        .or_default()
+                        .push(edge.clone());
+                }
+            }
+            let free: Vec<VertexId> = shell.free_vertices().cloned().collect();
+            if !free.is_empty() {
+                shell_vertices.insert(shell.id.as_str().to_owned(), free);
+            }
+        }
+        let mut shell_faces = FastMap::<String, Vec<FaceId>>::default();
+        for face in &geometry.faces {
+            shell_faces
+                .entry(face.shell.as_str().to_owned())
+                .or_default()
+                .push(face.id.clone());
+        }
+        let mut face_loops = FastMap::<String, Vec<String>>::default();
+        let mut loop_vertices = FastMap::<String, Vec<VertexId>>::default();
+        for loop_rec in &geometry.loops {
+            face_loops
+                .entry(loop_rec.face.as_str().to_owned())
+                .or_default()
+                .push(loop_rec.id.as_str().to_owned());
+            let verts: Vec<VertexId> = loop_rec.vertices().cloned().collect();
+            if !verts.is_empty() {
+                loop_vertices.insert(loop_rec.id.as_str().to_owned(), verts);
+            }
+        }
+        let mut loop_edges = FastMap::<String, Vec<EdgeId>>::default();
+        for coedge in &geometry.coedges {
+            if let Some(&edge) = edge_by_id.get(coedge.edge.as_str()) {
+                loop_edges
+                    .entry(coedge.owner_loop.as_str().to_owned())
+                    .or_default()
+                    .push(edge.clone());
+            }
+        }
+        let body_set = geometry
+            .bodies
+            .iter()
+            .map(|b| b.id.as_str().to_owned())
+            .collect();
+        Self {
+            body_regions,
+            region_shells,
+            shell_faces,
+            shell_edges,
+            shell_vertices,
+            face_loops,
+            loop_edges,
+            loop_vertices,
+            edge_vertices,
+            body_set,
+        }
+    }
+}
+
+struct BorrowedReach<'a> {
+    body_regions: FastMap<&'a str, Vec<&'a str>>,
+    region_shells: FastMap<&'a str, Vec<&'a str>>,
+    shell_faces: FastMap<&'a str, Vec<&'a FaceId>>,
+    shell_edges: FastMap<&'a str, Vec<&'a EdgeId>>,
+    shell_vertices: FastMap<&'a str, Vec<&'a VertexId>>,
+    face_loops: FastMap<&'a str, Vec<&'a str>>,
+    loop_edges: FastMap<&'a str, Vec<&'a EdgeId>>,
+    loop_vertices: FastMap<&'a str, Vec<&'a VertexId>>,
+    edge_vertices: FastMap<&'a str, Vec<&'a VertexId>>,
+    body_set: FastSet<&'a str>,
+}
+
+impl<'a> BorrowedReach<'a> {
+    fn from_topology(geometry: &'a Topology) -> Self {
+        let mut body_regions = FastMap::<&'a str, Vec<&'a str>>::default();
         for region in &geometry.regions {
             body_regions
                 .entry(region.body.as_str())
                 .or_default()
                 .push(region.id.as_str());
         }
-        let edge_by_id: HashMap<&'a str, &'a EdgeId> = geometry
+        let edge_by_id: FastMap<&'a str, &'a EdgeId> = geometry
             .edges
             .iter()
             .map(|edge| (edge.id.as_str(), &edge.id))
             .collect();
-        let mut edge_vertices = HashMap::<&'a str, Vec<&'a VertexId>>::new();
+        let mut edge_vertices = FastMap::<&'a str, Vec<&'a VertexId>>::default();
         for edge in &geometry.edges {
             let vertices = edge.vertices().collect::<Vec<_>>();
             if !vertices.is_empty() {
                 edge_vertices.insert(edge.id.as_str(), vertices);
             }
         }
-        let mut region_shells = HashMap::<&'a str, Vec<&'a str>>::new();
-        let mut shell_edges = HashMap::<&'a str, Vec<&'a EdgeId>>::new();
-        let mut shell_vertices = HashMap::<&'a str, Vec<&'a VertexId>>::new();
+        let mut region_shells = FastMap::<&'a str, Vec<&'a str>>::default();
+        let mut shell_edges = FastMap::<&'a str, Vec<&'a EdgeId>>::default();
+        let mut shell_vertices = FastMap::<&'a str, Vec<&'a VertexId>>::default();
         for shell in &geometry.shells {
             region_shells
                 .entry(shell.region.as_str())
@@ -1623,15 +2279,15 @@ impl<'a> GeometryReach<'a> {
                 shell_vertices.insert(shell.id.as_str(), free);
             }
         }
-        let mut shell_faces = HashMap::<&'a str, Vec<&'a FaceId>>::new();
+        let mut shell_faces = FastMap::<&'a str, Vec<&'a FaceId>>::default();
         for face in &geometry.faces {
             shell_faces
                 .entry(face.shell.as_str())
                 .or_default()
                 .push(&face.id);
         }
-        let mut face_loops = HashMap::<&'a str, Vec<&'a str>>::new();
-        let mut loop_vertices = HashMap::<&'a str, Vec<&'a VertexId>>::new();
+        let mut face_loops = FastMap::<&'a str, Vec<&'a str>>::default();
+        let mut loop_vertices = FastMap::<&'a str, Vec<&'a VertexId>>::default();
         for loop_rec in &geometry.loops {
             face_loops
                 .entry(loop_rec.face.as_str())
@@ -1642,7 +2298,7 @@ impl<'a> GeometryReach<'a> {
                 loop_vertices.insert(loop_rec.id.as_str(), verts);
             }
         }
-        let mut loop_edges = HashMap::<&'a str, Vec<&'a EdgeId>>::new();
+        let mut loop_edges = FastMap::<&'a str, Vec<&'a EdgeId>>::default();
         for coedge in &geometry.coedges {
             if let Some(&edge) = edge_by_id.get(coedge.edge.as_str()) {
                 loop_edges
@@ -1665,81 +2321,218 @@ impl<'a> GeometryReach<'a> {
             body_set,
         }
     }
+}
+
+trait ReachData {
+    fn has_body(&self, body: &str) -> bool;
+    fn for_body_regions(&self, body: &str, f: &mut dyn FnMut(&str));
+    fn for_region_shells(&self, region: &str, f: &mut dyn FnMut(&str));
+    fn for_shell_vertices(&self, shell: &str, f: &mut dyn FnMut(&VertexId));
+    fn for_shell_edges(&self, shell: &str, f: &mut dyn FnMut(&EdgeId));
+    fn for_shell_faces(&self, shell: &str, f: &mut dyn FnMut(&FaceId));
+    fn for_face_loops(&self, face: &str, f: &mut dyn FnMut(&str));
+    fn for_loop_vertices(&self, loop_id: &str, f: &mut dyn FnMut(&VertexId));
+    fn for_loop_edges(&self, loop_id: &str, f: &mut dyn FnMut(&EdgeId));
+    fn for_edge_vertices(&self, edge: &str, f: &mut dyn FnMut(&VertexId));
+}
+
+impl ReachData for OwnedReach {
+    fn has_body(&self, body: &str) -> bool {
+        self.body_set.contains(body)
+    }
+    fn for_body_regions(&self, body: &str, f: &mut dyn FnMut(&str)) {
+        if let Some(items) = self.body_regions.get(body) {
+            for item in items {
+                f(item.as_str());
+            }
+        }
+    }
+    fn for_region_shells(&self, region: &str, f: &mut dyn FnMut(&str)) {
+        if let Some(items) = self.region_shells.get(region) {
+            for item in items {
+                f(item.as_str());
+            }
+        }
+    }
+    fn for_shell_vertices(&self, shell: &str, f: &mut dyn FnMut(&VertexId)) {
+        if let Some(items) = self.shell_vertices.get(shell) {
+            for item in items {
+                f(item);
+            }
+        }
+    }
+    fn for_shell_edges(&self, shell: &str, f: &mut dyn FnMut(&EdgeId)) {
+        if let Some(items) = self.shell_edges.get(shell) {
+            for item in items {
+                f(item);
+            }
+        }
+    }
+    fn for_shell_faces(&self, shell: &str, f: &mut dyn FnMut(&FaceId)) {
+        if let Some(items) = self.shell_faces.get(shell) {
+            for item in items {
+                f(item);
+            }
+        }
+    }
+    fn for_face_loops(&self, face: &str, f: &mut dyn FnMut(&str)) {
+        if let Some(items) = self.face_loops.get(face) {
+            for item in items {
+                f(item.as_str());
+            }
+        }
+    }
+    fn for_loop_vertices(&self, loop_id: &str, f: &mut dyn FnMut(&VertexId)) {
+        if let Some(items) = self.loop_vertices.get(loop_id) {
+            for item in items {
+                f(item);
+            }
+        }
+    }
+    fn for_loop_edges(&self, loop_id: &str, f: &mut dyn FnMut(&EdgeId)) {
+        if let Some(items) = self.loop_edges.get(loop_id) {
+            for item in items {
+                f(item);
+            }
+        }
+    }
+    fn for_edge_vertices(&self, edge: &str, f: &mut dyn FnMut(&VertexId)) {
+        if let Some(items) = self.edge_vertices.get(edge) {
+            for item in items {
+                f(item);
+            }
+        }
+    }
+}
+
+impl ReachData for BorrowedReach<'_> {
+    fn has_body(&self, body: &str) -> bool {
+        self.body_set.contains(body)
+    }
+    fn for_body_regions(&self, body: &str, f: &mut dyn FnMut(&str)) {
+        if let Some(items) = self.body_regions.get(body) {
+            for &item in items {
+                f(item);
+            }
+        }
+    }
+    fn for_region_shells(&self, region: &str, f: &mut dyn FnMut(&str)) {
+        if let Some(items) = self.region_shells.get(region) {
+            for &item in items {
+                f(item);
+            }
+        }
+    }
+    fn for_shell_vertices(&self, shell: &str, f: &mut dyn FnMut(&VertexId)) {
+        if let Some(items) = self.shell_vertices.get(shell) {
+            for &item in items {
+                f(item);
+            }
+        }
+    }
+    fn for_shell_edges(&self, shell: &str, f: &mut dyn FnMut(&EdgeId)) {
+        if let Some(items) = self.shell_edges.get(shell) {
+            for &item in items {
+                f(item);
+            }
+        }
+    }
+    fn for_shell_faces(&self, shell: &str, f: &mut dyn FnMut(&FaceId)) {
+        if let Some(items) = self.shell_faces.get(shell) {
+            for &item in items {
+                f(item);
+            }
+        }
+    }
+    fn for_face_loops(&self, face: &str, f: &mut dyn FnMut(&str)) {
+        if let Some(items) = self.face_loops.get(face) {
+            for &item in items {
+                f(item);
+            }
+        }
+    }
+    fn for_loop_vertices(&self, loop_id: &str, f: &mut dyn FnMut(&VertexId)) {
+        if let Some(items) = self.loop_vertices.get(loop_id) {
+            for &item in items {
+                f(item);
+            }
+        }
+    }
+    fn for_loop_edges(&self, loop_id: &str, f: &mut dyn FnMut(&EdgeId)) {
+        if let Some(items) = self.loop_edges.get(loop_id) {
+            for &item in items {
+                f(item);
+            }
+        }
+    }
+    fn for_edge_vertices(&self, edge: &str, f: &mut dyn FnMut(&VertexId)) {
+        if let Some(items) = self.edge_vertices.get(edge) {
+            for &item in items {
+                f(item);
+            }
+        }
+    }
+}
+
+enum GeometryReach<'a> {
+    Borrowed(Box<BorrowedReach<'a>>),
+    Shared(&'a OwnedReach),
+}
+
+impl GeometryReach<'_> {
+    fn data(&self) -> &dyn ReachData {
+        match self {
+            Self::Borrowed(reach) => &**reach,
+            Self::Shared(reach) => *reach,
+        }
+    }
 
     fn extent<'b>(
         &self,
         bodies: impl IntoIterator<Item = &'b BodyId>,
         pool: &mut EntityPool,
     ) -> LiveState {
+        let data = self.data();
         let mut live = LiveState::default();
         for body in bodies {
-            if !self.body_set.contains(body.as_str()) {
+            if !data.has_body(body.as_str()) {
                 continue;
             }
             live.bodies.insert(pool.intern_body(body));
-            for &region in self
-                .body_regions
-                .get(body.as_str())
-                .map_or(&[][..], Vec::as_slice)
-            {
-                for &shell in self
-                    .region_shells
-                    .get(region)
-                    .map_or(&[][..], Vec::as_slice)
-                {
-                    for &vertex in self
-                        .shell_vertices
-                        .get(shell)
-                        .map_or(&[][..], Vec::as_slice)
-                    {
+            data.for_body_regions(body.as_str(), &mut |region| {
+                data.for_region_shells(region, &mut |shell| {
+                    data.for_shell_vertices(shell, &mut |vertex| {
                         live.vertices.insert(pool.intern_vertex(vertex));
-                    }
-                    for &edge in self.shell_edges.get(shell).map_or(&[][..], Vec::as_slice) {
+                    });
+                    data.for_shell_edges(shell, &mut |edge| {
                         live.edges.insert(pool.intern_edge(edge));
-                        for &vertex in self
-                            .edge_vertices
-                            .get(edge.as_str())
-                            .map_or(&[][..], Vec::as_slice)
-                        {
+                        data.for_edge_vertices(edge.as_str(), &mut |vertex| {
                             live.vertices.insert(pool.intern_vertex(vertex));
-                        }
-                    }
-                    for &face in self.shell_faces.get(shell).map_or(&[][..], Vec::as_slice) {
+                        });
+                    });
+                    data.for_shell_faces(shell, &mut |face| {
                         live.faces.insert(pool.intern_face(face));
-                        for &loop_id in self
-                            .face_loops
-                            .get(face.as_str())
-                            .map_or(&[][..], Vec::as_slice)
-                        {
-                            for &vertex in self
-                                .loop_vertices
-                                .get(loop_id)
-                                .map_or(&[][..], Vec::as_slice)
-                            {
+                        data.for_face_loops(face.as_str(), &mut |loop_id| {
+                            data.for_loop_vertices(loop_id, &mut |vertex| {
                                 live.vertices.insert(pool.intern_vertex(vertex));
-                            }
-                            for &edge in self.loop_edges.get(loop_id).map_or(&[][..], Vec::as_slice)
-                            {
+                            });
+                            data.for_loop_edges(loop_id, &mut |edge| {
                                 live.edges.insert(pool.intern_edge(edge));
-                                for &vertex in self
-                                    .edge_vertices
-                                    .get(edge.as_str())
-                                    .map_or(&[][..], Vec::as_slice)
-                                {
+                                data.for_edge_vertices(edge.as_str(), &mut |vertex| {
                                     live.vertices.insert(pool.intern_vertex(vertex));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+                                });
+                            });
+                        });
+                    });
+                });
+            });
         }
         live
     }
 }
 
-struct FeatureWalker<'a> {
-    states: &'a ScopeStates,
+struct FeatureWalker<'a, 'b> {
+    states: &'a ScopeStates<'b>,
     slots: &'a OperandSlots<'a>,
     tails: &'a TailBodies<'a>,
     /// Whether a tail node bound through an assumed slot.
@@ -1761,7 +2554,7 @@ struct FeatureWalker<'a> {
     loft_losses: Vec<(F3dLossCode, String)>,
 }
 
-impl FeatureWalker<'_> {
+impl FeatureWalker<'_, '_> {
     /// Record why each native pick of `selection` keeps its native identity
     /// instead of resolving to an entity of its anchored state.
     fn unresolved_picks<O: MemberOrder>(
@@ -3458,16 +4251,15 @@ impl FeatureWalker<'_> {
                 else {
                     continue;
                 };
-                if let Some(face_topo) = self.states.topo.faces.get(&face_id) {
-                    if face_topo.partial || face_topo.loops.len() != 1 {
+                if let Some((partial, loop_count)) = self.states.topo.face_loop_info(&face_id) {
+                    if partial || loop_count != 1 {
                         for pick in &mut picks {
                             pick.resolved = None;
                         }
                         self.loft_losses.push((
                             F3dLossCode::FeatureLoftSectionAmbiguous,
                             format!(
-                                "its {at} section stays native: face {face_id} has {} boundary loops in its input state rather than a single unambiguous loop",
-                                face_topo.loops.len()
+                                "its {at} section stays native: face {face_id} has {loop_count} boundary loops in its input state rather than a single unambiguous loop",
                             ),
                         ));
                         return;
@@ -3556,7 +4348,7 @@ impl FeatureWalker<'_> {
 fn order_loft_edge_picks(
     picks: &mut Vec<Picked>,
     marks: &mut [(usize, Exactness)],
-    topo: &TopoIndex,
+    topo: &TopoIndex<'_>,
 ) -> Result<(), String> {
     if picks.is_empty() {
         return Ok(());
@@ -3573,7 +4365,7 @@ fn order_loft_edge_picks(
         return Ok(());
     }
     let mut edge_ids = Vec::with_capacity(picks.len());
-    let mut seen_edges = HashSet::new();
+    let mut seen_edges = FastSet::default();
     for pick in picks.iter() {
         let Some(EntityRef::Edge(edge_id)) =
             pick.resolved.as_deref().and_then(<[EntityRef]>::first)
@@ -3712,7 +4504,7 @@ impl NativePlaceholder for Picked {
     }
 }
 
-fn populate_edge_witness(pick: &mut Picked, edge: &EdgeId, forward: bool, topo: &TopoIndex) {
+fn populate_edge_witness(pick: &mut Picked, edge: &EdgeId, forward: bool, topo: &TopoIndex<'_>) {
     let endpoints = topo.edge_endpoints(edge, forward);
     let inline_curve = topo.edge_inline_curve(edge, forward);
     let direction = topo.edge_direction(edge, forward);
