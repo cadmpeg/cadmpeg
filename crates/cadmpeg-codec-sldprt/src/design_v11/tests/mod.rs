@@ -1976,6 +1976,7 @@ mod operations;
 pub(super) mod outside_history;
 mod parameters;
 mod pattern;
+mod planar_boundary;
 pub(crate) mod restated;
 mod revolve;
 mod rollback;

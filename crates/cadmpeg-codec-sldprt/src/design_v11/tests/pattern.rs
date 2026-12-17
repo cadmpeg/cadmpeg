@@ -1093,24 +1093,46 @@ fn the_copy_identities_name_the_seeds_without_a_seed_list() {
 /// and three copies a quarter turn apart about the line through `centre`
 /// along z, with the losses of the part.
 fn copied_circular(centre: [f64; 2]) -> (Pattern, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    copied_about(centre, false)
+}
+
+/// [`copied_circular`]. `move_face` adds a face-move feature, whose copies
+/// do not test the axis.
+fn copied_about(
+    centre: [f64; 2],
+    move_face: bool,
+) -> (Pattern, Vec<cadmpeg_ir::report::loss::LossNote>) {
     use crate::brep::attrib::NativeIdentity;
     use cadmpeg_ir::geometry::analytic::CylinderSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
     use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
     use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
 
-    let history = concat!(
-        r#"<Keywords Name="Part"><Sketch Name="Sketch1" id="8"/>"#,
-        r#"<Feature Name="Pattern1" id="30"><Dimension Name="D1">4</Dimension>"#,
-        r#"<Dimension Name="D3">360°</Dimension></Feature></Keywords>"#,
+    let history = format!(
+        concat!(
+            r#"<Keywords Name="Part"><Sketch Name="Sketch1" id="8"/>{face}"#,
+            r#"<Feature Name="Pattern1" id="30"><Dimension Name="D1">4</Dimension>"#,
+            r#"<Dimension Name="D3">360°</Dimension></Feature></Keywords>"#,
+        ),
+        face = if move_face {
+            r#"<MoveFace Name="Move1" Type="Move Face" id="40"/>"#
+        } else {
+            ""
+        },
     );
-    let mut ir = part_with_history(
-        history.as_bytes(),
-        &[
+    let classes: Vec<(&str, &str, u32)> = if move_face {
+        vec![
+            ("moProfileFeature_c", "Sketch1", 8),
+            ("moMoveFace_c", "Move1", 40),
+            ("moCirPattern_c", "Pattern1", 30),
+        ]
+    } else {
+        vec![
             ("moProfileFeature_c", "Sketch1", 8),
             ("moCirPattern_c", "Pattern1", 30),
-        ],
-    );
+        ]
+    };
+    let mut ir = part_with_history(history.as_bytes(), &classes);
     let seed = [74, 8, 100, 0, 1];
     let mut identities = Vec::new();
     for instance in 0..4u32 {
@@ -1247,6 +1269,19 @@ fn copies_about_another_line_leave_the_axis_its_reference_and_no_value() {
         Some(&NativeOption::Point(point(0.0, 5.0, 0.0)))
     );
     assert!(super::noted(&notes, SldprtLossCode::DesignPatternAxisContradicted).is_some());
+}
+
+#[test]
+fn a_move_face_keeps_the_axis_when_the_copies_miss_it() {
+    let (pattern, notes) = copied_about([0.0, 12.0], true);
+    let PatternLayout::Circular(layout) = &pattern.layout else {
+        panic!("the layout is circular");
+    };
+    assert_eq!(
+        layout.axis.resolved.as_ref().map(|axis| axis.origin),
+        Some(point(0.0, 5.0, 0.0))
+    );
+    assert!(super::noted(&notes, SldprtLossCode::DesignPatternAxisContradicted).is_none());
 }
 
 /// The stored list of copy `instance` of the seed face under hop `52`.

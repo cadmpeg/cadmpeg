@@ -478,4 +478,25 @@ fn bend_lengths_name_the_children_of_the_window_in_stream_order() {
     assert!(noted.message.contains(edge.id.as_str()));
     assert!(flanges[0].children_disagree);
     assert!(flanges[0].bends.is_empty());
+
+    // One lane names Bend A only. The other also names Bend B. The shared
+    // child keeps its D7. Zero payloads leave the bend block unread.
+    let one_and_two = crate::resolved_features::edge_flanges::read(
+        &native.feature_histories,
+        &[
+            lane(vec![name(33, 0), name(34, 100), name(36, stop)]),
+            lane(vec![
+                name(33, 0),
+                name(35, 80),
+                name(34, 100),
+                name(36, stop),
+            ]),
+        ],
+    );
+    assert!(one_and_two[0].bend.is_none());
+    assert!(one_and_two[0].children_disagree);
+    assert_eq!(
+        bend_lengths(&one_and_two, &timeline, &entries),
+        vec![d7("Bend A")]
+    );
 }

@@ -83,7 +83,9 @@ pub(super) mod spatial;
 mod text;
 
 use curves::{ends, frame, planar_curve};
-pub(super) use helpers::{leave_out, name_hole_positions, BuiltLine, Helpers, Repeated};
+pub(super) use helpers::{
+    leave_out, name_hole_positions, selector_zero_position_note, BuiltLine, Helpers, Repeated,
+};
 use points::Points;
 use records::{first, only, Records};
 use relations::{native_name, native_options, Minted, Relations};
@@ -1329,6 +1331,9 @@ fn restate(
     out.helpers.records.extend(sketch_helpers.records);
     out.helpers.point_types.extend(sketch_helpers.point_types);
     out.helpers.curves.extend(sketch_helpers.curves);
+    out.helpers
+        .selector_zero
+        .extend(sketch_helpers.selector_zero);
     out.helper_points.extend(
         entities
             .iter()

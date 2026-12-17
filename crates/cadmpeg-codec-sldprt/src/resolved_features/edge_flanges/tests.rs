@@ -276,13 +276,30 @@ fn a_bend_after_the_next_object_is_not_a_child() {
 }
 
 #[test]
-fn lanes_that_disagree_state_nothing() {
+fn lanes_that_disagree_on_the_bend_block_keep_the_shared_child_and_the_picks() {
     let flange = only(&[lane(1, 1), lane(2, 1)]);
     assert_eq!(flange.form, None);
-    assert_eq!(flange.picks, None);
-    assert_eq!(flange.bend, None);
+    assert!(flange.picks.is_some());
+    assert_eq!(flange.bend.as_deref(), Some("bend"));
     assert_eq!(flange.bends, ["bend"]);
     assert!(!flange.children_disagree);
+}
+
+#[test]
+fn lanes_that_differ_on_child_count_keep_the_shared_bend_block() {
+    let mut history = sheet();
+    history
+        .features
+        .insert(2, feature("second", 4, Some(BEND_CLASS)));
+    let one = lane(1, 1);
+    let mut two = lane(1, 1);
+    two.names.push(child(4, 200));
+    let flanges = read(&[history], &[one, two]);
+    assert_eq!(flanges[0].bend, None);
+    assert_eq!(flanges[0].bends, ["bend"]);
+    assert!(flanges[0].form.is_some());
+    assert!(flanges[0].picks.is_some());
+    assert!(flanges[0].children_disagree);
 }
 
 fn child(source: u32, offset: u64) -> FeatureInputName {
