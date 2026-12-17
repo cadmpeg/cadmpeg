@@ -570,6 +570,42 @@ pub(super) fn bend_lengths(
         .collect()
 }
 
+/// The note naming each edge flange whose lanes name different bend children.
+/// The `D7` of a child that every lane names stays a length.
+pub(super) fn child_list_note(flanges: &[EdgeFlange], features: &[Feature]) -> Option<LossNote> {
+    let named = flanges
+        .iter()
+        .filter(|flange| flange.children_disagree)
+        .filter_map(|flange| {
+            features.iter().find(|feature| {
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(flange.feature.as_str())
+            })
+        })
+        .map(|feature| feature.id.clone())
+        .collect::<Vec<_>>();
+    if named.is_empty() {
+        return None;
+    }
+    let shown = named
+        .iter()
+        .take(NAMED_INSTANCES_PER_NOTE)
+        .map(FeatureId::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let more = match named.len().checked_sub(NAMED_INSTANCES_PER_NOTE) {
+        Some(rest) if rest > 0 => format!(", and {rest} more"),
+        _ => String::new(),
+    };
+    Some(SldprtLossCode::DesignOperandUnread.note(format!(
+        "operands of features that the decoder does not read: bend children of an edge flange \
+         whose lanes name different children: {shown}{more}"
+    )))
+}
+
 /// The note naming the edge flanges that stay native, with why.
 pub(super) fn note(unprojected: &[(FeatureId, &'static str)]) -> Option<LossNote> {
     if unprojected.is_empty() {

@@ -281,7 +281,59 @@ fn lanes_that_disagree_state_nothing() {
     assert_eq!(flange.form, None);
     assert_eq!(flange.picks, None);
     assert_eq!(flange.bend, None);
-    assert!(flange.bends.is_empty());
+    assert_eq!(flange.bends, ["bend"]);
+    assert!(!flange.children_disagree);
+}
+
+fn child(source: u32, offset: u64) -> FeatureInputName {
+    FeatureInputName {
+        id: format!("name:{source}"),
+        parent: "lane".into(),
+        ordinal: 0,
+        offset,
+        object_id: ObjectId::from_value(source),
+        value: format!("object-{source}"),
+    }
+}
+
+#[test]
+fn lanes_that_name_different_children_keep_the_bend_block() {
+    let mut history = sheet();
+    history
+        .features
+        .insert(2, feature("second", 4, Some(BEND_CLASS)));
+    let mut two = lane(1, 1);
+    two.names.push(child(4, 200));
+    let mut none = lane(1, 1);
+    none.names
+        .retain(|name| name.object_id.and_then(ObjectId::value) != Some(BEND));
+    let flanges = read(&[history], &[two, none]);
+    assert_eq!(flanges[0].bend, None);
+    assert!(flanges[0].bends.is_empty());
+    assert!(flanges[0].form.is_some());
+    assert!(flanges[0].picks.is_some());
+    assert!(flanges[0].children_disagree);
+}
+
+#[test]
+fn lanes_that_share_one_child_keep_that_child_and_the_bend_block() {
+    let mut history = sheet();
+    history
+        .features
+        .insert(2, feature("second", 4, Some(BEND_CLASS)));
+    history
+        .features
+        .insert(3, feature("third", 6, Some(BEND_CLASS)));
+    let mut first = lane(1, 1);
+    first.names.push(child(4, 200));
+    let mut second = lane(1, 1);
+    second.names.push(child(6, 200));
+    let flanges = read(&[history], &[first, second]);
+    assert_eq!(flanges[0].bend, None);
+    assert_eq!(flanges[0].bends, ["bend"]);
+    assert!(flanges[0].form.is_some());
+    assert!(flanges[0].picks.is_some());
+    assert!(flanges[0].children_disagree);
 }
 
 #[test]
