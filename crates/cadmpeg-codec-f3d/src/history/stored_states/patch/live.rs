@@ -9,16 +9,14 @@
 //! qualified, transferred and admitted. The records of the last state that
 //! the state does not take are those that its step compares.
 
-use std::collections::{HashMap, HashSet};
-
 use cadmpeg_asm::brep::AsmBrep;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::decode::{id_from_index, index_from_u32, u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, ProceduralCurve, ProceduralSurface, Surface};
-use cadmpeg_ir::ids::{ProceduralCurveId, ProceduralSurfaceId, VertexId};
+use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use cadmpeg_ir::units::Tolerances;
@@ -28,8 +26,8 @@ use crate::geometry_admission::{self, Note, Projection};
 use crate::history::stored_states::{prefixed, StateRecords};
 
 use super::{
-    within, AllKept, AllMatches, Candidates, DirtyArenas, Graph, Kept, Matches, Qualify, ASM_ROW,
-    NONE,
+    within, AllKept, Arena, Arenas, Candidates, DirtyArenas, FastMap, Graph, Kept, Qualify,
+    ASM_ROW, NONE,
 };
 
 /// The guards under which a [`Topology`] rewrites the ids of a row.
@@ -50,12 +48,21 @@ pub(super) struct Admitted {
 
 /// Where the kept rows of one arena of a state take their records from.
 struct Layout {
-    /// Of each kept row, its position among the decoded rows; [`NONE`] where
-    /// it takes the record of the last state at the position it reuses.
-    at: Vec<usize>,
+    /// Length of the leading clean identity prefix (`0..prefix` reuse `0..prefix`).
+    prefix: usize,
+    /// Of each kept row in `prefix..`, its position among the decoded rows;
+    /// [`NONE`] where it takes the record of the last state at the position
+    /// it reuses.
+    tail_at: Vec<usize>,
     /// The positions of the records of the last state that no kept row
     /// takes, in order.
     there: Vec<usize>,
+    /// Whether all reused tail entries follow strictly ascending `last` order.
+    monotonic_reused: bool,
+    /// Whether `tail_at` non-`NONE` entries appear in sequential `0..here.len()` order.
+    ordered_here: bool,
+    /// Number of decoded rows in `here`.
+    here_len: usize,
     /// The number of records of the last state.
     last: usize,
 }
@@ -66,36 +73,78 @@ impl Layout {
     /// row outside `here` reuses no record of the last state, or one that
     /// another kept row reuses.
     fn new<T>(kept: &Kept, here: &[usize], last: &[T]) -> Option<Self> {
-        let mut at = vec![NONE; kept.rows.len()];
+        let first_here = here.first().copied().unwrap_or(kept.count);
+        let prefix = kept.identity_prefix.min(first_here).min(last.len());
+        let tail_kept_len = kept.count - prefix;
+        let mut tail_at = Vec::new();
+        tail_at.resize(tail_kept_len, NONE);
+        let mut ordered_here = true;
+        let mut prev_pos = 0_usize;
         for (decoded, &position) in here.iter().enumerate() {
-            *at.get_mut(position)? = decoded;
+            if decoded > 0 && position <= prev_pos {
+                ordered_here = false;
+            }
+            prev_pos = position;
+            let rel = position.checked_sub(prefix)?;
+            *tail_at.get_mut(rel)? = decoded;
         }
-        let mut taken = vec![false; last.len()];
-        for (&at, &reused) in at.iter().zip(&kept.reused) {
-            if at == NONE && std::mem::replace(taken.get_mut(reused)?, true) {
-                return None;
+        let tail_last_len = last.len() - prefix;
+        let mut taken = Vec::new();
+        taken.resize(tail_last_len, false);
+        let mut monotonic_reused = true;
+        let mut prev_reused = None::<usize>;
+        for (rel, &at) in tail_at.iter().enumerate() {
+            if at == NONE {
+                let reused = kept.reused(prefix + rel);
+                let r_rel = reused.checked_sub(prefix)?;
+                if std::mem::replace(taken.get_mut(r_rel)?, true) {
+                    return None;
+                }
+                if prev_reused.is_some_and(|prev| reused <= prev) {
+                    monotonic_reused = false;
+                }
+                prev_reused = Some(reused);
             }
         }
         let there = taken
             .into_iter()
             .enumerate()
             .filter(|(_, taken)| !taken)
-            .map(|(position, _)| position)
+            .map(|(r_rel, _)| prefix + r_rel)
             .collect();
         Some(Self {
-            at,
+            prefix,
+            tail_at,
             there,
+            monotonic_reused,
+            ordered_here,
+            here_len: here.len(),
             last: last.len(),
         })
     }
 
+    #[inline]
+    fn len(&self) -> usize {
+        self.prefix + self.tail_at.len()
+    }
+
+    #[inline]
+    fn at(&self, position: usize) -> usize {
+        if position < self.prefix {
+            NONE
+        } else {
+            self.tail_at[position - self.prefix]
+        }
+    }
+
     /// The positions of the kept rows that the layout decodes.
     fn here(&self) -> impl Iterator<Item = usize> + '_ {
-        self.at
+        let prefix = self.prefix;
+        self.tail_at
             .iter()
             .enumerate()
             .filter(|(_, at)| **at != NONE)
-            .map(|(position, _)| position)
+            .map(move |(rel, _)| prefix + rel)
     }
 
     fn candidates(&self) -> Candidates {
@@ -107,87 +156,181 @@ impl Layout {
 
     /// The kept row at `position`, of `decoded` and `last`.
     fn get<'a, T>(&self, decoded: &'a [T], last: &'a [T], kept: &Kept, position: usize) -> &'a T {
-        match self.at[position] {
-            NONE => &last[kept.reused[position]],
+        match self.at(position) {
+            NONE => &last[kept.reused(position)],
             at => &decoded[at],
         }
     }
 
     /// The kept rows, of `decoded` and of `last`, and the records of `last`
     /// that they do not take.
-    fn assemble<T>(&self, kept: &Kept, decoded: Vec<T>, last: Vec<T>) -> (Vec<T>, Vec<T>) {
+    fn assemble<T>(&self, kept: &Kept, decoded: Vec<T>, mut last: Vec<T>) -> (Vec<T>, Vec<T>) {
+        if self.prefix == self.last && self.tail_at.is_empty() && self.there.is_empty() {
+            return (last, Vec::new());
+        }
+        if self.monotonic_reused && self.ordered_here && self.there.len() <= 256 {
+            let mut here_blocks: Vec<(usize, usize)> = Vec::new();
+            let mut rel = 0_usize;
+            while rel < self.tail_at.len() {
+                if self.tail_at[rel] == NONE {
+                    rel += 1;
+                } else {
+                    let start = self.prefix + rel;
+                    let mut count = 1_usize;
+                    while rel + count < self.tail_at.len() && self.tail_at[rel + count] != NONE {
+                        count += 1;
+                    }
+                    here_blocks.push((start, count));
+                    if here_blocks.len() > 8 {
+                        break;
+                    }
+                    rel += count;
+                }
+            }
+            if here_blocks.len() <= 8 {
+                let mut removed = Vec::with_capacity(self.there.len());
+                let mut idx = 0_usize;
+                let mut shifted = 0_usize;
+                while idx < self.there.len() {
+                    let start = self.there[idx];
+                    let mut end = start + 1;
+                    while idx + 1 < self.there.len() && self.there[idx + 1] == end {
+                        idx += 1;
+                        end += 1;
+                    }
+                    removed.extend(last.drain(start - shifted..end - shifted));
+                    shifted += end - start;
+                    idx += 1;
+                }
+                if self.here_len > 0 {
+                    let mut decoded_iter = decoded.into_iter();
+                    for (ins_pos, count) in here_blocks {
+                        if ins_pos == last.len() {
+                            last.extend(decoded_iter.by_ref().take(count));
+                        } else {
+                            last.splice(ins_pos..ins_pos, decoded_iter.by_ref().take(count));
+                        }
+                    }
+                }
+                return (last, removed);
+            }
+        }
+        let mut tail_last = last.drain(self.prefix..).map(Some).collect::<Vec<_>>();
         let mut decoded = decoded.into_iter();
-        let mut last = last.into_iter().map(Some).collect::<Vec<_>>();
-        let mut rows = Vec::with_capacity(self.at.len());
-        for (&at, &reused) in self.at.iter().zip(&kept.reused) {
-            rows.extend(match at {
-                NONE => last[reused].take(),
-                _ => decoded.next(),
-            });
+        last.reserve(self.tail_at.len());
+        for (rel, &at) in self.tail_at.iter().enumerate() {
+            if at == NONE {
+                let reused = kept.reused(self.prefix + rel);
+                last.extend(tail_last[reused - self.prefix].take());
+            } else {
+                last.extend(decoded.next());
+            }
         }
         let removed = self
             .there
             .iter()
-            .filter_map(|&position| last[position].take())
+            .filter_map(|&position| tail_last[position - self.prefix].take())
             .collect();
-        (rows, removed)
+        (last, removed)
     }
 
     /// The records of the last state that [`Self::assemble`] took into
     /// `rows` and left in `removed`.
-    fn restore<T>(&self, kept: &Kept, rows: Vec<T>, removed: Vec<T>) -> Option<Vec<T>> {
-        let mut last = Vec::new();
-        last.resize_with(self.last, || None);
-        for ((row, &at), &reused) in rows.into_iter().zip(&self.at).zip(&kept.reused) {
+    fn restore<T>(&self, kept: &Kept, mut rows: Vec<T>, removed: Vec<T>) -> Option<Vec<T>> {
+        if self.prefix == self.last && self.tail_at.is_empty() && removed.is_empty() {
+            return Some(rows);
+        }
+        let tail_rows = rows.drain(self.prefix..);
+        let mut tail_last: Vec<Option<T>> = Vec::new();
+        tail_last.resize_with(self.last - self.prefix, || None);
+        for (row, (rel, &at)) in tail_rows.zip(self.tail_at.iter().enumerate()) {
             if at == NONE {
-                *last.get_mut(reused)? = Some(row);
+                let reused = kept.reused(self.prefix + rel);
+                let r_rel = reused.checked_sub(self.prefix)?;
+                *tail_last.get_mut(r_rel)? = Some(row);
             }
         }
         for (row, &position) in removed.into_iter().zip(&self.there) {
-            *last.get_mut(position)? = Some(row);
+            let r_rel = position.checked_sub(self.prefix)?;
+            *tail_last.get_mut(r_rel)? = Some(row);
         }
-        last.into_iter().collect()
+        for item in tail_last {
+            rows.push(item?);
+        }
+        Some(rows)
     }
 }
 
 /// The positions of the kept rows of one arena that reuse no kept row of
 /// the last graph, that `forced` marks, or whose row `refresh` names.
-fn fresh(kept: &Kept, forced: &[bool], refresh: impl Fn(usize) -> bool) -> Vec<usize> {
-    kept.rows
-        .iter()
-        .zip(&kept.reused)
-        .enumerate()
-        .filter(|(position, (&row, &reused))| {
-            reused == NONE || forced.get(*position).copied().unwrap_or(false) || refresh(row)
-        })
-        .map(|(position, _)| position)
-        .collect()
+fn fresh(
+    arena: &Arena,
+    kept: &Kept,
+    forced: &[bool],
+    refresh: impl Fn(usize) -> bool,
+) -> Vec<usize> {
+    let mut out = Vec::new();
+    for position in 0..kept.count {
+        let reused = kept.reused(position);
+        let row = kept.row(arena, position);
+        if reused == NONE || forced.get(position).copied().unwrap_or(false) || refresh(row) {
+            out.push(position);
+        }
+    }
+    out
 }
 
 /// Of each node of a graph, the kept position of its row in one arena,
 /// where the last fill kept it.
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
-struct Positions(Vec<usize>);
+struct Positions {
+    slots: Vec<u32>,
+    initialized: bool,
+}
 
 impl Positions {
-    fn fill(&mut self, nodes: usize, matches: &Matches, kept: &Kept) {
-        if self.0.len() < nodes {
-            self.0.resize(nodes, NONE);
+    fn invalidate(&mut self) {
+        self.initialized = false;
+    }
+
+    fn fill(&mut self, nodes: usize, arena: &Arena, kept: &Kept) {
+        if self.slots.len() < nodes {
+            self.slots.resize(nodes, u32::MAX);
         }
-        for (position, &row) in kept.rows.iter().enumerate() {
-            if let Some(slot) = matches.keys.get(row).and_then(|&key| self.0.get_mut(key)) {
-                *slot = position;
+        let start = if self.initialized {
+            kept.identity_prefix
+        } else {
+            0
+        };
+        if start < kept.count {
+            if let (Some(mut pos_u32), Some(_)) =
+                (id_from_index(start), id_from_index(kept.count - 1))
+            {
+                for position in start..kept.count {
+                    let row = kept.row(arena, position);
+                    if let Some(&key) = arena.keys.get(row) {
+                        if let Some(slot) = self.slots.get_mut(key) {
+                            *slot = pos_u32;
+                        }
+                    }
+                    pos_u32 += 1;
+                }
             }
         }
+        self.initialized = true;
     }
 
     /// The kept position of the row whose key is `id`.
-    fn find(&self, graph: &Graph, matches: &Matches, kept: &Kept, id: &str) -> Option<usize> {
+    fn find(&self, graph: &Graph, arena: &Arena, kept: &Kept, id: &str) -> Option<usize> {
         let node = graph.find(id)?;
-        let position = *self.0.get(node)?;
-        let row = *kept.rows.get(position)?;
-        (matches.keys.get(row) == Some(&node)).then_some(position)
+        let raw = *self.slots.get(node)?;
+        if raw == u32::MAX {
+            return None;
+        }
+        let position = index_from_u32(raw);
+        let row = kept.row_opt(arena, position)?;
+        (arena.keys.get(row) == Some(&node)).then_some(position)
     }
 }
 
@@ -199,6 +342,157 @@ pub(super) struct Lookup {
     surfaces: Positions,
     vertices: Positions,
     points: Positions,
+}
+
+impl Lookup {
+    pub(super) fn invalidate(&mut self) {
+        self.curves.invalidate();
+        self.surfaces.invalidate();
+        self.vertices.invalidate();
+        self.points.invalidate();
+    }
+}
+
+#[derive(Clone)]
+enum StatedNodes {
+    One(usize),
+    Many(Vec<usize>),
+}
+
+/// Incremental ref-count tracker for one procedural family (`Curve` or
+/// `Surface`) replacing per-state full `HashMap`/`HashSet` rebuilds in `admits`.
+#[derive(Default, Clone)]
+struct CarrierTracker {
+    stated: FastMap<Box<str>, StatedNodes>,
+    proc_counts: FastMap<Box<str>, u32>,
+    proc_dups: usize,
+    proc_owners: FastMap<Box<str>, usize>,
+}
+
+impl CarrierTracker {
+    fn clear(&mut self) {
+        self.stated.clear();
+        self.proc_counts.clear();
+        self.proc_dups = 0;
+        self.proc_owners.clear();
+    }
+
+    fn add_stated(&mut self, id: &str, carrier_node: usize) {
+        if let Some(entry) = self.stated.get_mut(id) {
+            match entry {
+                StatedNodes::One(first) => {
+                    let first = *first;
+                    *entry = StatedNodes::Many(vec![first, carrier_node]);
+                }
+                StatedNodes::Many(list) => {
+                    list.push(carrier_node);
+                }
+            }
+        } else {
+            self.stated
+                .insert(id.into(), StatedNodes::One(carrier_node));
+        }
+    }
+
+    fn remove_stated(&mut self, id: &str, carrier_node: usize) {
+        let Some(entry) = self.stated.get_mut(id) else {
+            return;
+        };
+        match entry {
+            StatedNodes::One(first) => {
+                if *first == carrier_node {
+                    self.stated.remove(id);
+                }
+            }
+            StatedNodes::Many(list) => {
+                if let Some(pos) = list.iter().position(|&n| n == carrier_node) {
+                    list.swap_remove(pos);
+                }
+                if list.len() == 1 {
+                    let only = list[0];
+                    *entry = StatedNodes::One(only);
+                } else if list.is_empty() {
+                    self.stated.remove(id);
+                }
+            }
+        }
+    }
+
+    fn add_proc(&mut self, id: &str, owner_node: usize) {
+        let count = self.proc_counts.entry(id.into()).or_default();
+        *count += 1;
+        if *count == 2 {
+            self.proc_dups += 1;
+        }
+        self.proc_owners.insert(id.into(), owner_node);
+    }
+
+    fn remove_proc(&mut self, id: &str) {
+        if let Some(count) = self.proc_counts.get_mut(id) {
+            if *count == 2 {
+                self.proc_dups -= 1;
+            }
+            *count -= 1;
+            if *count == 0 {
+                self.proc_counts.remove(id);
+                self.proc_owners.remove(id);
+            }
+        }
+    }
+
+    fn stated_matches(&self, id: &str, expected_owner: usize) -> bool {
+        match self.stated.get(id) {
+            None => true,
+            Some(StatedNodes::One(node)) => *node == expected_owner,
+            Some(StatedNodes::Many(_)) => false,
+        }
+    }
+}
+
+/// Persistent incremental procedural attachment validator across consecutive
+/// states.
+#[derive(Default)]
+#[cfg_attr(test, derive(Clone))]
+pub(super) struct AdmitsTracker {
+    valid: bool,
+    curves: CarrierTracker,
+    surfaces: CarrierTracker,
+}
+
+impl AdmitsTracker {
+    pub(super) fn invalidate(&mut self) {
+        self.valid = false;
+    }
+
+    fn seed_from_prior(&mut self, prior: &Topology, arenas: &Arenas) {
+        self.curves.clear();
+        for (pos, curve) in prior.curves.iter().enumerate() {
+            if let Some(id) = curve.geometry.procedural_construction() {
+                self.curves
+                    .add_stated(id.as_str(), arenas.curves.kept_nodes[pos]);
+            }
+        }
+        for (pos, proc_curve) in prior.procedural_curves.iter().enumerate() {
+            self.curves.add_proc(
+                proc_curve.id.as_str(),
+                arenas.procedural_curves.kept_nodes[pos],
+            );
+        }
+
+        self.surfaces.clear();
+        for (pos, surface) in prior.surfaces.iter().enumerate() {
+            if let Some(id) = surface.geometry.procedural_construction() {
+                self.surfaces
+                    .add_stated(id.as_str(), arenas.surfaces.kept_nodes[pos]);
+            }
+        }
+        for (pos, proc_surface) in prior.procedural_surfaces.iter().enumerate() {
+            self.surfaces.add_proc(
+                proc_surface.id.as_str(),
+                arenas.procedural_surfaces.kept_nodes[pos],
+            );
+        }
+    }
 }
 
 macro_rules! arenas {
@@ -250,7 +544,7 @@ macro_rules! arenas {
 
             /// The number of kept records of each arena of a [`Topology`].
             fn counts(&self) -> impl Iterator<Item = usize> + '_ {
-                [$(self.$entity.at.len(),)* $(self.$procedural.at.len(),)*].into_iter()
+                [$(self.$entity.len(),)* $(self.$procedural.len(),)*].into_iter()
             }
 
             /// The records of the last state that `records`, `unknowns` and
@@ -285,23 +579,31 @@ macro_rules! arenas {
                 ctx: &DecodeContext<'_>,
                 qualify: &mut Qualify<'_>,
                 asm: &AsmBrep,
+                arenas: &Arenas,
                 kept: &AllKept,
                 layouts: &Layouts,
             ) -> Result<Self, CodecError> {
                 within(ctx, &ASM_ROW, || {
                     Ok(Self {
                         $($entity: layouts.$entity.here()
-                            .map(|position| qualify.row(ctx, asm.$entity[kept.$entity.rows[position]].clone()))
+                            .map(|position| {
+                                let row = kept.$entity.row(&arenas.$entity, position);
+                                qualify.row(ctx, asm.$entity[row].clone())
+                            })
                             .collect::<Result<_, _>>()?,)*
                         $($procedural: layouts.$procedural.here()
                             .map(|position| {
+                                let row = kept.$procedural.row(&arenas.$procedural, position);
                                 qualify
-                                    .row(ctx, asm.$procedural[kept.$procedural.rows[position]].clone())
+                                    .row(ctx, asm.$procedural[row].clone())
                                     .map(|(_, procedural)| procedural)
                             })
                             .collect::<Result<_, _>>()?,)*
                         unknowns: layouts.unknowns.here()
-                            .map(|position| qualify.row(ctx, asm.unknowns[kept.unknowns.rows[position]].clone()))
+                            .map(|position| {
+                                let row = kept.unknowns.row(&arenas.unknowns, position);
+                                qualify.row(ctx, asm.unknowns[row].clone())
+                            })
                             .collect::<Result<_, _>>()?,
                     })
                 })
@@ -382,9 +684,10 @@ pub(super) struct Inputs<'i, 'q> {
     pub(super) prefix: &'i str,
     pub(super) tolerances: &'i Tolerances,
     pub(super) graph: &'i Graph,
+    pub(super) arenas: &'i Arenas,
     pub(super) lookup: &'i mut Lookup,
+    pub(super) admits_tracker: &'i mut AdmitsTracker,
     pub(super) asm: &'i AsmBrep,
-    pub(super) matches: &'i AllMatches,
     pub(super) kept: &'i AllKept,
     /// The candidates of the state against the last state, which the build
     /// sets to the records it decodes.
@@ -438,15 +741,20 @@ impl Undo {
 fn owners<'a>(
     lookup: &Positions,
     graph: &Graph,
-    matches: &Matches,
+    arena: &Arena,
     kept: &Kept,
     procedurals: &Kept,
+    proc_arena: &Arena,
     owner: impl Fn(usize) -> &'a str,
 ) -> Option<Vec<usize>> {
-    let mut owned = vec![false; kept.rows.len()];
-    let mut out = Vec::with_capacity(procedurals.rows.len());
-    for &row in &procedurals.rows {
-        let position = lookup.find(graph, matches, kept, owner(row))?;
+    if procedurals.count == 0 {
+        return Some(Vec::new());
+    }
+    let mut owned = Vec::new();
+    owned.resize(kept.count, false);
+    let mut out = Vec::with_capacity(procedurals.count);
+    for row in procedurals.iter_rows(proc_arena) {
+        let position = lookup.find(graph, arena, kept, owner(row))?;
         if std::mem::replace(owned.get_mut(position)?, true) {
             return None;
         }
@@ -455,45 +763,47 @@ fn owners<'a>(
     Some(out)
 }
 
-/// Whether the procedural records with the ids `procedurals` and the owners
-/// `owners` attach to the carriers that state the constructions `carriers`,
-/// as `Topology::add_procedural_curves` attaches them: no two procedural
-/// records share an id, and no carrier other than its owner states the
-/// construction of one.
-fn admits<'a>(
-    carriers: impl Iterator<Item = Option<&'a str>>,
-    procedurals: impl Iterator<Item = &'a str>,
-    owners: &[usize],
-) -> bool {
-    let mut stated = HashMap::<&str, Option<usize>>::new();
-    for (position, construction) in carriers.enumerate() {
-        if let Some(construction) = construction {
-            stated
-                .entry(construction)
-                .and_modify(|carrier| *carrier = None)
-                .or_insert(Some(position));
-        }
-    }
-    let mut ids = HashSet::<&str>::new();
-    procedurals.zip(owners).all(|(id, &owner)| {
-        ids.insert(id) && stated.get(id).is_none_or(|carrier| *carrier == Some(owner))
-    })
-}
-
 /// Of each kept row of an arena, the value of `decoded`, in order, where
 /// `layout` decodes it, and otherwise the value of `last` at the record it
 /// reuses.
 fn carry<T: Clone>(layout: &Layout, kept: &Kept, decoded: Vec<T>, last: &[T]) -> Vec<T> {
+    let mut out = Vec::with_capacity(layout.len());
+    out.extend_from_slice(&last[..layout.prefix]);
     let mut decoded = decoded.into_iter();
-    layout
-        .at
-        .iter()
-        .zip(&kept.reused)
-        .filter_map(|(&at, &reused)| match at {
-            NONE => last.get(reused).cloned(),
-            _ => decoded.next(),
-        })
-        .collect()
+    let mut copy_span: Option<(usize, usize)> = None;
+    for (rel, &at) in layout.tail_at.iter().enumerate() {
+        if at == NONE {
+            let reused = kept.reused(layout.prefix + rel);
+            match &mut copy_span {
+                Some((_, end)) if *end == reused => {
+                    *end += 1;
+                }
+                _ => {
+                    if let Some((start, end)) = copy_span.take() {
+                        if let Some(slice) = last.get(start..end) {
+                            out.extend_from_slice(slice);
+                        }
+                    }
+                    copy_span = Some((reused, reused + 1));
+                }
+            }
+        } else {
+            if let Some((start, end)) = copy_span.take() {
+                if let Some(slice) = last.get(start..end) {
+                    out.extend_from_slice(slice);
+                }
+            }
+            if let Some(item) = decoded.next() {
+                out.push(item);
+            }
+        }
+    }
+    if let Some((start, end)) = copy_span {
+        if let Some(slice) = last.get(start..end) {
+            out.extend_from_slice(slice);
+        }
+    }
+    out
 }
 
 /// The records of a state built from `last`, the records of the state that
@@ -514,9 +824,10 @@ pub(super) fn build(
         prefix,
         tolerances,
         graph,
+        arenas,
         lookup,
+        admits_tracker,
         asm,
-        matches,
         kept,
         dirty,
         attributes,
@@ -527,9 +838,8 @@ pub(super) fn build(
     let prior = &state.records;
     let subsets = kept
         .procedural_curves
-        .rows
-        .iter()
-        .any(|&row| matches.procedural_curves.subsets[row]);
+        .iter_rows(&arenas.procedural_curves)
+        .any(|row| arenas.procedural_curves.subsets[row]);
     if subsets
         || admitted.edges.len() != prior.edges.len()
         || admitted.supports.len() != prior.procedural_curves.len()
@@ -543,23 +853,31 @@ pub(super) fn build(
     let candidates = [
         std::mem::replace(
             &mut dirty.procedural_surfaces.here,
-            fresh(&kept.procedural_surfaces, &[], |_| false),
+            fresh(
+                &arenas.procedural_surfaces,
+                &kept.procedural_surfaces,
+                &[],
+                |_| false,
+            ),
         ),
         std::mem::replace(
             &mut dirty.procedural_curves.here,
-            fresh(&kept.procedural_curves, &[], |row| {
-                geometry_admission::cache_first(&asm.procedural_curves[row].1)
-            }),
+            fresh(
+                &arenas.procedural_curves,
+                &kept.procedural_curves,
+                &[],
+                |row| geometry_admission::cache_first(&asm.procedural_curves[row].1),
+            ),
         ),
     ];
-    let unknowns = fresh(&kept.unknowns, &[], |_| false);
+    let unknowns = fresh(&arenas.unknowns, &kept.unknowns, &[], |_| false);
     let layouts = Layouts::new(kept, dirty, &unknowns, state);
     [dirty.procedural_surfaces.here, dirty.procedural_curves.here] = candidates;
     let Some(layouts) = layouts else {
         return Ok(None);
     };
 
-    let mut rows = Rows::decode(ctx, qualify, asm, kept, &layouts)?;
+    let mut rows = Rows::decode(ctx, qualify, asm, arenas, kept, &layouts)?;
     if !prefix.is_empty() {
         let mut map = IdentityMap::new(|id: &str| Ok(prefixed(prefix, id)));
         rows = rows.prefix(ctx, &mut map)?;
@@ -567,14 +885,14 @@ pub(super) fn build(
     }
 
     let nodes = graph.out.len();
-    lookup.curves.fill(nodes, &matches.curves, &kept.curves);
+    lookup.curves.fill(nodes, &arenas.curves, &kept.curves);
     lookup
         .surfaces
-        .fill(nodes, &matches.surfaces, &kept.surfaces);
+        .fill(nodes, &arenas.surfaces, &kept.surfaces);
     lookup
         .vertices
-        .fill(nodes, &matches.vertices, &kept.vertices);
-    lookup.points.fill(nodes, &matches.points, &kept.points);
+        .fill(nodes, &arenas.vertices, &kept.vertices);
+    lookup.points.fill(nodes, &arenas.points, &kept.points);
 
     // Each procedural record attaches to its owner as the transfer attaches
     // it. A decoded owner takes it again; a record of the last state holds
@@ -583,18 +901,20 @@ pub(super) fn build(
     let curve_owners = owners(
         &lookup.curves,
         graph,
-        &matches.curves,
+        &arenas.curves,
         &kept.curves,
         &kept.procedural_curves,
+        &arenas.procedural_curves,
         |row| asm.procedural_curves[row].0.as_str(),
     )
     .ok_or_else(unowned)?;
     let surface_owners = owners(
         &lookup.surfaces,
         graph,
-        &matches.surfaces,
+        &arenas.surfaces,
         &kept.surfaces,
         &kept.procedural_surfaces,
+        &arenas.procedural_surfaces,
         |row| asm.procedural_surfaces[row].0.as_str(),
     )
     .ok_or_else(unowned)?;
@@ -602,9 +922,9 @@ pub(super) fn build(
         CodecError::malformed(error.to_string())
     };
     for (position, &owner) in curve_owners.iter().enumerate() {
-        let at = layouts.curves.at[owner];
+        let at = layouts.curves.at(owner);
         if at == NONE {
-            if kept.procedural_curves.reused[position] == NONE {
+            if kept.procedural_curves.reused(position) == NONE {
                 return Ok(None);
             }
             continue;
@@ -627,9 +947,9 @@ pub(super) fn build(
         rows.curves[at] = alone.curves.swap_remove(0);
     }
     for (position, &owner) in surface_owners.iter().enumerate() {
-        let at = layouts.surfaces.at[owner];
+        let at = layouts.surfaces.at(owner);
         if at == NONE {
-            if kept.procedural_surfaces.reused[position] == NONE {
+            if kept.procedural_surfaces.reused(position) == NONE {
                 return Ok(None);
             }
             continue;
@@ -651,70 +971,139 @@ pub(super) fn build(
             .map_err(attach_error)?;
         rows.surfaces[at] = alone.surfaces.swap_remove(0);
     }
-    let curves_attach = admits(
-        (0..kept.curves.rows.len()).map(|position| {
-            layouts
+
+    if !admits_tracker.valid {
+        admits_tracker.seed_from_prior(prior, arenas);
+    }
+    admits_tracker.valid = false;
+
+    for &pos in &layouts.curves.there {
+        if let Some(id) = prior.curves[pos].geometry.procedural_construction() {
+            admits_tracker
                 .curves
-                .get(&rows.curves, &prior.curves, &kept.curves, position)
-                .geometry
-                .procedural_construction()
-                .map(ProceduralCurveId::as_str)
-        }),
-        (0..kept.procedural_curves.rows.len()).map(|position| {
-            layouts
-                .procedural_curves
-                .get(
-                    &rows.procedural_curves,
-                    &prior.procedural_curves,
-                    &kept.procedural_curves,
-                    position,
-                )
-                .id
-                .as_str()
-        }),
-        &curve_owners,
-    );
-    let surfaces_attach = admits(
-        (0..kept.surfaces.rows.len()).map(|position| {
-            layouts
+                .remove_stated(id.as_str(), arenas.curves.kept_nodes[pos]);
+        }
+    }
+    for pos in layouts.curves.here() {
+        let curve = &rows.curves[layouts.curves.at(pos)];
+        if let Some(id) = curve.geometry.procedural_construction() {
+            let carrier_node = arenas.curves.keys[kept.curves.row(&arenas.curves, pos)];
+            admits_tracker.curves.add_stated(id.as_str(), carrier_node);
+        }
+    }
+    for &pos in &layouts.procedural_curves.there {
+        admits_tracker
+            .curves
+            .remove_proc(prior.procedural_curves[pos].id.as_str());
+    }
+    for pos in layouts.procedural_curves.here() {
+        let proc_curve = &rows.procedural_curves[layouts.procedural_curves.at(pos)];
+        let owner_node = arenas.curves.keys[kept.curves.row(&arenas.curves, curve_owners[pos])];
+        admits_tracker
+            .curves
+            .add_proc(proc_curve.id.as_str(), owner_node);
+    }
+
+    for &pos in &layouts.surfaces.there {
+        if let Some(id) = prior.surfaces[pos].geometry.procedural_construction() {
+            admits_tracker
                 .surfaces
-                .get(&rows.surfaces, &prior.surfaces, &kept.surfaces, position)
+                .remove_stated(id.as_str(), arenas.surfaces.kept_nodes[pos]);
+        }
+    }
+    for pos in layouts.surfaces.here() {
+        let surface = &rows.surfaces[layouts.surfaces.at(pos)];
+        if let Some(id) = surface.geometry.procedural_construction() {
+            let carrier_node = arenas.surfaces.keys[kept.surfaces.row(&arenas.surfaces, pos)];
+            admits_tracker
+                .surfaces
+                .add_stated(id.as_str(), carrier_node);
+        }
+    }
+    for &pos in &layouts.procedural_surfaces.there {
+        admits_tracker
+            .surfaces
+            .remove_proc(prior.procedural_surfaces[pos].id.as_str());
+    }
+    for pos in layouts.procedural_surfaces.here() {
+        let proc_surface = &rows.procedural_surfaces[layouts.procedural_surfaces.at(pos)];
+        let owner_node =
+            arenas.surfaces.keys[kept.surfaces.row(&arenas.surfaces, surface_owners[pos])];
+        admits_tracker
+            .surfaces
+            .add_proc(proc_surface.id.as_str(), owner_node);
+    }
+
+    let curves_attach = admits_tracker.curves.proc_dups == 0
+        && layouts.procedural_curves.here().all(|pos| {
+            let id = rows.procedural_curves[layouts.procedural_curves.at(pos)]
+                .id
+                .as_str();
+            let owner_node = arenas.curves.keys[kept.curves.row(&arenas.curves, curve_owners[pos])];
+            admits_tracker.curves.stated_matches(id, owner_node)
+        })
+        && layouts.curves.here().all(|pos| {
+            let Some(id) = rows.curves[layouts.curves.at(pos)]
                 .geometry
                 .procedural_construction()
-                .map(ProceduralSurfaceId::as_str)
-        }),
-        (0..kept.procedural_surfaces.rows.len()).map(|position| {
-            layouts
-                .procedural_surfaces
-                .get(
-                    &rows.procedural_surfaces,
-                    &prior.procedural_surfaces,
-                    &kept.procedural_surfaces,
-                    position,
-                )
+            else {
+                return true;
+            };
+            admits_tracker
+                .curves
+                .proc_owners
+                .get(id.as_str())
+                .is_none_or(|&expected_owner| {
+                    admits_tracker
+                        .curves
+                        .stated_matches(id.as_str(), expected_owner)
+                })
+        });
+    let surfaces_attach = admits_tracker.surfaces.proc_dups == 0
+        && layouts.procedural_surfaces.here().all(|pos| {
+            let id = rows.procedural_surfaces[layouts.procedural_surfaces.at(pos)]
                 .id
-                .as_str()
-        }),
-        &surface_owners,
-    );
+                .as_str();
+            let owner_node =
+                arenas.surfaces.keys[kept.surfaces.row(&arenas.surfaces, surface_owners[pos])];
+            admits_tracker.surfaces.stated_matches(id, owner_node)
+        })
+        && layouts.surfaces.here().all(|pos| {
+            let Some(id) = rows.surfaces[layouts.surfaces.at(pos)]
+                .geometry
+                .procedural_construction()
+            else {
+                return true;
+            };
+            admits_tracker
+                .surfaces
+                .proc_owners
+                .get(id.as_str())
+                .is_none_or(|&expected_owner| {
+                    admits_tracker
+                        .surfaces
+                        .stated_matches(id.as_str(), expected_owner)
+                })
+        });
     if !(curves_attach && surfaces_attach) {
         return Err(CodecError::malformed(
             "an F3D procedural construction is stated by another carrier",
         ));
     }
+    admits_tracker.valid = true;
 
     // Each decoded edge projects its endpoints onto its line.
     let linear = tolerances.linear.get();
     let mut projections = Vec::with_capacity(rows.edges.len());
     let mut edges = std::mem::take(&mut rows.edges);
     for position in layouts.edges.here() {
-        let row = &asm.edges[kept.edges.rows[position]];
+        let row = &asm.edges[kept.edges.row(&arenas.edges, position)];
         let line = row
             .curve()
             .and_then(|id| {
                 lookup
                     .curves
-                    .find(graph, &matches.curves, &kept.curves, id.as_str())
+                    .find(graph, &arenas.curves, &kept.curves, id.as_str())
             })
             .and_then(|at| {
                 geometry_admission::line(layouts.curves.get(
@@ -727,14 +1116,16 @@ pub(super) fn build(
         let end = |id: &VertexId| {
             let at = lookup
                 .vertices
-                .find(graph, &matches.vertices, &kept.vertices, id.as_str())?;
+                .find(graph, &arenas.vertices, &kept.vertices, id.as_str())?;
             let vertex = layouts
                 .vertices
                 .get(&rows.vertices, &prior.vertices, &kept.vertices, at);
-            let point = asm.vertices[kept.vertices.rows[at]].point.as_str();
+            let point = asm.vertices[kept.vertices.row(&arenas.vertices, at)]
+                .point
+                .as_str();
             let point = lookup
                 .points
-                .find(graph, &matches.points, &kept.points, point)
+                .find(graph, &arenas.points, &kept.points, point)
                 .map(|at| {
                     layouts
                         .points
@@ -747,7 +1138,7 @@ pub(super) fn build(
             .as_ref()
             .map(|ends| [end(&ends.start), end(&ends.end)])
             .unwrap_or_default();
-        let edge = &mut edges[layouts.edges.at[position]];
+        let edge = &mut edges[layouts.edges.at(position)];
         projections.push(geometry_admission::project_edge(edge, linear, line, ends)?);
     }
     rows.edges = edges;
