@@ -120,7 +120,7 @@ fn datum_recipe_binds_one_face_of_the_entering_state_with_an_assumption() {
     );
     assert!(losses
         .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureDatumRecipeAssumed.code()));
+        .any(|loss| loss.code == F3dLossCode::FeatureDatumRecipeAssumed.kind()));
 }
 
 #[test]
@@ -128,7 +128,7 @@ fn datum_recipe_with_several_faces_stays_native_with_a_reason() {
     let (pick, losses) = bind(vec![7, 8]);
     assert!(pick.resolved.is_none());
     assert!(losses.iter().any(|loss| loss.code
-        == F3dLossCode::FeatureDatumElementUnresolved.code()
+        == F3dLossCode::FeatureDatumElementUnresolved.kind()
         && loss.message.contains("multiple")));
 }
 
@@ -153,7 +153,7 @@ fn datum_referenced_candidate_binds_only_in_the_entering_state() {
     );
     assert!(losses
         .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureDatumReferencedFaceAssumed.code()));
+        .any(|loss| loss.code == F3dLossCode::FeatureDatumReferencedFaceAssumed.kind()));
     let (missing, _) = bind_faces(vec![99], true);
     assert!(missing.resolved.is_none());
 }
@@ -163,7 +163,7 @@ fn several_referenced_datum_candidates_stay_native() {
     let (pick, losses) = bind_faces(vec![7, 8], true);
     assert!(pick.resolved.is_none());
     assert!(losses.iter().any(|loss| loss.code
-        == F3dLossCode::FeatureDatumElementUnresolved.code()
+        == F3dLossCode::FeatureDatumElementUnresolved.kind()
         && loss.message.contains("multiple")));
 }
 
@@ -178,7 +178,7 @@ fn datum_candidates_are_filtered_by_the_entering_state() {
     );
     assert!(losses
         .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureDatumReferencedFaceAssumed.code()));
+        .any(|loss| loss.code == F3dLossCode::FeatureDatumReferencedFaceAssumed.kind()));
 }
 
 #[test]
