@@ -190,7 +190,7 @@ pub(super) fn curve(mut reader: Reader<'_>) -> FeatureOperation {
 }
 
 /// A helix: its pitch `D4` and its turns `D5`, or the height `D3` and the
-/// turns of a record without a pitch, and its start angle `D7`.
+/// turns of a record without `D4`, and its start angle `D7`.
 fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
     let fit = reader
         .context
@@ -199,10 +199,20 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
         .helix_fits
         .get(&reader.record.id)
         .and_then(|fit| fitted_frame(fit).map(|frame| (fit.clone(), frame)));
+    let stated_pitch = reader.record.parameters.contains_key("D4");
+    let renamed = reader.record.parameters.keys().any(|name| {
+        !name
+            .as_str()
+            .strip_prefix('D')
+            .is_some_and(|index| !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()))
+    });
+    if !stated_pitch && renamed {
+        reader.unread("a renamed dimension of a helix");
+    }
     let pitch = reader
         .named_size("D4", &LENGTH, PositiveLength::new)
         .or_else(|| {
-            let (fit, _) = fit.as_ref()?;
+            let (fit, _) = fit.as_ref().filter(|_| stated_pitch)?;
             reader.inferred(
                 "definition.operation.value.definition.value.shape.value.law.value.pitch",
             );
