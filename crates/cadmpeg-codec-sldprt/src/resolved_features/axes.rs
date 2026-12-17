@@ -155,7 +155,8 @@ pub(super) struct LineBlock {
 /// [`temporary_axis_reference`] reads. A part whose `part_version` is below
 /// the first version with known line blocks holds none that this reads: at
 /// version 3400 a handle pair, a zero u32 and a point and a unit direction
-/// form a record with no length (open item DI-32).
+/// form a record with no length (open item DI-32). A part of unknown version
+/// reads as one with line blocks.
 pub(super) fn line_blocks(
     payload: &[u8],
     object_start: usize,

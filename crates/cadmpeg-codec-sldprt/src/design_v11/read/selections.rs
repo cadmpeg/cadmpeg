@@ -203,17 +203,15 @@ impl Read<'_> {
     }
 
     /// The edges that the chamfer `record` stores, and whether they are the
-    /// edge references of its mark records by [`chamfer_record_edges`], where
-    /// a vector names its edge by its hops and its path.
+    /// edge references of its mark records by [`chamfer_record_edges`].
     pub(in crate::design_v11) fn chamfer_edges(
         &self,
         record: &records::Feature,
     ) -> Option<(StoredEdges<'_>, bool)> {
         let (lane, owned) = self.owned_edges(record)?;
-        let edge = |vector: &FeatureInputEdgeSelection| {
-            (self.hops(&vector.id), compact_edge_path_value(vector))
-        };
-        let record_edges = chamfer_record_edges(&owned, edge);
+        let record_edges = chamfer_record_edges(&owned, |vector: &FeatureInputEdgeSelection| {
+            self.hops(&vector.id)
+        });
         let assumed = record_edges.is_some();
         let operands = record_edges.unwrap_or_else(|| operand_selections(&owned));
         Some((self.stored_edges(record, lane, operands), assumed))
@@ -426,19 +424,20 @@ impl Read<'_> {
                 owner,
             });
         }
-        // A padded record names a principal plane and never a datum, so the
-        // plane table does not change which datum the declared records name.
-        if let Some(crate::resolved_features::compact_reference_planes::PlaneSource::Feature(fid)) =
+        let no_planes = HashMap::new();
+        let plane_frames = self
+            .objects
+            .plane_frames
+            .get(&lane.id)
+            .unwrap_or(&no_planes);
+        let datum =
             crate::resolved_features::compact_reference_planes::CompactReferencePlaneIndex::new(
                 &lane.native_payload,
             )
-            .profile_declared_source([start, start, end], &HashMap::new())
-        {
-            let datum = self.record_of_source(fid)?;
-            return is_datum_plane_record(datum)
-                .then(|| HoleStartCandidate::Datum(datum.id.clone()));
-        }
-        None
+            .profile_declared_source([start, start, end], plane_frames)
+            .and_then(|source| source.feature(plane_frames))
+            .and_then(|feature| self.record_of_source(feature))?;
+        is_datum_plane_record(datum).then(|| HoleStartCandidate::Datum(datum.id.clone()))
     }
 }
 

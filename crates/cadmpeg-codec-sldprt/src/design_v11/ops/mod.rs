@@ -61,9 +61,10 @@ pub(super) struct Out {
     /// The linear and mirror patterns whose seeds the copy identities of
     /// their seed faces name.
     copied_seeds: Vec<FeatureId>,
-    /// The linear patterns with a direction whose reverse flag the decoder
-    /// applies, under an assumed sense.
-    assumed_senses: Vec<FeatureId>,
+    /// The scales whose center word `0` is read as the centroid.
+    centroid_centers: Vec<FeatureId>,
+    /// The scales whose center word `1` is read as the model origin.
+    origin_centers: Vec<FeatureId>,
     /// The fields whose value no record of their feature stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
 }
@@ -97,14 +98,23 @@ impl Out {
                  can name features that are not seeds (DI-41)"
             )));
         }
-        for feature in &self.assumed_senses {
-            notes.push(
-                SldprtLossCode::DesignPatternDirectionSenseAssumed.note(format!(
-                    "{feature}: the instances run along the stored line of a direction, and \
-                 against it where its reverse flag is 1; no stored part settles the sense \
-                 that the flag gives (DI-116)"
-                )),
-            );
+        if !self.centroid_centers.is_empty() {
+            let features = self.centroid_centers.iter();
+            notes.push(SldprtLossCode::DesignScaleCenterAssumed.note(format!(
+                "{} scales store center word 0, which is read as the centroid of the scaled \
+                 bodies; the reading is assumed until stored parts settle it (EV-249): {}",
+                self.centroid_centers.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.origin_centers.is_empty() {
+            let features = self.origin_centers.iter();
+            notes.push(SldprtLossCode::DesignScaleCenterAssumed.note(format!(
+                "{} scales store center word 1, which is read as the model origin; the reading \
+                 is assumed until stored parts settle it (EV-249): {}",
+                self.origin_centers.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
         }
         if !self.sweep_options.is_empty() {
             notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(

@@ -3,7 +3,7 @@
 use super::super::{bind_parameter_scalars, synthesize_display_relation_parameters};
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
 use cadmpeg_ir::design::ids::FeatureId;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 const EPS_VALUE: f64 = 1.0e-9;
 
@@ -356,10 +356,20 @@ fn a_blend_with_no_edge_outside_its_mark_record_blends_the_record_edges() {
     assert_eq!(operand_paths(&lane), ["1,4,2,3", "4,2,1,0"]);
 }
 
-fn record_edge_paths(lane: &FeatureInputLane) -> Option<Vec<String>> {
+/// The paths of the record edges of the chamfer of `lane`, whose vectors
+/// have the hops `hops` by vector id, and none where `hops` has no entry.
+fn record_edge_paths(
+    lane: &FeatureInputLane,
+    hops: &HashMap<&str, Vec<Vec<u32>>>,
+) -> Option<Vec<String>> {
     let selections = lane.edge_selections.iter().collect::<Vec<_>>();
+    let edges = super::super::chamfer_record_edges(
+        &selections,
+        |vector: &crate::records::FeatureInputEdgeSelection| {
+            hops.get(vector.id.as_str()).map_or(&[][..], Vec::as_slice)
+        },
+    )?;
     let path = crate::resolved_features::component_paths::compact_edge_path_value;
-    let edges = super::super::chamfer_record_edges(&selections, path)?;
     Some(edges.into_iter().map(path).collect())
 }
 
@@ -375,7 +385,7 @@ fn a_chamfer_whose_one_edge_outside_its_mark_record_repeats_a_record_edge_takes_
         blend_edge_vector(4, [1, 2, 1, 0], false),
     ]);
     assert_eq!(
-        record_edge_paths(&lane).unwrap(),
+        record_edge_paths(&lane, &HashMap::new()).unwrap(),
         ["2,3,1,0", "3,4,1,0", "4,1,1,0", "1,2,1,0"]
     );
 }
@@ -409,23 +419,31 @@ fn a_chamfer_with_other_edges_outside_its_mark_record_keeps_them() {
         ],
     ];
     for vectors in forms {
-        assert_eq!(record_edge_paths(&blend_edge_fixture(vectors)), None);
+        assert_eq!(
+            record_edge_paths(&blend_edge_fixture(vectors), &HashMap::new()),
+            None
+        );
     }
 }
 
 #[test]
-fn a_chamfer_whose_record_edges_share_a_path_takes_them_where_they_name_other_edges() {
+fn a_chamfer_whose_record_edges_share_a_path_takes_them_where_their_hops_name_other_edges() {
     // The records hold two references of one path, which name two edges by
-    // what the path does not hold.
+    // their hops; the end block repeats the path.
     let lane = blend_edge_fixture(vec![
         blend_edge_vector(0, [2, 1, 1, 1], true),
         blend_edge_vector(1, [2, 1, 1, 1], true),
         blend_edge_vector(2, [2, 1, 1, 1], false),
     ]);
-    let selections = lane.edge_selections.iter().collect::<Vec<_>>();
-    let by_offset = |vector: &crate::records::FeatureInputEdgeSelection| vector.offset;
-    let edges = super::super::chamfer_record_edges(&selections, by_offset);
-    assert_eq!(edges.map(|edges| edges.len()), Some(2));
+    let hops = HashMap::from([
+        ("edge-0", vec![vec![74, 5, 100, 0, 11]]),
+        ("edge-1", vec![vec![74, 5, 100, 0, 12]]),
+    ]);
+    assert_eq!(
+        record_edge_paths(&lane, &hops).map(|paths| paths.len()),
+        Some(2)
+    );
+    assert_eq!(record_edge_paths(&lane, &HashMap::new()), None);
 }
 
 #[test]

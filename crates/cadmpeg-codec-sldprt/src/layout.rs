@@ -2353,6 +2353,26 @@ pub(crate) mod sketch_dimension_tail_before_8000 {
     pub(crate) const ZERO_VALUE: u32 = 0x0000_0000;
 }
 
+/// Byte offsets for the `scale_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 36 B.
+///
+/// ```text
+/// Offsets from the end of the scale's `moPMarkRecord_c`. The scaled bodies follow the body count.
+/// ```
+pub(crate) mod scale_tail {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 36;
+    /// Offset of `factors` (`f64[3]`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FACTORS: usize = 4;
+    /// Offset of `center` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const CENTER: usize = 28;
+    /// Offset of `zero` (`u16`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const ZERO: usize = 32;
+    /// Offset of `body_count` (`u16`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const BODY_COUNT: usize = 34;
+}
+
 /// Byte offsets for the `weldment_feature_own_bytes` record.
 ///
 /// Spec §2.3. Record length 8 B.
@@ -4041,6 +4061,30 @@ pub(crate) mod draft_declared_neutral_frame {
     pub(crate) const PULL_DIRECTION: usize = 80;
     /// Offset of `zero_tail` (`bytes[16]`). Spec §2.
     pub(crate) const ZERO_TAIL: usize = 104;
+}
+
+/// Byte offsets for the `draft_pull_normal_at_16` record.
+///
+/// Spec §2. Record length 96 B.
+pub(crate) mod draft_pull_normal_at_16 {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 96;
+    /// Offset of `bounds` (`f64[4]`, little-endian). Spec §2.
+    pub(crate) const BOUNDS: usize = 16;
+    /// Offset of `pull_direction` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const PULL_DIRECTION: usize = 72;
+}
+
+/// Byte offsets for the `draft_pull_normal_at_28` record.
+///
+/// Spec §2. Record length 108 B.
+pub(crate) mod draft_pull_normal_at_28 {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 108;
+    /// Offset of `bounds` (`f64[4]`, little-endian). Spec §2.
+    pub(crate) const BOUNDS: usize = 28;
+    /// Offset of `pull_direction` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const PULL_DIRECTION: usize = 84;
 }
 
 /// Byte offsets for the `relation_handle_cell_narrow` record.

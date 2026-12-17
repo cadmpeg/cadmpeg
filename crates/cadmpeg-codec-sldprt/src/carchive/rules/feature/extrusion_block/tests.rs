@@ -1,5 +1,6 @@
 use super::{
-    drafted_block, drafted_block_start, drafted_tail_len, face_block_start, second_slot_tail_len,
+    drafted_block, drafted_block_start, drafted_tail_len, face_block_start, isclass,
+    second_slot_tail_len,
 };
 use crate::carchive::reader::{Reader, Res};
 use crate::test_support::carchive::declaration;
@@ -165,6 +166,24 @@ fn drafted_blocks_read_one_or_two_angular_displays_before_the_tail() {
             }
         }
     }
+}
+
+#[test]
+fn a_9000_drafted_block_ends_after_two_angular_displays_and_the_second_slot_tail() {
+    let mut bytes = vec![0; 40];
+    angular_display(&mut bytes, 9000);
+    angular_display(&mut bytes, 9000);
+    bytes.extend(second_slot_tail(4, 1, "moFromEndSpec_c"));
+    let end = bytes.len() - declaration("moFromEndSpec_c").len();
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let known = HashMap::from([(1, Arc::<str>::from("moDisplayAngularDim_c"))]);
+    let mut reader = Reader::new(&ctx, &bytes, 0, known, 2, Some(9000));
+    reader.depth = 1;
+    drafted_block(&mut reader).expect("drafted block");
+    assert_eq!(reader.p, end);
+    assert!(isclass(&reader, reader.p, &["moFromEndSpec_c"]).unwrap());
 }
 
 #[test]
