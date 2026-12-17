@@ -176,9 +176,10 @@ pub(super) fn mirror(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
                 subject: Subject::Whole,
                 relation: Relation::Coincident,
             }),
-            reference: Some(InputReference::Picks(picks::selected(
+            reference: Some(InputReference::Picks(picks::selected_in(
                 source,
                 "mirrorPlane",
+                context.state(source).as_deref(),
             )?)),
             value: None,
             reversed: None,

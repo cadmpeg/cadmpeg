@@ -128,9 +128,10 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                         ProjectionDirection::Along(Construction {
                             inputs: vec![ConstructionInput {
                                 role: None,
-                                reference: Some(InputReference::Picks(picks::selected(
+                                reference: Some(InputReference::Picks(picks::selected_in(
                                     source,
                                     "directionQuery",
+                                    context.state(source).as_deref(),
                                 )?)),
                                 value: None,
                                 reversed: None,
