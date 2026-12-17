@@ -68,6 +68,8 @@ pub(crate) struct UnreadableDrops {
     pub(crate) records: Vec<String>,
 }
 
+const EXACT_SHAPE_TYPE: &str = "Part::PropertyPartShape";
+
 /// The side files a Geometry property needs to hold its value: the entry
 /// of an exact shape's direct `Part` carrier, or of a mesh or point-cloud
 /// value root. A geometry list stores its value inline.
@@ -80,7 +82,7 @@ fn payload_side_files(
     {
         return Ok(Vec::new());
     }
-    if property.type_name == "Part::PropertyPartShape" {
+    if property.type_name == EXACT_SHAPE_TYPE {
         return Ok(crate::brep::direct_shape_entry(ctx, property)?
             .into_iter()
             .collect());
@@ -125,8 +127,10 @@ pub(crate) fn drop_unreadable(
     Ok(drops)
 }
 
-/// Required property payload references must resolve. Missing naming sidecars
-/// stay in exact value XML, but cannot enter the admitted reference graph.
+/// Required property payload references must resolve, except the one an exact
+/// shape names: a missing shape entry is a loss and the other shapes stay.
+/// Missing naming sidecars stay in exact value XML, but cannot enter the
+/// admitted reference graph.
 /// An entry in `given_up` is absent because the decode gave it up; that
 /// give-up states the loss, so the reference to it adds no note.
 pub(crate) fn resolve_side_entries(
@@ -147,13 +151,23 @@ pub(crate) fn resolve_side_entries(
             continue;
         };
         for name in side_entries.iter().filter(|name| !has_entry(name)) {
-            if required_files.contains(name) {
+            if required_files.contains(name) && property.type_name != EXACT_SHAPE_TYPE {
                 return Err(CodecError::malformed(format_args!(
                     "property {} references missing side entry {name}",
                     property.id
                 )));
             }
             if given_up.contains(name) {
+                continue;
+            }
+            if required_files.contains(name) {
+                losses.push(
+                    crate::loss::FreecadLossCode::PersistenceSideEntryUnresolved.note(format!(
+                        "{name} is not in the document; property {} keeps its source XML and \
+                         no shape is decoded from it",
+                        property.id
+                    )),
+                );
                 continue;
             }
             losses.push(
