@@ -126,6 +126,7 @@ fn objects<'a>(
 fn no_ids() -> super::Persistent<'static> {
     super::Persistent {
         faces: &[],
+        wrapped: &[],
         bodies: &[],
     }
 }
@@ -1917,14 +1918,7 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
         panic!("one timeline: {:#?}", ir.design.containers);
     };
     let features = std::collections::HashMap::new();
-    let names = super::names::Names::new(
-        super::Persistent {
-            faces: &[],
-            bodies: &[],
-        },
-        &[],
-        &features,
-    );
+    let names = super::names::Names::new(no_ids(), &[], &features);
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
@@ -1986,6 +1980,7 @@ pub(crate) mod restated;
 mod revolve;
 mod rollback;
 mod scene_lights;
+mod short_guide;
 mod sketch_kinds;
 mod sketch_text;
 pub(crate) mod state_zero;

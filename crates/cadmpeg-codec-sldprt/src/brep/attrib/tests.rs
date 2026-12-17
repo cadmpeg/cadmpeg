@@ -567,3 +567,71 @@ fn attribute_nodes_give_face_identities_and_definition_names() {
     let records = sequence(&payload).unwrap();
     assert!(Records::from_nodes(&records).is_none());
 }
+
+#[test]
+fn wrapped_face_lists_keep_the_face_lists_longer_than_a_native_list() {
+    use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+    use cadmpeg_ir::ids::{AttributeId, FaceId};
+
+    let face = FaceId::mint("sldprt:test:face#1").unwrap();
+    let other = FaceId::mint("sldprt:test:face#2").unwrap();
+    let attribute =
+        |key: usize, name: &str, target: AttributeTarget, values: &[i64]| SourceAttribute {
+            id: AttributeId::mint(format!("sldprt:test:attribute#{key}")).unwrap(),
+            target: target.into(),
+            name: name.into(),
+            values: values
+                .iter()
+                .map(|value| Some(AttributeValue::Integer(*value)))
+                .collect(),
+        };
+    let copy = [52, 30, 200, 0, 1, 74, 8, 100, 0, 1];
+    let attributes = [
+        attribute(
+            0,
+            "FACE_ID_2001.field2",
+            AttributeTarget::Face(face.clone()),
+            &copy,
+        ),
+        attribute(
+            1,
+            "FACE_ID_2001.field2",
+            AttributeTarget::Face(face.clone()),
+            &copy[5..],
+        ),
+        attribute(
+            2,
+            "FACE_ID_2001.field3",
+            AttributeTarget::Face(face.clone()),
+            &[1035, 0, 0],
+        ),
+        attribute(
+            3,
+            "OTHER_ID.field2",
+            AttributeTarget::Face(face.clone()),
+            &copy,
+        ),
+        attribute(4, "FACE_ID_2001.field2", AttributeTarget::Document, &copy),
+        attribute(
+            5,
+            "FACE_ID_2001.field2",
+            AttributeTarget::Face(face.clone()),
+            &[-1; 8],
+        ),
+        attribute(
+            6,
+            "FACE_ID_2001.field2",
+            AttributeTarget::Face(other),
+            &copy,
+        ),
+    ];
+    let wrapped = super::wrapped_face_lists(&attributes, &std::iter::once(&face).collect());
+    let [identity] = wrapped.as_slice() else {
+        panic!("one wrapped list");
+    };
+    assert_eq!(identity.target, face);
+    assert_eq!(
+        identity.values,
+        copy.map(|value| u32::try_from(value).unwrap())
+    );
+}
