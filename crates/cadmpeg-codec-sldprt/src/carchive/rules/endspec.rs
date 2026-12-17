@@ -275,6 +275,17 @@ const DIRECTED_SURFACE_GAP: usize = 10;
 /// after its type and value, before the extrusion's 76-byte block.
 const DIRECTED_END_BYTES: usize = 20;
 
+/// A 76-byte block of the extrusion's kind. The plain block opens
+/// `00 00 01 00 00 01 00 00`. A drafted block has a nonzero byte at +1 and
+/// `01 00 00 01 00 00` at +2. `is76` is wider than this lead, so the
+/// short-tail fallback must not use it.
+fn extrusion_block_lead(r: &Reader<'_>, at: usize) -> bool {
+    const PLAIN: [u8; 8] = [0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00];
+    const DRAFTED: [u8; 6] = [0x01, 0x00, 0x00, 0x01, 0x00, 0x00];
+    r.eq(at, &PLAIN)
+        || (r.slice(at + 1, 1).first().is_some_and(|&byte| byte != 0) && r.eq(at + 2, &DRAFTED))
+}
+
 /// `moEndSpec_c`.
 pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
     let directed = isclass(r, r.p, &["moDirectionSpec_c"])?;
@@ -380,10 +391,10 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
         }
         let mut found = false;
         for l in [5_usize, 3] {
-            // After the short tail's lead, the later tail stands only before a 76-byte block or
-            // the next object.
+            // After the short tail's lead, the later tail stands only before a 76-byte block of
+            // the extrusion's kind, or before the next object.
             if r.eq(r.p + l + 4, &[0x00, 0x01, 0x00, 0x00])
-                && (!short_lead || is76(r, r.p + l) || objat(r, r.p + l))
+                && (!short_lead || extrusion_block_lead(r, r.p + l) || objat(r, r.p + l))
             {
                 r.skip(l);
                 found = true;

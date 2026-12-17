@@ -7,16 +7,18 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::{FeatureId, SketchConstraintId, SketchEntityId};
+use cadmpeg_ir::design::ids::{FeatureId, SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::dressup::HolePositions;
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, Planar, PlanarCurve, SketchConstraint, SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::design::selection::{Members, PickTarget, Picks};
 use cadmpeg_ir::document::Design;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 use crate::design_read::sketches::{self, Helper, SketchGeometryDefinition as Geometry};
+use crate::loss::SldprtLossCode;
 
 /// A state `0` curve that the design leaves out for the state `1` curve it
 /// repeats.
@@ -225,6 +227,10 @@ pub(in crate::design_v11) struct Helpers {
     /// text record and any other helper are not curves, so an operation that
     /// takes open curves does not keep them.
     pub(in crate::design_v11) curves: HashSet<SketchEntityId>,
+    /// Point records of selector 0 and point type 0
+    /// ([`Helper::SelectorZero`]). They leave even where a curve that stays
+    /// ends or centres on them.
+    pub(in crate::design_v11) selector_zero: HashSet<SketchEntityId>,
     /// The points the decoder derived whose roles are all on those helper
     /// curves.
     pub(in crate::design_v11) derived: Vec<SketchEntityId>,
@@ -294,6 +300,11 @@ pub(super) fn sketch_helpers<'a>(
         })
         .map(|entity| entity.id().clone())
         .collect();
+    let selector_zero = helpers
+        .iter()
+        .filter(|entity| matches!(entity.helper, Some(Helper::SelectorZero)))
+        .map(|entity| entity.id().clone())
+        .collect();
     let curves = records.iter().collect::<HashSet<_>>();
     let derived = derived
         .filter(|point| {
@@ -307,6 +318,7 @@ pub(super) fn sketch_helpers<'a>(
         records,
         point_types,
         curves: helper_curves,
+        selector_zero,
         derived,
         relations,
     }
@@ -321,7 +333,8 @@ fn bare(relation: &SketchRelation<Planar>) -> bool {
 /// nothing else in it names, the relations of `helpers.relations` that name
 /// only entities left out, and the roles on those entities. A helper stays
 /// where a relation still names it, where it holds a role on a curve that
-/// stays, for a point record of type 6 or 8 where an operation that keeps
+/// stays, except a point record of selector 0 and point type 0, which leaves
+/// even then, for a point record of type 6 or 8 where an operation that keeps
 /// the type picks its sketch as a whole ([`keeps`]), and for a line, arc or
 /// circle record where an operation that can take open profile curves picks
 /// its sketch as a whole ([`takes_open_curves`]). The entities and the
@@ -384,6 +397,11 @@ pub(in crate::design_v11) fn leave_out(
         .iter()
         .map(SketchEntityId::as_str)
         .collect::<HashSet<_>>();
+    let selector_zero = helpers
+        .selector_zero
+        .iter()
+        .map(SketchEntityId::as_str)
+        .collect::<HashSet<_>>();
     let point_types = helpers
         .point_types
         .iter()
@@ -436,6 +454,7 @@ pub(in crate::design_v11) fn leave_out(
         for entity in &design.sketch_entities {
             let id = entity.id.as_str();
             if gone.contains(id)
+                && !selector_zero.contains(id)
                 && entity
                     .roles
                     .iter()
@@ -480,13 +499,36 @@ pub(in crate::design_v11) fn leave_out(
     )
 }
 
+/// What [`name_hole_positions`] reports for holes that pick a whole sketch.
+pub(in crate::design_v11) struct NamedHoles {
+    /// Positions unread because no position point remains.
+    pub(in crate::design_v11) unread: Vec<FeatureId>,
+    /// A point record of selector 0 and point type 0 left the position
+    /// sketch. The decoder reads that record as no position of the hole.
+    pub(in crate::design_v11) assumed: Vec<FeatureId>,
+}
+
+/// The loss for a hole whose position sketch lost a point record of selector
+/// 0 and point type 0. The record is a position while it stays; leaving it
+/// out is the assumption of open item EV-253.
+pub(in crate::design_v11) fn selector_zero_position_note(feature: &FeatureId) -> LossNote {
+    SldprtLossCode::DesignHolePointTypeAssumed.note(format!(
+        "{feature}: the point records of selector 0 and point type 0 in the position sketch are \
+         read as no positions of the hole (EV-253)"
+    ))
+}
+
 /// Name the positions of each hole that picks a whole sketch in which a point
 /// of `helper_points` stays ([`name_positions`]), in the features and in
-/// their configuration definitions. The holes whose positions are unread.
+/// their configuration definitions. A sketch in `lost_sketches` lost a point
+/// record of selector 0 and point type 0. [`NamedHoles::unread`] are the holes
+/// whose positions are unread. [`NamedHoles::assumed`] are the holes that
+/// lost such a record.
 pub(in crate::design_v11) fn name_hole_positions(
     design: &mut Design,
     helper_points: &HashMap<SketchEntityId, Helper>,
-) -> Vec<FeatureId> {
+    lost_sketches: &HashSet<SketchId>,
+) -> NamedHoles {
     let entities = &design.sketch_entities;
     let overridden = design.configurations.iter_mut().flat_map(|configuration| {
         configuration
@@ -501,41 +543,54 @@ pub(in crate::design_v11) fn name_hole_positions(
         .map(|feature| (&feature.id, &mut feature.definition))
         .chain(overridden);
     let mut unread = Vec::new();
+    let mut assumed = Vec::new();
     for (id, definition) in definitions {
-        if name_positions(&mut definition.operation, entities, helper_points)
-            && !unread.contains(id)
-        {
+        let (is_unread, is_assumed) = name_positions(
+            &mut definition.operation,
+            entities,
+            helper_points,
+            lost_sketches,
+        );
+        if is_unread && !unread.contains(id) {
             unread.push(id.clone());
         }
+        if is_assumed && !assumed.contains(id) {
+            assumed.push(id.clone());
+        }
     }
-    unread
+    NamedHoles { unread, assumed }
 }
 
 /// Where `operation` is a hole that picks a whole sketch of `entities` in
 /// which a non-construction point of `helper_points` stays, name its
 /// positions: the points of the sketch that are no helper and no
 /// construction, in sketch order, with no center source, as no pick targets a
-/// whole sketch. Where no such point is left, the positions are unread, and
-/// the function returns `true`. A helper point is no position of a hole.
+/// whole sketch. Where no such point is left, the positions are unread.
+/// A point record of selector 0 and point type 0 is a position while it
+/// stays. Where `lost_sketches` holds the sketch, that record left: the
+/// positions stay the whole sketch when another position point remains, and
+/// they are unread when none remains. The pair is whether the positions are
+/// unread, and whether such a record left this sketch.
 fn name_positions(
     operation: &mut FeatureOperation,
     entities: &[SketchEntity<Planar>],
     helper_points: &HashMap<SketchEntityId, Helper>,
-) -> bool {
+    lost_sketches: &HashSet<SketchId>,
+) -> (bool, bool) {
     let FeatureOperation::Hole(hole) = operation else {
-        return false;
+        return (false, false);
     };
     let HolePositions::Points { points, centers } = &mut hole.positions else {
-        return false;
+        return (false, false);
     };
     let Picks::Named(picks) = &points.picks else {
-        return false;
+        return (false, false);
     };
     let [only] = picks.as_slice() else {
-        return false;
+        return (false, false);
     };
     let PickTarget::Sketch(sketch) = &only.target else {
-        return false;
+        return (false, false);
     };
     let points_of_sketch = || {
         entities.iter().filter(|entity| {
@@ -551,8 +606,18 @@ fn name_positions(
                 )
         })
     };
-    if !points_of_sketch().any(|entity| helper_points.contains_key(&entity.id)) {
-        return false;
+    let lost = lost_sketches.contains(sketch);
+    let helper_stays = points_of_sketch().any(|entity| helper_points.contains_key(&entity.id));
+    if !helper_stays && !lost {
+        return (false, false);
+    }
+    if !helper_stays {
+        if points_of_sketch().next().is_some() {
+            return (false, true);
+        }
+        *centers = None;
+        points.picks = Picks::Unread;
+        return (true, true);
     }
     let named = points_of_sketch()
         .filter(|entity| !helper_points.contains_key(&entity.id))
@@ -564,7 +629,7 @@ fn name_positions(
     } else {
         Members::new(named).map_or(Picks::Unread, Picks::Named)
     };
-    matches!(points.picks, Picks::Unread)
+    (matches!(points.picks, Picks::Unread), lost)
 }
 
 /// Whether an operation of `kind` that picks a sketch as a whole keeps its
@@ -740,6 +805,7 @@ mod tests {
             records: vec![entity_id("helper-a"), entity_id("helper-b")],
             point_types: Vec::new(),
             curves: HashSet::new(),
+            selector_zero: HashSet::new(),
             derived: Vec::new(),
             relations: vec![relation_id("only-a"), relation_id("b-and-kept")],
         };
@@ -944,12 +1010,72 @@ mod tests {
             records: vec![entity_id("helper")],
             point_types: Vec::new(),
             curves: HashSet::new(),
+            selector_zero: HashSet::new(),
             derived: Vec::new(),
             relations: Vec::new(),
         };
         let (entities, _) = leave_out(&mut design, &helpers);
         assert!(entities.is_empty());
         assert_eq!(design.sketch_entities.len(), 2);
+    }
+
+    /// A point record of selector 0 and point type 0 leaves even where a
+    /// curve that stays ends on it. A stated helper with that role stays.
+    #[test]
+    fn a_selector_zero_point_leaves_where_a_curve_ends_on_it() {
+        let mut design = Design::default();
+        let end = || EntityRole {
+            of: entity_id("curve"),
+            role: DefiningRole::End,
+        };
+        design.sketch_entities = vec![
+            point("curve", Vec::new()),
+            point("stated", vec![end()]),
+            point("selector-zero", vec![end()]),
+        ];
+        let helpers = Helpers {
+            records: vec![entity_id("stated"), entity_id("selector-zero")],
+            point_types: Vec::new(),
+            curves: HashSet::new(),
+            selector_zero: HashSet::from([entity_id("selector-zero")]),
+            derived: Vec::new(),
+            relations: Vec::new(),
+        };
+        let (entities, _) = leave_out(&mut design, &helpers);
+        assert_eq!(entities, [entity_id("selector-zero")]);
+        let kept = design
+            .sketch_entities
+            .iter()
+            .map(|entity| entity.id.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(kept, [entity_id("curve"), entity_id("stated")]);
+    }
+
+    /// A selector-0 point record is a helper the sketch can leave out. A
+    /// relation with a value names it, so it stays.
+    #[test]
+    fn a_selector_zero_point_record_stays_when_a_relation_names_it() {
+        let geometry = SketchGeometry::try_from(Geometry::Point {
+            position: Point2::new(0.0, 0.0),
+        })
+        .unwrap();
+        let mut record = read::SketchEntity::new(entity_id("selector-zero"), sketch(), geometry);
+        record.helper = Some(Helper::SelectorZero);
+        let curve = line("curve", [0.0, 0.0], [10.0, 0.0]);
+        let helpers = sketch_helpers(&[&record, &curve], std::iter::empty(), &HashSet::new(), &[]);
+        assert_eq!(helpers.records, [entity_id("selector-zero")]);
+        assert_eq!(
+            helpers.selector_zero,
+            HashSet::from([entity_id("selector-zero")])
+        );
+        let helpers = sketch_helpers(
+            &[&record, &curve],
+            std::iter::empty(),
+            &HashSet::new(),
+            &[distance("selector-zero", "curve")],
+        );
+        assert!(helpers.records.is_empty());
+        assert!(helpers.selector_zero.is_empty());
     }
 
     /// A hole that picks `sketch` as a whole, with the center source that a
@@ -988,6 +1114,26 @@ mod tests {
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         }))
+    }
+
+    /// A feature whose operation is [`whole_sketch_hole`].
+    fn hole_on(sketch: SketchId) -> Feature {
+        Feature {
+            unstated: None,
+            id: FeatureId::mint("synthetic:test:feature#hole").unwrap(),
+            name: None,
+            suppressed: None,
+            definition: FeatureDefinition {
+                operation: whole_sketch_hole(sketch),
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: None,
+            driven_by: None,
+            native_ref: None,
+        }
     }
 
     /// The picks and the center sources of the positions of `operation`.
@@ -1036,11 +1182,15 @@ mod tests {
             point("b", Vec::new()),
         ];
         let mut operation = whole_sketch_hole(sketch());
-        assert!(!name_positions(
-            &mut operation,
-            &entities,
-            &helpers(&["helper"])
-        ));
+        assert!(
+            !name_positions(
+                &mut operation,
+                &entities,
+                &helpers(&["helper"]),
+                &HashSet::new(),
+            )
+            .0
+        );
         assert_eq!(
             positions(&operation),
             (
@@ -1053,11 +1203,15 @@ mod tests {
         );
 
         let mut operation = whole_sketch_hole(sketch());
-        assert!(name_positions(
-            &mut operation,
-            &entities,
-            &helpers(&["a", "helper", "b"])
-        ));
+        assert!(
+            name_positions(
+                &mut operation,
+                &entities,
+                &helpers(&["a", "helper", "b"]),
+                &HashSet::new(),
+            )
+            .0
+        );
         assert_eq!(positions(&operation), (None, None));
 
         let whole = (
@@ -1066,9 +1220,82 @@ mod tests {
         );
         for keys in [&["construction"][..], &["other"][..]] {
             let mut operation = whole_sketch_hole(sketch());
-            assert!(!name_positions(&mut operation, &entities, &helpers(keys)));
+            assert!(!name_positions(&mut operation, &entities, &helpers(keys), &HashSet::new()).0);
             assert_eq!(positions(&operation), whole, "{keys:?}");
         }
+    }
+
+    /// A hole whose only position point is a selector-0 point-type-0 record
+    /// has unread positions when that record leaves, and the decoder charges
+    /// `design.hole-point-type-assumed`. The point stays a position while it
+    /// stays in the sketch. Another position point keeps the whole-sketch
+    /// pick, and the loss is still charged.
+    #[test]
+    fn a_hole_whose_only_position_point_is_selector_zero_is_unread() {
+        let end = || EntityRole {
+            of: entity_id("curve"),
+            role: DefiningRole::End,
+        };
+        let mut curve = point("curve", Vec::new());
+        curve.definition = EntityDefinition::Free(PlanarCurve::Line {
+            start: FinitePoint2::ZERO,
+            end: FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
+        });
+        let mut design = Design {
+            sketch_entities: vec![curve, point("selector-zero", vec![end()])],
+            features: vec![hole_on(sketch())],
+            ..Design::default()
+        };
+        let helpers = Helpers {
+            records: vec![entity_id("selector-zero")],
+            point_types: Vec::new(),
+            curves: HashSet::new(),
+            selector_zero: HashSet::from([entity_id("selector-zero")]),
+            derived: Vec::new(),
+            relations: Vec::new(),
+        };
+        let (left_out, _) = leave_out(&mut design, &helpers);
+        assert_eq!(left_out, [entity_id("selector-zero")]);
+        let named =
+            super::name_hole_positions(&mut design, &HashMap::new(), &HashSet::from([sketch()]));
+        let feature = design.features[0].id.clone();
+        assert_eq!(named.unread.as_slice(), std::slice::from_ref(&feature));
+        assert_eq!(named.assumed.as_slice(), std::slice::from_ref(&feature));
+        assert_eq!(
+            positions(&design.features[0].definition.operation),
+            (None, None)
+        );
+        let note = super::selector_zero_position_note(&feature);
+        assert_eq!(note.code.local_code(), "design.hole-point-type-assumed");
+        assert!(note.message.contains(feature.as_str()));
+
+        let mut stayed = Design {
+            sketch_entities: vec![point("selector-zero", Vec::new())],
+            features: vec![hole_on(sketch())],
+            ..Design::default()
+        };
+        let named = super::name_hole_positions(&mut stayed, &HashMap::new(), &HashSet::new());
+        assert!(named.unread.is_empty());
+        assert!(named.assumed.is_empty());
+        let whole = (
+            Some(vec![PickTarget::Sketch(sketch())]),
+            Some(BTreeSet::from([CenterSource::Points])),
+        );
+        assert_eq!(positions(&stayed.features[0].definition.operation), whole);
+
+        let mut kept = Design {
+            sketch_entities: vec![point("kept", Vec::new())],
+            features: vec![hole_on(sketch())],
+            ..Design::default()
+        };
+        let named =
+            super::name_hole_positions(&mut kept, &HashMap::new(), &HashSet::from([sketch()]));
+        assert!(named.unread.is_empty());
+        assert_eq!(
+            named.assumed.as_slice(),
+            std::slice::from_ref(&kept.features[0].id)
+        );
+        assert_eq!(positions(&kept.features[0].definition.operation), whole);
     }
 
     /// The positions that a hole names where a helper point stays pass the
@@ -1123,7 +1350,11 @@ mod tests {
         };
         assert!(!centers(&ir));
         let helpers = HashMap::from([(entity_id("kept-helper"), Helper::Stated)]);
-        assert!(super::name_hole_positions(&mut ir.design, &helpers).is_empty());
+        assert!(
+            super::name_hole_positions(&mut ir.design, &helpers, &HashSet::new())
+                .unread
+                .is_empty()
+        );
         let consumer = ir
             .design
             .features
@@ -1201,6 +1432,7 @@ mod tests {
             records: vec![entity_id("helper-curve")],
             point_types: Vec::new(),
             curves: HashSet::new(),
+            selector_zero: HashSet::new(),
             derived: vec![entity_id("derived")],
             relations: vec![relation_id("curve-and-kept")],
         };
@@ -1300,6 +1532,7 @@ mod tests {
             ],
             point_types: Vec::new(),
             curves: HashSet::from([entity_id("helper-line")]),
+            selector_zero: HashSet::new(),
             derived: Vec::new(),
             relations: Vec::new(),
         };

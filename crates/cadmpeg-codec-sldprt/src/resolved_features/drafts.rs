@@ -25,9 +25,6 @@ use crate::layout::draft_plane_reference_prefix as draft_plane;
 const EPS_DRAFTS_SAME_DRAFT_OPERANDS_E12: f64 = 1.0e-12;
 
 const DIRECTION_FRAME_PREFIX_LEN: usize = 24;
-const PULL_NORMAL_ZERO_AT_8: usize = 8;
-const PULL_NORMAL_EXTRA_ZERO_AT_28: usize = 16;
-const PULL_NORMAL_PAD_AT_28: usize = 20;
 const HANDLE_WORD: usize = 4;
 // resource-cap: MAX_PATH_CELLS = 1
 const MAX_PATH_CELLS: usize = 65;
@@ -147,17 +144,25 @@ fn sentinel_normal_at(
     pull: usize,
     end: usize,
 ) -> Option<UnitVector3> {
+    use crate::layout::draft_pull_normal_at_16 as at_16;
+    use crate::layout::draft_pull_normal_at_28 as at_28;
     let frame_end = handle.checked_add(len)?;
     if frame_end > end || declared_neutral_frame_shifted_by_one_handle_word(payload, handle, end) {
         return None;
     }
     let frame = payload.get(handle..frame_end)?;
-    if View::u32_le_at(frame, PULL_NORMAL_ZERO_AT_8)? != 0 {
+    let (zero_at, zero_value) = if bounds == at_28::BOUNDS {
+        (at_28::ZERO_AT_8, at_28::ZERO_AT_8_VALUE)
+    } else {
+        (at_16::ZERO_AT_8, at_16::ZERO_AT_8_VALUE)
+    };
+    if View::u32_le_at(frame, zero_at)? != zero_value {
         return None;
     }
-    if bounds == crate::layout::draft_pull_normal_at_28::BOUNDS
-        && (View::u32_le_at(frame, PULL_NORMAL_EXTRA_ZERO_AT_28)? != 0
-            || frame.get(PULL_NORMAL_PAD_AT_28..bounds) != Some(&[0; 8]))
+    if bounds == at_28::BOUNDS
+        && (View::u32_le_at(frame, at_28::EXTRA_ZERO)? != at_28::EXTRA_ZERO_VALUE
+            || frame.get(at_28::PAD..at_28::PAD + at_28::PAD_VALUE.len())
+                != Some(at_28::PAD_VALUE.as_slice()))
     {
         return None;
     }
@@ -1260,6 +1265,17 @@ mod tests {
         assert_eq!(at_28::PULL_DIRECTION, at_28::BOUNDS + 56);
         assert_eq!(at_16::LEN, at_16::PULL_DIRECTION + 24);
         assert_eq!(at_28::LEN, at_28::PULL_DIRECTION + 24);
+        assert_eq!(at_16::ZERO_AT_8, 8);
+        assert_eq!(at_28::ZERO_AT_8, at_16::ZERO_AT_8);
+        assert_eq!(at_16::ZERO_AT_8_VALUE, 0);
+        assert_eq!(at_28::ZERO_AT_8_VALUE, at_16::ZERO_AT_8_VALUE);
+        assert_eq!(at_16::VERSION_WORD, at_16::ZERO_AT_8 + 4);
+        assert_eq!(at_28::VERSION_WORD, at_16::VERSION_WORD);
+        assert_eq!(at_28::EXTRA_ZERO, 16);
+        assert_eq!(at_28::EXTRA_ZERO_VALUE, 0);
+        assert_eq!(at_28::PAD, at_28::EXTRA_ZERO + 4);
+        assert_eq!(at_28::PAD_VALUE, [0; 8]);
+        assert_eq!(at_28::BOUNDS, at_28::PAD + at_28::PAD_VALUE.len());
 
         let (pull, note) = decode(&[frame(at_16::BOUNDS, [-1.0, 0.0, 0.0], 7000)]);
         assert_eq!(pull, Some((-1.0, 0.0, 0.0)));

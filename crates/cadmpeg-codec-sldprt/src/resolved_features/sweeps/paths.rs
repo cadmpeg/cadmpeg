@@ -137,7 +137,11 @@ fn selected_curve(payload: &[u8], offset: usize) -> bool {
             .is_some_and(|selector| selector & NOT_A_PATH_MEMBER == 0)
 }
 
-pub(super) fn planar(lane: &FeatureInputLane, owner: &str) -> Option<ReadPath<SketchGeometry>> {
+pub(super) fn planar(
+    lane: &FeatureInputLane,
+    owner: &str,
+    classes: Option<&std::collections::HashMap<u16, String>>,
+) -> Option<ReadPath<SketchGeometry>> {
     let lists = SketchRecordLists::new(&lane.native_payload);
     let owned = lane
         .sketch_entities
@@ -186,9 +190,13 @@ pub(super) fn planar(lane: &FeatureInputLane, owner: &str) -> Option<ReadPath<Sk
         // The record's own geometry from the point records of its sketch, with
         // no chord test: the projection only scales, so it cannot move an arc's
         // ends off its endpoint point records.
-        let entity = off_chord_arc(&lane.native_payload, &lists, offset, &|[u, v]| {
-            Some(Point2::new(u * 1000.0, v * 1000.0))
-        })?;
+        let entity = off_chord_arc(
+            &lane.native_payload,
+            &lists,
+            offset,
+            &|[u, v]| Some(Point2::new(u * 1000.0, v * 1000.0)),
+            classes,
+        )?;
         let assumed = entity
             .index_basis_loss
             .is_some()

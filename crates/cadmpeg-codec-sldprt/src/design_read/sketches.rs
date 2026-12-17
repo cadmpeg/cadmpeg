@@ -229,11 +229,21 @@ pub(crate) enum Helper {
     /// nothing names it, and no feature that keeps the type picks the whole
     /// sketch. A hole keeps type 6 and takes no type 8 point as a position.
     PointType(u16),
+    /// A point record of selector 0 and point type 0. No point of the
+    /// sketch, including where a curve that stays ends or centres on it.
+    /// A relation or the rest of the design that names it keeps it. It is
+    /// a position of a hole while it stays in the position sketch. Where
+    /// the design leaves it out, the positions are unread when no position
+    /// point remains, and the decoder charges `design.hole-point-type-assumed`
+    /// (open item EV-253).
+    SelectorZero,
 }
 
 impl Helper {
     /// Whether the record is no position of a hole: a stated helper, or a
     /// point record of type 8 under the assumption of open item EV-253.
+    /// A point record of selector 0 and point type 0 is a position while
+    /// it stays.
     pub(crate) fn no_position(self) -> bool {
         matches!(self, Self::Stated | Self::PointType(8))
     }

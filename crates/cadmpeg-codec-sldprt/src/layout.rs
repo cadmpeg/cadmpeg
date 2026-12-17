@@ -4069,6 +4069,13 @@ pub(crate) mod draft_declared_neutral_frame {
 pub(crate) mod draft_pull_normal_at_16 {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 96;
+    /// Offset of `zero_at_8` (`u32`, little-endian). Spec §2.
+    pub(crate) const ZERO_AT_8: usize = 8;
+    /// Stated value of `zero_at_8` (`u32`). Spec §2.
+    pub(crate) const ZERO_AT_8_VALUE: u32 = 0x0000_0000;
+    /// Offset of `version_word` (`u32`, little-endian). Spec §2.
+    #[cfg(test)]
+    pub(crate) const VERSION_WORD: usize = 12;
     /// Offset of `bounds` (`f64[4]`, little-endian). Spec §2.
     pub(crate) const BOUNDS: usize = 16;
     /// Offset of `pull_direction` (`f64[3]`, little-endian). Spec §2.
@@ -4081,6 +4088,21 @@ pub(crate) mod draft_pull_normal_at_16 {
 pub(crate) mod draft_pull_normal_at_28 {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 108;
+    /// Offset of `zero_at_8` (`u32`, little-endian). Spec §2.
+    pub(crate) const ZERO_AT_8: usize = 8;
+    /// Stated value of `zero_at_8` (`u32`). Spec §2.
+    pub(crate) const ZERO_AT_8_VALUE: u32 = 0x0000_0000;
+    /// Offset of `version_word` (`u32`, little-endian). Spec §2.
+    #[cfg(test)]
+    pub(crate) const VERSION_WORD: usize = 12;
+    /// Offset of `extra_zero` (`u32`, little-endian). Spec §2.
+    pub(crate) const EXTRA_ZERO: usize = 16;
+    /// Stated value of `extra_zero` (`u32`). Spec §2.
+    pub(crate) const EXTRA_ZERO_VALUE: u32 = 0x0000_0000;
+    /// Offset of `pad` (`bytes[8]`). Spec §2.
+    pub(crate) const PAD: usize = 20;
+    /// Stated value of `pad` (`bytes[8]`). Spec §2.
+    pub(crate) const PAD_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     /// Offset of `bounds` (`f64[4]`, little-endian). Spec §2.
     pub(crate) const BOUNDS: usize = 28;
     /// Offset of `pull_direction` (`f64[3]`, little-endian). Spec §2.

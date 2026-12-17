@@ -7,7 +7,7 @@ const EPS_TEST: f64 = 1.0e-12;
 #[test]
 fn planar_path_orders_the_lines_and_arc_by_their_endpoints() {
     let lane = sketch(false);
-    let read = planar(&lane, "source").unwrap();
+    let read = planar(&lane, "source", None).unwrap();
     assert!(!read.orientation_assumed);
     let curves = &read.curves;
     assert_eq!(curves.len(), 3);
@@ -44,7 +44,7 @@ fn a_curve_with_an_out_of_range_endpoint_retains_native_geometry() {
 fn a_disconnected_path_is_retained() {
     let mut lane = sketch(false);
     lane.sketch_entities.remove(2);
-    assert!(planar(&lane, "source").is_none());
+    assert!(planar(&lane, "source", None).is_none());
 }
 
 #[test]
@@ -170,7 +170,7 @@ fn selected_point_records_are_no_path_members() {
     assert_eq!(points, 5);
     let first = usize::try_from(lane.sketch_entities[3].offset()).unwrap();
     assert!(selected_curve(&lane.native_payload, first));
-    let curves = planar(&lane, "source").unwrap().curves;
+    let curves = planar(&lane, "source", None).unwrap().curves;
     assert_eq!(curves.len(), 3);
     assert_eq!(curves[0].start, Point3::new(0.0, 0.0, 0.0));
     assert_eq!(curves[2].end, Point3::new(18.0, 22.0, 0.0));
@@ -180,7 +180,7 @@ fn selected_point_records_are_no_path_members() {
 fn selected_point_records_of_another_feature_leave_the_path_unchanged() {
     let mut lane = sketch(false);
     point_markers(&mut lane, "other");
-    assert_eq!(planar(&lane, "source").unwrap().curves.len(), 3);
+    assert_eq!(planar(&lane, "source", None).unwrap().curves.len(), 3);
 }
 
 #[test]
@@ -188,13 +188,13 @@ fn a_missing_curve_still_breaks_a_path_that_lists_its_points() {
     let mut lane = sketch(false);
     point_markers(&mut lane, "source");
     lane.sketch_entities.remove(2);
-    assert!(planar(&lane, "source").is_none());
+    assert!(planar(&lane, "source", None).is_none());
 }
 
 #[test]
 fn an_unadmitted_selected_marker_retains_the_path() {
     let mut lane = sketch(false);
-    assert!(planar(&lane, "source").is_some());
+    assert!(planar(&lane, "source", None).is_some());
     let mut record = Vec::new();
     crate::resolved_features::sweeps::tests::head(&mut record);
     record.extend_from_slice(&[0; 40]);
@@ -204,7 +204,7 @@ fn an_unadmitted_selected_marker_retains_the_path() {
     assert!(SketchRecordLists::new(&lane.native_payload)
         .record(offset)
         .is_none());
-    assert!(planar(&lane, "source").is_none());
+    assert!(planar(&lane, "source", None).is_none());
 }
 
 fn append_selected_record(lane: &mut crate::records::FeatureInputLane, record: &[u8]) {
@@ -346,7 +346,7 @@ fn an_unadmitted_first_or_last_curve_retains_the_planar_path() {
     for index in [0, 1] {
         let mut lane = sketch(false);
         lane.sketch_entities.remove(index);
-        assert!(planar(&lane, "source").is_none());
+        assert!(planar(&lane, "source", None).is_none());
     }
 }
 
@@ -366,7 +366,7 @@ fn a_selected_planar_curve_in_a_later_list_is_no_path_member() {
         SketchRecordLists::new(&lane.native_payload).record(offset),
         Some(ListedRecord::Curve { later: true, .. })
     ));
-    let curves = planar(&lane, "source").unwrap().curves;
+    let curves = planar(&lane, "source", None).unwrap().curves;
     assert_eq!(curves.len(), 3);
     assert_eq!(curves[0].start, Point3::new(0.0, 0.0, 0.0));
     assert_eq!(curves[2].end, Point3::new(18.0, 22.0, 0.0));
@@ -382,7 +382,7 @@ fn a_selector_bit_0_record_is_not_a_path_member() {
     append_selected_record(&mut lane, &record);
     let offset = usize::try_from(lane.sketch_entities.last().unwrap().offset()).unwrap();
     assert!(!selected_curve(&lane.native_payload, offset));
-    let read = planar(&lane, "source").unwrap();
+    let read = planar(&lane, "source", None).unwrap();
     assert!(!read.orientation_assumed);
     assert_eq!(read.curves.len(), 3);
     assert_eq!(read.curves[0].start, Point3::new(0.0, 0.0, 0.0));
@@ -396,7 +396,7 @@ fn a_reversed_arc_is_ordered_by_shared_endpoints() {
     // canonical endpoints no longer continue one directed chain. Swapping the
     // point indices as well rebuilds the original arc.
     lane.native_payload[offset + 80..offset + 84].copy_from_slice(&(-1i32).to_le_bytes());
-    let read = planar(&lane, "source").unwrap();
+    let read = planar(&lane, "source", None).unwrap();
     assert!(read.orientation_assumed);
     assert_eq!(read.curves.len(), 3);
     assert_eq!(read.curves[0].start, Point3::new(0.0, 0.0, 0.0));
@@ -413,7 +413,7 @@ fn one_full_circle_is_a_path_with_an_assumed_orientation() {
     }
     let arc = usize::try_from(lane.sketch_entities[2].offset()).unwrap();
     lane.native_payload[arc + 66..arc + 68].copy_from_slice(&2u16.to_le_bytes());
-    let read = planar(&lane, "source").unwrap();
+    let read = planar(&lane, "source", None).unwrap();
     assert!(read.orientation_assumed);
     assert_eq!(read.curves.len(), 1);
     assert!(matches!(
