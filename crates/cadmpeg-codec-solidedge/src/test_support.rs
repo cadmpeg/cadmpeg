@@ -1051,7 +1051,10 @@ pub(crate) use assembly::{
 };
 
 mod charts;
-pub(crate) use charts::{chart_partition, drawing_group, drawing_sheet, trimmed_chart_partition};
+pub(crate) use charts::{
+    chart_partition, drawing_group, drawing_sheet, nurbs_isoline_intersection_partition,
+    trimmed_chart_partition,
+};
 
 pub(crate) fn with_partitions(streams: &[Vec<u8>]) -> Vec<u8> {
     let fat = 2 + 8 * streams.len();
