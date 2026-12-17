@@ -160,6 +160,18 @@ Built through the Fusion API in Fusion `2706.1.17` for the removed faces of a `S
 | `shell_two_faces.f3d` | top and bottom | `5280` | 10 | 1 |
 | `shell_two_faces_tangent_chain_off.f3d` | top and bottom, `isTangentChaining = False` | `5280` | 10 | 1 |
 
+### Coils
+
+Placed through the Fusion UI in Fusion `2706.1.17`, type `Revolution and Height`, angle `0°`, circular `2 mm` section on center.
+
+| File | Placement | Coil | Result volume (mm³) |
+| --- | --- | --- | ---: |
+| `coil_newbody_plane.f3d` | root `XY` plane, centre at the origin | diameter `20`, `3` revolutions, height `15`, new body | `592.1763` |
+| `coil_join_face.f3d` | top face of a `40 × 30 × 10` block | diameter `10`, `2` revolutions, height `8`, join | `12192.095` |
+| `coil_face_rot_default.f3d` | top face of the block, axis through `(19.943, 15.016, 10)` | diameter `10`, `2` revolutions, height `8`, join, default rotation (right-handed) | |
+| `coil_face_rot_toggled.f3d` | as `coil_face_rot_default.f3d` | `Rotation` toggled (left-handed) | |
+| `coil_plane_offset.f3d` | root `XY` plane, axis through `(14.772, 9.861, 0)` | diameter `20`, `3` revolutions, height `15`, new body, default rotation | `592.1763` |
+
 ### Combine tools
 
 Built through the Fusion API in Fusion `2704.1.53`. A target box (`Extrude 1`) is joined with tool boxes created by separate Extrudes that partly overlap it (`Keep Tools` off).
@@ -234,6 +246,16 @@ Each surface body is a `20 mm` line extruded `10 mm` as a surface. For UI-create
 | `reverse_normal_two_components.f3d` | API bodies + UI `Reverse Normal` | Two components with one surface body each (second occurrence at `y = +30 mm`); one `Reverse Normal` in root selecting both | Linked `Reverse Normal1` in each component, one timeline item |
 | `reverse_normal_three_components.f3d` | UI `Reverse Normal` | One surface body in each of `C1`, `C2`, and `C3` at `y = 0, 30, 60 mm` | Linked `Reverse Normal1` in each component, one timeline item |
 | `reverse_normal_two_plus_one.f3d` | UI `Reverse Normal` | Two surface bodies in `C1` and one in `C2` | Linked `Reverse Normal1` in each component, one timeline item |
+
+### Box primitives
+
+Placed through the Fusion UI in Fusion `2706.1.17`; the dialog `Length` is `DistanceY`, which lies along world `X`, and `Width` is `DistanceX`. Every fixture yields `1 body`.
+
+| File | Box | Extents (mm) | Volume (mm³) |
+| --- | --- | --- | ---: |
+| `box_neg.f3d` | root `XY`, `Height -10`, new body | `x 0..30, y 0..20, z −10..0` | `6000` |
+| `join_box.f3d` | top face of a `40 × 30 × 10` block, `10 × 8 × 5`, join | block `z 0..15` | `12400` |
+| `box_edited.f3d` | root `XY`, `30 × 20 × 10`, then `DistanceX 24`, `DistanceY 36`, `DistanceZ 12` | `x −6..30, y 0..24, z 0..12` | `10368` |
 
 ## Pattern fixtures
 
