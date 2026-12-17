@@ -3,6 +3,7 @@
 //! (`docs/formats/sldprt.md` §2.3).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Bound;
 
 use cadmpeg_core::decode::View;
 
@@ -147,7 +148,7 @@ fn room(hops: &BTreeMap<usize, Hop<'_>>) -> HashMap<u16, usize> {
         let HopClass::Tag(tag) = hop.class else {
             continue;
         };
-        let next = hops.range(at.saturating_add(1)..).next();
+        let next = hops.range((Bound::Excluded(at), Bound::Unbounded)).next();
         if let Some((&next, _)) = next.filter(|&(&next, _)| next >= hop.own) {
             let words = (next - hop.own) / 4;
             room.entry(tag)
