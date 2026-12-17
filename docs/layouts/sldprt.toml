@@ -19114,46 +19114,6 @@ source = "spec"
 anchor = "a little-endian u16, fourteen zero bytes"
 
 [[record]]
-name = "temp_axis_pair_block_before_9000"
-kind = "byte"
-section = "In-context references"
-anchor = "In a file whose `swVersion` is below 9000 that block holds eight zero bytes after the version number in place of sixteen"
-size = 24
-endianness = "little"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
-note = "The handle block of a `moTempAxisRef_w` after a null context pointer and its twelve zero bytes, in the two-sentinel form of a file whose `swVersion` is below 9000."
-
-[[record.field]]
-name = "sentinels"
-offset = 0
-type = "bytes[8]"
-source = "spec"
-anchor = "can instead hold two i32 `-12345`"
-value = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]
-
-[[record.field]]
-name = "zero"
-offset = 8
-type = "u32"
-source = "spec"
-anchor = "u32 `0`, a little-endian u32 version number"
-value = 0
-
-[[record.field]]
-name = "version"
-offset = 12
-type = "u32"
-source = "spec"
-anchor = "a little-endian u32 version number"
-
-[[record.field]]
-name = "zeros"
-offset = 16
-type = "bytes[8]"
-source = "spec"
-anchor = "eight zero bytes after the version number"
-
-[[record]]
 name = "named_two_sentinel_sketch_handle_before_9000"
 kind = "byte"
 section = "Sketch objects"

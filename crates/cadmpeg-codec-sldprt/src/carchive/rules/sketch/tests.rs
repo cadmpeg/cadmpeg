@@ -1009,9 +1009,9 @@ fn a_temporary_axis_with_two_handle_words_holds_an_address_and_sixteen_zero_byte
 }
 
 #[test]
-fn a_temporary_axis_below_9000_holds_eight_zero_bytes_after_its_address() {
-    for version in [4700, 5000, 6000, 7000, 8000] {
-        for address in [0x1130, 0x1388, 0x1b58] {
+fn a_temporary_axis_with_two_handle_words_before_9000_holds_eight_zero_bytes() {
+    for version in [7000, 8000] {
+        for address in [0x1130, 0x1b58, 0x1f40] {
             let bytes = temp_axis(&handle_pair_block(address, 8), 7);
             assert_eq!(
                 read_temp_axis(&bytes, version),
@@ -1020,14 +1020,10 @@ fn a_temporary_axis_below_9000_holds_eight_zero_bytes_after_its_address() {
             );
         }
     }
-}
-
-#[test]
-fn a_temporary_axis_reads_eight_zero_bytes_after_its_address_only_below_9000() {
-    let bytes = temp_axis(&handle_pair_block(0x1388, 8), 7);
-    assert_ne!(read_temp_axis(&bytes, 9000), Ok(bytes.len()));
-    let bytes = temp_axis(&handle_pair_block(0x1388, 7), 7);
-    assert_ne!(read_temp_axis(&bytes, 7000), Ok(bytes.len()));
+    let wide = temp_axis(&handle_pair_block(0x1f40, 16), 7);
+    assert_ne!(read_temp_axis(&wide, 8000), Ok(wide.len()));
+    let narrow = temp_axis(&handle_pair_block(0x1f40, 8), 7);
+    assert!(matches!(read_temp_axis(&narrow, 9000), Err(Stop::Bad(_))));
 }
 
 #[test]

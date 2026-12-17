@@ -297,7 +297,6 @@ use crate::layout::sketch_dimension_tail_before_8000 as dim_tail_8000;
 use crate::layout::sketch_pattern_member_relation as pattern_member;
 use crate::layout::sketch_relation_head_10000 as relation_head_10000;
 use crate::layout::sketch_relation_head_before_10000 as relation_head;
-use crate::layout::temp_axis_pair_block_before_9000 as temp_axis_9000;
 
 /// The first `swVersion` whose two-sentinel handle blocks write eight more zero bytes after their
 /// version: before a plane's box or geometry, a named handle's name or a temporary axis's values
@@ -6817,11 +6816,11 @@ fn tempaxis_tail(r: &mut Reader<'_>, what: &str) -> Res<()> {
         r.skip(16);
         Ok(())
     } else if before_handle_gap(r)
-        && r.zeros(r.p, temp_axis_9000::LEN - temp_axis_9000::ZEROS)
-        && !r.zeros(r.p + temp_axis_9000::LEN - temp_axis_9000::ZEROS, 8)
+        && r.zeros(r.p, TEMP_AXIS_ADDRESS_ZEROS_BEFORE_9000)
+        && !r.zeros(r.p + TEMP_AXIS_ADDRESS_ZEROS_BEFORE_9000, 8)
     {
         // Before 9000, eight zero bytes before the axis values.
-        r.skip(temp_axis_9000::LEN - temp_axis_9000::ZEROS);
+        r.skip(TEMP_AXIS_ADDRESS_ZEROS_BEFORE_9000);
         Ok(())
     } else {
         r.expect_zeros(20, "temp axis 20 zero")
@@ -6839,6 +6838,9 @@ const TEMP_AXIS_PAIR_LEN: usize = 8;
 
 /// The zero bytes between a temporary axis's stream address and its point.
 const TEMP_AXIS_ADDRESS_ZEROS: usize = 16;
+
+/// Those zero bytes in a file whose `swVersion` is below [`HANDLE_GAP_VERSION`].
+const TEMP_AXIS_ADDRESS_ZEROS_BEFORE_9000: usize = 8;
 
 /// `moTempAxisRef_w` (`tempaxis`).
 pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
@@ -6902,7 +6904,7 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
         }
         let pair_end = r.p + TEMP_AXIS_PAIR_LEN + 8;
         let address_zeros = if before_handle_gap(r) {
-            temp_axis_9000::LEN - temp_axis_9000::ZEROS
+            TEMP_AXIS_ADDRESS_ZEROS_BEFORE_9000
         } else {
             TEMP_AXIS_ADDRESS_ZEROS
         };
@@ -6910,11 +6912,11 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
             && r.zeros(r.p + TEMP_AXIS_PAIR_LEN, 4)
             && r.zeros(pair_end, address_zeros)
         {
-            // Two handle words, a zero u32, a stream address and zero bytes stand where the
-            // three-word form has its block.
+            // Two handle words, a zero u32, a stream address and zero bytes
+            // stand where the three-word form has its block.
             r.skip(TEMP_AXIS_PAIR_LEN + 4);
             r.u32()?;
-            r.skip(address_zeros);
+            r.expect_zeros(address_zeros, "temp axis address zero")?;
         } else {
             if r.eq(r.p, &m3()) || (r.zeros(r.p + 12, 4) && isver(r, r.p + 16)) {
                 r.skip(12);

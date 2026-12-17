@@ -15,6 +15,10 @@ pub(crate) fn cstringhandle(r: &mut Reader<'_>) -> Res<V> {
 /// The most document strings a `moExtObject_c` object writes before its gap.
 const EXT_OBJECT_STRINGS: usize = 3;
 
+/// The first `swVersion` whose `moExtObject_c` writes document strings; below it the gap
+/// follows the u32 at once.
+const EXT_OBJECT_DOCUMENT_VERSION: u32 = 9000;
+
 /// `moExtObject_c`.
 pub(crate) fn extobject(reader: &mut Reader<'_>) -> Res<V> {
     let path = reader.ptr(None)?;
@@ -24,7 +28,7 @@ pub(crate) fn extobject(reader: &mut Reader<'_>) -> Res<V> {
     }
     reader.u8()?;
     reader.u32()?;
-    if super::feature::ver_or(reader, 99999) >= super::feature::FIRST_BLOCK_CONTAINER_VERSION {
+    if super::feature::ver_or(reader, 99999) >= EXT_OBJECT_DOCUMENT_VERSION {
         // One to three document strings: a string stands only where its marker does.
         reader.cstring()?;
         for _ in 1..EXT_OBJECT_STRINGS {

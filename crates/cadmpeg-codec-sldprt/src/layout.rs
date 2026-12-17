@@ -5280,20 +5280,6 @@ pub(crate) mod extrusion_vertex_block_head {
     pub(crate) const ZEROS: usize = 12;
 }
 
-/// Byte offsets for the `temp_axis_pair_block_before_9000` record.
-///
-/// Spec §In-context references. Record length 24 B.
-///
-/// ```text
-/// The handle block of a `moTempAxisRef_w` after a null context pointer and its twelve zero bytes, in the two-sentinel form of a file whose `swVersion` is below 9000.
-/// ```
-pub(crate) mod temp_axis_pair_block_before_9000 {
-    /// Record length in bytes. Spec §In-context references.
-    pub(crate) const LEN: usize = 24;
-    /// Offset of `zeros` (`bytes[8]`). Spec §In-context references.
-    pub(crate) const ZEROS: usize = 16;
-}
-
 /// Byte offsets for the `named_two_sentinel_sketch_handle_before_9000` record.
 ///
 /// Spec §Sketch objects. Record length 46 B.

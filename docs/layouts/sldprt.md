@@ -5616,22 +5616,6 @@ Parsed by:
 | 10 | 2 | `token` | `u16` | little | spec | five zero bytes, a little-endian u16, fourteen zero bytes |
 | 12 | 14 | `zeros` | `bytes[14]` | little | spec | a little-endian u16, fourteen zero bytes |
 
-## `temp_axis_pair_block_before_9000`
-
-Spec §In-context references · layout: byte offsets · size: 24 B
-
-The handle block of a `moTempAxisRef_w` after a null context pointer and its twelve zero bytes, in the two-sentinel form of a file whose `swVersion` is below 9000.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 8 | `sentinels` | `bytes[8]` | little | spec | can instead hold two i32 `-12345` · value `[199, 207, 255, 255, 199, 207, 255, 255]` |
-| 8 | 4 | `zero` | `u32` | little | spec | u32 `0`, a little-endian u32 version number · value `0` |
-| 12 | 4 | `version` | `u32` | little | spec | a little-endian u32 version number |
-| 16 | 8 | `zeros` | `bytes[8]` | little | spec | eight zero bytes after the version number |
-
 ## `named_two_sentinel_sketch_handle_before_9000`
 
 Spec §Sketch objects · layout: byte offsets · size: 46 B

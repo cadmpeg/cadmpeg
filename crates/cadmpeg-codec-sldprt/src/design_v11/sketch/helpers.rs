@@ -217,6 +217,9 @@ pub(in crate::design_v11) struct Helpers {
     /// Those of [`Self::records`] that are point records of type 6 or 8
     /// ([`Helper::PointType`]), each with its point type.
     pub(in crate::design_v11) point_types: Vec<(SketchEntityId, u16)>,
+    /// Those of [`Self::records`] that are curve records: no curve of a
+    /// profile that a feature takes.
+    pub(in crate::design_v11) curves: HashSet<SketchEntityId>,
     /// The points the decoder derived whose roles are all on those helper
     /// curves.
     pub(in crate::design_v11) derived: Vec<SketchEntityId>,
@@ -276,6 +279,11 @@ pub(super) fn sketch_helpers<'a>(
             _ => None,
         })
         .collect();
+    let helper_curves = helpers
+        .iter()
+        .filter(|entity| !matches!(entity.geometry.definition(), Geometry::Point { .. }))
+        .map(|entity| entity.id().clone())
+        .collect();
     let curves = records.iter().collect::<HashSet<_>>();
     let derived = derived
         .filter(|point| {
@@ -288,6 +296,7 @@ pub(super) fn sketch_helpers<'a>(
     Helpers {
         records,
         point_types,
+        curves: helper_curves,
         derived,
         relations,
     }
@@ -302,9 +311,10 @@ fn bare(relation: &SketchRelation<Planar>) -> bool {
 /// nothing else in it names, the relations of `helpers.relations` that name
 /// only entities left out, and the roles on those entities. A helper stays
 /// where a relation still names it, where it holds a role on a curve that
-/// stays, and, for a point record of type 6 or 8, where an operation that
-/// keeps the type picks its sketch as a whole ([`keeps`]). The entities and
-/// the relations left out.
+/// stays, for a point record of type 6 or 8 where an operation that keeps
+/// the type picks its sketch as a whole ([`keeps`]), and for a curve record
+/// where an operation that can take open profile curves picks its sketch as
+/// a whole ([`takes_open_curves`]). The entities and the relations left out.
 pub(in crate::design_v11) fn leave_out(
     design: &mut Design,
     helpers: &Helpers,
@@ -338,6 +348,7 @@ pub(in crate::design_v11) fn leave_out(
     strings(&rest, &mut named);
     strings(&value, &mut named);
     let mut whole = HashMap::<String, Vec<String>>::new();
+    let mut open = HashSet::new();
     for feature in value
         .get("features")
         .and_then(serde_json::Value::as_array)
@@ -350,10 +361,18 @@ pub(in crate::design_v11) fn leave_out(
         };
         let mut picked = HashSet::new();
         picked_sketches(operation, &mut picked);
+        if takes_open_curves(kind, operation) {
+            open.extend(picked.iter().cloned());
+        }
         for sketch in picked {
             whole.entry(sketch).or_default().push(kind.to_owned());
         }
     }
+    let curves = helpers
+        .curves
+        .iter()
+        .map(SketchEntityId::as_str)
+        .collect::<HashSet<_>>();
     let point_types = helpers
         .point_types
         .iter()
@@ -374,13 +393,15 @@ pub(in crate::design_v11) fn leave_out(
         .sketch_entities
         .iter()
         .filter(|entity| {
-            let kept = point_types
+            let kept_point = point_types
                 .get(entity.id.as_str())
                 .zip(whole.get(entity.sketch.as_str()))
                 .is_some_and(|(point_type, kinds)| {
                     kinds.iter().any(|kind| keeps(kind, *point_type))
                 });
-            !kept
+            let kept_curve =
+                curves.contains(entity.id.as_str()) && open.contains(entity.sketch.as_str());
+            !(kept_point || kept_curve)
         })
         .map(|entity| entity.id.as_str())
         .filter(|id| listed.contains(id) && !named.contains(*id))
@@ -547,6 +568,29 @@ fn keeps(kind: &str, point_type: u16) -> bool {
     }
 }
 
+/// Whether an operation of `kind`, serialized as `operation`, can take open
+/// curves of a sketch it picks as a whole as its profile: a rib, a sweep, a
+/// sheet metal flange, or an operation whose result is a thin wall or a sheet.
+fn takes_open_curves(kind: &str, operation: &serde_json::Value) -> bool {
+    matches!(kind, "rib" | "sweep" | "sheet_metal") || open_body(operation)
+}
+
+/// Whether `value` holds a `body` whose kind is a thin wall or a sheet.
+fn open_body(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Array(items) => items.iter().any(open_body),
+        serde_json::Value::Object(fields) => {
+            fields.get("body").is_some_and(|body| {
+                matches!(
+                    body.get("kind").and_then(serde_json::Value::as_str),
+                    Some("thin" | "sheet")
+                )
+            }) || fields.values().any(open_body)
+        }
+        _ => false,
+    }
+}
+
 /// The sketches that a pick of `value` targets as a whole: each `target`
 /// of kind `sketch`, into `into`.
 fn picked_sketches(value: &serde_json::Value, into: &mut HashSet<String>) {
@@ -592,25 +636,29 @@ fn strings(value: &serde_json::Value, into: &mut HashSet<String>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{built_lines, keeps, leave_out, name_positions, picked_sketches, repeats, Helpers};
+    use super::{
+        built_lines, keeps, leave_out, name_positions, picked_sketches, repeats, sketch_helpers,
+        takes_open_curves, Helpers,
+    };
     use crate::design_read::sketches::{
         self as read, Helper, SketchGeometry, SketchGeometryDefinition as Geometry,
     };
     use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
+    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::ids::{FeatureId, SketchConstraintId, SketchEntityId, SketchId};
     use cadmpeg_ir::design::ops::dressup::{Bore, CenterSource, Hole, HolePositions, HoleShape};
     use cadmpeg_ir::design::ops::sketch::{
         AngleOperands, DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve,
         SketchConstraint, SketchEntity, SketchRelation,
     };
+    use cadmpeg_ir::design::ops::swept::Rib;
     use cadmpeg_ir::design::options::NativeOptions;
     use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picks, Selection};
     use cadmpeg_ir::document::Design;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::{Angle, Length};
     use cadmpeg_ir::units::FinitePoint2;
-    use std::collections::{BTreeSet, HashMap};
+    use std::collections::{BTreeSet, HashMap, HashSet};
 
     fn sketch() -> SketchId {
         SketchId::mint("synthetic:test:sketch#helpers").unwrap()
@@ -680,6 +728,7 @@ mod tests {
         let helpers = Helpers {
             records: vec![entity_id("helper-a"), entity_id("helper-b")],
             point_types: Vec::new(),
+            curves: HashSet::new(),
             derived: Vec::new(),
             relations: vec![relation_id("only-a"), relation_id("b-and-kept")],
         };
@@ -820,6 +869,7 @@ mod tests {
         let helpers = Helpers {
             records: vec![entity_id("helper")],
             point_types: Vec::new(),
+            curves: HashSet::new(),
             derived: Vec::new(),
             relations: Vec::new(),
         };
@@ -1076,6 +1126,7 @@ mod tests {
         let helpers = Helpers {
             records: vec![entity_id("helper-curve")],
             point_types: Vec::new(),
+            curves: HashSet::new(),
             derived: vec![entity_id("derived")],
             relations: vec![relation_id("curve-and-kept")],
         };
@@ -1083,5 +1134,124 @@ mod tests {
         assert!(entities.is_empty() && relations.is_empty());
         assert_eq!(design.sketch_entities.len(), 3);
         assert_eq!(design.sketch_entities[1].roles.len(), 1);
+    }
+
+    /// A helper curve that a closed profile loop uses or that a relation
+    /// with a value names is no helper the design can leave out; a free one
+    /// is, and it is a helper curve.
+    #[test]
+    fn a_helper_curve_leaves_only_where_no_loop_or_valued_relation_names_it() {
+        let mut looped = line("looped", [0.0, 0.0], [10.0, 0.0]);
+        let mut valued = line("valued", [0.0, 0.0], [0.0, 10.0]);
+        let mut free = line("free", [0.0, 0.0], [10.0, 10.0]);
+        let other = line("other", [10.0, 0.0], [10.0, 10.0]);
+        for entity in [&mut looped, &mut valued, &mut free] {
+            entity.helper = Some(Helper::Stated);
+        }
+        let uses = HashSet::from([looped.id()]);
+        let helpers = sketch_helpers(
+            &[&looped, &valued, &free, &other],
+            std::iter::empty(),
+            &uses,
+            &[distance("valued", "other")],
+        );
+        assert_eq!(helpers.records, [entity_id("free")]);
+        assert_eq!(helpers.curves, HashSet::from([entity_id("free")]));
+    }
+
+    /// A rib that picks `sketch` as a whole as its profile.
+    fn whole_sketch_rib(sketch: SketchId) -> Feature {
+        let profile = Selection {
+            at: Anchor::Input,
+            picks: Picks::Named(
+                Members::new(vec![crate::design_v11::sketch::pick(PickTarget::Sketch(
+                    sketch,
+                ))])
+                .unwrap(),
+            ),
+            native: None,
+        };
+        Feature {
+            unstated: None,
+            id: FeatureId::mint("synthetic:test:feature#rib").unwrap(),
+            name: None,
+            suppressed: None,
+            definition: FeatureDefinition {
+                operation: FeatureOperation::Rib(Box::new(Rib {
+                    profile,
+                    thickness: None,
+                    growth: None,
+                    flipped: None,
+                    extent: None,
+                    draft: None,
+                    thickness_at: None,
+                    root_fillet: None,
+                    extend_profile: None,
+                    boolean: None,
+                    native_options: NativeOptions::new(),
+                    source_settings: NativeOptions::new(),
+                })),
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: None,
+            driven_by: None,
+            native_ref: None,
+        }
+    }
+
+    /// The helper points on which a helper curve ends leave with the curve;
+    /// a rib that picks the sketch as a whole keeps the curve and its ends.
+    #[test]
+    fn helper_ends_leave_with_their_curve_unless_an_open_profile_takes_the_sketch() {
+        let end = || EntityRole {
+            of: entity_id("helper-line"),
+            role: DefiningRole::End,
+        };
+        let design = || Design {
+            sketch_entities: vec![
+                point("helper-line", Vec::new()),
+                point("end-a", vec![end()]),
+                point("end-b", vec![end()]),
+            ],
+            ..Design::default()
+        };
+        let helpers = Helpers {
+            records: vec![
+                entity_id("helper-line"),
+                entity_id("end-a"),
+                entity_id("end-b"),
+            ],
+            point_types: Vec::new(),
+            curves: HashSet::from([entity_id("helper-line")]),
+            derived: Vec::new(),
+            relations: Vec::new(),
+        };
+        let mut free = design();
+        let (entities, _) = leave_out(&mut free, &helpers);
+        assert_eq!(entities.len(), 3);
+        assert!(free.sketch_entities.is_empty());
+        let mut ribbed = design();
+        ribbed.features.push(whole_sketch_rib(sketch()));
+        let (entities, _) = leave_out(&mut ribbed, &helpers);
+        assert!(entities.is_empty());
+        assert_eq!(ribbed.sketch_entities.len(), 3);
+    }
+
+    /// A rib, a sweep, a sheet metal flange and an operation with a thin
+    /// wall or a sheet result take open curves; a solid extrude and a hole
+    /// do not.
+    #[test]
+    fn open_profile_operations_take_the_curves_of_a_whole_sketch() {
+        let body = |kind: &str| cadmpeg_core::json!({"kind": "extrude", "value": {"output": {"body": {"kind": kind}}}});
+        assert!(takes_open_curves("extrude", &body("thin")));
+        assert!(takes_open_curves("extrude", &body("sheet")));
+        assert!(!takes_open_curves("extrude", &body("solid")));
+        for kind in ["rib", "sweep", "sheet_metal"] {
+            assert!(takes_open_curves(kind, &body("solid")), "{kind}");
+        }
+        assert!(!takes_open_curves("hole", &body("solid")));
     }
 }

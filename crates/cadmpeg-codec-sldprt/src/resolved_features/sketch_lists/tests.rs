@@ -1223,7 +1223,7 @@ fn helper(payload: &[u8], offset: usize) -> Option<Helper> {
 }
 
 #[test]
-fn helper_records_are_open_points_and_helper_point_types() {
+fn helper_records_are_open_records_and_helper_point_types() {
     let mut sample = sample();
     assert_eq!(helper(&sample.payload, sample.points[1]), None);
     assert_eq!(helper(&sample.payload, sample.line), None);
@@ -1245,10 +1245,27 @@ fn helper_records_are_open_points_and_helper_point_types() {
         Some(Helper::Stated)
     );
     sample.payload[sample.line + 37] = 5;
+    assert_eq!(helper(&sample.payload, sample.line), Some(Helper::Stated));
+    sample.payload[sample.line + 37] = 13;
+    assert_eq!(helper(&sample.payload, sample.line), Some(Helper::Stated));
+    sample.payload[sample.line + 37] = 12;
     assert_eq!(helper(&sample.payload, sample.line), None);
-    sample.payload[sample.circle + 37] = 5;
-    assert_eq!(helper(&sample.payload, sample.circle), None);
+    sample.payload[sample.line + 37] = 69;
+    assert_eq!(helper(&sample.payload, sample.line), None);
+    sample.payload[sample.arc + 37] = 5;
+    assert_eq!(helper(&sample.payload, sample.arc), Some(Helper::Stated));
+    sample.payload[sample.circle + 37] = 1;
+    assert_eq!(helper(&sample.payload, sample.circle), Some(Helper::Stated));
     assert_eq!(helper(&sample.payload, 0), None);
+}
+
+/// A spline record whose selector has bit 0 set gives its own curve and is
+/// no helper.
+#[test]
+fn a_spline_record_with_selector_bit_0_is_no_helper() {
+    let (mut payload, _, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 0);
+    payload[record + 37] = 5;
+    assert_eq!(helper(&payload, record), None);
 }
 
 #[test]
