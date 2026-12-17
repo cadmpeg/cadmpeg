@@ -197,15 +197,16 @@ Ordinal values are unique across both forms. Each ordinal identifies the topolog
 feature at that position. Ordinal `n + 1` identifies the state after feature
 `n`. An indexed response contains a `bodies` array. Body, face, edge and
 vertex IDs bind selections within that state. Body properties can carry a
-part name. A created part binds a final body through a unique name claim
-between adjacent rollback states.
+part name. A creator owns the body IDs added between adjacent rollback states. These IDs
+select the final rollback names that bind unique STEP bodies. A unique name
+claim supplies the fallback when the final rollback has no matching ID.
 
 A body-details rollback index that the decoder cannot read charges
 `record.malformed`; features that need rollback topology keep the final STEP
 geometry. An edge whose geometry the decoder cannot sample charges
 `topology.edge-geometry-unsampled`, and the decoder omits that sample. When a
 Part Studio has more than one final body and at least one active `NEW` creator
-of type `extrude`, `revolve` or `sweep`, incomplete body name bindings charge
+of type `extrude`, `revolve` or `sweep`, incomplete body bindings charge
 `history.part-not-matched`. The unbound parts keep no part identity or colour.
 With an active `importDerived` feature, a mapped active `NEW` extrusion or
 revolution that creates one named rollback body charges
