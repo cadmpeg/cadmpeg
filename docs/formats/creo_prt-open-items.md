@@ -682,6 +682,12 @@ relation types `9`, `10`, `12`, `13`, `21`, `22`, `25`, `26`, `38`, and other
 unassigned types when no complete incidence interpretation supplies a neutral
 constraint?
 
+**Need.** Save a section distance dimension with no `dim_ref` item, then
+with two non-null reference items. Change only the measured entity and compare
+`dim_ref`, saved-section identifiers, `order_table`, and relation operands.
+The one-item sense-4 form binds through the saved entity and order table;
+these no-reference and two-item forms still require their complete binding rule.
+
 **Known.** `creo_prt.md` §5 "Build the B-rep half-edge graph from the `crv_array` suffixes. A single-loop face has an outer" through `creo_prt.md` §5 "A positive-ratio elliptical cone uses local frame coordinates" define the recognized linear, radius, incidence, and entity-geometry relations. Complete `eqtn_arr` function-0, function-2, function-3, and function-35 rows define radial endpoint, scalar equality, unsigned coordinate distance, radius binding, and point-on-line equations when their positional row grammars are complete.
 The supported type-six relation form has sign `1`,
 `a=[first_point,second_point,0,1]`, `b=[center_point,0,0,0]`, and a complete
@@ -715,7 +721,7 @@ ordinate when the selected ordinates differ and all other point identities and
 coordinates are complete and unambiguous. Other function-10 forms remain
 native.
 
-**Need.** We must know each equation to solve the section geometry.
+
 
 ### SP-05. Type-1 direction selectors
 

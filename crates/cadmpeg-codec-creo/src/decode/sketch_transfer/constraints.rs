@@ -1543,6 +1543,78 @@ fn linear_constraint_contradicts(
         .is_some_and(|(first, second)| linear_binding_contradicts(value, first, second, axis))
 }
 
+fn single_dimension_reference(
+    dimension: &crate::feature::definitions::FeatureDimension,
+) -> Option<u32> {
+    let table = dimension.references.as_ref()?;
+    (usize::try_from(table.declared_count).ok()? == table.rows.len()).then_some(())?;
+    let row = crate::decode::uniqueness::exactly_one(
+        table.rows.iter().filter(|row| row.item_id.is_some()),
+    )?;
+    (row.sense == Some(4)).then_some(())?;
+    row.item_id
+}
+
+fn reference_distance_constraint(
+    definition: &crate::feature::definitions::FeatureDefinition,
+    sketch: &SketchId,
+    item_id: u32,
+    value: f64,
+    parameter: ParameterId,
+    coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
+) -> Option<SectionRelationKind> {
+    let external_id = definition.order_table.as_ref()?.external_id(item_id)?;
+    let saved = super::loci::section_saved_entity(definition, external_id)?;
+    let endpoints = match saved {
+        crate::feature::definitions::FeatureSavedEntity::Line(line) => line.endpoints,
+        crate::feature::definitions::FeatureSavedEntity::Arc(arc) => arc.endpoints,
+        _ => return None,
+    };
+    let [[Some(x1), Some(y1), _], [Some(x2), Some(y2), _]] = endpoints else {
+        return None;
+    };
+    let segment = unique_decoded_section_segment(definition, external_id)?;
+    let [first_id, second_id]: [u32; 2] = segment.point_ids().as_slice().try_into().ok()?;
+    let [Some(u1), Some(v1)] = *coordinates.get(&first_id)? else {
+        return None;
+    };
+    let [Some(u2), Some(v2)] = *coordinates.get(&second_id)? else {
+        return None;
+    };
+    let axis = if !linear_binding_contradicts(value, [x1, y1], [x2, y2], None) {
+        None
+    } else {
+        Some(crate::decode::uniqueness::exactly_one(
+            [SectionAxis::U, SectionAxis::V]
+                .into_iter()
+                .filter(|axis| !linear_binding_contradicts(value, [x1, y1], [x2, y2], Some(*axis))),
+        )?)
+    };
+    if linear_binding_contradicts(value, [u1, v1], [u2, v2], axis) {
+        return None;
+    }
+    let entity = sketch_entity_id(sketch, external_id)?;
+    let first = SectionLocus::Start(entity.clone());
+    let second = SectionLocus::End(entity);
+    Some(match axis {
+        None => SectionRelationKind::DistanceLoci {
+            first,
+            second,
+            parameter,
+        },
+        Some(SectionAxis::U) => SectionRelationKind::HorizontalDistance {
+            first,
+            second,
+            parameter,
+        },
+        Some(SectionAxis::V) => SectionRelationKind::VerticalDistance {
+            first,
+            second,
+            parameter,
+        },
+    })
+}
+
 pub(in super::super) fn section_dimension_constraints_with_losses(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,
@@ -1851,7 +1923,7 @@ pub(in super::super) fn section_dimension_constraints_with_losses(
                 if coordinate_refusal.is_some() {
                     return None;
                 }
-                let contradicts = typed.as_ref().zip(dimension.as_ref()).is_some_and(
+                let mut contradicts = typed.as_ref().zip(dimension.as_ref()).is_some_and(
                     |(typed, (dimension, _))| {
                         dimension.value.resolved().is_some_and(|value| {
                             linear_constraint_contradicts(
@@ -1865,6 +1937,41 @@ pub(in super::super) fn section_dimension_constraints_with_losses(
                         })
                     },
                 );
+                let mut typed = typed;
+                if (contradicts || typed.is_none())
+                    && unique_relation_id
+                    && relation.relation_type == 0
+                    && matches!(relation.sign, 0 | 1 | 0xf6)
+                {
+                    if let Some((dimension, parameter)) = dimension.as_ref() {
+                        if let Some(item_id) = single_dimension_reference(dimension) {
+                            typed = dimension.value.resolved().and_then(|value| {
+                                reference_distance_constraint(
+                                    definition,
+                                    sketch,
+                                    item_id,
+                                    value,
+                                    parameter.clone(),
+                                    &resolved_coordinates,
+                                )
+                            });
+                            let mut referenced_relation = relation.clone();
+                            referenced_relation.operand_vectors = None;
+                            contradicts = typed.as_ref().is_none_or(|typed| {
+                                dimension.value.resolved().is_none_or(|value| {
+                                    linear_constraint_contradicts(
+                                        typed,
+                                        definition,
+                                        sketch,
+                                        &referenced_relation,
+                                        &resolved_coordinates,
+                                        value,
+                                    )
+                                })
+                            });
+                        }
+                    }
+                }
                 let typed = if contradicts { None } else { typed };
                 let mut constraint_definition = match typed {
                     Some(typed) => typed,
@@ -1930,6 +2037,186 @@ mod tests {
     use cadmpeg_ir::design::ids::ParameterId;
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use std::collections::BTreeSet;
+
+    fn reference_fixture(value: f64, item: u32) -> crate::feature::definitions::FeatureDefinition {
+        use crate::feature::definitions::*;
+        let bytes = b"feat_defs_1\0dimtab_ptr\0\xf3\xf8\x01\xf7\x58\xfb\xe2\
+            \xe0\x01type\0\x01\xe0\x02value\0\x46\x08\0\0\0\0\0\0\
+            \xe0\x01direct\0\x00\xe0\x02aux_value\0\x18\xe0\x01ext_id\0\x02\
+            dim_ref\0\xf1\xf8\x01\xf7\x60\xfb\xe2\
+            \xe0\x01item_id\0\x07\xe0\x01sense\0\x04\
+            \xe0\x01point\0\xf8\x02\xf6\xf6\xf3\xf7\x58\xe2";
+        let mut definition = definitions(bytes).expect("synthetic bytes").remove(0);
+        let dimension = definition
+            .dimensions
+            .as_mut()
+            .expect("dimension")
+            .rows
+            .first_mut()
+            .expect("row");
+        dimension.value = DimensionValue::Resolved(value);
+        dimension
+            .references
+            .as_mut()
+            .expect("references")
+            .rows
+            .first_mut()
+            .expect("reference")
+            .item_id = Some(item);
+        definition.order_table = Some(FeatureOrderTable {
+            declared_count: 1,
+            has_prototype: false,
+            entity_ref: None,
+            rows: vec![FeatureOrderRow {
+                internal_id: 7,
+                external_id: 42,
+                bitmask: 0,
+                offset: 0,
+            }],
+            offset: 0,
+        });
+        definition.saved_section = Some(FeatureSavedSection {
+            entities: vec![FeatureSavedEntity::Line(FeatureSavedLine {
+                entity_id: 7,
+                references: vec![],
+                attributes: vec![],
+                endpoints: [[Some(0.0); 3], [Some(3.0), Some(4.0), Some(0.0)]],
+                body: vec![],
+                offset: 0,
+            })],
+            offset: 0,
+        });
+        definition.segments = Some(FeatureSegmentTable {
+            declared_count: 1,
+            has_elided_prototype: false,
+            entity_ref: None,
+            rows: [crate::feature::segment_rows::SegmentRow::Ordinary(
+                FeatureSegment {
+                    kind: FeatureSegmentKind::Line([10, 11]),
+                    directions: [None; 3],
+                    center_id: None,
+                    arc_orientation: None,
+                    vertical_horizontal: None,
+                    radius_ref: None,
+                    radius2_ref: None,
+                    external_id: 42,
+                    body: vec![],
+                    offset: 0,
+                },
+            )]
+            .into_iter()
+            .collect(),
+            offset: 0,
+        });
+        definition.variables = Some(FeatureVariableTable {
+            declared_count: 4,
+            entity_ref: None,
+            rows_end: 0,
+            offset: 0,
+            rows: [
+                (10, VariableType::U, 0.0),
+                (10, VariableType::V, 0.0),
+                (11, VariableType::U, 3.0),
+                (11, VariableType::V, 4.0),
+            ]
+            .into_iter()
+            .map(|(key, variable_type, value)| FeatureVariableRow {
+                variable_type,
+                key,
+                value: ScalarLane::Value(value),
+                value_body: vec![],
+                guess: ScalarLane::Undefined,
+                guess_body: vec![],
+                known: Some(0),
+                homogeneity: Some(1),
+                uvar_id: None,
+                offset: 0,
+            })
+            .collect(),
+        });
+        definition.relations = Some(FeatureRelationTable {
+            declared_count: 3,
+            entity_ref: None,
+            rows_end: None,
+            offset: 0,
+            rows: vec![FeatureRelation {
+                relation_id: 1,
+                used: 1,
+                operands: vec![],
+                operand_vectors: None,
+                sign: 1,
+                dimension_id: 0,
+                relation_type: 0,
+                body: vec![],
+                offset: 0,
+            }],
+            skamps: None,
+            triples: None,
+        });
+        definition
+    }
+
+    #[test]
+    fn saved_reference_distance_binding() {
+        let sketch = SketchId::mint("creo:model:sketch#1").expect("sketch");
+        let parameter = ParameterId::mint("creo:model:parameter#2").expect("parameter");
+        let coordinates = std::collections::BTreeMap::from([
+            (10, [Some(0.0), Some(0.0)]),
+            (11, [Some(3.0), Some(4.0)]),
+        ]);
+        for (value, item, expected) in [(5.0, 7, true), (8.0, 7, false), (5.0, 9, false)] {
+            let definition = reference_fixture(value, item);
+            let dimension = &definition.dimensions.as_ref().expect("dimensions").rows[0];
+            assert_eq!(super::single_dimension_reference(dimension), Some(item));
+            let constraint = super::reference_distance_constraint(
+                &definition,
+                &sketch,
+                item,
+                value,
+                parameter.clone(),
+                &coordinates,
+            );
+            assert_eq!(constraint.is_some(), expected);
+            let arena = cadmpeg_core::decode::DecodeArena::new();
+            let policy = cadmpeg_core::decode::DecodePolicy::default();
+            let (ctx, _) =
+                cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
+                    .expect("context");
+            let mut losses = Vec::new();
+            let rows = super::section_dimension_constraints_with_losses(
+                &ctx,
+                &definition,
+                &sketch,
+                &mut losses,
+            )
+            .expect("constraints");
+            assert_eq!(rows.len(), 1);
+            assert_eq!(
+                matches!(rows[0].0.kind, SectionRelationKind::Native { .. }),
+                !expected
+            );
+            assert_eq!(losses.len(), usize::from(!expected));
+            if let Some(loss) = losses.first() {
+                assert_eq!(
+                    loss.code,
+                    crate::loss::CreoLossCode::SectionDimensionBindingContradiction.kind()
+                );
+            }
+
+            if let Some(SectionRelationKind::DistanceLoci { first, second, .. }) = constraint {
+                assert_eq!(
+                    first,
+                    super::SectionLocus::Start(
+                        super::sketch_entity_id(&sketch, 42).expect("entity")
+                    )
+                );
+                assert_eq!(
+                    second,
+                    super::SectionLocus::End(super::sketch_entity_id(&sketch, 42).expect("entity"))
+                );
+            }
+        }
+    }
 
     #[test]
     fn equation_constraint_collects_one_scalar_equality_row() {

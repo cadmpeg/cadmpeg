@@ -4126,6 +4126,15 @@ encodes one and `e5` and `e6` expand to two and three zero slots respectively.
 The first replay row follows `f1 f7 <entity-ref> e2`; later replay rows use
 `f3 f7 <entity-ref> e2` separators. The nested table returns to its enclosing
 dimension row at `f3 f7 <dimtab-entity-ref> e2`.
+A distance dimension with exactly one non-null `item_id` reference and sense
+`4` names the saved-section entity whose `entity_id` equals `item_id`.
+The complete `order_table` joins this internal identifier to the `segtab`
+external identifier through `int_id` and `ext_id`. Both identifiers and the
+saved entity must be unique. The dimension value selects the endpoint length
+or absolute section-axis difference. The saved endpoints and solved segment
+endpoints must agree with that value. An accepted operand equation retains its existing binding. Otherwise,
+a missing join or a disagreement retains
+the native relation with `section.dimension-binding-contradiction`.
 `value` and `aux_value` are independently bounded scalar bodies. The encoding
 and decoded numeric value of either field do not constrain the other field.
 Every row is a neutral parameter. An undecoded value leaves its expression and
