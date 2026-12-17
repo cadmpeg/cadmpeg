@@ -11,6 +11,8 @@ mod mujoco;
 mod newton;
 mod table;
 
+use std::collections::BTreeSet;
+
 use crate::schema::{attribute, Issues};
 use crate::stage::Prim;
 
@@ -173,6 +175,26 @@ const SOLVERS: &[Solver] = &[
     },
 ];
 
+/// Carried schemas and the API schema that each applies as a built-in.
+const BUILT_IN: &[(&str, &str)] = &[
+    ("MjcEqualityJointAPI", "NewtonMimicAPI"),
+    ("MjcJointAPI", "NewtonJointAPI"),
+    ("NewtonArticulationRootAPI", "PhysicsArticulationRootAPI"),
+];
+
+/// The API schemas applied to `prim`: the authored ones and the built-in
+/// schemas of the carried ones.
+pub(crate) fn applied<'l>(prim: &Prim<'l>) -> BTreeSet<&'l str> {
+    let mut schemas = prim.api_schemas();
+    let built_in: Vec<&'static str> = BUILT_IN
+        .iter()
+        .filter(|(schema, _)| schemas.contains(schema))
+        .map(|(_, built_in)| *built_in)
+        .collect();
+    schemas.extend(built_in);
+    schemas
+}
+
 /// The solver and the holder of carried schema `schema`, without its
 /// instance name.
 fn carried(schema: &str) -> Option<(&'static str, Holder)> {
@@ -236,7 +258,7 @@ pub(crate) fn uncarried(prim: &Prim<'_>, schema: &str) -> Vec<String> {
     let Some(prefix) = namespace(base, instance) else {
         return Vec::new();
     };
-    let applied = prim.api_schemas();
+    let applied = applied(prim);
     prim.property_names()
         .into_iter()
         .filter(|name| name.starts_with(&prefix))

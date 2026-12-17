@@ -1257,7 +1257,7 @@ A relationship of a PhysX schema, such as `physxMimicJoint:*:referenceJoint`, ta
 
 ### 16.9 Newton and MuJoCo schemas
 
-The Newton API schemas state the parameters of the Newton solver, in the namespace `newton:`. The MuJoCo API schemas state the parameters of the MuJoCo solver, in the namespace `mjc:`. A prim can apply more than one schema of a namespace. A property in the namespace belongs to the applied schema that defines it.
+The Newton API schemas state the parameters of the Newton solver, in the namespace `newton:`. The MuJoCo API schemas state the parameters of the MuJoCo solver, in the namespace `mjc:`. A prim can apply more than one schema of a namespace. A property in the namespace belongs to the applied schema that defines it. `NewtonArticulationRootAPI` applies `PhysicsArticulationRootAPI` as a built-in schema, `MjcJointAPI` applies `NewtonJointAPI`, and `MjcEqualityJointAPI` applies `NewtonMimicAPI`: a prim that applies one of these schemas also applies its built-in schema and has the properties of both.
 
 | Schema | Prim | Attributes |
 | --- | --- | --- |

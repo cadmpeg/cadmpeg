@@ -266,3 +266,116 @@ fn newton_and_mujoco_settings_survive_a_write() {
         }
     }
 }
+
+const BUILT_INS: &str = r#"#usda 1.0
+(
+    kilogramsPerUnit = 1
+    metersPerUnit = 0.01
+)
+
+def Xform "Arm" (
+    prepend apiSchemas = ["NewtonArticulationRootAPI"]
+)
+{
+    bool newton:selfCollisionEnabled = 0
+
+    def Xform "Base" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+    }
+
+    def Xform "Upper" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+    }
+
+    def Xform "Lower" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+    }
+
+    def PhysicsRevoluteJoint "Shoulder" (
+        prepend apiSchemas = ["MjcJointAPI"]
+    )
+    {
+        rel physics:body0 = </Arm/Base>
+        rel physics:body1 = </Arm/Upper>
+        uniform double mjc:armature = 0.5
+        float newton:damping = 2
+    }
+
+    def PhysicsRevoluteJoint "Elbow" (
+        prepend apiSchemas = ["MjcEqualityJointAPI"]
+    )
+    {
+        rel physics:body0 = </Arm/Upper>
+        rel physics:body1 = </Arm/Lower>
+        rel newton:mimicJoint = </Arm/Shoulder>
+        float newton:mimicCoef0 = 0
+        float newton:mimicCoef1 = 2
+        uniform double[] mjc:solref = [0.02, 1]
+    }
+}
+"#;
+
+/// `NewtonArticulationRootAPI` applies `PhysicsArticulationRootAPI`: the
+/// prim is an articulation root, and its Newton settings target the
+/// articulation.
+#[test]
+fn a_newton_articulation_root_is_an_articulation() {
+    let result = decode(BUILT_INS);
+    let ir = result.ir();
+    assert_eq!(ir.model.articulations.len(), 1, "{:#?}", ir.model);
+    assert!(matches!(
+        settings_of(ir, "NewtonArticulationRootAPI").target.entity,
+        SolverTarget::Articulation { .. }
+    ));
+    assert_eq!(
+        solver_value(
+            ir,
+            "NewtonArticulationRootAPI",
+            "newton:selfCollisionEnabled"
+        ),
+        Some(SolverValue::Bool { value: false })
+    );
+}
+
+/// `MjcJointAPI` applies `NewtonJointAPI` and `MjcEqualityJointAPI` applies
+/// `NewtonMimicAPI`: the properties of the built-in schemas are read.
+#[test]
+fn the_newton_properties_of_mujoco_joint_schemas_are_read() {
+    let result = decode(BUILT_INS);
+    let ir = result.ir();
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| !loss.message.contains("solver properties")
+                && !loss.message.contains("API schemas")),
+        "{:#?}",
+        result.report().losses
+    );
+    assert!(close(
+        real(solver_value(ir, "MjcJointAPI", "mjc:armature")),
+        50.0
+    ));
+    assert_eq!(settings_of(ir, "NewtonJointAPI").solver, "newton");
+    assert!(solver_value(ir, "NewtonJointAPI", "newton:damping").is_some());
+    let shoulder = crate::ids::joint_feature("/Arm/Shoulder");
+    assert!(matches!(
+        solver_value(ir, "NewtonMimicAPI", "newton:mimicJoint"),
+        Some(SolverValue::Targets { targets })
+            if matches!(targets.as_slice(), [target] if matches!(
+                &target.entity,
+                SolverTarget::Joint { joint } if *joint == shoulder
+            ))
+    ));
+    assert!(close(
+        real(solver_value(ir, "NewtonMimicAPI", "newton:mimicCoef1")),
+        2.0
+    ));
+}

@@ -59,7 +59,8 @@ impl super::Builder<'_, '_, '_, '_> {
         target: Option<&SolverTarget>,
         freedom: Option<Freedom>,
     ) {
-        for schema in prim.api_schemas() {
+        let authored = prim.api_schemas();
+        for schema in crate::schema::physx::applied(prim) {
             let (base, _) = crate::schema::physx::split(schema);
             if !crate::schema::physx::holder(base).is_some_and(|holder| holders.contains(&holder)) {
                 continue;
@@ -68,6 +69,11 @@ impl super::Builder<'_, '_, '_, '_> {
                 continue;
             };
             let values = crate::schema::physx::read(prim, schema, freedom, &mut self.issues);
+            // A built-in schema with no authored property states nothing of
+            // its own.
+            if values.is_empty() && !authored.contains(schema) {
+                continue;
+            }
             for name in crate::schema::physx::uncarried(prim, schema) {
                 self.tallies
                     .solver_properties
