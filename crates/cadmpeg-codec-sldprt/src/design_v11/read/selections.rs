@@ -349,6 +349,11 @@ impl Read<'_> {
             crate::resolved_features::scalars::FeatureObjectStarts::new(self.histories, &names);
         let end = starts.end(name.offset, lane.native_payload.len());
         let exact = self.objects.witnessed.exact_profiles;
+        // A stop inside this object has not finished its face references, so
+        // they must not hide the plane-face marker.
+        let stopped_inside = exact
+            .walk_stop(&lane.id)
+            .is_some_and(|stop| (start..end).contains(&stop.at));
 
         if let Some(plane) =
             crate::resolved_features::holes::pointed_plane(exact.planes(&lane.id), start, end)
@@ -394,7 +399,7 @@ impl Read<'_> {
             .iter()
             .filter(|fr| fr.start >= start && fr.end <= end)
             .collect::<Vec<_>>();
-        if !walked_in_range.is_empty() {
+        if !stopped_inside && !walked_in_range.is_empty() {
             if let Some(candidate) = unique_walked_face_candidate(self.histories, &walked_in_range)
             {
                 return Some(candidate);
