@@ -320,6 +320,9 @@ pub(crate) enum SldprtLossCode {
     FeatureDetailCabinetTailUnresolved,
     /// A scale tail states a body list the interval reader leaves unread.
     FeatureScaleBodiesUnread,
+    /// The interval reader reads a scale body list from references that repeat
+    /// one class-tag pair.
+    FeatureScaleBodiesAssumed,
     /// Multiple walked scale objects carry the same name.
     FeatureScaleNameDuplicate,
     FeatureArchiveLayoutAssumed,
@@ -1076,6 +1079,7 @@ impl SldprtLossCode {
             Self::FeatureBoundingBoxBodyListNative => "feature.bounding-box-body-list-native",
             Self::FeatureArchiveLayoutAssumed => "feature.archive-layout-assumed",
             Self::FeatureScaleBodiesUnread => "feature.scale-bodies-unread",
+            Self::FeatureScaleBodiesAssumed => "feature.scale-bodies-assumed",
             Self::FeatureScaleNameDuplicate => "feature.scale-name-duplicate",
             Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
@@ -1485,6 +1489,7 @@ impl SldprtLossCode {
             | Self::FeatureBoundingBoxBodyListNative
             | Self::FeatureArchiveLayoutAssumed
             | Self::FeatureScaleBodiesUnread
+            | Self::FeatureScaleBodiesAssumed
             | Self::FeatureScaleNameDuplicate
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
@@ -1997,6 +2002,7 @@ impl SldprtLossCode {
             | Self::FeatureBoundingBoxBodyListNative
             | Self::FeatureArchiveLayoutAssumed
             | Self::FeatureScaleBodiesUnread
+            | Self::FeatureScaleBodiesAssumed
             | Self::FeatureScaleNameDuplicate
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
@@ -2305,6 +2311,7 @@ mod tests {
                 "feature.bounding-box-body-list-native",
                 "feature.detail-cabinet-tail-unresolved",
                 "feature.scale-bodies-unread",
+                "feature.scale-bodies-assumed",
                 "feature.scale-name-duplicate",
                 "feature.archive-layout-assumed",
                 "feature.blend-edge-generator-unstated",
