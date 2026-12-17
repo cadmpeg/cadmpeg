@@ -770,6 +770,14 @@ pub(crate) fn project(
                     feature.definition.operation = resolved.operation;
                 }
             }
+            losses.extend(states::between::apply_plane_starts(
+                &mut timeline.features,
+                &between.hole_plane_starts,
+                &sketches.records,
+                &sketches.entities,
+                &ir.geometry.faces,
+                &ir.geometry.surfaces,
+            ));
             losses.extend(states::between::blend_edge_geometry_losses(
                 &timeline.features,
                 &between.blend_unavailable,
