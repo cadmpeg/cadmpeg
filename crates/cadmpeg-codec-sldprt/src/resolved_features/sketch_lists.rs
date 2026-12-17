@@ -987,7 +987,8 @@ pub(super) fn record_selector(payload: &[u8], offset: usize) -> Option<u16> {
 /// 42-byte head, where every such record is a marker; a line, arc or circle
 /// record ([`line_or_arc_record`]), listed or after those heads, whose
 /// selector has bit 0 set and no bit but 0, 2 and 3; or a listed point record
-/// of type 2 or 19, or of type 6 or 8 under [`Helper::PointType`]. Another
+/// of type 2 or 19, or of type 6 or 8 under [`Helper::PointType`], or of
+/// selector 0 and point type 0 under [`Helper::SelectorZero`]. Another
 /// curve record, such as a spline, is none. An external record (an
 /// `sgExtEnt_c` at its object pointer) is none. `classes` names the classes
 /// of the lane's archive by index.
@@ -1022,6 +1023,7 @@ pub(crate) fn helper_record(
     match point_type(payload, offset)? {
         2 | 19 => Some(Helper::Stated),
         kind @ (6 | 8) => Some(Helper::PointType(kind)),
+        0 if selector == 0 => Some(Helper::SelectorZero),
         _ => None,
     }
 }
