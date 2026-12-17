@@ -1465,7 +1465,7 @@ impl<'b> Reader<'b> {
         if PROFILE_FAMILY.contains(&&*class) {
             self.ends.insert(at, self.p);
         }
-        if &*class == PLANE_CLASS && !value.get("unsettled").truthy() {
+        if &*class == PLANE_CLASS {
             let feature = value
                 .get("fid")
                 .as_int()

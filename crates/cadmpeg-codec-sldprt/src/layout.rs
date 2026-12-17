@@ -4632,8 +4632,8 @@ pub(crate) mod sketch_dimension_parameter_trailer_before_10000 {
     pub(crate) const OPERAND_COUNT: usize = 22;
     /// Offset of `word` (`u32`, little-endian). Spec §Sketch objects.
     pub(crate) const WORD: usize = 24;
-    /// Offset of `placement_before_9000` (`u16`, little-endian). Spec §Sketch objects.
-    pub(crate) const PLACEMENT_BEFORE_9000: usize = 30;
+    /// Offset of `placement` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const PLACEMENT: usize = 30;
 }
 
 /// Byte offsets for the `mate_list_compact_header` record.

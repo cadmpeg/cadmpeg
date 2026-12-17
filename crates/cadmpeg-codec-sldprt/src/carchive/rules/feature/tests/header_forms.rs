@@ -124,8 +124,8 @@ fn a_compound_parameter_reads_fifteen_values_after_a_one_at_trailer_30() {
 }
 
 /// A parameter below 10000 with two back-references. `at_28` and `at_30` are the u16 at trailer
-/// +28 and +30. `values` f64 follow the trailer, then the two references. Below 9000 the
-/// placement flag is `at_30`; from 9000 to 9999 the decoder reads `at_28`.
+/// +28 and +30. `values` f64 follow the trailer, then the two references. The placement flag is
+/// `at_30`. `at_28` is a separate word.
 fn parameter_with_operands(at_28: u16, at_30: u16, values: usize) -> Vec<u8> {
     let mut bytes = parameter_object(true, 0.025);
     let trailer = bytes.len() - 32;
@@ -168,29 +168,22 @@ fn a_placement_flag_below_9000_needs_its_fifteen_values() {
 }
 
 #[test]
-fn a_parameter_from_9000_reads_the_placement_flag_at_trailer_28() {
+fn a_parameter_from_9000_reads_the_placement_flag_at_trailer_30() {
     let bytes = parameter_with_operands(1, 0, 0);
-    let (result, _) = read_object(&bytes, Some(9000), |r| parameter(r, false));
-    assert!(result.is_err());
-
-    let bytes = parameter_with_operands(1, 0, 15);
     let (result, end) = read_object(&bytes, Some(9000), |r| parameter(r, false));
     let value = result.expect("parameter");
     assert_eq!(end, bytes.len());
-    assert_eq!(value.get("placement").as_list().map(<[_]>::len), Some(15));
-    assert_eq!(value.get("ops").as_list().map(<[_]>::len), Some(2));
-
-    let bare = parameter_with_operands(0, 1, 0);
-    let (result, end) = read_object(&bare, Some(9000), |r| parameter(r, false));
-    let value = result.expect("parameter");
-    assert_eq!(end, bare.len());
     assert_eq!(value.get("placement"), &V::None);
     assert_eq!(value.get("ops").as_list().map(<[_]>::len), Some(2));
 
     let bytes = parameter_with_operands(0, 1, 15);
     let (result, end) = read_object(&bytes, Some(9000), |r| parameter(r, false));
     let value = result.expect("parameter");
-    assert_eq!(value.get("placement"), &V::None);
+    assert_eq!(end, bytes.len());
+    assert_eq!(value.get("placement").as_list().map(<[_]>::len), Some(15));
     assert_eq!(value.get("ops").as_list().map(<[_]>::len), Some(2));
-    assert_eq!(end, bare.len());
+
+    let bytes = parameter_with_operands(0, 1, 0);
+    let (result, _) = read_object(&bytes, Some(9000), |r| parameter(r, false));
+    assert!(result.is_err());
 }

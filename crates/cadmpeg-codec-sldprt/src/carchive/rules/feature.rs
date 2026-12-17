@@ -3448,23 +3448,20 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
     }
     let oid = r.pu32(q)?;
     // Before 10000 the trailer holds two fewer zero bytes before its measure word and two more
-    // after the role, so the count and role stand two bytes earlier. Below 9000 the placement
-    // flag stays at trailer +30, including in a block-container file of 8000. From 9000 it is
-    // the u16 immediately after the role. A missing version uses the later places.
-    let (count_at, role_at) = if before_named_string(r) {
+    // after the role, so the count and role stand two bytes earlier; the placement flag keeps
+    // its place.
+    let (count_at, role_at, placement_at) = if before_named_string(r) {
         (
             trailer_before_10000::OPERAND_COUNT,
             trailer_before_10000::WORD,
+            trailer_before_10000::PLACEMENT,
         )
     } else {
-        (trailer::OPERAND_COUNT + x, trailer::WORD + x)
-    };
-    let placement_at = if ver_or(r, PLACEMENT_WORD_VERSION) < PLACEMENT_WORD_VERSION {
-        trailer_before_10000::PLACEMENT_BEFORE_9000
-    } else if before_named_string(r) {
-        role_at + U32_LEN
-    } else {
-        trailer::PLACEMENT + x
+        (
+            trailer::OPERAND_COUNT + x,
+            trailer::WORD + x,
+            trailer::PLACEMENT + x,
+        )
     };
     if tlen < count_at + U16_LEN {
         return Err(Stop::End(r.p));
@@ -3535,11 +3532,7 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
     ]))
 }
 
-/// The first `swVersion` whose parameter is read with its placement flag right
-/// after its role. Below it, the flag is the u16 at trailer +30.
-const PLACEMENT_WORD_VERSION: u32 = 9000;
-
-/// The f64 values a parameter whose placement flag is `1` writes before its
+/// The f64 values a parameter whose word at +30 is `1` writes before its
 /// operands: a 3x3 rotation and six values.
 const PARAMETER_PLACEMENT_VALUES: usize = 15;
 

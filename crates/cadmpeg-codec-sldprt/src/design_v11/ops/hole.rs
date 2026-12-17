@@ -754,8 +754,9 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
                     }
                     face.hops.first().cloned()
                 }
-                [] => None,
-                _ => return None,
+                // Several stored faces are not themselves the start. The sketch's
+                // plane-face marker can still name one.
+                _ => None,
             };
             let start = match context.read.hole_start_on_sketch(position)? {
                 crate::design_v11::read::selections::HoleStartCandidate::Face { hops, .. }

@@ -371,13 +371,20 @@ impl Read<'_> {
                     refs.push(fr);
                 }
             }
+            // A unique walked face, or a datum plane with no face reference, is
+            // the start. Any other reading of this plane falls through to the
+            // marker after the walk's stop, which a non-unique set must not hide.
             if !refs.is_empty() {
-                return unique_walked_face_candidate(self.histories, &refs);
+                if let Some(candidate) = unique_walked_face_candidate(self.histories, &refs) {
+                    return Some(candidate);
+                }
+            } else if let Some(datum) = plane
+                .feature
+                .and_then(|fid| self.record_of_source(fid))
+                .filter(|record| is_datum_plane_record(record))
+            {
+                return Some(HoleStartCandidate::Datum(datum.id.clone()));
             }
-            let fid = plane.feature?;
-            let datum = self.record_of_source(fid)?;
-            return is_datum_plane_record(datum)
-                .then(|| HoleStartCandidate::Datum(datum.id.clone()));
         }
 
         let is_3d_sketch = position.input_class.as_deref() == Some("mo3DProfileFeature_c")
@@ -388,7 +395,10 @@ impl Read<'_> {
             .filter(|fr| fr.start >= start && fr.end <= end)
             .collect::<Vec<_>>();
         if !walked_in_range.is_empty() {
-            return unique_walked_face_candidate(self.histories, &walked_in_range);
+            if let Some(candidate) = unique_walked_face_candidate(self.histories, &walked_in_range)
+            {
+                return Some(candidate);
+            }
         }
         if is_3d_sketch {
             return None;

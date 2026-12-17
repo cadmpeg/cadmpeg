@@ -17214,7 +17214,7 @@ name = "placement"
 offset = 30
 type = "u16"
 source = "spec"
-anchor = "From `swVersion` 10000 the placement flag is the u16 at trailer +30."
+anchor = "In both forms the little-endian u16 at trailer +30 is the placement flag"
 
 [[record]]
 name = "sketch_dimension_parameter_trailer_before_10000"
@@ -17257,17 +17257,19 @@ type = "u32"
 source = "spec"
 anchor = "the u32 at trailer +24"
 
-[[record.gap]]
+[[record.field]]
+name = "flag"
 offset = 28
-size = 2
-note = "A little-endian u16; below swVersion 9000 it is `0` or `1` and marks no placement, and from 9000 the decoder reads it as the placement flag (EV-44)."
+type = "u16"
+source = "spec"
+anchor = "Before 10000 the u16 at trailer +28 is a separate word"
 
 [[record.field]]
-name = "placement_before_9000"
+name = "placement"
 offset = 30
 type = "u16"
 source = "spec"
-anchor = "In a file whose `swVersion` is below 9000 it is the u16 at trailer +30 as well"
+anchor = "In both forms the little-endian u16 at trailer +30 is the placement flag"
 
 [[record]]
 name = "sketch_external_handle_block_54"

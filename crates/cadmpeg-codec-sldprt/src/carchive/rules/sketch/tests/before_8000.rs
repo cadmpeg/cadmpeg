@@ -387,11 +387,11 @@ fn plane_binds(bytes: &[u8], version: u32) -> (bool, bool) {
 }
 
 #[test]
-fn a_sketch_naming_a_box_plane_below_9000_keeps_no_plane_frame() {
+fn a_sketch_naming_a_box_plane_below_9000_keeps_the_plane_object() {
     for version in [5000, 7000, 8000] {
         assert_eq!(
             plane_binds(&declared_box_plane(false), version),
-            (false, false),
+            (true, true),
             "{version}"
         );
     }

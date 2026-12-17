@@ -6010,9 +6010,6 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
         None
     };
     if let Some(lead) = box_lead {
-        // The point and normal of a box form below 9000 follow a convention that is open (EV-254):
-        // the plane binds no frame.
-        let unsettled = lead == plane_box_9000::LEN;
         r.skip(lead);
         let bx = f64s(r, 4)?;
         let pn = f64s(r, 6)?;
@@ -6033,7 +6030,6 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
                 ("ts", V::from(ts)),
                 ("box", bx),
                 ("plane", pn),
-                ("unsettled", V::from(unsettled)),
             ]));
         }
         let mut z = 0;
@@ -6113,7 +6109,6 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
             ("ts", V::from(ts)),
             ("box", bx),
             ("plane", pn),
-            ("unsettled", V::from(unsettled)),
         ]));
     }
     if r.eq(r.p + 30, &m3())
