@@ -15167,10 +15167,20 @@ type = "bytes[8]"
 source = "spec"
 anchor = "handle pair `c7 cf ff ff c7 cf ff ff`"
 
-[[record.gap]]
+[[record.field]]
+name = "zero_at_8"
 offset = 8
-size = 8
-note = "A zero u32 and a version word or a zero word. The pull does not use these bytes."
+type = "u32"
+source = "spec"
+anchor = "the u32 at +8 is zero"
+value = 0
+
+[[record.field]]
+name = "version_word"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "a version word or a zero word"
 
 [[record.field]]
 name = "bounds"
@@ -15207,10 +15217,36 @@ type = "bytes[8]"
 source = "spec"
 anchor = "handle pair `c7 cf ff ff c7 cf ff ff`"
 
-[[record.gap]]
+[[record.field]]
+name = "zero_at_8"
 offset = 8
-size = 20
-note = "A zero u32, a version word or a zero word, one extra zero u32, and an eight-byte pad. The pull does not use these bytes."
+type = "u32"
+source = "spec"
+anchor = "the u32 at +8 is zero"
+value = 0
+
+[[record.field]]
+name = "version_word"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "a version word or a zero word"
+
+[[record.field]]
+name = "extra_zero"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "the extra u32 at +16 is zero"
+value = 0
+
+[[record.field]]
+name = "pad"
+offset = 20
+type = "bytes[8]"
+source = "spec"
+anchor = "the eight bytes at +20 are zero"
+value = [0, 0, 0, 0, 0, 0, 0, 0]
 
 [[record.field]]
 name = "bounds"
