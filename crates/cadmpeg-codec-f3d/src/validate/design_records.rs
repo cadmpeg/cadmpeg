@@ -597,6 +597,7 @@ pub(super) fn validate_body_bindings(
     let mut binding_offsets = HashSet::new();
     let mut binding_groups =
         std::collections::HashMap::<(&str, u64), Vec<&records::bodies::DesignBodyBinding>>::new();
+    let mut ordinal_maps = std::collections::HashMap::new();
     for binding in &native.design_body_bindings {
         let native_stream = design_stream(binding.id());
         let source_outside_fragment = ctx.ir.fragment
@@ -610,26 +611,51 @@ pub(super) fn validate_body_bindings(
                 entity: Some(binding.id().to_owned()), related: Vec::new(),
                 message: "skipped f3d.body_binding_source_resolution: source BREP keys are outside this fragment".into() });
         }
+        let has_named_source = native.body_native_keys.iter().any(|key| {
+            ids::same_native_occurrence(key.source_namespace.as_str(), binding.id())
+                && key.source_brep.as_deref() == Some(binding.blob_name())
+        });
+        let source_keys = native.body_native_keys.iter().filter(|key| {
+            ids::same_native_occurrence(key.source_namespace.as_str(), binding.id())
+                && if has_named_source {
+                    key.source_brep.as_deref() == Some(binding.blob_name())
+                } else {
+                    key.source_brep.is_none()
+                }
+        });
+        let ordinals = if source_outside_fragment {
+            false
+        } else if let Some(ordinals) = ordinal_maps.get(&(native_stream, binding.blob_name())) {
+            *ordinals
+        } else {
+            let selectors = native
+                .design_body_bindings
+                .iter()
+                .filter(|other| {
+                    design_stream(other.id()) == native_stream
+                        && other.blob_name() == binding.blob_name()
+                })
+                .map(|other| other.asm_body_key)
+                .collect::<std::collections::BTreeSet<_>>();
+            let ordinals =
+                match crate::brep::body_map_reads_ordinals(source_keys.clone(), &selectors) {
+                    Ok(ordinals) => ordinals,
+                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                    Err(_) => false,
+                };
+            ordinal_maps.insert((native_stream, binding.blob_name()), ordinals);
+            ordinals
+        };
         let resolved_valid = if source_outside_fragment {
             true
         } else if let Some(body) = &binding.body {
-            let has_named_source = native.body_native_keys.iter().any(|key| {
-                ids::same_native_occurrence(key.source_namespace.as_str(), binding.id())
-                    && key.source_brep.as_deref() == Some(binding.blob_name())
-            });
-            let source_keys = native.body_native_keys.iter().filter(|key| {
-                ids::same_native_occurrence(key.source_namespace.as_str(), binding.id())
-                    && if has_named_source {
-                        key.source_brep.as_deref() == Some(binding.blob_name())
-                    } else {
-                        key.source_brep.is_none()
-                    }
-            });
-            match crate::brep::resolve_body_selector(source_keys, binding.asm_body_key) {
+            match crate::brep::resolve_map_selector(source_keys, binding.asm_body_key, ordinals) {
                 Ok(Some(resolved)) => resolved == body,
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Ok(None) | Err(_) => false,
             }
+        } else if binding.history_only && ordinals {
+            true
         } else if binding.history_only {
             !native.body_native_keys.iter().any(|key| {
                 ids::same_native_occurrence(key.source_namespace.as_str(), binding.id())

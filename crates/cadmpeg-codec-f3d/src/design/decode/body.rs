@@ -1241,6 +1241,20 @@ fn is_brep_blob_basename(value: &str) -> bool {
         && !value.contains(['/', '\\'])
 }
 
+/// The body keys of `blob`: those that name it, or, for keys that name no
+/// blob, those of the active blob.
+fn blob_body_keys<'a>(
+    body_keys: &'a [BodyNativeKey],
+    active_basename: Option<&'a str>,
+    blob: &'a str,
+) -> impl Iterator<Item = &'a BodyNativeKey> + Clone + 'a {
+    body_keys.iter().filter(move |key| {
+        key.source_brep
+            .as_deref()
+            .map_or_else(|| active_basename == Some(blob), |source| source == blob)
+    })
+}
+
 /// Decode every ordered Design BREP body-map pair and resolve each pair in its
 /// named blob's body-selector namespace.
 pub(crate) fn decode_design_body_bindings(
@@ -1276,19 +1290,34 @@ pub(crate) fn decode_design_body_bindings(
             }
             None => std::collections::HashMap::new(),
         };
-        for record in selected_body_map_records(bytes, &metadata)? {
+        let records = selected_body_map_records(bytes, &metadata)?;
+        let mut selectors_by_blob =
+            std::collections::BTreeMap::<&str, std::collections::BTreeSet<u64>>::new();
+        for record in &records {
+            selectors_by_blob
+                .entry(record.blob_name.as_str())
+                .or_default()
+                .extend(record.bindings.iter().map(|binding| binding.asm_key));
+        }
+        let mut ordinal_blobs = std::collections::BTreeSet::new();
+        for (blob, selectors) in &selectors_by_blob {
+            if crate::brep::body_map_reads_ordinals(
+                blob_body_keys(body_keys, active_basename, blob),
+                selectors,
+            )? {
+                ordinal_blobs.insert(*blob);
+            }
+        }
+        for record in &records {
             let pair_count = u32::try_from(record.bindings.len())
                 .map_err(|_| CodecError::malformed("F3D Design body map exceeds u32::MAX pairs"))?;
             let mut source_bodies = Vec::new();
             if pair_count != 0 {
-                for key in body_keys.iter().filter(|key| {
-                    key.source_brep.as_deref().map_or_else(
-                        || active_basename == Some(record.blob_name.as_str()),
-                        |source| source == record.blob_name,
-                    )
-                }) {
-                    source_bodies.push(key);
-                }
+                source_bodies.extend(blob_body_keys(
+                    body_keys,
+                    active_basename,
+                    &record.blob_name,
+                ));
             }
             for (ordinal, binding) in (0..pair_count).zip(&record.bindings) {
                 let owner = memberships.owners.get(&binding.entity_suffix);
@@ -1305,9 +1334,10 @@ pub(crate) fn decode_design_body_bindings(
                 let body = if history_only {
                     None
                 } else {
-                    crate::brep::resolve_body_selector(
+                    crate::brep::resolve_map_selector(
                         source_bodies.iter().copied(),
                         binding.asm_key,
+                        ordinal_blobs.contains(record.blob_name.as_str()),
                     )?
                 };
                 let id = design_record_id(

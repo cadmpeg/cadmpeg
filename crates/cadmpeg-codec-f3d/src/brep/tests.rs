@@ -386,6 +386,7 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
             },
         ],
         sketch_region_bodies_omitted: 0,
+        ordinal_body_maps: 0,
     };
 
     with_context(|ctx| brep.retain_body_keys(ctx, &HashSet::from([10])))
@@ -519,6 +520,47 @@ fn design_body_selectors_prefer_exact_keys_then_fall_back_to_ordinals() {
             0
         )])
     );
+}
+
+fn keyed(ordinal: u32, key: u64) -> BodyNativeKey {
+    BodyNativeKey {
+        source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
+            crate::ids::ID_FORMAT,
+        ),
+        body: BodyId::mint(format!("f3d:brep:entity#{ordinal}")).expect("identity grammar"),
+        record_index: ordinal,
+        body_ordinal: ordinal,
+        source_brep: Some("BREP.source.smb".into()),
+        asm_body_key: Some(key),
+    }
+}
+
+#[test]
+fn a_body_map_reads_ordinals_only_when_keys_name_a_body_twice_and_ordinals_name_each_once() {
+    let keys = [keyed(0, 1), keyed(1, 5), keyed(2, 9)];
+    let reads = |keys: &[BodyNativeKey], selectors: &[u64]| {
+        super::body_map_reads_ordinals(keys.iter(), &selectors.iter().copied().collect())
+            .expect("selectors resolve")
+    };
+    assert!(reads(&keys, &[0, 1, 2]));
+    assert!(!reads(&keys, &[0, 1, 7]));
+    assert!(!reads(&keys, &[0, 1]));
+    assert!(!reads(&keys, &[0, 2]));
+    assert!(!reads(&[keyed(0, 1), keyed(1, 0), keyed(2, 2)], &[0, 1, 2]));
+    assert!(!reads(&[keyed(1, 2), keyed(2, 5), keyed(3, 9)], &[1, 2, 3]));
+}
+
+#[test]
+fn an_ordinal_body_map_resolves_each_selector_by_ordinal_alone() {
+    let keys = [keyed(0, 1), keyed(1, 5), keyed(2, 9)];
+    let resolve = |selector, ordinals| {
+        super::resolve_map_selector(keys.iter(), selector, ordinals)
+            .expect("selector resolves")
+            .map(BodyId::as_str)
+    };
+    assert_eq!(resolve(1, true), Some("f3d:brep:entity#1"));
+    assert_eq!(resolve(1, false), Some("f3d:brep:entity#0"));
+    assert_eq!(resolve(5, true), None);
 }
 
 #[test]

@@ -6,6 +6,7 @@ mod align;
 mod archive_session;
 mod archive_states;
 mod attribute_colors;
+mod body_map_selectors;
 mod body_reference_tails;
 mod cam;
 mod cc0_controller;

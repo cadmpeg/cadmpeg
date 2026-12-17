@@ -2995,7 +2995,13 @@ fn decode_scanned_document<'a>(
         let all_body_visibility = crate::design::decode::body::decode_all_body_visibility(scan)?;
         let mut selected_body_keys =
             std::collections::HashMap::<String, std::collections::HashSet<u64>>::new();
+        let mut map_selectors =
+            std::collections::HashMap::<String, std::collections::BTreeSet<u64>>::new();
         for binding in &unbound_body_bindings {
+            map_selectors
+                .entry(binding.blob_name().to_owned())
+                .or_default()
+                .insert(binding.asm_body_key);
             if binding.history_only {
                 selected_body_keys
                     .entry(binding.blob_name().to_owned())
@@ -3010,6 +3016,7 @@ fn decode_scanned_document<'a>(
         }
         let selected = SelectedBreps {
             selected_body_keys,
+            map_selectors,
             all_body_visibility,
             qualify_ids,
             only_history_bodies,
@@ -4618,6 +4625,9 @@ struct ModelStream {
 #[cfg_attr(test, derive(Default))]
 struct SelectedBreps {
     selected_body_keys: std::collections::HashMap<String, std::collections::HashSet<u64>>,
+    /// Every selector of the Design body maps of each blob, history-only
+    /// pairs included.
+    map_selectors: std::collections::HashMap<String, std::collections::BTreeSet<u64>>,
     all_body_visibility: std::collections::HashMap<
         (String, u64),
         crate::design::decode::body::DecodedBodyVisibility,
@@ -4654,6 +4664,7 @@ impl SelectedBreps {
     ) -> Result<ModelStream, CodecError> {
         let Self {
             selected_body_keys,
+            map_selectors,
             all_body_visibility,
             qualify_ids,
             only_history_bodies,
@@ -4699,6 +4710,12 @@ impl SelectedBreps {
                 .get(blob_name)
                 .map_or(0, std::collections::HashSet::len),
         )?;
+        if let Some(selectors) = map_selectors.get(blob_name) {
+            part.ordinal_body_maps = usize::from(crate::brep::body_map_reads_ordinals(
+                part.asm.body_native_keys.iter(),
+                selectors,
+            )?);
+        }
         let no_bodies = part.sketch_region_bodies_omitted != 0 && part.asm.bodies.is_empty();
         let holds_geometry = !part.asm.surfaces.is_empty()
             || !part.asm.points.is_empty()
@@ -4878,6 +4895,7 @@ fn build_geometry_ir(
         persistent_subentity_tags,
         creation_timestamps,
         sketch_region_bodies_omitted: _,
+        ordinal_body_maps: _,
     } = brep;
     let (namespace, remainder) = transfer_into_ir(ctx, &mut ir, cadmpeg_ir::codec_id!("f3d"), asm)?;
     let mut native = F3dNative::load_inner(ctx, namespace)?;
@@ -5017,6 +5035,16 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
             format_args!(
                 "{} sketch-region body record(s) of a keyless BREP blob are not model bodies and stay in the BREP stream.",
                 decoded.sketch_region_bodies_omitted
+            ),
+        );
+    }
+    if decoded.ordinal_body_maps > 0 {
+        push_loss_vec(
+            &mut losses,
+            F3dLossCode::BodyMapSelectorsOrdinalAssumed,
+            format_args!(
+                "{} Design body map(s) name a body twice when their selectors are read as ASM body keys; their selectors are read as the zero-based ordinals of the blob's bodies.",
+                decoded.ordinal_body_maps
             ),
         );
     }

@@ -16,7 +16,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::BodyId;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub(crate) mod graph_ops;
 
@@ -45,6 +45,9 @@ pub(crate) struct Brep {
     /// Sketch-region bodies removed from keyless blobs.
     #[serde(skip)]
     pub(crate) sketch_region_bodies_omitted: usize,
+    /// Design body maps whose selectors name this graph's bodies by ordinal.
+    #[serde(skip)]
+    pub(crate) ordinal_body_maps: usize,
 }
 
 impl Brep {
@@ -75,6 +78,7 @@ impl Brep {
             persistent_subentity_tags,
             creation_timestamps,
             sketch_region_bodies_omitted: 0,
+            ordinal_body_maps: 0,
         })
     }
 
@@ -102,14 +106,19 @@ impl Brep {
 
     /// Resolve the Design selectors present for this blob. An exact native
     /// body key has precedence. A selector absent from the native-key domain
-    /// selects the body with the same zero-based ordinal.
+    /// selects the body with the same zero-based ordinal. A blob whose body
+    /// map reads as ordinals resolves each selector by ordinal alone.
     pub(crate) fn body_selectors_for(
         &self,
         selectors: &HashSet<u64>,
     ) -> Result<HashMap<BodyId, u64>, cadmpeg_core::CodecError> {
         let mut resolved = HashMap::new();
         for selector in selectors {
-            let Some(body) = resolve_body_selector(self.asm.body_native_keys.iter(), *selector)?
+            let Some(body) = resolve_map_selector(
+                self.asm.body_native_keys.iter(),
+                *selector,
+                self.ordinal_body_maps != 0,
+            )?
             else {
                 continue;
             };
@@ -126,6 +135,7 @@ impl Brep {
     /// Append a disjoint, already-qualified BREP graph.
     pub(crate) fn append(&mut self, other: Self) {
         self.sketch_region_bodies_omitted += other.sketch_region_bodies_omitted;
+        self.ordinal_body_maps += other.ordinal_body_maps;
         let mut asm = other.asm;
         macro_rules! append_vecs {
             ($($field:ident),+ $(,)?) => {
@@ -324,6 +334,57 @@ pub(crate) fn decode_history_with_subtypes(
         crate::ids::ID_FORMAT,
         subtypes,
     )?)
+}
+
+/// Whether the selectors of a blob's Design body maps name its bodies by
+/// ordinal: the key-first reading names one body twice, and the selectors are
+/// exactly the zero-based ordinals of the blob's bodies.
+pub(crate) fn body_map_reads_ordinals<'a>(
+    body_keys: impl Iterator<Item = &'a BodyNativeKey> + Clone,
+    selectors: &BTreeSet<u64>,
+) -> Result<bool, CodecError> {
+    let mut named = HashSet::new();
+    let mut twice = false;
+    for selector in selectors {
+        if let Some(body) = resolve_body_selector(body_keys.clone(), *selector)? {
+            twice |= !named.insert(body);
+        }
+    }
+    if !twice {
+        return Ok(false);
+    }
+    let mut ordinals = BTreeSet::new();
+    for key in body_keys {
+        if !ordinals.insert(u64::from(key.body_ordinal)) {
+            return Ok(false);
+        }
+    }
+    Ok(ordinals == *selectors
+        && u64::try_from(ordinals.len()).is_ok_and(|len| ordinals.iter().copied().eq(0..len)))
+}
+
+/// Resolve one Design body selector of a body map that reads either key first
+/// or, when `ordinals`, by zero-based body ordinal alone.
+pub(crate) fn resolve_map_selector<'a>(
+    body_keys: impl Iterator<Item = &'a BodyNativeKey> + Clone,
+    selector: u64,
+    ordinals: bool,
+) -> Result<Option<&'a BodyId>, CodecError> {
+    if !ordinals {
+        return resolve_body_selector(body_keys, selector);
+    }
+    let mut matched = None;
+    for body in body_keys {
+        if u64::from(body.body_ordinal) == selector {
+            if matched.is_some() {
+                return Err(CodecError::malformed(format_args!(
+                    "F3D body selector {selector} matches multiple body ordinals"
+                )));
+            }
+            matched = Some(&body.body);
+        }
+    }
+    Ok(matched)
 }
 
 /// Resolve one Design body selector within one BREP blob. Exact native keys
