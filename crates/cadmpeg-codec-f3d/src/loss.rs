@@ -64,6 +64,9 @@ pub(crate) enum F3dLossCode {
     ContourSettingsRuleReferenceAssumed,
     ContourRuleFirstRadiusAssumed,
     ContourMaterialScalarFactorAssumed,
+    /// No `AssetSettings` record states the active unit system, and the
+    /// `Custom` system's `modelingLengthName` supplies the display length unit.
+    SettingsLengthUnitCustomAssumed,
     ContourInlineThicknessAssumed,
     ContourDistanceDatabaseUnitAssumed,
     ContourCachedOwnerDistanceAssumed,
@@ -1426,6 +1429,7 @@ impl F3dLossCode {
             Self::ContourMaterialScalarFactorAssumed => {
                 "feature.contour-material-scalar-factor-assumed"
             }
+            Self::SettingsLengthUnitCustomAssumed => "settings.length-unit-custom-assumed",
             Self::ContourInlineThicknessAssumed => "feature.contour-inline-thickness-assumed",
             Self::ContourDistanceDatabaseUnitAssumed => {
                 "feature.contour-distance-database-unit-assumed"
@@ -2387,6 +2391,7 @@ impl F3dLossCode {
             | Self::FeatureShellRemovedFaceUnresolved
             | Self::FeatureFaceRecipePriorFeatureAssumed
             | Self::UnfoldSettingsRuleReferenceAssumed => Severity::Warning,
+            Self::SettingsLengthUnitCustomAssumed => Severity::Warning,
             Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => Severity::Info,
             Self::ScopeOutputOwnerMismatch | Self::ScopeSketchOwnerMismatch => Severity::Warning,
             Self::WriterAppearancePropertiesOmitted => Severity::Warning,
@@ -3057,6 +3062,7 @@ impl F3dLossCode {
             | Self::UnfoldAllBendsFlagAssumed
             | Self::UnfoldMaterialScalarFactorAssumed
             | Self::UnfoldSettingsRuleReferenceAssumed => LossTaxonomy::FeatureHistoryRetained,
+            Self::SettingsLengthUnitCustomAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => {
                 LossTaxonomy::FeatureHistoryRetained
             }
@@ -3804,6 +3810,7 @@ mod tests {
                 "feature.contour-settings-rule-reference-assumed",
                 "feature.contour-rule-first-radius-assumed",
                 "feature.contour-material-scalar-factor-assumed",
+                "settings.length-unit-custom-assumed",
                 "feature.contour-inline-thickness-assumed",
                 "feature.contour-distance-database-unit-assumed",
                 "feature.contour-cached-owner-distance-assumed",

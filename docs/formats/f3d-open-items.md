@@ -1235,9 +1235,9 @@ option `2`, and side extents `[1, 0]`.
 
 **Question.** Which record is the `AssetSettings` record of a Design stream whose `MetaStream` type table has no row of type `23FD63FB-4EBE-4c85-A42B-5D9809AA3499`, more than one such row, or a row that lists no entity or more than one entity, and what does a stream state whose registered record holds no readable direction pair?
 
-**Known.** `f3d.md` §3.1 "**`AssetSettings` record index.**" gives the registered record. In a stream without a single registration, the decoder reads record 0 when it is the first indexed record or holds the `AssetSettings` key. When the registered record is missing or unreadable and record 0 stores a Z-up or Y-up pair, the decoder states that axis and charges `settings.up-axis-record-zero-assumed`.
+**Known.** `f3d.md` §3.1 "**`AssetSettings` record index.**" gives the registered record. In a stream without a single registration, the decoder reads record 0 when it is the first indexed record or holds the `AssetSettings` key. When the registered record is missing or unreadable and record 0 stores a Z-up or Y-up pair, the decoder states that axis and charges `settings.up-axis-record-zero-assumed`. The decoder reads the display length unit from the unit system that the registered record references, and from record 0 when the registered record references none. When no `AssetSettings` record references a known unit system, the decoder states the `modelingLengthName` of the `Custom` system and charges `settings.length-unit-custom-assumed`.
 
-**Need.** Streams whose type table lists the `AssetSettings` type with no entity or with more than one entity, and streams whose registered record holds no direction pair, compared with the up axis the producer reports.
+**Need.** Streams whose type table lists the `AssetSettings` type with no entity or with more than one entity, streams whose registered record holds no direction pair, and streams in which no `AssetSettings` record references a unit system, compared with the up axis and the display length unit that the producer reports.
 
 ### DR-914. Layout of the OGS display scene
 
