@@ -8,7 +8,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::Body;
 
-use cadmpeg_tessellate::{FaceMesh, Refusal, Tessellator};
+use cadmpeg_tessellate::{FaceBatch, FaceMesh, Refusal};
 
 /// The tessellation of each face that a write has already meshed.
 pub(super) type FaceMeshes = std::collections::BTreeMap<FaceId, Result<FaceMesh, Refusal>>;
@@ -136,7 +136,7 @@ pub(super) type FaceTriangles = (FaceId, std::ops::Range<usize>);
 pub(super) fn mesh(
     body: &Body,
     faces: &[&FaceId],
-    tessellator: &mut Tessellator<'_>,
+    tessellator: &mut FaceBatch<'_, '_>,
     mut meshed: FaceMeshes,
 ) -> (Option<(Tessellation, Vec<FaceTriangles>)>, Vec<String>) {
     let mut ranges = Vec::new();

@@ -96,6 +96,7 @@ fn fixture() -> Value {
         placement: None,
     });
     design.sketches.push(Sketch {
+        loops: Vec::new(),
         id: id("sketch", "profile"),
         owner: id("feature", "sketch"),
         name: None,

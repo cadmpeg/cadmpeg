@@ -576,12 +576,10 @@ fn first_side_faces_share_the_operand_edge(
             operand.resolved_axis,
             expected
                 .filter(|_| *kind == crate::records::feature::scope::DesignFeatureKind::Revolve)
-                .and_then(
-                    |_| crate::records::feature::patterns::DesignAxis::from_parts(
-                        cadmpeg_ir::units::FinitePoint3::new(Point3::new(-5.0, 0.0, 0.0))?,
-                        cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0))?,
-                    )
-                ),
+                .and_then(|_| crate::records::recipes::DesignAxis::from_parts(
+                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(-5.0, 0.0, 0.0))?,
+                    cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0))?,
+                )),
             "{second_token}"
         );
     }

@@ -76,6 +76,9 @@ pub(super) fn project(
     sketches::project(ctx, carriers.sections(), &timeline, &owners, &names, ir)?;
     parameters::omit_measured_display(ir);
     project_scope(ctx, ir, definition, &timeline, &owners, &names)?;
+    losses.extend(flange_loss_notes(
+        timeline.iter().map(|record| &record.operation),
+    ));
     let walls = timeline
         .iter()
         .filter(|record| {
@@ -444,3 +447,31 @@ fn project_feature(
 
 #[cfg(test)]
 mod tests;
+
+/// The loss notes of the flange features among `operations`: every flange
+/// keeps its attachment and dimensional operands unread, and only a flange
+/// whose bend angle was read from a type-10 dimension carries the angle
+/// assumption.
+fn flange_loss_notes<'a>(
+    operations: impl IntoIterator<Item = &'a crate::decode::operation::Operation>,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let (mut flanges, mut angled) = (0_usize, 0_usize);
+    for operation in operations {
+        if let crate::decode::operation::Operation::Flange { angle } = operation {
+            flanges += 1;
+            angled += usize::from(angle.is_some());
+        }
+    }
+    let mut notes = Vec::new();
+    if flanges != 0 {
+        notes.push(crate::loss::CreoLossCode::FeatureFlangeOperandsUnresolved.note(format!(
+            "{flanges} flange feature(s) retain unread attachment, height, radius, relief, datum, and direction operands."
+        )));
+    }
+    if angled != 0 {
+        notes.push(crate::loss::CreoLossCode::FeatureFlangeAngleAssumed.note(format!(
+            "{angled} flange feature(s) read a consensus owner-bound type-10 dimension as bend sweep in degrees."
+        )));
+    }
+    notes
+}

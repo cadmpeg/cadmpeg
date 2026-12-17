@@ -55,7 +55,7 @@ fn tested_parse_legacy_sketch_container_members(
     bytes: &[u8],
     primary_at: usize,
     entity_suffix: u32,
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
 ) -> Option<Vec<crate::records::identity::Located<u32>>> {
     crate::design::decode::sketch::parse_legacy_sketch_container_members(
         bytes,

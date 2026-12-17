@@ -2,7 +2,7 @@
 //! Integer sample counts and limit tests that stay on one side of a cut
 //! when platform libm noise crosses it.
 //!
-//! Adaptive tessellation takes `ceil` and `floor` of ratios, and splits a
+//! Adaptive tessellation takes `ceil` of ratios, and splits a
 //! segment when sag or turn is above a limit. Those functions are
 //! discontinuous at integers. Count ratios snap to a nearby whole number
 //! within [`cadmpeg_ir::compare::FLOAT_TOLERANCE`]. Split tests require sag
@@ -30,24 +30,6 @@ pub(crate) fn ceil_count(x: f64) -> Option<usize> {
         nearest
     } else {
         x.ceil()
-    };
-    truncate_f64_to_usize(count)
-}
-
-/// Largest integer at most `x`, or the nearest integer when `x` is within
-/// [`cadmpeg_ir::compare::FLOAT_TOLERANCE`] of one.
-pub(crate) fn floor_count(x: f64) -> Option<usize> {
-    if !x.is_finite() {
-        return None;
-    }
-    if x <= 0.0 {
-        return Some(0);
-    }
-    let nearest = x.round();
-    let count = if floats_agree(x, nearest) {
-        nearest
-    } else {
-        x.floor()
     };
     truncate_f64_to_usize(count)
 }

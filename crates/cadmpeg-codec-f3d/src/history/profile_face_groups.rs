@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Profile face group cardinality.
 
-use super::cache::SnapshotCache;
 use super::face_boundaries::face_changes_across_state_chain;
 use super::face_operand_history::historical_face_id;
-use super::history_states::{
+use crate::history_records::states::{
     bound_history_state_pair, bound_scope_history, effective_scope_previous_history_state_id,
-    history_state_index, unique_history_state_pair,
+    unique_history_state_pair,
 };
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use std::collections::{HashMap, HashSet};
@@ -20,7 +19,6 @@ pub(super) fn bind_profile_face_group_cardinality(
     scope_histories: &HashMap<String, String>,
     withdrawals: &mut super::fallback_face::Withdrawals,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut state_indexes = SnapshotCache::default();
     for scope in scopes {
         let scoped_history = if scope_histories.contains_key(&scope.id) {
             let Some(history) = bound_scope_history(&scope.id, scope_histories, histories) else {
@@ -78,8 +76,7 @@ pub(super) fn bind_profile_face_group_cardinality(
             let Some((history, state, previous)) = history_pair else {
                 continue;
             };
-            let states = state_indexes.get(history, history_state_index);
-            let changed_faces = face_changes_across_state_chain(state, previous_state_id, states);
+            let changed_faces = face_changes_across_state_chain(history, state, previous_state_id);
             let (Some(topology), Some(changed_faces)) = (history.topology(previous), changed_faces)
             else {
                 continue;
@@ -159,7 +156,7 @@ pub(super) fn profile_face_group_cardinality_candidates(
     changed_faces: &HashSet<i64>,
     member_count: usize,
 ) -> Option<Vec<i64>> {
-    let preceding_faces = super::selection::FamilySlots::new(&topology.faces);
+    let preceding_faces = crate::history_records::FamilySlots::new(&topology.faces);
     let mut faces_by_carrier = HashMap::<i64, Vec<i64>>::new();
     for face in changed_faces
         .iter()

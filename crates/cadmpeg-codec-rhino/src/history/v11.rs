@@ -141,6 +141,7 @@ pub(crate) fn project(
                 None,
                 FeatureOperation::Native {
                     kind: codec_name(&record.command_id.to_string())?,
+                    marker: None,
                     native_options: options.into_map(),
                     source_settings: source_settings(record)?,
                 },
@@ -179,6 +180,7 @@ pub(crate) fn project(
                 pending.name.clone(),
                 FeatureOperation::Native {
                     kind: pending.kind.clone(),
+                    marker: None,
                     native_options,
                     source_settings: NativeOptions::default(),
                 },

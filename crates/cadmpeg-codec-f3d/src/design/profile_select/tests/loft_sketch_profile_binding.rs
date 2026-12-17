@@ -6,7 +6,7 @@ use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::revolutions::Revolution;
 use crate::design::sketches::Sketch;
 use crate::design::sketches::SketchGeometry;
-use crate::ids::neutral_sketch_id;
+use crate::record_ids::neutral_sketch_id;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -157,6 +157,7 @@ fn binding_with_regions(
             (&scopes, &mut revolutions),
         )
         .unwrap()
+        .losses
     });
     let profile = revolutions[0].profile.clone();
     (losses, profile_group, sketch_id, profile, profile_curves)
@@ -217,7 +218,14 @@ fn revolve_unresolved_counted_region_retains_its_source_member() {
     assert_eq!(member.curve_primary_id.get(), 99);
     assert!(member.incidence_flag);
     assert_eq!(member.incidence_values.map(u32::from), [2, 2]);
-    assert!(losses.is_empty());
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.code.local_code())
+            .collect::<Vec<_>>(),
+        ["feature.profile-region-unresolved"],
+        "the group is also the unresolved section of Loft scope 7"
+    );
     assert_eq!(
         profile,
         Some(PlanarProfileRef::sketch_selection(sketch, vec![group.id]).unwrap())
@@ -284,7 +292,14 @@ fn revolve_unresolved_typed_profile_stays_native() {
         profile,
         Some(PlanarProfileRef::sketch_selection(sketch, vec![group.id]).unwrap())
     );
-    assert!(losses.is_empty());
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.code.local_code())
+            .collect::<Vec<_>>(),
+        ["feature.profile-region-unresolved"],
+        "the group is also the unresolved section of Loft scope 7"
+    );
 }
 
 #[test]
@@ -363,7 +378,19 @@ fn loft_curve_region_evidence_retains_selected_loops_and_unresolved_members() {
     ] {
         let (losses, group, _, _, selections) =
             binding_with_regions([0, 0], 93, Some(&loops), role, 1, [0, 1, 1]);
-        assert!(losses.is_empty());
+        let unresolved = losses
+            .iter()
+            .map(|loss| loss.code.local_code())
+            .collect::<Vec<_>>();
+        let absent = loops.iter().any(|(primary, _, _)| *primary == 99);
+        assert_eq!(
+            unresolved,
+            if absent {
+                vec!["feature.profile-region-unresolved"]
+            } else {
+                Vec::new()
+            }
+        );
         let [selection] = selections.as_slice() else {
             panic!("one source selection")
         };

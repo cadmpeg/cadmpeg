@@ -522,6 +522,40 @@ fn design_body_selectors_prefer_exact_keys_then_fall_back_to_ordinals() {
 }
 
 #[test]
+fn design_body_selectors_report_the_smallest_colliding_pair() {
+    let brep = Brep {
+        asm: AsmBrep {
+            body_native_keys: (0..8)
+                .map(|ordinal| BodyNativeKey {
+                    source_namespace:
+                        cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
+                            crate::ids::ID_FORMAT,
+                        ),
+                    body: BodyId::mint(format!("f3d:brep:entity#{ordinal}"))
+                        .expect("identity grammar"),
+                    record_index: ordinal,
+                    body_ordinal: ordinal,
+                    source_brep: Some("BREP.source.smb".into()),
+                    asm_body_key: Some(1000 + u64::from(ordinal)),
+                })
+                .collect(),
+            ..AsmBrep::default()
+        },
+        ..Brep::default()
+    };
+    for _ in 0..8 {
+        let selectors: HashSet<u64> = (0..8).chain(1000..1008).collect();
+        let error = brep.body_selectors_for(&selectors).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("F3D body f3d:brep:entity#0 is selected by both 0 and 1000"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn source_curve_keys_retain_distinct_qualifiers_in_every_payload_form() {
     for qualifier in [0u64, 165, 26302, u64::MAX] {
         let mut forms = vec![vec![

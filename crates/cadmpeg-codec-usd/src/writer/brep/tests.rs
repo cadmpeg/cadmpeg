@@ -67,7 +67,12 @@ fn only_used_vertices_are_numbered_in_first_use_order_per_face() {
         refinement_exhausted: false,
     };
     let prepared = faces.map(|face| (face.clone(), Ok(mesh.clone()))).into();
-    let (body, missing) = super::mesh(&ir.geometry.bodies[0], &faces, &mut tessellator, prepared);
+    let (body, missing) = super::mesh(
+        &ir.geometry.bodies[0],
+        &faces,
+        &mut tessellator.batch(),
+        prepared,
+    );
     assert!(missing.is_empty());
     let (body, ranges) = body.unwrap();
     assert_eq!(ranges, [(faces[0].clone(), 0..2), (faces[1].clone(), 2..4)]);

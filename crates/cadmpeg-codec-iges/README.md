@@ -1,6 +1,6 @@
 # cadmpeg-codec-iges
 
-Reads and writes IGES files (4.0, 5.0, 5.1, 5.2, and 5.3) through [`cadmpeg-ir`][ir].
+`cadmpeg-codec-iges` reads and writes IGES files (4.0, 5.0, 5.1, 5.2, and 5.3) through [`cadmpeg-ir`][ir].
 
 Decodes Fixed ASCII, Compressed ASCII, and Binary representations into `CadIr`, validates the decoded model, accounts for every non-null Directory Entry in a transfer ledger, and writes verified Fixed ASCII output across versions 4.0 through 5.3.
 
@@ -48,6 +48,24 @@ Lengths convert from the Global unit system to millimetres. Directions, ratios, 
 
 ## Encode
 
+```rust,no_run
+use std::fs::File;
+
+use cadmpeg_codec_iges::IgesCodec;
+use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+use cadmpeg_ir::CadIr;
+
+fn write_iges(ir: &CadIr, path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let mut output = File::create(path)?;
+    IgesCodec
+        .plan(
+            EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("iges:5.3-fixed-ascii")),
+        )?
+        .write_to(&mut output)?;
+    Ok(())
+}
+```
+
 `IgesCodec` supports two write paths:
 
 1. **Replay.** An unchanged decoded document with an intact source baseline replays byte for byte, including Compressed ASCII and Binary sources.
@@ -61,8 +79,8 @@ Topology ownership, edge domains, radial incidence, and card widths are validate
 
 Round-trip and FreeCAD interop checks live in the repository scripts:
 
-- `scripts/verify-iges-bounded.py --roundtrip`: converts decoded inputs to IGES 5.3 and re-validates.
-- `scripts/verify-iges-freecad.py`, `scripts/prepare-iges-freecad-golden.py`, and `scripts/iges-freecad-expectations.json`: independent FreeCAD import checks.
+- [`scripts/verify-iges-bounded.py`][verify-bounded] (`--roundtrip`): converts decoded inputs to IGES 5.3 and re-validates.
+- [`scripts/verify-iges-freecad.py`][verify-freecad], [`scripts/prepare-iges-freecad-golden.py`][prepare-golden], and [`scripts/iges-freecad-expectations.json`][expectations]: independent FreeCAD import checks.
 
 Generate the deterministic stress corpus (six files, 3 to 8 MB each; pass `--fast` for a ~0.5 MB smoke set):
 
@@ -84,9 +102,13 @@ Requires Rust 1.88 or later. Licensed under Apache-2.0.
 IGES and other product names are trademarks of their respective owners. cadmpeg uses them solely to identify target file formats and is unaffiliated with any CAD vendor. See the [clean-room and legal policy][legal].
 
 [docs]: https://docs.rs/cadmpeg-codec-iges
+[expectations]: https://github.com/cadmpeg/cadmpeg/blob/main/scripts/iges-freecad-expectations.json
 [ir]: https://docs.rs/cadmpeg-ir
 [legal]: https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md
 [open-items]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/iges-open-items.md
+[prepare-golden]: https://github.com/cadmpeg/cadmpeg/blob/main/scripts/prepare-iges-freecad-golden.py
 [repo]: https://github.com/cadmpeg/cadmpeg
 [spec]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/iges.md
 [support]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#iges
+[verify-bounded]: https://github.com/cadmpeg/cadmpeg/blob/main/scripts/verify-iges-bounded.py
+[verify-freecad]: https://github.com/cadmpeg/cadmpeg/blob/main/scripts/verify-iges-freecad.py

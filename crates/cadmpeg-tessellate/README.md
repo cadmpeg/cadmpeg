@@ -1,10 +1,10 @@
 # cadmpeg-tessellate
 
-Display tessellation for B-rep faces in a [`cadmpeg-ir`][ir] model.
+`cadmpeg-tessellate` provides display tessellation for B-rep faces in a [`cadmpeg-ir`][ir] model.
 
 `Tessellator` triangulates each face in its surface parameter plane, and `Tessellator::faces` meshes several faces on worker threads. Face loops build from coedge pcurves when they lie on their edges, falling back to inverted 3D edge samples. Adjacent faces share edge samples so face meshes meet cleanly along shared edges. The trimmed domain refines until chordal deviation and normal-angle bounds hold.
 
-Each `FaceMesh` also returns directed parameter-space coedge traces (`CoedgeTrace`) and the maximum boundary-to-surface deviation. Under a pcurve tolerance, a trace whose chords miss the tolerance also carries a cubic B-spline pcurve (`DerivedPcurve`) of Hermite spans checked against the edge curve at their middles and quarters.
+Each `FaceMesh` also returns directed parameter-space coedge traces (`CoedgeTrace`) and the maximum boundary-to-surface deviation. When `pcurve_tolerance` is set, any trace whose chords exceed that tolerance also includes a cubic B-spline pcurve (`DerivedPcurve`) built from Hermite spans verified against the edge curve at their midpoints and quarter-points.
 
 ## Install
 

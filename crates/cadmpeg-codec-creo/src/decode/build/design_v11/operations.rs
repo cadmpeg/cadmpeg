@@ -88,6 +88,7 @@ impl Projected {
 fn native(kind: &str, native_options: NativeOptions) -> Result<Projected, CodecError> {
     Ok(Projected::whole(FeatureOperation::Native {
         kind: options::key(kind)?,
+        marker: None,
         native_options,
         source_settings: NativeOptions::new(),
     }))
@@ -147,6 +148,7 @@ pub(super) fn operation(
         Operation::Wall { profile, thickness } => {
             surfacing::wall(profile, *thickness, &record.id, stated, options)?
         }
+        Operation::Flange { angle } => surfacing::flange(*angle, options),
         Operation::BoundaryBlend => unresolved(OperationFamily::Loft, options),
         Operation::Intersect => curves::intersection(options),
         Operation::Mirror => unresolved(OperationFamily::Pattern, options),

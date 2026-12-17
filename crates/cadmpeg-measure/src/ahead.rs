@@ -447,3 +447,195 @@ pub(crate) mod tally {
         TALLY.set(tally);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
+
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    use super::{integrate_piece, Batch, Board, Evaluated, Job, Origin, Schedule};
+    use crate::boundary::piece::Piece;
+    use crate::budget::PassAllowance;
+    use crate::canonical::surface::{Chart, PlaneChart};
+    use crate::context::Eval;
+    use crate::quadrature::Target;
+    use crate::test_support::ahead::{scheduled, IN_ORDER, ONE_THREAD};
+    use crate::test_support::builders::service_context;
+
+    fn unit_plane_segment() -> (Chart<'static>, Piece<'static>) {
+        let chart = Chart::Plane(PlaneChart {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            eu: Vector3::new(1.0, 0.0, 0.0),
+            ev: Vector3::new(0.0, 1.0, 0.0),
+            h: 1.0,
+        });
+        let piece = Piece::segment([0.0, 0.0], [1.0, 1.0], Point3::new(0.0, 0.0, 0.0), false);
+        (chart, piece)
+    }
+
+    #[test]
+    fn integrate_piece_matches_in_order_across_schedules_and_allowances() {
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let index = ModelIndex::build(&ir);
+        let (chart, piece) = unit_plane_segment();
+        let target = Target::outer([1.0, 1.0]);
+        let node = |eval: &Eval<'_, '_>, t: f64, _| {
+            eval.charge(7)?;
+            Ok([(30.0 * t).sin(), (17.0 * t).cos()])
+        };
+        let run = |allowance: usize, schedule: Schedule| {
+            let ctx = service_context();
+            let pass = PassAllowance::new(allowance);
+            let slice = pass.face_slice();
+            let eval = Eval {
+                ctx: &ctx,
+                index: &index,
+                work: &slice,
+            };
+            let (integral, tally) = scheduled(schedule, || {
+                integrate_piece(&eval, &chart, &piece, &[], target, &node)
+            });
+            (
+                format!("{integral:?}"),
+                pass.used(),
+                slice.exhausted(),
+                pass.exhausted(),
+                tally,
+            )
+        };
+        let (expected, full, ex_s, ex_p, in_order_tally) = run(usize::MAX, IN_ORDER);
+        assert!(expected.starts_with("Ok"), "{expected}");
+        assert_eq!(in_order_tally, super::tally::Tally::default());
+        let one_thread = run(usize::MAX, ONE_THREAD);
+        assert_eq!(
+            (one_thread.0, one_thread.1, one_thread.2, one_thread.3),
+            (expected.clone(), full, ex_s, ex_p)
+        );
+        assert_eq!(one_thread.4, super::tally::Tally::default());
+
+        for idle in [1, 2, 3, 7, 64] {
+            for splits_in_order in [0, 1, 2] {
+                let schedule = Schedule {
+                    splits_in_order,
+                    idle,
+                };
+                let (got, used, got_s, got_p, tally) = run(usize::MAX, schedule);
+                assert_eq!(
+                    (got, used, got_s, got_p),
+                    (expected.clone(), full, ex_s, ex_p)
+                );
+                assert!(
+                    tally.batches > 1 && tally.committed > 0,
+                    "schedule={schedule:?} tally={tally:?}"
+                );
+            }
+        }
+
+        let multi = Schedule {
+            splits_in_order: 0,
+            idle: 3,
+        };
+        for allowance in (0..full)
+            .step_by((full / 16).max(1))
+            .chain([full - 1, full])
+        {
+            let expected_row = run(allowance, IN_ORDER);
+            let got_row = run(allowance, multi);
+            assert_eq!(
+                (got_row.0, got_row.1, got_row.2, got_row.3),
+                (
+                    expected_row.0,
+                    expected_row.1,
+                    expected_row.2,
+                    expected_row.3
+                ),
+                "allowance={allowance}"
+            );
+        }
+    }
+
+    #[test]
+    fn board_handles_late_worker_startup_across_batches() {
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let index = ModelIndex::build(&ir);
+        let (chart, piece) = unit_plane_segment();
+        let memo = RwLock::default();
+        let node = |eval: &Eval<'_, '_>, t: f64, _| {
+            eval.charge(1)?;
+            Ok([t * t + 1.0])
+        };
+        let job = Job {
+            index: &index,
+            chart: &chart,
+            piece: &piece,
+            node: &node,
+            memo: &memo,
+        };
+        let board = Board::<1>::default();
+        let gate = (Mutex::new(false), Condvar::new());
+
+        let run_batch = |number: usize, nodes: Vec<f64>| {
+            let ctx = service_context();
+            let count = nodes.len();
+            let mut batch = board.lock();
+            batch.number = number;
+            batch.origin = Some(Arc::new(Origin {
+                checkpoint: ctx.checkpoint(),
+                limit: 1 << 16,
+                clears: 0,
+            }));
+            batch.nodes = nodes;
+            batch.evaluated = std::iter::repeat_with(|| None).take(count).collect();
+            batch.next = 0;
+            batch.running = 0;
+            batch.seats = 1;
+            board.posted.notify_all();
+            batch = board.drain(&job, batch);
+            while batch.running > 0 {
+                batch = board
+                    .finished
+                    .wait(batch)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+            batch.seats = 0;
+            batch.origin = None;
+            let evaluated: Vec<Option<Evaluated<1>>> = std::mem::take(&mut batch.evaluated);
+            let nodes = std::mem::take(&mut batch.nodes);
+            drop(batch);
+            for (t, item) in nodes.into_iter().zip(evaluated) {
+                let item = item.expect("node evaluated");
+                assert_eq!(item.value[0], t * t + 1.0);
+            }
+        };
+
+        std::thread::scope(|scope| {
+            let (board_ref, job_ref, gate_ref) = (&board, &job, &gate);
+            scope.spawn(move || {
+                let (lock, cv) = gate_ref;
+                let mut ready = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                while !*ready {
+                    ready = cv.wait(ready).unwrap_or_else(PoisonError::into_inner);
+                }
+                drop(ready);
+                board_ref.work(job_ref);
+            });
+
+            // Batch 1 finishes completely before the worker starts `board.work`.
+            run_batch(1, (0..16).map(|i| f64::from(i) * 0.05).collect());
+
+            {
+                let (lock, cv) = &gate;
+                *lock.lock().unwrap_or_else(PoisonError::into_inner) = true;
+                cv.notify_all();
+            }
+
+            // Batch 2 runs with the now-awake worker sharing the board.
+            run_batch(2, (16..32).map(|i| f64::from(i) * 0.05).collect());
+            board.close();
+        });
+        let batch: &Batch<1> = &board.lock();
+        assert!(batch.closed);
+    }
+}

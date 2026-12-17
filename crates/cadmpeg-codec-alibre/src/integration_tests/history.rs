@@ -325,7 +325,7 @@ fn variable_fillet_stations(ir: &CadIr) -> Vec<(f64, f64)> {
         panic!("variable radius");
     };
     assert!(stations.law.is_none());
-    assert!(stations.chain_start.is_none());
+    assert!(stations.chain_start.is_some());
     stations
         .points
         .iter()
@@ -356,7 +356,7 @@ fn a_variable_fillet_states_its_radius_at_each_end_of_the_edge() {
             "{name}"
         );
         assert!(
-            has_loss(
+            !has_loss(
                 &result,
                 AlibreLossCode::HistoryVariableFilletDirectionAssumed
             ),
@@ -398,6 +398,10 @@ fn cone_history_revolves_a_triangle_a_full_turn() {
     let FeatureOperation::Revolve(revolve) = operation(ir, "R1") else {
         panic!("revolve");
     };
+    assert_eq!(
+        revolve.output.body,
+        Some(cadmpeg_ir::design::options::BodyForm::Solid)
+    );
     let Some(Span::Between { end, .. }) = &revolve.span else {
         panic!("between span");
     };
@@ -441,7 +445,10 @@ fn box_hole_history_adds_a_through_hole_sketch_on_the_top_face() {
     assert!(matches!(hole.extent, Some(Limit::ThroughAll)));
     let Picks::Named(points) = (match &hole.positions {
         cadmpeg_ir::design::ops::dressup::HolePositions::Points { points, .. } => &points.picks,
-        other @ cadmpeg_ir::design::ops::dressup::HolePositions::Placed(_) => panic!("{other:?}"),
+        other @ (cadmpeg_ir::design::ops::dressup::HolePositions::Placed(_)
+        | cadmpeg_ir::design::ops::dressup::HolePositions::PointsAndPlaced { .. }) => {
+            panic!("{other:?}")
+        }
     }) else {
         panic!("named position");
     };
@@ -478,6 +485,10 @@ fn loft_history_joins_a_square_and_a_circle_on_an_offset_plane() {
         panic!("loft");
     };
     assert_eq!(loft.sections.len(), 2);
+    assert!(matches!(
+        loft.output.body,
+        Some(cadmpeg_ir::design::options::BodyForm::Solid)
+    ));
     let sections: Vec<_> = loft
         .sections
         .iter()
@@ -585,6 +596,10 @@ fn assert_swept_circle(bytes: &[u8], diameter: f64) {
         panic!("named path");
     };
     assert_eq!(members.as_slice().len(), 1);
+    assert_eq!(
+        sweep.output.body,
+        Some(cadmpeg_ir::design::options::BodyForm::Solid)
+    );
     assert!(sweep.guides.is_empty());
     assert!(sweep.controls.orientation.is_none());
     close(sketch_origin(ir, "Sketch1")[2], 0.0);
@@ -944,6 +959,7 @@ mod synthetic {
                     12,
                     "H1",
                     Operation::Hole {
+                        head: None,
                         sketch: 1,
                         diameter: 0,
                         end: End::ThroughAll,
@@ -959,10 +975,73 @@ mod synthetic {
                     },
                 ),
             ],
+            solid_outputs: std::collections::BTreeSet::new(),
             indexed: std::collections::BTreeMap::new(),
             first_unread: None,
             losses: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_spatial_sweep_selects_lines_in_path_order() {
+        let mut history = history();
+        history.features.push(feature(
+            30,
+            "path",
+            Operation::SpatialSketch(Box::new(crate::history::SpatialSketch {
+                record: 31,
+                name: "path".to_owned(),
+                entities: vec![
+                    (
+                        32,
+                        crate::history::SpatialCurve::Line {
+                            start: [0.0, 0.0, 0.0],
+                            end: [0.0, 0.0, 10.0],
+                        },
+                    ),
+                    (34, crate::history::SpatialCurve::Point([0.0, 0.0, 10.0])),
+                    (
+                        33,
+                        crate::history::SpatialCurve::Line {
+                            start: [0.0, 0.0, 10.0],
+                            end: [10.0, 0.0, 10.0],
+                        },
+                    ),
+                ],
+            })),
+        ));
+        history.features.push(feature(
+            40,
+            "sweep",
+            Operation::Sweep {
+                profile: 1,
+                path: vec![4],
+            },
+        ));
+        let (ir, _) = project_of(&history);
+        let FeatureOperation::Sweep(sweep) = &ir.design.features[5].definition.operation else {
+            panic!("sweep");
+        };
+        let Picks::Named(members) = &sweep.path.picks else {
+            panic!("named path");
+        };
+        let ids = members
+            .as_slice()
+            .iter()
+            .map(|member| {
+                let PickTarget::SpatialSketchEntity(id) = &member.target else {
+                    panic!("spatial entity");
+                };
+                id.as_str()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ids,
+            [
+                "alibre:step:spatial-sketch-entity#32",
+                "alibre:step:spatial-sketch-entity#33"
+            ]
+        );
     }
 
     fn sheet_metal_history(thickness: f64) -> History {
@@ -1431,5 +1510,170 @@ mod synthetic {
             .losses
             .iter()
             .any(|loss| loss.code == AlibreLossCode::HistoryOperationUnmapped.kind()));
+    }
+}
+
+#[test]
+fn corpus_pair_constraints_use_documented_operand_classes() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    use crate::container::{AlibreContainer, STEP_STREAM};
+    use crate::part21::Value;
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/alibre");
+    let mut observed = std::collections::BTreeSet::new();
+    for entry in std::fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        if !matches!(
+            path.extension().and_then(|ext| ext.to_str()),
+            Some("AD_PRT" | "AD_ASM")
+        ) {
+            continue;
+        }
+        let bytes = std::fs::read(&path).unwrap();
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+        let container = AlibreContainer::open(&ctx, root).unwrap();
+        let stream = container.stream(&ctx, STEP_STREAM).unwrap();
+        let part = crate::part21::parse(&ctx, stream.window()).unwrap();
+        for pair in part
+            .instances
+            .values()
+            .filter(|r| r.name == "CONSTRAINTPAIRUV")
+        {
+            let kind = pair.arg(2).and_then(Value::as_int).unwrap();
+            let operands = pair.arg(0).and_then(Value::refs).unwrap();
+            assert_eq!(operands.len(), 2, "{}", path.display());
+            let mut classes = operands
+                .iter()
+                .map(|id| part.get(*id).unwrap().name.as_str())
+                .collect::<Vec<_>>();
+            classes.sort_unstable();
+            assert!(
+                matches!(
+                    (kind, classes.as_slice()),
+                    (2, ["REFERENCECIRCLEUV", "REFERENCEPOINTUV"])
+                        | (4, ["REFERENCEAXISUV", "REFERENCEAXISUV"])
+                        | (
+                            6,
+                            [
+                                "REFERENCEAXISUV" | "REFERENCECIRCLEUV" | "REFERENCEPOINTUV",
+                                "REFERENCEPOINTUV"
+                            ]
+                        )
+                ),
+                "{}: {kind} {classes:?}",
+                path.display()
+            );
+            observed.insert((kind, classes.join("/")));
+            if kind == 6 && classes[0] == "REFERENCECIRCLEUV" {
+                let circle = operands
+                    .iter()
+                    .find_map(|id| part.of(*id, "REFERENCECIRCLEUV"))
+                    .unwrap();
+                let point = operands
+                    .iter()
+                    .find_map(|id| part.of(*id, "REFERENCEPOINTUV"))
+                    .unwrap();
+                let dependents =
+                    |record: &crate::part21::Instance| record.arg(3).and_then(Value::refs).unwrap();
+                let circle_owners = dependents(circle)
+                    .into_iter()
+                    .map(|id| {
+                        part.get(id)
+                            .unwrap()
+                            .arg(0)
+                            .and_then(Value::as_ref)
+                            .unwrap()
+                    })
+                    .collect::<Vec<_>>();
+                assert!(
+                    dependents(point).into_iter().any(|id| {
+                        let dependent = part.get(id).unwrap();
+                        dependent
+                            .arg(0)
+                            .and_then(Value::as_ref)
+                            .is_some_and(|owner| circle_owners.contains(&owner))
+                            && matches!(dependent.arg(1).and_then(Value::as_int), Some(2 | 3))
+                    }),
+                    "{}: arc endpoint ownership",
+                    path.display()
+                );
+            }
+        }
+        ctx.finish_session().unwrap();
+    }
+    assert_eq!(observed.len(), 5);
+}
+
+#[test]
+fn variable_fillet_start_names_the_input_corner_on_the_sketch_plane_cap() {
+    // The start vertex is a corner of the fillet's input body (the extrusion before the fillet), where the two
+    // side faces beside the edge meet the sketch-plane cap. The fillet consumes that corner, so the name is
+    // anchored at the input state and is not expected among the vertices of the finished body.
+    for (file, bytes) in super::specimens().into_iter().filter(|(file, _)| {
+        matches!(
+            *file,
+            "P04d" | "P04e" | "varfillet_forward" | "varfillet_reversed"
+        )
+    }) {
+        let result = decode(bytes);
+        let ir = result.ir();
+        let FeatureOperation::Fillet(fillet) = operation(ir, "VarFillet3") else {
+            panic!("{file}: fillet");
+        };
+        let [FilletSet::Edges { section, .. }] = fillet.sets.as_slice() else {
+            panic!("{file}: one edge set");
+        };
+        let Some(FilletSize::Variable(stations)) = &section.size else {
+            panic!("{file}: variable radius");
+        };
+        let start = cadmpeg_core::serde_erase::json::to_value(
+            stations.chain_start.as_ref().expect("chain start"),
+        )
+        .unwrap();
+        assert_eq!(
+            start["at"]["kind"], "input",
+            "{file}: anchored at the input state"
+        );
+        let picks = start["picks"]["value"].as_array().expect("named picks");
+        assert_eq!(picks.len(), 1, "{file}: one pick");
+        let name = &picks[0]["target"]["value"];
+        assert_eq!(
+            name["kind"], "meeting",
+            "{file}: a vertex name, not an edge name"
+        );
+        assert!(
+            name["value"].get("index").is_none(),
+            "{file}: unique meeting"
+        );
+        let faces = name["value"]["faces"].as_array().expect("faces");
+        assert_eq!(faces.len(), 3, "{file}: three faces");
+        let feature = &faces[0]["value"]["feature"];
+        let mut roles: Vec<&str> = faces
+            .iter()
+            .map(|face| {
+                assert_eq!(face["kind"], "generated", "{file}: generated face");
+                assert_eq!(
+                    &face["value"]["feature"], feature,
+                    "{file}: faces of one feature"
+                );
+                face["value"]["role"]["kind"].as_str().unwrap()
+            })
+            .collect();
+        roles.sort_unstable();
+        assert_eq!(
+            roles,
+            ["side", "side", "start"],
+            "{file}: two sides and the sketch-plane cap"
+        );
+        assert!(
+            !has_loss(
+                &result,
+                AlibreLossCode::HistoryVariableFilletDirectionAssumed
+            ),
+            "{file}: no direction loss"
+        );
     }
 }

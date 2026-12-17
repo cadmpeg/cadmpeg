@@ -34,6 +34,7 @@ pub(super) fn sketch(record: &SketchRecord, native_options: NativeOptions, at: A
         }]
     };
     Sketch {
+        loops: Vec::new(),
         id: record.id.clone(),
         owner: record.feature.clone(),
         name: None,

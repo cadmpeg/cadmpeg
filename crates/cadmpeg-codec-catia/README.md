@@ -1,6 +1,6 @@
 # cadmpeg-codec-catia
 
-Read-only decoder for CATIA V5 `.CATPart` files into [`cadmpeg-ir`][ir].
+`cadmpeg-codec-catia` decodes CATIA V5 `.CATPart` files into [`cadmpeg-ir`][ir] (read-only).
 
 Recognizes the `V5_CFV2` container layouts used by `.CATPart` documents and decodes supported analytic and NURBS geometry, B-rep topology, scalar formula parameters, design records, and presentation attributes.
 
@@ -55,17 +55,7 @@ Transferred content by layout:
 
 ### Boundary reconciliation and sheet fitting
 
-When shared edges, vertices, or procedural sheet surfaces require alignment or spline approximation to produce valid neutral topology, the decoder applies bounded tolerances and records each decision in `DecodeReport::losses`:
-
-- `source.allocation-reference-reading-inferred`: reports allocation-end preference or slot-start fallback when governing sheet geometry has only one valid allocation reading.
-- `topology.shared-boundary-reconciled`: aligned pcurves, vertex repair, or shared-edge retry across neighboring faces (0.005 mm seed bound, 0.001 mm lift check).
-- `topology.affine-vertex-reconciled`: corroborated affine-mapped edge stations (0.0005 mm station shift, 0.01 mm coincidence bound).
-- `topology.trim-interval-from-carrier-bounds`: inferred a scalar trim's varying interval from its plane or cylinder carrier limits.
-- `topology.endpoint-station-reading-inferred`: disambiguated compact tag placement on three-lane endpoint stations.
-- `geometry.ruled-sheet-extended`: widened an emitted ruled sheet's V window by at most 0.005 mm; names the stored and recovered windows and largest extension.
-- `geometry.sheet-surface-fitted`: sample-checked B-spline fits for rolling-ball, ruled, offset, and offset-extrusion sheet surfaces.
-- `geometry.rolling-sheet-extended` and `geometry.rolling-ball-rails-adjusted`: bounded rolling-ball section extensions or rail corrections.
-- `geometry.parameter-map-accuracy-inferred`: inferred model-space edge accuracy on corroborated planar boundaries. STEP export uses the tighter document linear tolerance as its global uncertainty, so STEP readback may reject boundaries that rely on wider per-edge tolerances.
+When shared edges, vertices, or procedural sheet surfaces require alignment or spline approximation to produce valid neutral topology, the decoder applies bounded tolerances and records each decision (`source.*`, `topology.*`, `geometry.*`) in `DecodeReport::losses`. This covers pcurve and affine vertex reconciliation across neighboring faces, inferred trim intervals and endpoint station readings, bounded extensions and sample-checked B-spline fits for ruled, rolling-ball, and offset sheet surfaces, and inferred edge accuracy on planar boundaries. Because STEP export uses the tighter document linear tolerance as global uncertainty, STEP readback can reject boundaries that rely on wider per-edge tolerances; see [the CATIA V5 specification][spec] for exact bounds and loss codes.
 
 ## Documentation
 

@@ -421,12 +421,12 @@ pub(crate) fn sldprt_with_nested_nurbs_sketches(body: &[u8]) -> Vec<u8> {
     let mut file = sldprt_with_body(body);
     let mut payload = resolved_features_payload(&[1, 1]);
     payload.extend(parasolid_with_body(
-        super::parasolid::PLAIN_DESCRIPTION,
+        "feature input nurbs sketch",
         super::parasolid::BODY_SCHEMA,
         &nurbs_sketch_body(false),
     ));
     payload.extend(parasolid_with_body(
-        super::parasolid::PLAIN_DESCRIPTION,
+        "feature input nurbs sketch",
         super::parasolid::BODY_SCHEMA,
         &nurbs_sketch_body(true),
     ));

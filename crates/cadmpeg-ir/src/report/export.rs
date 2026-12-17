@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Export reports, write-path fidelity, and entity census.
+//! Export reports, write-path fidelity, entity census, and feature lowering.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use cadmpeg_core::dialect::DialectId;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::design::feature::{Feature, FeatureOperation, OperationFamily};
+use crate::design::ids::{FeatureId, ParameterId};
 use crate::document::CensusKey;
 use crate::report::loss::LossNote;
 
@@ -34,6 +37,13 @@ pub struct ExportReport {
     pub losses: Vec<LossNote>,
     /// Informational details about the export path.
     pub notes: Vec<String>,
+    /// Per-feature lowering outcomes. Omitted when the writer reports none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_lowering"
+    )]
+    pub(crate) lowering: Option<LoweringReport>,
 }
 
 cadmpeg_core::named_optional_field!(
@@ -41,6 +51,8 @@ cadmpeg_core::named_optional_field!(
     SynthesisCause,
     "synthesis_cause"
 );
+cadmpeg_core::named_optional_field!(deserialize_lowering, LoweringReport, "lowering");
+cadmpeg_core::named_optional_field!(deserialize_source_name, NonBlankString, "source_name");
 
 /// Why a writer with a patch or replay path synthesized a file of a
 /// same-format source (§3.4, Paths).
@@ -246,6 +258,12 @@ impl ExportReport {
         self.synthesis_cause.as_ref()
     }
 
+    /// Per-feature lowering outcomes, when the writer reported them.
+    #[must_use]
+    pub const fn lowering(&self) -> Option<&LoweringReport> {
+        self.lowering.as_ref()
+    }
+
     /// The native dialect written, or `None` for neutral CADIR.
     #[must_use]
     pub const fn target(&self) -> Option<&DialectId> {
@@ -280,6 +298,7 @@ impl ExportReport {
             synthesis_cause: None,
             losses,
             notes,
+            lowering: None,
         }
     }
 
@@ -300,8 +319,130 @@ impl ExportReport {
             synthesis_cause: None,
             losses,
             notes,
+            lowering: None,
         }
     }
+}
+
+/// How a source feature operation is known to a lowering report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum FeatureOperationKind {
+    /// A typed operation of this family.
+    Typed(OperationFamily),
+    /// An unresolved operation of this family.
+    Unresolved(OperationFamily),
+    /// An operation whose meaning is not established.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Native,
+    /// A feature defined by stored geometry.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Stored,
+}
+
+impl FeatureOperationKind {
+    /// Classifies `operation` for a lowering report.
+    ///
+    /// A typed operation uses its family. An operation whose family cannot be
+    /// read is [`Self::Native`].
+    #[must_use]
+    pub fn from_operation(operation: &FeatureOperation) -> Self {
+        match operation {
+            FeatureOperation::Unresolved { family, .. } => Self::Unresolved(*family),
+            FeatureOperation::Native { .. } => Self::Native,
+            FeatureOperation::Stored { .. } => Self::Stored,
+            typed => typed.family().map_or(Self::Native, Self::Typed),
+        }
+    }
+}
+
+/// What a writer did with one source feature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum LoweringOutcome {
+    /// The writer kept the feature editable.
+    Editable,
+    /// The writer froze the feature.
+    Frozen,
+    /// The writer left the feature out.
+    Omitted,
+}
+
+/// One source feature's lowering into the written file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FeatureLowering {
+    /// The source feature.
+    pub source_feature: FeatureId,
+    /// The source feature's name. Omitted when the feature has none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_source_name"
+    )]
+    pub source_name: Option<NonBlankString>,
+    /// How the source operation is known.
+    pub source_operation: FeatureOperationKind,
+    /// What the writer did with the feature.
+    pub outcome: LoweringOutcome,
+    /// Names of the target features this source feature became.
+    pub target_features: Vec<NonBlankString>,
+}
+
+impl FeatureLowering {
+    /// Record the target's decision against the effective source feature.
+    #[must_use]
+    pub fn for_feature(
+        source: &Feature,
+        outcome: LoweringOutcome,
+        target_features: Vec<NonBlankString>,
+    ) -> Self {
+        Self {
+            source_feature: source.id.clone(),
+            source_name: source.name.as_deref().and_then(NonBlankString::new),
+            source_operation: FeatureOperationKind::from_operation(&source.definition.operation),
+            outcome,
+            target_features,
+        }
+    }
+}
+
+/// The features a writer froze, and the dependencies that freeze severed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FreezeBoundary {
+    /// The target features the freeze wrote.
+    pub boundary_targets: Vec<NonBlankString>,
+    /// The feature whose lowering froze the boundary.
+    pub trigger_feature: FeatureId,
+    /// The features the freeze holds.
+    pub frozen_features: Vec<FeatureId>,
+    /// Parameters whose link across the boundary the freeze severed.
+    pub severed_parameters: Vec<ParameterId>,
+    /// Features whose link across the boundary the freeze severed.
+    pub severed_features: Vec<FeatureId>,
+    /// Features downstream of the boundary that stay editable.
+    pub live_downstream_features: Vec<FeatureId>,
+}
+
+/// Per-feature lowering outcomes and the freeze boundaries they required.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct LoweringReport {
+    /// One row per source feature the writer considered.
+    pub features: Vec<FeatureLowering>,
+    /// Each freeze the writer applied.
+    pub freeze_boundaries: Vec<FreezeBoundary>,
 }
 
 #[cfg(test)]

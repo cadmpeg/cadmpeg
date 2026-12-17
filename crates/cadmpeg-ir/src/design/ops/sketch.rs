@@ -32,12 +32,13 @@ use crate::design::ids::{
 };
 use crate::design::names::{InstanceIndex, NativeName};
 use crate::design::options::{NativeOptions, ProjectionDirection};
-use crate::design::selection::{OrderedSelection, PrincipalEntity, SetSelection};
+use crate::design::selection::{BoundaryUse, OrderedSelection, PrincipalEntity, SetSelection};
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::geometry::InlineCurve;
 use crate::ids::Identity;
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
 use crate::topology::IncreasingParameterInterval;
+use crate::transform::Transform2;
 use crate::units::FinitePoint3;
 use crate::units::{FinitePoint2, UnitVector2, UnitVector3};
 
@@ -62,6 +63,10 @@ pub struct Sketch {
     pub plane: SketchPlane,
     /// The solve state and the status of the solved values.
     pub solve: SketchSolve,
+    /// The source's profile loops of the sketch, in source order, including
+    /// the loops that no operation selects. A loop's index in the list is
+    /// its identity, which a `SketchLoopRegion` pick names.
+    pub loops: Vec<SketchLoop>,
     /// Source options whose effect is not established.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     pub native_options: NativeOptions,
@@ -75,6 +80,24 @@ pub struct Sketch {
         deserialize_with = "deserialize_native_ref"
     )]
     pub native_ref: Option<Identity>,
+}
+
+/// One profile loop of a sketch's loop inventory.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+#[derive(cadmpeg_derive::OneZero)]
+pub enum SketchLoop {
+    /// The source holds the loop, and the decoder did not read its boundary.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Unread,
+    /// The boundary uses of the loop, in the order they join.
+    Boundary(Vec<BoundaryUse>),
 }
 
 /// The placement of a planar sketch.
@@ -974,7 +997,7 @@ pub enum TextLayout<S: SketchSpace> {
     },
 }
 
-/// A block definition placed at its `Insertion` point.
+/// A block definition placed in host-sketch coordinates.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -996,6 +1019,13 @@ pub struct BlockInstance {
         deserialize_with = "deserialize_scale"
     )]
     pub scale: Option<Dimension<FiniteReal>>,
+    /// The resolved planar placement in host-sketch coordinates.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_placement"
+    )]
+    pub placement: Option<Transform2>,
 }
 
 /// A constraint of a sketch: a relation or a dimension.
@@ -1720,6 +1750,7 @@ cadmpeg_core::named_optional_field!(deserialize_native<T>, T, "native");
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_oblique<T>, T, "oblique");
 cadmpeg_core::named_optional_field!(deserialize_piece<T>, T, "piece");
+cadmpeg_core::named_optional_field!(deserialize_placement<T>, T, "placement");
 cadmpeg_core::named_optional_field!(deserialize_range<T>, T, "range");
 cadmpeg_core::named_optional_field!(deserialize_reversed<T>, T, "reversed");
 cadmpeg_core::named_optional_field!(deserialize_scale<T>, T, "scale");

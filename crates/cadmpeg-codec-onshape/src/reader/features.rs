@@ -505,6 +505,18 @@ pub(super) fn report_evaluated_variables(
     Ok(())
 }
 
+pub(super) struct ValidatedDependencies {
+    pub(super) producers:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    pub(super) identities: super::design::DependencyIdentities,
+}
+
+fn push_unique(list: &mut Vec<String>, item: &str) {
+    if !list.iter().any(|known| known == item) {
+        list.push(item.to_owned());
+    }
+}
+
 pub(super) fn validate_dependencies(
     source: &Value,
     operation: &Operation,
@@ -513,14 +525,18 @@ pub(super) fn validate_dependencies(
     history: &History,
     report: &mut Report,
     name: &str,
-) -> Reading<std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>> {
+) -> Reading<ValidatedDependencies> {
     let mut superseded = 0usize;
     let mut dependencies =
         std::collections::BTreeMap::<String, std::collections::BTreeMap<String, String>>::new();
+    let mut identities = super::design::DependencyIdentities::default();
     if matches!(operation, Operation::Sketch) && sketch::built_in_frame(source)
         || matches!(operation, Operation::OffsetPlane) && super::planes::built_in(source)
     {
-        return Ok(dependencies);
+        return Ok(ValidatedDependencies {
+            producers: dependencies,
+            identities,
+        });
     }
     let reference = |native: &str| -> Reading<()> {
         let feature = id("feature", native);
@@ -591,10 +607,16 @@ pub(super) fn validate_dependencies(
         if matches!(operation, Operation::Sweep) && key == "path" {
             for source in rows(parameter, "queries")? {
                 for query in super::query::resolved_leaves(source)? {
+                    if query.get("featureId").is_some() {
+                        push_unique(&mut identities.feature_ids, text(&query, "featureId")?);
+                    }
                     for operation in rows(&query, "operationId")? {
-                        let native = operation
+                        let full = operation
                             .as_str()
-                            .and_then(|operation| operation.strip_suffix(".wireOp"))
+                            .ok_or("the sweep path producer is unresolved")?;
+                        push_unique(&mut identities.operation_ids, full);
+                        let native = full
+                            .strip_suffix(".wireOp")
                             .ok_or("the sweep path producer is unresolved")?;
                         reference(native)?;
                         dependencies
@@ -607,48 +629,24 @@ pub(super) fn validate_dependencies(
             continue;
         }
         for source in rows(parameter, "queries")? {
-            let mut query = source.clone();
-            let mut named = vec![source.clone()];
-            if source
-                .get("queryString")
-                .and_then(Value::as_str)
-                .is_some_and(|text| text.contains("qCompressed("))
-            {
-                let resolved = super::query::resolved(source)?;
-                if resolved.get("queryType").and_then(Value::as_str) == Some("UNION") {
-                    named = super::query::resolved_leaves(source)?;
-                } else {
-                    for (key, value) in resolved
-                        .as_object()
-                        .ok_or("dependency query is not an object")?
-                    {
-                        if query.get(key).is_some_and(|outer| outer != value) {
-                            return Err(
-                                "feature dependency query fields contradict each other".into()
-                            );
-                        }
-                        query[key] = value.clone();
-                    }
-                    named = vec![query.clone()];
-                }
-            }
+            let named = super::query::resolved_leaves(source)?;
             let mut explicit = Vec::new();
             for operand in &named {
                 if operand.get("featureId").is_some() {
                     let native = text(operand, "featureId")?;
-                    if !explicit.iter().any(|known| known == native) {
-                        explicit.push(native.to_owned());
-                    }
+                    push_unique(&mut identities.feature_ids, native);
+                    push_unique(&mut explicit, native);
                 }
                 if operand.get("operationId").is_some() {
                     for operation in rows(operand, "operationId")? {
-                        let (native, _) = operation
+                        let full = operation
                             .as_str()
-                            .and_then(|operation| operation.rsplit_once('.'))
                             .ok_or("feature dependency operation is unresolved")?;
-                        if !explicit.iter().any(|known| known == native) {
-                            explicit.push(native.to_owned());
-                        }
+                        push_unique(&mut identities.operation_ids, full);
+                        let (native, _) = full
+                            .rsplit_once('.')
+                            .ok_or("feature dependency operation is unresolved")?;
+                        push_unique(&mut explicit, native);
                     }
                 }
             }
@@ -668,30 +666,60 @@ pub(super) fn validate_dependencies(
                 }
                 (Operation::Shell, "entities") => Some(topology::OperandKind::Face),
                 (Operation::Revolve, "axis")
-                    if query.get("queryType").and_then(Value::as_str) != Some("SKETCH_ENTITY") =>
+                    if !named.iter().any(|leaf| {
+                        leaf.get("queryType").and_then(Value::as_str) == Some("SKETCH_ENTITY")
+                    }) =>
                 {
                     Some(topology::OperandKind::Edge)
                 }
                 _ => None,
             };
+            let mut leaf_ids = Vec::new();
+            if source.get("deterministicIds").is_some() {
+                for native in rows(source, "deterministicIds")? {
+                    leaf_ids.push(
+                        native
+                            .as_str()
+                            .ok_or("feature dependency deterministic id must be a string")?,
+                    );
+                }
+            } else {
+                for operand in &named {
+                    if operand.get("deterministicIds").is_some() {
+                        for native in rows(operand, "deterministicIds")? {
+                            leaf_ids.push(
+                                native.as_str().ok_or(
+                                    "feature dependency deterministic id must be a string",
+                                )?,
+                            );
+                        }
+                    }
+                }
+            }
             let mut producers = Vec::new();
             if let Some(kind) = historical.filter(|_| {
-                query.get("deterministicIds").is_some()
+                (!leaf_ids.is_empty()
+                    || source.get("deterministicIds").is_some()
+                    || named
+                        .iter()
+                        .any(|operand| operand.get("deterministicIds").is_some()))
                     && !explicit.iter().any(|native| history.plane(native).is_ok())
             }) {
                 // A creation query names the feature that made the operand; a later
                 // feature may have re-identified it, and that feature produces the
                 // stored id.
-                let created = query.get("historyType").and_then(Value::as_str) == Some("CREATION");
-                let untyped = query.get("historyType").is_none();
-                let ids = rows(&query, "deterministicIds")?;
-                if ids.is_empty() {
+                let created = source.get("historyType").and_then(Value::as_str) == Some("CREATION")
+                    || named.iter().any(|operand| {
+                        operand.get("historyType").and_then(Value::as_str) == Some("CREATION")
+                    });
+                let untyped = source.get("historyType").is_none()
+                    && named
+                        .iter()
+                        .all(|operand| operand.get("historyType").is_none());
+                if leaf_ids.is_empty() {
                     return Err("feature dependency selection is empty".into());
                 }
-                for native in ids {
-                    let selected = native
-                        .as_str()
-                        .ok_or("feature dependency deterministic id must be a string")?;
+                for selected in leaf_ids {
                     let producer = inputs.producer(ordinal, selected, kind)?;
                     superseded += explicit
                         .iter()
@@ -759,7 +787,10 @@ pub(super) fn validate_dependencies(
             "a selection names an earlier body feature without a creation history type; kept as a dependency together with the later feature that the rollback states prove produced the stored topology id, since the stored query does not say whether it names the creating or the modifying feature",
         );
     }
-    Ok(dependencies)
+    Ok(ValidatedDependencies {
+        producers: dependencies,
+        identities,
+    })
 }
 
 /// Refuse a negative revolve angle.
@@ -930,8 +961,21 @@ pub(super) fn map(
                     .and_then(|expression| {
                         super::expression::evaluate(expression, dimension, history).ok()
                     });
-            let cached = super::expression::stored(source, dimension)
-                .or_else(|| inputs.variable_value(name, dimension));
+            let missing_reference = source
+                .get("expression")
+                .and_then(Value::as_str)
+                .is_some_and(|expression| {
+                    super::expression::referenced(expression).iter().any(|var| {
+                        history.unresolved.contains(var)
+                            || !history.variables().any(|p| p.name == *var)
+                    })
+                });
+            let cached = (!missing_reference)
+                .then(|| {
+                    super::expression::stored(source, dimension)
+                        .or_else(|| inputs.variable_value(name, dimension))
+                })
+                .flatten();
             if !suppressed && evaluated.is_none() && cached.is_none() {
                 super::expression::evaluate(text(source, "expression")?, dimension, history)?;
             }
@@ -951,6 +995,8 @@ pub(super) fn map(
                 kind: Kind::Variable {
                     display_unit: evaluated.and_then(|evaluated| evaluated.display_unit),
                     description,
+                    active: !suppressed,
+                    reference: None,
                 },
             });
             if value(feature, "description").is_some() {

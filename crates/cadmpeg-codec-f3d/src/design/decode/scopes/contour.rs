@@ -2,12 +2,12 @@ use super::parameter_scope::ParameterScopeSources;
 use super::sheet_metal_rule::{
     linked_settings_rule, local, rule_values, typed, Types, SETTINGS_GUID,
 };
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::ids::native_stream;
 use crate::layout::{
     sheet_metal_contour_compact_carrier as carrier_layout,
     sheet_metal_contour_short_prefix as prefix, sheet_metal_contour_vector_owner as vector_layout,
 };
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };

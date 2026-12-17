@@ -227,7 +227,7 @@ fn remembered_blockers_clip_the_ears_a_full_rescan_clips() {
         for ring in rings {
             let expected = clip_rescanning(&points, ring.clone());
             clipped += expected.len();
-            assert_eq!(clip(&points, ring), expected, "case {case}");
+            assert_eq!(clip(&points, &ring), expected, "case {case}");
         }
     }
     assert!(clipped > 5_000, "{clipped}");

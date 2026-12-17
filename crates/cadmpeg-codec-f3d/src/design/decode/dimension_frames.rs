@@ -8,13 +8,13 @@ use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
 use crate::design::construction_recipe_family_name_len;
 use crate::design::decode::meta::{decode_types, stream_types_by_class_tag};
-use crate::design::decode::sketch::{indexed_record_offsets, next_indexed_record_offset};
 use crate::design::decode::text::design_record_id;
 use crate::ids::native_stream;
 use crate::layout::dimension_annotation_absent_metadata as annotation_absent_metadata;
 use crate::layout::dimension_annotation_genesis_metadata as annotation_genesis;
 use crate::layout::dimension_annotation_metadata_header as annotation_metadata;
 use crate::layout::grouped_recipe_reference_prefix as grouped_recipe;
+use crate::metastream::{indexed_record_offsets, next_indexed_record_offset};
 use crate::records::{
     decal::DesignRecordHeader,
     dimensions::{
@@ -779,21 +779,66 @@ fn recipe_reference_suffix(bytes: &[u8]) -> bool {
         && bytes[terminator_at..].iter().all(|byte| *byte == 0)
 }
 
+/// Keep tag order within a Design reference and count a repeated reference
+/// in a single tag only once.
+#[derive(Default)]
+pub(crate) struct RecipeTags<'a>(
+    crate::history_records::fast_map::FastMap<i64, Vec<&'a PersistentSubentityTag>>,
+);
+
+impl<'a> RecipeTags<'a> {
+    pub(crate) fn new(tags: &'a [PersistentSubentityTag]) -> Self {
+        let mut index = Self::default();
+        for tag in tags {
+            for &id in &tag.design_references {
+                let group = index.0.entry(id).or_default();
+                if !group.last().is_some_and(|&last| std::ptr::eq(last, tag)) {
+                    group.push(tag);
+                }
+            }
+        }
+        index
+    }
+
+    pub(crate) fn matching(
+        &self,
+        id: i64,
+    ) -> impl Iterator<Item = &'a PersistentSubentityTag> + '_ {
+        self.0.get(&id).into_iter().flatten().copied()
+    }
+
+    pub(crate) fn bind(
+        &self,
+        reference: &mut crate::records::dimensions::DesignRecipeReference,
+        owner: &str,
+    ) {
+        bind_recipe_reference_candidates(
+            reference,
+            self.matching(reference.design_reference),
+            Some(owner),
+        );
+    }
+}
+
 /// Join dimension-recipe selector/reference pairs to active solved subentities.
 pub(crate) fn bind_dimension_recipe_reference_candidates(
     records: &mut [DesignDimensionRecipeRecord],
     tags: &[PersistentSubentityTag],
 ) {
+    if records.is_empty() {
+        return;
+    }
+    let tags = RecipeTags::new(tags);
     for record in records {
         for reference in &mut record.references {
-            bind_recipe_reference_candidates(reference, tags, Some(&record.id));
+            tags.bind(reference, &record.id);
         }
     }
 }
 
-pub(crate) fn bind_recipe_reference_candidates(
+pub(crate) fn bind_recipe_reference_candidates<'a>(
     reference: &mut crate::records::dimensions::DesignRecipeReference,
-    tags: &[PersistentSubentityTag],
+    tags: impl IntoIterator<Item = &'a PersistentSubentityTag>,
     owner_id: Option<&str>,
 ) {
     use cadmpeg_ir::attributes::AttributeTarget;
@@ -802,7 +847,7 @@ pub(crate) fn bind_recipe_reference_candidates(
     reference.candidate_edges.clear();
     reference.alternate_selector_faces.clear();
     reference.alternate_selector_edges.clear();
-    for tag in tags.iter().filter(|tag| {
+    for tag in tags.into_iter().filter(|tag| {
         tag.token.as_str() == reference.token
             && tag.token_integer == reference.token_integer
             && tag.design_references.contains(&reference.design_reference)
@@ -964,6 +1009,7 @@ pub(crate) fn decode_dimension_locus_pairs(
         ..
     } = inputs;
     let parameters = dimension_parameter_index(parameters);
+    let by_offset = DimensionOwners::new(owners, parameters.values().copied());
     let dimension_companions = dimension_companion_keys(owners, &parameters);
     let bounds = CompanionBounds::new(parameters.values().copied(), owners, scopes, headers);
     let geometry = dimension_geometry_indices(points, curves);
@@ -998,12 +1044,9 @@ pub(crate) fn decode_dimension_locus_pairs(
             ":design-dimension-locus-pair#",
             pair.byte_offset(),
         );
-        let Some(governing_companion_record_index) = following_dimension_companion_record_index(
-            &pair.id,
-            pair.paired_byte_offset(),
-            owners,
-            parameters.values().copied(),
-        ) else {
+        let Some(governing_companion_record_index) =
+            by_offset.following(&pair.id, pair.paired_byte_offset())
+        else {
             continue;
         };
         pair.governing_companion_record_index = governing_companion_record_index;
@@ -1014,35 +1057,45 @@ pub(crate) fn decode_dimension_locus_pairs(
     Ok(out)
 }
 
-pub(crate) fn following_dimension_companion_record_index<'a, I>(
-    native_id: &str,
-    paired_byte_offset: u64,
-    owners: &[DesignParameterOwner],
-    parameter_records: I,
-) -> Option<u32>
-where
-    I: IntoIterator<Item = &'a DesignParameter>,
-    I::IntoIter: Clone,
-{
-    let scope = native_stream(native_id)?;
-    let parameter_records = parameter_records.into_iter();
-    let following_offset = paired_byte_offset.checked_add(59)?;
-    let mut matches = owners.iter().filter(|owner| {
-        native_stream(owner.id()) == Some(scope) && owner.byte_offset() == following_offset && {
-            let mut candidates = parameter_records.clone().filter(|parameter| {
-                native_stream(&parameter.id) == Some(scope)
-                    && parameter.record_index == owner.parameter_record_index()
-            });
-            candidates.next().is_some_and(|parameter| {
-                parameter.kind() == DesignParameterKind::Dimension && candidates.next().is_none()
-            })
+pub(crate) struct DimensionOwners<'a>(
+    crate::history_records::fast_map::FastMap<(&'a str, u64), Option<u32>>,
+);
+
+impl<'a> DimensionOwners<'a> {
+    pub(crate) fn new<'p>(
+        owners: &'a [DesignParameterOwner],
+        parameters: impl IntoIterator<Item = &'p DesignParameter>,
+    ) -> Self {
+        use crate::history_records::fast_map::FastMap;
+        let mut dimensions = FastMap::default();
+        for parameter in parameters {
+            if let Some(stream) = native_stream(&parameter.id) {
+                dimensions
+                    .entry((stream, parameter.record_index))
+                    .and_modify(|unique| *unique = false)
+                    .or_insert(parameter.kind() == DesignParameterKind::Dimension);
+            }
         }
-    });
-    let owner = matches.next()?;
-    matches
-        .next()
-        .is_none()
-        .then_some(owner.companion_record_index())
+        let mut index = FastMap::default();
+        for owner in owners {
+            let Some(stream) = native_stream(owner.id()) else {
+                continue;
+            };
+            if dimensions.get(&(stream, owner.parameter_record_index())) == Some(&true) {
+                index
+                    .entry((stream, owner.byte_offset()))
+                    .and_modify(|value| *value = None)
+                    .or_insert(Some(owner.companion_record_index()));
+            }
+        }
+        Self(index)
+    }
+
+    pub(crate) fn following(&self, id: &str, paired_offset: u64) -> Option<u32> {
+        *self
+            .0
+            .get(&(native_stream(id)?, paired_offset.checked_add(59)?))?
+    }
 }
 
 fn find_dimension_locus_pair(
@@ -1184,6 +1237,7 @@ pub(crate) fn decode_dimension_null_locus_pairs(
         ..
     } = inputs;
     let parameters = dimension_parameter_index(parameters);
+    let by_offset = DimensionOwners::new(owners, parameters.values().copied());
     let dimension_companions = dimension_companion_keys(owners, &parameters);
     let bounds = CompanionBounds::new(parameters.values().copied(), owners, scopes, headers);
     let geometry = dimension_geometry_indices(points, curves);
@@ -1229,12 +1283,9 @@ pub(crate) fn decode_dimension_null_locus_pairs(
             ":design-dimension-null-locus-pair#",
             pair.byte_offset(),
         );
-        let Some(governing_companion_record_index) = following_dimension_companion_record_index(
-            &pair.id,
-            pair.paired_byte_offset(),
-            owners,
-            parameters.values().copied(),
-        ) else {
+        let Some(governing_companion_record_index) =
+            by_offset.following(&pair.id, pair.paired_byte_offset())
+        else {
             continue;
         };
         pair.governing_companion_record_index = governing_companion_record_index;

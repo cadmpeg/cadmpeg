@@ -6057,6 +6057,7 @@
       "sketches": [
         {
           "id": "fcstd:design:sketch#PadSketch",
+          "loops": [],
           "native_options": {},
           "native_ref": "fcstd:native:object#PadSketch",
           "owner": "fcstd:design:feature#PadSketch",
@@ -6098,6 +6099,7 @@
         },
         {
           "id": "fcstd:design:sketch#PocketSketch",
+          "loops": [],
           "native_options": {},
           "native_ref": "fcstd:native:object#PocketSketch",
           "owner": "fcstd:design:feature#PocketSketch",

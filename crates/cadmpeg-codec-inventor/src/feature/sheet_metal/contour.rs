@@ -380,15 +380,26 @@ pub(crate) fn operands<'a>(
         RESERVED_SLOTS.iter().all(|&slot| slots[slot].index() == 0),
         ContourRefusal::ReservedSlot,
     )?;
-    if slots[12].index() != 0 {
-        return Err(match attachment_edges {
+    let attached = slots[12].index() != 0;
+    if attached {
+        let attachment = match attachment_edges {
             Some(attachment)
                 if attachment.selection == slots[12] && !attachment.edges.is_empty() =>
             {
-                ContourRefusal::EdgeAttached(attachment.edges.len())
+                attachment
             }
-            _ => ContourRefusal::ReservedSlot,
-        });
+            _ => return Err(ContourRefusal::ReservedSlot),
+        };
+        if !matches!(
+            property(slots[16]).map(|p| &p.kind),
+            Some(PmDcFeaturePropertyKind::Enumeration {
+                family: PmDcFeatureEnumFamily::PartOperation,
+                type_value: 5,
+                value: 3,
+            })
+        ) {
+            return Err(ContourRefusal::EdgeAttached(attachment.edges.len()));
+        }
     }
     require(
         matches!(
@@ -396,8 +407,8 @@ pub(crate) fn operands<'a>(
             Some(PmDcFeaturePropertyKind::Enumeration {
                 family: PmDcFeatureEnumFamily::PartOperation,
                 type_value: 5,
-                value: 1
-            })
+                value
+            }) if *value == if attached { 3 } else { 1 }
         ),
         ContourRefusal::PartOperation,
     )?;
@@ -792,20 +803,20 @@ fn project<'a>(
     let PmDcFeaturePropertyKind::ProfileSelection { entity_link, .. } = &selection.kind else {
         return Err(ContourRefusal::ProfileSelection.into());
     };
-    let curves = index
-        .profiles
-        .named_open_path(
-            token,
-            entity_link
-                .record_ordinal()
-                .refuse(ContourRefusal::Profile)?,
-            members.sketch,
-            sketch,
-        )
-        .refuse(ContourRefusal::Profile)?;
-    let profile = crate::feature::maps::ProfileRead::Entities {
-        sketch: sketch.id.clone(),
-        entities: curves,
+    let curves = entity_link.record_ordinal().and_then(|ordinal| {
+        index
+            .profiles
+            .named_open_path(token, ordinal, members.sketch, sketch)
+    });
+    let profile = match curves {
+        Some(curves) => crate::feature::maps::ProfileRead::Entities {
+            sketch: sketch.id.clone(),
+            entities: curves,
+        },
+        None if children.attachment_edges.is_some() => {
+            crate::feature::maps::ProfileRead::Native(selection.id())
+        }
+        None => return Err(ContourRefusal::Profile.into()),
     };
     let operation = crate::feature::operation::Operation::Contour {
         profile,
@@ -814,9 +825,29 @@ fn project<'a>(
         thickness: values.thickness,
         inside_radius: values.inside_radius,
         neutral: None,
+        attachment: match children
+            .attachment_edges
+            .filter(|_| children.plate.properties.references()[12].index() != 0)
+        {
+            Some(attachment) => Some(crate::feature::operation::operands::ContourAttachment {
+                native: resolve_property(token, attachment.selection.index(), index)
+                    .refuse(ContourRefusal::ReservedSlot)?
+                    .id(),
+                selectors: attachment
+                    .edges
+                    .iter()
+                    .map(|edge| edge.selector_source)
+                    .collect(),
+            }),
+            None => None,
+        },
     };
-    let result = crate::feature::plate_result(ctx, children.plate, index)
-        .refuse(ContourRefusal::Result)??;
+    let result = if children.plate.properties.references()[12].index() != 0 {
+        crate::feature::feature_result(ctx, children.plate, 15, index)
+    } else {
+        crate::feature::plate_result(ctx, children.plate, index)
+    }
+    .refuse(ContourRefusal::Result)??;
     ctx.charge_entities(1, "project Inventor contour flange")?;
     index.note_operation(&children.plate.id(), operation);
     Ok(Projected {

@@ -2,7 +2,9 @@
 
 use super::{NativeDisposition, NativeDispositions};
 use crate::codec::write::target::{DialectFree, TargetRequest};
-use crate::codec::write::{ArenaCoverage, EncodeInput, Encoder, EncoderBackend, ExportBody};
+use crate::codec::write::{
+    ArenaCoverage, EditSupport, EncodeInput, Encoder, EncoderBackend, ExportBody,
+};
 use crate::codec::FormatId;
 use crate::report::loss::LossNote;
 use crate::CadIr;
@@ -17,6 +19,7 @@ impl EncoderBackend for NativeEncoder {
     const NAME: &'static str = "test";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
 

@@ -71,3 +71,27 @@ fn a_wide_integer_sequence_reads_back() {
         });
     }
 }
+
+#[test]
+fn a_reused_dictionary_cannot_match_a_previous_block() {
+    let data = b"abcdabcdabcdabcdabcdabcdabcdabcd";
+    let mut scratch = super::Lz4Scratch::default();
+    let mut out = Vec::new();
+    super::block(data, &mut out, &mut scratch).unwrap();
+    let expected = [
+        0x4f, b'a', b'b', b'c', b'd', 4, 0, 4, 0x50, b'd', b'a', b'b', b'c', b'd',
+    ];
+    assert_eq!(out, expected);
+    for generation in [1, u32::MAX] {
+        scratch.generation = generation;
+        out.clear();
+        super::block(data, &mut out, &mut scratch).unwrap();
+        assert_eq!(out, expected);
+    }
+}
+
+#[test]
+fn the_lower_delta_wins_a_tie_across_histograms() {
+    let bytes = super::coded([1, -200, 1, -200].into_iter(), Width::Bits32);
+    assert_eq!(bytes[..4], (-200_i32).to_le_bytes());
+}

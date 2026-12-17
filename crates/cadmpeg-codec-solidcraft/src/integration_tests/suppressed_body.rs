@@ -47,6 +47,7 @@ pub(super) fn suppressed_body_remove() -> Vec<u8> {
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             }])
             .unwrap(),
         ),

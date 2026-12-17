@@ -42,21 +42,10 @@ geometry in the cumulative L0–L6 gates.
 | L5   | Incomplete                   | Body/face appearance evidence passes; the cumulative gate remains pending until the lower L4 design-domain gate closes.                                 |
 | L6   | Incomplete                   | Close sketch constraints and dimensions, all expression forms, every feature construction, inactive configurations, and re-derivation coherence.        |
 
-The codec public score is L1. The L2 and L3 gates pass on the
-selected-body and terminal-lineage validation profile only. Real parts
-whose deltas streams are version-gated produce no bodies, so L2 and L3
-do not hold across mainstream files.
-Profile version 12 marks external-only assemblies inapplicable to single-part design
-gates, aggregates exact loss messages, discovers nested fixtures, and bounds each worker
-decode independently. It has no re-derivation evidence, so it does not assess the L6
-re-derivation gate.
-Body and face appearance evidence accepts a valid direct
-color or one unambiguous topology-targeted binding to an appearance with a
-normalized base color. When both sources exist, their colors must agree;
-source-carrier bindings and ambiguous assignments do not satisfy the gate.
-An absent direct color and absent topology-targeted binding is a complete
-no-assignment state; it does not require a fabricated default color.
-Absence of a design-domain loss cannot substitute for neutral feature evaluation
-and an exact current-body census comparison.
-Higher-level implementation is extra capability until every cumulative gate
-passes.
+The published format score is L3 across `nx:splmsstr` and `nx:legacy-cfb`, established by connected Parasolid B-rep transfer and structural validation across mainstream `nx:splmsstr` files. Edge parameter-domain gaps on `nx:legacy-cfb` and version-gated multi-partition deltas streams remain named gaps; unresolved feature suppression, incomplete feature constructions, and unprojected sketches block L4.
+
+Profile version 12 marks external-only assemblies inapplicable to single-part design gates, aggregates exact loss messages, discovers nested fixtures, and bounds each worker decode independently. Because it provides no re-derivation evidence, it does not satisfy the L6 re-derivation gate.
+
+Body and face appearance evidence accepts a valid direct color or one unambiguous topology-targeted binding to an appearance with a normalized base color. When both sources exist, their colors must match; source-carrier bindings and ambiguous assignments do not satisfy the gate. The absence of both a direct color and a topology-targeted binding is a valid unassigned state and does not require a default color.
+
+An empty design-domain loss list cannot substitute for neutral feature evaluation and an exact current-body census comparison. Higher-level capabilities remain extra capability until every cumulative gate passes.

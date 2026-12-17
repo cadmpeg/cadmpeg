@@ -194,6 +194,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
     let cut_id = FeatureId::mint("f3d:model:feature#cut").unwrap();
     let native = |kind| FeatureOperation::Native {
         kind,
+        marker: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     };

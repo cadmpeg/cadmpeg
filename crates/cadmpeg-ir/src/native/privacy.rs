@@ -62,8 +62,12 @@ pub fn collect<T>(
     Ok(capture.fields)
 }
 
+pub(super) fn capturing() -> bool {
+    CAPTURE.with(|capture| capture.borrow().is_some())
+}
+
 pub(super) fn observe<T: DeserializeOwned>(id: &str, json: &str) {
-    if !CAPTURE.with(|capture| capture.borrow().is_some()) {
+    if !capturing() {
         return;
     }
     let Ok(value) = serde_json::from_str::<Value>(json) else {

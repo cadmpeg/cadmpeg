@@ -28,6 +28,7 @@ mod geometry;
 mod ids;
 mod lex;
 mod loss;
+mod native;
 mod options;
 mod parse;
 mod pmi_words;

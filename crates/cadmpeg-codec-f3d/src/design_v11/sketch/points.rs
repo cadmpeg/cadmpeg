@@ -358,6 +358,14 @@ impl<'a> Points<'a> {
         self.origins.contains(id)
     }
 
+    pub(super) fn curve(&self, id: &SketchEntityId) -> Option<&PlanarCurve> {
+        self.entities.get(id)?.geometry.curve()
+    }
+
+    pub(super) fn contains(&self, id: &SketchEntityId) -> bool {
+        self.entities.contains_key(id)
+    }
+
     pub(super) fn entity(&self, id: &SketchEntityId) -> Operand<Planar> {
         if self.is_origin(id) {
             Operand::Frame(PrincipalEntity::Origin)

@@ -45,6 +45,7 @@ pub(super) fn bind(
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             })
             .collect();
         match (Members::new(picks), options.as_deref_mut()) {

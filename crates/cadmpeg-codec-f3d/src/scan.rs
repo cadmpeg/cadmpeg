@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_container::scan::ScanZip;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::scan::{
-    DesignScan, FeatureCensus, ScanBudget, ScanClock, ScanLimits, StopReason, Suppressed,
+    DesignScan, FeatureCensus, ScanBudget, ScanClock, ScanLimits, StopReason,
 };
 
 use crate::design::decode::meta::{
@@ -160,7 +160,6 @@ fn timeline(
                 "unknown",
                 crate::records::feature::scope::DesignFeatureKind::as_str,
             ),
-            Suppressed::Unknown,
         )?;
     }
     Ok(true)

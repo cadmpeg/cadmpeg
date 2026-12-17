@@ -83,3 +83,32 @@ fn compressed_arrays_read_back() {
     };
     assert_eq!(typed_values(&parsed), typed_values(&read));
 }
+
+#[test]
+fn native_arrays_and_typed_components_write_identical_bytes() {
+    use crate::text::syntax::{Numbers, Packed, Value};
+    use crate::text::value::typed;
+    use crate::usdc::write::{compress_indices, Crate};
+    let cases = [
+        ("int", 1, Numbers::DirectU32((0..128).collect())),
+        ("uint", 1, Numbers::DirectU32([u32::MAX, 0, 1].repeat(32))),
+        ("int", 1, Numbers::DirectConstU32 { value: 3, len: 257 }),
+        ("double", 1, Numbers::DirectF64([1.25, -0.125].repeat(64))),
+        ("double3", 3, Numbers::DirectF64(vec![0.0, 1.0, 2.0])),
+        ("point3f", 3, Numbers::DirectF32(vec![-0.0, -1.25, 3.0])),
+    ];
+    for (name, width, numbers) in cases {
+        let mut value = Value::Packed(Packed { numbers, width });
+        let components = typed(&value, name, true).unwrap();
+        let mut reference = Crate::new();
+        let expected = reference.typed(&components, name).unwrap();
+        for prepare in [false, true] {
+            if prepare {
+                compress_indices(std::slice::from_mut(&mut value));
+            }
+            let mut direct = Crate::new();
+            assert_eq!(expected, direct.typed_value(&value, name, true).unwrap());
+            assert_eq!(reference.out, direct.out, "{name}, prepared {prepare}");
+        }
+    }
+}

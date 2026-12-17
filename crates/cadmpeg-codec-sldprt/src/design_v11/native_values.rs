@@ -38,6 +38,16 @@ pub(super) fn project(
     instances: &BlockInstances<'_>,
     losses: &mut Vec<LossNote>,
 ) {
+    for history in histories {
+        for record in &history.features {
+            if crate::history::classify::scene_role_is_assumed(record, &history.features) {
+                losses.push(SldprtLossCode::FeatureSceneRoleAssumed.note(format!(
+                    "record {}: history type {:?} is read as a non-geometric light; its native record is retained.",
+                    record.id, record.kind
+                )));
+            }
+        }
+    }
     let mut records = BTreeMap::new();
     for record in histories.iter().flat_map(|history| &history.features) {
         records
@@ -62,10 +72,18 @@ pub(super) fn project(
     }
     let mut retained = Vec::new();
     for feature in features {
+        let stated = matches!(
+            feature.definition.operation,
+            FeatureOperation::Stored { .. } | FeatureOperation::SheetMetal(_)
+        );
         let native_options = match &mut feature.definition.operation {
-            FeatureOperation::Native { native_options, .. } => native_options,
+            FeatureOperation::Native { native_options, .. }
+            | FeatureOperation::Stored { native_options, .. } => native_options,
             FeatureOperation::SheetMetal(sheet)
-                if matches!(sheet.kind, SheetMetalKind::FlatPattern { .. }) =>
+                if matches!(
+                    sheet.kind,
+                    SheetMetalKind::ApplyRule { .. } | SheetMetalKind::FlatPattern { .. }
+                ) =>
             {
                 &mut sheet.native_options
             }
@@ -100,8 +118,8 @@ pub(super) fn project(
             && classify(record).is_none()
         {
             losses.push(SldprtLossCode::FeatureClasslessRoleUnresolved.note(format!(
-                "feature {}: the classless native record has no resolved tree role.",
-                feature.id
+                "feature {}: native history type {:?} has no bound input class, decoded operands or resolved tree role.",
+                feature.id, record.kind
             )));
         }
         if record.input_class.as_deref() == Some("moSplitBody_c") {
@@ -203,7 +221,7 @@ pub(super) fn project(
         let base_body = record.input_class.as_deref() == Some(super::operation::BASE_BODY_CLASS)
             || record.kind.eq_ignore_ascii_case("Imported");
         let holds_values = !native_options.is_empty() || !record.content.is_empty();
-        if base_body || (classify(record).is_none() && holds_values) {
+        if !stated && (base_body || (classify(record).is_none() && holds_values)) {
             retained.push(named(&feature.id, feature.name.as_deref()));
         }
     }

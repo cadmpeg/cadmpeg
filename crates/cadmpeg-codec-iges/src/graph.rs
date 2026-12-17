@@ -6,7 +6,7 @@ use expectation::{ExpectationLabel, ReferenceExpectation};
 
 use crate::card::{CardScan, Section};
 
-use crate::directory::DirectoryEntry;
+use crate::directory::{DirectoryEntry, SeqIndex};
 use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
 use cadmpeg_ir::report::loss::LossNote;
@@ -189,17 +189,14 @@ struct Candidate {
 }
 
 pub(crate) struct ParameterResolver<'a> {
-    directory: BTreeMap<u32, &'a DirectoryEntry>,
+    directory: SeqIndex<&'a DirectoryEntry>,
     edges: RefCell<BTreeMap<u32, Vec<ReferenceEdge>>>,
 }
 
 impl<'a> ParameterResolver<'a> {
     pub(crate) fn new(directory: &'a [DirectoryEntry]) -> Self {
         Self {
-            directory: directory
-                .iter()
-                .map(|entry| (entry.sequence, entry))
-                .collect(),
+            directory: crate::directory::seq_index(directory.iter()),
             edges: RefCell::new(BTreeMap::new()),
         }
     }
@@ -261,7 +258,7 @@ impl<'a> ParameterResolver<'a> {
         expected: ReferenceExpectation,
         accepts: impl FnOnce(&DirectoryEntry) -> bool,
     ) -> Option<u32> {
-        let target = target_sequence.and_then(|sequence| self.directory.get(&sequence).copied());
+        let target = target_sequence.and_then(|sequence| self.directory.get(sequence).copied());
         let resolution = classify(target_sequence, target, accepts);
         let mut graph = self.edges.borrow_mut();
 
@@ -324,31 +321,6 @@ impl<'a> ParameterResolver<'a> {
         })
     }
 
-    pub(crate) fn resolve_any_of(
-        &self,
-        source: u32,
-        parameter_index: usize,
-        raw_pointer: i64,
-        types: (i64, i64, &[i64]),
-        accepts: impl FnOnce(&DirectoryEntry) -> bool,
-    ) -> Option<u32> {
-        if raw_pointer == 0 {
-            return None;
-        }
-        let (first, second, rest) = types;
-        self.resolve(
-            source,
-            parameter_index,
-            raw_pointer,
-            ReferenceExpectation::AnyOf {
-                first,
-                second,
-                rest: rest.to_vec(),
-            },
-            accepts,
-        )
-    }
-
     pub(crate) fn resolve_any(
         &self,
         source: u32,
@@ -362,6 +334,53 @@ impl<'a> ParameterResolver<'a> {
             ReferenceExpectation::Named(ExpectationLabel::ExistingDirectoryEntry),
             |_| true,
         )
+    }
+
+    pub(crate) fn directory(&self) -> &SeqIndex<&'a DirectoryEntry> {
+        &self.directory
+    }
+
+    pub(crate) fn classify_any_of(
+        directory: &SeqIndex<&DirectoryEntry>,
+        parameter_index: usize,
+        raw_pointer: i64,
+        types: (i64, i64, &[i64]),
+        accepts: impl FnOnce(&DirectoryEntry) -> bool,
+    ) -> Option<ReferenceEdge> {
+        if raw_pointer == 0 {
+            return None;
+        }
+        let (first, second, rest) = types;
+        let target_sequence = positive_pointer_sequence(raw_pointer);
+        let target = target_sequence.and_then(|sequence| directory.get(sequence).copied());
+        let resolution = classify(target_sequence, target, accepts);
+        Some(ReferenceEdge {
+            origin: ReferenceOrigin::Parameter {
+                index: parameter_index,
+            },
+            raw_pointer,
+            resolution,
+            expected: ReferenceExpectation::AnyOf {
+                first,
+                second,
+                rest: rest.to_vec(),
+            },
+        })
+    }
+
+    pub(crate) fn push_edges(&self, source: u32, mut new_edges: Vec<ReferenceEdge>) {
+        if new_edges.is_empty() {
+            return;
+        }
+        let mut graph = self.edges.borrow_mut();
+        match graph.entry(source) {
+            Entry::Vacant(slot) => {
+                slot.insert(new_edges);
+            }
+            Entry::Occupied(mut slot) => {
+                slot.get_mut().append(&mut new_edges);
+            }
+        }
     }
 
     pub(crate) fn append_to(self, graph: &mut BTreeMap<u32, Vec<ReferenceEdge>>) {
@@ -553,31 +572,58 @@ fn cyclic_transform_nodes(edges: &BTreeMap<u32, Vec<ReferenceEdge>>) -> BTreeSet
     cyclic
 }
 
-pub(crate) fn build(directory: &[DirectoryEntry]) -> BTreeMap<u32, Vec<ReferenceEdge>> {
-    let mut index = BTreeMap::new();
-    for entry in directory {
-        index.insert(entry.sequence, entry);
-    }
-    let mut graph = BTreeMap::new();
-    for entry in directory {
-        let mut edges = Vec::new();
-        for candidate in candidates(entry) {
-            let target = candidate
-                .target_sequence
-                .and_then(|value| index.get(&value).copied());
-            let resolution = classify(candidate.target_sequence, target, |value| {
-                accepts(candidate.kind, entry, value)
-            });
-            let expected = expected(candidate.kind, entry);
+const GRAPH_BUILD_CHUNK: usize = 512;
 
-            edges.push(ReferenceEdge {
-                origin: ReferenceOrigin::Directory(candidate.kind),
-                raw_pointer: candidate.raw_pointer,
-                resolution,
-                expected,
-            });
+fn build_entry_edges(
+    entry: &DirectoryEntry,
+    index: &SeqIndex<&DirectoryEntry>,
+) -> Vec<ReferenceEdge> {
+    let mut edges = Vec::new();
+    for candidate in candidates(entry) {
+        let target = candidate
+            .target_sequence
+            .and_then(|value| index.get(value).copied());
+        let resolution = classify(candidate.target_sequence, target, |value| {
+            accepts(candidate.kind, entry, value)
+        });
+        let expected = expected(candidate.kind, entry);
+
+        edges.push(ReferenceEdge {
+            origin: ReferenceOrigin::Directory(candidate.kind),
+            raw_pointer: candidate.raw_pointer,
+            resolution,
+            expected,
+        });
+    }
+    edges
+}
+
+pub(crate) fn build(directory: &[DirectoryEntry]) -> BTreeMap<u32, Vec<ReferenceEdge>> {
+    let index = crate::directory::seq_index(directory.iter());
+    let mut graph = BTreeMap::new();
+    if directory.len() < GRAPH_BUILD_CHUNK {
+        for entry in directory {
+            graph.insert(entry.sequence, build_entry_edges(entry, &index));
         }
-        graph.insert(entry.sequence, edges);
+    } else {
+        let chunks: Vec<_> = directory.chunks(GRAPH_BUILD_CHUNK).collect();
+        let chunk_fn = |at: usize| -> Vec<(u32, Vec<ReferenceEdge>)> {
+            chunks[at]
+                .iter()
+                .map(|entry| (entry.sequence, build_entry_edges(entry, &index)))
+                .collect()
+        };
+        let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
+            chunks.len(),
+            &chunk_fn,
+            || Some(()),
+            |(): &(), at| chunk_fn(at),
+        );
+        for chunk in ordered.serial.into_iter().chain(ordered.parallel) {
+            for (sequence, edges) in chunk {
+                graph.insert(sequence, edges);
+            }
+        }
     }
     let cyclic = cyclic_transform_nodes(&graph);
     for source in cyclic {
@@ -640,18 +686,29 @@ pub(crate) fn losses(
     scan: &CardScan<'_>,
     parameters: &[ParameterRecord],
 ) -> Vec<LossNote> {
-    let directory_offsets: BTreeMap<_, _> = scan
+    if !graph
+        .values()
+        .flatten()
+        .any(|edge| !matches!(edge.resolution, Resolution::Resolved(_)))
+    {
+        return Vec::new();
+    }
+    let dir_pairs: Vec<_> = scan
         .section(Section::Directory)
         .map(|(sequence, line)| (sequence, line.offset))
         .collect();
-    let parameter_lines: BTreeMap<_, _> = scan
+    let directory_offsets = SeqIndex::from_pairs(dir_pairs.len(), dir_pairs);
+    let param_pairs: Vec<_> = scan
         .section(Section::Parameter)
         .map(|(sequence, line)| (sequence, line.offset))
         .collect();
-    let records: BTreeMap<_, _> = parameters
-        .iter()
-        .map(|record| (record.directory_sequence, record))
-        .collect();
+    let parameter_lines = SeqIndex::from_pairs(param_pairs.len(), param_pairs);
+    let records = SeqIndex::from_pairs(
+        parameters.len(),
+        parameters
+            .iter()
+            .map(|record| (record.directory_sequence, record)),
+    );
     let mut losses = Vec::new();
     for (source, edges) in graph {
         for edge in edges
@@ -659,12 +716,12 @@ pub(crate) fn losses(
             .filter(|edge| !matches!(edge.resolution, Resolution::Resolved(_)))
         {
             let parameter_location = edge.origin.parameter_index().and_then(|index| {
-                let record = records.get(source)?;
+                let record = records.get(*source)?;
                 let span = record.tokens().get(index)?.span.start;
                 let card = u32::try_from(span / 64).ok()?;
                 let sequence = record.line_range.start.checked_add(card)?;
                 let offset = parameter_lines
-                    .get(&sequence)?
+                    .get(sequence)?
                     .checked_add(cadmpeg_core::decode::u64_from_index(span % 64))?;
                 Some((offset, index))
             });
@@ -672,7 +729,7 @@ pub(crate) fn losses(
                 Some((offset, format!("D{source}:parameter[{index}]")))
             } else {
                 directory_offsets
-                    .get(source)
+                    .get(*source)
                     .map(|offset| (*offset, format!("D{source}")))
             };
             let message = format!(

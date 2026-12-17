@@ -344,6 +344,9 @@
                   "kind": "profile_plane"
                 },
                 "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
                   "boolean": {
                     "kind": "new_body"
                   }
@@ -501,7 +504,11 @@
                 "origin": {
                   "kind": "profile_plane"
                 },
-                "output": {},
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  }
+                },
                 "profile": {
                   "at": {
                     "kind": "input"
@@ -564,7 +571,11 @@
                 "origin": {
                   "kind": "profile_plane"
                 },
-                "output": {},
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  }
+                },
                 "profile": {
                   "at": {
                     "kind": "input"
@@ -2003,6 +2014,7 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#270",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#311",
           "plane": {
@@ -2070,6 +2082,7 @@
         },
         {
           "id": "alibre:step:sketch#271",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#314",
           "plane": {
@@ -2154,6 +2167,7 @@
         },
         {
           "id": "alibre:step:sketch#272",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#316",
           "plane": {
@@ -8058,7 +8072,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -8107,18 +8121,6 @@
           }
         },
         "message": "state Extrude7 holds a dimension annotation, which the history does not map",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "the logical of a blind end condition is read as the reversal of the sketch normal",
         "severity": "warning"
       },
       {
@@ -9609,7 +9611,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "eae57b6e9e5a04428d9ad8d69dcf18f7a58b3f5d0a560854744ecbf1204240db",
+    "content_digest": "f1bc4040c0c58bdd38567dfba461f9c1b312b4a8a1726da76ad8e2a1f95e7239",
     "decode_digest": "b598f9b6fc90607ca5d5fdb669b841371d72853d860a9d2edfefd26d4441eb68",
     "file_digests": {},
     "retained_records": {},

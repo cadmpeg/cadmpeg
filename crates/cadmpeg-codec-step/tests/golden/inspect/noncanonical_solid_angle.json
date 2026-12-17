@@ -62,13 +62,13 @@
       "code": {
         "kind": "namespaced",
         "value": {
-          "code": "geometry.document-length-unit-unresolved",
-          "kind": "geometry_not_transferred",
+          "code": "geometry.document-length-unit-assumed",
+          "kind": "decode_diagnostic",
           "namespace": "step"
         }
       },
-      "message": "the document length unit did not resolve; coordinates are unscaled and reported as millimetres",
-      "severity": "error"
+      "message": "no length unit was declared; coordinates are unscaled and millimetre default (factor 1.0 to millimetres) was assumed",
+      "severity": "warning"
     },
     {
       "code": {

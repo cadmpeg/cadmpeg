@@ -50,7 +50,7 @@ pub(crate) fn extrusion(
 ) -> Extrusion<'_> {
     Extrusion {
         scope,
-        feature: crate::ids::neutral_feature_id(scope),
+        feature: crate::record_ids::neutral_feature_id(scope),
         profile,
         inferred: false,
         travel,

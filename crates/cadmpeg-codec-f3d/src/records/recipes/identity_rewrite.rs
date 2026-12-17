@@ -2,10 +2,12 @@
 //! Direct identity walks for native record fields.
 
 use super::{
-    ConstructionRecipeDesign, ConstructionRecipeKind, ConstructionRecipeSelector, CreationTimestamp,
+    ConstructionRecipeDesign, ConstructionRecipeKind, ConstructionRecipeSelector,
+    CreationTimestamp, DesignAxis,
 };
 
 rewrite_native_record!(ConstructionRecipeDesign<Id>, [Id]; {id, selector});
 rewrite_native_scalar!(ConstructionRecipeKind);
 rewrite_native_scalar!(ConstructionRecipeSelector);
 rewrite_native_identity_record!(CreationTimestamp; target, record_index, unix_microseconds);
+rewrite_native_scalar!(DesignAxis);

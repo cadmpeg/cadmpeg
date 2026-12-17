@@ -8,7 +8,7 @@ use cadmpeg_ir::ids::{CurveId, SurfaceId};
 fn emit(
     out: &mut AsmBrep,
     records: &[Record],
-    by_index: &std::collections::HashMap<i64, &Record>,
+    by_index: &crate::brep::FastMap<i64, &Record>,
     carriers: &Carriers,
     format: crate::ids::IdFormat,
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -19,7 +19,7 @@ fn emit(
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    emit_annotation_records(&ctx, out, records, by_index, carriers, "source", format)
+    emit_annotation_records::<false>(&ctx, out, records, by_index, carriers, "source", format)
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn every_annotation_copy_of_the_stream_name_is_charged() {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy).unwrap();
         let mut out = AsmBrep::default();
-        emit_annotation_records(
+        emit_annotation_records::<false>(
             &ctx,
             &mut out,
             &records,
@@ -177,7 +177,7 @@ fn ellipse_edge_annotation_names_only_a_stored_carrier_range() {
             len: 0,
         },
     ];
-    let by_index = std::collections::HashMap::from([(1, &records[0]), (2, &records[1])]);
+    let by_index = crate::brep::FastMap::from_iter([(1, &records[0]), (2, &records[1])]);
     for range in [None, Some([0.0, 1.0])] {
         let mut out = AsmBrep {
             edges: vec![Edge {
@@ -254,7 +254,7 @@ fn unresolved_analytic_carriers_have_no_derived_geometry_fields() {
     emit(
         &mut out,
         &records,
-        &std::collections::HashMap::new(),
+        &crate::brep::FastMap::default(),
         &Carriers::default(),
         crate::asm_format!("sat"),
     )
@@ -319,7 +319,7 @@ fn a_state_decode_charges_each_annotation_it_does_not_build() {
                     ..AsmBrep::default()
                 };
                 let annotate = if build {
-                    emit_annotation_records
+                    emit_annotation_records::<false>
                 } else {
                     super::charge_annotation_records
                 };
@@ -400,7 +400,7 @@ fn an_inspection_keeps_the_unknown_annotations_that_the_model_decode_builds() {
                 let annotate = if inspect {
                     super::emit_unknown_annotation_records
                 } else {
-                    emit_annotation_records
+                    emit_annotation_records::<false>
                 };
                 let kept = annotate(&ctx, &mut graph, records, &by_index, &carriers, "s", format)
                     .map(|()| {

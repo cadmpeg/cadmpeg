@@ -251,7 +251,7 @@ fn select_through(
         .unwrap();
     let placements = [placement()];
     let mut sketch = xy_sketch();
-    sketch.id = crate::ids::neutral_sketch_id(&placements[0]);
+    sketch.id = crate::record_ids::neutral_sketch_id(&placements[0]);
     let source_entities = divided_rectangle();
     let mut curves = source_entities
         .iter()

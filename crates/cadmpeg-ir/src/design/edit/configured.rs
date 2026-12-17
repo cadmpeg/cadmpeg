@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolvers of a scope's parameters, feature states, and occurrence states
-//! under one named configuration (§5.11, Resolution).
+//! under one named configuration, or under the base where no configuration
+//! is named (§5.11, Resolution).
 //!
 //! A value is the nearest statement of it, searched in this order: the
 //! arrangements in force in the configuration, in the order of
 //! [`Design::arrangements_in_force`]; then the configuration; then its
 //! parent, and so on to the root of the parent chain; then the base's own
 //! value (§5.11, Arrangements in force). A field an override does not state
-//! keeps the value of the next level.
+//! keeps the value of the next level. With no configuration, the levels are
+//! the scope's own active arrangements.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,13 +40,18 @@ pub struct ConfiguredParameter {
     /// The cache that [`CadIr::parameter_cache`] reads, with the
     /// arrangements in force applied.
     pub value: Option<ParameterValue>,
+    /// A configuration in the chain or an arrangement in force states the
+    /// parameter.
+    pub overridden: bool,
 }
 
 /// A feature's state in a configuration.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConfiguredFeature {
-    /// Whether the feature is suppressed.
-    pub suppressed: bool,
+    /// Whether the feature is suppressed. `None` where no level and not the
+    /// feature states it, and where the parameter it is bound to has no
+    /// Boolean cache.
+    pub suppressed: Option<bool>,
     /// The definition that the nearest override states. `None` where no
     /// override states one and the feature's own definition applies.
     pub definition: Option<FeatureDefinition>,
@@ -101,15 +108,16 @@ impl<'a> Levels<'a> {
 
 impl CadIr {
     /// Every parameter of the scope, with its expression and cache in the
-    /// configuration (§5.11, §5.13).
+    /// configuration (§5.11, §5.13). `None` in `configuration` resolves the
+    /// base with the scope's active arrangements.
     ///
     /// # Errors
     ///
     /// As [`CadIr::configured_feature_states`].
-    pub fn configured_parameters(
+    pub fn configured_parameters<'c>(
         &self,
         scope: &ProductDefinitionId,
-        configuration: &ConfigurationId,
+        configuration: impl Into<Option<&'c ConfigurationId>>,
     ) -> Result<BTreeMap<ParameterId, ConfiguredParameter>, EditError> {
         let levels = self.configured_levels(scope, configuration)?;
         let parameters: Vec<_> = levels.overrides().map(|level| &level.parameters).collect();
@@ -128,7 +136,17 @@ impl CadIr {
                         _ => None,
                     });
                 let value = self.cache_over(record, &parameters, stated).cloned();
-                (record.id.clone(), ConfiguredParameter { expression, value })
+                let overridden = parameters
+                    .iter()
+                    .any(|level| level.contains_key(&record.id));
+                (
+                    record.id.clone(),
+                    ConfiguredParameter {
+                        expression,
+                        value,
+                        overridden,
+                    },
+                )
             })
             .collect())
     }
@@ -136,7 +154,8 @@ impl CadIr {
     /// Every feature of the scope, with its suppression and definition in the
     /// configuration (§5.11). A suppression bound to a parameter reads that
     /// parameter's cache in the configuration; a cache that is not a Boolean
-    /// leaves the feature unsuppressed.
+    /// leaves the suppression unknown. `None` in `configuration` resolves the
+    /// base with the scope's active arrangements.
     ///
     /// # Errors
     ///
@@ -150,10 +169,10 @@ impl CadIr {
     /// a configuration in the chain whose parameter, feature, or occurrence
     /// the scope does not hold, and [`EditError::Unstated`] where the scope,
     /// a configuration in the chain, or an arrangement in force is marked.
-    pub fn configured_feature_states(
+    pub fn configured_feature_states<'c>(
         &self,
         scope: &ProductDefinitionId,
-        configuration: &ConfigurationId,
+        configuration: impl Into<Option<&'c ConfigurationId>>,
     ) -> Result<BTreeMap<FeatureId, ConfiguredFeature>, EditError> {
         let levels = self.configured_levels(scope, configuration)?;
         let parameters: Vec<_> = levels.overrides().map(|level| &level.parameters).collect();
@@ -166,17 +185,17 @@ impl CadIr {
                 .filter_map(|level| level.features.get(&id))
                 .collect();
             let suppressed = match entries.iter().find_map(|entry| entry.suppressed) {
-                Some(suppressed) => suppressed,
+                Some(suppressed) => Some(suppressed),
                 None => match &record.suppressed {
-                    None => false,
-                    Some(Dimension::Literal(value)) => *value,
+                    None => None,
+                    Some(Dimension::Literal(value)) => Some(*value),
                     Some(Dimension::Parameter(parameter) | Dimension::Negated(parameter)) => {
                         let negated = matches!(record.suppressed, Some(Dimension::Negated(_)));
                         let cache =
                             self.cache_over(self.design_parameter(parameter)?, &parameters, stated);
                         match cache {
-                            Some(ParameterValue::Boolean(value)) => *value != negated,
-                            _ => false,
+                            Some(ParameterValue::Boolean(value)) => Some(*value != negated),
+                            _ => None,
                         }
                     }
                 },
@@ -196,15 +215,16 @@ impl CadIr {
     /// Every occurrence of the definitions the scope spans, with its state in
     /// the configuration (§5.11): each field is the nearest level's that
     /// states it, else the occurrence's own value (`Occurrence`, §8.1;
-    /// `OccurrenceDesign`, §5.1).
+    /// `OccurrenceDesign`, §5.1). `None` in `configuration` resolves the base
+    /// with the scope's active arrangements.
     ///
     /// # Errors
     ///
     /// As [`CadIr::configured_feature_states`].
-    pub fn configured_occurrence_states(
+    pub fn configured_occurrence_states<'c>(
         &self,
         scope: &ProductDefinitionId,
-        configuration: &ConfigurationId,
+        configuration: impl Into<Option<&'c ConfigurationId>>,
     ) -> Result<BTreeMap<OccurrenceId, ConfiguredOccurrence>, EditError> {
         let levels = self.configured_levels(scope, configuration)?;
         let design = self.design.design_scope(scope);
@@ -262,15 +282,22 @@ impl CadIr {
     }
 
     /// The levels `configuration` of `scope` resolves through, after the
-    /// checks the three resolvers share.
-    fn configured_levels(
+    /// checks the three resolvers share. With no configuration, the levels
+    /// are the arrangements in force in the base.
+    fn configured_levels<'c>(
         &self,
         scope: &ProductDefinitionId,
-        configuration: &ConfigurationId,
+        configuration: impl Into<Option<&'c ConfigurationId>>,
     ) -> Result<Levels<'_>, EditError> {
         if self.design.design_scope(scope).is_none() {
             return Err(EditError::UnknownScope(scope.clone()));
         }
+        let Some(configuration) = configuration.into() else {
+            return Ok(Levels {
+                arrangements: self.design.arrangements_in_force(scope, None)?,
+                chain: Vec::new(),
+            });
+        };
         let not_in_scope = || EditError::ConfigurationNotInScope {
             configuration: configuration.clone(),
             scope: scope.clone(),

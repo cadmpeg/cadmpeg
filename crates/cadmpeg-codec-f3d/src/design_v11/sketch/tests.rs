@@ -21,14 +21,16 @@ use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, DistanceAxis, EntityDefinition, EntityForm, EntityRole, Operand, Planar,
     RadialMeasure, SketchConstraint as Stated, SketchOffset, SketchPattern, SketchPatternAxis,
     SketchPatternDirection as PatternDirection, SketchPatternInstance, SketchPatternLayout,
-    SketchPlane, SketchPolygon, SketchRelation,
+    SketchPlane, SketchPolygon, SketchRelation, TextAlign, TextLayout,
 };
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroAngle};
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector2;
 
 use super::super::states::{Tail, Tails};
@@ -44,7 +46,9 @@ use crate::design::sketches::{
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity, SketchTextLayout};
 
+mod derivations;
 mod loci;
 mod ownership;
 mod patterns;
@@ -328,6 +332,186 @@ fn names(losses: &[LossNote], code: F3dLossCode, record: &str) -> bool {
 }
 
 #[test]
+fn one_text_frame_is_a_layout_but_ambiguous_frames_and_driven_content_stay_native() {
+    let mut model = model();
+    let frame = SketchConstraintDefinition::TextFrame {
+        text: eid("text"),
+        frame: vec![eid("line")],
+    };
+    model.constraints = vec![related("frame", frame.clone())];
+    let (out, _) = restated(&model, &NO_INCIDENCE);
+    assert!(out.constraints.is_empty());
+    assert!(out.entities.iter().any(|entity| matches!(&entity.definition,
+        EntityDefinition::Defined { form, solved: None }
+        if matches!(form.as_ref(), EntityForm::Text(label) if label.layout == Some(TextLayout::Frame(vec![eid("line")]))))));
+
+    model.constraints.push(related("second", frame));
+    let (out, losses) = restated(&model, &NO_INCIDENCE);
+    assert_eq!(out.constraints.len(), 2);
+    assert!(names(
+        &losses,
+        F3dLossCode::DesignSketchEntityNative,
+        &entity("text")
+    ));
+
+    model.constraints.clear();
+    let SketchGeometry::Text(stored) = &mut model.entities[4].geometry else {
+        unreachable!()
+    };
+    let SketchTextLayout::TextexTag {
+        second_reference, ..
+    } = &mut stored.layout
+    else {
+        unreachable!()
+    };
+    *second_reference = Some(7);
+    let (out, losses) = restated(&model, &NO_INCIDENCE);
+    assert!(names(
+        &losses,
+        F3dLossCode::DesignSketchEntityNative,
+        &entity("text")
+    ));
+    assert!(matches!(&out.entities[4].definition,
+        EntityDefinition::Defined { form, solved: None }
+        if matches!(form.as_ref(), EntityForm::Native(kind) if kind.as_str() == "f3d:text")));
+}
+
+#[test]
+fn path_text_keeps_a_non_cap_size_as_a_typed_native_option() {
+    let mut model = model();
+    let SketchGeometry::Text(stored) = &mut model.entities[4].geometry else {
+        unreachable!()
+    };
+    stored.font_family = "Monotxt_IV50".to_owned();
+    let SketchTextLayout::TextexTag { placement, .. } = &mut stored.layout else {
+        unreachable!()
+    };
+    *placement = None;
+    model.constraints = vec![related(
+        "path",
+        SketchConstraintDefinition::TextPath {
+            text: eid("text"),
+            path: eid("line"),
+            glyph_transforms: vec![Transform::identity()],
+        },
+    )];
+    let (out, losses) = restated(&model, &NO_INCIDENCE);
+    let entity = out.entities.iter().find(|e| e.id == eid("text")).unwrap();
+    let EntityDefinition::Defined { form, .. } = &entity.definition else {
+        panic!("text")
+    };
+    let EntityForm::Text(label) = form.as_ref() else {
+        panic!("typed text")
+    };
+    assert_eq!(
+        label.layout,
+        Some(TextLayout::Path {
+            curve: eid("line"),
+            reversed: None
+        })
+    );
+    assert_eq!(label.text.height, None);
+    assert_eq!(
+        entity
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("f3d:text_height")),
+        Some(&NativeOption::Length(Dimension::Literal(
+            Length::new(10.0).unwrap()
+        )))
+    );
+    assert!(out.constraints.is_empty());
+    assert!(names(
+        &losses,
+        F3dLossCode::SketchTextStyleUnprojected,
+        entity.id.as_str()
+    ));
+}
+
+#[test]
+fn coincidence_groups_chain_points_and_anchor_curves_with_the_source_record() {
+    let mut model = model();
+    model.entities.push(point("p2", 1.0));
+    let mut group = related(
+        "group",
+        SketchConstraintDefinition::Coincident {
+            entities: vec![eid("line"), eid("p0"), eid("p1")],
+        },
+    );
+    let provenance = format!("{STREAM}:sketch-relation#7");
+    group.native_ref = Some(provenance.clone());
+    model.constraints = vec![
+        group,
+        related(
+            "chain",
+            SketchConstraintDefinition::CoincidentLoci {
+                loci: vec![at("p0"), at("p1"), at("p2")],
+            },
+        ),
+    ];
+    let (out, losses) = restated(&model, &NO_INCIDENCE);
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(out.constraints.len(), 4);
+    assert_eq!(out.constraints[0].id.as_str(), constraint("group"));
+    assert_ne!(out.constraints[0].id, out.constraints[1].id);
+    for record in &out.constraints[..2] {
+        assert_eq!(record.native_ref.as_ref().unwrap().as_str(), provenance);
+    }
+    for (record, (a, b)) in
+        out.constraints
+            .iter()
+            .zip([("p0", "line"), ("p0", "p1"), ("p0", "p1"), ("p1", "p2")])
+    {
+        assert_eq!(
+            record.relation,
+            SketchRelation::Coincident {
+                a: Operand::Entity(eid(a)),
+                b: Operand::Entity(eid(b))
+            }
+        );
+    }
+}
+
+#[test]
+fn a_group_without_a_known_point_or_with_an_unresolved_operand_stays_native() {
+    let mut model = model();
+    model.entities.push(drawn("other", line_to(15.0)));
+    model.constraints = vec![
+        related(
+            "curves",
+            SketchConstraintDefinition::Coincident {
+                entities: vec![eid("line"), eid("circle"), eid("other")],
+            },
+        ),
+        related(
+            "missing",
+            SketchConstraintDefinition::Coincident {
+                entities: vec![eid("p0"), eid("line"), eid("unknown")],
+            },
+        ),
+        related(
+            "unplaced",
+            SketchConstraintDefinition::CoincidentLoci {
+                loci: vec![at("p0"), at("p1"), SketchLocus::Start(eid("circle"))],
+            },
+        ),
+        related(
+            "opaque",
+            native("coincident", &["p0", "p1", "line"], vec![]),
+        ),
+    ];
+    let (out, losses) = restated(&model, &NO_INCIDENCE);
+    assert_eq!(out.constraints.len(), model.constraints.len());
+    for record in out.constraints {
+        assert!(matches!(record.relation, SketchRelation::Native { .. }));
+        assert!(names(
+            &losses,
+            F3dLossCode::DesignSketchRelationNative,
+            record.id.as_str()
+        ));
+    }
+}
+
+#[test]
 fn a_sketch_states_its_entities_and_binds_its_dimensions_to_parameters_of_its_scope() {
     let model = model();
     let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
@@ -374,17 +558,35 @@ fn a_sketch_states_its_entities_and_binds_its_dimensions_to_parameters_of_its_sc
     assert_eq!(selection.at, Anchor::Input);
     assert!(plane.resolved.is_some());
 
-    assert_eq!(out.entities.len(), 5);
+    assert_eq!(out.entities.len(), 6);
     let text = out
         .entities
         .iter()
         .find(|candidate| candidate.id.as_str() == entity("text"))
         .unwrap();
     let EntityDefinition::Defined { form, solved: None } = &text.definition else {
-        panic!("a native entity: {:#?}", text.definition);
+        panic!("an unsolved text entity: {:#?}", text.definition);
     };
-    assert!(matches!(form.as_ref(), EntityForm::Native(kind) if kind.as_str() == "f3d:text"));
-    assert!(names(
+    let EntityForm::Text(label) = form.as_ref() else {
+        panic!("typed sketch text");
+    };
+    assert_eq!(label.text.content.as_str(), "A");
+    assert_eq!(label.text.font.as_ref().unwrap().as_str(), "Arial");
+    assert_eq!(
+        label.text.height,
+        Some(Dimension::Literal(Length::new(10.0).unwrap()))
+    );
+    assert_eq!(label.text.horizontal, Some(TextAlign::Start));
+    assert_eq!(label.text.vertical, Some(TextAlign::End));
+    assert_eq!(
+        label.text.angle,
+        Some(Dimension::Literal(Angle::new(0.0).unwrap()))
+    );
+    assert_eq!(
+        roles_of(&out, "text:anchor"),
+        [role("text", DefiningRole::Anchor)]
+    );
+    assert!(!names(
         &losses,
         F3dLossCode::DesignSketchEntityNative,
         &entity("text")
@@ -595,6 +797,64 @@ fn a_spatial_sketch_is_the_operation_of_its_feature_and_construction_joins_its_g
     assert_eq!(sketch.owner.as_str(), OWNER);
     assert_eq!(sketch.name.as_deref(), Some("Path"));
     assert_eq!(out.spatial_entities.len(), 2);
+    assert!(out
+        .spatial_entities
+        .iter()
+        .all(|entity| entity.construction == Some(false)));
+    for entity in &out.spatial_entities {
+        assert!(names(
+            &losses,
+            F3dLossCode::SketchSpatialConstructionAssumed,
+            entity.id.as_str()
+        ));
+    }
+    let mut curves = [true, false].map(|construction| SketchCurveIdentity {
+        id: format!("{STREAM}:curve#{}", if construction { 10 } else { 11 }),
+        record_index: if construction { 10 } else { 11 },
+        owner_reference: Some(20),
+        geometry_group: None,
+        class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned()).unwrap(),
+        byte_offset: 0,
+        geometry_offset: 0,
+        entity_genesis: None,
+        primary_id: std::num::NonZeroU64::new(1).unwrap(),
+        secondary_id: 0,
+        geometry: Some(
+            SketchCurveGeometry::line(
+                Point3::new(0.0, 0.0, 0.0),
+                rise,
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        ),
+        planar_z_noise: None,
+        tail_marker: None,
+        construction: Some(construction),
+        fixed: None,
+    });
+    for (entity, curve) in model.spatial_entities.iter_mut().zip(&curves) {
+        entity.native_ref = Some(curve.id.clone());
+    }
+    crate::design::sketch_project::retain_construction(&mut curves, &[], &[]);
+    let incidence = super::Incidence::from_records(&curves, &[]);
+    let (decoded, decoded_losses) = restated(&model, &incidence);
+    assert_eq!(
+        decoded
+            .spatial_entities
+            .iter()
+            .map(|entity| entity.construction)
+            .collect::<Vec<_>>(),
+        vec![Some(true), Some(false)]
+    );
+    for entity in &decoded.spatial_entities {
+        assert!(!names(
+            &decoded_losses,
+            F3dLossCode::SketchSpatialConstructionAssumed,
+            entity.id.as_str()
+        ));
+    }
+
     assert!(out.records.is_empty());
     assert!(names(
         &losses,
@@ -724,4 +984,19 @@ fn a_document_with_no_timeline_item_and_no_sketch_holds_its_construction_feature
     let listing = BTreeSet::from([String::new()]);
     let listed = super::outside(&model, &stored, &BTreeSet::new(), &listing);
     assert!(listed.is_empty(), "{listed:#?}");
+}
+
+#[test]
+fn decoded_construction_keeps_false_distinct_from_absent() {
+    let incidence = super::Incidence {
+        construction: std::collections::HashMap::from([
+            ("curve:false".to_owned(), false),
+            ("curve:true".to_owned(), true),
+        ]),
+        ..Default::default()
+    };
+    assert_eq!(incidence.construction(Some("curve:false")), Some(false));
+    assert_eq!(incidence.construction(Some("curve:true")), Some(true));
+    assert_eq!(incidence.construction(Some("curve:absent")), None);
+    assert_eq!(incidence.construction(None), None);
 }

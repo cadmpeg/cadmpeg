@@ -1,6 +1,6 @@
 # cadmpeg-derive
 
-Proc-macro derives for cadmpeg wire types.
+`cadmpeg-derive` provides proc-macro derives for cadmpeg wire types.
 
 - **`DeserializeName`:** derives `serde::Deserialize` for unit-only enums that accept only the variant name string (matching [CADIR v11 section 2.5][v11] and rejecting serde's `{ "variant": null }` alternate spelling). Preserves `#[serde(...)]` rename attributes.
 - **`DeserializeTagged`:** derives `serde::Deserialize` for `#[serde(tag = ...)]` and `#[serde(tag = ..., content = ...)]` enums, decoding payloads through `cadmpeg_core::tagged`.

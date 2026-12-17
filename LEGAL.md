@@ -22,12 +22,12 @@ Allowed sources:
 
 Contributions must **not** be derived from, and must not include, any of the following:
 
-1. **Vendor SDKs, toolkits, or libraries** (e.g. proprietary geometry-kernel SDKs or format read/write toolkits), including their headers, symbol names, sample code, or any material distributed under their license. Copying structure or constants out of an SDK is not clean-room.
-2. **Decompiled, disassembled, or reverse-engineered vendor binaries.** Do not decompile CAD applications or their DLLs/shared libraries and transcribe what you find. You may inspect output files. You may not inspect the implementation that produced them.
-3. **Confidential, NDA-covered, or leaked material**: internal specs, format documentation shared under confidentiality, or anything obtained through a breach of an agreement or of access controls.
-4. **Files you are not entitled to possess or share**, including customer or third-party proprietary parts used without permission.
-5. **Code or specs under license terms incompatible** with Apache-2.0 (code) or CC-BY-4.0 (docs).
-6. **Circumvention of technical protection measures.** cadmpeg does not decode content protected by encryption, DRM, license enforcement, or other access controls, and does not accept tooling, keys, or format knowledge whose purpose or derivation is the bypassing of such a measure. Analyzing unprotected bytes in files you may possess is in scope; defeating a protection measure is not.
+1. **Vendor SDKs, toolkits, or libraries.** This includes proprietary geometry-kernel SDKs or format read/write toolkits, their headers, symbol names, sample code, or any material distributed under their license. Copying structure or constants out of an SDK is not clean-room.
+2. **Decompiled, disassembled, or reverse-engineered vendor binaries.** Do not decompile CAD applications or their DLLs/shared libraries and transcribe what you find. You may inspect output files, but you may not inspect the implementation that produced them.
+3. **Confidential, NDA-covered, or leaked material.** This includes internal specs, format documentation shared under confidentiality, or anything obtained through a breach of an agreement or of access controls.
+4. **Files you are not entitled to possess or share.** This includes customer or third-party proprietary parts used without permission.
+5. **Code or specs under incompatible license terms.** Do not include code incompatible with Apache-2.0 or documentation incompatible with CC-BY-4.0.
+6. **Circumvention of technical protection measures.** cadmpeg does not decode content protected by encryption, DRM, license enforcement, or other access controls, and does not accept tooling, keys, or format knowledge derived from or intended to bypass those measures. Analyzing unprotected bytes in files you may possess is in scope; defeating a protection measure is not.
 
 If you have ever been under NDA with a CAD vendor, or have had access to a vendor's format SDK source, and you are unsure whether your knowledge of a format is affected by that access, **do not contribute to that format's decoder or spec.** See the conflict rule below.
 
@@ -35,7 +35,7 @@ If you have ever been under NDA with a CAD vendor, or have had access to a vendo
 
 ## NDA and conflict-of-knowledge rule
 
-You may not contribute decoder code or format-spec content for a format if your knowledge of that format could reasonably have come from a source on the forbidden list, for example if you are or were under NDA covering that format, or worked with the vendor's format SDK. Independent re-derivation by the same contributor does not cure forbidden-source access for that format; each format claim must remain traceable to allowed sources rather than to a contributor's memory.
+You may not contribute decoder code or format-spec content for a format if your knowledge of that format could reasonably have come from a forbidden source—for example, if you are or were under an NDA covering that format, or worked with the vendor's format SDK. Independent re-derivation by the same contributor does not cure prior forbidden-source access for that format; every format claim must remain traceable to allowed sources rather than to a contributor's memory.
 
 Contributing to _other_ parts of the project (unrelated formats, tooling, docs, the IR, exporters) is permitted.
 

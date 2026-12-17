@@ -604,7 +604,7 @@ fn a_feature_column_keeps_its_cells_when_the_scope_is_omitted() {
         .design_parameter_scopes
         .iter()
         .find_map(|scope| {
-            let id = crate::ids::neutral_feature_id(scope);
+            let id = crate::record_ids::neutral_feature_id(scope);
             plain
                 .ir()
                 .design

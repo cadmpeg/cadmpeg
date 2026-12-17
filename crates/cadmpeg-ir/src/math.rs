@@ -182,27 +182,10 @@ impl Vector3 {
     #[inline]
     #[must_use]
     pub fn cross(self, other: Vector3) -> Vector3 {
-        match (
-            plain_cross_component(self.y, self.z, other.z, other.y),
-            plain_cross_component(self.z, self.x, other.x, other.z),
-            plain_cross_component(self.x, self.y, other.y, other.x),
-        ) {
-            (Some(x), Some(y), Some(z)) => Vector3::new(x, y, z),
-            _ => self.exact_cross(other),
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn exact_cross(self, other: Vector3) -> Vector3 {
-        // A component that is not finite is the plain `a * c - b * d`.
-        let component = |a: f64, b: f64, c: f64, d: f64| {
-            sum::finite_dot([a, -b], [c, d]).map_or_else(|plain| plain, FiniteReal::get)
-        };
         Vector3::new(
-            component(self.y, self.z, other.z, other.y),
-            component(self.z, self.x, other.x, other.z),
-            component(self.x, self.y, other.y, other.x),
+            cross_component(self.y, self.z, other.z, other.y),
+            cross_component(self.z, self.x, other.x, other.z),
+            cross_component(self.x, self.y, other.y, other.x),
         )
     }
 
@@ -226,6 +209,21 @@ impl Vector3 {
     }
 }
 
+#[cold]
+#[inline(never)]
+fn exact_cross_component(a: f64, b: f64, c: f64, d: f64) -> f64 {
+    // A component that is not finite is the plain `a * c - b * d`.
+    sum::finite_dot([a, -b], [c, d]).map_or_else(|plain| plain, FiniteReal::get)
+}
+
+#[inline]
+fn cross_component(a: f64, b: f64, c: f64, d: f64) -> f64 {
+    match plain_cross_component(a, b, c, d) {
+        Some(value) => value,
+        None => exact_cross_component(a, b, c, d),
+    }
+}
+
 /// `a * c - b * d` where [`sum::plain_dot`] of `[a, -b]` and `[c, d]`
 /// states it, with the same bits; `None` where that dot product does not.
 #[inline]
@@ -233,10 +231,16 @@ fn plain_cross_component(a: f64, b: f64, c: f64, d: f64) -> Option<f64> {
     let left = a * c;
     let right = -b * d;
     let sum = 0.0 + left + right;
-    let rounded = (left.abs() < f64::MIN_POSITIVE && a != 0.0 && c != 0.0)
-        || (right.abs() < f64::MIN_POSITIVE && b != 0.0 && d != 0.0);
-    let scale = left.abs().max(right.abs());
-    (!rounded && sum.is_finite() && sum.abs() >= scale * f64::EPSILON).then_some(sum)
+    let abs_l = left.abs();
+    let abs_r = right.abs();
+    let scale = abs_l.max(abs_r);
+    if abs_l >= f64::MIN_POSITIVE && abs_r >= f64::MIN_POSITIVE {
+        (sum.is_finite() && sum.abs() >= scale * f64::EPSILON).then_some(sum)
+    } else {
+        let rounded = (abs_l < f64::MIN_POSITIVE && a != 0.0 && c != 0.0)
+            || (abs_r < f64::MIN_POSITIVE && b != 0.0 && d != 0.0);
+        (!rounded && sum.is_finite() && sum.abs() >= scale * f64::EPSILON).then_some(sum)
+    }
 }
 
 impl std::ops::Add for Vector3 {

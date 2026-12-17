@@ -2737,23 +2737,52 @@ No other FreeCAD code carries a strict floor.
 ## 15. Writer
 
 The schema-4 target constructs a new document when the input has no retained FCStd
-archive graph. Each supported body becomes a `Part::Feature`. Its `Shape` property
-requests a text B-rep member. Body placement is stored in the root shape location
-and the `Placement` property. Product definitions become `App::Part` containers;
-occurrences become `App::Link` objects with `LinkedObject` and `LinkPlacement`.
-`GuiDocument.xml` stores body RGB color, transparency, and visibility. RGB channels
-have eight-bit precision; transparency is a percentage.
+archive graph, or when a geometry-depth decode holds bodies. Construction uses the
+parametric path when the input carries design history, and topology synthesis when it
+does not.
 
-Construction supports face shells with analytic surfaces, circular cones, and
-non-periodic NURBS surfaces with forward normals. Edge carriers support lines,
-conics, and non-periodic NURBS curves. Lines and open curves need a stated edge
-parameter interval. Closed circles and ellipses use a full turn when the interval
-is absent; `fcstd/writer.interval-assumed` names that assumption. Partial boundaries, non-face shell members, and unsupported carriers
-omit the affected body with `fcstd/writer.record-omitted`. The same code names
-unwritten topology and geometry, product fields, face display fields, and reduced
-color precision. The export arena vocabulary reports omitted features, PMI,
-materials, drawings, pcurves, and other unrepresented arenas. Native records from
-other formats are reported through native dispositions.
+Parametric construction compiles a resolved design history into `PartDesign::Body`
+objects (each with an `App::Origin`, `Group`, `Tip`, and `<ObjectDeps>`),
+`Sketcher::SketchObject` profiles, `PartDesign::Pad` and `PartDesign::Pocket` features,
+and a `Spreadsheet::Sheet` (`Parameters`) with `ExpressionEngine` entries for
+non-literal parameter references. Admission requires one resolved product definition
+and one ordered scope with no occurrences, assemblies, configurations, suppression,
+rollback, unstated history, or unproduced bodies; typed numeric literal or
+direct-reference parameters without tolerances, display overrides, driven definitions,
+or untranslated source expressions; XY-plane sketches with one simple closed loop of
+lines or circles, consistent construction geometry, and supported planar constraints
+(excluding `DistanceAxis::Along`, non-positive Euclidean distances, self-constraints,
+and frame-axis unary orientations); and one-sided, positive, blind, profile-normal
+solid `NewBody` pads or single-resolved-target `Cut` pockets. Any design history outside
+these admission limits is refused rather than replaced by topology synthesis. For a
+single-sketch history whose unread support has an identity frame and no plane
+modifiers, the writer assumes the origin XY plane and reports
+`fcstd/writer.plane-assumed`. Omitted metadata fields in the represented design arenas
+(`scopes`, `containers`, `spreadsheets`, `parameters`, `features`, `sketches`,
+`sketch_entities`, and `sketch_constraints`) are reported with
+`fcstd/writer.record-omitted`; unrepresented arenas are reported through the export
+arena vocabulary, and native records from other formats are reported through native
+dispositions.
+
+Topology synthesis applies when the input has no design history. Each supported body
+becomes a `Part::Feature`. Its `Shape` property requests a text B-rep member. Body
+placement is stored in the root shape location and the `Placement` property. Product
+definitions become `App::Part` containers; occurrences become `App::Link` objects with
+`LinkedObject` and `LinkPlacement`. `GuiDocument.xml` stores body RGB color,
+transparency, and visibility. RGB channels have eight-bit precision; transparency is a
+percentage.
+
+Topology synthesis supports face shells with analytic surfaces, circular cones, and
+non-periodic NURBS surfaces with forward normals. Edge carriers support lines, conics,
+and non-periodic NURBS curves. Lines and open curves need a stated edge parameter
+interval. Closed circles and ellipses use a full turn when the interval is absent;
+`fcstd/writer.interval-assumed` names that assumption. Partial boundaries, non-face
+shell members, and unsupported carriers omit the affected body with
+`fcstd/writer.record-omitted`. The same code names unwritten topology and geometry,
+product fields, face display fields, and reduced color precision. The export arena
+vocabulary reports omitted features, PMI, materials, drawings, pcurves, and other
+unrepresented arenas. Native records from other formats are reported through native
+dispositions.
 
 An input with a retained FCStd archive graph uses the retained-document path. That
 path preserves its target resolution, archive members, property patching, and

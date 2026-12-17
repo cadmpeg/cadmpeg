@@ -295,7 +295,7 @@ fn indexed_mesh_channels_project_default_and_override_selectors() {
 fn mesh_texture_bytes_refuse_one_byte_below_their_retained_ceiling() {
     use std::io::{Cursor, Write};
 
-    const ENTRY: &str = "FusionAssetName[Active]/Textures/a.png";
+    const ENTRY: &str = "FusionAssetName[Active]/Design1/Images.BlobParts/a.png";
     const DATA: &[u8] = b"PNG texture";
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));

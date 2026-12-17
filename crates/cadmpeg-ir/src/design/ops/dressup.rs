@@ -1368,6 +1368,22 @@ pub enum HolePositions {
     /// dimensions. A construction states no `Coincident` input for the start
     /// face.
     Placed(Vec<Construction<kinds::Point>>),
+    /// Both picked locations and separately stated placement constructions.
+    PointsAndPlaced {
+        /// The picks.
+        points: OrderedSelection,
+        /// Which geometry of a whole-sketch pick yields positions.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_centers"
+        )]
+        centers: Option<BTreeSet<CenterSource>>,
+        /// One construction per position that relates it to references with
+        /// dimensions. A construction states no `Coincident` input for the
+        /// start face.
+        placed: Vec<Construction<kinds::Point>>,
+    },
 }
 
 /// Geometry of a whole-sketch pick that yields hole positions.

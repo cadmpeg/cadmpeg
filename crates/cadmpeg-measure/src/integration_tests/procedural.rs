@@ -426,29 +426,73 @@ fn canal_quadrilateral<'ir>() -> crate::boundary::ResolvedLoop<'ir> {
     }
 }
 
-/// [`nurbs_floor_fillet`] with the quarter ellipse where the plane
-/// `y − 2z = 6` cuts the fillet, from the floor at `θ = 0` to the wall at
-/// `θ = π/2`, as its last curve.
-fn fillet_with_slanted_ellipse() -> CadIr {
-    use cadmpeg_ir::geometry::analytic::{EllipseCurve, OrderedMajorRadius};
-    use cadmpeg_ir::scalar::PositiveLength;
-    use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3};
-
-    let root = 5.0_f64.sqrt();
-    let frame = OrthonormalFrame3::new(
-        Vector3::new(0.0, 1.0 / root, -2.0 / root),
-        Vector3::new(0.0, -2.0 / root, -1.0 / root),
-    )
-    .unwrap();
-    let radii = OrderedMajorRadius::new(
-        PositiveLength::new(BALL * root).unwrap(),
-        PositiveLength::new(BALL).unwrap(),
-    )
-    .unwrap();
-    let centre = FinitePoint3::new(Point3::new(BALL, 12.0, BALL)).unwrap();
+/// [`nurbs_floor_fillet`] with a rational cubic spine and a degree-20
+/// rational curve on the fillet with oscillating `y` as its last curve.
+fn fillet_with_wavy_curve() -> CadIr {
     let mut ir = nurbs_floor_fillet();
-    let ellipse = SolvedCurveGeometry::Ellipse(EllipseCurve::new(centre, frame, radii));
-    add_curve(&mut ir, "slanted", ellipse);
+    let spine = ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id.as_str().contains("spine"))
+        .unwrap();
+    spine.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::new(
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            NurbsPoles3::from_lanes(
+                vec![
+                    Point3::new(BALL, 0.0, BALL),
+                    Point3::new(BALL, LENGTH / 3.0, BALL),
+                    Point3::new(BALL, 2.0 * LENGTH / 3.0, BALL),
+                    Point3::new(BALL, LENGTH, BALL),
+                ],
+                Some(vec![1.0, 8.0, 1.0, 1.0]),
+            )
+            .unwrap(),
+            false,
+        )
+        .unwrap(),
+    ));
+    let half_pi = PI / 2.0;
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let mut hom = vec![[BALL, 0.0, 1.0], [0.0, 0.0, w], [0.0, BALL, 1.0]];
+    for deg in 2..20 {
+        let next_deg = f64::from(deg + 1);
+        let mut next = Vec::with_capacity(hom.len() + 1);
+        next.push(hom[0]);
+        for i in 1..hom.len() {
+            let alpha = f64::from(u32::try_from(i).unwrap()) / next_deg;
+            next.push([
+                alpha * hom[i - 1][0] + (1.0 - alpha) * hom[i][0],
+                alpha * hom[i - 1][1] + (1.0 - alpha) * hom[i][1],
+                alpha * hom[i - 1][2] + (1.0 - alpha) * hom[i][2],
+            ]);
+        }
+        next.push(*hom.last().unwrap());
+        hom = next;
+    }
+    let ys: Vec<f64> = (0..hom.len())
+        .map(|i| if (i / 3) % 2 == 0 { 2.0 } else { 18.0 })
+        .collect();
+    let poles: Vec<Point3> = hom
+        .iter()
+        .zip(ys)
+        .map(|([wx, wz, weight], y)| Point3::new(wx / weight, y, wz / weight))
+        .collect();
+    let weights: Vec<f64> = hom.iter().map(|[_, _, weight]| *weight).collect();
+    let mut knots = vec![0.0; hom.len()];
+    knots.extend(std::iter::repeat_n(half_pi, hom.len()));
+    let wavy = SolvedCurveGeometry::Nurbs(
+        NurbsCurve::new(
+            20,
+            knots,
+            NurbsPoles3::from_lanes(poles, Some(weights)).unwrap(),
+            false,
+        )
+        .unwrap(),
+    );
+    add_curve(&mut ir, "wavy", wavy);
     ir
 }
 
@@ -572,15 +616,15 @@ fn a_canal_loop_integral_evaluated_ahead_charges_refuses_and_keeps_as_in_order()
     use crate::canonical::surface::Chart;
     use crate::owners::Owners;
 
-    let ir = fillet_with_slanted_ellipse();
+    let ir = fillet_with_wavy_curve();
     let owners = Owners::new(&ir);
     let chart = Chart::Canal(Arc::new(only_canal(&owners)));
-    assert_ahead_matches_in_order(&owners, &chart, &canal_quadrilateral, [1.5e-3, 1.0e-3]);
+    assert_ahead_matches_in_order(&owners, &chart, &canal_quadrilateral, [1.0, 1.0e-4]);
     assert_ahead_matches_in_order(
         &owners,
         &chart,
         &|| last_curve_loop(&owners, &chart),
-        [1.0e-3, 1.0e-4],
+        [1.0, 1.0e-3],
     );
 }
 

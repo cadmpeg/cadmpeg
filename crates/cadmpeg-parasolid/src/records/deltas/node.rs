@@ -24,7 +24,6 @@ impl<'r> DeltasNode<'r> {
         self.values_at(self.position(name)?)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     /// The target of every transmitted pointer element, in field order; the
     /// null index is `1`.
     #[must_use]

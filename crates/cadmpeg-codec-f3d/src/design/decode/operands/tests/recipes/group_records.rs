@@ -669,6 +669,7 @@ fn surface_untrim_loop_groups_retain_exact_edge_recipe_members() {
                 &[selection],
                 &[header],
                 &[recipe],
+                &mut Vec::new(),
             )
             .unwrap();
             assert_eq!(operands.len(), 1);

@@ -819,6 +819,7 @@ fn design_projection_gaps_count_each_retained_selection_family() {
             member_slots: vec![None],
             slots: Vec::new(),
             inferred: false,
+            member_evidence: Vec::new(),
         },
     );
     assert_eq!(

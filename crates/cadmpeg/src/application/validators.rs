@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Application resource session for composed document validation.
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDemand, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::check::ValidationReport;
 use cadmpeg_measure::WorkProfile;
@@ -20,9 +20,33 @@ pub(crate) fn validate_loaded(
     work: WorkProfile,
     geometry: GeometryFindings,
 ) -> Result<ValidationReport, ApplicationError> {
+    validate_loaded_with_demand(
+        inputs,
+        document,
+        policy,
+        work,
+        geometry,
+        DecodeDemand::everything(),
+    )
+}
+
+/// Validate a conversion with the same native selection as its decode.
+pub(crate) fn validate_loaded_with_demand(
+    inputs: &InputCatalog,
+    document: &LoadedDocument,
+    policy: &DecodePolicy,
+    work: WorkProfile,
+    geometry: GeometryFindings,
+    demand: DecodeDemand,
+) -> Result<ValidationReport, ApplicationError> {
     let arena = DecodeArena::new();
     let result = (|| {
-        let ctx = DecodeContext::for_loaded_input(&arena, policy, document.input_bytes)?;
+        let ctx = DecodeContext::for_loaded_input_with_demand(
+            &arena,
+            policy,
+            document.input_bytes,
+            demand,
+        )?;
         let report = cadmpeg_registry::check_with_context(
             &ctx,
             inputs,
@@ -91,6 +115,42 @@ mod tests {
         let mut ir = CadIr::empty();
         let _ = ir.native.namespace_mut(cadmpeg_ir::codec_id!("absent"));
         assert!(findings(&inputs, &ir).is_empty());
+    }
+
+    #[cfg(feature = "fcstd")]
+    #[test]
+    fn native_validation_respects_the_consumer_even_with_no_retained_namespace() {
+        use cadmpeg_core::decode::{DecodeDemand, NativeDemand};
+        let inputs = InputCatalog::with_builtins();
+        let validate = |ir: CadIr, native| {
+            super::validate_loaded_with_demand(
+                &inputs,
+                &super::LoadedDocument::neutral(ir, 0),
+                &DecodePolicy::service(),
+                super::WorkProfile::Service,
+                super::GeometryFindings::Declared,
+                DecodeDemand::everything().with_native(native),
+            )
+            .unwrap()
+        };
+        let mut ir = CadIr::empty();
+        ir.source = Some(
+            json::from_value(cadmpeg_core::json!({
+                "identity": {"kind":"unclassified", "format":"fcstd"}, "attributes": {}
+            }))
+            .unwrap(),
+        );
+        let skipped = validate(ir.clone(), NativeDemand::None);
+        assert!(skipped.coverage.skipped_native.contains("fcstd"));
+        let _ = ir.native.namespace_mut(cadmpeg_ir::codec_id!("fcstd"));
+        let other =
+            NativeDemand::Format(cadmpeg_ir::codec::FormatId::new("step").static_codec_id());
+        let skipped = validate(ir.clone(), other);
+        assert!(skipped.coverage.skipped_native.contains("fcstd"));
+        assert!(skipped.findings.is_empty(), "{skipped:?}");
+        let checked = validate(ir, NativeDemand::All);
+        assert!(checked.coverage.is_complete());
+        assert!(!checked.findings.is_empty());
     }
 
     #[cfg(feature = "fcstd")]

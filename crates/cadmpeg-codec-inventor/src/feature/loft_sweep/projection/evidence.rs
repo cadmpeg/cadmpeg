@@ -68,10 +68,6 @@ struct NamedFace<'a> {
     values: Vec<i64>,
 }
 
-fn owned_faces(ir: &CadIr, generator: u32) -> Option<Vec<NamedFace<'_>>> {
-    owned_faces_in(ir.into(), generator, false)
-}
-
 /// Faces of the carrier with the schema-44 naming attributes of `generator`,
 /// all in one solid body. Without `joined`, they are every face of that body.
 /// A joined result body also holds faces of the body it merged with, so
@@ -200,13 +196,14 @@ fn owned_faces_in(
 pub(in crate::feature::loft_sweep) fn sweep(
     ir: &CadIr,
     generator: u32,
+    joined_body: bool,
     radius: f64,
     profile: i64,
     path: &[(i64, Option<PathCurve>)],
     endpoints: [Point3; 2],
 ) -> Option<()> {
     let geometry = &ir.geometry;
-    let faces = owned_faces(ir, generator)?;
+    let faces = owned_faces_in(ir.into(), generator, joined_body)?;
     let joined = |span: i64| path.iter().find(|(name, _)| *name == span)?.1;
     let mut caps = HashMap::new();
     let mut spans = HashSet::new();
@@ -847,7 +844,15 @@ fn loft(
     sections: [u32; 2],
     curve_member: impl Fn(usize, i64) -> bool,
 ) -> Option<()> {
-    loft_in(ir.into(), generator, sections, curve_member, false)
+    loft_in(
+        ir.into(),
+        generator,
+        sections,
+        curve_member,
+        |_, _| Vec::new(),
+        |_, _| false,
+        false,
+    )
 }
 
 fn loft_in(
@@ -855,12 +860,16 @@ fn loft_in(
     generator: u32,
     sections: [u32; 2],
     curve_member: impl Fn(usize, i64) -> bool,
+    curve_points: impl Fn(usize, i64) -> Vec<Point3>,
+    analytic_complete: impl Fn(&HashSet<i64>, &HashSet<i64>) -> bool,
     joined: bool,
 ) -> Option<()> {
     let geometry = ir.geometry;
     let faces = owned_faces_in(ir, generator, joined)?;
     let mut caps = HashSet::new();
     let mut sides = HashSet::new();
+    let mut analytic_first = HashSet::new();
+    let mut analytic_last = HashSet::new();
     for named in faces {
         let surface = geometry
             .surfaces
@@ -887,20 +896,91 @@ fn loft_in(
                         && curve_member(1, tag.last_curve)
                 }) =>
             {
-                let member = side_tag(values)?.member;
-                side_surface_is_loft(geometry, &surface.geometry)?;
-                if !sides.insert(usize::try_from(member).ok()?) {
-                    return None;
+                let tag = side_tag(values)?;
+                match tag.member {
+                    Some(member) => {
+                        if !analytic_first.is_empty() || !analytic_last.is_empty() {
+                            return None;
+                        }
+                        side_surface_is_loft(geometry, &surface.geometry)?;
+                        if !sides.insert(usize::try_from(member).ok()?) {
+                            return None;
+                        }
+                    }
+                    None => {
+                        if !sides.is_empty() {
+                            return None;
+                        }
+                        side_surface_is_cone(
+                            &surface.geometry,
+                            &curve_points(0, tag.first_curve),
+                            &curve_points(1, tag.last_curve),
+                        )?;
+                        analytic_first.insert(tag.first_curve);
+                        analytic_last.insert(tag.last_curve);
+                    }
                 }
             }
             _ => return None,
         }
     }
-    (sections[0] != sections[1]
-        && caps.len() == 2
-        && !sides.is_empty()
-        && (1..=sides.len()).all(|member| sides.contains(&member)))
-    .then_some(())
+    let caps_named = if joined {
+        !caps.is_empty()
+    } else {
+        caps.len() == 2
+    };
+    let sides_ok = if sides.is_empty() {
+        analytic_complete(&analytic_first, &analytic_last)
+    } else {
+        (1..=sides.len()).all(|member| sides.contains(&member))
+    };
+    (sections[0] != sections[1] && caps_named && sides_ok).then_some(())
+}
+
+/// Whether a loft side surface is a circular cone carrying both section curves
+/// at distinct axial heights.
+fn side_surface_is_cone(
+    surface: &SurfaceGeometry,
+    first_points: &[Point3],
+    last_points: &[Point3],
+) -> Option<()> {
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) = surface else {
+        return None;
+    };
+    if first_points.is_empty() || last_points.is_empty() {
+        return None;
+    }
+    let axis = *cone.frame().axis().as_raw();
+    let axis_norm = axis.norm();
+    let slope = cone.half_angle().get().tan();
+    if axis_norm <= EPS_SWEEP_RATIO
+        || (cone.ratio().get() - 1.0).abs() > EPS_SWEEP_RATIO
+        || !slope.is_finite()
+        || slope.abs() < EPS_SWEEP_RATIO
+    {
+        return None;
+    }
+    let unit_axis = axis.scale(1.0 / axis_norm);
+    let origin = cone.origin().get();
+    let section_height = |points: &[Point3]| -> Option<f64> {
+        let mut first_height = None;
+        for point in points {
+            let height = point.vector_from(origin).dot(unit_axis);
+            let radial = distance_to_line(*point, origin, unit_axis);
+            if (radial - (cone.radius().get() + height * slope)).abs() > EPS_SWEEP_PATH_MM {
+                return None;
+            }
+            match first_height {
+                None => first_height = Some(height),
+                Some(h) if (height - h).abs() > EPS_SWEEP_PATH_MM => return None,
+                Some(_) => {}
+            }
+        }
+        first_height
+    };
+    let h0 = section_height(first_points)?;
+    let h1 = section_height(last_points)?;
+    ((h0 - h1).abs() > EPS_SWEEP_PATH_MM).then_some(())
 }
 
 /// Whether a side-face surface is an unconstrained procedural loft with a
@@ -928,8 +1008,10 @@ pub(in crate::feature::loft_sweep) fn final_model_loss(
     generator: u32,
     sections: [u32; 2],
     section_curves: impl Fn(usize) -> Vec<i64>,
+    curve_points: impl Fn(usize, i64) -> Vec<Point3>,
 ) -> Option<LossNote> {
-    let contradicted = loft_result(ir, generator, sections, &section_curves).is_none()
+    let contradicted = loft_result(ir, generator, sections, &section_curves, &curve_points)
+        .is_none()
         && !loft_owned_consistent(ir, generator, sections, &section_curves);
     contradicted.then(|| {
         InventorLossCode::FeatureLoftFinalModelContradicts.note(format!(
@@ -1014,7 +1096,7 @@ fn loft_owned_consistent(
                         && tag.last_section == i64::from(sections[1])
                         && first_curves.contains(&tag.first_curve)
                         && last_curves.contains(&tag.last_curve)
-                        && tag.member >= 1
+                        && tag.member.is_none_or(|member| member >= 1)
                 }),
                 _ => false,
             }
@@ -1073,8 +1155,9 @@ fn loft_result(
     generator: u32,
     sections: [u32; 2],
     section_curves: impl Fn(usize) -> Vec<i64>,
+    curve_points: impl Fn(usize, i64) -> Vec<Point3>,
 ) -> Option<()> {
-    loft_result_in(ir.into(), generator, sections, section_curves)
+    loft_result_in(ir.into(), generator, sections, section_curves, curve_points)
 }
 
 fn loft_result_in(
@@ -1082,15 +1165,30 @@ fn loft_result_in(
     generator: u32,
     sections: [u32; 2],
     section_curves: impl Fn(usize) -> Vec<i64>,
+    curve_points: impl Fn(usize, i64) -> Vec<Point3>,
 ) -> Option<()> {
     loft_in(
         ir,
         generator,
         sections,
         |section, name| section_curves(section).contains(&name),
+        &curve_points,
+        |first, last| {
+            curves_complete(first, &section_curves(0), 0)
+                && curves_complete(last, &section_curves(1), 0)
+        },
         false,
     )
-    .or_else(|| legacy_loft_in(ir, generator, sections, &section_curves, false))
+    .or_else(|| {
+        legacy_loft_in(
+            ir,
+            generator,
+            sections,
+            &section_curves,
+            &curve_points,
+            false,
+        )
+    })
 }
 
 /// Why a loft result is not proved.
@@ -1120,20 +1218,25 @@ pub(in crate::feature::loft_sweep) fn loft_proof(
     generator: u32,
     sections: [u32; 2],
     section_curves: impl Fn(usize) -> Vec<i64>,
+    curve_points: impl Fn(usize, i64) -> Vec<Point3>,
 ) -> Result<(), Unproved> {
-    if final_model
-        .is_some_and(|model| loft_result(model, generator, sections, &section_curves).is_some())
-    {
+    if final_model.is_some_and(|model| {
+        loft_result(model, generator, sections, &section_curves, &curve_points).is_some()
+    }) {
         return Ok(());
     }
     let Some(states) = states else {
         return Err(Unproved::Result);
     };
     match &*states.after(ctx, generator).map_err(Unproved::Codec)? {
-        StateModel::Model(model) => {
-            loft_result_in(model.as_ref().into(), generator, sections, &section_curves)
-                .ok_or(Unproved::Result)
-        }
+        StateModel::Model(model) => loft_result_in(
+            model.as_ref().into(),
+            generator,
+            sections,
+            &section_curves,
+            &curve_points,
+        )
+        .ok_or(Unproved::Result),
         StateModel::Unavailable => Err(Unproved::Result),
         StateModel::Failed => Err(Unproved::StateFailed),
         StateModel::Bounded(limit) => Err(Unproved::Bounded(*limit)),
@@ -1158,14 +1261,19 @@ pub(in crate::feature::loft_sweep) fn loft_join_proof(
     generator: u32,
     sections: [u32; 2],
     section_curves: impl Fn(usize) -> Vec<i64>,
+    curve_points: impl Fn(usize, i64) -> Vec<Point3>,
 ) -> Result<(), Unproved> {
     let states = states.ok_or(Unproved::Result)?;
     let after = states.after(ctx, generator).map_err(Unproved::Codec)?;
     let foreign = match &*after {
-        StateModel::Model(model) => {
-            joined_result(model.as_ref().into(), generator, sections, &section_curves)
-                .ok_or(Unproved::Result)?
-        }
+        StateModel::Model(model) => joined_result(
+            model.as_ref().into(),
+            generator,
+            sections,
+            &section_curves,
+            &curve_points,
+        )
+        .ok_or(Unproved::Result)?,
         StateModel::Unavailable => return Err(Unproved::Result),
         StateModel::Failed => return Err(Unproved::StateFailed),
         StateModel::Bounded(limit) => return Err(Unproved::Bounded(*limit)),
@@ -1209,15 +1317,21 @@ fn joined_result(
     generator: u32,
     sections: [u32; 2],
     section_curves: &impl Fn(usize) -> Vec<i64>,
+    curve_points: &impl Fn(usize, i64) -> Vec<Point3>,
 ) -> Option<usize> {
     loft_in(
         ir,
         generator,
         sections,
         |section, name| section_curves(section).contains(&name),
+        curve_points,
+        |first, last| {
+            curves_complete(first, &section_curves(0), 0)
+                && curves_complete(last, &section_curves(1), 0)
+        },
         true,
     )
-    .or_else(|| legacy_loft_in(ir, generator, sections, section_curves, true))?;
+    .or_else(|| legacy_loft_in(ir, generator, sections, section_curves, curve_points, true))?;
     let owned = owned_faces_in(ir, generator, true)
         .map(|faces| {
             faces
@@ -1403,7 +1517,14 @@ fn legacy_loft(
     sections: [u32; 2],
     section_curves: impl Fn(usize) -> Vec<i64>,
 ) -> Option<()> {
-    legacy_loft_in(ir.into(), generator, sections, section_curves, false)
+    legacy_loft_in(
+        ir.into(),
+        generator,
+        sections,
+        section_curves,
+        |_, _| Vec::new(),
+        false,
+    )
 }
 
 /// Most section curves of one section boundary that a joined loft result can
@@ -1411,18 +1532,33 @@ fn legacy_loft(
 /// face of the body that the loft joins.
 const JOINED_UNNAMED_CURVES_PER_SECTION: usize = 1;
 
+fn curves_complete(found: &HashSet<i64>, expected: &[i64], max_unnamed: usize) -> bool {
+    let unnamed = expected.iter().filter(|name| !found.contains(name)).count();
+    !expected.is_empty()
+        && found.iter().all(|name| expected.contains(name))
+        && unnamed <= max_unnamed
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LegacySideSurface {
+    Plane,
+    Cone,
+}
+
 /// Legacy loft result check. With `joined`, the result body also holds the
 /// faces of the body that the loft joined, and the join merges faces of the
 /// loft into faces of that body. A cap face can stay unnamed or split into
-/// several named faces of one section, and each section boundary can leave at
-/// most [`JOINED_UNNAMED_CURVES_PER_SECTION`] curve without a side face. At least one
-/// cap face is named, and every named face still names a curve or a section
-/// of the loft.
+/// several named faces of one section, and each planar section boundary can
+/// leave at most [`JOINED_UNNAMED_CURVES_PER_SECTION`] curve without a side
+/// face. Side faces may instead be circular cones spanning both section curves
+/// at distinct heights. At least one cap face is named, and every named face
+/// still names a curve or a section of the loft.
 fn legacy_loft_in(
     ir: ResultGeometry<'_>,
     generator: u32,
     sections: [u32; 2],
     section_curves: impl Fn(usize) -> Vec<i64>,
+    curve_points: impl Fn(usize, i64) -> Vec<Point3>,
     joined: bool,
 ) -> Option<()> {
     let geometry = ir.geometry;
@@ -1432,18 +1568,20 @@ fn legacy_loft_in(
     let mut caps = HashSet::new();
     let mut first_curves = HashSet::new();
     let mut last_curves = HashSet::new();
+    let mut side_surface = None;
     for named in legacy_owned_faces(ir, generator)? {
         let surface = geometry
             .surfaces
             .iter()
             .find(|surface| surface.id == named.face.surface)?;
-        if !matches!(
+        let is_plane = matches!(
             &surface.geometry,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
-        ) {
-            return None;
-        }
+        );
         if named.cap {
+            if !is_plane {
+                return None;
+            }
             let [0, section, 260] = named.tail[..] else {
                 return None;
             };
@@ -1454,6 +1592,23 @@ fn legacy_loft_in(
             }
         } else {
             let (first, last) = legacy_side_groups(&named.tail, sections)?;
+            let kind = if is_plane {
+                LegacySideSurface::Plane
+            } else {
+                let ([first_curve], [last_curve]) = (first.as_slice(), last.as_slice()) else {
+                    return None;
+                };
+                side_surface_is_cone(
+                    &surface.geometry,
+                    &curve_points(0, *first_curve),
+                    &curve_points(1, *last_curve),
+                )?;
+                LegacySideSurface::Cone
+            };
+            if side_surface.is_some_and(|existing| existing != kind) {
+                return None;
+            }
+            side_surface = Some(kind);
             if !first.into_iter().all(|curve| first_curves.insert(curve))
                 || !last.into_iter().all(|curve| last_curves.insert(curve))
             {
@@ -1461,24 +1616,20 @@ fn legacy_loft_in(
             }
         }
     }
-    let complete = |found: &HashSet<i64>, section: usize| {
-        let expected = section_curves(section);
-        let unnamed = expected.iter().filter(|name| !found.contains(name)).count();
-        !expected.is_empty()
-            && found.iter().all(|name| expected.contains(name))
-            && unnamed
-                <= if joined {
-                    JOINED_UNNAMED_CURVES_PER_SECTION
-                } else {
-                    0
-                }
+    let max_unnamed = match side_surface {
+        Some(LegacySideSurface::Cone) => 0,
+        _ if joined => JOINED_UNNAMED_CURVES_PER_SECTION,
+        _ => 0,
     };
     let caps_named = if joined {
         !caps.is_empty()
     } else {
         caps.len() == 2
     };
-    (caps_named && complete(&first_curves, 0) && complete(&last_curves, 1)).then_some(())
+    (caps_named
+        && curves_complete(&first_curves, &section_curves(0), max_unnamed)
+        && curves_complete(&last_curves, &section_curves(1), max_unnamed))
+    .then_some(())
 }
 
 /// Number of integers in one group of a legacy loft side tail:
@@ -1519,20 +1670,23 @@ struct SideTag {
     first_section: i64,
     last_curve: i64,
     last_section: i64,
-    member: i64,
+    member: Option<i64>,
 }
 
 /// Reads a loft side-face tag. The tag holds two groups
-/// `curve, section, 258, tail_0, tail_1` in loft-section order. One group has
-/// tail `0, 0`, and the other group has tail `4, member`.
+/// `curve, section, 258, tail_0, tail_1` in loft-section order. A procedural
+/// side face carries `0, 0` on one group and `4, member` on the other; an
+/// analytic cone side face carries `0, 0` on both groups.
 fn side_tag(values: &[i64]) -> Option<SideTag> {
     let [2, first_curve, first_section, 258, a_0, a_1, last_curve, last_section, 258, b_0, b_1] =
         *values
     else {
         return None;
     };
-    let (([0, 0], [4, member]) | ([4, member], [0, 0])) = ([a_0, a_1], [b_0, b_1]) else {
-        return None;
+    let member = match ([a_0, a_1], [b_0, b_1]) {
+        ([0, 0], [4, member]) | ([4, member], [0, 0]) => Some(member),
+        ([0, 0], [0, 0]) => None,
+        _ => return None,
     };
     Some(SideTag {
         first_curve,
@@ -1593,3 +1747,6 @@ fn unconstrained_loft(
 
 #[cfg(test)]
 pub(in crate::feature::loft_sweep) mod tests;
+
+#[cfg(test)]
+mod cone_tests;

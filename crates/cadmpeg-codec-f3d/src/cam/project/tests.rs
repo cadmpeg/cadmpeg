@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::cam::records::Manufacturing;
+use crate::records::cam::Manufacturing;
 use crate::test_support::with_decode_context;
 use cadmpeg_core::decode::View;
 use serde_json::Value;

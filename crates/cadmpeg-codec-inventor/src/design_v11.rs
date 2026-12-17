@@ -395,6 +395,7 @@ fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
     Ok(FeatureOperation::Native {
         kind: cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("inventor"), kind)
             .ok_or_else(|| CodecError::malformed("Inventor v11 operation kind is blank"))?,
+        marker: None,
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
     })

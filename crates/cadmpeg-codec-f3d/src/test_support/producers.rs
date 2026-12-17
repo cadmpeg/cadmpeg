@@ -96,6 +96,7 @@ fn producers<'a>(features: &[FeatureRow], scopes: &'a [DesignParameterScope]) ->
             Some(Producer {
                 scope,
                 id: feature.id.clone(),
+                history_bindings: None,
                 group: derived_base_scopes(feature, scopes),
                 results,
             })
@@ -122,6 +123,7 @@ pub(crate) fn bind_feature_outputs(
         active_bodies,
         scope_histories,
         primary_brep,
+        &[],
     )?;
     for feature in features.iter_mut() {
         let Some(producer) = producers.iter().find(|producer| producer.id == feature.id) else {

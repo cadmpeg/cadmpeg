@@ -678,7 +678,7 @@ pub(super) fn edge_recipe_topology_triplet(
 /// terminates the envelope and the returned record index is `0`.
 pub(super) fn face_recipe_next_boundary_in(
     bytes_len: usize,
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
     position: usize,
     record_index: u32,
     limit: Option<u64>,
@@ -715,6 +715,6 @@ pub(super) fn face_recipe_next_boundary(
     record_index: u32,
     limit: Option<u64>,
 ) -> Option<(usize, u32)> {
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(bytes);
     face_recipe_next_boundary_in(bytes.len(), &records, position, record_index, limit)
 }

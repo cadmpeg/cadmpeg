@@ -81,7 +81,7 @@ fn unlinked(feature: &cadmpeg_ir::design::ids::FeatureId, scope: &str, reason: &
 fn producers<'a>(
     scopes: &'a [crate::records::feature::scope::DesignParameterScope],
     item: u64,
-    body_bindings: &[crate::records::bodies::DesignBodyBinding],
+    body_bindings: &'a [crate::records::bodies::DesignBodyBinding],
 ) -> Vec<crate::design::stored_results::Producer<'a>> {
     use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
     use crate::records::identity::Located;
@@ -365,6 +365,7 @@ fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
         &bodies,
         &none,
         None,
+        &[],
     )
     .unwrap();
     let losses = bound.losses;
@@ -383,6 +384,7 @@ fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
         &bodies,
         &none,
         None,
+        &[],
     )
     .unwrap();
     let losses = unbound.losses;
@@ -518,6 +520,7 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
             &bodies,
             &scope_histories,
             None,
+            &[],
         )
         .unwrap();
         let outputs = producers[0]

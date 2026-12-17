@@ -256,7 +256,7 @@ fn forms_sharing_a_body_use_the_same_group_bindings() {
                     ctx,
                     scan,
                     source,
-                    (&types, &serializers),
+                    (&types, &serializers, &[]),
                     (&mut facts, &mut groups),
                     None,
                     &mut Vec::new(),

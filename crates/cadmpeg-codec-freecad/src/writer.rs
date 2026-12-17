@@ -7,6 +7,7 @@
 //! cannot hold stays as the source stores it, and a retained record the archive
 //! cannot hold is left out; the report names each (§3.4, Paths item 4).
 
+mod parametric;
 mod raw_member;
 mod synthesis;
 pub(crate) mod target;
@@ -15,7 +16,7 @@ mod topology;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Seek, Write};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{edit_dropped, evaluation_stale, NativeDispositions};
 use cadmpeg_ir::native::NativeNamespace;
@@ -81,11 +82,19 @@ fn recover(error: CodecError) -> Result<(), CodecError> {
 }
 
 /// The records of `arena` that read as `T`, and the ids of those that do not.
-fn read_arena<T: DeserializeOwned>(
+/// An arena that reads whole reads on workers; any other is read again one
+/// record at a time from this context's counters.
+fn read_arena<T: DeserializeOwned + Send>(
     ctx: &DecodeContext<'_>,
     namespace: &NativeNamespace,
     arena: &str,
 ) -> Result<(Vec<T>, Vec<String>), CodecError> {
+    let scratch = DecodeArena::new();
+    if let Ok(read) = ctx.try_transaction(&scratch, |ctx| {
+        namespace.arena_as_for_decode_par(ctx, arena)
+    }) {
+        return Ok((read, Vec::new()));
+    }
     let ids = namespace
         .arenas()
         .get(arena)

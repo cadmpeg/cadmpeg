@@ -45,12 +45,34 @@ pub(super) fn changed(bytes: &[u8], mut edit: impl FnMut(&str, &mut Value)) -> V
     zip.finish().unwrap().into_inner()
 }
 
-/// The design operation kind of each member of the timeline, in order.
+/// The design operation kind of each member of the root timeline, in order.
 pub(super) fn design_kinds(model: &Model) -> Vec<String> {
-    let [cadmpeg_ir::design::container::Container::Ordered { members, .. }] =
-        model.ir.design.containers.as_slice()
+    use cadmpeg_ir::schema::ArenaRecord;
+    let root = model
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+        .expect("one root definition");
+    let root_scope = model
+        .ir
+        .design
+        .scopes
+        .iter()
+        .find(|scope| scope.definition == root.id)
+        .expect("one root scope");
+    let [root_container_id] = root_scope.roots.as_slice() else {
+        panic!("one root timeline");
+    };
+    let Some(cadmpeg_ir::design::container::Container::Ordered { members, .. }) = model
+        .ir
+        .design
+        .containers
+        .iter()
+        .find(|container| container.record_identity() == root_container_id.as_str())
     else {
-        panic!("one timeline");
+        panic!("one root timeline");
     };
     members
         .iter()

@@ -180,6 +180,7 @@ fn side_three_states_the_total_depth_symmetrically() {
         Span::Symmetric {
             amount: Some(Dimension::Literal(amount)),
             measure,
+            limit: None,
         } => {
             assert!((amount.get() - 10.0).abs() <= EPS_VALUE);
             assert_eq!(*measure, Some(SymmetricMeasure::Total));
@@ -194,6 +195,32 @@ fn through_all_cutout_cuts_through_all() {
     let extrude = extrude_of(&result);
     assert_eq!(*one_sided(extrude), Limit::ThroughAll);
     assert!(is_cut(extrude));
+}
+
+#[test]
+fn side_six_runs_a_through_extent_to_both_sides() {
+    for (kind, wanted) in [(16.0, Limit::ThroughAll), (14.0, Limit::Next)] {
+        let result = extrusion(CUTOUT, kind, 6.0, Slot::Empty);
+        let extrude = extrude_of(&result);
+        match extrude.span.as_ref().unwrap() {
+            Span::Between { start, end } => {
+                assert_eq!(**start, wanted);
+                assert_eq!(**end, wanted);
+            }
+            other @ Span::Symmetric { .. } => {
+                panic!("expected a span between two limits, found {other:?}")
+            }
+        }
+        assert!(is_cut(extrude));
+    }
+}
+
+#[test]
+fn side_six_of_a_finite_extent_stays_unresolved() {
+    let result = extrusion(CUTOUT, 13.0, 6.0, Slot::Dim(0.004));
+    assert!(codes(&result)
+        .iter()
+        .any(|code| code == "feature.extent-unread"));
 }
 
 #[test]
@@ -311,6 +338,7 @@ fn symmetric_revolve_states_the_total_angle() {
         Span::Symmetric {
             amount: Some(Dimension::Literal(amount)),
             measure,
+            limit: None,
         } => {
             assert!((amount.get() - FRAC_PI_2).abs() <= EPS_VALUE);
             assert_eq!(*measure, Some(SymmetricMeasure::Total));

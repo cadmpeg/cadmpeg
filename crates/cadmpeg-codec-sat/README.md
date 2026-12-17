@@ -1,6 +1,6 @@
 # cadmpeg-codec-sat
 
-Read-only decoder for standalone Autodesk ShapeManager (ASM) and Spatial ACIS B-rep streams (`.sat`, `.smt`, `.smb`, `.sab`) outside any CAD container, into [`cadmpeg-ir`][ir] via [`cadmpeg-asm`][asm].
+`cadmpeg-codec-sat` decodes standalone Autodesk ShapeManager (ASM) and Spatial ACIS B-rep streams (`.sat`, `.smt`, `.smb`, `.sab`) outside any CAD container into [`cadmpeg-ir`][ir] via [`cadmpeg-asm`][asm] (read-only).
 
 Stream content selects the decoder; file extensions are ignored. For container-embedded streams, use `cadmpeg-codec-f3d`, `cadmpeg-codec-inventor`, or `cadmpeg-codec-alibre`.
 
@@ -59,7 +59,7 @@ Inspect [`DecodeReport::losses`][decode-report] before consuming geometry. Strea
 
 Binary headers declare integer/reference width, save format, entity count, flags, product metadata, save date, scale, and tolerances. For history-bearing streams, the solved partition transfers to neutral geometry and remaining records retain identity as native data under the `sat` namespace.
 
-Spatial ACIS save-format majors 217 and 218 are verified. ACIS streams outside those majors still decode using the nearer verified band's grammar, report `Admission::Unverified` naming the substituted band, and charge `source.kernel-dialect-unverified`.
+Spatial ACIS save-format majors 217 and 218 are verified. ACIS streams outside those majors still decode using the nearer verified band's grammar, report `Admission::Unverified` naming the substituted band, and report `source.kernel-dialect-unverified`.
 
 Transferred content covers analytic and NURBS geometry, connected B-rep topology, placements, color attributes, and supported procedural carriers documented in [the ASM specification][spec]. Unsupported surfaces stay attached as opaque geometry where topology allows. Unknown SAB records retain source range, SHA-256 digest, and kernel-qualified identity in `SourceFidelity`. Model lengths, placements, and tolerances come directly from the stream header.
 

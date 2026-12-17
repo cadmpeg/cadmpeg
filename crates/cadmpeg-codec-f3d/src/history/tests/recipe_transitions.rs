@@ -253,6 +253,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
         *slot = Some(DesignThreadConstruction {
             angle: crate::records::feature::thread::DesignThreadAngle::SIXTY,
             form: DesignThreadForm::Standard,
+            class: cadmpeg_core::text::NonBlankString::new("6g").unwrap(),
             designation_offset: 0,
             designation: cadmpeg_core::text::NonBlankString::new("M4x0.7").unwrap(),
             nominal_size: crate::records::feature::thread::DesignThreadNominalSize::try_from(
@@ -479,19 +480,18 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
         {
             let mut construction: DesignThreadConstruction =
                 cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-                    "form": "standard_extended", "designation_offset": 100,
+                    "form": "standard_extended", "class": "6g",
+                    "designation_offset": 100,
                     "designation": "M8x1.25", "nominal_size_text": "8",
                     "nominal_size": 8.0, "profile": "ISO Metric profile",
                     "major_diameter": 0.7866, "minor_diameter": 0.6466,
                     "pitch_diameter": 0.7188, "pitch": 0.125, "modeled": true,
                     "angle": 60.0, "face_group_record_indices": [100],
-                    "extended": {"class": "6g", "external": true,
-                        "full_length": true, "right_handed": true}
+                    "extended": {"external": true, "full_length": true, "right_handed": true}
                 }))
                 .unwrap();
             construction.diameters = DesignThreadDiameters::new(0.7866, 0.6466, 0.7188).unwrap();
             construction.extended = external.map(|external| DesignThreadExtended {
-                class: "6g".to_owned(),
                 external,
                 full_length: None,
                 right_handed: None,

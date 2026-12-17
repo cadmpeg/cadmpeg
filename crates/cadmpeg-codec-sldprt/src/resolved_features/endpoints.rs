@@ -5286,9 +5286,10 @@ pub(super) fn unique_arc_center_marker(
 pub(super) fn minor_arc_angles(start_angle: f64, end_angle: f64) -> (f64, f64, bool) {
     let sweep = (end_angle - start_angle).rem_euclid(std::f64::consts::TAU);
     if sweep <= std::f64::consts::PI + SKETCH_ANGLE_TOLERANCE {
-        (start_angle, end_angle, false)
+        (start_angle, start_angle + sweep, false)
     } else {
-        (end_angle, start_angle, true)
+        let reverse_sweep = std::f64::consts::TAU - sweep;
+        (end_angle, end_angle + reverse_sweep, true)
     }
 }
 

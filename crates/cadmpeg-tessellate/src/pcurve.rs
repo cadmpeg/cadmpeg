@@ -201,7 +201,7 @@ impl Derivation<'_, '_, '_, '_, '_> {
             else {
                 continue;
             };
-            let Some(on_chord) = self.carrier.point(midpoint(uv[0], uv[1]))? else {
+            let Some(on_chord) = self.carrier.point_uncached(midpoint(uv[0], uv[1]))? else {
                 continue;
             };
             if distance(on_curve, on_chord) > self.tolerance {
@@ -302,7 +302,7 @@ impl Derivation<'_, '_, '_, '_, '_> {
         };
         Ok(self
             .carrier
-            .point(bezier(span, at))?
+            .point_uncached(bezier(span, at))?
             .map_or(0.0, |on_span| distance(on_curve, on_span)))
     }
 

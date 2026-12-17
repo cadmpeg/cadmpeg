@@ -253,7 +253,8 @@ impl<'a> Inputs<'a> {
                     !matches!(
                         feature.get("featureType").and_then(Value::as_str),
                         Some("newSketch" | "assignVariable")
-                    ) && feature.get("suppressed").and_then(Value::as_bool) != Some(true)
+                    ) && !super::variables::is_reference(feature)
+                        && feature.get("suppressed").and_then(Value::as_bool) != Some(true)
                         && feature.get("parentSuppressed").and_then(Value::as_bool) != Some(true)
                 })
                 .map(|(ordinal, _)| ordinal)

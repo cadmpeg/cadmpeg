@@ -40,6 +40,8 @@ pub(crate) struct LoopShape {
     pub(crate) diagonal: f64,
     /// `∮ (G(v) − G(b)) du` from the loop's own lowest `v`, in mm².
     pub(crate) integral: LoopIntegral,
+    /// Whether `integral` was computed at full exact quadrature precision.
+    pub(crate) integral_exact: bool,
 }
 
 /// A loop's own Green integral and its error estimate.
@@ -56,6 +58,7 @@ pub(crate) fn loop_shape(
     eval: &Eval<'_, '_>,
     chart: &Chart,
     resolved: &ResolvedLoop<'_>,
+    exact_integral: bool,
 ) -> Measure<LoopShape> {
     let mut coarse: Vec<[f64; 2]> = Vec::new();
     for piece in &resolved.pieces {
@@ -77,7 +80,7 @@ pub(crate) fn loop_shape(
     }
     let mut aabb: Option<Aabb> = None;
     for point in &points {
-        let surface = chart.partials(eval, point[0], point[1])?.point;
+        let surface = chart.point(eval, point[0], point[1])?;
         match aabb.as_mut() {
             Some(aabb) => aabb.include(surface),
             None => aabb = Some(Aabb::of_point(surface)),
@@ -88,11 +91,19 @@ pub(crate) fn loop_shape(
         .iter()
         .map(|point| point[1])
         .fold(f64::INFINITY, f64::min);
-    let integral = crate::area::loop_integral(eval, chart, resolved, base, diagonal)?;
+    let (integral, integral_exact) = if exact_integral {
+        (
+            crate::area::loop_integral(eval, chart, resolved, base, diagonal)?,
+            true,
+        )
+    } else {
+        crate::area::loop_integral_for_classification(eval, chart, resolved, base, diagonal)?
+    };
     Ok(LoopShape {
         points,
         diagonal,
         integral,
+        integral_exact,
     })
 }
 

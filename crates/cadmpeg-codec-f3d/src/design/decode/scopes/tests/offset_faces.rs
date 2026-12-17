@@ -198,3 +198,21 @@ fn offset_faces_distance_first_member_runs_refuse_truncation() {
         }
     }
 }
+
+#[test]
+fn offset_faces_inline_typed_prologue_references_decode() {
+    for marker_one in [false, true] {
+        let (mut bytes, start) = fixture(3, marker_one, 77);
+        let at = start + if marker_one { 25 } else { 21 };
+        for (offset, guid) in [
+            (at + 15, "2CA5A1CD-C99B-4C9B-91AF-57989148E841"),
+            (at, "D91D429C-1BB5-4640-B49F-69AF14F463E9"),
+        ] {
+            let mut tail = Vec::new();
+            tail.extend_from_slice(&36u32.to_le_bytes());
+            tail.extend_from_slice(guid.as_bytes());
+            bytes.splice(offset + 9..offset + 9, tail);
+        }
+        assert!(decodes(&bytes, start));
+    }
+}

@@ -154,6 +154,11 @@ fn ordered_departures_resume_a_missing_support_and_replay_a_late_refusal() {
             |policy| policy.limits.max_recursion_depth = 2,
             |ctx| {
                 let budget = GeometryWorkBudget::from_context(ctx, 1);
+                let coedges: Vec<CoedgeId> = (0..5)
+                    .map(|ordinal| {
+                        CoedgeId::mint(format!("test:model:entity#use-{ordinal}")).unwrap()
+                    })
+                    .collect();
                 let mut statements = [
                     &direct,
                     &missing,
@@ -164,9 +169,10 @@ fn ordered_departures_resume_a_missing_support_and_replay_a_late_refusal() {
                 .into_iter()
                 .enumerate()
                 .map(|(ordinal, ids)| MatchedPcurve {
-                    coedge: CoedgeId::mint(format!("test:model:entity#use-{ordinal}")).unwrap(),
+                    coedge: &coedges[ordinal],
                     source_index: 0,
-                    ids,
+                    curve: &ids.0,
+                    surface: &ids.1,
                     geometry: &pcurve,
                     interval: [0.0, 10.0],
                     trimmed: false,
@@ -321,13 +327,17 @@ fn departures_on_a_blend_measured_on_forks_are_those_measured_in_order() {
     let run = |workers| {
         crate::test_support::with_decode_context(|ctx| {
             let budget = GeometryWorkBudget::from_context(ctx, 1);
+            let coedges: Vec<CoedgeId> = (0..24)
+                .map(|ordinal| CoedgeId::mint(format!("test:model:entity#use-{ordinal}")).unwrap())
+                .collect();
             let mut statements = (0..24)
                 .map(|ordinal| {
                     let trimmed = ordinal % 4 >= 2;
                     MatchedPcurve {
-                        coedge: CoedgeId::mint(format!("test:model:entity#use-{ordinal}")).unwrap(),
+                        coedge: &coedges[ordinal],
                         source_index: 0,
-                        ids: &ids,
+                        curve: &ids.0,
+                        surface: &ids.1,
                         geometry: &lanes[ordinal % 2],
                         interval: if trimmed { [0.25, 0.75] } else { [0.0, 1.0] },
                         trimmed,

@@ -24,6 +24,7 @@ fn circle(use_: usize, start: [f64; 2], end: [f64; 2]) -> LoopTrace {
         uses: vec![use_],
         ends: [start, end],
         u_span: [start[0].min(end[0]), start[0].max(end[0])],
+        v_span: [start[1].min(end[1]), start[1].max(end[1])],
         pole: false,
     }
 }

@@ -328,6 +328,9 @@
                   "kind": "profile_plane"
                 },
                 "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
                   "boolean": {
                     "kind": "new_body"
                   }
@@ -445,6 +448,60 @@
                       "size": {
                         "kind": "variable",
                         "value": {
+                          "chain_start": {
+                            "at": {
+                              "kind": "input"
+                            },
+                            "picks": {
+                              "kind": "named",
+                              "value": [
+                                {
+                                  "target": {
+                                    "kind": "entity",
+                                    "value": {
+                                      "kind": "meeting",
+                                      "value": {
+                                        "faces": [
+                                          {
+                                            "kind": "generated",
+                                            "value": {
+                                              "feature": "alibre:step:feature#198",
+                                              "kind": "face",
+                                              "role": {
+                                                "kind": "start"
+                                              }
+                                            }
+                                          },
+                                          {
+                                            "kind": "generated",
+                                            "value": {
+                                              "feature": "alibre:step:feature#198",
+                                              "index": 2,
+                                              "kind": "face",
+                                              "role": {
+                                                "kind": "side"
+                                              }
+                                            }
+                                          },
+                                          {
+                                            "kind": "generated",
+                                            "value": {
+                                              "feature": "alibre:step:feature#198",
+                                              "index": 3,
+                                              "kind": "face",
+                                              "role": {
+                                                "kind": "side"
+                                              }
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          },
                           "points": [
                             {
                               "at": {
@@ -1258,6 +1315,7 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#168",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#197",
           "plane": {
@@ -5178,7 +5236,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -5203,30 +5261,6 @@
           }
         },
         "message": "state Extrude2 holds a dimension annotation, which the history does not map",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "the logical of a blind end condition is read as the reversal of the sketch normal",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.variable-fillet-direction-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "variable fillet(s) VarFillet3 take the radius at attribute 3 at the start of the edge chain, in the stored direction of the first picked edge, which no record checks against the sketch plane",
         "severity": "warning"
       },
       {
@@ -6197,7 +6231,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "e6212bd9685bc6216a5875026c177c0c4fa2cb6b2c8bf8d39d4f2257460dcc7d",
+    "content_digest": "1ba22efe6ef1264390046eb9a64d77d93a79e2021a6f7824d95a8732014f6621",
     "decode_digest": "4c899451972f19159ee70a7f4a0cb4dc9f6ceb956d86c1a5157a75afe4f22d0f",
     "file_digests": {},
     "retained_records": {},
