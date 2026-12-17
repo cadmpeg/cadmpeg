@@ -2,8 +2,8 @@
 
 use super::super::dimension::{dimtol, displaydim, featdimhandle};
 use super::super::ppdd;
-use super::read_object;
 use crate::carchive::reader::{Reader, Stop};
+use crate::test_support::carchive::read_object;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;

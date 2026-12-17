@@ -3,9 +3,12 @@
 
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::dimension::{display_object_at, DISPLAY};
+use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
     before_named_string, f64s, fill_rings_at, is76, isclass, list, objat, ver_or, FFFEFF,
 };
+use crate::layout::extrusion_start_block as extrusion_block;
+use crate::layout::favourite_drafted_block_lead as drafted_lead;
 /// `favblock`: the length of a dimension's view block at `p`.
 pub(crate) fn favblock(reader: &Reader<'_>, pos: usize) -> Option<usize> {
     let second = reader.b;
@@ -183,6 +186,17 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
             r.skip(l);
             return Ok(list(s));
         }
+    }
+    let block = r.p + drafted_lead::BLOCK_LEAD;
+    if version == EXTRUSION_OVERLAP_VERSION
+        && r.zeros(r.p, drafted_lead::WORD)
+        && r.eq(block, &drafted_lead::BLOCK_LEAD_VALUE)
+        && objat(r, block + extrusion_block::POINTER_SLOT)
+    {
+        // A zero flag word, 36 zero bytes and a u32 before a drafted extrusion block whose
+        // pointer slot holds an object.
+        r.p = block;
+        return Ok(list(s));
     }
     if fill_rings_at(r, r.p) {
         // A fill pattern's ring block follows the last dimension's handle at
@@ -487,3 +501,6 @@ pub(crate) fn view_frames_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     }
     Some(q)
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,4 +1,6 @@
-use super::super::{drafted_block_start, face_block_start};
+use super::{
+    drafted_block, drafted_block_start, drafted_tail_len, face_block_start, second_slot_tail_len,
+};
 use crate::carchive::reader::{Reader, Res};
 use crate::test_support::carchive::declaration;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -91,7 +93,7 @@ fn tail_len(bytes: &[u8], version: u32) -> Res<Option<usize>> {
     let (ctx, _root) =
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
-    super::super::drafted_tail_len(&reader)
+    drafted_tail_len(&reader)
 }
 
 fn tail(zeros: usize, flag: u32) -> Vec<u8> {
@@ -154,7 +156,7 @@ fn drafted_blocks_read_one_or_two_angular_displays_before_the_tail() {
             let known = HashMap::from([(1, Arc::<str>::from("moDisplayAngularDim_c"))]);
             let mut reader = Reader::new(&ctx, &bytes, 0, known, 2, Some(version));
             reader.depth = 1;
-            let result = super::super::drafted_block(&mut reader);
+            let result = drafted_block(&mut reader);
             if count <= 2 {
                 result.expect("drafted block");
                 assert_eq!(reader.p, end);
@@ -171,10 +173,10 @@ fn a_compact_drafted_tail_requires_its_version_and_start_specification() {
     bytes.extend(1_u32.to_le_bytes());
     bytes.extend([0; 8]);
     bytes.extend(declaration("moFromEndSpec_c"));
-    assert_eq!(tail_len(&bytes, 10000), Ok(Some(32)));
-    for version in [9000, 11000, 16000] {
-        assert_eq!(tail_len(&bytes, version), Ok(None));
+    for version in [10000, 11000, 16000, 19000] {
+        assert_eq!(tail_len(&bytes, version), Ok(Some(32)), "{version}");
     }
+    assert_eq!(tail_len(&bytes, 9000), Ok(None));
     for at in [0, 20, 24] {
         let mut invalid = bytes.clone();
         invalid[at] = 2;
@@ -182,4 +184,61 @@ fn a_compact_drafted_tail_requires_its_version_and_start_specification() {
     }
     bytes.truncate(32);
     assert_eq!(tail_len(&bytes, 10000), Ok(None));
+}
+
+fn slot_tail_len(bytes: &[u8], version: u32) -> Res<Option<usize>> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
+    second_slot_tail_len(&reader)
+}
+
+/// Twenty zero bytes, the u32 `flag`, `trailing` zero bytes and a declaration of `next`.
+fn second_slot_tail(trailing: usize, flag: u32, next: &str) -> Vec<u8> {
+    let mut bytes = vec![0; 20];
+    bytes.extend(flag.to_le_bytes());
+    bytes.extend(vec![0; trailing]);
+    bytes.extend(declaration(next));
+    bytes
+}
+
+#[test]
+fn a_9000_tail_after_a_second_display_object_has_four_trailing_zero_bytes() {
+    assert_eq!(
+        slot_tail_len(&second_slot_tail(4, 1, "moFromEndSpec_c"), 9000),
+        Ok(Some(28))
+    );
+}
+
+#[test]
+fn a_second_slot_tail_needs_swversion_9000_its_flag_and_start_specification() {
+    let from_end = "moFromEndSpec_c";
+    for trailing in [3, 5, 8] {
+        assert_eq!(
+            slot_tail_len(&second_slot_tail(trailing, 1, from_end), 9000),
+            Ok(None),
+            "{trailing}"
+        );
+    }
+    for version in [10000, 15000, 19000] {
+        for trailing in [4, 8] {
+            assert_eq!(
+                slot_tail_len(&second_slot_tail(trailing, 1, from_end), version),
+                Ok(None),
+                "{version} {trailing}"
+            );
+        }
+    }
+    assert_eq!(
+        slot_tail_len(&second_slot_tail(4, 0, from_end), 9000),
+        Ok(None)
+    );
+    assert_eq!(
+        slot_tail_len(&second_slot_tail(4, 1, "moEndSpec_c"), 9000),
+        Ok(None)
+    );
+    let mut one_slot = vec![0; 2];
+    one_slot.extend(second_slot_tail(4, 1, from_end));
+    assert_eq!(slot_tail_len(&one_slot, 9000), Ok(None));
 }

@@ -1,6 +1,7 @@
 //! The zero form of a `moPMarkRecord_c` and its closing zero bytes.
 
-use super::{read_object, LIST};
+use super::LIST;
+use crate::test_support::carchive::read_object;
 
 /// A `moPMarkRecord_c` body of the zero form with no identifier, entry or GUID: a u32, the zero flag word, twelve
 /// bytes whose last eight are zero, two empty identifier lists, the lists word, the identifier, the entry count, the
