@@ -339,7 +339,7 @@ fn between_planes(
         if class != crate::patterns::PLANE_CLASS {
             return Err(format!("the limiting plane object is of class {class}"));
         }
-        crate::patterns::reference_plane_of(&plane, "limiting plane")
+        crate::reference_planes::plane(&plane)
     };
     let start = read_plane(slot(object, end, between_planes_slots::START_PLANE)?)?;
     let normal = Vector3::from(frame.z_axis);
