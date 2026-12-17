@@ -315,6 +315,7 @@ pub(super) fn fixed_kind_tail_operations(
             &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
             &sphere_scope,
             &[],
+            &[],
         ),
         Some(DesignSolidPrimitive::Sphere(
             crate::records::feature::primitives::DesignSpherePrimitive {
@@ -374,6 +375,7 @@ pub(super) fn fixed_kind_tail_operations(
             &bytes,
             &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
             &torus_scope,
+            &[],
             &[],
         ),
         Some(DesignSolidPrimitive::Torus(

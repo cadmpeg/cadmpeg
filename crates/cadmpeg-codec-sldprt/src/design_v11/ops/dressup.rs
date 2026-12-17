@@ -127,11 +127,19 @@ fn variable_sets(reader: &mut Reader<'_>, stored: &StoredEdges<'_>) -> Vec<Fille
         if points.is_none() {
             reader.unread("the radius of a fillet");
         }
+        let chain_start = radii.first().and_then(|station| {
+            let vertex = station.vertex.as_ref()?;
+            let identity = serde_json::to_string(vertex).ok()?;
+            let name = format!("sldprt:feature-input:vertex-reference:{identity}");
+            let picked = picks::text(&name, None)?;
+            let named = picks::named(std::iter::once(Some(picked)))?;
+            Some(reader.selection(named))
+        });
         let size = points.map(|points| {
             FilletSize::Variable(Stations {
                 points,
                 law: None,
-                chain_start: None,
+                chain_start,
             })
         });
         edge_set(edges, size)
