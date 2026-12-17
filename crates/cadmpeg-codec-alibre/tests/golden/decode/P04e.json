@@ -328,6 +328,9 @@
                   "kind": "profile_plane"
                 },
                 "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
                   "boolean": {
                     "kind": "new_body"
                   }
@@ -5233,7 +5236,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -5258,18 +5261,6 @@
           }
         },
         "message": "state Extrude2 holds a dimension annotation, which the history does not map",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "the logical of a blind end condition is read as the reversal of the sketch normal",
         "severity": "warning"
       },
       {
@@ -6240,7 +6231,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "d0a9f13e6c723c7996c56298531b531a42e301f48eac2fd9f5d4a55ec25a5062",
+    "content_digest": "1ba22efe6ef1264390046eb9a64d77d93a79e2021a6f7824d95a8732014f6621",
     "decode_digest": "4c899451972f19159ee70a7f4a0cb4dc9f6ceb956d86c1a5157a75afe4f22d0f",
     "file_digests": {},
     "retained_records": {},
