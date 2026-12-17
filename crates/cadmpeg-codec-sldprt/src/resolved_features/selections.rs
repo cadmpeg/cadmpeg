@@ -44,6 +44,7 @@ use crate::layout::{
     component_face_nested_reference_prefix as nested_face,
     component_face_shell_extended_operation_prefix as extended_shell_face,
     component_face_shell_operation_prefix as shell_face,
+    component_profile_source_placements as placement,
     component_source_three_handle_record as three, component_source_two_handle_record as two,
     cosmetic_thread_component_edge_wrapper_prefix as component_edge,
     cosmetic_thread_repeated_edge_ref_prefix as repeated_edge_ref,
@@ -3544,8 +3545,10 @@ pub(super) fn compact_profile_general_curve_ref_at(payload: &[u8], offset: usize
 
 /// The ten-byte child prefix after a component-source class declaration.
 pub(super) fn component_child_prefix_at(payload: &[u8], prefix: usize) -> bool {
-    View::u16_le_at(payload, prefix).is_some_and(is_class_token)
-        && payload.get(prefix + 2..prefix + 10) == Some(&[0x02, 0, 0, 0, 0, 0, 0, 0])
+    let kind = prefix + placement::CHILD_KIND;
+    View::u16_le_at(payload, prefix + placement::CLASS_TOKEN).is_some_and(is_class_token)
+        && payload.get(kind..kind + placement::CHILD_KIND_VALUE.len())
+            == Some(placement::CHILD_KIND_VALUE.as_slice())
 }
 
 pub(super) fn declared_general_curve_profile_prefix(
@@ -3591,19 +3594,44 @@ pub(super) fn component_profile_source_at(payload: &[u8], prefix: usize) -> Opti
 }
 
 pub(super) fn component_profile_record_at(payload: &[u8], prefix: usize) -> Option<(u32, usize)> {
+    component_profile_placed_record_at(payload, prefix).map(|(source, end, _)| (source, end))
+}
+
+/// The component source record after the child prefix at `prefix`: its source
+/// ID, the offset after it, and its placement from the prefix.
+pub(super) fn component_profile_placed_record_at(
+    payload: &[u8],
+    prefix: usize,
+) -> Option<(u32, usize, usize)> {
     if !component_child_prefix_at(payload, prefix) {
         return None;
     }
-    let placements: &[usize] = if payload.get(prefix + 45..prefix + 61) == Some(&[0xff; 16]) {
-        &[69, 81]
+    let sentinel = prefix + sweep_profile::REFERENCE_SENTINEL;
+    let placements: &[usize] = if payload
+        .get(sentinel..sentinel + sweep_profile::REFERENCE_SENTINEL_VALUE.len())
+        == Some(sweep_profile::REFERENCE_SENTINEL_VALUE.as_slice())
+    {
+        &[placement::EXTENDED_SOURCE, placement::LATE_EXTENDED_SOURCE]
     } else {
-        &[45]
+        &[placement::SHORT_SOURCE, placement::SOURCE]
     };
-    let mut sources = placements
-        .iter()
-        .filter_map(|placement| component_source_record_at(payload, prefix + placement));
+    let mut sources = placements.iter().filter_map(|&at| {
+        component_source_record_at(payload, prefix + at).map(|(source, end)| (source, end, at))
+    });
     let source = sources.next()?;
     sources.next().is_none().then_some(source)
+}
+
+/// Whether a component source record at the short-prefix placement starts
+/// a child prefix in `start..end` of `payload`.
+pub(super) fn holds_short_component_source(payload: &[u8], start: usize, end: usize) -> bool {
+    let Some(scoped) = payload.get(..end) else {
+        return false;
+    };
+    (start..end).any(|prefix| {
+        component_profile_placed_record_at(scoped, prefix)
+            .is_some_and(|(_, _, at)| at == placement::SHORT_SOURCE)
+    })
 }
 
 pub(super) fn component_profile_path_record_at(
