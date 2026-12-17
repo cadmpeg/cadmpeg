@@ -2341,6 +2341,26 @@ pub(crate) mod sketch_dimension_tail_before_8000 {
     pub(crate) const ZERO_VALUE: u32 = 0x0000_0000;
 }
 
+/// Byte offsets for the `scale_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 36 B.
+///
+/// ```text
+/// Offsets from the end of the scale's `moPMarkRecord_c`. The scaled bodies follow the body count.
+/// ```
+pub(crate) mod scale_tail {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 36;
+    /// Offset of `factors` (`f64[3]`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FACTORS: usize = 4;
+    /// Offset of `center` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const CENTER: usize = 28;
+    /// Offset of `zero` (`u16`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const ZERO: usize = 32;
+    /// Offset of `body_count` (`u16`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const BODY_COUNT: usize = 34;
+}
+
 /// Byte offsets for the `weldment_feature_own_bytes` record.
 ///
 /// Spec §2.3. Record length 8 B.
@@ -4473,6 +4493,44 @@ pub(crate) mod loft_section_tail {
     pub(crate) const BODY_FLAG: usize = 28;
     /// Stated value of `body_flag` (`u8`). Spec §2.
     pub(crate) const BODY_FLAG_VALUE: u8 = 0;
+}
+
+/// Byte offsets for the `loft_section_short_tail` record.
+///
+/// Spec §2. Record length 17 B.
+pub(crate) mod loft_section_short_tail {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 17;
+    /// Offset of `zeros` (`bytes[8]`). Spec §2.
+    pub(crate) const ZEROS: usize = 0;
+    /// Stated value of `zeros` (`bytes[8]`). Spec §2.
+    pub(crate) const ZEROS_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `unit` (`f64`, little-endian). Spec §2.
+    pub(crate) const UNIT: usize = 8;
+    /// Offset of `body_flag` (`u8`). Spec §2.
+    pub(crate) const BODY_FLAG: usize = 16;
+    /// Stated value of `body_flag` (`u8`). Spec §2.
+    pub(crate) const BODY_FLAG_VALUE: u8 = 0;
+}
+
+/// Byte offsets for the `component_profile_source_placements` record.
+///
+/// Spec §2. Record length 85 B.
+pub(crate) mod component_profile_source_placements {
+    /// Offset of `class_token` (`u16`, little-endian). Spec §2.
+    pub(crate) const CLASS_TOKEN: usize = 0;
+    /// Offset of `child_kind` (`bytes[8]`). Spec §2.
+    pub(crate) const CHILD_KIND: usize = 2;
+    /// Stated value of `child_kind` (`bytes[8]`). Spec §2.
+    pub(crate) const CHILD_KIND_VALUE: [u8; 8] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `short_source` (`u32`, little-endian). Spec §2.
+    pub(crate) const SHORT_SOURCE: usize = 41;
+    /// Offset of `source` (`u32`, little-endian). Spec §2.
+    pub(crate) const SOURCE: usize = 45;
+    /// Offset of `extended_source` (`u32`, little-endian). Spec §2.
+    pub(crate) const EXTENDED_SOURCE: usize = 69;
+    /// Offset of `late_extended_source` (`u32`, little-endian). Spec §2.
+    pub(crate) const LATE_EXTENDED_SOURCE: usize = 81;
 }
 
 /// Byte offsets for the `sweep_reference_blob_prefix` record.

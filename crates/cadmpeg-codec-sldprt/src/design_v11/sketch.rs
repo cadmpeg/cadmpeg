@@ -1942,6 +1942,130 @@ fn needed_state_zero<'a>(
     profile_check::needed(sketch, &live, &state_zero)
 }
 
+/// A solid extrude of the closed profile of `sketch`, after helpers that
+/// those loops do not name are left out. The entity ids that remain, the
+/// extrude's profile picks, and the loss when a projected helper leaves.
+#[cfg(test)]
+pub(crate) fn solid_extrude_leaves_unprofiled_helpers(
+    sketch: &sketches::Sketch,
+    entities: &[sketches::SketchEntity],
+) -> (
+    Vec<SketchEntityId>,
+    Vec<SketchEntityId>,
+    Option<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let uses = sketch
+        .profiles
+        .iter()
+        .flatten()
+        .map(|usage| &usage.entity)
+        .collect::<HashSet<_>>();
+    let refs = entities.iter().collect::<Vec<_>>();
+    let constraints: &[SketchConstraint<Planar>] = &[];
+    let helpers = helpers::sketch_helpers(
+        &refs,
+        std::iter::empty::<&SketchEntity<Planar>>(),
+        &uses,
+        constraints,
+    );
+    let ir = |entity: &sketches::SketchEntity| {
+        let definition = match planar_curve(&entity.geometry) {
+            Some(form) => EntityDefinition::Free(form),
+            None => EntityDefinition::Defined {
+                form: Box::new(EntityForm::Native(native_name(entity_kind(
+                    &entity.geometry,
+                )))),
+                solved: None,
+            },
+        };
+        SketchEntity {
+            id: entity.id().clone(),
+            sketch: entity.sketch.clone(),
+            definition,
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        }
+    };
+    let profile: OrderedSelection = Selection {
+        at: Anchor::Input,
+        picks: Picks::Named(
+            Members::new(
+                uses.iter()
+                    .map(|id| pick(PickTarget::SketchEntity((*id).clone())))
+                    .collect(),
+            )
+            .expect("profile members are distinct"),
+        ),
+        native: None,
+    };
+    let mut design = cadmpeg_ir::document::Design {
+        sketch_entities: entities.iter().map(ir).collect(),
+        features: vec![Feature {
+            id: FeatureId::mint("synthetic:test:feature#extrude").expect("identity grammar"),
+            name: None,
+            suppressed: None,
+            definition: DesignDefinition {
+                operation: FeatureOperation::Extrude(Box::new(
+                    cadmpeg_ir::design::ops::swept::Extrude {
+                        profile,
+                        loops: None,
+                        direction: None,
+                        origin: None,
+                        span: None,
+                        draft: None,
+                        fit: None,
+                        outside: None,
+                        sheet_cut: None,
+                        output: cadmpeg_ir::design::options::SolidOutput {
+                            body: Some(cadmpeg_ir::design::options::BodyForm::Solid),
+                            boolean: None,
+                        },
+                        native_options: NativeOptions::new(),
+                        source_settings: NativeOptions::new(),
+                    },
+                )),
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: None,
+            driven_by: None,
+            unstated: None,
+            native_ref: None,
+        }],
+        ..cadmpeg_ir::document::Design::default()
+    };
+    let (left_out, relations) = leave_out(&mut design, &helpers);
+    let note =
+        (!left_out.is_empty()).then(|| super::sketch_helper_left_out_note(&left_out, &relations));
+    let remaining = design
+        .sketch_entities
+        .iter()
+        .map(|entity| entity.id.clone())
+        .collect();
+    let picks = match &design.features[0].definition.operation {
+        FeatureOperation::Extrude(extrude) => match &extrude.profile.picks {
+            Picks::Named(members) => members
+                .as_slice()
+                .iter()
+                .filter_map(|picked| match &picked.target {
+                    PickTarget::SketchEntity(id) => Some(id.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
+    (remaining, picks, note)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

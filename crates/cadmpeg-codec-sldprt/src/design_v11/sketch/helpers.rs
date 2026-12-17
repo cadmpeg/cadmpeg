@@ -42,9 +42,11 @@ pub(in crate::design_v11) struct BuiltLine {
 
 /// The state `0` curves of a sketch that repeat a state `1` curve record of
 /// the sketch that is no helper: the same geometry, end records, center
-/// record and construction flag. A curve that `keep` admits stays, as does
-/// a curve that a relation names other than a relation without a value that
-/// names the two curves. Those relations leave `constraints`.
+/// record and construction flag. A full circle has no end records and
+/// repeats by its center record; any other curve without end records repeats
+/// nothing. A curve that `keep` admits stays,
+/// as does a curve that a relation names other than a relation without a
+/// value that names the two curves. Those relations leave `constraints`.
 pub(super) fn repeats(
     entities: &[&sketches::SketchEntity],
     outside_profile: &HashSet<SketchEntityId>,
@@ -57,7 +59,9 @@ pub(super) fn repeats(
         let id = dropped.id();
         if !outside_profile.contains(id)
             || keep(id)
-            || dropped.endpoint_refs.is_empty()
+            || (dropped.endpoint_refs.is_empty()
+                && !(matches!(dropped.geometry.definition(), Geometry::Circle { .. })
+                    && dropped.center_ref.is_some()))
             || matches!(dropped.geometry.definition(), Geometry::Point { .. })
         {
             continue;
@@ -217,8 +221,9 @@ pub(in crate::design_v11) struct Helpers {
     /// Those of [`Self::records`] that are point records of type 6 or 8
     /// ([`Helper::PointType`]), each with its point type.
     pub(in crate::design_v11) point_types: Vec<(SketchEntityId, u16)>,
-    /// Those of [`Self::records`] that are curve records: no curve of a
-    /// profile that a feature takes.
+    /// Those of [`Self::records`] that are line, arc or circle records. A
+    /// text record and any other helper are not curves, so an operation that
+    /// takes open curves does not keep them.
     pub(in crate::design_v11) curves: HashSet<SketchEntityId>,
     /// The points the decoder derived whose roles are all on those helper
     /// curves.
@@ -281,7 +286,12 @@ pub(super) fn sketch_helpers<'a>(
         .collect();
     let helper_curves = helpers
         .iter()
-        .filter(|entity| !matches!(entity.geometry.definition(), Geometry::Point { .. }))
+        .filter(|entity| {
+            matches!(
+                entity.geometry.definition(),
+                Geometry::Line { .. } | Geometry::Arc { .. } | Geometry::Circle { .. }
+            )
+        })
         .map(|entity| entity.id().clone())
         .collect();
     let curves = records.iter().collect::<HashSet<_>>();
@@ -312,9 +322,10 @@ fn bare(relation: &SketchRelation<Planar>) -> bool {
 /// only entities left out, and the roles on those entities. A helper stays
 /// where a relation still names it, where it holds a role on a curve that
 /// stays, for a point record of type 6 or 8 where an operation that keeps
-/// the type picks its sketch as a whole ([`keeps`]), and for a curve record
-/// where an operation that can take open profile curves picks its sketch as
-/// a whole ([`takes_open_curves`]). The entities and the relations left out.
+/// the type picks its sketch as a whole ([`keeps`]), and for a line, arc or
+/// circle record where an operation that can take open profile curves picks
+/// its sketch as a whole ([`takes_open_curves`]). The entities and the
+/// relations left out.
 pub(in crate::design_v11) fn leave_out(
     design: &mut Design,
     helpers: &Helpers,
@@ -648,8 +659,8 @@ mod tests {
     use cadmpeg_ir::design::ids::{FeatureId, SketchConstraintId, SketchEntityId, SketchId};
     use cadmpeg_ir::design::ops::dressup::{Bore, CenterSource, Hole, HolePositions, HoleShape};
     use cadmpeg_ir::design::ops::sketch::{
-        AngleOperands, DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve,
-        SketchConstraint, SketchEntity, SketchRelation,
+        AngleOperands, DefiningRole, EntityDefinition, EntityForm, EntityRole, Operand, Planar,
+        PlanarCurve, SketchConstraint, SketchEntity, SketchRelation, SketchText, TextContent,
     };
     use cadmpeg_ir::design::ops::swept::Rib;
     use cadmpeg_ir::design::options::NativeOptions;
@@ -854,6 +865,69 @@ mod tests {
         assert_eq!(repeated[0].kept, entity_id("state-1"));
         kept.helper = Some(Helper::Stated);
         assert!(repeats(&[&dropped, &kept], &outside, |_| false, &mut Vec::new()).is_empty());
+    }
+
+    fn circle(key: &str, center: [f64; 2], radius: f64) -> read::SketchEntity {
+        let geometry = SketchGeometry::try_from(Geometry::Circle {
+            center: Point2::new(center[0], center[1]),
+            radius: Length::new(radius).unwrap(),
+        })
+        .unwrap();
+        read::SketchEntity::new(entity_id(key), sketch(), geometry)
+    }
+
+    /// A state `0` full circle, which has no end records, repeats a state
+    /// `1` full circle of the same center record and geometry; a circle of
+    /// another center record or radius, a circle with no center record, and
+    /// an arc whose end records are not admitted repeat nothing.
+    #[test]
+    fn a_state_zero_full_circle_repeats_by_its_center_record() {
+        let center = "synthetic:test:point#1".to_owned();
+        let mut dropped = circle("state-0", [5.0, 5.0], 10.0);
+        dropped.native_ref = Some("synthetic:test:record#1".to_owned());
+        dropped.center_ref = Some(center.clone());
+        let mut kept = circle("state-1", [5.0, 5.0], 10.0);
+        kept.native_ref = Some("synthetic:test:record#2".to_owned());
+        kept.center_ref = Some(center.clone());
+        let outside = std::collections::HashSet::from([entity_id("state-0")]);
+        let repeated = repeats(&[&dropped, &kept], &outside, |_| false, &mut Vec::new());
+        assert_eq!(repeated.len(), 1);
+        assert_eq!(repeated[0].kept, entity_id("state-1"));
+        assert_eq!(repeated[0].dropped, entity_id("state-0"));
+
+        let mut other_center = kept.clone();
+        other_center.center_ref = Some("synthetic:test:point#2".to_owned());
+        let mut other_radius = circle("state-1", [5.0, 5.0], 12.0);
+        other_radius.native_ref.clone_from(&kept.native_ref);
+        other_radius.center_ref = Some(center);
+        for kept in [&other_center, &other_radius] {
+            assert!(repeats(&[&dropped, kept], &outside, |_| false, &mut Vec::new()).is_empty());
+        }
+        let mut unanchored = dropped.clone();
+        unanchored.center_ref = None;
+        let mut unanchored_kept = kept.clone();
+        unanchored_kept.center_ref = None;
+        let entities = [&unanchored, &unanchored_kept];
+        assert!(repeats(&entities, &outside, |_| false, &mut Vec::new()).is_empty());
+
+        let arc = |key: &str| {
+            let geometry = SketchGeometry::try_from(Geometry::Arc {
+                center: Point2::new(5.0, 5.0),
+                radius: Length::new(10.0).unwrap(),
+                start_angle: Angle::new(0.0).unwrap(),
+                end_angle: Angle::new(1.0).unwrap(),
+            })
+            .unwrap();
+            let mut arc = read::SketchEntity::new(entity_id(key), sketch(), geometry);
+            arc.center_ref = Some("synthetic:test:point#1".to_owned());
+            arc
+        };
+        let mut dropped_arc = arc("state-0");
+        dropped_arc.native_ref = Some("synthetic:test:record#1".to_owned());
+        let mut kept_arc = arc("state-1");
+        kept_arc.native_ref = Some("synthetic:test:record#2".to_owned());
+        let entities = [&dropped_arc, &kept_arc];
+        assert!(repeats(&entities, &outside, |_| false, &mut Vec::new()).is_empty());
     }
 
     /// A helper point record that holds a role on a curve that stays stays
@@ -1238,6 +1312,52 @@ mod tests {
         let (entities, _) = leave_out(&mut ribbed, &helpers);
         assert!(entities.is_empty());
         assert_eq!(ribbed.sketch_entities.len(), 3);
+    }
+
+    /// A stated text helper is not a curve, so a rib that picks the sketch
+    /// as a whole leaves it out.
+    #[test]
+    fn a_stated_text_helper_on_a_whole_sketch_rib_is_left_out() {
+        let mut text = read::SketchEntity::new(
+            entity_id("note"),
+            sketch(),
+            SketchGeometry::native(cadmpeg_core::nonblank_literal!("synthetic:text")),
+        );
+        text.helper = Some(Helper::Stated);
+        let helpers = sketch_helpers(&[&text], std::iter::empty(), &HashSet::new(), &[]);
+        assert_eq!(helpers.records, [entity_id("note")]);
+        assert!(helpers.curves.is_empty());
+        let mut design = Design {
+            sketch_entities: vec![SketchEntity {
+                definition: EntityDefinition::Defined {
+                    form: Box::new(EntityForm::Text(Box::new(SketchText {
+                        text: TextContent {
+                            content: cadmpeg_core::nonblank_literal!("note"),
+                            font: None,
+                            height: None,
+                            width_factor: None,
+                            angle: None,
+                            horizontal: None,
+                            vertical: None,
+                            horizontal_box: None,
+                            vertical_box: None,
+                            tracking: None,
+                            oblique: None,
+                            filled: None,
+                        },
+                        layout: None,
+                    }))),
+                    solved: None,
+                },
+                ..point("note", Vec::new())
+            }],
+            features: vec![whole_sketch_rib(sketch())],
+            ..Design::default()
+        };
+        let (entities, relations) = leave_out(&mut design, &helpers);
+        assert_eq!(entities, [entity_id("note")]);
+        assert!(relations.is_empty());
+        assert!(design.sketch_entities.is_empty());
     }
 
     /// A rib, a sweep, a sheet metal flange and an operation with a thin

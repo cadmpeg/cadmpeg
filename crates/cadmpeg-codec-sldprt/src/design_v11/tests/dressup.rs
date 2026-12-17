@@ -838,6 +838,54 @@ fn a_chamfer_whose_mark_records_name_one_edge_keeps_its_end_edge() {
 }
 
 #[test]
+fn a_chamfer_whose_mark_records_share_a_path_takes_the_edges_their_hops_name() {
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Extrusion Name="Boss1" id="5"/><Chamfer Name="Chamfer1" id="9"><Dimension Name="D1">2mm</Dimension></Chamfer></Keywords>"#,
+        &[("moExtrusion_c", "Boss1", 5), (CHAMFER.1, "Chamfer1", 9)],
+    );
+    let mut native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let id = |source| {
+        native.feature_histories[0]
+            .features
+            .iter()
+            .find(|record| record.source_value() == Some(source))
+            .unwrap()
+            .id
+            .clone()
+    };
+    let producer = id(5);
+    let first = (rim(5, 1, [11, 21]), Some(producer.as_str()));
+    let second = (rim(5, 2, [12, 22]), Some(producer.as_str()));
+    let mut lane = lane("0", &id(9), &[first.clone(), second, first]);
+    let ids = lane.edge_selections[0].local_edge_ids.clone();
+    for vector in &mut lane.edge_selections {
+        vector.local_edge_ids = ids.clone();
+    }
+    for vector in &mut lane.edge_selections[..2] {
+        vector.mark_reference = true;
+    }
+    native.feature_input_lanes = vec![lane];
+    let (timeline, _, typed) = typed_timeline_of(&ir, &native, None);
+    let feature = timeline_feature(&timeline, "Chamfer1");
+    let picks = chamfer_picks(feature);
+    assert_eq!(picks.len(), 2);
+    assert!(picks
+        .iter()
+        .all(|pick| matches!(&pick.target, PickTarget::Entity(TopoName::Bounded { .. }))));
+    let note = noted(
+        &typed.operations,
+        SldprtLossCode::FeatureChamferRecordEdgesAssumed,
+    )
+    .expect("the record edges are charged");
+    assert!(note.message.contains(feature.id.as_str()));
+}
+
+#[test]
 fn a_chamfer_of_other_dimensions_states_no_size() {
     for dimensions in [&[][..], &[("D1", "1mm"), ("D2", "2mm"), ("D3", "3mm")]] {
         dressed(CHAMFER, dimensions, one_edge, |feature, _, typed| {

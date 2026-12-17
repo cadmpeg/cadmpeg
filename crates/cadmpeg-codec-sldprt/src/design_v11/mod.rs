@@ -32,6 +32,8 @@ pub(crate) mod profile_check;
 mod read;
 mod sheet_metal;
 mod sketch;
+#[cfg(test)]
+pub(crate) use sketch::solid_extrude_leaves_unprofiled_helpers;
 pub(crate) mod states;
 mod swept;
 #[cfg(test)]
@@ -55,7 +57,7 @@ use cadmpeg_ir::design::ids::{
 use cadmpeg_ir::design::names::NameTable;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
+use cadmpeg_ir::design::units::{Quantity, UnitSymbol, UnitSystem, ValueKind};
 use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
@@ -157,6 +159,24 @@ pub(crate) struct Projection {
     pub(crate) annotations: Annotations,
     /// Decoded relations represented by a shared point, not a relation record.
     pub(crate) shared_point_relations: Vec<cadmpeg_ir::design::ids::SketchConstraintId>,
+}
+
+/// The loss for helper records that [`sketch::leave_out`] removes.
+fn sketch_helper_left_out_note(
+    left_out: &[SketchEntityId],
+    relations: &[SketchConstraintId],
+) -> LossNote {
+    SldprtLossCode::DesignSketchHelperLeftOut.note(format!(
+        "{} sketch points, curves and text records that state a helper (a text's record, \
+         a point record with selector bit 0 set, a line, arc or circle record of selector \
+         1, 5 or 13, or a point record of type 2, 6, 8 or 19), or that the decoder derived \
+         on such a record, leave the design, as no profile loop, feature or name and no \
+         relation with a value names them and no curve that stays ends or centres on them, \
+         with the {} native relations without a value that name only them: {}",
+        left_out.len(),
+        relations.len(),
+        typed::listed(left_out.iter().map(|id| id.as_str().to_owned())),
+    ))
 }
 
 /// Build the design of a part document and its root definition. Each configuration that is
@@ -323,7 +343,8 @@ pub(crate) fn project(
             entries.owned(feature, name).cloned()
         }),
     );
-    readings.exact = sheet_metal::exact_lengths(histories, lanes, &timeline, &entries);
+    let templates = crate::resolved_features::template_dimensions::read(histories, lanes);
+    readings.exact = sheet_metal::exact_lengths(histories, &templates, &timeline, &entries);
     entries.mark_configuration_only(
         configurations.active.as_ref(),
         configuration_samples,
@@ -339,8 +360,10 @@ pub(crate) fn project(
         sheet_allowances,
         losses,
     );
-    let templates = crate::resolved_features::template_dimensions::read(histories, lanes);
     let part_version = scan.and_then(crate::container::part_version);
+    let body_thicknesses =
+        crate::resolved_features::template_dimensions::body_thicknesses(histories, lanes);
+    let overridden = sheet_metal::overridden_templates(histories, &templates, &body_thicknesses);
     let mut configured = Vec::new();
     for (configuration, lane) in
         configuration_lane_assignments(read.configurations.iter().map(Configuration::slot), lanes)
@@ -449,6 +472,7 @@ pub(crate) fn project(
             edge_flanges: &edge_flanges,
             rules: &sheet_metal_rules,
             conversions: &conversions,
+            overridden: &overridden,
         },
     };
     let state = |timeline: &mut tree::Timeline| {
@@ -562,6 +586,12 @@ pub(crate) fn project(
         return Ok(Projection::default());
     }
     readings.bound = typed.bound;
+    for length in edge_flange::bend_lengths(&edge_flanges, &timeline, &entries) {
+        readings
+            .bound
+            .entry(length)
+            .or_insert(ValueKind::Quantity(Quantity::LENGTH));
+    }
     readings.measured = typed.measured;
     readings.driven = typed.references;
     let linking = equations::Linking {
@@ -924,17 +954,7 @@ pub(crate) fn project(
         )));
     }
     if !left_out.is_empty() {
-        losses.push(SldprtLossCode::DesignSketchHelperLeftOut.note(format!(
-            "{} sketch points, curves and text records that state a helper (a text's record, \
-             a point record with selector bit 0 set, a line, arc or circle record of selector \
-             1, 5 or 13, or a point record of type 2, 6, 8 or 19), or that the decoder derived \
-             on such a record, leave the design, as no profile loop, feature or name and no \
-             relation with a value names them and no curve that stays ends or centres on them, \
-             with the {} native relations without a value that name only them: {}",
-            left_out.len(),
-            relations.len(),
-            typed::listed(left_out.iter().map(|id| id.as_str().to_owned())),
-        )));
+        losses.push(sketch_helper_left_out_note(&left_out, &relations));
     }
     let gone = left_out
         .iter()

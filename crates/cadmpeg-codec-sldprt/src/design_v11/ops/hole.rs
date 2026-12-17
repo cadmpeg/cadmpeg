@@ -181,7 +181,9 @@ impl<'a> Reader<'a> {
         [position, profile]
     }
 
-    /// The position sketch, only if its authored point markers map to points in it.
+    /// The position sketch, unless an indexed point marker of it names more
+    /// than one of its points. A marker that names none does not leave the
+    /// positions unread.
     fn planar_hole_sketch(
         &self,
         position: &records::Feature,
@@ -236,7 +238,7 @@ impl<'a> Reader<'a> {
             if marker.object_index().is_none() || helpers.contains(marker.id()) {
                 continue;
             }
-            if points.get(marker.id()) != Some(&1) {
+            if points.get(marker.id()).is_some_and(|count| *count != 1) {
                 return None;
             }
         }
