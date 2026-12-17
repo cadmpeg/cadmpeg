@@ -366,6 +366,12 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::ImplicitSweep => Some(surface::ruled(reader)),
         OperationFamily::Knit => Some(surface::knit(reader)),
         OperationFamily::Offset => Some(surface::offset(reader)),
+        OperationFamily::Patch
+            if reader.record.input_class.as_deref()
+                == Some(super::operation::PLANAR_SURFACE_CLASS) =>
+        {
+            Some(surface::planar(reader))
+        }
         OperationFamily::Patch => Some(surface::patch(reader)),
         OperationFamily::Thicken => Some(surface::thicken(reader)),
         OperationFamily::Curve => Some(surface::curve(reader)),

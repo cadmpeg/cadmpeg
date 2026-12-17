@@ -4893,6 +4893,17 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 2 | `mate_count` | `u16` | little | spec | The compact list header holds only the u16 number of mates |
 
+## `offset_surface_data`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 6 B
+
+Offsets start after the class name or class tag of `moOffsetSurfData_c`. The face references follow the count.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `version` | `u32` | little | spec | a little-endian u32 `1` · value `1` |
+| 4 | 2 | `face_count` | `u16` | little | spec | a little-endian u16 count and that many face references |
+
 ## `split_surface_prefix`
 
 Spec §Split surface-reference prefix · layout: byte offsets · size: 64 B

@@ -17223,6 +17223,30 @@ source = "spec"
 anchor = "The compact list header holds only the u16 number of mates"
 
 [[record]]
+name = "offset_surface_data"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "a `moOffsetSurfData_c` writes"
+size = 6
+endianness = "little"
+note = "Offsets start after the class name or class tag of `moOffsetSurfData_c`. The face references follow the count."
+
+[[record.field]]
+name = "version"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "a little-endian u32 `1`"
+value = 1
+
+[[record.field]]
+name = "face_count"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "a little-endian u16 count and that many face references"
+
+[[record]]
 name = "split_surface_prefix"
 kind = "byte"
 section = "Split surface-reference prefix"
