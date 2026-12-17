@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A hole start whose face list the hole's input state carries on more than one face.
-//! The list names the face of least identity among the faces the body still holds
-//! when those faces share one planar surface and that plane is the placement sketch's plane.
+//! A hole start whose face list more than one face carries. The list names the
+//! face of least identity among the faces that share one planar surface, when
+//! that plane is the placement sketch's plane. The faces of the hole's input
+//! state supply the set first; the faces of the current body supply it when the
+//! input state holds none of them on that plane.
 
 use std::collections::HashMap;
 
@@ -57,14 +59,17 @@ pub(super) fn plane_start_faces(
     Some(carriers.into_iter().cloned().collect())
 }
 
-/// Name each start from the recorded faces the body still holds. The face of
-/// least identity among those that share the placement sketch's plane supplies
-/// the start, and the decoder charges `design.hole-start-least-face`. A start
-/// that already names a face is left as read. A recorded face the body does
-/// not hold is not a start, and a face that was not recorded is not a start.
+/// Name each start from the faces that carry its list. A face of the hole's
+/// input state that the body still holds supplies the start first, and the
+/// decoder charges `design.hole-start-least-face`. Otherwise the faces of the
+/// current body that carry the list supply it, and the decoder charges
+/// `design.hole-start-current-face`, with `design.hole-start-least-face` when
+/// several of them carry it. A start that already names a face is left as
+/// read. A carrier that shares no one plane with the others names no start.
 pub(super) fn apply_plane_starts(
     features: &mut [Feature],
     starts: &[PlaneCarriers<'_>],
+    identities: &[NativeIdentity<FaceId>],
     sketches: &[Sketch],
     entities: &[SketchEntity<Planar>],
     faces: &[Face],
@@ -72,29 +77,50 @@ pub(super) fn apply_plane_starts(
 ) -> Vec<LossNote> {
     let indexes = Indexes::new(faces, surfaces, sketches, entities);
     let mut notes = Vec::new();
-    for start in starts {
-        let Some(feature) = features
-            .iter_mut()
-            .find(|feature| &feature.id == start.feature)
-        else {
-            continue;
-        };
+    for feature in features.iter_mut() {
         let FeatureOperation::Hole(hole) = &mut feature.definition.operation else {
             continue;
         };
-        let Some(face) = least_held(hole, start.faces, &indexes) else {
-            continue;
+        let recorded = starts
+            .iter()
+            .find(|start| start.feature == &feature.id)
+            .map_or(&[][..], |start| start.faces);
+        let (face, current) = match least_held(hole, recorded, &indexes) {
+            Some(face) => (face.clone(), None),
+            None => match least_current(hole, identities, &indexes) {
+                Some((face, carriers)) => (face, Some(carriers)),
+                None => continue,
+            },
         };
         let Some(selection) = hole.start.as_mut() else {
             continue;
         };
-        if set_resolved(selection, face) {
-            let id = start.feature;
-            notes.push(SldprtLossCode::DesignHoleStartLeastFace.note(format!(
+        if !set_resolved(selection, &face) {
+            continue;
+        }
+        let id = &feature.id;
+        match current {
+            None => notes.push(SldprtLossCode::DesignHoleStartLeastFace.note(format!(
                 "{id}: several faces of the input state carry the start list on the placement \
                  sketch's plane; the face of least identity among the faces the body still holds \
                  supplies the start"
-            )));
+            ))),
+            Some(1) => notes.push(SldprtLossCode::DesignHoleStartCurrentFace.note(format!(
+                "{id}: the hole's input state holds no face that carries the start list on the \
+                 placement sketch's plane; the current body carries it on one face of that plane, \
+                 which supplies the start"
+            ))),
+            Some(carriers) => {
+                notes.push(SldprtLossCode::DesignHoleStartCurrentFace.note(format!(
+                    "{id}: the hole's input state holds no face that carries the start list on \
+                     the placement sketch's plane; the current body carries it on {carriers} \
+                     faces of that plane"
+                )));
+                notes.push(SldprtLossCode::DesignHoleStartLeastFace.note(format!(
+                    "{id}: several faces of the current body carry the start list on the \
+                     placement sketch's plane; the face of least identity supplies the start"
+                )));
+            }
         }
     }
     notes
@@ -147,6 +173,18 @@ fn coplanar_faces<'a>(
     identities: &'a [NativeIdentity<FaceId>],
     indexes: &Indexes<'_>,
 ) -> Option<Vec<&'a FaceId>> {
+    let carriers = list_carriers(hole, identities, indexes)?;
+    one_plane(&carriers, indexes)
+}
+
+/// The faces of the state under test that carry the hole's one unresolved
+/// start list, by surface. A face that `indexes` does not hold is not a
+/// carrier.
+fn list_carriers<'a, 'i>(
+    hole: &Hole,
+    identities: &'a [NativeIdentity<FaceId>],
+    indexes: &'i Indexes<'i>,
+) -> Option<Vec<(&'i SurfaceId, &'a FaceId)>> {
     let start = hole.start.as_ref()?;
     let Picks::Named(members) = &start.picks else {
         return None;
@@ -170,7 +208,26 @@ fn coplanar_faces<'a>(
         }
         carriers.push((*surface, &identity.target));
     }
-    one_plane(&carriers, indexes)
+    Some(carriers)
+}
+
+/// The least face of the current body that carries the hole's one start list,
+/// with how many faces carry it there, when those faces share the placement
+/// sketch's plane.
+fn least_current(
+    hole: &Hole,
+    identities: &[NativeIdentity<FaceId>],
+    indexes: &Indexes<'_>,
+) -> Option<(FaceId, usize)> {
+    let carriers = list_carriers(hole, identities, indexes)?;
+    let frame = placement_frame(hole, &indexes.sketches, &indexes.frames)?;
+    let faces = one_sketch_plane(&carriers, indexes, frame)?;
+    let carriers = faces.len();
+    faces
+        .into_iter()
+        .min()
+        .cloned()
+        .map(|face| (face, carriers))
 }
 
 /// Faces that share one planar surface.
@@ -515,22 +572,28 @@ mod tests {
             };
             plane_start_faces(hole, &identities, faces, surfaces)
         };
-        let Some(carriers) = carriers else {
-            return Vec::new();
-        };
         let id = feature.id.clone();
-        let held = [PlaneCarriers {
-            feature: &id,
-            faces: &carriers,
-        }];
+        let held = carriers
+            .as_ref()
+            .map(|faces| PlaneCarriers {
+                feature: &id,
+                faces,
+            })
+            .into_iter()
+            .collect::<Vec<_>>();
         apply_plane_starts(
             std::slice::from_mut(feature),
             &held,
+            &identities,
             sketches,
             entities,
             faces,
             surfaces,
         )
+    }
+
+    fn codes(notes: &[LossNote]) -> Vec<&str> {
+        notes.iter().map(|note| note.code.local_code()).collect()
     }
 
     fn charged(notes: &[LossNote]) -> bool {
@@ -539,6 +602,14 @@ mod tests {
             && notes[0].code.local_code() == "design.hole-start-least-face"
             && notes[0].message.contains("several faces")
             && notes[0].message.contains("least identity")
+    }
+
+    fn assumed(notes: &[LossNote]) -> bool {
+        notes.len() == 1
+            && notes[0].code == SldprtLossCode::DesignHoleStartCurrentFace.kind()
+            && notes[0]
+                .message
+                .contains("the current body carries it on one face")
     }
 
     #[test]
@@ -621,7 +692,7 @@ mod tests {
     }
 
     #[test]
-    fn one_face_and_a_resolved_start_stay_as_read() {
+    fn one_face_of_the_current_body_names_the_start() {
         let shared = surface("shared", plane(0.0, 1.0));
         let alone = [face("a", &shared.id)];
         let sketch = sketch(0.0, 1.0);
@@ -634,15 +705,118 @@ mod tests {
             std::slice::from_ref(&shared),
             &[74, 9, 100, 0, 3],
         );
+        assert_eq!(
+            resolved_of(&feature).as_deref(),
+            Some("synthetic:body:face#a")
+        );
+        assert!(assumed(&notes));
+    }
+
+    #[test]
+    fn several_faces_of_the_current_body_name_the_least() {
+        let shared = surface("shared", plane(0.0, 1.0));
+        let faces = [face("b", &shared.id), face("a", &shared.id)];
+        let identities = faces
+            .iter()
+            .map(|face| identity(face, &[74, 9, 100, 0, 3]))
+            .collect::<Vec<_>>();
+        let sketch = sketch(0.0, 1.0);
+        let mut feature = hole(&sketch_positions(), None);
+        let notes = apply_plane_starts(
+            std::slice::from_mut(&mut feature),
+            &[],
+            &identities,
+            std::slice::from_ref(&sketch),
+            &[],
+            &faces,
+            std::slice::from_ref(&shared),
+        );
+        assert_eq!(
+            resolved_of(&feature).as_deref(),
+            Some("synthetic:body:face#a")
+        );
+        assert_eq!(
+            codes(&notes),
+            [
+                "design.hole-start-current-face",
+                "design.hole-start-least-face"
+            ]
+        );
+        assert!(notes[1].message.contains("least identity"));
+    }
+
+    #[test]
+    fn the_input_state_face_is_named_before_the_current_body() {
+        let shared = surface("shared", plane(0.0, 1.0));
+        let faces = [face("a", &shared.id), face("z", &shared.id)];
+        let gone = face("n", &shared.id);
+        let recorded = [faces[1].id.clone(), gone.id];
+        let identities = faces
+            .iter()
+            .map(|face| identity(face, &[74, 9, 100, 0, 3]))
+            .collect::<Vec<_>>();
+        let sketch = sketch(0.0, 1.0);
+        let mut feature = hole(&sketch_positions(), None);
+        let id = feature.id.clone();
+        let notes = apply_plane_starts(
+            std::slice::from_mut(&mut feature),
+            &[PlaneCarriers {
+                feature: &id,
+                faces: &recorded,
+            }],
+            &identities,
+            std::slice::from_ref(&sketch),
+            &[],
+            &faces,
+            std::slice::from_ref(&shared),
+        );
+        assert_eq!(
+            resolved_of(&feature).as_deref(),
+            Some("synthetic:body:face#z")
+        );
+        assert!(charged(&notes));
+    }
+
+    #[test]
+    fn a_hole_whose_positions_name_no_sketch_names_no_start() {
+        let shared = surface("shared", plane(0.0, 1.0));
+        let faces = [face("a", &shared.id)];
+        let identities = faces
+            .iter()
+            .map(|face| identity(face, &[74, 9, 100, 0, 3]))
+            .collect::<Vec<_>>();
+        let positions = json!({
+            "kind": "points",
+            "value": {"points": {
+                "at": {"kind": "input"},
+                "picks": {"kind": "named", "value": [{
+                    "target": {"kind": "feature", "value": "sldprt:model:feature#datum"}
+                }]}
+            }}
+        });
+        let mut feature = hole(&positions, None);
+        let notes = apply_plane_starts(
+            std::slice::from_mut(&mut feature),
+            &[],
+            &identities,
+            &[],
+            &[],
+            &faces,
+            std::slice::from_ref(&shared),
+        );
         assert_eq!(resolved_of(&feature), None);
         assert!(notes.is_empty());
+    }
 
+    #[test]
+    fn a_start_that_names_a_face_stays_as_read() {
+        let shared = surface("shared", plane(0.0, 1.0));
         let kept = "synthetic:body:face#kept";
         let faces = [face("a", &shared.id), face("b", &shared.id)];
         let mut feature = hole(&sketch_positions(), Some(kept));
         let notes = fill(
             &mut feature,
-            &[sketch],
+            &[sketch(0.0, 1.0)],
             &[],
             &faces,
             &[shared],
@@ -679,6 +853,7 @@ mod tests {
                 feature: &id,
                 faces: &carriers,
             }],
+            &identities,
             std::slice::from_ref(&sketch),
             &[],
             &[fragment, survivor],
@@ -698,6 +873,7 @@ mod tests {
                 feature: &id,
                 faces: &carriers,
             }],
+            &identities,
             std::slice::from_ref(&sketch),
             &[],
             std::slice::from_ref(&fragment),

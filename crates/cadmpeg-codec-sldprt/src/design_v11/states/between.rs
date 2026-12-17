@@ -138,10 +138,12 @@ impl Between {
     }
 }
 
-/// Name a hole start from the input-state faces the current body still holds.
+/// Name a hole start from the input-state faces the current body still holds,
+/// or from the faces of the current body when that state holds none of them.
 pub(in crate::design_v11) fn apply_plane_starts(
     features: &mut [Feature],
     starts: &[HolePlaneStart],
+    identities: &[NativeIdentity<FaceId>],
     sketches: &[Sketch],
     entities: &[SketchEntity<Planar>],
     faces: &[Face],
@@ -154,7 +156,9 @@ pub(in crate::design_v11) fn apply_plane_starts(
             faces: &start.faces,
         })
         .collect::<Vec<_>>();
-    hole_start::apply_plane_starts(features, &carriers, sketches, entities, faces, surfaces)
+    hole_start::apply_plane_starts(
+        features, &carriers, identities, sketches, entities, faces, surfaces,
+    )
 }
 
 /// Emit a named loss when any fillet or chamfer edge selected by generated

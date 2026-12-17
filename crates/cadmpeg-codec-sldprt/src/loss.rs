@@ -838,6 +838,10 @@ pub(crate) enum SldprtLossCode {
     /// placement sketch's plane. The face of least identity among the faces
     /// the body still holds supplies the start.
     DesignHoleStartLeastFace,
+    /// A hole's input state holds no face that carries its start list on the
+    /// placement sketch's plane. The faces of the current body that carry the
+    /// list supply the start.
+    DesignHoleStartCurrentFace,
     /// Hole positions at which the stored solid shows no face of the hole.
     /// Every point of the position sketch stays a position.
     DesignHolePositionsWitnessed,
@@ -1307,6 +1311,7 @@ impl SldprtLossCode {
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignHoleStartLeastFace => "design.hole-start-least-face",
+            Self::DesignHoleStartCurrentFace => "design.hole-start-current-face",
             Self::DesignHolePositionsWitnessed => "design.hole-positions-witnessed",
             Self::DesignHolePointTypeAssumed => "design.hole-point-type-assumed",
             Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
@@ -1630,6 +1635,7 @@ impl SldprtLossCode {
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
+            | Self::DesignHoleStartCurrentFace
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
@@ -1823,6 +1829,7 @@ impl SldprtLossCode {
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
+            | Self::DesignHoleStartCurrentFace
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
@@ -2498,6 +2505,7 @@ mod tests {
                 "design.operand-native",
                 "design.hole-start-assumed",
                 "design.hole-start-least-face",
+                "design.hole-start-current-face",
                 "design.hole-positions-witnessed",
                 "design.hole-point-type-assumed",
                 "design.pattern-seeds-from-copies",

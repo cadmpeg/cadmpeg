@@ -775,6 +775,7 @@ pub(crate) fn project(
             losses.extend(states::between::apply_plane_starts(
                 &mut timeline.features,
                 &between.hole_plane_starts,
+                names.identities(),
                 &sketches.records,
                 &sketches.entities,
                 &ir.geometry.faces,
