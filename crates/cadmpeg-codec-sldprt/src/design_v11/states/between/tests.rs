@@ -222,6 +222,7 @@ fn try_replayed_on(
         let names = Names::new(
             Persistent {
                 faces: &[],
+                wrapped: &[],
                 bodies: &[],
             },
             &[],
