@@ -25,9 +25,9 @@ use crate::loss::SldprtLossCode;
 use crate::resolved_features::hops::face_lists;
 
 /// Faces of one hole's input state that carry its start list on one plane.
-pub(in crate::design_v11) struct PlaneCarriers<'a> {
-    pub(in crate::design_v11) feature: &'a FeatureId,
-    pub(in crate::design_v11) faces: &'a [FaceId],
+pub(super) struct PlaneCarriers<'a> {
+    pub(super) feature: &'a FeatureId,
+    pub(super) faces: &'a [FaceId],
 }
 
 /// How far from one the absolute cosine of two axes may be. The same bound
@@ -43,7 +43,7 @@ const ORIGIN_ON_PLANE: f64 = 1.0e-9;
 /// known while the state is read; the later pass keeps the list only when
 /// that plane is the sketch's plane. A face that `faces` does not hold is
 /// not a carrier.
-pub(in crate::design_v11) fn plane_start_faces(
+pub(super) fn plane_start_faces(
     hole: &Hole,
     identities: &[NativeIdentity<FaceId>],
     faces: &[Face],
@@ -62,7 +62,7 @@ pub(in crate::design_v11) fn plane_start_faces(
 /// the start, and the decoder charges `design.hole-start-least-face`. A start
 /// that already names a face is left as read. A recorded face the body does
 /// not hold is not a start, and a face that was not recorded is not a start.
-pub(in crate::design_v11) fn apply_plane_starts(
+pub(super) fn apply_plane_starts(
     features: &mut [Feature],
     starts: &[PlaneCarriers<'_>],
     sketches: &[Sketch],
