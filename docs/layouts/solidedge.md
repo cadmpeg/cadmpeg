@@ -633,8 +633,8 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `object` | `u32` | little | spec | bytes. An entry is a `u32` identifier of a relation object and one zero byte. |
-| 4 | 1 | `mark` | `u8` | little | spec | bytes. An entry is a `u32` identifier of a relation object and one zero byte. · value `0` |
+| 0 | 4 | `object` | `u32` | little | spec | bytes. An entry is a `u32` relation identifier and one zero byte. |
+| 4 | 1 | `mark` | `u8` | little | spec | bytes. An entry is a `u32` relation identifier and one zero byte. · value `0` |
 
 ## `constraints_collection`
 
@@ -876,15 +876,15 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 8 | 4 | `operand_first` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
-| 12 | 4 | `operand_second` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
-| 16 | 4 | `pick_first` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
-| 20 | 4 | `pick_second` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
-| 24 | 4 | `ratio_first` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
-| 28 | 4 | `ratio_second` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
-| 32 | 4 | `one` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
-| 36 | 4 | `flags` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
-| 40 | 1 | `mode` | `u8` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
+| 8 | 4 | `operand_first` | `u32` | little | spec | An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long. |
+| 12 | 4 | `operand_second` | `u32` | little | spec | An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long. |
+| 16 | 4 | `pick_first` | `u32` | little | spec | An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long. |
+| 20 | 4 | `pick_second` | `u32` | little | spec | An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long. |
+| 24 | 4 | `ratio_first` | `u32` | little | spec | An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long. |
+| 28 | 4 | `ratio_second` | `u32` | little | spec | An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long. |
+| 32 | 4 | `one` | `u32` | little | spec | An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long. |
+| 36 | 4 | `flags` | `u32` | little | spec | An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long. |
+| 40 | 1 | `mode` | `u8` | little | spec | An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long. |
 
 Unstated regions:
 
