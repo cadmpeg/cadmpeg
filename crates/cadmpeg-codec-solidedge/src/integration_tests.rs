@@ -1965,7 +1965,7 @@ fn shell_wire_members_keep_curves_and_millimetre_points() {
         cadmpeg_ir::math::Point3::new(2.0, 0.0, 0.0),
         cadmpeg_ir::math::Point3::new(0.0, 3.0, 0.0),
     ]) {
-        assert!((point.position().get() - expected).norm() < 1.0e-9);
+        assert!(point.position().get().distance(expected) < 1.0e-9);
     }
     assert!(!result
         .report()
