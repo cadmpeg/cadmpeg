@@ -5,6 +5,7 @@ pub(super) mod read;
 
 use super::component_paths::component_feature_precedes;
 use super::scalars::FeatureObjectNames;
+use super::selections::holds_short_component_source;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{Sketch, SketchEntity};
 use crate::design_read::spatial_sketches::SpatialSketchEntity;
@@ -184,6 +185,42 @@ fn agrees(
     }
 }
 
+/// The bytes of `lane` from the name record of `record` to the next name
+/// record of a history feature.
+fn object_span(
+    record: &crate::records::Feature,
+    histories: &[FeatureHistory],
+    lane: &FeatureInputLane,
+    names: &FeatureObjectNames<'_>,
+) -> Option<(usize, usize)> {
+    let name = names.of(record)?;
+    let start = usize::try_from(name.offset).ok()?;
+    let end = histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter_map(|candidate| names.of(candidate))
+        .filter(|candidate| candidate.offset > name.offset)
+        .filter_map(|candidate| usize::try_from(candidate.offset).ok())
+        .min()
+        .unwrap_or(lane.native_payload.len());
+    Some((start, end))
+}
+
+/// Whether a lane names a sketch of the sweep `record` through a component
+/// source record at the short-prefix placement.
+fn short_source(
+    record: &crate::records::Feature,
+    histories: &[FeatureHistory],
+    lanes: &[FeatureInputLane],
+) -> bool {
+    lanes.iter().any(|lane| {
+        let names = FeatureObjectNames::new(&lane.names);
+        object_span(record, histories, lane, &names).is_some_and(|(start, end)| {
+            holds_short_component_source(&lane.native_payload, start, end)
+        })
+    })
+}
+
 /// The path operand each lane that holds `record` stores, and whether a lane
 /// holds one that does not read.
 fn votes<'a>(
@@ -198,22 +235,10 @@ fn votes<'a>(
         if !names.has_candidate(record) {
             continue;
         }
-        let Some(name) = names.of(record) else {
+        let Some((start, end)) = object_span(record, histories, lane, &names) else {
             votes.push((lane, None));
             continue;
         };
-        let Ok(start) = usize::try_from(name.offset) else {
-            votes.push((lane, None));
-            continue;
-        };
-        let end = histories
-            .iter()
-            .flat_map(|history| &history.features)
-            .filter_map(|candidate| names.of(candidate))
-            .filter(|candidate| candidate.offset > name.offset)
-            .filter_map(|candidate| usize::try_from(candidate.offset).ok())
-            .min()
-            .unwrap_or(lane.native_payload.len());
         let operand = read::path(lane, start, end);
         unreadable |= operand.is_none()
             && lane.classes.iter().any(|class| {
@@ -275,15 +300,24 @@ pub(crate) fn sweeps(
         let Some(record) = records.get(node.native_ref.as_str()) else {
             continue;
         };
+        let sweep_class = matches!(
+            record.input_class.as_deref(),
+            Some("moSweep_c" | "moSweepCut_c" | "moSweepRefSurface_c")
+        );
+        if sweep_class && short_source(record, histories, lanes) {
+            losses.push(
+                SldprtLossCode::FeatureComponentSourceFormAssumed.note(format!(
+                "{} names its section or path sketch through a short component source placement.",
+                node.id
+            )),
+            );
+        }
         if has_path {
             result.insert(record.id.clone(), SweepPath::Direct);
             continue;
         }
         result.insert(record.id.clone(), SweepPath::Unread);
-        if !matches!(
-            record.input_class.as_deref(),
-            Some("moSweep_c" | "moSweepCut_c" | "moSweepRefSurface_c")
-        ) {
+        if !sweep_class {
             continue;
         }
         let (votes, unreadable) = votes(record, histories, lanes);

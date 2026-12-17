@@ -133,13 +133,51 @@ pub(crate) enum V {
     Ptr(Box<Ptr>),
 }
 
-/// The scale factors of a `moScale_c` object the walk read.
+/// The scale of a `moScale_c` object the walk read.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ScaleTail {
     /// The feature's name, as its header gave it.
     pub(crate) name: Option<String>,
+    /// The factors and the center.
+    pub(crate) scale: Scale,
+}
+
+/// The factors of a `moScale_c` object and the point it scales about.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Scale {
     /// The factors along the x, y, and z axes.
     pub(crate) factors: [f64; 3],
+    /// The point the factors scale about.
+    pub(crate) center: ScaleCenter,
+}
+
+/// The point a `moScale_c` object scales about, by its center word
+/// (sldprt.md §2.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScaleCenter {
+    /// The centroid of the scaled bodies: word `0`.
+    Centroid,
+    /// The model origin: word `1`.
+    Origin,
+}
+
+impl ScaleCenter {
+    /// The center that the center word `word` states.
+    pub(crate) fn from_word(word: u32) -> Option<Self> {
+        match word {
+            0 => Some(Self::Centroid),
+            1 => Some(Self::Origin),
+            _ => None,
+        }
+    }
+
+    /// The value of the history property that records the center.
+    pub(crate) fn property(self) -> &'static str {
+        match self {
+            Self::Centroid => "Centroid",
+            Self::Origin => "Origin",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

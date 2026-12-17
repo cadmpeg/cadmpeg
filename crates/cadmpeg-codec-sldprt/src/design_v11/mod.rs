@@ -57,7 +57,7 @@ use cadmpeg_ir::design::ids::{
 use cadmpeg_ir::design::names::NameTable;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
+use cadmpeg_ir::design::units::{Quantity, UnitSymbol, UnitSystem, ValueKind};
 use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
@@ -343,7 +343,8 @@ pub(crate) fn project(
             entries.owned(feature, name).cloned()
         }),
     );
-    readings.exact = sheet_metal::exact_lengths(histories, lanes, &timeline, &entries);
+    let templates = crate::resolved_features::template_dimensions::read(histories, lanes);
+    readings.exact = sheet_metal::exact_lengths(histories, &templates, &timeline, &entries);
     entries.mark_configuration_only(
         configurations.active.as_ref(),
         configuration_samples,
@@ -359,8 +360,10 @@ pub(crate) fn project(
         sheet_allowances,
         losses,
     );
-    let templates = crate::resolved_features::template_dimensions::read(histories, lanes);
     let part_version = scan.and_then(crate::container::part_version);
+    let body_thicknesses =
+        crate::resolved_features::template_dimensions::body_thicknesses(histories, lanes);
+    let overridden = sheet_metal::overridden_templates(histories, &templates, &body_thicknesses);
     let mut configured = Vec::new();
     for (configuration, lane) in
         configuration_lane_assignments(read.configurations.iter().map(Configuration::slot), lanes)
@@ -469,6 +472,7 @@ pub(crate) fn project(
             edge_flanges: &edge_flanges,
             rules: &sheet_metal_rules,
             conversions: &conversions,
+            overridden: &overridden,
         },
     };
     let state = |timeline: &mut tree::Timeline| {
@@ -582,6 +586,12 @@ pub(crate) fn project(
         return Ok(Projection::default());
     }
     readings.bound = typed.bound;
+    for length in edge_flange::bend_lengths(&edge_flanges, &timeline, &entries) {
+        readings
+            .bound
+            .entry(length)
+            .or_insert(ValueKind::Quantity(Quantity::LENGTH));
+    }
     readings.measured = typed.measured;
     readings.driven = typed.references;
     let linking = equations::Linking {
