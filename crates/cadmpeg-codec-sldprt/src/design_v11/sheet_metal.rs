@@ -19,11 +19,14 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::Length;
 
 use super::parameters::Entries;
 use super::swept::Context;
 use super::tree::Timeline;
 use super::{base_flange, convert, edge_flange};
+use crate::history::literals::parse_dimension_display_length;
+use crate::history::parameters::sheet_thickness_name;
 use crate::loss::SldprtLossCode;
 use crate::records::{Feature as Record, FeatureHistory, FeatureInputLane};
 use crate::resolved_features::base_flanges::BaseFlange;
@@ -38,6 +41,9 @@ pub(super) struct Inputs<'a> {
     pub(super) edge_flanges: &'a [EdgeFlange],
     pub(super) rules: &'a [SheetMetalRule],
     pub(super) conversions: &'a [Conversion],
+    /// The history records of the templates whose thickness a body's
+    /// sheet-metal feature restates as another value ([`overridden_templates`]).
+    pub(super) overridden: &'a [String],
 }
 
 /// What typing the base flanges states.
@@ -113,13 +119,25 @@ pub(super) fn exact_lengths(
     timeline: &Timeline,
     entries: &Entries<'_>,
 ) -> HashMap<ParameterId, f64> {
+    let records = histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .map(|record| (record.id.as_str(), record))
+        .collect::<HashMap<_, _>>();
     let mut exact = HashMap::new();
     for template in template_dimensions::read(histories, lanes) {
         let Some(owner) = timeline.features_by_record.get(&template.feature) else {
             continue;
         };
-        for (name, metres) in [("Thickness", template.thickness), ("D1", template.radius)] {
-            if let (Some(id), Some(metres)) = (entries.owned(owner, name), metres) {
+        let thickness = records
+            .get(template.feature.as_str())
+            .and_then(|record| sheet_thickness_name(record));
+        for (name, metres) in [
+            (thickness, template.thickness),
+            (Some("D1"), template.radius),
+        ] {
+            let id = name.and_then(|name| entries.owned(owner, name));
+            if let (Some(id), Some(metres)) = (id, metres) {
                 exact.insert(id.clone(), metres);
             }
         }
@@ -138,10 +156,12 @@ pub(super) fn rules(
     histories
         .iter()
         .flat_map(|history| &history.features)
-        .filter(|feature| feature.input_class.as_deref() == Some("moTemplateSheetMetal_c"))
+        .filter(|feature| holds_rule(feature))
         .filter_map(|feature| {
             let owner = timeline.features_by_record.get(&feature.id)?;
-            let thickness = entries.owned(owner, "Thickness").cloned();
+            let thickness = sheet_thickness_name(feature)
+                .and_then(|name| entries.owned(owner, name))
+                .cloned();
             let radius = entries.owned(owner, "D1").cloned();
             if thickness.is_none() && radius.is_none() {
                 return None;
@@ -177,6 +197,66 @@ pub(super) fn rules(
             })
         })
         .collect()
+}
+
+/// Whether `feature` holds the sheet-metal defaults of a rule: a template, or
+/// a sheet-metal feature that states its own thickness, as one of a part
+/// without a template does. A body's sheet-metal feature after a template
+/// holds copies with numbered names only.
+fn holds_rule(feature: &Record) -> bool {
+    match feature.input_class.as_deref() {
+        Some(TEMPLATE_CLASS) => true,
+        Some(BODY_CLASS) => sheet_thickness_name(feature).is_some(),
+        _ => false,
+    }
+}
+
+/// The class of a sheet-metal template.
+const TEMPLATE_CLASS: &str = "moTemplateSheetMetal_c";
+/// The class of a body's sheet-metal feature.
+const BODY_CLASS: &str = "moSheetMetal_c";
+/// The relative difference within which two stated thicknesses are one value.
+const EPS_SAME_THICKNESS: f64 = 1.0e-9;
+
+/// The history records of the templates whose thickness a body's sheet-metal
+/// feature in the same history states as another value in its `D7`. Parts
+/// whose body has the `D7` thickness and parts whose body has the template's
+/// both occur, and no read byte states which (open item DR-1261).
+pub(super) fn overridden_templates(histories: &[FeatureHistory]) -> Vec<String> {
+    let length = |record: &Record, name: &str| {
+        record
+            .parameters
+            .get(name)
+            .and_then(|text| parse_dimension_display_length(text))
+            .map(Length::get)
+    };
+    let mut overridden = Vec::new();
+    for history in histories {
+        let bodies = history
+            .features
+            .iter()
+            .filter(|record| record.input_class.as_deref() == Some(BODY_CLASS))
+            .filter_map(|record| length(record, "D7"))
+            .collect::<Vec<_>>();
+        for template in history
+            .features
+            .iter()
+            .filter(|record| record.input_class.as_deref() == Some(TEMPLATE_CLASS))
+        {
+            let Some(thickness) =
+                sheet_thickness_name(template).and_then(|name| length(template, name))
+            else {
+                continue;
+            };
+            let other = |body: &f64| {
+                (body - thickness).abs() > EPS_SAME_THICKNESS * thickness.abs().max(body.abs())
+            };
+            if bodies.iter().any(other) {
+                overridden.push(template.id.clone());
+            }
+        }
+    }
+    overridden
 }
 
 /// The native class of the profile feature records that a flat pattern's
@@ -396,9 +476,12 @@ fn k_factor_form(allowances: &[(String, [u8; 5])], name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{flat_sketches, k_factor_form, mark_flat_sketches};
+    use super::{
+        flat_sketches, holds_rule, k_factor_form, mark_flat_sketches, overridden_templates,
+    };
     use crate::history::project::neutral_feature_id;
     use crate::records::{Feature as Record, FeatureHistory, FeatureSource};
+    use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::design::feature::{
         Feature, FeatureDefinition, FeatureOperation, OperationFamily,
     };
@@ -555,6 +638,54 @@ mod tests {
         assert_eq!(settings(&features[0]), 1);
         assert_eq!(settings(&features[1]), 0);
         assert_eq!(settings(&features[2]), 0);
+    }
+
+    fn with(mut record: Record, dimensions: &[(&str, &str)]) -> Record {
+        record.parameters = dimensions
+            .iter()
+            .map(|(name, text)| {
+                (
+                    NonBlankString::new(*name).expect("a dimension name"),
+                    (*text).to_owned(),
+                )
+            })
+            .collect();
+        record
+    }
+
+    const TEMPLATE: Option<&str> = Some("moTemplateSheetMetal_c");
+    const BODY: Option<&str> = Some("moSheetMetal_c");
+
+    #[test]
+    fn a_template_and_a_sheet_metal_feature_with_its_own_thickness_hold_a_rule() {
+        let template = with(record(1, 10, "Label A", TEMPLATE), &[("D1", "R1")]);
+        let own = with(
+            record(2, 11, "Label A", BODY),
+            &[("Label B", "1.5"), ("D1", "R1")],
+        );
+        let copies = with(
+            record(3, 12, "Label A", BODY),
+            &[("D1", "R1"), ("D7", "1.5")],
+        );
+        assert!(holds_rule(&template));
+        assert!(holds_rule(&own));
+        assert!(!holds_rule(&copies));
+        assert!(!holds_rule(&record(
+            4,
+            13,
+            "Label A",
+            Some("moEdgeFlange_c")
+        )));
+    }
+
+    #[test]
+    fn a_body_thickness_other_than_the_templates_marks_the_template() {
+        let template = || with(record(1, 10, "Label A", TEMPLATE), &[("Label B", "1.5")]);
+        let body = |text| with(record(2, 11, "Label A", BODY), &[("D7", text)]);
+        let marked = overridden_templates(&history(vec![template(), body("2")]));
+        assert_eq!(marked, vec!["sldprt:history:feature#1".to_owned()]);
+        assert!(overridden_templates(&history(vec![template(), body("1.50")])).is_empty());
+        assert!(overridden_templates(&history(vec![template()])).is_empty());
     }
 
     #[test]

@@ -82,6 +82,9 @@ pub(crate) mod eval;
 #[cfg(test)]
 mod literal_tests;
 
+#[cfg(test)]
+mod sheet_tests;
+
 use self::eval::{exact_integer_f64, ParameterExpressionParser};
 
 /// The name of each feature of `histories` that has one, and the features
@@ -301,6 +304,46 @@ pub(crate) fn parse_native_parameter_literal(
     parse_parameter_literal(expression)
 }
 
+/// The native classes of the features that hold sheet-metal defaults: the
+/// template, and the sheet-metal feature of a body or of a part without a
+/// template.
+const SHEET_METAL_CLASSES: [&str; 2] = ["moTemplateSheetMetal_c", "moSheetMetal_c"];
+/// The native class of an edge flange.
+const EDGE_FLANGE_CLASS: &str = "moEdgeFlange_c";
+/// The native class of the bend child of an edge flange or a hem.
+const BEND_CLASS: &str = "moOneBend_c";
+
+/// The name of the thickness dimension of the sheet-metal defaults that
+/// `feature` holds: its one dimension whose name is not `D` and a number.
+/// The application writes that name in its user-interface language.
+pub(crate) fn sheet_thickness_name(feature: &Feature) -> Option<&str> {
+    let holds_defaults = feature_family(feature, "SheetMetal")
+        || feature
+            .input_class
+            .as_deref()
+            .is_some_and(|class| SHEET_METAL_CLASSES.contains(&class));
+    if !holds_defaults {
+        return None;
+    }
+    let mut named = feature
+        .parameters
+        .keys()
+        .filter(|name| !numbered_dimension(name.as_str()));
+    let name = named.next()?;
+    named.next().is_none().then_some(name.as_str())
+}
+
+/// Whether `name` is a numbered dimension name: `D`, digits, and an optional
+/// `_` and digits.
+fn numbered_dimension(name: &str) -> bool {
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    name.strip_prefix('D')
+        .is_some_and(|rest| match rest.split_once('_') {
+            Some((ordinal, copy)) => digits(ordinal) && digits(copy),
+            None => digits(rest),
+        })
+}
+
 pub(crate) fn native_parameter_is_length(
     feature: &Feature,
     name: &str,
@@ -313,13 +356,14 @@ pub(crate) fn native_parameter_is_length(
         return true;
     }
     let cosmetic_thread = classify(feature) == Some(FeatureClass::CosmeticThread);
+    if sheet_thickness_name(feature) == Some(name) {
+        return true;
+    }
     match name {
-        "Thickness"
-            if feature_family(feature, "SheetMetal")
-                || matches!(
-                    feature.input_class.as_deref(),
-                    Some("moTemplateSheetMetal_c" | "moSheetMetal_c")
-                ) =>
+        "D7" if matches!(
+            feature.input_class.as_deref(),
+            Some(EDGE_FLANGE_CLASS | BEND_CLASS)
+        ) =>
         {
             true
         }

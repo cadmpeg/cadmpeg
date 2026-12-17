@@ -2678,7 +2678,12 @@ The sheet-metal allowance form is five bytes after the bend-table Unicode
 `CString` and before the next display object. The complete form
 `01 00 00 00 01` selects the dimensionless `D2` K-factor. Other forms retain
 the native allowance with `design.sheet-allowance-unread`. A typed rule refers
-to its template's `Thickness`, `D1` and `D2` parameters. Repeated template
+to its template's thickness, `D1` and `D2` parameters. The thickness parameter
+is the one dimension of the template whose name is not `D` and a number; the
+application writes that name in its user-interface language. A
+`moSheetMetal_c` that has such a thickness dimension, as in a part with no
+template, holds the defaults of a rule in the same way. A `moSheetMetal_c`
+after a template has only numbered dimensions and holds no rule. Repeated template
 readings must agree on the complete allowance form. The template establishes
 sheet-metal defaults at its history position. Its design operation is
 `ApplyRule`, with a reference to the template rule and the record's parameters
@@ -2694,7 +2699,11 @@ first name marker that holds their object identifier. Only a
 between the profile and the flange. A base flange with a
 `moTemplateSheetMetal_c` object before it, after its profile, starts the sheet
 and uses the thickness of that template. A base flange with no such object
-follows a flange that started the sheet.
+follows a flange that started the sheet. A `moSheetMetal_c` after a template
+can hold `D7`, a thickness. Where `D7` is not the template's thickness, the
+sheet has the thickness `D7` in some parts and the template's thickness in
+others, and no read byte states which (open item DR-1261). The decoder keeps
+the base flanges of that template native with `design.sheet-wall-unread`.
 
 The closing block of a base flange tail is 55 bytes: four little-endian u32
 words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes. The
@@ -2757,7 +2766,7 @@ Sheet-metal dimensions (`swVersion` 19000). The Keywords history of a `moTemplat
 
 The Keywords text of `Thickness` is a bare number in the document's length unit rounded to the document's length precision, so a part of 2 mm in a document of inches and two places shows `0.08`; the `Thickness@Sheet-Metal` record states `0.002`, and the parameter's length is 2 mm (§5, the rule for a record and a bare Keywords number). A `moSheetMetal_c` feature after the template (`Sheet-Metal3`) holds copies of `D1`, `D2`, `D3` and `D6` as scalar records and `PMISemanticDataDB` records, with no Keywords parameter. A base flange (`moSMBaseFlange_c`, tag `Base-Flange`) holds one scalar record `D1`, its bend radius. An edge flange (`moEdgeFlange_c`, tag `Edge-Flange`) writes its feature object and a `moOneBend_c` child (tag `EdgeBend`), then a `moMultiEdgeFlangeDataPerEdge_c`. The child's dimensions are `D1`, its bend radius (`Radial`), `D4`, its angle (`Angle`), `D5`, `D8` and `D9`.
 
-The edge flange's own dimensions follow the child: `D1`, its own radius (`Radial`), `D2`, its own K-factor (empty subtype), `D3` and `D6`, lengths (`Linear`), and `D7`, its flange length (`Linear`); its Keywords parameters are `D4` and `D7` only. The child's `D1` is the inner radius of the bend's cylindrical face. An edge flange's own `D1` and `D2` are stored whatever radius and K-factor the bend has (open item DI-93).
+The edge flange's own dimensions follow the child: `D1`, its own radius (`Radial`), `D2`, its own K-factor (empty subtype), `D3` and `D6`, lengths (`Linear`), and `D7`, its flange length (`Linear`); its Keywords parameters are `D4` and `D7` only. The `D7` of an edge flange and the `D7` of its bend child are lengths in the document's length unit, also where no `PMISemanticDataDB` record states them. The child's `D1` is the inner radius of the bend's cylindrical face. An edge flange's own `D1` and `D2` are stored whatever radius and K-factor the bend has (open item DI-93).
 
 The object stream of an edge flange holds one bend block. It holds an f64 angle that is greater than zero and less than π and equals π minus `D4`, the f64 `0.5`, an f64 length in metres that equals the child's `D8` and `D9`, the same f64 again, and little-endian u32 words from +32. The word at +32 is `0` or `1`, and the word at +36 is `0`. The word at +40 states where the bend lies against the picked edge: `1` is material inside the plane of the edge, `2` is material outside it. The word at +64 states the datum of the flange length `D7`: `1` measures the length from the intersection of the outer faces of the sheet and the flange, and `0` from the intersection of their inner faces.
 

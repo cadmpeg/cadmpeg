@@ -340,6 +340,7 @@ pub(crate) fn project(
         losses,
     );
     let templates = crate::resolved_features::template_dimensions::read(histories, lanes);
+    let overridden = sheet_metal::overridden_templates(histories);
     let mut configured = Vec::new();
     for (configuration, lane) in
         configuration_lane_assignments(read.configurations.iter().map(Configuration::slot), lanes)
@@ -430,6 +431,7 @@ pub(crate) fn project(
             edge_flanges: &edge_flanges,
             rules: &sheet_metal_rules,
             conversions: &conversions,
+            overridden: &overridden,
         },
     };
     let state = |timeline: &mut tree::Timeline| {

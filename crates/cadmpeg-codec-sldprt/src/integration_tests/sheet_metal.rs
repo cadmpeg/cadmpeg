@@ -267,3 +267,80 @@ fn flanges_use_the_design_feature_identity() {
         assert_eq!(design.id, expected, "{name}");
     }
 }
+
+/// The value of the parameter `id` of `ir`, where its kind is a length.
+fn length_value(
+    ir: &cadmpeg_ir::document::CadIr,
+    id: &cadmpeg_ir::design::ids::ParameterId,
+) -> Option<f64> {
+    let parameter = ir.design.parameters.iter().find(|p| &p.id == id)?;
+    if parameter.kind
+        != Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+            cadmpeg_ir::design::units::Quantity::LENGTH,
+        ))
+    {
+        return None;
+    }
+    match parameter.value.as_ref()? {
+        cadmpeg_ir::design::parameter::ParameterValue::Number(value) => Some(value.get()),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_thickness_named_in_another_language_is_the_rules_thickness() {
+    for class in ["moTemplateSheetMetal_c", "moSheetMetal_c"] {
+        let decoded = super::decode(sldprt_with_keyword_classes(
+            br#"<Keywords><Feature Name="Rule" Type="Label A" id="31"><Dimension Name="Label B">1.3mm</Dimension><Dimension Name="D1">R3.7mm</Dimension><Dimension Name="D2">0.31</Dimension></Feature></Keywords>"#,
+            &[(class, "Rule", 31)],
+        ));
+        let ir = decoded.ir();
+        let [rule] = ir.design.sheet_metal_rules.as_slice() else {
+            panic!("one rule from {class}");
+        };
+        let Some(Dimension::Parameter(thickness)) = &rule.thickness else {
+            panic!("thickness parameter from {class}");
+        };
+        let parameter = ir
+            .design
+            .parameters
+            .iter()
+            .find(|p| &p.id == thickness)
+            .unwrap();
+        assert!(parameter
+            .name
+            .as_ref()
+            .is_some_and(|name| *name == "Label B"));
+        assert!(length_value(ir, thickness).is_some_and(|value| (value - 1.3).abs() < 1.0e-12));
+        crate::design_v11::tests::assert_no_design_findings(ir);
+    }
+}
+
+#[test]
+fn a_bodys_sheet_metal_copies_state_no_rule() {
+    let decoded = super::decode(sldprt_with_keyword_classes(
+        br#"<Keywords><Feature Name="Body" Type="Sheet-Metal" id="31"><Dimension Name="D1">R3.7mm</Dimension><Dimension Name="D7">1.3mm</Dimension></Feature></Keywords>"#,
+        &[("moSheetMetal_c", "Body", 31)],
+    ));
+    assert!(decoded.ir().design.sheet_metal_rules.is_empty());
+}
+
+#[test]
+fn the_flange_length_of_an_edge_flange_and_its_bend_is_a_length() {
+    let decoded = super::decode(sldprt_with_keyword_classes(
+        br#"<Keywords><Feature Name="Edge" Type="Edge-Flange" id="31"><Dimension Name="D7">30mm</Dimension></Feature><Feature Name="Bend" Type="EdgeBend" id="32"><Dimension Name="D7">30mm</Dimension></Feature></Keywords>"#,
+        &[("moEdgeFlange_c", "Edge", 31), ("moOneBend_c", "Bend", 32)],
+    ));
+    let ir = decoded.ir();
+    let lengths = ir
+        .design
+        .parameters
+        .iter()
+        .filter(|p| p.name.as_ref().is_some_and(|name| *name == "D7"))
+        .map(|p| length_value(ir, &p.id))
+        .collect::<Vec<_>>();
+    assert_eq!(lengths.len(), 2);
+    assert!(lengths
+        .iter()
+        .all(|value| value.is_some_and(|value| (value - 30.0).abs() < 1.0e-12)));
+}
