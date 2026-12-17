@@ -40,7 +40,9 @@ use super::direct_face::move_transform_references_loss;
 use super::draft::exact_draft_operation_with_owners;
 use super::emboss::exact_emboss_construction;
 use super::extrude::walls::exact_extrude_walls;
-use super::extrude::{exact_extrude_prologue, exact_typed_extrude_prologue};
+use super::extrude::{
+    exact_extrude_prologue_with_canonical_length, exact_typed_extrude_prologue, ExtrudeScopeSpan,
+};
 use super::fillet_set::fillet_set_list;
 use super::fixed_parameters::exact_fixed_chamfer_parameters;
 use super::fixed_parameters::exact_fixed_extrude_parameters;
@@ -830,7 +832,9 @@ fn decode_header_chunk(
         if let Some(construction) =
             super::sphere::decode(bytes, records, &scope, parameter_owners, parameters)
                 .map(crate::records::feature::primitives::DesignSolidPrimitive::Sphere)
-                .or_else(|| exact_solid_primitive(bytes, records, &scope, parameter_owners))
+                .or_else(|| {
+                    exact_solid_primitive(bytes, records, &scope, parameter_owners, parameters)
+                })
         {
             match (scope.payload_mut(), construction) {
                 (
@@ -2764,10 +2768,19 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             if typed_references {
                 exact_typed_extrude_prologue(bytes, start, *reference_count_at, reference_members)
             } else {
-                exact_extrude_prologue(
+                let stored_name_bytes = kind_end.checked_sub(kind_at.checked_add(4)?)?;
+                let canonical_name_bytes = kind.as_str().encode_utf16().count().checked_mul(2)?;
+                let canonical_frame_length = paired_at
+                    .checked_sub(start)?
+                    .checked_sub(stored_name_bytes)?
+                    .checked_add(canonical_name_bytes)?;
+                exact_extrude_prologue_with_canonical_length(
                     bytes,
-                    start,
-                    paired_at,
+                    ExtrudeScopeSpan {
+                        start,
+                        paired_at,
+                        canonical_frame_length,
+                    },
                     class_tag.as_str(),
                     paired_class_tag,
                     *reference_count_at,

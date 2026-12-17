@@ -15,12 +15,13 @@
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::SumSquaresUnitVector3;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::pointer;
 use crate::xmt::{NonNullXmt, XmtTarget};
@@ -563,37 +564,50 @@ impl Node {
         ))
     }
 
+    fn decoded_fin(&self) -> Option<DecodedFin> {
+        let (refs, _, Some(form)) = self.fin_form()? else {
+            return None;
+        };
+        Some(match form {
+            crate::topology::fin::FinForm::Edge(sense) => DecodedFin::Edge(FinFields {
+                attributes: XmtTarget::from_wire(refs[0]),
+                loop_xmt: XmtTarget::from_wire(refs[1]),
+                forward: XmtTarget::from_wire(refs[2]),
+                backward: XmtTarget::from_wire(refs[3]),
+                vertex: XmtTarget::from_wire(refs[4]),
+                other: XmtTarget::from_wire(refs[5]),
+                edge: XmtTarget::from_wire(refs[6]),
+                curve_xmt: XmtTarget::from_wire(refs[7]),
+                next_at_vertex: XmtTarget::from_wire(refs[8]),
+                sense,
+            }),
+            crate::topology::fin::FinForm::VertexLoop => {
+                DecodedFin::VertexLoop(VertexLoopFinFields {
+                    loop_xmt: XmtTarget::from_wire(refs[1]),
+                    vertex: XmtTarget::from_wire(refs[4]),
+                })
+            }
+        })
+    }
+
     /// Decode the references of an edge FIN with cumulative large-index
     /// shifts: a FIN that `crate::topology::fin::FinForm` classifies as an
     /// edge FIN.
     pub fn fin_fields(&self) -> Option<FinFields> {
-        let (refs, _, form) = self.fin_form()?;
-        let Some(crate::topology::fin::FinForm::Edge(sense)) = form else {
-            return None;
-        };
-        Some(FinFields {
-            attributes: XmtTarget::from_wire(refs[0]),
-            loop_xmt: XmtTarget::from_wire(refs[1]),
-            forward: XmtTarget::from_wire(refs[2]),
-            backward: XmtTarget::from_wire(refs[3]),
-            vertex: XmtTarget::from_wire(refs[4]),
-            other: XmtTarget::from_wire(refs[5]),
-            edge: XmtTarget::from_wire(refs[6]),
-            curve_xmt: XmtTarget::from_wire(refs[7]),
-            next_at_vertex: XmtTarget::from_wire(refs[8]),
-            sense,
-        })
+        match self.decoded_fin()? {
+            DecodedFin::Edge(fields) => Some(fields),
+            DecodedFin::VertexLoop(_) => None,
+        }
     }
 
     /// Decode the references of a vertex-loop FIN with cumulative
     /// large-index shifts: a FIN that `crate::topology::fin::FinForm`
     /// classifies as the single FIN of a vertex loop.
     pub fn vertex_loop_fin_fields(&self) -> Option<VertexLoopFinFields> {
-        let (refs, _, form) = self.fin_form()?;
-        (form == Some(crate::topology::fin::FinForm::VertexLoop)).then_some(VertexLoopFinFields {
-            loop_xmt: XmtTarget::from_wire(refs[1]),
-            vertex: XmtTarget::from_wire(refs[4]),
-        })
+        match self.decoded_fin()? {
+            DecodedFin::VertexLoop(fields) => Some(fields),
+            DecodedFin::Edge(_) => None,
+        }
     }
 
     /// Decode VERTEX fields with cumulative large-index shifts.
@@ -764,6 +778,12 @@ impl Node {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+enum DecodedFin {
+    Edge(FinFields),
+    VertexLoop(VertexLoopFinFields),
+}
+
 /// An index of supported records keyed by `(node type, XMT identifier)`.
 #[derive(Debug, Default)]
 pub struct Graph {
@@ -771,6 +791,12 @@ pub struct Graph {
     by_pos: BTreeMap<usize, (NodeKind, u32)>,
     /// Record keys grouped by kind in their physical stream order.
     by_kind: BTreeMap<NodeKind, Vec<(NodeKind, u32)>>,
+    /// Pre-decoded FIN forms keyed by FIN XMT identifier.
+    fin_cache: HashMap<u32, DecodedFin, FastBuildHasher>,
+    /// XMT identifiers of admitted EDGE records.
+    edge_xmts: HashSet<u32, FastBuildHasher>,
+    /// XMT identifiers of admitted VERTEX records.
+    vertex_xmts: HashSet<u32, FastBuildHasher>,
     /// FACE identities grouped by their SHELL reference, in physical order.
     faces_by_shell: BTreeMap<u32, Vec<u32>>,
     primary_edge_refusals: Vec<(u32, std::ops::Range<usize>)>,
@@ -1358,6 +1384,26 @@ impl Graph {
                 .or_default()
                 .push(face.xmt());
         }
+        self.fin_cache.clear();
+        let fin_keys = self.by_kind.get(&NodeKind::Fin);
+        let fin_count = fin_keys.map_or(0, Vec::len);
+        if self.fin_cache.capacity() < fin_count {
+            self.fin_cache
+                .reserve(fin_count - self.fin_cache.capacity());
+        }
+        for key in fin_keys.into_iter().flatten() {
+            if let Some(decoded) = self.nodes.get(key).and_then(Node::decoded_fin) {
+                self.fin_cache.insert(key.1, decoded);
+            }
+        }
+        self.edge_xmts.clear();
+        for key in self.by_kind.get(&NodeKind::Edge).into_iter().flatten() {
+            self.edge_xmts.insert(key.1);
+        }
+        self.vertex_xmts.clear();
+        for key in self.by_kind.get(&NodeKind::Vertex).into_iter().flatten() {
+            self.vertex_xmts.insert(key.1);
+        }
     }
 
     /// Mark the bytes inside complete numeric attribute records (types 81, 82
@@ -1716,6 +1762,34 @@ impl Graph {
         selected
     }
 
+    /// Return pre-decoded edge-FIN fields for `xmt` in O(1).
+    pub(crate) fn fin_fields_of(&self, xmt: u32) -> Option<FinFields> {
+        match self.fin_cache.get(&xmt)? {
+            DecodedFin::Edge(fields) => Some(*fields),
+            DecodedFin::VertexLoop(_) => None,
+        }
+    }
+
+    /// Return pre-decoded vertex-loop-FIN fields for `xmt` in O(1).
+    pub(crate) fn vertex_loop_fin_fields_of(&self, xmt: u32) -> Option<VertexLoopFinFields> {
+        match self.fin_cache.get(&xmt)? {
+            DecodedFin::VertexLoop(fields) => Some(*fields),
+            DecodedFin::Edge(_) => None,
+        }
+    }
+
+    fn fin_target_fields(&self, target: Option<XmtTarget>) -> Option<FinFields> {
+        self.fin_fields_of(u32::from(target?))
+    }
+
+    fn has_edge_target(&self, target: Option<XmtTarget>) -> bool {
+        target.is_some_and(|xmt| self.edge_xmts.contains(&u32::from(xmt)))
+    }
+
+    fn has_vertex_target(&self, target: Option<XmtTarget>) -> bool {
+        target.is_some_and(|xmt| self.vertex_xmts.contains(&u32::from(xmt)))
+    }
+
     /// Look up a node by record type and XMT identifier.
     pub fn get(&self, kind: NodeKind, xmt: u32) -> Option<&Node> {
         self.nodes.get(&(kind, xmt))
@@ -1778,13 +1852,17 @@ impl Graph {
         {
             references.insert(reference);
         }
-        for reference in self
-            .of_kind(NodeKind::Fin)
-            .filter_map(Node::fin_fields)
-            .filter_map(|fields| fields.curve_xmt.map(u32::from))
-            .filter(|reference| *reference > 1)
-        {
-            references.insert(reference);
+        for fields in self.fin_cache.values().filter_map(|decoded| match decoded {
+            DecodedFin::Edge(fields) => Some(fields),
+            DecodedFin::VertexLoop(_) => None,
+        }) {
+            if let Some(reference) = fields
+                .curve_xmt
+                .map(u32::from)
+                .filter(|reference| *reference > 1)
+            {
+                references.insert(reference);
+            }
         }
         for node in self.of_kind(NodeKind::BlendSurface) {
             let Some((_, mut at)) = node.common_header() else {
@@ -1830,10 +1908,8 @@ impl Graph {
             .filter(|edge| edge.curve.map(u32::from) == Some(curve_xmt));
         let edge = edges.next()?;
         edges.next().is_none().then_some(())?;
-        let first_fin = self.get_target(NodeKind::Fin, edge.fin)?.fin_fields()?;
-        let second_fin = self
-            .get_target(NodeKind::Fin, first_fin.other.or(first_fin.forward))?
-            .fin_fields()?;
+        let first_fin = self.fin_target_fields(edge.fin)?;
+        let second_fin = self.fin_target_fields(first_fin.other.or(first_fin.forward))?;
         let position = |vertex_xmt| {
             let point_xmt = self
                 .get_target(NodeKind::Vertex, vertex_xmt)?
@@ -1943,17 +2019,15 @@ impl Graph {
                 }
             }
         }
-        reachable_fins.iter().all(|xmt| {
-            let Some(fin) = self.get(NodeKind::Fin, *xmt) else {
-                return false;
-            };
-            fin.vertex_loop_fin_fields().is_some()
-                || fin.fin_fields().is_some_and(|fields| {
-                    fields
-                        .other
-                        .is_none_or(|other| reachable_fins.contains(&u32::from(other)))
-                })
-        })
+        reachable_fins
+            .iter()
+            .all(|xmt| match self.fin_cache.get(xmt) {
+                Some(DecodedFin::VertexLoop(_)) => true,
+                Some(DecodedFin::Edge(fields)) => fields
+                    .other
+                    .is_none_or(|other| reachable_fins.contains(&u32::from(other))),
+                None => false,
+            })
     }
 
     /// Count faces owned by validated body-shape shells.
@@ -2047,19 +2121,16 @@ impl Graph {
     /// `loop_xmt` whose backward link returns to it.
     pub(crate) fn ring_forward_link_unpaired(&self, loop_xmt: u32, ring: &[u32]) -> bool {
         ring.iter().any(|fin_xmt| {
-            let Some(fields) = self.get(NodeKind::Fin, *fin_xmt).and_then(Node::fin_fields) else {
+            let Some(fields) = self.fin_fields_of(*fin_xmt) else {
                 return false;
             };
             let Some(forward) = fields.forward.filter(|target| u32::from(*target) > 1) else {
                 return false;
             };
-            !self
-                .get_target(NodeKind::Fin, Some(forward))
-                .and_then(Node::fin_fields)
-                .is_some_and(|next| {
-                    next.loop_xmt.map(u32::from) == Some(loop_xmt)
-                        && next.backward.map(u32::from) == Some(*fin_xmt)
-                })
+            !self.fin_target_fields(Some(forward)).is_some_and(|next| {
+                next.loop_xmt.map(u32::from) == Some(loop_xmt)
+                    && next.backward.map(u32::from) == Some(*fin_xmt)
+            })
         })
     }
 
@@ -2080,27 +2151,22 @@ impl Graph {
             }
             seen.insert(current);
             walked.push(current);
-            let fields = self
-                .get(NodeKind::Fin, current)
-                .and_then(Node::fin_fields)?;
+            let fields = self.fin_fields_of(current)?;
             if fields.forward.is_none_or(|target| u32::from(target) <= 1)
                 || fields.loop_xmt.map(u32::from) != Some(loop_xmt)
-                || self.get_target(NodeKind::Edge, fields.edge).is_none()
-                || self.get_target(NodeKind::Vertex, fields.vertex).is_none()
+                || !self.has_edge_target(fields.edge)
+                || !self.has_vertex_target(fields.vertex)
             {
                 return None;
             }
             if let Some(other_xmt) = fields.other.filter(|target| u32::from(*target) > 1) {
-                let other = self
-                    .get(NodeKind::Fin, u32::from(other_xmt))
-                    .and_then(Node::fin_fields)?;
+                let other = self.fin_fields_of(u32::from(other_xmt))?;
                 if other.other.map(u32::from) != Some(current) || other.edge != fields.edge {
                     return None;
                 }
             }
             let backward = fields.backward.filter(|target| u32::from(*target) > 1)?;
-            self.get_target(NodeKind::Fin, Some(backward))
-                .and_then(Node::fin_fields)?;
+            self.fin_target_fields(Some(backward))?;
             current = u32::from(backward);
         }
     }
@@ -2109,12 +2175,10 @@ impl Graph {
     /// ring does not hold.
     fn ring_leaves_out_loop_fin(&self, loop_xmt: u32, ring: &[u32]) -> bool {
         ring.iter().any(|fin_xmt| {
-            self.get(NodeKind::Fin, *fin_xmt)
-                .and_then(Node::fin_fields)
+            self.fin_fields_of(*fin_xmt)
                 .and_then(|fields| fields.forward)
                 .filter(|forward| !ring.contains(&u32::from(*forward)))
-                .and_then(|forward| self.get_target(NodeKind::Fin, Some(forward)))
-                .and_then(Node::fin_fields)
+                .and_then(|forward| self.fin_target_fields(Some(forward)))
                 .is_some_and(|next| next.loop_xmt.map(u32::from) == Some(loop_xmt))
         })
     }
@@ -2147,17 +2211,11 @@ impl Graph {
                 loop_xmt,
                 fin_xmt: current,
             };
-            if let Some(vertex_loop) = self
-                .get(NodeKind::Fin, current)
-                .and_then(Node::vertex_loop_fin_fields)
-            {
+            if let Some(vertex_loop) = self.vertex_loop_fin_fields_of(current) {
                 if current != first || vertex_loop.loop_xmt.map(u32::from) != Some(loop_xmt) {
                     return Err(invalid_fin);
                 }
-                if self
-                    .get_target(NodeKind::Vertex, vertex_loop.vertex)
-                    .is_none()
-                {
+                if !self.has_vertex_target(vertex_loop.vertex) {
                     return Err(FaceLoopFailure::UnresolvedLoopVertex {
                         loop_xmt,
                         fin_xmt: current,
@@ -2166,17 +2224,12 @@ impl Graph {
                 }
                 return Ok(ring);
             }
-            let fields = self
-                .get(NodeKind::Fin, current)
-                .and_then(Node::fin_fields)
-                .ok_or(invalid_fin)?;
-            let vertex_resolves = self.get_target(NodeKind::Vertex, fields.vertex).is_some()
+            let fields = self.fin_fields_of(current).ok_or(invalid_fin)?;
+            let vertex_resolves = self.has_vertex_target(fields.vertex)
                 || (fields.vertex.is_none()
                     && fields.forward.map(u32::from) == Some(current)
                     && fields.backward.map(u32::from) == Some(current));
-            if self.get_target(NodeKind::Edge, fields.edge).is_none()
-                && !self.is_isolated_fin(&fields, current)
-            {
+            if !self.has_edge_target(fields.edge) && !self.is_isolated_fin(&fields, current) {
                 return Err(FaceLoopFailure::UnresolvedFinEdge {
                     loop_xmt,
                     fin_xmt: current,
@@ -2188,8 +2241,7 @@ impl Graph {
             }
             if let Some(other_xmt) = fields.other.filter(|target| u32::from(*target) > 1) {
                 let other = self
-                    .get(NodeKind::Fin, u32::from(other_xmt))
-                    .and_then(Node::fin_fields)
+                    .fin_fields_of(u32::from(other_xmt))
                     .ok_or(invalid_fin)?;
                 if other.other.map(u32::from) != Some(current) || other.edge != fields.edge {
                     return Err(invalid_fin);
@@ -2200,10 +2252,7 @@ impl Graph {
                     return Err(invalid_fin);
                 }
             }
-            let next = self
-                .get_target(NodeKind::Fin, fields.forward)
-                .and_then(Node::fin_fields)
-                .ok_or(invalid_fin)?;
+            let next = self.fin_target_fields(fields.forward).ok_or(invalid_fin)?;
             if next.backward.map(u32::from) != Some(current) {
                 return Err(invalid_fin);
             }
@@ -2223,9 +2272,7 @@ impl Graph {
             && fields.other.is_none()
             && fields.edge.is_none()
             && fields.curve_xmt.is_none()
-            && fields
-                .vertex
-                .is_some_and(|vertex| self.get_target(NodeKind::Vertex, Some(vertex)).is_some())
+            && self.has_vertex_target(fields.vertex)
     }
 
     /// Whether `EDGE.fin` `fin_xmt` witnesses a closed EDGE without a vertex.
@@ -2240,7 +2287,7 @@ impl Graph {
                 && fields.forward.map(u32::from) == Some(xmt)
                 && fields.backward.map(u32::from) == Some(xmt)
         };
-        let Some(fields) = self.get(NodeKind::Fin, fin_xmt).and_then(Node::fin_fields) else {
+        let Some(fields) = self.fin_fields_of(fin_xmt) else {
             return false;
         };
         if self_closed(fin_xmt, &fields) {
@@ -2251,11 +2298,9 @@ impl Graph {
             && fields.forward.is_none()
             && fields.backward.is_none()
             && fields.other.map(u32::from).is_some_and(|other| {
-                self.get(NodeKind::Fin, other)
-                    .and_then(Node::fin_fields)
-                    .is_some_and(|partner| {
-                        partner.edge == fields.edge && self_closed(other, &partner)
-                    })
+                self.fin_fields_of(other).is_some_and(|partner| {
+                    partner.edge == fields.edge && self_closed(other, &partner)
+                })
             })
     }
 
@@ -2279,8 +2324,7 @@ impl Graph {
                 return true;
             }
             let Some(next) = self
-                .get(NodeKind::Fin, current)
-                .and_then(Node::fin_fields)
+                .fin_fields_of(current)
                 .and_then(|fields| fields.next_at_vertex)
                 .map(u32::from)
                 .filter(|&next| next > 1 && next != first)
@@ -2317,14 +2361,11 @@ impl Graph {
     /// The vertex xmt of one isolated FIN: a vertex-loop FIN, or an edge FIN
     /// of the isolated shape.
     pub(crate) fn isolated_fin_vertex(&self, fin_xmt: u32) -> Option<u32> {
-        let node = self.get(NodeKind::Fin, fin_xmt)?;
-        if let Some(vertex_loop) = node.vertex_loop_fin_fields() {
+        if let Some(vertex_loop) = self.vertex_loop_fin_fields_of(fin_xmt) {
             let vertex = vertex_loop.vertex.map(u32::from)?;
-            return self
-                .get_target(NodeKind::Vertex, vertex_loop.vertex)
-                .map(|_| vertex);
+            return self.has_vertex_target(vertex_loop.vertex).then_some(vertex);
         }
-        let fields = node.fin_fields()?;
+        let fields = self.fin_fields_of(fin_xmt)?;
         let vertex = fields.vertex.map(u32::from)?;
         self.is_isolated_fin(&fields, fin_xmt).then_some(vertex)
     }

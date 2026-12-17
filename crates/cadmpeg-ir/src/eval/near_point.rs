@@ -281,6 +281,15 @@ thread_local! {
     };
 }
 
+fn clear_coarse_grids() {
+    COARSE_GRIDS.with(|grids| {
+        let mut grids = grids.borrow_mut();
+        grids.grids.clear();
+        grids.grids.shrink_to_fit();
+        grids.poles = 0;
+    });
+}
+
 /// The coarse grids one thread keeps, by the address of the surface each was
 /// last searched on.
 struct CoarseGrids {
@@ -330,9 +339,13 @@ impl CoarseGrid {
 
     /// Keep this grid of `surface` for the next search on it.
     fn keep(self: Box<Self>, surface: &NurbsSurface) {
+        static REGISTER_CLEANUP: std::sync::Once = std::sync::Once::new();
         if self.surface.is_none() {
             return;
         }
+        REGISTER_CLEANUP.call_once(|| {
+            cadmpeg_core::parallelism::register_worker_idle_cleanup(clear_coarse_grids);
+        });
         let poles = self.poles();
         COARSE_GRIDS.with(|grids| {
             let mut grids = grids.borrow_mut();

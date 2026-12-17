@@ -1145,3 +1145,232 @@ fn exact_second_with_bases_is_bit_identical_to_local_second() {
     crate::eval::tests::CHARGE_EACH_STEP.set(false);
     assert!(base_res.is_ok());
 }
+
+#[test]
+fn exact_second_with_bases_bit_identical_to_exact_path() {
+    use cadmpeg_core::convert::f64_from_index;
+
+    let make_poly = |u_deg: u32, v_deg: u32, u_count: usize, v_count: usize, cancel: bool| {
+        let make_knots = |deg: u32, count: usize| {
+            let deg_u = usize::try_from(deg).unwrap();
+            let mut knots = vec![0.0; deg_u + 1];
+            let internal = count - deg_u - 1;
+            for k in 1..=internal {
+                knots.push(f64_from_index(k).unwrap() / f64_from_index(internal + 1).unwrap());
+            }
+            knots.extend(std::iter::repeat_n(1.0, deg_u + 1));
+            knots
+        };
+        let points = (0..u_count)
+            .map(|i| {
+                (0..v_count)
+                    .map(|j| {
+                        let u = if u_count > 1 {
+                            f64_from_index(i).unwrap() / f64_from_index(u_count - 1).unwrap()
+                        } else {
+                            0.0
+                        };
+                        let v = if v_count > 1 {
+                            f64_from_index(j).unwrap() / f64_from_index(v_count - 1).unwrap()
+                        } else {
+                            0.0
+                        };
+                        let z = if cancel {
+                            1.0e-11 * (u * u - v * v)
+                        } else {
+                            0.3 * u * u + 0.7 * u * v - 0.2 * v * v
+                        };
+                        let off = if cancel { 100.0 } else { 0.0 };
+                        Point3::new(u + off, v - off * 0.5, z)
+                    })
+                    .collect()
+            })
+            .collect();
+        NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(u_deg, make_knots(u_deg, u_count), false),
+            NurbsSurfaceAxis::new(v_deg, make_knots(v_deg, v_count), false),
+            NurbsSurfaceLanes::new(points, None),
+            false,
+        )
+        .unwrap()
+    };
+
+    let poly_1x1 = make_poly(0, 0, 1, 1, false);
+    let poly_1x3 = make_poly(0, 2, 1, 3, false);
+    let poly_lin_1x1 = make_poly(1, 1, 2, 2, true);
+    let poly_lin_1x3 = make_poly(1, 3, 2, 4, true);
+    let poly_3x3 = make_poly(2, 2, 3, 3, true);
+    let poly_4x4 = make_poly(3, 3, 4, 4, true);
+
+    let rational_4x4 = {
+        let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+        let points = (0..4)
+            .map(|i| {
+                (0..4)
+                    .map(|j| {
+                        let u = f64::from(i) / 3.0;
+                        let v = f64::from(j) / 3.0;
+                        Point3::new(u + 100.0, v - 50.0, 1.0e-11 * (u * u - v * v))
+                    })
+                    .collect()
+            })
+            .collect();
+        let weights = Some(
+            (0..4)
+                .map(|i| {
+                    (0..4)
+                        .map(|j| if (i + j) % 2 == 0 { 1.0 } else { 1.75 })
+                        .collect()
+                })
+                .collect(),
+        );
+        NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(3, knots.clone(), false),
+            NurbsSurfaceAxis::new(3, knots, false),
+            NurbsSurfaceLanes::new(points, weights),
+            false,
+        )
+        .unwrap()
+    };
+
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let at = [0.37, 0.61];
+    for surface in [
+        &poly_1x1,
+        &poly_1x3,
+        &poly_lin_1x1,
+        &poly_lin_1x3,
+        &poly_3x3,
+        &poly_4x4,
+        &rational_4x4,
+    ] {
+        let mut hint = None;
+        let a_budget = WorkBudget::new(1 << 20);
+        let b_budget = WorkBudget::new(1 << 20);
+        let direct = EvaluationAdmission::Decode(&ctx)
+            .within_work_slice(&a_budget, |adm| {
+                crate::eval::nurbs_surface_second_partials(adm, surface, at[0], at[1])
+            })
+            .unwrap();
+        let hinted = EvaluationAdmission::Decode(&ctx)
+            .within_work_slice(&b_budget, |adm| {
+                crate::eval::nurbs_surface_second_partials_with_hint(
+                    adm, surface, at[0], at[1], &mut hint,
+                )
+            })
+            .unwrap();
+        assert_eq!(a_budget.remaining(), b_budget.remaining());
+        let hinted_again = EvaluationAdmission::Decode(&ctx)
+            .within_work_slice(&b_budget, |adm| {
+                crate::eval::nurbs_surface_second_partials_with_hint(
+                    adm, surface, at[0], at[1], &mut hint,
+                )
+            })
+            .unwrap();
+        for (x, y) in [
+            (direct.point.x, hinted.point.x),
+            (direct.point.y, hinted.point.y),
+            (direct.point.z, hinted.point.z),
+            (direct.du.x, hinted.du.x),
+            (direct.dv.y, hinted.dv.y),
+            (direct.duu.x, hinted.duu.x),
+            (direct.duv.y, hinted.duv.y),
+            (direct.dvv.z, hinted.dvv.z),
+            (direct.duu.x, hinted_again.duu.x),
+            (direct.duv.y, hinted_again.duv.y),
+            (direct.dvv.z, hinted_again.dvv.z),
+        ] {
+            assert_eq!(x.to_bits(), y.to_bits());
+        }
+
+        let lanes = surface_lanes::<2>(surface, at, true).unwrap();
+        if let Some(bases) = lanes.basis_pair.as_deref() {
+            let unlimited = 1_usize << 20;
+            let exact_budget = WorkBudget::new(unlimited);
+            let exact_res = EvaluationAdmission::Decode(&ctx).within_work_slice(
+                &exact_budget,
+                |adm| -> Result<_, EvaluationFailure<()>> {
+                    let scratch = decode::Scratch::new(adm);
+                    let l = surface_lanes::<2>(surface, at, true).unwrap();
+                    let (_, fw) = l.first.unwrap();
+                    crate::eval::pay_at_once(&scratch, l.point_work + fw)
+                        .ok_or(EvaluationFailure::WorkExhausted)?;
+                    let local = crate::eval::surface_local::nurbs_surface_local(
+                        &decode::Scratch::new(EvaluationAdmission::Standard),
+                        surface,
+                        at[0],
+                        at[1],
+                    )
+                    .map_err(|e| e.map(|_| ()))?;
+                    let exact =
+                        local.first(&decode::Scratch::new(EvaluationAdmission::Standard))?;
+                    local.second(&scratch, &exact)
+                },
+            );
+            let total_work = unlimited - exact_budget.remaining();
+            for budget in (0..=total_work + 5)
+                .step_by(31)
+                .chain([total_work, unlimited])
+            {
+                let exact_b = WorkBudget::new(budget);
+                let exact_r = EvaluationAdmission::Decode(&ctx).within_work_slice(
+                    &exact_b,
+                    |adm| -> Result<_, EvaluationFailure<()>> {
+                        let scratch = decode::Scratch::new(adm);
+                        let l = surface_lanes::<2>(surface, at, true).unwrap();
+                        let (_, fw) = l.first.unwrap();
+                        crate::eval::pay_at_once(&scratch, l.point_work + fw)
+                            .ok_or(EvaluationFailure::WorkExhausted)?;
+                        let local = crate::eval::surface_local::nurbs_surface_local(
+                            &decode::Scratch::new(EvaluationAdmission::Standard),
+                            surface,
+                            at[0],
+                            at[1],
+                        )
+                        .map_err(|e| e.map(|_| ()))?;
+                        let exact =
+                            local.first(&decode::Scratch::new(EvaluationAdmission::Standard))?;
+                        local.second(&scratch, &exact)
+                    },
+                );
+                let fused_b = WorkBudget::new(budget);
+                let fused_r = EvaluationAdmission::Decode(&ctx).within_work_slice(
+                    &fused_b,
+                    |adm| -> Result<_, EvaluationFailure<()>> {
+                        let scratch = decode::Scratch::new(adm);
+                        let l = surface_lanes::<2>(surface, at, true).unwrap();
+                        let (_, fw) = l.first.unwrap();
+                        crate::eval::pay_at_once(&scratch, l.point_work + fw)
+                            .ok_or(EvaluationFailure::WorkExhausted)?;
+                        crate::eval::surface_local::exact_second_with_bases(
+                            &scratch, surface, bases,
+                        )
+                        .unwrap_or_else(|| {
+                            let local = crate::eval::surface_local::nurbs_surface_local(
+                                &decode::Scratch::new(EvaluationAdmission::Standard),
+                                surface,
+                                at[0],
+                                at[1],
+                            )
+                            .map_err(|e| e.map(|_| ()))?;
+                            let exact = local
+                                .first(&decode::Scratch::new(EvaluationAdmission::Standard))?;
+                            local.second(&scratch, &exact)
+                        })
+                    },
+                );
+                assert_eq!(fused_b.remaining(), exact_b.remaining(), "budget={budget}");
+                assert_eq!(fused_b.exhausted(), exact_b.exhausted(), "budget={budget}");
+                match (fused_r, exact_r) {
+                    (Ok(a), Ok(b)) => assert_eq!(
+                        a.map(|v| v.map(|x| x.get().to_bits())),
+                        b.map(|v| v.map(|x| x.get().to_bits()))
+                    ),
+                    (Err(a), Err(b)) => assert_eq!(format!("{a:?}"), format!("{b:?}")),
+                    _ => panic!("mismatch at budget={budget}"),
+                }
+            }
+            assert!(exact_res.is_ok());
+        }
+    }
+}

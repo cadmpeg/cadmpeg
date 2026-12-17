@@ -842,3 +842,37 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
         assert!(stated.marked && stated.lost("the seed component, an instance of the pattern"));
     }
 }
+
+#[test]
+fn bodies_b_face_operands_emit_face_seeds() {
+    use crate::design_v11::body::tests::face_operand;
+    use crate::records::recipes::ConstructionRecipeKind;
+
+    for recipe_kind in [
+        ConstructionRecipeKind::Face,
+        ConstructionRecipeKind::BoundedFace,
+    ] {
+        let mut first = face_operand(101, 5);
+        let mut second = face_operand(102, 6);
+        first.recipe_kind = recipe_kind;
+        second.recipe_kind = recipe_kind;
+        let mut document = Document::new([scope([3, 1], [1.0, 0.0], 8, false)]).groups([group(
+            0,
+            100,
+            &[101, 102],
+            DesignOperandRole::BODIES_B,
+        )]);
+        document
+            .records
+            .design_face_operands
+            .extend([first, second]);
+        let stated = document.stated();
+        let FeatureOperation::Pattern(pattern) = stated.operation else {
+            panic!("typed pattern");
+        };
+        let PatternSeeds::Faces(faces) = &pattern.seeds else {
+            panic!("expected face seeds for {recipe_kind:?}");
+        };
+        assert_eq!(names(faces), [101, 102]);
+    }
+}

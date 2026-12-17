@@ -87,13 +87,28 @@ fn group_seeds(
         };
     };
     let scope = source.scope;
+    let members = group.members().iter().map(|member| member.value);
     if group.role() == DesignOperandRole::BODIES_B {
+        let face_seeds = !group.members().is_empty()
+            && group.members().iter().all(|member| {
+                source
+                    .read
+                    .face(scope, member.value)
+                    .is_some_and(|operand| {
+                        matches!(
+                            operand.recipe_kind,
+                            ConstructionRecipeKind::Face | ConstructionRecipeKind::BoundedFace
+                        )
+                    })
+            });
+        if face_seeds {
+            return PatternSeeds::Faces(source.members(Some(group), SEEDS));
+        }
         return PatternSeeds::Bodies {
             bodies: source.members(Some(group), SEEDS),
             join: None,
         };
     }
-    let members = group.members().iter().map(|member| member.value);
     let named = members
         .clone()
         .filter_map(|member| {

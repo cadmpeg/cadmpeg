@@ -7,7 +7,7 @@ use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
 use cadmpeg_ir::document::{EntityRewrite, Model};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::UnknownId;
-use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, TextReplacements};
+use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities, TextReplacements};
 use cadmpeg_ir::SourceFidelity;
 use cadmpeg_ir::{Native, NativeRecord};
 use serde::de::DeserializeOwned;
@@ -532,9 +532,13 @@ impl MergeSession<'_, '_> {
                     occurrence: &occurrence,
                 };
                 let occurrence_start = parent_ir.model.occurrences.len();
-                parent_ir
-                    .geometry
-                    .extend_rewritten(component_ir.geometry, &mut scope)?;
+                extend_topology_parallel(
+                    self.ctx,
+                    &mut parent_ir.geometry,
+                    component_ir.geometry,
+                    &native_text,
+                    &|id| rescope(id, &occurrence),
+                )?;
                 parent_ir
                     .model
                     .extend_rewritten(component_ir.model, &mut scope)?;
@@ -826,9 +830,13 @@ impl MergeSession<'_, '_> {
             occurrence: &occurrence,
         };
         let occurrence_start = parent_ir.model.occurrences.len();
-        parent_ir
-            .geometry
-            .extend_rewritten(component_ir.geometry, &mut scope)?;
+        extend_topology_parallel(
+            self.ctx,
+            &mut parent_ir.geometry,
+            component_ir.geometry,
+            &native_text,
+            &|id| rescope(id, &occurrence),
+        )?;
         parent_ir
             .model
             .extend_rewritten(component_ir.model, &mut scope)?;
@@ -2348,7 +2356,11 @@ pub(super) fn rescope_record(
     arena: &str,
     scope: &dyn Fn(&str) -> Option<String>,
 ) -> Result<NativeRecord, CodecError> {
-    let mut fields = typed_fields(ctx, record, arena, scope)?;
+    if let Some(fast) = try_rescope_record_fast(ctx, record, arena, scope) {
+        return fast;
+    }
+    let mut fields = record.fields()?;
+    rescope_typed_fields(ctx, arena, &mut fields, scope)?;
     rescope_native_reference_fields(ctx, arena, &mut fields, scope)?;
     let id = scope(record.id()).unwrap_or_else(|| record.id().to_string());
     NativeRecord::new(
@@ -2358,52 +2370,1094 @@ pub(super) fn rescope_record(
     .map_err(CodecError::from)
 }
 
-/// Rewrite typed identity markers before JSON erases their ownership.
-///
-/// Most F3D native records carry source text and numeric stream facts. The
-/// records listed here also carry an IR identity marker inside a structured
-/// field. Going through the typed owner keeps that marker distinct from an
-/// ordinary `String` while the field-specific pass below handles native text
-/// references that have not yet gained a newtype.
-fn typed_fields(
+struct ScalarArenaSpec {
+    typed_check: bool,
+    fields: &'static [&'static str],
+    has_attribute_target: bool,
+}
+
+fn scalar_arena_spec(arena: &str) -> Option<ScalarArenaSpec> {
+    let spec = |typed_check, fields| ScalarArenaSpec {
+        typed_check,
+        fields,
+        has_attribute_target: false,
+    };
+    match arena {
+        "body_visibilities" | "design_body_bindings" => Some(spec(true, &["body"])),
+        "asm_bulletin_boards"
+        | "asm_delta_states"
+        | "asm_entity_changes"
+        | "asm_face_boundaries"
+        | "asm_history_records" => Some(spec(false, &["parent"])),
+        "body_native_keys" | "transform_hints" => Some(spec(false, &["body"])),
+        "edge_continuities" | "tolerant_edge_tails" => Some(spec(false, &["edge"])),
+        "edge_ownerships" => Some(spec(false, &["edge", "owner_coedge"])),
+        "face_native_keys" | "face_sidedness" => Some(spec(false, &["face"])),
+        "mesh_surface_sentinels" => Some(spec(false, &["surface"])),
+        "tolerant_coedge_parameters" => Some(spec(false, &["coedge"])),
+        "tolerant_vertex_tails" => Some(spec(false, &["vertex"])),
+        "vertex_ownerships" => Some(spec(false, &["owning_edge", "vertex"])),
+        "design_hidden_occurrences" => Some(spec(false, &["stream"])),
+        "design_body_bounds" => Some(spec(false, &["body_binding_ids"])),
+        "creation_timestamps"
+        | "persistent_design_links"
+        | "persistent_subentity_tags"
+        | "sketch_curve_links" => Some(ScalarArenaSpec {
+            typed_check: false,
+            fields: &[],
+            has_attribute_target: true,
+        }),
+        // Complex / nested / array arenas walk their typed & nested fields via DOM.
+        "design_body_recipe_operands"
+        | "design_dimension_recipe_records"
+        | "design_edge_operands"
+        | "design_edge_treatment_vertex_operands"
+        | "design_face_operands"
+        | "design_parameter_scopes"
+        | "design_construction_operand_groups"
+        | "design_extrude_selection_members"
+        | "design_edge_identity_operands"
+        | "design_parameter_companions"
+        | "unknowns"
+        | "wire_topologies"
+        | "design_entity_selection_operands"
+        | "design_mesh_features"
+        | "xref_references" => None,
+        _ => Some(spec(false, &[])),
+    }
+}
+
+fn is_attribute_target_entity_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "body"
+            | "face"
+            | "shell"
+            | "loop"
+            | "coedge"
+            | "edge"
+            | "vertex"
+            | "region"
+            | "surface"
+            | "curve"
+            | "point"
+            | "feature"
+            | "sketch"
+            | "parameter"
+            | "product_definition"
+            | "occurrence"
+            | "pmi"
+            | "drawing"
+            | "configuration"
+            | "tessellation"
+    )
+}
+
+fn try_rescope_string_array(
+    s: &str,
+    typed_check: bool,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Option<Result<Option<String>, CodecError>> {
+    let bytes = s.as_bytes();
+    if bytes.first() != Some(&b'[') || bytes.last() != Some(&b']') {
+        return None;
+    }
+    let mut pos = 1_usize;
+    let mut first = true;
+    let mut out = String::new();
+    let mut copy_from = 0_usize;
+    while pos < bytes.len() {
+        if bytes[pos] == b']' {
+            pos += 1;
+            break;
+        }
+        if !first {
+            if bytes[pos] != b',' {
+                return None;
+            }
+            pos += 1;
+        }
+        first = false;
+        let (val_end, val_str) = scan_json_string(s, pos)?;
+        if let Some(rescoped) = scope(&val_str) {
+            if typed_check {
+                if let Err(err) =
+                    cadmpeg_ir::ids::Identity::new(&rescoped).map_err(CodecError::malformed)
+                {
+                    return Some(Err(err));
+                }
+            }
+            if out.is_empty() {
+                out.reserve(s.len());
+            }
+            out.push_str(&s[copy_from..pos]);
+            push_json_string(&mut out, &rescoped);
+            copy_from = val_end;
+        }
+        pos = val_end;
+    }
+    if pos != bytes.len() {
+        return None;
+    }
+    if copy_from == 0 {
+        return Some(Ok(None));
+    }
+    out.push_str(&s[copy_from..]);
+    Some(Ok(Some(out)))
+}
+
+fn try_rescope_record_id_object(
+    s: &str,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Option<Result<Option<String>, CodecError>> {
+    let bytes = s.as_bytes();
+    if bytes.first() != Some(&b'{') || bytes.last() != Some(&b'}') {
+        return None;
+    }
+    let mut pos = 1_usize;
+    let mut first = true;
+    let mut out = String::new();
+    let mut copy_from = 0_usize;
+    while pos < bytes.len() {
+        if bytes[pos] == b'}' {
+            pos += 1;
+            break;
+        }
+        if !first {
+            if bytes[pos] != b',' {
+                return None;
+            }
+            pos += 1;
+        }
+        first = false;
+        let (after_key, key) = scan_json_string(s, pos)?;
+        if bytes.get(after_key) != Some(&b':') {
+            return None;
+        }
+        let val_start = after_key + 1;
+        if key == "id" {
+            let (val_end, val_str) = scan_json_string(s, val_start)?;
+            if let Some(rescoped) = scope(&val_str) {
+                if let Err(err) =
+                    cadmpeg_ir::ids::Identity::new(&rescoped).map_err(CodecError::malformed)
+                {
+                    return Some(Err(err));
+                }
+                if out.is_empty() {
+                    out.reserve(s.len());
+                }
+                out.push_str(&s[copy_from..val_start]);
+                push_json_string(&mut out, &rescoped);
+                copy_from = val_end;
+            }
+            pos = val_end;
+        } else {
+            let mut d = 0_usize;
+            let mut md = 0_usize;
+            pos = skip_json_value_tracking_depth(bytes, val_start, &mut d, &mut md)?;
+        }
+    }
+    if pos != bytes.len() {
+        return None;
+    }
+    if copy_from == 0 {
+        return Some(Ok(None));
+    }
+    out.push_str(&s[copy_from..]);
+    Some(Ok(Some(out)))
+}
+
+fn try_rescope_attribute_target(
+    s: &str,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Option<Result<Option<String>, CodecError>> {
+    let bytes = s.as_bytes();
+    if bytes.first() != Some(&b'{') || bytes.last() != Some(&b'}') {
+        return None;
+    }
+    let mut pos = 1_usize;
+    let mut first = true;
+    let mut kind: Option<std::borrow::Cow<'_, str>> = None;
+    let mut value_span: Option<(usize, usize)> = None;
+    while pos < bytes.len() {
+        if bytes[pos] == b'}' {
+            pos += 1;
+            break;
+        }
+        if !first {
+            if bytes[pos] != b',' {
+                return None;
+            }
+            pos += 1;
+        }
+        first = false;
+        let (after_key, key) = scan_json_string(s, pos)?;
+        if bytes.get(after_key) != Some(&b':') {
+            return None;
+        }
+        let val_start = after_key + 1;
+        if key == "kind" {
+            let (val_end, val_str) = scan_json_string(s, val_start)?;
+            kind = Some(val_str);
+            pos = val_end;
+        } else if key == "value" {
+            let mut d = 0_usize;
+            let mut md = 0_usize;
+            let val_end = skip_json_value_tracking_depth(bytes, val_start, &mut d, &mut md)?;
+            value_span = Some((val_start, val_end));
+            pos = val_end;
+        } else {
+            let mut d = 0_usize;
+            let mut md = 0_usize;
+            pos = skip_json_value_tracking_depth(bytes, val_start, &mut d, &mut md)?;
+        }
+    }
+    if pos != bytes.len() {
+        return None;
+    }
+    let kind = kind?;
+    match kind.as_ref() {
+        "document" => Some(Ok(None)),
+        "record" => {
+            let Some((val_start, val_end)) = value_span else {
+                return Some(Ok(None));
+            };
+            let rescoped = match try_rescope_record_id_object(&s[val_start..val_end], scope)? {
+                Ok(Some(rescoped)) => rescoped,
+                Ok(None) => return Some(Ok(None)),
+                Err(err) => return Some(Err(err)),
+            };
+            let mut out = String::with_capacity(s.len());
+            out.push_str(&s[..val_start]);
+            out.push_str(&rescoped);
+            out.push_str(&s[val_end..]);
+            Some(Ok(Some(out)))
+        }
+        other if is_attribute_target_entity_kind(other) => {
+            let Some((val_start, val_end)) = value_span else {
+                return Some(Ok(None));
+            };
+            if bytes.get(val_start) != Some(&b'"') {
+                return Some(Ok(None));
+            }
+            let (scanned_end, val_str) = scan_json_string(s, val_start)?;
+            if scanned_end != val_end {
+                return None;
+            }
+            let Some(rescoped) = scope(&val_str) else {
+                return Some(Ok(None));
+            };
+            if let Err(err) =
+                cadmpeg_ir::ids::Identity::new(&rescoped).map_err(CodecError::malformed)
+            {
+                return Some(Err(err));
+            }
+            let mut out = String::with_capacity(s.len());
+            out.push_str(&s[..val_start]);
+            push_json_string(&mut out, &rescoped);
+            out.push_str(&s[val_end..]);
+            Some(Ok(Some(out)))
+        }
+        _ => None,
+    }
+}
+
+fn scan_json_string(s: &str, start: usize) -> Option<(usize, std::borrow::Cow<'_, str>)> {
+    let bytes = s.as_bytes();
+    if bytes.get(start) != Some(&b'"') {
+        return None;
+    }
+    let mut i = start + 1;
+    let mut has_escape = false;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                has_escape = true;
+                i += 2;
+            }
+            b'"' => {
+                let end = i + 1;
+                if !has_escape {
+                    return Some((end, std::borrow::Cow::Borrowed(&s[start + 1..i])));
+                }
+                let decoded: String =
+                    cadmpeg_core::serde_erase::from_json_str(&s[start..end]).ok()?;
+                return Some((end, std::borrow::Cow::Owned(decoded)));
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+fn push_json_string(out: &mut String, value: &str) {
+    if value.bytes().all(|b| b >= 0x20 && b != b'"' && b != b'\\') {
+        out.push('"');
+        out.push_str(value);
+        out.push('"');
+    } else if let Ok(encoded) = cadmpeg_core::serde_erase::to_json_string(value) {
+        out.push_str(&encoded);
+    }
+}
+
+fn skip_json_value_tracking_depth(
+    bytes: &[u8],
+    start: usize,
+    depth: &mut usize,
+    max_depth: &mut usize,
+) -> Option<usize> {
+    let first = *bytes.get(start)?;
+    if first == b'"' {
+        let mut i = start + 1;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\\' => i += 2,
+                b'"' => return Some(i + 1),
+                _ => i += 1,
+            }
+        }
+        return None;
+    }
+    if first == b'{' || first == b'[' {
+        let base_depth = *depth;
+        let mut i = start;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'"' => {
+                    i += 1;
+                    while i < bytes.len() {
+                        match bytes[i] {
+                            b'\\' => i += 2,
+                            b'"' => {
+                                i += 1;
+                                break;
+                            }
+                            _ => i += 1,
+                        }
+                    }
+                }
+                b'{' | b'[' => {
+                    *depth += 1;
+                    if *depth > *max_depth {
+                        *max_depth = *depth;
+                    }
+                    i += 1;
+                }
+                b'}' | b']' => {
+                    *depth = depth.checked_sub(1)?;
+                    i += 1;
+                    if *depth == base_depth {
+                        return Some(i);
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+        return None;
+    }
+    let mut i = start + 1;
+    while i < bytes.len() {
+        if matches!(bytes[i], b',' | b'}' | b']') {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn try_rescope_record_fast(
     ctx: &DecodeContext<'_>,
     record: &NativeRecord,
     arena: &str,
     scope: &dyn Fn(&str) -> Option<String>,
-) -> Result<Map<String, Value>, CodecError> {
-    macro_rules! typed {
-        ($type:path) => {
-            record.rewrite_fields::<$type, _>(ctx, |id| match scope(id) {
-                Some(rewritten) => Ok(rewritten),
-                None => Ok(id.to_owned()),
-            })?
-        };
+) -> Option<Result<NativeRecord, CodecError>> {
+    let ScalarArenaSpec {
+        typed_check,
+        fields: target_fields,
+        has_attribute_target,
+    } = scalar_arena_spec(arena)?;
+    let full = serde_json::to_string(record).ok()?;
+    let s = full.as_str();
+    let bytes = s.as_bytes();
+    if bytes.first() != Some(&b'{') || bytes.last() != Some(&b'}') {
+        return None;
     }
 
-    Ok(match arena {
-        "body_visibilities" => typed!(crate::records::bodies::BodyVisibility),
-        "creation_timestamps" => typed!(crate::records::recipes::CreationTimestamp),
-        "design_body_bindings" => typed!(crate::records::bodies::DesignBodyBinding),
+    let id_str = scope(record.id()).unwrap_or_else(|| record.id().to_string());
+    let new_id = match cadmpeg_ir::ids::Identity::new(id_str).map_err(CodecError::malformed) {
+        Ok(id) => id,
+        Err(err) => return Some(Err(err)),
+    };
+
+    let mut depth = 1_usize;
+    let mut max_depth = 1_usize;
+    let mut pos = 1_usize;
+    let mut first = true;
+    let mut out = String::new();
+    let mut copy_from = 0_usize;
+
+    while pos < bytes.len() {
+        if bytes[pos] == b'}' {
+            pos += 1;
+            depth -= 1;
+            break;
+        }
+        if !first {
+            if bytes[pos] != b',' {
+                return None;
+            }
+            pos += 1;
+        }
+        first = false;
+        let (after_key, key) = scan_json_string(s, pos)?;
+        if bytes.get(after_key) != Some(&b':') {
+            return None;
+        }
+        let val_start = after_key + 1;
+        if key == "id" {
+            let (val_end, _) = scan_json_string(s, val_start)?;
+            if new_id.as_str() != record.id() {
+                if out.is_empty() {
+                    out.reserve(s.len());
+                }
+                out.push_str(&s[copy_from..val_start]);
+                push_json_string(&mut out, new_id.as_str());
+                copy_from = val_end;
+            }
+            pos = val_end;
+        } else if has_attribute_target && key == "target" {
+            let val_end =
+                skip_json_value_tracking_depth(bytes, val_start, &mut depth, &mut max_depth)?;
+            match try_rescope_attribute_target(&s[val_start..val_end], scope)? {
+                Ok(Some(rescoped)) => {
+                    if out.is_empty() {
+                        out.reserve(s.len());
+                    }
+                    out.push_str(&s[copy_from..val_start]);
+                    out.push_str(&rescoped);
+                    copy_from = val_end;
+                }
+                Ok(None) => {}
+                Err(err) => return Some(Err(err)),
+            }
+            pos = val_end;
+        } else if target_fields.contains(&key.as_ref()) && bytes.get(val_start) == Some(&b'"') {
+            let (val_end, val_str) = scan_json_string(s, val_start)?;
+            if let Some(rescoped) = scope(&val_str) {
+                if typed_check {
+                    if let Err(err) =
+                        cadmpeg_ir::ids::Identity::new(&rescoped).map_err(CodecError::malformed)
+                    {
+                        return Some(Err(err));
+                    }
+                }
+                if out.is_empty() {
+                    out.reserve(s.len());
+                }
+                out.push_str(&s[copy_from..val_start]);
+                push_json_string(&mut out, &rescoped);
+                copy_from = val_end;
+            }
+            pos = val_end;
+        } else if target_fields.contains(&key.as_ref()) && bytes.get(val_start) == Some(&b'[') {
+            let val_end =
+                skip_json_value_tracking_depth(bytes, val_start, &mut depth, &mut max_depth)?;
+            match try_rescope_string_array(&s[val_start..val_end], typed_check, scope)? {
+                Ok(Some(rescoped)) => {
+                    if out.is_empty() {
+                        out.reserve(s.len());
+                    }
+                    out.push_str(&s[copy_from..val_start]);
+                    out.push_str(&rescoped);
+                    copy_from = val_end;
+                }
+                Ok(None) => {}
+                Err(err) => return Some(Err(err)),
+            }
+            pos = val_end;
+        } else {
+            pos = skip_json_value_tracking_depth(bytes, val_start, &mut depth, &mut max_depth)?;
+        }
+    }
+    if pos != bytes.len() || depth != 0 {
+        return None;
+    }
+
+    if copy_from == 0 {
+        s.clone_into(&mut out);
+    } else {
+        out.push_str(&s[copy_from..]);
+    }
+    Some(
+        NativeRecord::from_canonical_identity(ctx, new_id, out, max_depth)
+            .map_err(CodecError::from),
+    )
+}
+
+fn scope_typed_identity_value(
+    value: &mut Value,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CodecError> {
+    let Value::String(text) = value else {
+        return Ok(());
+    };
+    if let Some(rescoped) = scope(text) {
+        cadmpeg_ir::ids::Identity::new(&rescoped).map_err(CodecError::malformed)?;
+        *text = rescoped;
+    }
+    Ok(())
+}
+
+fn scope_typed_identity_array(
+    value: &mut Value,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CodecError> {
+    let Value::Array(items) = value else {
+        return Ok(());
+    };
+    for item in items {
+        scope_typed_identity_value(item, scope)?;
+    }
+    Ok(())
+}
+
+fn scope_typed_attribute_target(
+    value: &mut Value,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CodecError> {
+    let Value::Object(fields) = value else {
+        return Ok(());
+    };
+    let kind = fields.get("kind").and_then(Value::as_str);
+    match kind {
+        Some("document") => Ok(()),
+        Some("record") => {
+            if let Some(Value::Object(record)) = fields.get_mut("value") {
+                scope_typed_field(record, "id", scope)?;
+            }
+            Ok(())
+        }
+        Some(
+            "body" | "face" | "shell" | "loop" | "coedge" | "edge" | "vertex" | "region"
+            | "surface" | "curve" | "point" | "feature" | "sketch" | "parameter"
+            | "product_definition" | "occurrence" | "pmi" | "drawing" | "configuration"
+            | "tessellation",
+        ) => scope_typed_field(fields, "value", scope),
+        _ => Err(CodecError::malformed(
+            "native attribute target has an invalid kind",
+        )),
+    }
+}
+
+fn scope_typed_field(
+    fields: &mut Map<String, Value>,
+    name: &str,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CodecError> {
+    if let Some(value) = fields.get_mut(name) {
+        scope_typed_identity_value(value, scope)?;
+    }
+    Ok(())
+}
+
+fn scope_typed_array_field(
+    fields: &mut Map<String, Value>,
+    name: &str,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CodecError> {
+    if let Some(value) = fields.get_mut(name) {
+        scope_typed_identity_array(value, scope)?;
+    }
+    Ok(())
+}
+
+fn scope_historical_contexts(
+    value: &mut Value,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CodecError> {
+    let Value::Array(items) = value else {
+        return Ok(());
+    };
+    for item in items {
+        if let Value::Object(fields) = item {
+            scope_typed_array_field(fields, "result_faces", scope)?;
+            scope_typed_array_field(fields, "preceding_faces", scope)?;
+        }
+    }
+    Ok(())
+}
+
+fn scope_boundary_use_array(
+    value: &mut Value,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CodecError> {
+    let Value::Array(uses) = value else {
+        return Ok(());
+    };
+    for boundary_use in uses {
+        if let Value::Object(use_fields) = boundary_use {
+            scope_typed_field(use_fields, "entity", scope)?;
+        }
+    }
+    Ok(())
+}
+
+fn scope_selected_regions(
+    region_fields: &mut Map<String, Value>,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CodecError> {
+    scope_typed_field(region_fields, "sketch", scope)?;
+    let Some(Value::Array(regions)) = region_fields.get_mut("regions") else {
+        return Ok(());
+    };
+    for region in regions {
+        let Value::Object(fields) = region else {
+            continue;
+        };
+        if let Some(outer) = fields.get_mut("outer") {
+            scope_boundary_use_array(outer, scope)?;
+        }
+        if let Some(Value::Array(holes)) = fields.get_mut("holes") {
+            for hole in holes {
+                scope_boundary_use_array(hole, scope)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn scope_recipe_references(
+    fields: &mut Map<String, Value>,
+    key: &str,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CodecError> {
+    let Some(Value::Array(references)) = fields.get_mut(key) else {
+        return Ok(());
+    };
+    for reference in references {
+        if let Value::Object(ref_fields) = reference {
+            scope_typed_array_field(ref_fields, "candidate_faces", scope)?;
+            scope_typed_array_field(ref_fields, "candidate_edges", scope)?;
+            scope_typed_array_field(ref_fields, "alternate_selector_faces", scope)?;
+            scope_typed_array_field(ref_fields, "alternate_selector_edges", scope)?;
+        }
+    }
+    Ok(())
+}
+
+fn scope_work_point_input(
+    input: &mut Value,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CodecError> {
+    let Some(carrier) = input.as_object_mut().and_then(|f| f.get_mut("carrier")) else {
+        return Ok(());
+    };
+    let Value::Object(carrier_fields) = carrier else {
+        return Ok(());
+    };
+    if carrier_fields.get("kind").and_then(Value::as_str) == Some("vertex_recipe") {
+        if let Some(Value::Object(recipe)) = carrier_fields.get_mut("recipe") {
+            scope_recipe_references(recipe, "recipe_references", scope)?;
+        }
+    }
+    Ok(())
+}
+
+fn scope_work_point_construction(
+    fields: &mut Map<String, Value>,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CodecError> {
+    let Some(Value::Object(rule_fields)) = fields.get_mut("rule") else {
+        return Ok(());
+    };
+    if let Some(input) = rule_fields.get_mut("input") {
+        scope_work_point_input(input, scope)?;
+    }
+    if rule_fields.get("kind").and_then(Value::as_str) == Some("native") {
+        if let Some(Value::Array(inputs)) = rule_fields.get_mut("inputs") {
+            for input in inputs {
+                scope_work_point_input(input, scope)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn scope_selected_profile(
+    value: &mut Value,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CodecError> {
+    let Value::Object(fields) = value else {
+        return Ok(());
+    };
+    let kind = fields
+        .get("kind")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let Some(held) = fields.get_mut("value") else {
+        return Ok(());
+    };
+    match kind.as_deref() {
+        Some("sketch" | "within_sketch" | "within_spatial_sketch") => {
+            scope_typed_identity_value(held, scope)?;
+        }
+        Some("entities" | "spatial_entities") => {
+            scope_typed_identity_array(held, scope)?;
+        }
+        Some("regions") => {
+            if let Value::Object(region_fields) = held {
+                scope_selected_regions(region_fields, scope)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn scope_form_evidence(
+    value: &mut Value,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CodecError> {
+    let Value::Object(fields) = value else {
+        return Ok(());
+    };
+    scope_typed_array_field(fields, "direct_references", scope)?;
+    if let Some(Value::Array(runs)) = fields.get_mut("reference_runs") {
+        for run in runs {
+            scope_typed_identity_array(run, scope)?;
+        }
+    }
+    if let Some(Value::Array(lists)) = fields.get_mut("lists") {
+        for list in lists {
+            if let Value::Object(list_fields) = list {
+                scope_typed_array_field(list_fields, "source", scope)?;
+                if let Some(Value::Array(members)) = list_fields.get_mut("members") {
+                    for member in members {
+                        if let Value::Object(member_fields) = member {
+                            scope_typed_field(member_fields, "reference", scope)?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(Value::Array(positions)) = fields.get_mut("positions") {
+        for position in positions {
+            if let Value::Object(position_fields) = position {
+                scope_typed_array_field(position_fields, "source", scope)?;
+            }
+        }
+    }
+    if let Some(Value::Array(resources)) = fields.get_mut("resources") {
+        for resource in resources {
+            if let Value::Object(resource_fields) = resource {
+                scope_typed_field(resource_fields, "source", scope)?;
+            }
+        }
+    }
+    if let Some(Value::Array(resource_states)) = fields.get_mut("resource_states") {
+        for state in resource_states {
+            if let Some(Value::Object(resource_fields)) =
+                state.as_object_mut().and_then(|f| f.get_mut("resource"))
+            {
+                scope_typed_field(resource_fields, "source", scope)?;
+            }
+        }
+    }
+    if let Some(Value::Array(references)) = fields.get_mut("references") {
+        for reference in references {
+            if let Value::Object(ref_fields) = reference {
+                scope_typed_field(ref_fields, "source", scope)?;
+                if let Some(Value::Object(target)) = ref_fields.get_mut("target") {
+                    if target.get("kind").and_then(Value::as_str) == Some("local") {
+                        scope_typed_field(target, "value", scope)?;
+                    }
+                }
+                if let Some(Value::Object(res)) = ref_fields.get_mut("resource") {
+                    scope_typed_field(res, "source", scope)?;
+                }
+            }
+        }
+    }
+    if let Some(Value::Array(observations)) = fields.get_mut("observations") {
+        for observation in observations {
+            if let Value::Object(obs_fields) = observation {
+                if let Some(Value::Array(paths)) = obs_fields.get_mut("paths") {
+                    for path in paths {
+                        scope_typed_identity_array(path, scope)?;
+                    }
+                }
+                if let Some(Value::Object(binding)) = obs_fields.get_mut("binding") {
+                    let kind = binding
+                        .get("kind")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
+                    if let Some(Value::Object(val)) = binding.get_mut("value") {
+                        match kind.as_deref() {
+                            Some("decoded") => {
+                                scope_typed_field(val, "cage", scope)?;
+                                if let Some(Value::Object(res)) = val.get_mut("resource") {
+                                    scope_typed_field(res, "source", scope)?;
+                                }
+                            }
+                            Some("undecoded") => {
+                                if let Some(Value::Object(res)) = val.get_mut("resource") {
+                                    scope_typed_field(res, "source", scope)?;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(Value::Array(associations)) = fields.get_mut("associations") {
+        for association in associations {
+            if let Value::Object(assoc_fields) = association {
+                scope_typed_field(assoc_fields, "cage", scope)?;
+                if let Some(Value::Object(res)) = assoc_fields.get_mut("resource") {
+                    scope_typed_field(res, "source", scope)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Rewrite typed identity markers in-place on decoded record fields.
+fn rescope_typed_fields(
+    ctx: &DecodeContext<'_>,
+    arena: &str,
+    fields: &mut Map<String, Value>,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CodecError> {
+    let _depth = ctx.enter_nested("walk F3D native typed identity fields")?;
+    match arena {
+        "body_visibilities" | "design_body_bindings" => {
+            scope_typed_field(fields, "body", scope)?;
+        }
+        "creation_timestamps"
+        | "persistent_design_links"
+        | "persistent_subentity_tags"
+        | "sketch_curve_links" => {
+            if let Some(target) = fields.get_mut("target") {
+                scope_typed_attribute_target(target, scope)?;
+            }
+        }
         "design_body_recipe_operands" => {
-            typed!(crate::records::topology::body_recipe::DesignBodyRecipeOperand)
+            if let Some(Value::Array(references)) = fields.get_mut("references") {
+                for reference in references {
+                    if let Value::Object(ref_fields) = reference {
+                        scope_typed_array_field(ref_fields, "candidate_faces", scope)?;
+                        scope_typed_array_field(ref_fields, "preceding_candidate_faces", scope)?;
+                    }
+                }
+            }
         }
         "design_dimension_recipe_records" => {
-            typed!(crate::records::dimensions::DesignDimensionRecipeRecord)
+            scope_recipe_references(fields, "references", scope)?;
         }
         "design_edge_operands" => {
-            typed!(crate::records::topology::edge_identity::DesignEdgeOperand)
+            scope_recipe_references(fields, "recipe_references", scope)?;
+            for name in [
+                "candidate_faces",
+                "result_candidate_faces",
+                "preceding_candidate_faces",
+                "terminal_candidate_faces",
+                "changed_candidate_faces",
+            ] {
+                scope_typed_array_field(fields, name, scope)?;
+            }
+            if let Some(contexts) = fields.get_mut("recipe_reference_contexts") {
+                scope_historical_contexts(contexts, scope)?;
+            }
         }
         "design_edge_treatment_vertex_operands" => {
-            typed!(crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand)
+            if let Some(Value::Object(recipe)) = fields.get_mut("recipe") {
+                scope_recipe_references(recipe, "recipe_references", scope)?;
+            }
         }
-        "design_face_operands" => typed!(crate::records::topology::face::DesignFaceOperand),
-        "design_mesh_features" => typed!(crate::records::mesh::DesignMeshFeature),
-        "design_parameter_scopes" => typed!(crate::records::feature::scope::DesignParameterScope),
-        "persistent_design_links" => typed!(crate::records::sketch_links::PersistentDesignLink),
-        "persistent_subentity_tags" => typed!(crate::records::sketch_links::PersistentSubentityTag),
-        "sketch_curve_links" => typed!(crate::records::sketch_links::SketchCurveLink),
-        _ => record.copy_fields(ctx)?,
-    })
+        "design_face_operands" => {
+            scope_recipe_references(fields, "recipe_references", scope)?;
+            for name in [
+                "candidate_faces",
+                "unreferenced_candidate_faces",
+                "alternate_selector_candidate_faces",
+                "preceding_candidate_faces",
+                "changed_candidate_faces",
+            ] {
+                scope_typed_array_field(fields, name, scope)?;
+            }
+            scope_typed_field(fields, "resolved_active_face", scope)?;
+        }
+        "design_parameter_scopes" => {
+            if let Some(Value::Object(placed)) = fields.get_mut("placed_occurrences") {
+                scope_typed_array_field(placed, "occurrences", scope)?;
+            }
+            if let Some(Value::Object(swept)) = fields.get_mut("swept_selection") {
+                if let Some(profile) = swept.get_mut("profile") {
+                    scope_selected_profile(profile, scope)?;
+                }
+            }
+            scope_typed_array_field(fields, "form_cages", scope)?;
+            scope_typed_array_field(fields, "output_bodies", scope)?;
+            if let Some(Value::Array(regions)) = fields.get_mut("profile_regions") {
+                for region in regions {
+                    if let Some(Value::Object(selected)) =
+                        region.as_object_mut().and_then(|f| f.get_mut("selected"))
+                    {
+                        scope_selected_regions(selected, scope)?;
+                    }
+                }
+            }
+            if let Some(Value::Array(profiles)) = fields.get_mut("group_profiles") {
+                for gp in profiles {
+                    if let Some(selected) = gp.as_object_mut().and_then(|f| f.get_mut("selected")) {
+                        scope_selected_profile(selected, scope)?;
+                    }
+                }
+            }
+            if let Some(evidence) = fields.get_mut("form_evidence") {
+                scope_form_evidence(evidence, scope)?;
+            }
+            if let Some(Value::Object(positions)) = fields.get_mut("captured_positions") {
+                if let Some(Value::Array(rows)) = positions.get_mut("rows") {
+                    for row in rows {
+                        if let Value::Object(row_fields) = row {
+                            scope_typed_field(row_fields, "occurrence", scope)?;
+                        }
+                    }
+                }
+            }
+            if let Some(Value::Object(owner)) = fields.get_mut("product_owner") {
+                if owner.get("kind").and_then(Value::as_str) == Some("component") {
+                    scope_typed_field(owner, "value", scope)?;
+                }
+            }
+            if let Some(Value::Object(alignment)) = fields.get_mut("assembly_alignment") {
+                if let Some(Value::Array(carriers)) = alignment.get_mut("legacy_operand_carriers") {
+                    for carrier in carriers.iter_mut() {
+                        if let Some(Value::Object(sel)) =
+                            carrier.as_object_mut().and_then(|f| f.get_mut("selection"))
+                        {
+                            scope_recipe_references(sel, "recipe_references", scope)?;
+                        }
+                    }
+                    if let Some(wp) = carriers
+                        .first_mut()
+                        .and_then(Value::as_object_mut)
+                        .and_then(|f| f.get_mut("construction"))
+                        .and_then(Value::as_object_mut)
+                        .and_then(|f| f.get_mut("value"))
+                        .and_then(Value::as_object_mut)
+                    {
+                        scope_work_point_construction(wp, scope)?;
+                    }
+                }
+            }
+            if let Some(Value::Object(work_plane)) = fields.get_mut("work_plane_construction") {
+                if let Some(Value::Array(inputs)) = work_plane.get_mut("inputs") {
+                    for input in inputs {
+                        if let Value::Object(input_fields) = input {
+                            scope_recipe_references(input_fields, "recipe_references", scope)?;
+                        }
+                    }
+                }
+            }
+            if let Some(Value::Object(work_point)) = fields.get_mut("work_point_construction") {
+                scope_work_point_construction(work_point, scope)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub(super) fn extend_topology_parallel(
+    ctx: &DecodeContext<'_>,
+    target: &mut cadmpeg_ir::document::Topology,
+    mut source: cadmpeg_ir::document::Topology,
+    native_text: &TextReplacements<'_>,
+    map_fn: &(dyn Fn(&str) -> Option<String> + Sync),
+) -> Result<(), CodecError> {
+    let empty_text = TextReplacements::default();
+    let workers = cadmpeg_core::parallelism();
+    macro_rules! rewrite_arena {
+        ($field:ident, $text:expr) => {{
+            let mut items = std::mem::take(&mut source.$field);
+            if !items.is_empty() {
+                if workers > 1 && items.len() >= 64 {
+                    let chunk_size = (items.len() / workers).clamp(32, 2048);
+                    let forks = ctx.fork_each(
+                        workers,
+                        &items.chunks(chunk_size).collect::<Vec<_>>(),
+                        |local, chunk| {
+                            let mut id_map = IdentityMap::new(|id: &str| {
+                                Ok(map_fn(id).unwrap_or_else(|| id.to_owned()))
+                            })
+                            .with_text_replacements($text);
+                            let mut out = Vec::with_capacity(chunk.len());
+                            for item in *chunk {
+                                out.push(item.clone().rewrite_identities(local, &mut id_map).ok()?);
+                            }
+                            id_map.finish().ok()?;
+                            Some(out)
+                        },
+                    );
+                    let mut committed = 0usize;
+                    for fork in forks {
+                        if !ctx.commit_fork(&fork) {
+                            break;
+                        }
+                        committed += fork.value.len();
+                        target.$field.extend(fork.value);
+                    }
+                    if committed < items.len() {
+                        let mut id_map = IdentityMap::new(|id: &str| {
+                            Ok(map_fn(id).unwrap_or_else(|| id.to_owned()))
+                        })
+                        .with_text_replacements($text);
+                        for item in items.drain(committed..) {
+                            target
+                                .$field
+                                .push(item.rewrite_identities(ctx, &mut id_map)?);
+                        }
+                        id_map.finish()?;
+                    }
+                } else {
+                    let mut id_map =
+                        IdentityMap::new(
+                            |id: &str| Ok(map_fn(id).unwrap_or_else(|| id.to_owned())),
+                        )
+                        .with_text_replacements($text);
+                    target.$field.reserve(items.len());
+                    for item in items {
+                        target
+                            .$field
+                            .push(item.rewrite_identities(ctx, &mut id_map)?);
+                    }
+                    id_map.finish()?;
+                }
+            }
+        }};
+    }
+    rewrite_arena!(bodies, &empty_text);
+    rewrite_arena!(regions, &empty_text);
+    rewrite_arena!(shells, &empty_text);
+    rewrite_arena!(faces, &empty_text);
+    rewrite_arena!(loops, &empty_text);
+    rewrite_arena!(coedges, &empty_text);
+    rewrite_arena!(edges, &empty_text);
+    rewrite_arena!(vertices, &empty_text);
+    rewrite_arena!(points, &empty_text);
+    rewrite_arena!(surfaces, &empty_text);
+    rewrite_arena!(curves, &empty_text);
+    rewrite_arena!(subds, native_text);
+    rewrite_arena!(pcurves, &empty_text);
+    rewrite_arena!(procedural_surfaces, native_text);
+    rewrite_arena!(procedural_curves, native_text);
+    Ok(())
 }
 
 /// Rewrite only fields whose owners document an identity relationship.

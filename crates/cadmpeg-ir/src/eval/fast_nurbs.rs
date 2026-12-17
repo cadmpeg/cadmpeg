@@ -92,11 +92,14 @@ const LEVELS: [[usize; 2]; SUMS] = [[0, 0], [1, 0], [0, 1], [2, 0], [1, 1], [0, 
 
 /// A pole of either grid form, read as a homogeneous point.
 trait GridPole: Copy {
+    const RATIONAL: bool;
     fn point(self) -> FinitePoint3;
     fn weight(self) -> f64;
 }
 
 impl GridPole for FinitePoint3 {
+    const RATIONAL: bool = false;
+
     #[inline]
     fn point(self) -> FinitePoint3 {
         self
@@ -109,6 +112,8 @@ impl GridPole for FinitePoint3 {
 }
 
 impl GridPole for WeightedPole3<FinitePoint3> {
+    const RATIONAL: bool = true;
+
     #[inline]
     fn point(self) -> FinitePoint3 {
         self.point
@@ -864,8 +869,6 @@ fn replays_grid<P: GridPole>(
     replays_grid_slow(rows, first_pole, u_values, v_values, open)
 }
 
-#[cold]
-#[inline(never)]
 fn replays_grid_slow<P: GridPole>(
     rows: &[Vec<P>],
     first_pole: [usize; 2],
@@ -873,6 +876,40 @@ fn replays_grid_slow<P: GridPole>(
     v_values: &[f64],
     open: [bool; 4],
 ) -> usize {
+    if open == [false, false, false, true] {
+        let mut sum = 0.0_f64;
+        let mut largest = 0.0_f64;
+        if P::RATIONAL {
+            for (row, &u_value) in rows[first_pole[0]..].iter().zip(u_values) {
+                if u_value == 0.0 {
+                    continue;
+                }
+                for (pole, &v_value) in row[first_pole[1]..].iter().zip(v_values) {
+                    if v_value == 0.0 {
+                        continue;
+                    }
+                    let term = u_value * v_value * pole.weight();
+                    sum += term;
+                    largest = largest.max(term.abs());
+                }
+            }
+        } else {
+            for &u_value in u_values {
+                if u_value == 0.0 {
+                    continue;
+                }
+                for &v_value in v_values {
+                    if v_value == 0.0 {
+                        continue;
+                    }
+                    let term = u_value * v_value;
+                    sum += term;
+                    largest = largest.max(term.abs());
+                }
+            }
+        }
+        return usize::from(largest != 0.0 && sum.abs() / largest < f64::EPSILON);
+    }
     let mut sums = [0.0_f64; 4];
     let mut largest = [0.0_f64; 4];
     for (row, &u_value) in rows[first_pole[0]..].iter().zip(u_values) {
@@ -1156,7 +1193,21 @@ fn grid_lanes<
                 &sums[sum].untranslated(reference),
             ))
     };
-    let partials = Partials::of::<RATIONAL, ORDER>(&sums);
+    let mut partials = Partials::of::<RATIONAL, ORDER>(&sums);
+    if !RATIONAL && ORDER >= 2 {
+        let zero_u_slopes = u_basis.degree == 0
+            || (u_basis.degree == 1 && u_basis.levels[1][0] == -u_basis.levels[1][1]);
+        if zero_u_slopes {
+            partials.values[DUU] = [0.0; 3];
+            partials.scales[DUU] = [0.0; 3];
+        }
+        let zero_v_slopes = v_basis.degree == 0
+            || (v_basis.degree == 1 && v_basis.levels[1][0] == -v_basis.levels[1][1]);
+        if zero_v_slopes {
+            partials.values[DVV] = [0.0; 3];
+            partials.scales[DVV] = [0.0; 3];
+        }
+    }
     let point = accepted_point(reference, &partials, acceptance)?;
     let point_work = if charged {
         u_basis.value_work() + v_basis.value_work() + sum_work(POINT)
