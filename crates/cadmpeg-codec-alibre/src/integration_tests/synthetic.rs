@@ -108,8 +108,9 @@ struct Mating {
     second: (usize, String),
     /// The distance in centimetres, or the angle in radians.
     value: f64,
-    /// The logical at attribute 3: the aligned sense.
-    aligned: bool,
+    /// The logical at attribute 3, which is true in a concentric and an angle
+    /// mate.
+    first_logical: bool,
     /// The logical at attribute 5, which is true in a concentric mate.
     odd_logical: Option<bool>,
 }
@@ -122,7 +123,7 @@ impl Mating {
             first: (first.0, first.1.to_owned()),
             second: (second.0, second.1.to_owned()),
             value: 0.0,
-            aligned: matches!(entity, "CONCENTRICMATEOPERATION" | "ANGLEMATEOPERATION"),
+            first_logical: matches!(entity, "CONCENTRICMATEOPERATION" | "ANGLEMATEOPERATION"),
             odd_logical: None,
         }
     }
@@ -355,7 +356,7 @@ impl Synth {
             }
             let (a, b) = (proxies[0], proxies[1]);
             let operation = id();
-            let aligned = if mate.aligned { ".T." } else { ".F." };
+            let aligned = if mate.first_logical { ".T." } else { ".F." };
             match mate.entity {
                 "COINCIDENTMATEOPERATION" => writeln!(
                     out,
@@ -1096,7 +1097,6 @@ fn constraints_on_datums_state_joints_and_the_others_are_reported() {
     let distance = |value: f64, second: &str| {
         let mut mate = Mating::new("DISTANCEMATEOPERATION", (0, plane.as_str()), (1, second));
         mate.value = value;
-        mate.aligned = true;
         mate
     };
     let mut angle = Mating::new(
@@ -1215,54 +1215,48 @@ fn constraints_on_datums_state_joints_and_the_others_are_reported() {
 }
 
 #[test]
-fn a_mate_that_states_another_sense_than_the_placements_hold_states_no_joint() {
+fn a_mate_logical_that_differs_from_its_class_is_reported_and_keeps_the_joint() {
     use crate::assembly::DatumKind;
     let plane = box_datum(DatumKind::Plane, [0.0, 0.0, 1.0]);
-    let synth_with = |mate: Mating| {
+    let usual = Mating::new(
+        "COINCIDENTMATEOPERATION",
+        (0, plane.as_str()),
+        (1, plane.as_str()),
+    );
+    let mut first = usual.clone();
+    first.first_logical = true;
+    let mut third = usual.clone();
+    third.odd_logical = Some(true);
+    for (mate, stated) in [
+        (usual, None),
+        (first, Some("attribute 3 is T")),
+        (third, Some("attribute 5 is T")),
+    ] {
         let mut synth = Synth::new(vec![
             Inc::new("a/asm_box", BOX_GUID),
             Inc::new("a/asm_box", BOX_GUID),
         ]);
         synth.mates = vec![mate];
-        decode_synth(&synth, &Beside::parts())
-    };
-    // The planes coincide with the same normal, so the aligned sense holds.
-    let mut mate = Mating::new(
-        "COINCIDENTMATEOPERATION",
-        (0, plane.as_str()),
-        (1, plane.as_str()),
-    );
-    mate.aligned = true;
-    let result = synth_with(mate.clone());
-    assert_eq!(
-        count_loss(&result, AlibreLossCode::AssemblyConstraintUnresolved),
-        0
-    );
-    assert_eq!(
-        count_loss(&result, AlibreLossCode::AssemblyConstraintFieldUnmapped),
-        0
-    );
-    mate.aligned = false;
-    let result = synth_with(mate.clone());
-    let losses = losses_of(&result, AlibreLossCode::AssemblyConstraintUnresolved);
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(
-        losses[0].contains("hold the plane normals Aligned, and attribute 3 states Opposed"),
-        "{}",
-        losses[0]
-    );
-    // A logical that the class states otherwise is reported and retained.
-    mate.aligned = true;
-    mate.odd_logical = Some(true);
-    let result = synth_with(mate);
-    let losses = losses_of(&result, AlibreLossCode::AssemblyConstraintFieldUnmapped);
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(
-        losses[0].starts_with("1 of 1 constraint(s) state fields that differ")
-            && losses[0].contains("attribute 5 is T"),
-        "{}",
-        losses[0]
-    );
+        let result = decode_synth(&synth, &Beside::parts());
+        assert_eq!(
+            count_loss(&result, AlibreLossCode::AssemblyConstraintUnresolved),
+            0,
+            "{stated:?}"
+        );
+        let losses = losses_of(&result, AlibreLossCode::AssemblyConstraintFieldUnmapped);
+        match stated {
+            None => assert!(losses.is_empty(), "{losses:?}"),
+            Some(field) => {
+                assert_eq!(losses.len(), 1, "{losses:?}");
+                assert!(
+                    losses[0].starts_with("1 of 1 constraint(s) state fields that differ")
+                        && losses[0].contains(field),
+                    "{}",
+                    losses[0]
+                );
+            }
+        }
+    }
 }
 
 #[test]

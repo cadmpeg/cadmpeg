@@ -3495,6 +3495,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "assembly.constraint-field-unmapped",
+            "kind": "object_records_untransferred",
+            "namespace": "alibre"
+          }
+        },
+        "message": "1 constraint(s) state unmapped fields; mapped joints retain the logicals at attributes 3 to 6 and 8 as alibre:mate-logicals with unknown semantics; the joint omits attributes 10 to 12 of a distance or angle mate, and attributes 2 to 5 of each operand; #111 \"Mate\" states the logicals FTFFF",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "source.record-extensions-unprojected",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
@@ -3512,7 +3524,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P01a: streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "component P01a: streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -3537,18 +3549,6 @@
           }
         },
         "message": "component P01a: state Extrude2 holds a dimension annotation, which the history does not map",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component P01a: the logical of a blind end condition is read as the reversal of the sketch normal",
         "severity": "warning"
       },
       {

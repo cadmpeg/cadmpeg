@@ -555,14 +555,12 @@ fn retained_logicals(joint: &Joint) -> String {
         .collect()
 }
 
-/// Each specimen is saved with one constraint (two for the Insert), made as
-/// the recipe states: a Mate of two faces (the opposed sense), an Align of
-/// two axes (the aligned sense), an offset Mate, or an Angle. The sense of
-/// the mate is the logical at attribute 3, and the other logicals, the
-/// integers of the operands, and the attributes after the value are the
-/// values of the class, so no field is unmapped.
+/// Each specimen holds one constraint, or two for the Insert. The logicals,
+/// the integers of the operands, and the attributes after the value are the
+/// values of the class, so no field is unmapped. The alignment of a joint of
+/// two planes comes from the solved placements.
 #[test]
-fn the_sense_of_a_mate_is_the_logical_at_attribute_3() {
+fn every_specimen_mate_states_the_fields_of_its_class() {
     let opposed = || ("FTFFF", Some(Alignment::Opposed));
     let axes = || ("TTTFT", None);
     let angle = || ("TTFFF", None);

@@ -267,6 +267,7 @@ pub(crate) enum SldprtLossCode {
     FeatureNetBlendInputsUnresolved,
     /// A classless native feature has no resolved tree role.
     FeatureClasslessRoleUnresolved,
+    FeatureSceneRoleAssumed,
     SplitBodyOperandsUnread,
     SplitBodyHeadUnread,
     SplitBodyHeadInferred,
@@ -683,6 +684,11 @@ pub(crate) enum SldprtLossCode {
     DesignSheetWallFirstFlagUnread,
     /// A sheet-metal edge flange stays native.
     DesignSheetFlangeUnread,
+    /// A neutral flange retains unread relief settings in its native record.
+    DesignSheetFlangeReliefUnread,
+    /// A sheet-metal template states both `Thickness` and `Dicke`; the
+    /// decoder binds `Thickness` and leaves `Dicke` unbound.
+    DesignSheetThicknessNameConflict,
     /// A Convert to Sheet Metal stays native, or holds operands the decoder
     /// does not read.
     DesignSheetConvertUnread,
@@ -958,6 +964,7 @@ impl SldprtLossCode {
                 "feature.imported-surface-native-retained"
             }
             Self::FeatureNetBlendInputsUnresolved => "feature.net-blend-inputs-unresolved",
+            Self::FeatureSceneRoleAssumed => "feature.scene-role-assumed",
             Self::FeatureClasslessRoleUnresolved => "feature.classless-role-unresolved",
             Self::SplitBodyOperandsUnread => "feature.split-body-operands-unread",
             Self::SplitBodyHeadUnread => "feature.split-body-head-unread",
@@ -1159,6 +1166,8 @@ impl SldprtLossCode {
             Self::DesignSheetWallUnread => "design.sheet-wall-unread",
             Self::DesignSheetWallFirstFlagUnread => "design.sheet-wall-first-flag-unread",
             Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
+            Self::DesignSheetFlangeReliefUnread => "design.sheet-flange-relief-unread",
+            Self::DesignSheetThicknessNameConflict => "design.sheet-thickness-name-conflict",
             Self::DesignSheetConvertUnread => "design.sheet-convert-unread",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
@@ -1348,6 +1357,7 @@ impl SldprtLossCode {
             | Self::FeatureCoincidentNativeRetained
             | Self::FeatureImportedSurfaceNativeRetained
             | Self::FeatureNetBlendInputsUnresolved
+            | Self::FeatureSceneRoleAssumed
             | Self::FeatureClasslessRoleUnresolved
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
@@ -1529,6 +1539,8 @@ impl SldprtLossCode {
             | Self::DesignSheetWallUnread
             | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
+            | Self::DesignSheetFlangeReliefUnread
+            | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
@@ -1652,6 +1664,8 @@ impl SldprtLossCode {
             | Self::DesignSheetWallUnread
             | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
+            | Self::DesignSheetFlangeReliefUnread
+            | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
             | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
@@ -1829,6 +1843,7 @@ impl SldprtLossCode {
             | Self::FeatureCoincidentNativeRetained
             | Self::FeatureImportedSurfaceNativeRetained
             | Self::FeatureNetBlendInputsUnresolved
+            | Self::FeatureSceneRoleAssumed
             | Self::FeatureClasslessRoleUnresolved
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
@@ -2123,6 +2138,7 @@ mod tests {
                 "feature.wrap-inputs-unread",
                 "feature.net-blend-inputs-unresolved",
                 "feature.classless-role-unresolved",
+                "feature.scene-role-assumed",
                 "feature.split-body-operands-unread",
                 "feature.split-body-head-unread",
                 "feature.split-body-head-inferred",
@@ -2289,6 +2305,8 @@ mod tests {
                 "design.sheet-wall-unread",
                 "design.sheet-wall-first-flag-unread",
                 "design.sheet-flange-unread",
+                "design.sheet-flange-relief-unread",
+                "design.sheet-thickness-name-conflict",
                 "design.sheet-convert-unread",
                 "design.flat-pattern-folder-split",
                 "design.datum-unresolved",

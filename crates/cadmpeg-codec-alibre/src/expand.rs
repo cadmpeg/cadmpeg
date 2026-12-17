@@ -1324,12 +1324,15 @@ fn mate(
                     None,
                 )
             } else {
-                if !near(alignment.abs(), 1.0) {
+                let sense = if near(alignment, 1.0) {
+                    Alignment::Aligned
+                } else if near(alignment, -1.0) {
+                    Alignment::Opposed
+                } else {
                     return Err(
                         "the planes are not parallel in the placements of the file".to_owned()
                     );
-                }
-                let sense = stated_sense(constraint, alignment, "plane normals")?;
+                };
                 let separation = dot(
                     [
                         origin1[0] - origin0[0],
@@ -1399,27 +1402,6 @@ fn mate(
         driven_by: None,
         native_ref: None,
     })
-}
-
-/// The sense that attribute 3 of a mate states, which the placements of the
-/// file must hold: true is the aligned sense, false the opposed one.
-fn stated_sense(constraint: &Constraint, dot: f64, what: &str) -> Result<Alignment, String> {
-    let held = if near(dot, 1.0) {
-        Alignment::Aligned
-    } else {
-        Alignment::Opposed
-    };
-    let stated = if constraint.flags[0] {
-        Alignment::Aligned
-    } else {
-        Alignment::Opposed
-    };
-    if held != stated {
-        return Err(format!(
-            "the placements of the file hold the {what} {held:?}, and attribute 3 states {stated:?}"
-        ));
-    }
-    Ok(stated)
 }
 
 /// The kind of a constraint with its stated value: millimetres for a distance,

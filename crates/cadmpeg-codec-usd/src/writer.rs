@@ -735,7 +735,11 @@ impl<'ir> Writer<'ir> {
             paths: BTreeMap::new(),
             target_paths: BTreeMap::new(),
             physics: physics::Plan::new(ir, millimetres_per_unit),
-            index: cadmpeg_ir::index::ModelIndex::new_model_only(ir),
+            index: {
+                let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+                index.warm_geometry();
+                index
+            },
             positions: positions(ir),
             body_tessellations: {
                 let mut out: BTreeMap<&'ir BodyId, Vec<&'ir Tessellation>> = BTreeMap::new();
@@ -763,16 +767,6 @@ impl<'ir> Writer<'ir> {
             exact_brep: scene.exact_brep,
             materialx: scene.materialx,
         }
-    }
-
-    /// [`brep::mesh_options`] of `body`, computed once per body.
-    fn mesh_options(&mut self, body: &Body) -> cadmpeg_tessellate::Options {
-        if let Some(options) = self.mesh_options.get(&body.id) {
-            return *options;
-        }
-        let options = brep::mesh_options(&self.index, body);
-        self.mesh_options.insert(body.id.clone(), options);
-        options
     }
 
     /// The placement of a root prim: the turn to the layer's up axis.
@@ -1587,14 +1581,6 @@ impl<'ir> Writer<'ir> {
         text::identifier(body.and_then(|body| body.name.as_deref()).unwrap_or("Body"))
     }
 
-    /// The tessellations of a body.
-    fn tessellations(&self, body: &BodyId) -> Vec<&'ir Tessellation> {
-        self.body_tessellations
-            .get(body)
-            .cloned()
-            .unwrap_or_default()
-    }
-
     /// The geometry prims of a body. Records no prim carries are counted
     /// here, once per written body.
     fn geometry(&mut self, body: &'ir Body) -> Vec<Geometry<'ir>> {
@@ -1627,67 +1613,7 @@ impl<'ir> Writer<'ir> {
     /// Whether the one loop of `face` runs along the boundary of the domain
     /// of its surface `nurbs`: each pcurve is a segment on one side.
     fn whole_domain(&self, face: &cadmpeg_ir::topology::Face, nurbs: &NurbsSurface) -> bool {
-        let Some(
-            FaceBoundary::Unspecified([loop_id])
-            | FaceBoundary::Classified {
-                outer: loop_id,
-                inner: [],
-            },
-        ) = face.loops.boundary()
-        else {
-            return false;
-        };
-        let Some(loop_) = self
-            .index
-            .loops(loop_id.as_str(), cadmpeg_ir::index::StandardIndex)
-        else {
-            return false;
-        };
-        let bounds = |knots: &[f64], degree: u32, count: usize| {
-            let degree = usize::try_from(degree).ok()?;
-            Some([*knots.get(degree)?, *knots.get(count)?])
-        };
-        let (Some(u), Some(v)) = (
-            bounds(
-                nurbs.u_knots().as_slice(),
-                nurbs.u_degree(),
-                nurbs.u_count(),
-            ),
-            bounds(
-                nurbs.v_knots().as_slice(),
-                nurbs.v_degree(),
-                nurbs.v_count(),
-            ),
-        ) else {
-            return false;
-        };
-        !loop_.coedges().is_empty()
-            && loop_.coedges().iter().all(|coedge| {
-                let Some(pcurve) = self
-                    .index
-                    .coedges(coedge.as_str(), cadmpeg_ir::index::StandardIndex)
-                    .and_then(|coedge| coedge.pcurves.first())
-                    .and_then(|use_| {
-                        self.index
-                            .pcurves(use_.pcurve.as_str(), cadmpeg_ir::index::StandardIndex)
-                    })
-                else {
-                    return false;
-                };
-                let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs: pcurve } =
-                    &pcurve.geometry
-                else {
-                    return false;
-                };
-                let points = pcurve.control_points();
-                let [first, last] = [points.first(), points.last()];
-                let (Some(first), Some(last)) = (first, last) else {
-                    return false;
-                };
-                let (a, b) = (first.get(), last.get());
-                let on = |value: f64, range: [f64; 2]| value == range[0] || value == range[1];
-                points.len() == 2 && ((a.u == b.u && on(a.u, u)) || (a.v == b.v && on(a.v, v)))
-            })
+        whole_domain_of(&self.index, face, nurbs)
     }
 
     /// Writes the bodies of one prim or the layer in their given order.
@@ -1833,39 +1759,6 @@ impl<'ir> Writer<'ir> {
         }
     }
 
-    /// The faces of a body with their surfaces.
-    fn body_faces(
-        &self,
-        body: &Body,
-    ) -> Vec<(
-        &'ir cadmpeg_ir::topology::Face,
-        Option<&'ir cadmpeg_ir::geometry::Surface>,
-    )> {
-        let query = cadmpeg_ir::index::StandardIndex;
-        let mut out = Vec::new();
-        let lists = self.index.child_lists();
-        for region in self.ordered(
-            lists.stated_body_regions(&body.id).iter().copied(),
-            |region| region.id.as_str(),
-        ) {
-            for shell in self.ordered(
-                region
-                    .stated_shells()
-                    .filter_map(|shell| self.index.shells(shell.as_str(), query)),
-                |shell| shell.id.as_str(),
-            ) {
-                for face in self.ordered(
-                    lists.stated_shell_faces(&shell.id).iter().copied(),
-                    |face| face.id.as_str(),
-                ) {
-                    let surface = self.index.surfaces(face.surface.as_str(), query);
-                    out.push((face, surface));
-                }
-            }
-        }
-        out
-    }
-
     /// `records` in model arena order, without repeats. Each record is one
     /// of the arena, so each has a position.
     fn ordered<T>(
@@ -1873,14 +1766,123 @@ impl<'ir> Writer<'ir> {
         records: impl Iterator<Item = &'ir T>,
         id: impl Fn(&T) -> &str,
     ) -> Vec<&'ir T> {
-        let mut out: Vec<(usize, &'ir T)> = records
-            .filter_map(|record| Some((*self.positions.get(id(record))?, record)))
-            .collect();
-        out.sort_by_key(|(position, _)| *position);
-        out.dedup_by_key(|(position, _)| *position);
-        out.into_iter().map(|(_, record)| record).collect()
+        ordered_records(&self.positions, records, id)
     }
+}
 
+pub(super) fn whole_domain_of(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    face: &cadmpeg_ir::topology::Face,
+    nurbs: &NurbsSurface,
+) -> bool {
+    let Some(
+        FaceBoundary::Unspecified([loop_id])
+        | FaceBoundary::Classified {
+            outer: loop_id,
+            inner: [],
+        },
+    ) = face.loops.boundary()
+    else {
+        return false;
+    };
+    let Some(loop_) = index.loops(loop_id.as_str(), cadmpeg_ir::index::StandardIndex) else {
+        return false;
+    };
+    let bounds = |knots: &[f64], degree: u32, count: usize| {
+        let degree = usize::try_from(degree).ok()?;
+        Some([*knots.get(degree)?, *knots.get(count)?])
+    };
+    let (Some(u), Some(v)) = (
+        bounds(
+            nurbs.u_knots().as_slice(),
+            nurbs.u_degree(),
+            nurbs.u_count(),
+        ),
+        bounds(
+            nurbs.v_knots().as_slice(),
+            nurbs.v_degree(),
+            nurbs.v_count(),
+        ),
+    ) else {
+        return false;
+    };
+    !loop_.coedges().is_empty()
+        && loop_.coedges().iter().all(|coedge| {
+            let Some(pcurve) = index
+                .coedges(coedge.as_str(), cadmpeg_ir::index::StandardIndex)
+                .and_then(|coedge| coedge.pcurves.first())
+                .and_then(|use_| {
+                    index.pcurves(use_.pcurve.as_str(), cadmpeg_ir::index::StandardIndex)
+                })
+            else {
+                return false;
+            };
+            let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs: pcurve } =
+                &pcurve.geometry
+            else {
+                return false;
+            };
+            let points = pcurve.control_points();
+            let [first, last] = [points.first(), points.last()];
+            let (Some(first), Some(last)) = (first, last) else {
+                return false;
+            };
+            let (a, b) = (first.get(), last.get());
+            let on = |value: f64, range: [f64; 2]| value == range[0] || value == range[1];
+            points.len() == 2 && ((a.u == b.u && on(a.u, u)) || (a.v == b.v && on(a.v, v)))
+        })
+}
+
+pub(super) fn body_faces_of<'ir>(
+    index: &cadmpeg_ir::index::ModelIndex<'ir>,
+    positions: &BTreeMap<&'ir str, usize>,
+    body: &Body,
+) -> Vec<(
+    &'ir cadmpeg_ir::topology::Face,
+    Option<&'ir cadmpeg_ir::geometry::Surface>,
+)> {
+    let query = cadmpeg_ir::index::StandardIndex;
+    let mut out = Vec::new();
+    let lists = index.child_lists();
+    for region in ordered_records(
+        positions,
+        lists.stated_body_regions(&body.id).iter().copied(),
+        |region| region.id.as_str(),
+    ) {
+        for shell in ordered_records(
+            positions,
+            region
+                .stated_shells()
+                .filter_map(|shell| index.shells(shell.as_str(), query)),
+            |shell| shell.id.as_str(),
+        ) {
+            for face in ordered_records(
+                positions,
+                lists.stated_shell_faces(&shell.id).iter().copied(),
+                |face| face.id.as_str(),
+            ) {
+                let surface = index.surfaces(face.surface.as_str(), query);
+                out.push((face, surface));
+            }
+        }
+    }
+    out
+}
+
+pub(super) fn ordered_records<'ir, T>(
+    positions: &BTreeMap<&'ir str, usize>,
+    records: impl Iterator<Item = &'ir T>,
+    id: impl Fn(&T) -> &str,
+) -> Vec<&'ir T> {
+    let mut out: Vec<(usize, &'ir T)> = records
+        .filter_map(|record| Some((*positions.get(id(record))?, record)))
+        .collect();
+    out.sort_by_key(|(position, _)| *position);
+    out.dedup_by_key(|(position, _)| *position);
+    out.into_iter().map(|(_, record)| record).collect()
+}
+
+impl<'ir> Writer<'ir> {
     fn color_primvars(&mut self, color: Option<Color>) {
         let Some(color) = color else {
             return;

@@ -2370,34 +2370,50 @@ pub(super) fn rescope_record(
     .map_err(CodecError::from)
 }
 
-fn scalar_arena_spec(arena: &str) -> Option<(bool, &'static [&'static str])> {
+struct ScalarArenaSpec {
+    typed_check: bool,
+    fields: &'static [&'static str],
+    has_attribute_target: bool,
+}
+
+fn scalar_arena_spec(arena: &str) -> Option<ScalarArenaSpec> {
+    let spec = |typed_check, fields| ScalarArenaSpec {
+        typed_check,
+        fields,
+        has_attribute_target: false,
+    };
     match arena {
-        "body_visibilities" | "design_body_bindings" => Some((true, &["body"])),
+        "body_visibilities" | "design_body_bindings" => Some(spec(true, &["body"])),
         "asm_bulletin_boards"
         | "asm_delta_states"
         | "asm_entity_changes"
         | "asm_face_boundaries"
-        | "asm_history_records" => Some((false, &["parent"])),
-        "body_native_keys" | "transform_hints" => Some((false, &["body"])),
-        "edge_continuities" | "tolerant_edge_tails" => Some((false, &["edge"])),
-        "edge_ownerships" => Some((false, &["edge", "owner_coedge"])),
-        "face_native_keys" | "face_sidedness" => Some((false, &["face"])),
-        "mesh_surface_sentinels" => Some((false, &["surface"])),
-        "tolerant_coedge_parameters" => Some((false, &["coedge"])),
-        "tolerant_vertex_tails" => Some((false, &["vertex"])),
-        "vertex_ownerships" => Some((false, &["owning_edge", "vertex"])),
-        // Complex / nested / array arenas walk their typed & nested fields via DOM.
+        | "asm_history_records" => Some(spec(false, &["parent"])),
+        "body_native_keys" | "transform_hints" => Some(spec(false, &["body"])),
+        "edge_continuities" | "tolerant_edge_tails" => Some(spec(false, &["edge"])),
+        "edge_ownerships" => Some(spec(false, &["edge", "owner_coedge"])),
+        "face_native_keys" | "face_sidedness" => Some(spec(false, &["face"])),
+        "mesh_surface_sentinels" => Some(spec(false, &["surface"])),
+        "tolerant_coedge_parameters" => Some(spec(false, &["coedge"])),
+        "tolerant_vertex_tails" => Some(spec(false, &["vertex"])),
+        "vertex_ownerships" => Some(spec(false, &["owning_edge", "vertex"])),
+        "design_hidden_occurrences" => Some(spec(false, &["stream"])),
+        "design_body_bounds" => Some(spec(false, &["body_binding_ids"])),
         "creation_timestamps"
         | "persistent_design_links"
         | "persistent_subentity_tags"
-        | "sketch_curve_links"
-        | "design_body_recipe_operands"
+        | "sketch_curve_links" => Some(ScalarArenaSpec {
+            typed_check: false,
+            fields: &[],
+            has_attribute_target: true,
+        }),
+        // Complex / nested / array arenas walk their typed & nested fields via DOM.
+        "design_body_recipe_operands"
         | "design_dimension_recipe_records"
         | "design_edge_operands"
         | "design_edge_treatment_vertex_operands"
         | "design_face_operands"
         | "design_parameter_scopes"
-        | "design_body_bounds"
         | "design_construction_operand_groups"
         | "design_extrude_selection_members"
         | "design_edge_identity_operands"
@@ -2406,9 +2422,243 @@ fn scalar_arena_spec(arena: &str) -> Option<(bool, &'static [&'static str])> {
         | "wire_topologies"
         | "design_entity_selection_operands"
         | "design_mesh_features"
-        | "xref_references"
-        | "design_hidden_occurrences" => None,
-        _ => Some((false, &[])),
+        | "xref_references" => None,
+        _ => Some(spec(false, &[])),
+    }
+}
+
+fn is_attribute_target_entity_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "body"
+            | "face"
+            | "shell"
+            | "loop"
+            | "coedge"
+            | "edge"
+            | "vertex"
+            | "region"
+            | "surface"
+            | "curve"
+            | "point"
+            | "feature"
+            | "sketch"
+            | "parameter"
+            | "product_definition"
+            | "occurrence"
+            | "pmi"
+            | "drawing"
+            | "configuration"
+            | "tessellation"
+    )
+}
+
+fn try_rescope_string_array(
+    s: &str,
+    typed_check: bool,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Option<Result<Option<String>, CodecError>> {
+    let bytes = s.as_bytes();
+    if bytes.first() != Some(&b'[') || bytes.last() != Some(&b']') {
+        return None;
+    }
+    let mut pos = 1_usize;
+    let mut first = true;
+    let mut out = String::new();
+    let mut copy_from = 0_usize;
+    while pos < bytes.len() {
+        if bytes[pos] == b']' {
+            pos += 1;
+            break;
+        }
+        if !first {
+            if bytes[pos] != b',' {
+                return None;
+            }
+            pos += 1;
+        }
+        first = false;
+        let (val_end, val_str) = scan_json_string(s, pos)?;
+        if let Some(rescoped) = scope(&val_str) {
+            if typed_check {
+                if let Err(err) =
+                    cadmpeg_ir::ids::Identity::new(&rescoped).map_err(CodecError::malformed)
+                {
+                    return Some(Err(err));
+                }
+            }
+            if out.is_empty() {
+                out.reserve(s.len());
+            }
+            out.push_str(&s[copy_from..pos]);
+            push_json_string(&mut out, &rescoped);
+            copy_from = val_end;
+        }
+        pos = val_end;
+    }
+    if pos != bytes.len() {
+        return None;
+    }
+    if copy_from == 0 {
+        return Some(Ok(None));
+    }
+    out.push_str(&s[copy_from..]);
+    Some(Ok(Some(out)))
+}
+
+fn try_rescope_record_id_object(
+    s: &str,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Option<Result<Option<String>, CodecError>> {
+    let bytes = s.as_bytes();
+    if bytes.first() != Some(&b'{') || bytes.last() != Some(&b'}') {
+        return None;
+    }
+    let mut pos = 1_usize;
+    let mut first = true;
+    let mut out = String::new();
+    let mut copy_from = 0_usize;
+    while pos < bytes.len() {
+        if bytes[pos] == b'}' {
+            pos += 1;
+            break;
+        }
+        if !first {
+            if bytes[pos] != b',' {
+                return None;
+            }
+            pos += 1;
+        }
+        first = false;
+        let (after_key, key) = scan_json_string(s, pos)?;
+        if bytes.get(after_key) != Some(&b':') {
+            return None;
+        }
+        let val_start = after_key + 1;
+        if key == "id" {
+            let (val_end, val_str) = scan_json_string(s, val_start)?;
+            if let Some(rescoped) = scope(&val_str) {
+                if let Err(err) =
+                    cadmpeg_ir::ids::Identity::new(&rescoped).map_err(CodecError::malformed)
+                {
+                    return Some(Err(err));
+                }
+                if out.is_empty() {
+                    out.reserve(s.len());
+                }
+                out.push_str(&s[copy_from..val_start]);
+                push_json_string(&mut out, &rescoped);
+                copy_from = val_end;
+            }
+            pos = val_end;
+        } else {
+            let mut d = 0_usize;
+            let mut md = 0_usize;
+            pos = skip_json_value_tracking_depth(bytes, val_start, &mut d, &mut md)?;
+        }
+    }
+    if pos != bytes.len() {
+        return None;
+    }
+    if copy_from == 0 {
+        return Some(Ok(None));
+    }
+    out.push_str(&s[copy_from..]);
+    Some(Ok(Some(out)))
+}
+
+fn try_rescope_attribute_target(
+    s: &str,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Option<Result<Option<String>, CodecError>> {
+    let bytes = s.as_bytes();
+    if bytes.first() != Some(&b'{') || bytes.last() != Some(&b'}') {
+        return None;
+    }
+    let mut pos = 1_usize;
+    let mut first = true;
+    let mut kind: Option<std::borrow::Cow<'_, str>> = None;
+    let mut value_span: Option<(usize, usize)> = None;
+    while pos < bytes.len() {
+        if bytes[pos] == b'}' {
+            pos += 1;
+            break;
+        }
+        if !first {
+            if bytes[pos] != b',' {
+                return None;
+            }
+            pos += 1;
+        }
+        first = false;
+        let (after_key, key) = scan_json_string(s, pos)?;
+        if bytes.get(after_key) != Some(&b':') {
+            return None;
+        }
+        let val_start = after_key + 1;
+        if key == "kind" {
+            let (val_end, val_str) = scan_json_string(s, val_start)?;
+            kind = Some(val_str);
+            pos = val_end;
+        } else if key == "value" {
+            let mut d = 0_usize;
+            let mut md = 0_usize;
+            let val_end = skip_json_value_tracking_depth(bytes, val_start, &mut d, &mut md)?;
+            value_span = Some((val_start, val_end));
+            pos = val_end;
+        } else {
+            let mut d = 0_usize;
+            let mut md = 0_usize;
+            pos = skip_json_value_tracking_depth(bytes, val_start, &mut d, &mut md)?;
+        }
+    }
+    if pos != bytes.len() {
+        return None;
+    }
+    let kind = kind?;
+    match kind.as_ref() {
+        "document" => Some(Ok(None)),
+        "record" => {
+            let Some((val_start, val_end)) = value_span else {
+                return Some(Ok(None));
+            };
+            let rescoped = match try_rescope_record_id_object(&s[val_start..val_end], scope)? {
+                Ok(Some(rescoped)) => rescoped,
+                Ok(None) => return Some(Ok(None)),
+                Err(err) => return Some(Err(err)),
+            };
+            let mut out = String::with_capacity(s.len());
+            out.push_str(&s[..val_start]);
+            out.push_str(&rescoped);
+            out.push_str(&s[val_end..]);
+            Some(Ok(Some(out)))
+        }
+        other if is_attribute_target_entity_kind(other) => {
+            let Some((val_start, val_end)) = value_span else {
+                return Some(Ok(None));
+            };
+            if bytes.get(val_start) != Some(&b'"') {
+                return Some(Ok(None));
+            }
+            let (scanned_end, val_str) = scan_json_string(s, val_start)?;
+            if scanned_end != val_end {
+                return None;
+            }
+            let Some(rescoped) = scope(&val_str) else {
+                return Some(Ok(None));
+            };
+            if let Err(err) =
+                cadmpeg_ir::ids::Identity::new(&rescoped).map_err(CodecError::malformed)
+            {
+                return Some(Err(err));
+            }
+            let mut out = String::with_capacity(s.len());
+            out.push_str(&s[..val_start]);
+            push_json_string(&mut out, &rescoped);
+            out.push_str(&s[val_end..]);
+            Some(Ok(Some(out)))
+        }
+        _ => None,
     }
 }
 
@@ -2521,7 +2771,11 @@ fn try_rescope_record_fast(
     arena: &str,
     scope: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Result<NativeRecord, CodecError>> {
-    let (typed_check, target_fields) = scalar_arena_spec(arena)?;
+    let ScalarArenaSpec {
+        typed_check,
+        fields: target_fields,
+        has_attribute_target,
+    } = scalar_arena_spec(arena)?;
     let full = serde_json::to_string(record).ok()?;
     let s = full.as_str();
     let bytes = s.as_bytes();
@@ -2571,6 +2825,22 @@ fn try_rescope_record_fast(
                 copy_from = val_end;
             }
             pos = val_end;
+        } else if has_attribute_target && key == "target" {
+            let val_end =
+                skip_json_value_tracking_depth(bytes, val_start, &mut depth, &mut max_depth)?;
+            match try_rescope_attribute_target(&s[val_start..val_end], scope)? {
+                Ok(Some(rescoped)) => {
+                    if out.is_empty() {
+                        out.reserve(s.len());
+                    }
+                    out.push_str(&s[copy_from..val_start]);
+                    out.push_str(&rescoped);
+                    copy_from = val_end;
+                }
+                Ok(None) => {}
+                Err(err) => return Some(Err(err)),
+            }
+            pos = val_end;
         } else if target_fields.contains(&key.as_ref()) && bytes.get(val_start) == Some(&b'"') {
             let (val_end, val_str) = scan_json_string(s, val_start)?;
             if let Some(rescoped) = scope(&val_str) {
@@ -2587,6 +2857,22 @@ fn try_rescope_record_fast(
                 out.push_str(&s[copy_from..val_start]);
                 push_json_string(&mut out, &rescoped);
                 copy_from = val_end;
+            }
+            pos = val_end;
+        } else if target_fields.contains(&key.as_ref()) && bytes.get(val_start) == Some(&b'[') {
+            let val_end =
+                skip_json_value_tracking_depth(bytes, val_start, &mut depth, &mut max_depth)?;
+            match try_rescope_string_array(&s[val_start..val_end], typed_check, scope)? {
+                Ok(Some(rescoped)) => {
+                    if out.is_empty() {
+                        out.reserve(s.len());
+                    }
+                    out.push_str(&s[copy_from..val_start]);
+                    out.push_str(&rescoped);
+                    copy_from = val_end;
+                }
+                Ok(None) => {}
+                Err(err) => return Some(Err(err)),
             }
             pos = val_end;
         } else {

@@ -316,12 +316,11 @@ pub(crate) struct Constraint {
     pub(crate) first: Target,
     /// The operands of the list at attribute 2 of the operation.
     pub(crate) others: Vec<Target>,
-    /// The logicals at attributes 3 to 6 and 8 of the operation. Attribute 3
-    /// is the sense of the mate; the joint retains all five as native
-    /// options.
+    /// The logicals at attributes 3 to 6 and 8 of the operation, which the
+    /// joint retains as native options.
     pub(crate) flags: [bool; 5],
     /// The fields that differ from the values every specimen states for the
-    /// class: the logicals at attributes 4 to 6 and 8, the integers of the
+    /// class: the logicals at attributes 3 to 6 and 8, the integers of the
     /// operands, and attributes 10 to 12 of a distance or angle mate. Empty
     /// when the constraint states the values of its class.
     pub(crate) deviations: Vec<String>,
@@ -653,7 +652,7 @@ fn constraint(part: &Part21, id: u32) -> Result<Constraint, String> {
 }
 
 /// The fields of a mate that differ from the values the specimens state for
-/// its class. Attribute 3 is the sense of the mate and is not one of them.
+/// its class.
 fn deviations(
     part: &Part21,
     kind: MateKind,
@@ -663,14 +662,14 @@ fn deviations(
     others: &[Target],
 ) -> Vec<String> {
     let mut out = Vec::new();
-    // The logicals at attributes 4 to 6 and 8 are the same in every specimen
-    // of a class; those of a concentric mate differ from the others at
-    // attributes 5 and 8.
+    // The logicals at attributes 3 to 6 and 8 are the same in every specimen
+    // of a class.
     let usual = match kind {
-        MateKind::Concentric => [true, true, false, true],
-        MateKind::Coincident | MateKind::Distance | MateKind::Angle => [true, false, false, false],
+        MateKind::Concentric => [true, true, true, false, true],
+        MateKind::Coincident | MateKind::Distance => [false, true, false, false, false],
+        MateKind::Angle => [true, true, false, false, false],
     };
-    for ((state, expected), index) in flags[1..].iter().zip(usual).zip([4, 5, 6, 8]) {
+    for ((state, expected), index) in flags.iter().zip(usual).zip([3, 4, 5, 6, 8]) {
         if *state != expected {
             out.push(format!("attribute {index} is {}", logical(*state)));
         }
