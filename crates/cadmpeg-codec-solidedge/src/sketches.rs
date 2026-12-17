@@ -567,6 +567,16 @@ pub(crate) fn project(
             let profile = match read_profile(cluster, types, profile_id) {
                 Ok(profile) => profile,
                 Err(reason) => {
+                    if direct {
+                        if let Some(feature) = ir
+                            .design
+                            .features
+                            .iter_mut()
+                            .find(|feature| feature.id == feature_id(entry.object))
+                        {
+                            feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                        }
+                    }
                     losses.push(SolidEdgeLossCode::SketchUnread.note(format!(
                         "profile object {profile_id:#x} of feature object {:#x} does not read: \
                          {reason}; no sketch is stated",

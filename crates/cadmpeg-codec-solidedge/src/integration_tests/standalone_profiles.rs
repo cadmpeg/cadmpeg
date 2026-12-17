@@ -123,3 +123,24 @@ fn navigator_profile_has_one_owner_when_a_function_also_names_it() {
         report.findings
     );
 }
+
+#[test]
+fn a_navigator_profile_whose_member_list_does_not_read_is_incomplete() {
+    let result = SolidEdgeCodec
+        .decode(
+            &mut Cursor::new(standalone_profile_document(8, 8)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let design = &result.ir().design;
+    assert!(design.sketches.is_empty());
+    assert_eq!(
+        design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "sketch.unread"));
+}
