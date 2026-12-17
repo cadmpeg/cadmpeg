@@ -397,6 +397,38 @@ fn a_fitted_helix_without_d4_keeps_its_height_and_turns() {
 }
 
 #[test]
+fn a_helix_copy_dimension_is_not_a_renamed_pitch() {
+    dressed(
+        ("Feature", "moHelix_c"),
+        &[("D3", "20mm"), ("D5", "10"), ("D7", "90°"), ("D3_1", "2mm")],
+        |_| Vec::new(),
+        |feature, id, typed| {
+            let message = unread(feature, typed);
+            assert!(
+                !message.contains("a renamed dimension of a helix"),
+                "{message}"
+            );
+            let Operation::Curve(curve) = &feature.definition.operation else {
+                panic!("expected curve")
+            };
+            let CurveDefinition::Helix(helix) = &curve.definition else {
+                panic!("expected helix")
+            };
+            assert!(matches!(
+                &helix.shape,
+                HelixShape::Helix {
+                    law: Some(HelixLaw::HeightTurns {
+                        height: Some(Dimension::Parameter(height)),
+                        turns: Some(Dimension::Parameter(turns)),
+                    }),
+                    ..
+                } if height == &id("D3") && turns == &id("D5")
+            ));
+        },
+    );
+}
+
+#[test]
 fn a_fitted_conical_helix_states_its_taper_along_the_advance() {
     use cadmpeg_ir::design::ops::swept::HelixTaper;
     use cadmpeg_ir::math::{Point3, Vector3};

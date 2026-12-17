@@ -5,7 +5,10 @@ pub(super) mod read;
 
 use super::component_paths::component_feature_precedes;
 use super::scalars::FeatureObjectNames;
-use super::selections::holds_short_component_source;
+use super::selections::{
+    compact_general_curve_ref_at, compact_profile_general_curve_ref_at,
+    component_profile_source_at, declared_general_curve_profile_prefix, short_component_source_at,
+};
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{Sketch, SketchEntity};
 use crate::design_read::spatial_sketches::SpatialSketchEntity;
@@ -44,6 +47,7 @@ fn bind_path(
     native: &str,
     lane: &FeatureInputLane,
     geometry: &mut Geometry<'_>,
+    classes: Option<&HashMap<u16, String>>,
 ) -> Option<(SweepPath, Vec<paths::Assumption>)> {
     match &producer.role {
         Role::Sketch(Some(sketch)) => {
@@ -52,7 +56,7 @@ fn bind_path(
                 .iter()
                 .find(|value| &value.id == sketch)?
                 .resolved_placement()?;
-            let read = paths::planar(lane, native)?;
+            let read = paths::planar(lane, native, classes)?;
             let assumed = assumptions(&read);
             let mut ids = Vec::with_capacity(read.curves.len());
             let mut pending = Vec::new();
@@ -178,14 +182,18 @@ fn same_curves<G: PartialEq>(
     }
 }
 
-fn agrees(
+fn agrees<'map>(
     producer: &Node,
     native: &str,
     first: &FeatureInputLane,
     other: &FeatureInputLane,
+    classes: &impl Fn(&str) -> Option<&'map HashMap<u16, String>>,
 ) -> bool {
     match producer.role {
-        Role::Sketch(_) => same_curves(paths::planar(first, native), paths::planar(other, native)),
+        Role::Sketch(_) => same_curves(
+            paths::planar(first, native, classes(first.id.as_str())),
+            paths::planar(other, native, classes(other.id.as_str())),
+        ),
         Role::SpatialSketch(_) => {
             same_curves(paths::spatial(first, native), paths::spatial(other, native))
         }
@@ -214,8 +222,8 @@ fn object_span(
     Some((start, end))
 }
 
-/// Whether a lane names a sketch of the sweep `record` through a component
-/// source record at the short-prefix placement.
+/// Whether a lane names a sketch of the sweep `record` through the component
+/// source of the section it uses, or of its path prefix, at prefix +41.
 fn short_source(
     record: &crate::records::Feature,
     histories: &[FeatureHistory],
@@ -224,9 +232,75 @@ fn short_source(
     lanes.iter().any(|lane| {
         let names = FeatureObjectNames::new(&lane.names);
         object_span(record, histories, lane, &names).is_some_and(|(start, end)| {
-            holds_short_component_source(&lane.native_payload, start, end)
+            let payload = &lane.native_payload[..end];
+            let path = read::path_prefix(lane, start, end)
+                .is_some_and(|prefix| short_component_source_at(payload, prefix));
+            let section = used_section_prefix(lane, start, end)
+                .is_some_and(|prefix| short_component_source_at(payload, prefix));
+            path || section
         })
     })
+}
+
+/// The child prefix of the one pre-contact section `lane` uses in
+/// `start..end`. Ambiguous offsets or sources use none.
+fn used_section_prefix(lane: &FeatureInputLane, start: usize, end: usize) -> Option<usize> {
+    let contact = lane
+        .classes
+        .iter()
+        .filter(|class| class.name == "moWireContact_c")
+        .filter_map(|class| usize::try_from(class.offset).ok())
+        .filter(|offset| (start..end).contains(offset))
+        .min()
+        .unwrap_or(end);
+    let scoped = lane.native_payload.get(..contact)?;
+    let mut seen_offset = None;
+    let mut seen_prefix = None;
+    let mut ambiguous = false;
+    let mut observe = |offset: usize, prefix: Option<usize>| {
+        if seen_offset.is_some_and(|existing| existing != offset) {
+            ambiguous = true;
+        } else {
+            seen_offset = Some(offset);
+        }
+        let Some(prefix) = prefix else {
+            return;
+        };
+        if seen_prefix.is_some_and(|existing| existing != prefix) {
+            ambiguous = true;
+        } else if seen_prefix.is_none() {
+            seen_prefix = Some(prefix);
+        }
+    };
+    for class in &lane.classes {
+        if class.name != "moGeneralCurveRef_w" {
+            continue;
+        }
+        let Ok(offset) = usize::try_from(class.offset) else {
+            continue;
+        };
+        if offset < start || offset >= contact {
+            continue;
+        }
+        let prefix = declared_general_curve_profile_prefix(scoped, offset)
+            .filter(|prefix| component_profile_source_at(scoped, *prefix).is_some());
+        observe(offset, prefix);
+    }
+    if let Some(scan_end) = contact.checked_sub(16) {
+        let scan_end = scan_end.min(scoped.len());
+        for offset in start..scan_end {
+            if compact_general_curve_ref_at(scoped, offset) {
+                observe(offset, None);
+            }
+            if compact_profile_general_curve_ref_at(scoped, offset) {
+                let prefix = offset.checked_add(6);
+                let resolved =
+                    prefix.filter(|prefix| component_profile_source_at(scoped, *prefix).is_some());
+                observe(offset, resolved);
+            }
+        }
+    }
+    (!ambiguous).then_some(seen_prefix).flatten()
 }
 
 /// The path operand each lane that holds `record` stores, and whether a lane
@@ -292,12 +366,13 @@ pub(crate) fn operands(
 
 /// Read the sweeps of `nodes`, adding to `geometry` the path curves that its
 /// sketches lack.
-pub(crate) fn sweeps(
+pub(crate) fn sweeps<'map>(
     nodes: &[Node],
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
     mut geometry: Geometry<'_>,
     losses: &mut Vec<LossNote>,
+    classes: &impl Fn(&str) -> Option<&'map HashMap<u16, String>>,
 ) -> HashMap<String, SweepPath> {
     let mut result = HashMap::new();
     let records = crate::records::HistoryFeatures::new(histories);
@@ -372,11 +447,17 @@ pub(crate) fn sweeps(
             if votes
                 .iter()
                 .skip(1)
-                .any(|(other, _)| !agrees(producer, native, lane, other))
+                .any(|(other, _)| !agrees(producer, native, lane, other, classes))
             {
                 return None;
             }
-            bind_path(producer, native, lane, &mut geometry)
+            bind_path(
+                producer,
+                native,
+                lane,
+                &mut geometry,
+                classes(lane.id.as_str()),
+            )
         });
         let (path, assumed) = resolved.unwrap_or_else(|| {
             losses.push(

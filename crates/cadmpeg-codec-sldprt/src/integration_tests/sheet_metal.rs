@@ -460,6 +460,23 @@ fn a_body_thickness_other_than_the_templates_keeps_the_base_flange_native() {
 
 #[test]
 fn a_body_thickness_equal_to_the_templates_does_not_mark_the_flange() {
-    let messages = wall_messages(&super::decode(sheet_part(0.0013, 0.0013)));
+    let decoded = super::decode(sheet_part(0.0013, 0.0013));
+    let flange = decoded
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Flange"))
+        .expect("the base flange is a design feature");
+    let messages = wall_messages(&decoded);
     assert!(messages.iter().all(|message| !message.contains("DR-1261")));
+    let attempted = messages
+        .iter()
+        .any(|message| message.contains(flange.id.as_str()));
+    assert!(
+        matches!(flange.definition.operation, FeatureOperation::SheetMetal(_))
+            || (matches!(flange.definition.operation, FeatureOperation::Native { .. })
+                && attempted),
+        "an equal thickness attempts the wall for a reason other than DR-1261: {messages:?}"
+    );
 }

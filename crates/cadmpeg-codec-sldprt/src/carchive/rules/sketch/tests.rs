@@ -3,7 +3,7 @@
 use super::super::super::reader::{Reader, V};
 use super::{
     core, cseh_tail, line, listed_point_follows, planetrailer, settings_zeros_behind, sketchextref,
-    tempaxis, Rel,
+    tempaxis, tempaxis_tail, Rel,
 };
 use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::M12345;
@@ -293,6 +293,49 @@ fn read_tail(bytes: &[u8]) -> Result<(Option<String>, usize), Stop> {
     };
     let name = items.get(1).and_then(V::as_str).map(str::to_owned);
     Ok((name, reader.p))
+}
+
+/// A handle tail whose named block holds two u32 in place of its two i32 `-12345`, `version` and
+/// `zeros` zero bytes before the name `e`.
+fn worded_handle_tail(version: u32, zeros: usize) -> Vec<u8> {
+    let mut bytes = vec![0; 28];
+    bytes.extend_from_slice(&[1, 0, 0, 0, 2, 0, 0, 0]);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&version.to_le_bytes());
+    bytes.resize(bytes.len() + zeros, 0);
+    bytes.extend(cstring("e"));
+    bytes
+}
+
+/// [`read_tail`] in a file of `swVersion` `file_version`.
+fn read_tail_at(bytes: &[u8], file_version: u32) -> Result<(Option<String>, usize), Stop> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(file_version));
+    let tail = cseh_tail(&mut reader, false)?;
+    let V::List(items) = tail else {
+        panic!("a list");
+    };
+    let name = items.get(1).and_then(V::as_str).map(str::to_owned);
+    Ok((name, reader.p))
+}
+
+#[test]
+fn a_worded_handle_tail_below_9000_reads_ten_zero_bytes_before_its_name() {
+    for file_version in [5000, 7000, 8000] {
+        let bytes = worded_handle_tail(4400, 10);
+        assert_eq!(
+            read_tail_at(&bytes, file_version),
+            Ok((Some("e".to_owned()), bytes.len())),
+            "{file_version}"
+        );
+    }
+    let bytes = worded_handle_tail(9000, 18);
+    assert_eq!(
+        read_tail_at(&bytes, 9000),
+        Ok((Some("e".to_owned()), bytes.len()))
+    );
 }
 
 #[test]
@@ -826,6 +869,59 @@ fn a_vertex_with_a_name_ends_its_handle_block_at_the_name() {
 }
 
 #[test]
+fn a_vertex_with_a_name_before_9000_writes_ten_zero_bytes_after_the_version() {
+    for (file_version, version) in [
+        (4700, 4400),
+        (5000, 5000),
+        (6000, 4400),
+        (7000, 7000),
+        (8000, 8000),
+    ] {
+        let bytes = external_vertex(file_version, 4, version, 10);
+        assert_eq!(
+            read_external_vertex(&bytes, file_version),
+            Ok((Some("v".to_owned()), bytes.len())),
+            "{file_version}"
+        );
+    }
+}
+
+#[test]
+fn a_vertex_with_a_name_reads_ten_zero_bytes_after_the_version_only_before_9000() {
+    let named = |bytes: &[u8], version| {
+        read_external_vertex(bytes, version) == Ok((Some("v".to_owned()), bytes.len()))
+    };
+    assert!(!named(&external_vertex(9000, 4, 9000, 10), 9000));
+    assert!(!named(&external_vertex(7000, 4, 7000, 9), 7000));
+}
+
+/// [`external_vertex`] with two other u32 in place of its two i32 `-12345`.
+fn external_vertex_with_words(file_version: u32, version: u32, tail_zeros: usize) -> Vec<u8> {
+    let mut bytes = external_vertex(file_version, 4, version, tail_zeros);
+    let at = bytes
+        .windows(8)
+        .position(|window| window == &M12345[..8])
+        .expect("sentinels");
+    bytes[at..at + 8].copy_from_slice(&[1, 0, 0, 0, 2, 0, 0, 0]);
+    bytes
+}
+
+#[test]
+fn a_named_vertex_block_with_two_words_below_9000_writes_ten_zero_bytes_after_the_version() {
+    let named = |bytes: &[u8], version| {
+        read_external_vertex(bytes, version) == Ok((Some("v".to_owned()), bytes.len()))
+    };
+    for version in [5000, 7000, 8000] {
+        assert!(
+            named(&external_vertex_with_words(version, 4400, 10), version),
+            "{version}"
+        );
+    }
+    assert!(named(&external_vertex_with_words(9000, 9000, 18), 9000));
+    assert!(!named(&external_vertex_with_words(9000, 9000, 10), 9000));
+}
+
+#[test]
 fn a_vertex_with_a_name_before_10000_holds_its_handle_block_four_bytes_nearer() {
     for version in [0, 4400, 9000] {
         let bytes = external_vertex(9000, 4, version, 18);
@@ -997,6 +1093,45 @@ fn a_temporary_axis_with_two_handle_words_before_9000_holds_eight_zero_bytes() {
     assert_ne!(read_temp_axis(&wide, 8000), Ok(wide.len()));
     let narrow = temp_axis(&handle_pair_block(0x1f40, 8), 7);
     assert!(matches!(read_temp_axis(&narrow, 9000), Err(Stop::Bad(_))));
+}
+
+#[test]
+fn a_temporary_axis_tail_below_9000_can_be_eight_zero_bytes() {
+    for point_x in [0.25, 0.0] {
+        a_temporary_axis_tail_of_eight_zero_bytes_reads_with(point_x);
+    }
+}
+
+/// Eight zero bytes, an axis through (`point_x`, 0.5, 0) with a scalar and the unit direction
+/// (0, 0, 1), seven zero bytes and the name `n`, read by [`tempaxis_tail`] at 7000, 8000 and 9000.
+fn a_temporary_axis_tail_of_eight_zero_bytes_reads_with(point_x: f64) {
+    let mut bytes = vec![0; 8];
+    put_f64s(&mut bytes, &[point_x, 0.5, 0.0, 1.5, 0.0, 0.0, 1.0]);
+    bytes.extend([0; 7]);
+    bytes.extend(cstring("n"));
+    let read = |version| {
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(version));
+        tempaxis_tail(&mut reader, "tail").map(|()| reader.p)
+    };
+    assert_eq!(read(7000), Ok(8), "{point_x}");
+    assert_eq!(read(8000), Ok(8), "{point_x}");
+    assert_ne!(read(9000), Ok(8), "{point_x}");
+}
+
+#[test]
+fn a_temporary_axis_tail_below_9000_needs_a_unit_direction_and_a_name() {
+    let mut bytes = vec![0; 8];
+    put_f64s(&mut bytes, &[0.25, 0.5, 0.0, 1.5, 0.0, 0.5, 0.5]);
+    bytes.extend([0; 7]);
+    bytes.extend(cstring("n"));
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(7000));
+    assert!(tempaxis_tail(&mut reader, "tail").is_err());
 }
 
 #[test]

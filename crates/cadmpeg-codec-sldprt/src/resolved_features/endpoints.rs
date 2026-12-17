@@ -4203,13 +4203,14 @@ fn compact_legacy_96_profile_roster_curve_uses_complete_roster(
 }
 
 fn packed_legacy_curve_endpoint_indices(payload: &[u8], offset: usize) -> Option<[u32; 2]> {
-    // Value 0, role 1, selector byte 05 is a helper, not a roster curve.
+    // Selector byte 05 is a helper of the 48-byte head for every native value
+    // this body admits. Its endpoint words are not coordinate-roster ordinals.
     let code = marker_native_code(payload, offset)?;
     let role = marker_profile_curve_role(payload, offset)?;
     if !packed_legacy_marker_body(payload, offset)
         || !matches!(code, 0..=2)
         || !matches!(role, 1 | 2)
-        || (code == 0 && role == 1 && payload.get(offset + 29) == Some(&5u8))
+        || payload.get(offset + 29) == Some(&5u8)
         || payload.get(offset + 52..offset + 56) != Some(&1u32.to_le_bytes())
         || payload.get(offset + 56..offset + 64) != Some(&(-1.0f64).to_le_bytes())
     {

@@ -2509,6 +2509,25 @@ Parsed by:
 | 22 | 4 | `third` | `u32` | little | spec | a u32 in place of the u16 (its high half is zero) |
 | 26 | 4 | `last` | `u32` | little | spec | and the last u32 |
 
+## `compact_plane_box_lead_before_9000`
+
+Spec §Sketch objects · layout: byte offsets · size: 46 B
+
+The bytes of a `moCompRefPlane_c` from the end of its time stamp to its box in a file whose `swVersion` is below 9000.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 30 | 8 | `sentinels` | `bytes[8]` | little | spec | two i32 `-12345` at +30 · value `[199, 207, 255, 255, 199, 207, 255, 255]` |
+| 38 | 4 | `zero` | `u32` | little | spec | u32 `0` at +38 · value `0` |
+| 42 | 4 | `version` | `u32` | little | spec | the version at +42 |
+
+Unstated regions:
+
+- `0..30` (30 B): The handle block's fields before its `-12345` words.
+
 ## `sketch_dimension_tail_before_8000`
 
 Spec §Sketch objects · layout: byte offsets · size: 10 B
@@ -2520,7 +2539,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 6 | `ones` | `bytes[6]` | little | spec | u16 `1` three times · value `[1, 0, 1, 0, 1, 0]` |
+| 0 | 6 | `words` | `bytes[6]` | little | spec | three little-endian u16 values, each `1`, `2` or `3` |
 | 6 | 4 | `zero` | `u32` | little | spec | and u32 `0` · value `0` |
 
 ## `scale_tail`
@@ -4258,12 +4277,13 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 8 | `handles` | `bytes[8]` | little | spec | handle pair `c7 cf ff ff c7 cf ff ff` |
+| 8 | 4 | `zero_at_8` | `u32` | little | spec | the u32 at +8 is zero · value `0` |
+| 12 | 4 | `version_word` | `u32` | little | spec | a version word or a zero word |
 | 16 | 32 | `bounds` | `f64[4]` | little | spec | four f64 bounds `[-1,+1,+1,-1]` at +16 |
 | 72 | 24 | `pull_direction` | `f64[3]` | little | spec | signed unit normal at +72 |
 
 Unstated regions:
 
-- `8..16` (8 B): A zero u32 and a version word or a zero word. The pull does not use these bytes.
 - `48..72` (24 B): Bytes between the bounds and the normal. The pull does not use them.
 
 ## `draft_pull_normal_at_28`
@@ -4276,12 +4296,15 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 8 | `handles` | `bytes[8]` | little | spec | handle pair `c7 cf ff ff c7 cf ff ff` |
+| 8 | 4 | `zero_at_8` | `u32` | little | spec | the u32 at +8 is zero · value `0` |
+| 12 | 4 | `version_word` | `u32` | little | spec | a version word or a zero word |
+| 16 | 4 | `extra_zero` | `u32` | little | spec | the extra u32 at +16 is zero · value `0` |
+| 20 | 8 | `pad` | `bytes[8]` | little | spec | the eight bytes at +20 are zero · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
 | 28 | 32 | `bounds` | `f64[4]` | little | spec | four f64 bounds `[-1,+1,+1,-1]` at +28 |
 | 84 | 24 | `pull_direction` | `f64[3]` | little | spec | signed unit normal at +84 |
 
 Unstated regions:
 
-- `8..28` (20 B): A zero u32, a version word or a zero word, one extra zero u32, and an eight-byte pad. The pull does not use these bytes.
 - `60..84` (24 B): Bytes between the bounds and the normal. The pull does not use them.
 
 ## `compact_line_reference_terminated_eight`
@@ -5695,6 +5718,27 @@ Parsed by:
 | 5 | 5 | `lead_zeros` | `bytes[5]` | little | spec | `00 00 01 00 00`, five zero bytes |
 | 10 | 2 | `token` | `u16` | little | spec | five zero bytes, a little-endian u16, fourteen zero bytes |
 | 12 | 14 | `zeros` | `bytes[14]` | little | spec | a little-endian u16, fourteen zero bytes |
+
+## `named_two_sentinel_sketch_handle_before_9000`
+
+Spec §Sketch objects · layout: byte offsets · size: 42 B
+
+The handle block of a vertex with a name after its six zero bytes, in a file whose `swVersion` is below 9000; the name's string marker follows the block.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 16 | 4 | `first_sentinel` | `i32` | little | spec | the two i32 `-12345` stand 16 bytes into it · value `-12345` |
+| 20 | 4 | `second_sentinel` | `i32` | little | spec | the two i32 `-12345` stand 16 bytes into it · value `-12345` |
+| 24 | 4 | `reserved` | `u32` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word · value `0` |
+| 28 | 4 | `version` | `u32` | little | spec | The version word can be zero |
+| 32 | 10 | `tail` | `bytes[10]` | little | spec | the version word is followed by ten zero bytes in place of eighteen |
+
+Unstated regions:
+
+- `0..16` (16 B): Native handle fields.
 
 ## `named_two_sentinel_sketch_handle`
 
