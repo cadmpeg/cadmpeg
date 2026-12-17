@@ -94,6 +94,23 @@ fn edge_set(edges: OrderedSelection, size: Option<FilletSize>) -> FilletSet {
     }
 }
 
+/// The size that a fillet of one radius states and the decoder does not read.
+const FILLET_RADIUS: &str = "the radius of a fillet";
+
+/// The size that a variable-radius fillet states and the decoder does not
+/// read: a radius and a place for each of its controls.
+const VARIABLE_FILLET_LAW: &str = "the radius at each control of a variable-radius fillet";
+
+/// Charge the size of `reader`'s fillet that the decoder does not read.
+fn unread_size(reader: &mut Reader<'_>) {
+    let operand = if variable_fillet(reader.record) {
+        VARIABLE_FILLET_LAW
+    } else {
+        FILLET_RADIUS
+    };
+    reader.unread(operand);
+}
+
 /// The radius of a fillet of one radius: its one dimension, or the first of
 /// several, of which the others are unread.
 fn radius(reader: &mut Reader<'_>) -> Option<FilletSize> {
@@ -107,7 +124,7 @@ fn radius(reader: &mut Reader<'_>) -> Option<FilletSize> {
         .and_then(|name| reader.named_size(name, &LENGTH, PositiveLength::new))
         .map(FilletSize::Radius);
     if radius.is_none() {
-        reader.unread("the radius of a fillet");
+        unread_size(reader);
     }
     radius
 }
@@ -125,7 +142,7 @@ fn variable_sets(reader: &mut Reader<'_>, stored: &StoredEdges<'_>) -> Vec<Fille
             .map(|station| value_station(reader, station))
             .collect::<Option<Vec<_>>>();
         if points.is_none() {
-            reader.unread("the radius of a fillet");
+            unread_size(reader);
         }
         let size = points.map(|points| {
             FilletSize::Variable(Stations {
