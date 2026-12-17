@@ -341,6 +341,7 @@ fn apply(input: &mut Input) -> Vec<LossNote> {
             spatial_entities: &mut input.spatial_entities,
         },
         &mut losses,
+        &|_| None,
     );
     losses
 }
@@ -401,6 +402,7 @@ fn resolved_paths_return_exact_curve_ids() {
                 spatial_entities: &mut input.spatial_entities,
             },
             &mut losses,
+            &|_| None,
         );
         match paths.get("sweep").unwrap() {
             SweepPath::Planar(ids) if !spatial => assert_eq!(ids.len(), 3),
@@ -491,6 +493,7 @@ fn configuration_geometry_must_agree_before_global_path_binding() {
             spatial_entities: &mut input.spatial_entities,
         },
         &mut losses,
+        &|_| None,
     );
     assert!(input.spatial_entities.is_empty());
     assert!(charged(&losses, SldprtLossCode::FeatureSweepPathRetained));
@@ -623,7 +626,7 @@ fn an_unframed_spatial_trailer_line_charges_the_roster_assumption() {
 #[test]
 fn a_represented_path_curve_keeps_its_model_identity() {
     let mut input = input(false, false);
-    let first = paths::planar(&input.lane, "source")
+    let first = paths::planar(&input.lane, "source", None)
         .unwrap()
         .curves
         .remove(0);
@@ -635,4 +638,98 @@ fn a_represented_path_curve_keeps_its_model_identity() {
     apply(&mut input);
     assert_eq!(input.entities.len(), 3);
     assert_eq!(input.entities[0].id(), &id);
+}
+
+/// A component source at prefix +41 charges only when that prefix is the
+/// section the sweep uses or its path prefix. Another short child in the
+/// same span does not.
+#[test]
+fn a_short_source_charges_only_the_used_section_or_path_prefix() {
+    fn source(bytes: &mut Vec<u8>, short: bool) -> usize {
+        let prefix = bytes.len();
+        bytes.extend_from_slice(&0x80d4u16.to_le_bytes());
+        bytes.push(0x02);
+        bytes.extend_from_slice(&[0; 7]);
+        bytes.resize(prefix + if short { 41 } else { 45 }, 0);
+        bytes.extend_from_slice(&166u32.to_le_bytes());
+        bytes.extend_from_slice(&0x52f8_dda9u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 8]);
+        bytes.extend_from_slice(&0x65u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+        bytes.extend_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(&4400u32.to_le_bytes());
+        prefix
+    }
+    let sweep = native("sweep", 31, "moSweep_c");
+    let history = FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![sweep.clone()],
+    };
+    let lane_with = |section_short: bool, path_short: Option<bool>| {
+        let mut bytes = Vec::new();
+        source(&mut bytes, !section_short && path_short != Some(true));
+        let curve = class(&mut bytes, "moGeneralCurveRef_w");
+        class(&mut bytes, "moCompProfile_c");
+        source(&mut bytes, section_short);
+        let mut classes = vec![FeatureInputClass {
+            id: "section".into(),
+            parent: "lane".into(),
+            ordinal: 0,
+            offset: u64::try_from(curve).unwrap(),
+            name: "moGeneralCurveRef_w".into(),
+        }];
+        if let Some(short) = path_short {
+            let contact = class(&mut bytes, "moWireContact_c");
+            for value in [0.0f64, 0.0, 1.0] {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            for value in [0u32, 1, u32::MAX] {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            bytes.extend_from_slice(&2u16.to_le_bytes());
+            for value in [0.0f64, 0.0, -1.0] {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            class(&mut bytes, "moGeneralCurveRef_w");
+            class(&mut bytes, "moCompProfile_c");
+            source(&mut bytes, short);
+            classes.push(FeatureInputClass {
+                id: "contact".into(),
+                parent: "lane".into(),
+                ordinal: 1,
+                offset: u64::try_from(contact).unwrap(),
+                name: "moWireContact_c".into(),
+            });
+        }
+        let mut lane = lane(bytes);
+        lane.classes = classes;
+        lane.names.push(FeatureInputName {
+            id: "sweep".into(),
+            parent: lane.id.clone(),
+            ordinal: 0,
+            offset: 0,
+            object_id: ObjectId::from_value(31),
+            value: "sweep".into(),
+        });
+        lane
+    };
+    let charged = |lane: FeatureInputLane| {
+        short_source(
+            &history.features[0],
+            std::slice::from_ref(&history),
+            &[lane],
+        )
+    };
+    assert!(!charged(lane_with(false, None)));
+    assert!(charged(lane_with(true, None)));
+    assert!(!charged(lane_with(false, Some(false))));
+    assert!(charged(lane_with(false, Some(true))));
 }

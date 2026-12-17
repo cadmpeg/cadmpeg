@@ -713,6 +713,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
                 spatial_entities: &mut read.spatial_sketch_entities,
             },
             &mut losses,
+            &|lane| exact.known_tags(lane),
         );
         read.configuration_sweep_paths
             .insert(configuration_id.clone(), sweep_paths);

@@ -505,6 +505,21 @@ const PLANE_GEOM_BLOB_TAIL_REACH: usize = 1024;
 
 /// Whether a plane geometry's point form stands at `at`: three f64, two non-zero f64, 24 zero
 /// bytes and the next object.
+/// The zero bytes a two-sentinel handle block writes after its version from `swVersion` 9000.
+const PLANE_GEOM_VERSION_GAP: usize = 8;
+
+/// Whether the values after a plane geometry's handle block start at `at`: a point, a box-form
+/// plane or a compressed curve body.
+fn plane_geom_values_at(r: &Reader<'_>, at: usize) -> bool {
+    plane_geom_point_at(r, at)
+        || sketch::box_plane_at(r, at).unwrap_or(false)
+        || (0..=PLANE_GEOM_BLOB_LEAD).any(|z| {
+            isblob(r, at + z).unwrap_or(false)
+                && r.byte(at + z + BLOB_ZLIB_HEADER_AT)
+                    .is_ok_and(|b| b == ZLIB_HEADER)
+        })
+}
+
 pub(crate) fn plane_geom_point_at(r: &Reader<'_>, at: usize) -> bool {
     let point_end = at + 8 * PLANE_GEOM_POINT_VALUES;
     r.pf64(point_end).is_ok_and(|a| a != 0.0)
@@ -576,7 +591,15 @@ pub(crate) fn planegeom(r: &mut Reader<'_>) -> Res<V> {
         if two_handle_at(r, r.p) {
             r.skip(TWO_HANDLE_RUN);
             r.u32()?;
-            r.expect_zeros(8, "plane geom 8 zero after the version")?;
+            if !sketch::before_handle_gap(r) {
+                r.expect_zeros(8, "plane geom 8 zero after the version")?;
+            } else if r.zeros(r.p, PLANE_GEOM_VERSION_GAP)
+                && plane_geom_values_at(r, r.p + PLANE_GEOM_VERSION_GAP)
+                && !plane_geom_values_at(r, r.p)
+            {
+                // Before 9000 the eight zero bytes stand only where the values follow them.
+                r.skip(PLANE_GEOM_VERSION_GAP);
+            }
         } else if short_shaped {
             // The shorter handle block: two i32 `-12345`, u32 `0`, the version word and eight zero bytes.
             r.skip(short_handle::LEN);

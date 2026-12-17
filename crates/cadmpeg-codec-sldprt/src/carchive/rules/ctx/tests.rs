@@ -183,10 +183,15 @@ fn ext_feature_bytes(byte_and_string: bool, last: u32) -> Vec<u8> {
 /// Reads the `moExtFeature_c` object at the start of `bytes`; returns its
 /// last word and where the read ended.
 fn read_ext_feature(bytes: &[u8]) -> Result<(i64, usize), Stop> {
+    read_ext_feature_of(bytes, 11000)
+}
+
+/// [`read_ext_feature`] in a file of swVersion `version`.
+fn read_ext_feature_of(bytes: &[u8], version: u32) -> Result<(i64, usize), Stop> {
     let arena = DecodeArena::new();
     let (ctx, _root) =
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(11000));
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
     let object = extfeature(&mut reader)?;
     let last = object.get("b0").as_int().expect("a word");
     Ok((last, reader.p))
@@ -231,6 +236,35 @@ fn a_two_string_ext_feature_requires_the_minus_one_sentinel() {
     let sentinel = 4 + 3 + 4 + cstring("a").len() + cstring("").len();
     bytes[sentinel..sentinel + 4].copy_from_slice(&5_u32.to_le_bytes());
     assert!(matches!(read_ext_feature(&bytes), Err(Stop::Bad(_))));
+}
+
+/// [`two_string_ext_feature`] without its second, empty string.
+fn one_string_ext_feature(last: u32) -> Vec<u8> {
+    let mut bytes = two_string_ext_feature(last);
+    let second = 4 + 3 + 4 + cstring("a").len();
+    drop(bytes.drain(second..second + cstring("").len()));
+    bytes
+}
+
+#[test]
+fn an_ext_feature_below_9000_can_end_its_string_fields_at_the_first_value() {
+    let bytes = one_string_ext_feature(19);
+    for version in [4700, 5000, 6000, 7000, 8000] {
+        assert_eq!(
+            read_ext_feature_of(&bytes, version),
+            Ok((19, bytes.len())),
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn a_one_string_ext_feature_from_9000_stops() {
+    let bytes = one_string_ext_feature(19);
+    assert!(matches!(
+        read_ext_feature_of(&bytes, 9000),
+        Err(Stop::Bad(_))
+    ));
 }
 
 /// The head of a `moContextChainComponent_c` body: u16 `2`, null chain and component pointers, u16

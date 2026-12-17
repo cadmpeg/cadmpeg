@@ -185,7 +185,7 @@ fn a_9000_up_to_surface_end_reads_its_short_tail_to_the_from_end_specification()
 
 #[test]
 fn a_9000_short_tail_that_leaves_no_block_or_object_is_refused() {
-    for (flag, trailing) in [(2, 4), (1, 3), (1, 5), (2, 8)] {
+    for (flag, trailing) in [(2, 4), (1, 3), (1, 5), (2, 8), (0, 8), (1, 8)] {
         let (bytes, _, _) = surface_end(1, flag, trailing);
         let (result, _) = read_endspec(&bytes, 9000);
         assert!(
