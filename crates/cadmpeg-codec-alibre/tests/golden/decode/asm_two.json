@@ -4226,7 +4226,7 @@
     },
     "tolerances": {
       "angular": 1e-10,
-      "linear": 1e-6
+      "linear": 9.999999999999999e-6
     },
     "units": {
       "angle": "radian",
@@ -4351,18 +4351,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "assembly.member-tolerance-unmerged",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component asm_box: states the document tolerances linear 0.000009999999999999999 mm and angular 0.0000000001 rad; the assembly keeps linear 0.000001 mm and angular 0.0000000001 rad",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "assembly.member-design-unmerged",
             "kind": "assembly_components_external",
             "namespace": "alibre"
@@ -4441,18 +4429,6 @@
           }
         },
         "message": "component asm_cylinder: document profile, measurement format, font, hatch, configuration, and version records are not mapped",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.member-tolerance-unmerged",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component asm_cylinder: states the document tolerances linear 0.000009999999999999999 mm and angular 0.0000000001 rad; the assembly keeps linear 0.000001 mm and angular 0.0000000001 rad",
         "severity": "warning"
       },
       {
@@ -5481,7 +5457,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "136f200f2c7e5d7cbc0756c01da00240aea22dce14271cd9af81b917be00eb1d",
+    "content_digest": "f32f2bf88ebc40f0d8138a1b0df858332e5c9396fa7ee8ad203fd0ee73e65762",
     "decode_digest": "30c1986989047bfb06a16990a47ebcc6add85ae072d668e9955567e65c7be860",
     "file_digests": {},
     "retained_records": {},
