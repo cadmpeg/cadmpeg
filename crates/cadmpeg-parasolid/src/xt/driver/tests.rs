@@ -600,6 +600,19 @@ fn blend_boundaries_extract_both_exact_rational_cache_rows() {
         assert!(owner_only.losses.primary[0]
             .to_string()
             .contains("no emitted geometry that uses it"));
+        let mut carrier_only = blend_boundary_decode(geometry.clone(), boundary);
+        add_blend_boundary_consumer(&mut carrier_only);
+        carrier_only.ir.geometry.edges.clear();
+        carrier_only.ir.geometry.curves.remove(0);
+        let original = carrier_only.ir.geometry.curves.clone();
+        with_decode_context(|ctx| super::complete_blend_boundaries(ctx, &mut carrier_only))
+            .unwrap();
+        assert_eq!(carrier_only.ir.geometry.curves, original);
+        assert_eq!(carrier_only.stats.counts.nurbs_curves, 0);
+        assert_eq!(
+            carrier_only.losses.primary[0].to_string(),
+            owner_only.losses.primary[0].to_string()
+        );
         let mut decoded = blend_boundary_decode(geometry, boundary);
         add_blend_boundary_consumer(&mut decoded);
         with_decode_context(|ctx| super::complete_blend_boundaries(ctx, &mut decoded)).unwrap();

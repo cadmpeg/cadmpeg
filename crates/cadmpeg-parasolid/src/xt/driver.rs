@@ -1248,13 +1248,34 @@ pub fn complete_blend_boundaries(
         return Ok(());
     }
     let mut consumers = BTreeSet::new();
-    decode
-        .ir
-        .geometry
-        .visit_identity_references(ctx, &mut |id| {
-            consumers.insert(id.to_owned());
-            Ok(())
-        })?;
+    let mut collect = |id: &str| {
+        consumers.insert(id.to_owned());
+        Ok(())
+    };
+    let geometry = &decode.ir.geometry;
+    geometry
+        .edges
+        .visit_identity_references(ctx, &mut collect)?;
+    geometry
+        .coedges
+        .visit_identity_references(ctx, &mut collect)?;
+    geometry
+        .pcurves
+        .visit_identity_references(ctx, &mut collect)?;
+    geometry
+        .surfaces
+        .visit_identity_references(ctx, &mut collect)?;
+    geometry
+        .procedural_curves
+        .visit_identity_references(ctx, &mut collect)?;
+    geometry
+        .procedural_surfaces
+        .visit_identity_references(ctx, &mut collect)?;
+    for curve in &geometry.curves {
+        curve
+            .geometry
+            .visit_identity_references(ctx, &mut collect)?;
+    }
     let surfaces: BTreeMap<_, _> = decode
         .ir
         .geometry
