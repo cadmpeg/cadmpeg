@@ -20,7 +20,8 @@ Release run, and does the one thing that moves the release forward:
   an issue labelled release-failure that says what failed, assigned to the
   login in $ASSIGNEE. Retries continue while it is open, and it closes itself
   when the release finishes. Closing it by hand stops the retries. Deleting the
-  tag also stops them, because only the newest release tag is followed.
+  tag also stops them, because only the newest release tag is followed; the
+  issue of a tag that is no longer the newest is closed.
 
 ``--dry-run`` reads GitHub and prints the decision without acting on it.
 """
@@ -40,8 +41,11 @@ from cut_release import ReleaseError, gh_api, latest_release_run, next_patch, re
 
 LABEL = "release-failure"
 ISSUE_TITLE = "Release {tag} needs attention"
+ISSUE_TITLE_RE = re.compile(r"^Release (\S+) needs attention$")
 # Job conclusions that a re-run of failed jobs runs again.
 FAILED = {"failure", "cancelled", "timed_out", "startup_failure"}
+# Job statuses before a runner picks the job up.
+WAITING = {"queued", "waiting", "pending", "requested"}
 
 
 @dataclass(frozen=True)
@@ -60,6 +64,9 @@ class Policy:
     # Longer than any job takes: a macOS build takes about two hours.
     build_limit: timedelta = timedelta(hours=5)
     job_limit: timedelta = timedelta(hours=3)
+    # A job still waiting for a runner after this long will not get one.
+    # GitHub itself cancels a hosted job it cannot place within about 15 minutes.
+    queue_limit: timedelta = timedelta(hours=3)
     # A pushed tag starts its Release run within seconds; allow this long.
     start_wait: timedelta = timedelta(minutes=3)
 
@@ -96,9 +103,14 @@ def span(delta: timedelta) -> str:
 def stall_reason(run: dict, jobs: list[dict], now: datetime, policy: Policy) -> str | None:
     """Why an open run will not finish by itself, or None while it is still moving."""
     for job in jobs:
+        name = job.get("name", "?")
+        if job.get("status") in WAITING:
+            queued = parse_time(job.get("created_at") or job.get("started_at"))
+            if queued and now - queued > policy.queue_limit:
+                return f"`{name}` has waited {span(now - queued)} for a runner"
+            continue
         if job.get("status") != "in_progress":
             continue
-        name = job.get("name", "?")
         started = parse_time(job.get("started_at"))
         limit = policy.build_limit if name.startswith("build-") else policy.job_limit
         if started and now - started > limit:
@@ -109,7 +121,11 @@ def stall_reason(run: dict, jobs: list[dict], now: datetime, policy: Policy) -> 
         last = latest([started, *(parse_time(step.get(key)) for step in steps for key in ("started_at", "completed_at"))])
         if last and now - last > policy.idle_limit:
             return f"`{name}` has had no step running since {last:%H:%M} UTC, so its runner is gone"
-    if jobs and all(job.get("status") == "completed" for job in jobs):
+    if not jobs:
+        opened = parse_time(run.get("run_started_at") or run.get("created_at"))
+        if opened and now - opened > policy.queue_limit:
+            return f"the run has started no job in {span(now - opened)}"
+    elif all(job.get("status") == "completed" for job in jobs):
         # A re-run lists the jobs it carried over as completed before its own
         # jobs start, so the attempt's start counts as activity too.
         last = latest([parse_time(run.get("run_started_at")), *(parse_time(job.get("completed_at")) for job in jobs)])
@@ -185,8 +201,8 @@ class GitHub:
     def get(self, path: str) -> object:
         return gh_api(f"repos/{self.repo}/{path}")
 
-    def post(self, path: str, body: dict | None = None) -> object:
-        return gh_api(f"repos/{self.repo}/{path}", "POST", body)
+    def post(self, path: str, body: dict | None = None, retry: bool = True) -> object:
+        return gh_api(f"repos/{self.repo}/{path}", "POST", body, retry)
 
     def patch(self, path: str, body: dict) -> object:
         return gh_api(f"repos/{self.repo}/{path}", "PATCH", body)
@@ -216,7 +232,10 @@ class GitHub:
         for job in jobs:
             if job.get("conclusion") not in FAILED:
                 continue
-            notes = self.get(f"check-runs/{job['id']}/annotations")
+            try:
+                notes = self.get(f"check-runs/{job['id']}/annotations")
+            except ReleaseError:
+                notes = []  # the issue still names the job and links its log
             errors = [
                 re.sub(r"\s+", " ", note.get("message", "")).strip()[:300]
                 for note in notes if note.get("annotation_level") == "failure"
@@ -225,9 +244,17 @@ class GitHub:
             lines.append(f"- `{job.get('name')}` ({job.get('html_url')}): {detail}")
         return lines
 
-    def find_issue(self, title: str) -> dict | None:
+    def release_issues(self) -> list[dict]:
+        """Issues this script filed, newest first."""
         issues = self.get(f"issues?labels={LABEL}&state=all&sort=created&direction=desc&per_page=100")
-        return next((issue for issue in issues if issue.get("title") == title and "pull_request" not in issue), None)
+        return [issue for issue in issues if "pull_request" not in issue and ISSUE_TITLE_RE.match(issue.get("title", ""))]
+
+    def comment(self, number: int, body: str) -> None:
+        """Best effort: a lost comment is better than a repeated one."""
+        try:
+            self.post(f"issues/{number}/comments", {"body": body}, retry=False)
+        except ReleaseError as error:
+            print(f"::warning::could not comment on issue {number}: {error}")
 
     def open_issue(self, title: str, body: str, assignee: str) -> dict:
         try:
@@ -236,24 +263,26 @@ class GitHub:
             if "HTTP 422" not in str(error):  # 422: the label exists
                 raise
         issue = {"title": title, "body": body, "labels": [LABEL]}
+        # Not retried: a timeout can hide a created issue, and the next pass
+        # finds an issue that exists or files one that does not.
         if assignee:
             try:
-                return self.post("issues", {**issue, "assignees": [assignee]})
+                return self.post("issues", {**issue, "assignees": [assignee]}, retry=False)
             except ReleaseError as error:
                 if "HTTP 422" not in str(error):  # 422: not an assignable login
                     raise
                 print(f"::warning::could not assign the issue to {assignee}: {error}")
-        return self.post("issues", issue)
+        return self.post("issues", issue, retry=False)
 
     def rerun(self, run: dict, jobs: list[dict]) -> str:
         try:
             self.post(f"actions/runs/{run['id']}/rerun-failed-jobs")
             return "re-ran its failed jobs"
         except ReleaseError:
-            # GitHub has refused to re-run the failed jobs of a cancelled run;
-            # one job can still be re-run on its own.
+            # GitHub has refused to re-run the failed jobs of a cancelled run.
+            # One job can still be re-run on its own; later passes re-run the rest.
             failed = [job for job in jobs if job.get("conclusion") in FAILED]
-            if len(failed) != 1:
+            if not failed:
                 raise
             self.post(f"actions/jobs/{failed[0]['id']}/rerun")
             return f"re-ran `{failed[0]['name']}`"
@@ -297,10 +326,24 @@ def finish(
         summary.append(f"- Release run: {run.get('html_url')} (attempt {run.get('run_attempt')})")
 
     title = ISSUE_TITLE.format(tag=tag)
-    issue = github.find_issue(title)
-    if issue and issue.get("state") == "closed" and decision.kind != "done":
-        summary.append(f"- {issue.get('html_url')} was closed by hand, so {tag} is left alone: {decision.reason}")
-        return summary
+    issues = github.release_issues()
+    for stale in issues:
+        if stale.get("state") == "open" and stale.get("title") != title:
+            # Its tag was deleted or a newer release was cut; nothing follows it now.
+            if dry_run:
+                summary.append(f"- dry run: would close {stale.get('html_url')}")
+                continue
+            github.patch(f"issues/{stale['number']}", {"state": "closed", "state_reason": "not_planned"})
+            github.comment(stale["number"], f"No longer followed: {tag} is now the newest release tag.")
+            summary.append(f"- Closed {stale.get('html_url')}, which is about an older tag")
+    issue = next((candidate for candidate in issues if candidate.get("title") == title), None)
+    if issue and issue.get("state") == "closed":
+        closed = parse_time(issue.get("closed_at"))
+        started = parse_time(run.get("created_at")) if run else None
+        if decision.kind != "done" and (started is None or (closed and closed > started)):
+            summary.append(f"- {issue.get('html_url')} was closed by hand, so {tag} is left alone: {decision.reason}")
+            return summary
+        issue = None  # closed before this run began: it belongs to an earlier try at this tag
 
     if decision.kind == "rerun":
         if dry_run:
@@ -326,9 +369,9 @@ def finish(
     attempt = int(run.get("run_attempt") or 1) if run else 0
     if decision.kind == "done":
         if issue and issue.get("state") == "open" and not dry_run:
-            released = f"https://github.com/{github.repo}/releases/tag/{tag}"
-            github.post(f"issues/{issue['number']}/comments", {"body": f"{tag} has been released: {released}"})
+            # Close first: a repeated close is harmless, a repeated comment is noise.
             github.patch(f"issues/{issue['number']}", {"state": "closed", "state_reason": "completed"})
+            github.comment(issue["number"], f"{tag} has been released: https://github.com/{github.repo}/releases/tag/{tag}")
             summary.append(f"- Closed {issue.get('html_url')}")
     elif needs_person(decision, attempt, policy):
         # While a retry runs, the issue keeps the failures that led to it.

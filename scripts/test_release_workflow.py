@@ -35,6 +35,22 @@ def step(job: str, name: str) -> str:
     return block(steps, rf'^( *)- name: "?{re.escape(name)}"?\n', f"step {name!r} in job {job!r}")
 
 
+def steps_using(action: str) -> list[str]:
+    """The text of every step whose `uses:` names `action`."""
+    found = []
+    for match in re.finditer(r"^( *)- ", WORKFLOW, re.MULTILINE):
+        indent = len(match.group(1))
+        lines = [WORKFLOW[match.end():].split("\n", 1)[0]]
+        for line in WORKFLOW[match.end():].split("\n")[1:]:
+            if line.strip() and len(line) - len(line.lstrip()) <= indent:
+                break
+            lines.append(line)
+        text = "\n".join(lines)
+        if re.search(rf"uses: {re.escape(action)}@", text):
+            found.append(text)
+    return found
+
+
 class ReleaseWorkflow(unittest.TestCase):
     def test_the_release_does_not_name_the_tag_commit(self) -> None:
         # With --target, GitHub refuses GITHUB_TOKEN when the tag commit's
@@ -43,9 +59,13 @@ class ReleaseWorkflow(unittest.TestCase):
         self.assertTrue(commands)
         self.assertFalse([line for line in commands if "--target" in line])
 
-    def test_a_rerun_of_host_replaces_its_manifest_artifact(self) -> None:
-        # Without overwrite, the upload fails on the artifact an earlier attempt left.
-        self.assertIn("overwrite: true", step("host", "Upload dist-manifest.json"))
+    def test_a_rerun_replaces_the_artifacts_an_earlier_attempt_uploaded(self) -> None:
+        # Artifact names are fixed per run. Without overwrite, a job that uploaded
+        # and then lost its runner fails every re-run on "artifact already exists".
+        uploads = steps_using("actions/upload-artifact")
+        self.assertGreaterEqual(len(uploads), 5)
+        for upload in uploads:
+            self.assertIn("overwrite: true", upload)
 
     def test_a_rerun_of_host_completes_an_existing_release(self) -> None:
         # Without this, `gh release create` fails when an earlier attempt created the release.

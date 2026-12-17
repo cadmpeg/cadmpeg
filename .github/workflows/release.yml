@@ -68,6 +68,8 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: cargo-dist-cache
+          # A re-run of this job finds the copy an earlier attempt uploaded.
+          overwrite: true
           path: ~/.cargo/bin/dist
       # sure would be cool if github gave us proper conditionals...
       # so here's a doubly-nested ternary-via-truthiness to try to provide the best possible
@@ -84,6 +86,8 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: artifacts-plan-dist-manifest
+          # A re-run of this job finds the copy an earlier attempt uploaded.
+          overwrite: true
           path: plan-dist-manifest.json
 
   # Build and packages all the platform-specific things
@@ -163,6 +167,8 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: artifacts-build-local-${{ join(matrix.targets, '_') }}
+          # A re-run of this job finds the copy an earlier attempt uploaded.
+          overwrite: true
           path: |
             ${{ steps.cargo-dist.outputs.paths }}
             ${{ env.BUILD_MANIFEST_NAME }}
@@ -210,6 +216,8 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: artifacts-build-global
+          # A re-run of this job finds the copy an earlier attempt uploaded.
+          overwrite: true
           path: |
             ${{ steps.cargo-dist.outputs.paths }}
             ${{ env.BUILD_MANIFEST_NAME }}

@@ -46,15 +46,18 @@ concurrency:
   group: ${{ github.event_name == 'pull_request' && format('finish-release-dry-run-{0}', github.ref) || 'finish-release' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-permissions:
-  actions: write
-  issues: write
-  contents: read
+permissions: {}
 
 jobs:
   finish:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      issues: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -63,13 +66,30 @@ jobs:
           persist-credentials: false
 
       - name: Move the newest release forward
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           ASSIGNEE: ${{ vars.SCHEDULE_ALERT_ASSIGNEE }}
-          DRY_RUN: ${{ github.event_name == 'pull_request' }}
-        run: |
-          set -euo pipefail
-          args=(--repo "${{ github.repository }}")
-          if [[ "${DRY_RUN}" == "true" ]]; then args+=(--dry-run); fi
-          python3 scripts/finish_release.py "${args[@]}"
+        run: python3 scripts/finish_release.py --repo "$GITHUB_REPOSITORY"
+
+  # The pull request's own code runs here, so this job can only read: a
+  # mistake in that code fails the check instead of touching a live release.
+  dry-run:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      issues: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Show what a pass would do
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/finish_release.py --repo "$GITHUB_REPOSITORY" --dry-run

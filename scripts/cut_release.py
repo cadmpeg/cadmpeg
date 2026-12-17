@@ -213,12 +213,16 @@ def redact(text: str) -> str:
     return re.sub(r"x-access-token:[^@]+@", "x-access-token:***@", text)
 
 
-def gh_api(path: str, method: str = "GET", body: dict | None = None) -> object:
-    """A GitHub API call through gh, retried on transient failures. `body` is sent as JSON."""
+def gh_api(path: str, method: str = "GET", body: dict | None = None, retry: bool = True) -> object:
+    """A GitHub API call through gh. `body` is sent as JSON.
+
+    Transient failures are retried unless `retry` is false: a call that creates
+    something must not be repeated after a timeout that may hide its success.
+    """
     args = ["gh", "api", "-X", method, path]
     if body is not None:
         args += ["--input", "-"]
-    for attempt in range(1, 5):
+    for attempt in range(1, 5 if retry else 2):
         result = subprocess.run(
             args, input=None if body is None else json.dumps(body),
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -226,7 +230,7 @@ def gh_api(path: str, method: str = "GET", body: dict | None = None) -> object:
         if result.returncode == 0:
             return json.loads(result.stdout) if result.stdout.strip() else None
         transient = re.search(r"HTTP (5\d\d|429)|timeout|connection", result.stderr, re.IGNORECASE)
-        if not transient or attempt == 4:
+        if not transient or not retry or attempt == 4:
             raise ReleaseError(f"gh api {path} failed: {result.stderr.strip()}")
         time.sleep(5 * attempt)
     raise AssertionError("unreachable")

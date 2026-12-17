@@ -6,12 +6,15 @@ from __future__ import annotations
 
 import contextlib
 import io
+import subprocess
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
+import cut_release  # noqa: E402
 import finish_release as fin  # noqa: E402
 
 NOW = datetime(2026, 12, 17, 16, 0, tzinfo=timezone.utc)
@@ -23,10 +26,17 @@ def at(minutes_ago: float) -> str:
 
 
 def release_run(status: str = "completed", conclusion: str | None = "failure", attempt: int = 1,
-                ended: float = 60, started: float = 120) -> dict:
+                ended: float = 60, started: float = 120, created: float = 300) -> dict:
     return {
-        "id": 7, "status": status, "conclusion": conclusion, "run_attempt": attempt,
+        "id": 7, "status": status, "conclusion": conclusion, "run_attempt": attempt, "created_at": at(created),
         "updated_at": at(ended), "run_started_at": at(started), "html_url": "https://github.test/runs/7",
+    }
+
+
+def issue(number: int = 5, state: str = "open", tag: str = "v0.7.9", closed: float | None = None) -> dict:
+    return {
+        "number": number, "state": state, "title": f"Release {tag} needs attention", "body": "old",
+        "closed_at": None if closed is None else at(closed), "html_url": f"https://github.test/issues/{number}",
     }
 
 
@@ -41,7 +51,7 @@ def step(name: str, status: str = "completed", started: float | None = None, end
 def job(name: str, status: str = "completed", conclusion: str | None = "success",
         started: float = 120, ended: float | None = 90, steps: list[dict] | None = None, job_id: int = 1) -> dict:
     return {
-        "id": job_id, "name": name, "status": status, "conclusion": conclusion,
+        "id": job_id, "name": name, "status": status, "conclusion": conclusion, "created_at": at(started),
         "started_at": at(started), "completed_at": None if ended is None else at(ended),
         "steps": steps or [], "html_url": f"https://github.test/jobs/{job_id}",
     }
@@ -115,6 +125,16 @@ class OpenRuns(unittest.TestCase):
         jobs = [job("plan", ended=100), job("custom-publish-crates / publish", conclusion="cancelled", ended=40)]
         self.assertEqual(decide(release_run("in_progress", None, started=120), jobs).kind, "stalled")
 
+    def test_a_job_that_never_gets_a_runner_has_stalled(self) -> None:
+        waiting = job("build-local-artifacts (aarch64-apple-darwin)", "queued", None, started=181, ended=None)
+        self.assertEqual(decide(release_run("in_progress", None), [waiting]).kind, "stalled")
+        queued = job("build-local-artifacts (aarch64-apple-darwin)", "queued", None, started=60, ended=None)
+        self.assertEqual(decide(release_run("in_progress", None), [queued]).kind, "running")
+
+    def test_an_open_run_that_never_starts_a_job_has_stalled(self) -> None:
+        self.assertEqual(decide(release_run("queued", None, started=181), []).kind, "stalled")
+        self.assertEqual(decide(release_run("queued", None, started=10), []).kind, "running")
+
     def test_a_rerun_that_just_started_has_not_stalled(self) -> None:
         # The jobs it carried over are listed, completed, before its own start.
         jobs = [job("plan", ended=180), job("host", ended=150)]
@@ -148,12 +168,12 @@ class Issues(unittest.TestCase):
 class FakeGitHub(fin.GitHub):
     """GitHub as `finish` sees it, recording what it changes."""
 
-    def __init__(self, runs: list[dict | None], jobs: list[dict] | None = None, issue: dict | None = None,
+    def __init__(self, runs: list[dict | None], jobs: list[dict] | None = None, issues: list[dict] | None = None,
                  refuse_rerun: bool = False) -> None:
         super().__init__("cadmpeg/test")
         self.runs = runs  # successive answers to release_run; the last one repeats
         self.job_list = jobs or []
-        self.issue = issue
+        self.issues = issues or []
         self.refuse_rerun = refuse_rerun
         self.calls: list[str] = []
 
@@ -169,8 +189,11 @@ class FakeGitHub(fin.GitHub):
     def failures(self, jobs: list[dict]) -> list[str]:
         return [f"- `{job['name']}`" for job in jobs if job.get("conclusion") in fin.FAILED]
 
-    def find_issue(self, title: str) -> dict | None:
-        return self.issue
+    def release_issues(self) -> list[dict]:
+        return self.issues
+
+    def comment(self, number: int, body: str) -> None:
+        self.calls.append(f"comment {number}")
 
     def open_issue(self, title: str, body: str, assignee: str) -> dict:
         self.calls.append(f"open {title} -> {assignee}")
@@ -190,7 +213,7 @@ class FakeGitHub(fin.GitHub):
         return {}
 
     def patch(self, path: str, body: dict) -> object:
-        self.calls.append(f"patch {path} {body.get('state', 'body')}")
+        self.calls.append(f"patch {path} {body.get('state_reason') or body.get('state', 'body')}")
         return {}
 
 
@@ -203,10 +226,10 @@ def finish(github: FakeGitHub, max_wait: float = 10) -> tuple[list[str], list[fl
 
 
 class Pass(unittest.TestCase):
-    def test_a_finished_release_closes_its_issue(self) -> None:
-        github = FakeGitHub([release_run(conclusion="success")], issue={"number": 5, "state": "open"})
+    def test_a_finished_release_closes_its_issue_then_says_so(self) -> None:
+        github = FakeGitHub([release_run(conclusion="success")], issues=[issue()])
         finish(github)
-        self.assertEqual(github.calls, ["post issues/5/comments", "patch issues/5 closed"])
+        self.assertEqual(github.calls, ["patch issues/5 completed", "comment 5"])
 
     def test_an_early_failure_is_rerun_without_an_issue(self) -> None:
         github = FakeGitHub([release_run(attempt=1, ended=5)], [job("host", conclusion="failure")])
@@ -220,7 +243,7 @@ class Pass(unittest.TestCase):
         self.assertEqual(github.calls, ["rerun 7"])
 
     def test_a_distant_retry_is_left_to_a_later_pass(self) -> None:
-        github = FakeGitHub([release_run(attempt=6, ended=5)], issue={"number": 5, "state": "open", "body": "old"})
+        github = FakeGitHub([release_run(attempt=6, ended=5)], issues=[issue()])
         _, slept = finish(github)
         self.assertEqual(slept, [])
         self.assertEqual(github.calls, ["patch issues/5 body"])
@@ -231,7 +254,7 @@ class Pass(unittest.TestCase):
         self.assertEqual(github.calls, ["rerun 7", "open Release v0.7.9 needs attention -> owner"])
 
     def test_an_open_issue_is_updated_instead_of_filed_again(self) -> None:
-        github = FakeGitHub([release_run(attempt=4, ended=15)], issue={"number": 5, "state": "open", "body": "old"})
+        github = FakeGitHub([release_run(attempt=4, ended=15)], issues=[issue()])
         finish(github)
         self.assertEqual(github.calls, ["rerun 7", "patch issues/5 body"])
 
@@ -248,10 +271,22 @@ class Pass(unittest.TestCase):
         self.assertEqual(github.calls, ["force-cancel 7"])
 
     def test_closing_the_issue_by_hand_stops_the_retries(self) -> None:
-        github = FakeGitHub([release_run(attempt=4, ended=15)], issue={"number": 5, "state": "closed"})
+        github = FakeGitHub([release_run(attempt=4, ended=15)], issues=[issue(state="closed", closed=20)])
         summary, _ = finish(github)
         self.assertEqual(github.calls, [])
         self.assertIn("closed by hand", "\n".join(summary))
+
+    def test_an_issue_closed_before_the_run_began_does_not_stop_it(self) -> None:
+        # The tag was deleted and cut again: the old issue belongs to the earlier try.
+        github = FakeGitHub([release_run(attempt=3, ended=15, created=200)],
+                            issues=[issue(state="closed", closed=400)])
+        finish(github)
+        self.assertEqual(github.calls, ["rerun 7", "open Release v0.7.9 needs attention -> owner"])
+
+    def test_the_issue_of_an_older_tag_is_closed(self) -> None:
+        github = FakeGitHub([release_run(conclusion="success")], issues=[issue(number=4, tag="v0.7.8")])
+        finish(github)
+        self.assertEqual(github.calls, ["patch issues/4 not_planned", "comment 4"])
 
     def test_a_tag_whose_run_never_started_files_an_issue_after_waiting(self) -> None:
         github = FakeGitHub([None])
@@ -264,6 +299,63 @@ class Pass(unittest.TestCase):
         fin.finish(github, POLICY, dry_run=True, max_wait=timedelta(0), assignee="", now=lambda: NOW,
                    sleep=lambda seconds: None)
         self.assertEqual(github.calls, [])
+
+
+class WireGitHub(fin.GitHub):
+    """GitHub with the HTTP calls replaced: `refuse` lists paths that fail."""
+
+    def __init__(self, refuse: tuple[str, ...] = ()) -> None:
+        super().__init__("cadmpeg/test")
+        self.refuse = refuse
+        self.posted: list[str] = []
+
+    def get(self, path: str) -> object:
+        if any(part in path for part in self.refuse):
+            raise fin.ReleaseError(f"gh api {path} failed: HTTP 403")
+        return []
+
+    def post(self, path: str, body: dict | None = None, retry: bool = True) -> object:
+        self.posted.append(path)
+        if any(part in path for part in self.refuse):
+            raise fin.ReleaseError(f"gh api {path} failed: HTTP 403")
+        return {}
+
+
+class Wire(unittest.TestCase):
+    def test_a_failure_whose_errors_cannot_be_read_is_still_listed(self) -> None:
+        github = WireGitHub(refuse=("annotations",))
+        lines = github.failures([job("host", conclusion="failure")])
+        self.assertEqual(lines, ["- `host` (https://github.test/jobs/1): failure"])
+
+    def test_a_refused_rerun_of_several_failed_jobs_reruns_the_first(self) -> None:
+        github = WireGitHub(refuse=("rerun-failed-jobs",))
+        failed = [job("build-local-artifacts (a)", conclusion="cancelled", job_id=11),
+                  job("build-local-artifacts (b)", conclusion="cancelled", job_id=12)]
+        github.rerun(release_run(conclusion="cancelled"), failed)
+        self.assertEqual(github.posted, ["actions/runs/7/rerun-failed-jobs", "actions/jobs/11/rerun"])
+
+
+class CreationsAreNotRetried(unittest.TestCase):
+    """A timeout can hide a created issue; repeating the call would file it twice."""
+
+    def calls_made(self, retry: bool) -> int:
+        calls = []
+
+        def fake_run(args, **kwargs):
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 1, "", "gh: HTTP 502")
+
+        with mock.patch.object(cut_release.subprocess, "run", fake_run), \
+                mock.patch.object(cut_release.time, "sleep", lambda seconds: None):
+            with self.assertRaises(fin.ReleaseError):
+                cut_release.gh_api("repos/x/y/issues", "POST", {"title": "t"}, retry=retry)
+        return len(calls)
+
+    def test_a_creation_is_tried_once(self) -> None:
+        self.assertEqual(self.calls_made(retry=False), 1)
+
+    def test_other_calls_are_retried_on_server_errors(self) -> None:
+        self.assertEqual(self.calls_made(retry=True), 4)
 
 
 if __name__ == "__main__":
