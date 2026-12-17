@@ -42,6 +42,8 @@ pub(crate) struct HeldBody {
     pub(crate) id: Identity,
     pub(crate) feature: FeatureId,
     pub(crate) role: Role,
+    /// The stored result key is absent from the selected state.
+    pub(crate) result_key_absent: bool,
     /// The body's id in its state.
     pub(crate) slot: BodyId,
     /// Oldest-first ordinal of the state.
@@ -77,6 +79,7 @@ struct Want {
     /// Body key.
     key: i64,
     role: Role,
+    result_key_absent: bool,
 }
 
 /// Counts of the bodies that were asked for.
@@ -221,6 +224,7 @@ fn wants(records: &[FeatureHistoryState], outcome: &mut Outcome) -> Vec<Want> {
             state_id: 0,
             key,
             role,
+            result_key_absent: false,
         });
     }
     wants
@@ -247,8 +251,7 @@ fn result_requests(
         };
         let (key, role) = match row.body_key {
             Some(key) if state.body_keys.binary_search(&key).is_ok() => (key, Role::LinkedResult),
-            Some(_) => continue,
-            None => match state.body_keys.as_slice() {
+            Some(_) | None => match state.body_keys.as_slice() {
                 [key] => (*key, Role::Result),
                 _ => continue,
             },
@@ -260,6 +263,7 @@ fn result_requests(
             state_id: after.state_id,
             key,
             role,
+            result_key_absent: role == Role::Result && row.body_key.is_some(),
         });
         outcome.requested += 1;
     }
@@ -473,6 +477,7 @@ fn candidate(
                     id: history_body_id(want.index)?,
                     feature: feature.clone(),
                     role: want.role,
+                    result_key_absent: want.result_key_absent,
                     slot: body.body.clone(),
                     ordinal: want.ordinal,
                     identifier: want.state_id,

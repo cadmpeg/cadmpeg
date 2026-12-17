@@ -528,8 +528,13 @@ fn has_state(ir: &CadIr, member: &Member) -> bool {
 /// identifier of its state where no `recorded` state holds it.
 fn charge_unnamed(body: &HeldBody, named: bool, recorded: bool, losses: &mut Vec<LossNote>) {
     if body.role == Role::Result {
+        let reason = if body.result_key_absent {
+            " The stored result key is absent from the state; the sole body is assumed."
+        } else {
+            ""
+        };
         losses.push(InventorLossCode::FeatureResultBodyAssumed.note(format!(
-            "Feature {} result is read as the sole body {} of naming-bound history state {}.",
+            "Feature {} result is read as the sole body {} of naming-bound history state {}.{reason}",
             body.feature, body.slot, body.ordinal
         )));
     }

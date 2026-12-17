@@ -636,5 +636,24 @@ fn stored_result_key_selects_a_body_in_a_multiple_body_state() {
     records[0].body_key = Some(11);
     index.states[0].body_keys = vec![9];
     result_requests(&records, &index, &mut requested, &mut outcome);
+    assert_eq!(requested.len(), 1);
+    assert_eq!(requested[0].key, 9);
+    assert_eq!(requested[0].role, Role::Result);
+    assert!(requested[0].result_key_absent);
+}
+
+#[test]
+fn absent_stored_result_key_selects_no_body_in_a_multiple_body_state() {
+    use crate::feature::history_states::{IndexedState, StateIndex};
+    let records = vec![record("extrude", "result", None, Some(11))];
+    let mut index = StateIndex::default();
+    index.states.push(IndexedState {
+        state_id: 0,
+        body_keys: vec![9, 10],
+    });
+    let mut requested = Vec::new();
+    let mut outcome = Outcome::default();
+    result_requests(&records, &index, &mut requested, &mut outcome);
     assert!(requested.is_empty());
+    assert_eq!(outcome.requested, 0);
 }
