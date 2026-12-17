@@ -13,7 +13,7 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOptions, ProfileRef, SolidOutput, Targets, Thickness,
 };
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Selection,
+    Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picks, Selection,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -395,6 +395,17 @@ fn section(profile: ProfileRef) -> Section {
     }
 }
 
+/// Whether `path` names a sketch. A feature result is not a guide curve.
+fn names_a_sketch<O: MemberOrder>(path: &Selection<O>) -> bool {
+    let Picks::Named(picks) = &path.picks else {
+        return false;
+    };
+    picks
+        .as_slice()
+        .iter()
+        .any(|pick| matches!(pick.target, PickTarget::Sketch(_)))
+}
+
 /// The sections and guides that the lanes of the loft store. A section that
 /// names no sketch of the design stays unread.
 fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
@@ -451,11 +462,11 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
                 .map(|record| {
                     let path = match record {
                         Some(Ok(sketch)) => match reader.chain(sketch) {
-                            Some(path) => {
+                            Some(path) if names_a_sketch(&path) => {
                                 named_profile = true;
                                 path
                             }
-                            None => reader.unread_picks("the guide curves of a loft"),
+                            _ => reader.unread_picks("the guide curves of a loft"),
                         },
                         Some(Err(_)) | None => reader.unread_picks("the guide curves of a loft"),
                     };
