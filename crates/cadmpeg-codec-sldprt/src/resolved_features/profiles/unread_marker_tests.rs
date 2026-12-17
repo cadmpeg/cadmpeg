@@ -1546,3 +1546,64 @@ fn a_lane_without_the_features_markers_binds_no_sketch_of_records() {
             )
     }));
 }
+
+/// A relation marker in the lane without the feature's geometry markers does
+/// not bind a sketch of records. The geometry markers in the other lane do.
+#[test]
+fn a_relation_marker_does_not_bind_a_sketch_of_records_beside_geometry() {
+    let (spline_payload, _, _) = framed_spline_sketch();
+    let relation = marker_at(
+        "relation",
+        0,
+        0,
+        SketchInputKind::Relation(SketchRelationKind::Vertical),
+        None,
+    );
+    let mut records_lane = test_lane("lane-a", vec![relation], spline_payload);
+    records_lane.names = vec![crate::records::FeatureInputName {
+        id: "name".into(),
+        parent: "lane-a".into(),
+        ordinal: 0,
+        offset: 0,
+        object_id: None,
+        value: "generated-profile".into(),
+    }];
+    let points = [[0.0, 0.0], [0.01, 0.0]];
+    let (payload, point_offsets, line_offsets) = framed_line_sketch(&points, &[(0, 1, 4)]);
+    let mut markers = point_offsets
+        .iter()
+        .zip(points)
+        .enumerate()
+        .map(|(index, (&offset, coordinates))| {
+            marker_at(
+                &format!("synthetic:test:id#point-{index}"),
+                u32::try_from(index).unwrap(),
+                offset,
+                SketchInputKind::Point,
+                Some(coordinates),
+            )
+        })
+        .collect::<Vec<_>>();
+    markers.push(marker_at(
+        "synthetic:test:id#line",
+        2,
+        line_offsets[0],
+        SketchInputKind::LineOrCircle,
+        None,
+    ));
+    let marker_lane = test_lane("lane-b", markers, payload);
+    let (sketches, entities, _) = lanes_projection(&[records_lane, marker_lane], &mut Vec::new());
+    assert!(
+        sketches
+            .iter()
+            .all(|sketch| !sketch.id.as_str().contains("lane-a")),
+        "{sketches:?}"
+    );
+    assert!(entities.iter().any(|entity| {
+        entity.native_ref.as_deref() == Some("synthetic:test:id#line")
+            && matches!(
+                entity.geometry.definition(),
+                SketchGeometryDefinition::Line { .. }
+            )
+    }));
+}

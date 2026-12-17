@@ -127,7 +127,7 @@ fn read(
     project: &impl Fn([f64; 2]) -> Option<Point2>,
 ) -> Option<Result<ListedEntity, ChordConflict>> {
     let lists = SketchRecordLists::new(payload);
-    listed_entity(payload, &lists, offset, &|_| true, project)
+    listed_entity(payload, &lists, offset, &|_| true, project, None)
 }
 
 /// The geometry [`listed_entity`] reads at `offset`.
@@ -366,19 +366,19 @@ fn unresolved_handles_name_the_record_failure() {
     let mut sample = sample();
     let lists = SketchRecordLists::new(&sample.payload);
     assert_eq!(
-        unresolved_handle_reason(&sample.payload, &lists, 0),
+        unresolved_handle_reason(&sample.payload, &lists, 0, None),
         "sketch-curve-record-not-listed"
     );
     sample.payload[sample.line + SELECTOR] = 5;
     assert_eq!(
-        unresolved_handle_reason(&sample.payload, &lists, sample.line),
+        unresolved_handle_reason(&sample.payload, &lists, sample.line, None),
         "curve-index-selector-bit-0-unresolved"
     );
     sample.payload[sample.line + SELECTOR] = 4;
     sample.payload[sample.line + CURRENT_FIELDS..sample.line + CURRENT_FIELDS + 2]
         .copy_from_slice(&99u16.to_le_bytes());
     assert_eq!(
-        unresolved_handle_reason(&sample.payload, &lists, sample.line),
+        unresolved_handle_reason(&sample.payload, &lists, sample.line, None),
         "point-record-index-out-of-range"
     );
 }
@@ -577,14 +577,19 @@ fn a_curve_indexing_a_point_record_of_another_object_gives_no_entity() {
     let owns = |at: usize| at != outside;
     for offset in [sample.line, sample.arc] {
         assert_eq!(
-            listed_entity(&sample.payload, &lists, offset, &owns, &millimetres),
+            listed_entity(&sample.payload, &lists, offset, &owns, &millimetres, None),
             None
         );
     }
-    assert!(
-        listed_entity(&sample.payload, &lists, sample.circle, &owns, &millimetres)
-            .is_some_and(|read| read.is_ok())
-    );
+    assert!(listed_entity(
+        &sample.payload,
+        &lists,
+        sample.circle,
+        &owns,
+        &millimetres,
+        None,
+    )
+    .is_some_and(|read| read.is_ok()));
 }
 
 /// A projection that stretches the sketch's v axis by `stretch` moves the
@@ -617,7 +622,7 @@ fn an_arc_that_ends_off_its_point_records_reads_off_the_chord() {
     let sample = sample();
     let lists = SketchRecordLists::new(&sample.payload);
     let stretched = |[u, v]: [f64; 2]| Some(Point2::new(u * 1000.0, v * 2000.0));
-    let entity = off_chord_arc(&sample.payload, &lists, sample.arc, &stretched).unwrap();
+    let entity = off_chord_arc(&sample.payload, &lists, sample.arc, &stretched, None).unwrap();
     assert_eq!(entity.endpoints, None);
     let (center, radius, start, end) = arc_parts(Some(entity.geometry));
     assert_eq!(center, Point2::new(0.0, 0.0));
@@ -625,7 +630,7 @@ fn an_arc_that_ends_off_its_point_records_reads_off_the_chord() {
     assert!(start.abs() < EPS_TEST);
     assert!((end - FRAC_PI_2).abs() < EPS_TEST);
     assert_eq!(
-        off_chord_arc(&sample.payload, &lists, sample.line, &millimetres),
+        off_chord_arc(&sample.payload, &lists, sample.line, &millimetres, None),
         read(&sample.payload, sample.line, &millimetres).and_then(Result::ok)
     );
 }
@@ -696,7 +701,7 @@ fn a_sense_word_that_is_neither_a_line_nor_an_arc_conflicts() {
 fn an_arc_record_conflicts_with_a_line_no_chord_test_compared() {
     let sample = sample();
     let lists = SketchRecordLists::new(&sample.payload);
-    let conflict = |offset| unchecked_record_conflict(&sample.payload, &lists, offset);
+    let conflict = |offset| unchecked_record_conflict(&sample.payload, &lists, offset, None);
     assert_eq!(conflict(sample.arc), Some(ChordConflict::Unchecked));
     assert_eq!(conflict(sample.circle), Some(ChordConflict::Unchecked));
     assert_eq!(conflict(sample.line), None);
@@ -1052,7 +1057,7 @@ fn an_opaque_point_holds_its_roster_position() {
     );
     assert_eq!(listed_geometry(&payload, unread, &millimetres), None);
     assert_eq!(
-        unresolved_handle_reason(&payload, &lists, unread),
+        unresolved_handle_reason(&payload, &lists, unread, None),
         "point-record-coordinates-unread"
     );
 }
@@ -1299,7 +1304,7 @@ fn a_curve_type_one_record_with_a_spline_list_is_a_spline() {
     assert!(spline_conflict(&payload, record).contains("u32 9"));
     let lists = SketchRecordLists::new(&payload);
     assert!(matches!(
-        unchecked_record_conflict(&payload, &lists, record),
+        unchecked_record_conflict(&payload, &lists, record, None),
         Some(ChordConflict::SplineUnread(_))
     ));
 
@@ -1309,6 +1314,62 @@ fn a_curve_type_one_record_with_a_spline_list_is_a_spline() {
         read(&payload, record, &millimetres),
         Some(Err(ChordConflict::Ellipse))
     );
+}
+
+/// A type-1 record whose `0xffff` is followed by a class reference is a
+/// spline only when the lane class map names a spline-list class. A null
+/// pointer stays an unread spline. A reference the map does not resolve to
+/// a list class, and a reference with no map, is an ellipse.
+#[test]
+fn a_type_one_class_reference_is_a_spline_only_for_a_spline_list_class() {
+    let (payload, points, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 0);
+    let fields = record + CURRENT_FIELDS;
+    let mut referenced = payload;
+    referenced[fields + SENSE..fields + SENSE + 4].copy_from_slice(&1i32.to_le_bytes());
+    referenced[fields + SPLINE_LIST_MARK..fields + SPLINE_LIST_MARK + 2]
+        .copy_from_slice(&TYPE_ONE_SPLINE_MARK.to_le_bytes());
+    let list = fields + SPLINE_POINT_LIST;
+    let declaration = 2 + 2 + 2 + b"cptsSplineList_c".len();
+    assert_eq!(&referenced[list..list + 2], CLASS_DECLARATION.as_slice());
+    assert_eq!(
+        &referenced[list + 6..list + declaration],
+        b"cptsSplineList_c"
+    );
+    let rest = referenced[list + declaration..].to_vec();
+    referenced.truncate(list);
+    referenced.extend_from_slice(&0x8001u16.to_le_bytes());
+    referenced.extend_from_slice(&rest);
+    let lists = SketchRecordLists::new(&referenced);
+    let read_with = |classes: Option<&HashMap<u16, String>>| {
+        listed_entity(
+            &referenced,
+            &lists,
+            record,
+            &|_| true,
+            &millimetres,
+            classes,
+        )
+    };
+    let list_class = HashMap::from([(1, "cptsSplineList_c".to_owned())]);
+    let entity = read_with(Some(&list_class))
+        .expect("listed record")
+        .expect("a spline-list reference reads");
+    assert_eq!(entity.endpoints, Some([points[0], points[2]]));
+    assert!(matches!(
+        entity.geometry.definition(),
+        SketchGeometryDefinition::Nurbs { .. }
+    ));
+    let other = HashMap::from([(1, "moOtherObject_c".to_owned())]);
+    assert_eq!(read_with(Some(&other)), Some(Err(ChordConflict::Ellipse)));
+    assert_eq!(read_with(None), Some(Err(ChordConflict::Ellipse)));
+
+    let mut null_tag = referenced.clone();
+    null_tag[list..list + 2].copy_from_slice(&0u16.to_le_bytes());
+    let lists = SketchRecordLists::new(&null_tag);
+    assert!(matches!(
+        listed_entity(&null_tag, &lists, record, &|_| true, &millimetres, None),
+        Some(Err(ChordConflict::SplineUnread(_)))
+    ));
 }
 
 fn helper(payload: &[u8], offset: usize) -> Option<Helper> {
@@ -1529,7 +1590,7 @@ fn a_shorter_head_line_ends_at_a_record_a_list_header_or_zero_bytes() {
         if !read {
             let lists = SketchRecordLists::new(&payload);
             assert_eq!(
-                unread_form_conflict(&payload, &lists, line),
+                unread_form_conflict(&payload, &lists, line, None),
                 Some(ChordConflict::LineUnbounded)
             );
         }
