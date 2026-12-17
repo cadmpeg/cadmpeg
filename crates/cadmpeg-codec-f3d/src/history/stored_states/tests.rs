@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The slots whose revision the walk of a history does not fix, and the
-//! budget of the stored states of one decode.
+//! The slots whose revision the walk of a history does not fix, the budget
+//! of the stored states of one decode, and the boards that change
+//! attributes of bodies only.
 
 use std::collections::BTreeSet;
 
@@ -11,7 +12,10 @@ use cadmpeg_ir::units::Tolerances;
 
 use cadmpeg_asm::history::{DeltaStateView, EntityChange};
 
-use super::{Ambiguous, Blob, HeadBodies, Read, StateReader, StateRecords, Want, MAX_STATE_WORK};
+use super::{
+    attribute_changes, Ambiguous, Blob, HeadBodies, Read, StateReader, StateRecords, Want,
+    MAX_STATE_WORK,
+};
 
 fn state(state_id: i64, changes: Vec<EntityChange>) -> DeltaStateView<'static> {
     DeltaStateView {
@@ -1379,4 +1383,85 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
             .expect("unique restored for incremental build");
         super::patch::verify(dirty5, &before4, &r5.records);
     });
+}
+
+/// The record names of the revisions of the boards below: a body, two
+/// custom attributes, and a face.
+fn named(revision: i64) -> Option<&'static str> {
+    match revision {
+        1 | 11 => Some("body"),
+        2 | 3 | 12 => Some("ATTRIB_CUSTOM-attrib"),
+        4 | 14 => Some("face"),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_board_that_updates_a_body_and_rewrites_its_custom_attributes_changes_attributes_only() {
+    let changes = [
+        EntityChange::Update { old: 11, new: 1 },
+        EntityChange::Update { old: 12, new: 2 },
+        EntityChange::Delete { old: 12 },
+        EntityChange::Insert { new: 3 },
+    ];
+    assert_eq!(attribute_changes(&changes, named), Some(vec![1]));
+}
+
+#[test]
+fn a_board_that_touches_a_face_changes_more_than_attributes() {
+    let changes = [
+        EntityChange::Update { old: 11, new: 1 },
+        EntityChange::Update { old: 14, new: 4 },
+    ];
+    assert_eq!(attribute_changes(&changes, named), None);
+    let inserted = [
+        EntityChange::Update { old: 11, new: 1 },
+        EntityChange::Insert { new: 4 },
+    ];
+    assert_eq!(attribute_changes(&inserted, named), None);
+    let deleted = [
+        EntityChange::Update { old: 11, new: 1 },
+        EntityChange::Delete { old: 14 },
+    ];
+    assert_eq!(attribute_changes(&deleted, named), None);
+}
+
+#[test]
+fn a_board_that_inserts_or_deletes_a_body_changes_more_than_attributes() {
+    let inserted = [
+        EntityChange::Update { old: 11, new: 1 },
+        EntityChange::Insert { new: 1 },
+    ];
+    assert_eq!(attribute_changes(&inserted, named), None);
+    let deleted = [
+        EntityChange::Update { old: 11, new: 1 },
+        EntityChange::Delete { old: 11 },
+    ];
+    assert_eq!(attribute_changes(&deleted, named), None);
+}
+
+#[test]
+fn a_board_whose_record_turns_into_another_kind_changes_more_than_attributes() {
+    assert_eq!(
+        attribute_changes(&[EntityChange::Update { old: 11, new: 2 }], named),
+        None
+    );
+}
+
+#[test]
+fn a_board_that_updates_no_body_changes_no_body_attribute() {
+    let changes = [
+        EntityChange::Update { old: 12, new: 2 },
+        EntityChange::Insert { new: 3 },
+    ];
+    assert_eq!(attribute_changes(&changes, named), None);
+    assert_eq!(attribute_changes(&[], named), None);
+}
+
+#[test]
+fn a_board_with_an_unnamed_revision_changes_no_body_attribute() {
+    assert_eq!(
+        attribute_changes(&[EntityChange::Update { old: 11, new: 9 }], named),
+        None
+    );
 }

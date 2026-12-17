@@ -46,6 +46,7 @@ use super::{
     Marks, Plan, Planned, Reach, Reader, Role, Rule, Scope, Tail, Tails, Walk,
 };
 
+mod attribute_tails;
 mod consumed_owners;
 mod gaps_and_stops;
 mod helix_axes;
@@ -742,7 +743,13 @@ fn run_stopping(
         .collect::<Vec<_>>();
     if !planned.is_empty() {
         losses.extend(placed(definition, &entries, &histories, &inferred));
-        losses.extend(tails_assumed(definition, &entries, &histories));
+        let attribute_tails = vec![false; histories.len()];
+        losses.extend(tails_assumed(
+            definition,
+            &entries,
+            &histories,
+            &attribute_tails,
+        ));
     }
     let wants = wants(&entries, &planned, consumed);
     let current = design

@@ -72,7 +72,10 @@ use cadmpeg_ir::design::evaluation::{
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::ops::body::PatternSeeds;
+use cadmpeg_ir::design::ops::shared::PatternLayout;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
+use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
@@ -1152,16 +1155,23 @@ fn poses_assumed(
 
 /// The loss of the states that each of `histories` stores after the state
 /// of its last item in `entries`, which the walk takes the current state to
-/// hold.
+/// hold. A history whose flag in `attribute_tails` is set stores one such
+/// state, the attribute state of the seed bodies of that item, and has no
+/// loss.
 fn tails_assumed(
     definition: &ProductDefinitionId,
     entries: &[Entry<'_>],
     histories: &[History<'_>],
+    attribute_tails: &[bool],
 ) -> Vec<LossNote> {
     histories
         .iter()
         .zip(last_items(entries, histories))
-        .filter_map(|(history, last)| {
+        .zip(attribute_tails)
+        .filter_map(|((history, last), attribute_tail)| {
+            if *attribute_tail {
+                return None;
+            }
             let (state, feature) = last?;
             let later = history
                 .states
@@ -1177,6 +1187,83 @@ fn tails_assumed(
             })
         })
         .collect()
+}
+
+/// The one state of `states` after the state `state`, where there is
+/// exactly one.
+fn one_later(states: &BTreeMap<i64, String>, state: i64) -> Option<i64> {
+    let mut later = states
+        .range((std::ops::Bound::Excluded(state), std::ops::Bound::Unbounded))
+        .map(|(later, _)| *later);
+    match (later.next(), later.next()) {
+        (Some(tail), None) => Some(tail),
+        _ => None,
+    }
+}
+
+/// Whether the one state of `states` after `state`, the state of the last
+/// item of a history whose operation is `operation`, is the attribute state
+/// of that item (§3.1 **States of a document.**): `operation` is a linear,
+/// circular or mirror pattern of bodies, `states` holds exactly one state
+/// after `state`, and `updated` gives, for that state, the slots of the body
+/// records that its boards update where they change attributes of bodies
+/// only, each the slot of a body that the pattern seeds under the record-id
+/// prefix `space` of the history.
+fn attribute_tail(
+    operation: Option<&FeatureOperation>,
+    states: &BTreeMap<i64, String>,
+    state: i64,
+    space: &str,
+    updated: impl FnOnce(i64) -> Result<Option<Vec<i64>>, CodecError>,
+) -> Result<bool, CodecError> {
+    let Some(operation) = operation.filter(|operation| body_pattern(operation)) else {
+        return Ok(false);
+    };
+    let Some(tail) = one_later(states, state) else {
+        return Ok(false);
+    };
+    let seeds = seed_bodies(operation);
+    let Some(slots) = updated(tail)? else {
+        return Ok(false);
+    };
+    Ok(slots
+        .iter()
+        .all(|slot| seeds.contains(format!("{space}entity#{slot}").as_str())))
+}
+
+/// The bodies that the seed picks of the pattern `operation` resolve to.
+fn seed_bodies(operation: &FeatureOperation) -> BTreeSet<&str> {
+    let FeatureOperation::Pattern(pattern) = operation else {
+        return BTreeSet::new();
+    };
+    let PatternSeeds::Bodies { bodies, .. } = &pattern.seeds else {
+        return BTreeSet::new();
+    };
+    let Picks::Named(picks) = &bodies.picks else {
+        return BTreeSet::new();
+    };
+    picks
+        .as_slice()
+        .iter()
+        .flat_map(|pick| pick.resolved.iter().flatten())
+        .map(EntityRef::id)
+        .collect()
+}
+
+/// Whether `operation` is a linear, circular or mirror pattern of bodies.
+fn body_pattern(operation: &FeatureOperation) -> bool {
+    match operation {
+        FeatureOperation::Pattern(pattern) => {
+            matches!(pattern.seeds, PatternSeeds::Bodies { .. })
+                && matches!(
+                    pattern.layout,
+                    PatternLayout::Linear(_)
+                        | PatternLayout::Circular(_)
+                        | PatternLayout::Mirror(_)
+                )
+        }
+        _ => false,
+    }
 }
 
 /// The loss of the state before the first item of `entries` that each of
@@ -1575,14 +1662,18 @@ impl<'r> Reader<'r, '_> {
         }
         self.losses
             .extend(placed(&scope.definition, &entries, &histories, &inferred));
-        self.losses
-            .extend(tails_assumed(&scope.definition, &entries, &histories));
+        let tails_at = self.losses.len();
         self.losses
             .extend(inherited_bodies(&scope.definition, &inherited));
         let owners = history_owners(&held, &current);
         let consumed = self.consumed(&histories, &owners, &current);
         let wants = wants(&entries, &planned, &consumed);
         let mut reads = self.reads(&histories, &held, &heads, &consumed, &wants, &current)?;
+        let attribute_tails = self.attribute_tails(&entries, &histories, configuration)?;
+        self.losses.splice(
+            tails_at..tails_at,
+            tails_assumed(&scope.definition, &entries, &histories, &attribute_tails),
+        );
         for (((history, consumed), read), owner) in
             histories.iter().zip(&consumed).zip(&reads).zip(&owners)
         {
@@ -1634,6 +1725,43 @@ impl<'r> Reader<'r, '_> {
             &planned[..out.len()],
         ));
         Ok(Ok(()))
+    }
+
+    /// For each of `histories`, whether its one state after the state of its
+    /// last item in `entries` is the attribute state of that item, by
+    /// [`attribute_tail`].
+    fn attribute_tails(
+        &self,
+        entries: &[Entry<'_>],
+        histories: &[History<'_>],
+        configuration: Option<&ConfigurationId>,
+    ) -> Result<Vec<bool>, CodecError> {
+        let mut flags = Vec::with_capacity(histories.len());
+        for (history, last) in histories.iter().zip(last_items(entries, histories)) {
+            let Some((state, feature)) = last else {
+                flags.push(false);
+                continue;
+            };
+            let operation = self
+                .ir
+                .feature_definition_in(feature, configuration)
+                .ok()
+                .map(|definition| &definition.operation);
+            flags.push(attribute_tail(
+                operation,
+                &history.states,
+                state,
+                &history.space,
+                |tail| {
+                    Ok(
+                        stored_states::attribute_state(self.ctx, &history.blob, tail)?
+                            .ok()
+                            .flatten(),
+                    )
+                },
+            )?);
+        }
+        Ok(flags)
     }
 
     /// Whether `member`, which has no entry, changes no state: a feature
