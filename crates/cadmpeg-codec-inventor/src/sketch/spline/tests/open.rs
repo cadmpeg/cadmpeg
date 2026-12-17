@@ -347,7 +347,9 @@ fn spline_midpoint_retains_its_native_locus_and_ordered_operands() {
         text_members: Vec::new(),
         issues: Vec::new(),
     };
-    let loss = crate::sketch::curve::relation_loss(&inventory).expect("midpoint locus loss");
+    let losses = crate::sketch::curve::relation_losses(&inventory);
+    assert_eq!(losses.len(), 1);
+    let loss = &losses[0];
     assert_eq!(loss.code.namespace(), "inventor");
     assert_eq!(
         loss.code.local_code(),

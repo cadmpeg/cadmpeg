@@ -574,12 +574,12 @@ fn decode_histories(
         .iter()
         .rposition(|brep| brep.uncompressed_len <= WINDOW)
         .map_or(0, |last| last + 1);
-    let light_inner_workers = if end > 1 && workers > 1 {
-        (workers / workers.min(end)).max(1)
-    } else {
-        workers
-    };
     let heavy_inner_workers = (workers / 2).max(1);
+    let light_inner_workers = if workers <= 1 {
+        1
+    } else {
+        (workers / workers.min(end).max(1)).clamp(2, 4)
+    };
     let mut order: Vec<usize> = (0..end).collect();
     order.sort_by_key(|&index| (std::cmp::Reverse(breps[index].uncompressed_len), index));
     let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(end)));
@@ -1428,22 +1428,29 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             let changes = producers
                 .iter()
                 .zip(&bound_outputs.placements)
-                .filter(|(producer, _)| {
+                .zip(&bound_outputs.intervals)
+                .filter(|((producer, _), _)| {
                     !crate::design::features::suppressed(producer.scope, &mut Vec::new())
                 })
-                .filter_map(|(producer, placement)| {
+                .filter_map(|((producer, placement), interval)| {
                     let scope = producer.scope;
                     let stream = crate::ids::native_stream(&scope.id)?;
-                    Some(crate::history::body_history_tail::Change {
+                    let ordinal = *ordinals.positions.get(&(stream, scope.record_index))?;
+                    let bodies = producer
+                        .results
+                        .as_deref()
+                        .or_else(|| bound_outputs.bodies.get(&scope.id).map(Vec::as_slice))?;
+                    let change = crate::history::body_history_tail::Change {
                         feature: &producer.id,
-                        ordinal: *ordinals.positions.get(&(stream, scope.record_index))?,
-                        bodies: producer
-                            .results
-                            .as_deref()
-                            .or_else(|| bound_outputs.bodies.get(&scope.id).map(Vec::as_slice))?,
+                        ordinal,
+                        bodies,
                         placement: *placement,
-                    })
+                    };
+                    Some(crate::history::body_history_tail::cover_interval(
+                        change, interval,
+                    ))
                 })
+                .flatten()
                 .collect::<Vec<_>>();
             let tails = crate::history::body_history_tail::collect(
                 &changes,
@@ -2553,6 +2560,12 @@ fn extend_related_design_records(
         &design.design_parameter_scopes,
         &design.asm_histories,
     ));
+    if cadmpeg_core::parallelism() > 1 && design.asm_histories.len() > 1 {
+        let histories = &design.asm_histories;
+        crate::scoped::ordered(histories.len(), |index| {
+            drop(histories[index].states_oldest_first());
+        });
+    }
     let (body_recipe_res, edge_res, owner_sources_res) = if cadmpeg_core::parallelism() > 1 {
         let scopes = &design.design_parameter_scopes;
         let recipes = &prereqs.construction_recipes;

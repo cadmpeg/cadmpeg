@@ -1638,6 +1638,146 @@ mod extrude_extents {
         assert_eq!(fresh_marks, shared_marks);
         assert_eq!(fresh_losses, shared_losses);
     }
+
+    #[test]
+    fn scope_states_build_demand_driven_moves_single_use_intermediates_and_skips_empty() {
+        use super::super::{PosKey, ScopeMeta, ScopeStates};
+
+        let scope_def = ProductDefinitionId::mint("f3d:doc:product-def#root").unwrap();
+        let empty_scope_def = ProductDefinitionId::mint("f3d:doc:product-def#empty").unwrap();
+        let container_id = ContainerId::mint("f3d:model:timeline#t-root").unwrap();
+        let f0 = FeatureId::mint("f3d:model:feature#f0").unwrap();
+        let f1 = FeatureId::mint("f3d:model:feature#f1").unwrap();
+        let mut ir = CadIr::empty();
+        let container: Container = json::from_value(cadmpeg_core::json!({
+            "kind": "ordered",
+            "value": {
+                "id": container_id.as_str(),
+                "kind": "timeline",
+                "members": [
+                    Member::Feature(f0.clone()),
+                    Member::Feature(f1.clone()),
+                ],
+                "folders": [],
+                "rollback": {"kind": "end"}
+            }
+        }))
+        .unwrap();
+        ir.design.containers.push(container);
+        ir.design.scopes.push(DesignScope {
+            definition: scope_def.clone(),
+            roots: vec![container_id],
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        });
+        ir.design.scopes.push(DesignScope {
+            definition: empty_scope_def.clone(),
+            roots: Vec::new(),
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        });
+
+        let eval_0_id = EvaluationId::mint("f3d:eval:evaluation#0").unwrap();
+        let eval_1_id = EvaluationId::mint("f3d:eval:evaluation#1").unwrap();
+        let eval_2_id = EvaluationId::mint("f3d:eval:evaluation#2").unwrap();
+        let eval_orphan_id = EvaluationId::mint("f3d:eval:evaluation#99").unwrap();
+        let face_0 = FaceId::mint("f3d:brep:entity#10").unwrap();
+        let face_1 = FaceId::mint("f3d:brep:entity#11").unwrap();
+        let face_2 = FaceId::mint("f3d:brep:entity#12").unwrap();
+        let face_orphan = FaceId::mint("f3d:brep:entity#99").unwrap();
+
+        let make_eval =
+            |id: EvaluationId, of: Evaluated, base: StateBase, face: FaceId| Evaluation {
+                id,
+                scope: scope_def.clone(),
+                of,
+                configuration: None,
+                status: EvaluationStatus::Current,
+                content: Some(StateContent {
+                    base,
+                    delta: StateDelta {
+                        records: Topology {
+                            faces: vec![bare_face(face.as_str())],
+                            ..Topology::default()
+                        },
+                        ..StateDelta::default()
+                    },
+                }),
+                native_ref: None,
+            };
+
+        let target_pos = Position::After(Member::Feature(f1.clone()));
+        ir.design.evaluations = vec![
+            make_eval(
+                eval_0_id.clone(),
+                Evaluated::Tool(f0.clone()),
+                StateBase::Empty,
+                face_0.clone(),
+            ),
+            make_eval(
+                eval_1_id.clone(),
+                Evaluated::Tool(f1.clone()),
+                StateBase::Evaluation(eval_0_id),
+                face_1.clone(),
+            ),
+            make_eval(
+                eval_2_id,
+                Evaluated::State(target_pos.clone()),
+                StateBase::Evaluation(eval_1_id),
+                face_2.clone(),
+            ),
+            make_eval(
+                eval_orphan_id,
+                Evaluated::Tool(f0),
+                StateBase::Empty,
+                face_orphan.clone(),
+            ),
+        ];
+
+        let meta_empty = ScopeMeta::collect(&ir, &empty_scope_def).unwrap();
+        assert!(ScopeStates::build(
+            &ir.geometry,
+            &ir.design.scopes,
+            &ir.design.evaluations,
+            &empty_scope_def,
+            meta_empty,
+            None,
+        )
+        .is_none());
+
+        let meta = ScopeMeta::collect(&ir, &scope_def).unwrap();
+        let states = ScopeStates::build(
+            &ir.geometry,
+            &ir.design.scopes,
+            &ir.design.evaluations,
+            &scope_def,
+            meta,
+            None,
+        )
+        .unwrap();
+        assert_eq!(states.evaluations.len(), 1);
+        let key = (PosKey::of(&target_pos), None);
+        let live_list = states.evaluations.get(&key).unwrap();
+        assert_eq!(live_list.len(), 1);
+        let live_faces: BTreeSet<&str> = live_list[0]
+            .faces
+            .iter()
+            .map(|id| states.pool.faces[*id].as_str())
+            .collect();
+        assert_eq!(
+            live_faces,
+            BTreeSet::from([face_0.as_str(), face_1.as_str(), face_2.as_str()])
+        );
+        assert!(!live_faces.contains(face_orphan.as_str()));
+    }
 }
 
 mod fillet_evidence;

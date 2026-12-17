@@ -14,7 +14,10 @@
 
 use crate::math::portable::Portable;
 use std::cmp::Ordering;
-use surface_local::{nurbs_surface_first_order, nurbs_surface_jet, nurbs_surface_point_only};
+use surface_local::{
+    nurbs_surface_first_order, nurbs_surface_jet, nurbs_surface_jet_with_hint,
+    nurbs_surface_point_only,
+};
 
 use crate::geometry::helix::HelixCurveConstruction;
 use crate::geometry::laws::{LawExpression, LawFormula};
@@ -622,20 +625,32 @@ fn rational_patch_distance_bounds_with_budget(
             maximum[axis] = maximum[axis].max(coordinate);
         }
     }
-    let lower = (0..3)
-        .map(|axis| {
-            if minimum[axis] > 0.0 {
-                minimum[axis]
-            } else if maximum[axis] < 0.0 {
-                -maximum[axis]
-            } else {
-                0.0
-            }
-        })
-        .fold(0.0_f64, f64::portable_hypot);
-    let diameter = (0..3)
-        .map(|axis| maximum[axis] - minimum[axis])
-        .fold(0.0_f64, f64::portable_hypot);
+    let lx = if minimum[0] > 0.0 {
+        minimum[0]
+    } else if maximum[0] < 0.0 {
+        -maximum[0]
+    } else {
+        0.0
+    };
+    let ly = if minimum[1] > 0.0 {
+        minimum[1]
+    } else if maximum[1] < 0.0 {
+        -maximum[1]
+    } else {
+        0.0
+    };
+    let lz = if minimum[2] > 0.0 {
+        minimum[2]
+    } else if maximum[2] < 0.0 {
+        -maximum[2]
+    } else {
+        0.0
+    };
+    let lower = lx.abs().portable_hypot(ly).portable_hypot(lz);
+    let dx = maximum[0] - minimum[0];
+    let dy = maximum[1] - minimum[1];
+    let dz = maximum[2] - minimum[2];
+    let diameter = dx.abs().portable_hypot(dy).portable_hypot(dz);
     (lower.is_finite() && diameter.is_finite()).then_some((lower, diameter))
 }
 
@@ -644,10 +659,12 @@ fn split_rational_surface_patch(
     split_u: bool,
     budget: &WorkBudget,
 ) -> Option<[RationalBezierSurfacePatch; 2]> {
-    let (degree, line_count) = if split_u {
-        (patch.u_degree, patch.v_degree + 1)
+    const STACK_CONTROLS: usize = 16;
+
+    let line_count = if split_u {
+        patch.v_degree + 1
     } else {
-        (patch.v_degree, patch.u_degree + 1)
+        patch.u_degree + 1
     };
     if !budget.charge() {
         return None;
@@ -664,31 +681,64 @@ fn split_rational_surface_patch(
     else {
         return None;
     };
-    let mut first_lines = Vec::new();
-    let mut second_lines = Vec::new();
-    for line in 0..line_count {
-        let controls: Vec<_> = if split_u {
-            (0..=degree)
-                .map(|index| patch.controls[index * (patch.v_degree + 1) + line])
-                .collect()
-        } else {
-            patch.controls[line * (patch.v_degree + 1)..(line + 1) * (patch.v_degree + 1)].to_vec()
-        };
-        let split = bezier::split_homogeneous_bezier(&controls, fraction.get())?;
-        let [first, second] = split.into_polygons();
-
-        first_lines.push(first);
-        second_lines.push(second);
+    let u_count = patch.u_degree + 1;
+    let v_count = patch.v_degree + 1;
+    let total = u_count * v_count;
+    if patch.controls.len() != total {
+        return None;
     }
-    let assemble = |lines: &[Vec<[f64; 4]>]| -> Vec<[f64; 4]> {
-        if split_u {
-            (0..=patch.u_degree)
-                .flat_map(|u| (0..=patch.v_degree).map(move |v| lines[v][u]))
-                .collect()
-        } else {
-            lines.iter().flat_map(|line| line.iter().copied()).collect()
+    let mut first_controls = vec![[0.0; 4]; patch.controls.len()];
+    let mut second_controls = vec![[0.0; 4]; patch.controls.len()];
+    if !split_u {
+        for line in 0..line_count {
+            let row = line * v_count;
+            let controls = &patch.controls[row..row + v_count];
+            bezier::split_homogeneous_bezier_into(
+                controls,
+                fraction.get(),
+                &mut first_controls[row..row + v_count],
+                &mut second_controls[row..row + v_count],
+            )?;
         }
-    };
+    } else if u_count <= STACK_CONTROLS {
+        let mut column = [[0.0; 4]; STACK_CONTROLS];
+        let mut left_col = [[0.0; 4]; STACK_CONTROLS];
+        let mut right_col = [[0.0; 4]; STACK_CONTROLS];
+        for line in 0..line_count {
+            for (u, slot) in column.iter_mut().enumerate().take(u_count) {
+                *slot = patch.controls[u * v_count + line];
+            }
+            bezier::split_homogeneous_bezier_into(
+                &column[..u_count],
+                fraction.get(),
+                &mut left_col[..u_count],
+                &mut right_col[..u_count],
+            )?;
+            for u in 0..u_count {
+                first_controls[u * v_count + line] = left_col[u];
+                second_controls[u * v_count + line] = right_col[u];
+            }
+        }
+    } else {
+        let mut column: Vec<[f64; 4]> = std::iter::repeat_n([0.0; 4], u_count).collect();
+        let mut left_col: Vec<[f64; 4]> = std::iter::repeat_n([0.0; 4], u_count).collect();
+        let mut right_col: Vec<[f64; 4]> = std::iter::repeat_n([0.0; 4], u_count).collect();
+        for line in 0..line_count {
+            for (u, slot) in column.iter_mut().enumerate() {
+                *slot = patch.controls[u * v_count + line];
+            }
+            bezier::split_homogeneous_bezier_into(
+                &column,
+                fraction.get(),
+                &mut left_col,
+                &mut right_col,
+            )?;
+            for u in 0..u_count {
+                first_controls[u * v_count + line] = left_col[u];
+                second_controls[u * v_count + line] = right_col[u];
+            }
+        }
+    }
     let (first_u, second_u, first_v, second_v) = if split_u {
         (first_domain, second_domain, patch.v_domain, patch.v_domain)
     } else {
@@ -700,14 +750,14 @@ fn split_rational_surface_patch(
             v_domain: first_v,
             u_degree: patch.u_degree,
             v_degree: patch.v_degree,
-            controls: assemble(&first_lines),
+            controls: first_controls,
         },
         RationalBezierSurfacePatch {
             u_domain: second_u,
             v_domain: second_v,
             u_degree: patch.u_degree,
             v_degree: patch.v_degree,
-            controls: assemble(&second_lines),
+            controls: second_controls,
         },
     ])
 }
@@ -837,6 +887,7 @@ fn complete_nurbs_surface_starts(
 ) -> Result<Option<Vec<FinitePoint2>>, ResourceLimit> {
     // resource-cap: MAX_PATCHES = 4
     const MAX_PATCHES: usize = 1_000_000;
+    const STACK_PATCH_CONTROLS: usize = 16;
 
     let Some(mut patches) = rational_surface_residual_patches(surface, point, budget) else {
         return Ok(None);
@@ -1060,33 +1111,46 @@ fn complete_nurbs_surface_starts(
             terminal.push((upper_parameters, lower_bound));
             continue;
         }
-        let control = |u: usize, v: usize| {
-            let homogeneous = patch.controls[u * (patch.v_degree + 1) + v];
+        let project = |homogeneous: [f64; 4]| {
             [
                 homogeneous[0] / homogeneous[3],
                 homogeneous[1] / homogeneous[3],
                 homogeneous[2] / homogeneous[3],
             ]
         };
+        let mut stack_projected = [[0.0_f64; 3]; STACK_PATCH_CONTROLS];
+        let mut heap_projected = Vec::new();
+        let projected: &[[f64; 3]] = if patch.controls.len() <= STACK_PATCH_CONTROLS {
+            for (slot, &control) in stack_projected.iter_mut().zip(&patch.controls) {
+                *slot = project(control);
+            }
+            &stack_projected[..patch.controls.len()]
+        } else {
+            heap_projected.extend(patch.controls.iter().copied().map(project));
+            &heap_projected
+        };
+        let v_stride = patch.v_degree + 1;
         let mut u_variation = 0.0_f64;
         for u in 0..patch.u_degree {
             for v in 0..=patch.v_degree {
-                let first = control(u, v);
-                let second = control(u + 1, v);
-                let variation = (0..3)
-                    .map(|axis| second[axis] - first[axis])
-                    .fold(0.0_f64, f64::portable_hypot);
+                let first = projected[u * v_stride + v];
+                let second = projected[(u + 1) * v_stride + v];
+                let variation = (second[0] - first[0])
+                    .abs()
+                    .portable_hypot(second[1] - first[1])
+                    .portable_hypot(second[2] - first[2]);
                 u_variation = u_variation.max(variation);
             }
         }
         let mut v_variation = 0.0_f64;
         for u in 0..=patch.u_degree {
             for v in 0..patch.v_degree {
-                let first = control(u, v);
-                let second = control(u, v + 1);
-                let variation = (0..3)
-                    .map(|axis| second[axis] - first[axis])
-                    .fold(0.0_f64, f64::portable_hypot);
+                let first = projected[u * v_stride + v];
+                let second = projected[u * v_stride + v + 1];
+                let variation = (second[0] - first[0])
+                    .abs()
+                    .portable_hypot(second[1] - first[1])
+                    .portable_hypot(second[2] - first[2]);
                 v_variation = v_variation.max(variation);
             }
         }
@@ -3277,8 +3341,23 @@ pub fn nurbs_surface_second_partials<'ctx, 'arena: 'ctx>(
     u_at: f64,
     v_at: f64,
 ) -> Result<SurfaceSecondPartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
+    let mut span_hint = None;
+    nurbs_surface_second_partials_with_hint(admission, surface, u_at, v_at, &mut span_hint)
+}
+
+/// [`nurbs_surface_second_partials`] reusing and updating a caller-supplied
+/// NURBS span hint.
+pub fn nurbs_surface_second_partials_with_hint<'ctx, 'arena: 'ctx>(
+    admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
+    surface: &NurbsSurface,
+    u_at: f64,
+    v_at: f64,
+    span_hint: &mut Option<[usize; 2]>,
+) -> Result<SurfaceSecondPartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
     let scratch = decode::Scratch::new(admission);
-    let result = (|| nurbs_surface_jet(&scratch, surface, u_at, v_at)?.second_partials())();
+    let result = (|| {
+        nurbs_surface_jet_with_hint(&scratch, surface, u_at, v_at, span_hint)?.second_partials()
+    })();
     scratch.settle(result)
 }
 

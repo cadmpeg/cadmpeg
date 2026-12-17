@@ -78,14 +78,6 @@
 
 **Note.** The automation interface opens only the first face of a face array, so it cannot build the document.
 
-### DR-1022. Tapped hole thread data
-
-**Question.** At which offset does a tapped hole's `CLSID_JMHolePropData` object store its thread diameters and designation?
-
-**Known.** A tapped hole's property data holds two `f64` diameters in millimetres, then a `u32` character count and the UTF-16LE thread designation. The block's offset varies with the object length. A tapped M6 hole with a 12.7 mm by 12.7 mm counterbore stores a tap drill diameter of 5 mm, and its solid removes about 200 mm³ more than a 5 mm bore with that counterbore.
-
-**Need.** Tapped holes of two thread sizes, with and without a counterbore.
-
 ### DR-1025. Round set kinds
 
 **Question.** What do the blend shape and the setback of a round set store?
@@ -102,21 +94,25 @@
 
 **Need.** One cutout through all material to both sides, saved with each of the side options that the Solid Edge user interface gives.
 
-### DR-1023. Swept, lofted and thin-wall operands
+### DR-1027. Tapped hole with counterbore
 
-**Question.** Where do swept, lofted and thin-wall features store their paths, sections, thicknesses and open faces?
+**Question.** What does a hole of type `3` that has a counterbore remove, and which field stores the thread depth method?
 
-**Known.** Swept and lofted features store their first profile at the §5.3 position. Extruded, revolved, hole, round, chamfer, pattern and mirror features store their parameters as §6 to §8 state.
+**Known.** A hole of type `3` stores the counterbore dimensions and numeric thread depth at the §7.2 offsets. A selected thread with a counterbore removes more material than the tap drill bore with that counterbore. The hole-property object can remain byte-identical when the requested thread depth method changes. The property object has no changed `u32` that directly stores the requested method. A persisted method that distinguishes identical property objects must reside outside that object, in the feature record, a referenced object, or another stream. Its location and encoding remain unresolved.
 
-**Need.** Documents of each of these feature kinds that differ in one parameter.
+**Need.** Reopen a selected-thread hole with a counterbore and a copy with another counterbore depth. Compare their removed volumes with the bore, counterbore and drill-tip dimensions held fixed except for the counterbore depth. For the method, save copies of one document with two distinct methods selected in the user interface and the same numeric thread depth. Verify both methods after reopen. Compare the hole function record, its referenced objects and the other changed streams when the property objects match. Use a second independent pair to confirm the field.
 
-### DR-1024. Circular pattern sense and mirrors of several seeds
+**Note.** The automation method selector uses a shared feature-property enum. Successful setters and save events alone do not establish that a method survives reopen.
 
-**Question.** Which sense does a circular pattern turn about its axis, and where does a mirror of more than one seed store its plane?
+### DR-1028. Lofted feature operands
 
-**Known.** Every read circular pattern fills a full turn. Every read mirror has one seed and stores its plane at object offset 329 (§8.2).
+**Question.** Where does a lofted feature store its centreline and its ruled option?
 
-**Need.** A circular pattern of three instances 30 degrees apart, and a mirror of two features.
+**Known.** A lofted feature stores its sections, guide curves and closed option at the §5.3 positions. The slot 112 + 20·`n` bytes after the end of the function name names a `Double Value Object` of value `1`, and the slots 168 + 20·`n` and 196 + 20·`n` name no object, in an open loft, a closed loft and a guided loft.
+
+**Need.** A loft with a centreline, and a ruled loft, each with a copy that changes the option.
+
+**Note.** The Solid Edge automation interface has no argument or member for a ruled loft or a centreline, so a copy cannot be saved from it.
 
 ### DR-1098. Relation pick objects
 
@@ -179,3 +175,45 @@ with each sheet active. Compare all changed bytes and resolve candidate
 references to sheet rank and tab position. Compare the collection header
 across view-section counts. Change each sheet property separately to assign
 the opaque prefix and name-extension fields.
+
+### DR-1260. Drawing view frame and document reference
+
+**Question.** Which fields store the rotation angle, principal-view code,
+projection angle and model reference?
+
+**Known.** The view table prefix stores the model-axis direction and X
+direction. The X vector specifies rotation in the view plane.
+The drawing view prefix stores two byte-counted UTF-16LE strings, sheet
+position and scale. Kind pairs 5/7 and 4/6 select detail and section
+derivations. Parent references, detail circles and section planes remain
+unresolved. Companion relation records do not establish a unique
+view-to-model relation.
+
+**Need.** Save views with separate changes to rotation angle, principal
+view, projection angle and model reference. Compare the drawing view,
+view table and relation fields to identify each selector.
+
+### DR-1254. Dimension display and attachment
+
+**Question.** Which fields select the angular display sector, aligned direction, display override, owning view, text position and graphic members?
+
+**Known.** `CLSID_JDim` stores a type selector, a counted reference region and a measured f64. Linear and angular records have a secondary f64 at numeric base plus 89; radial records have one at base plus 65. Diameter secondary values store radius. Sheet reference lists can name dimension objects. The measured angle can differ from the displayed supplementary angle. Aligned display text can round the measured distance. The decoder retains measured quantities and secondary source values.
+
+**Need.** Save paired drawings that change only the angular sector, aligned direction or display override. Compare the dimension selector, reference region and secondary value. For view ownership, keep two views on one sheet and move one dimension between them. Read the dimension references and the sheet and view member lists across all clusters; resolve each reference with its cluster scope and target class. For text position, keep the dimension and geometry fixed and move only the text along each sheet axis by a known distance. Repeat with only the owning view position changed, then with only its scale changed. Compare both candidate coordinate pairs against the decoded view position and scale. For graphic members, change only one picked line, arc or circle. Read each counted entry and its target class across all clusters, then compare the target with the selected graphic member. Retain the reference scope and entry boundaries in each read.
+
+### DR-1255. Drawing curve selectors and table ownership
+
+**Question.** Which selectors store weights, closed spline forms, secondary
+curve styles and indirect view ownership?
+
+**Known.** Primary tables store lines, full and segmented conics, circular arcs
+and polynomial splines. A secondary counted list stores silhouette curves,
+model face identifiers and trailing selectors. Hidden secondary lines have
+a distinct flag. Direct class-qualified view references select candidate owners.
+Auxiliary words, secondary selectors and indirect ownership remain unresolved.
+
+**Need.** Keep geometry fixed and change hidden-edge display, line style and
+width separately. Read the complete primary and secondary sequences, their
+selector bytes, and the referenced style objects across all clusters. Change
+only spline closure, then rational weights, and compare pole, knot and tail
+fields. Use separate views with repeated geometry to compare ownership routes.

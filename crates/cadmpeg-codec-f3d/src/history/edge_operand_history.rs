@@ -167,15 +167,46 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
             .iter()
             .map(|(state_id, topology)| (*state_id, &**topology))
             .collect();
-        let mut topology_queries = TopologyQueryCache::default();
-        for (position, scope, operand) in active {
-            if let Err(error) = bind_active_edge_operand_for_scope(
-                operand,
-                scope,
-                &terminal_topologies,
-                &mut topology_queries,
-            ) {
+        let workers = cadmpeg_core::parallelism();
+        if workers > 1 && active.len() >= 16 {
+            let active_locked: Vec<_> = active
+                .into_iter()
+                .map(|(position, scope, operand)| (position, scope, std::sync::Mutex::new(operand)))
+                .collect();
+            let chunk_size = (active_locked.len() / workers).clamp(4, 32);
+            let chunks: Vec<_> = active_locked.chunks(chunk_size).collect();
+            let errors = crate::scoped::ordered(chunks.len(), |ci| {
+                let mut topology_queries = TopologyQueryCache::default();
+                let mut local_first = None;
+                for (position, scope, operand) in chunks[ci] {
+                    let mut guard = operand
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if let Err(error) = bind_active_edge_operand_for_scope(
+                        *guard,
+                        scope,
+                        &terminal_topologies,
+                        &mut topology_queries,
+                    ) {
+                        keep_first_error(&mut local_first, *position, error);
+                    }
+                }
+                local_first
+            });
+            for (position, error) in errors.into_iter().flatten() {
                 keep_first_error(&mut first_error, position, error);
+            }
+        } else {
+            let mut topology_queries = TopologyQueryCache::default();
+            for (position, scope, operand) in active {
+                if let Err(error) = bind_active_edge_operand_for_scope(
+                    operand,
+                    scope,
+                    &terminal_topologies,
+                    &mut topology_queries,
+                ) {
+                    keep_first_error(&mut first_error, position, error);
+                }
             }
         }
     }

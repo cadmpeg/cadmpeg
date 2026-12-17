@@ -214,12 +214,13 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
             body.losses.push(loss);
         }
 
+        let typed_records = header::add_protocol_attributes(exchange, &mut attributes);
         Self {
             ir,
             matched: primary,
             source_attributes: attributes,
             body,
-            typed_records: Claims::default(),
+            typed_records,
             admitted_ir_entities: 0,
             ctx,
         }
