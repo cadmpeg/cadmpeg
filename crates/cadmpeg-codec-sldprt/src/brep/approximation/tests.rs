@@ -279,3 +279,97 @@ fn boundary_pcurves_report_fit_tolerance_beyond_chart_and_linear_resolution() {
         "1 boundary pcurve(s) use approximate carriers; largest fit tolerance 0.05 mm."
     );
 }
+
+#[test]
+fn an_intersection_support_pcurve_measures_its_departure_from_the_chart() {
+    use cadmpeg_ir::document::Topology;
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+    use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
+    use cadmpeg_ir::geometry::{
+        Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+        SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, SurfaceId};
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM;
+
+    let mut model = Topology::default();
+    let surface_id = SurfaceId::mint("sldprt:brep:surf#1").unwrap();
+    let procedural_id = ProceduralCurveId::mint("sldprt:brep:proc#1").unwrap();
+    let curve_id = CurveId::mint("sldprt:brep:crv#1").unwrap();
+    model.surfaces.push(Surface {
+        id: surface_id.clone(),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    });
+    let lane = PcurveNurbs::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point2::new(0.0, 0.5), Point2::new(1.0, 0.5)],
+        None,
+        false,
+    )
+    .unwrap();
+    model.procedural_curves.push(ProceduralCurve::new(
+        procedural_id.clone(),
+        ProceduralCurveDefinition::Intersection {
+            context: IntcurveSupportContext::try_new(
+                [
+                    IntcurveSupportSide {
+                        surface: Some(surface_id),
+                        pcurve: Some(SupportPcurve::new(
+                            PcurveGeometry::Nurbs { nurbs: lane },
+                            None,
+                        )),
+                    },
+                    IntcurveSupportSide {
+                        surface: None,
+                        pcurve: None,
+                    },
+                ],
+                [0.0, 1.0],
+                [Vec::new(), Vec::new(), Vec::new()],
+            )
+            .unwrap(),
+            asm: None,
+            cache: Some(LegacyCache::try_new(FIT_TOLERANCE_MM).unwrap()),
+        },
+    ));
+    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = test_curve() else {
+        panic!("test curve");
+    };
+    model.curves.push(Curve {
+        id: curve_id,
+        source_object: None,
+        geometry: CurveGeometry::Procedural {
+            construction: procedural_id,
+            cache: Some(SolvedCurveGeometry::Nurbs(nurbs)),
+        },
+        parameter_range: None,
+    });
+
+    let mut counts = ApproximationCounts::default();
+    counts.intersection_side_pcurves(&model).unwrap();
+    let notes = counts.take_notes();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        notes[0].code,
+        SldprtLossCode::GeometryCarrierApproximated.kind()
+    );
+    assert_eq!(
+        notes[0].message,
+        "1 intersection support pcurve(s) depart from the model-space curve between chart \
+         parameters by more than the stated fit tolerance; largest sampled departure 0.5 mm; the \
+         stored support surfaces and lanes are retained."
+    );
+}

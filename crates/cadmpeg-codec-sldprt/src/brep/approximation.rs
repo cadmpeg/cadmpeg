@@ -9,6 +9,10 @@ use crate::loss::SldprtLossCode;
 
 const SUPPORT_PROJECTION_WORK: usize = 1_000_000;
 
+/// Interior parameters at which a support pcurve is measured against its
+/// model-space curve.
+const SIDE_PCURVE_SAMPLES: u32 = 32;
+
 #[derive(Default)]
 struct SupportDeviation {
     maximum: f64,
@@ -40,6 +44,7 @@ pub(crate) struct ApproximationCounts {
     seam_crossings: usize,
     support_deviation: Count,
     support_projection_unresolved: usize,
+    side_pcurve: Count,
 }
 
 impl ApproximationCounts {
@@ -149,6 +154,77 @@ impl ApproximationCounts {
             }
             if !complete {
                 self.support_projection_unresolved += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// Measure each support pcurve of a charted intersection curve against the
+    /// model-space curve between the chart parameters.
+    ///
+    /// The stored support lane is one parameter pair per chart point, so its
+    /// pcurve is degree one in the support parameters and its image departs
+    /// from the intersection between those points.
+    ///
+    /// # Errors
+    ///
+    /// Propagates an evaluator's refusal.
+    pub(super) fn intersection_side_pcurves(
+        &mut self,
+        model: &cadmpeg_ir::document::Topology,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        use std::collections::HashMap;
+
+        use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+        use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+        use cadmpeg_ir::index::FastBuildHasher;
+
+        let procedural_curves: HashMap<_, _, FastBuildHasher> = model
+            .procedural_curves
+            .iter()
+            .map(|procedural| (&procedural.id, procedural))
+            .collect();
+        let surfaces: HashMap<_, _, FastBuildHasher> = model
+            .surfaces
+            .iter()
+            .map(|surface| (&surface.id, surface))
+            .collect();
+        for curve in &model.curves {
+            let CurveGeometry::Procedural {
+                construction,
+                cache: Some(SolvedCurveGeometry::Nurbs(chart)),
+            } = &curve.geometry
+            else {
+                continue;
+            };
+            let Some(procedural) = procedural_curves.get(construction) else {
+                continue;
+            };
+            let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
+            else {
+                continue;
+            };
+            let Some(tolerance) = procedural
+                .definition()
+                .stated_cache_fit_tolerance()
+                .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
+            else {
+                continue;
+            };
+            for side in context.sides() {
+                let Some(surface) = side
+                    .surface
+                    .as_ref()
+                    .and_then(|id| surfaces.get(id))
+                    .map(|surface| &surface.geometry)
+                else {
+                    continue;
+                };
+                let measured =
+                    side_pcurve_departure(chart, side, surface, context.parameter_range())?;
+                if measured.maximum > tolerance {
+                    self.side_pcurve.add(measured.maximum);
+                }
             }
         }
         Ok(())
@@ -333,6 +409,12 @@ impl ApproximationCounts {
                 counts.support_deviation.count, counts.support_deviation.largest,
             )));
         }
+        if counts.side_pcurve.count > 0 {
+            notes.push(SldprtLossCode::GeometryCarrierApproximated.note(format!(
+                "{} intersection support pcurve(s) depart from the model-space curve between chart parameters by more than the stated fit tolerance; largest sampled departure {} mm; the stored support surfaces and lanes are retained.",
+                counts.side_pcurve.count, counts.side_pcurve.largest,
+            )));
+        }
         if counts.support_projection_unresolved > 0 {
             notes.push(SldprtLossCode::GeometryCarrierApproximated.note(format!(
                 "{} intersection chart curve(s) have unresolved support projections; their complete support deviation is not measured.",
@@ -347,6 +429,60 @@ impl ApproximationCounts {
         }
         notes
     }
+}
+
+/// The largest sampled distance between a charted intersection curve and the
+/// support image of one of its side pcurves, over the interior of the curve's
+/// parameter domain.
+///
+/// The endpoints are certified by the attachment rule, so they are not
+/// sampled.
+fn side_pcurve_departure(
+    chart: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    side: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide,
+    surface: &cadmpeg_ir::geometry::SurfaceGeometry,
+    solved: cadmpeg_ir::topology::ParameterInterval,
+) -> Result<SupportDeviation, cadmpeg_core::decode::ResourceLimit> {
+    use cadmpeg_ir::eval::{self, admission::EvaluationAdmission, EvaluationFailure};
+
+    let mut measured = SupportDeviation::default();
+    let Some(pcurve) = side.pcurve.as_ref() else {
+        return Ok(SupportDeviation {
+            maximum: 0.0,
+            complete: true,
+        });
+    };
+    let Some(domain) = eval::nurbs_curve_parameter_domain(chart) else {
+        return Ok(measured);
+    };
+    let [low, high] = domain.endpoints();
+    let budget = cadmpeg_core::decode::WorkBudget::new(SUPPORT_PROJECTION_WORK);
+    // A parameter-space query reaches a surface parameter, not a point.
+    let without_point = |failure: EvaluationFailure<cadmpeg_ir::math::Point2>| match failure {
+        EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_) => EvaluationFailure::NoValue,
+        EvaluationFailure::WorkExhausted => EvaluationFailure::WorkExhausted,
+        EvaluationFailure::ResourceLimit(limit) => EvaluationFailure::ResourceLimit(limit),
+    };
+    let result = EvaluationAdmission::Standard.within_work_slice(&budget, |admission| {
+        for sample in 1..SIDE_PCURVE_SAMPLES {
+            let parameter = low + (high - low) * f64::from(sample) / f64::from(SIDE_PCURVE_SAMPLES);
+            let point = eval::decode::nurbs_curve_point_at(admission, chart, parameter)?;
+            let Some(pcurve_parameter) = side.pcurve_parameter(solved, parameter) else {
+                return Err(EvaluationFailure::NoValue);
+            };
+            let uv = eval::decode::pcurve_uv(admission, &pcurve.geometry, pcurve_parameter.get())
+                .map_err(without_point)?;
+            let image = eval::decode::surface_point(admission, surface, uv.u, uv.v)?;
+            let distance = point.get().distance(image.get());
+            if !distance.is_finite() {
+                return Err(EvaluationFailure::NoValue);
+            }
+            measured.maximum = measured.maximum.max(distance);
+        }
+        Ok(())
+    });
+    measured.complete = eval::finite_or_refusal(result)?.is_some();
+    Ok(measured)
 }
 
 fn support_deviation(
