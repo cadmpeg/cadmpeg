@@ -87,6 +87,10 @@ pub(crate) struct Walk {
     /// The tag positions of the objects open at the stop, outermost first; empty for a walk that
     /// reached the end.
     pub(crate) open_at_stop: Vec<usize>,
+    /// Tag of the `Chamfer_c` open at the stop after a fillet of `swVersion` 6000 to 9000 was
+    /// read through its radius entries or its short end block. `None` otherwise. The chamfer's
+    /// mark stays in `marks`; edge spans omit it.
+    pub(crate) stopped_in: Option<usize>,
 }
 
 /// Where a walk that did not reach the end of its stream stopped: the read
@@ -337,6 +341,12 @@ fn read<'b>(
             tag,
         })
     });
+    // Profile recovery restores the reader and clears the stop. Take the chamfer first.
+    let stopped_in = if matches!(status, Status::Stop(_)) {
+        r.stopped_chamfer_after_short_end()
+    } else {
+        None
+    };
     if matches!(&status, Status::Stop(stop) if !matches!(stop, reader::Stop::Refused(_))) {
         if let Err(refusal) = recover_profile_inputs(&mut r, names) {
             status = Status::Stop(refusal);
@@ -356,6 +366,7 @@ fn read<'b>(
         } else {
             Vec::new()
         },
+        stopped_in,
         sketch_profiles: sketch_profiles(&r.profile_bodies, &r.ends),
         sketch_planes: r.sketch_planes,
         texts: r.texts,

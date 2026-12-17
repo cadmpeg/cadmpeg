@@ -11,6 +11,7 @@ pub(crate) use bounding_box::bbox;
 pub(crate) mod component_transform;
 pub(crate) mod dimension;
 pub(crate) mod extrusion_block;
+mod fillet_tail;
 mod hole_data;
 pub(crate) mod pattern;
 pub(crate) mod ref_plane;
@@ -5736,28 +5737,28 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
     if k > 4096 {
         return Err(bad("fillet entry count"));
     }
-    for _ in 0..k {
-        r.u32()?;
-        r.u32()?;
-        r.f64()?;
-        r.ptr(Some(EF))?;
-        if r.zeros(r.p, 62) {
-            r.skip(62);
-        }
+    fillet_tail::read_entries(r, k)?;
+    let finished = |r: &mut Reader<'_>, n: V, short_end: bool| {
+        fillet_tail::note_finished(r, k, short_end);
+        Ok(n)
+    };
+    if let Some(end) = fillet_tail::short_end_len(r) {
+        r.skip(end);
+        return finished(r, n, true);
     }
     if fillet_end_at(r, r.p, FILLET_END.len()) {
         r.skip(FILLET_END.len());
-        return Ok(n);
+        return finished(r, n, false);
     }
     let short = FILLET_END.len() - 1;
     if fillet_end_at(r, r.p, short) && objat(r, r.p + short) {
         r.skip(short);
-        return Ok(n);
+        return finished(r, n, false);
     }
     if let Some(z) = (1..=FILLET_BARE_END).find(|&z| r.zeros(r.p, z) && objat(r, r.p + z)) {
         // Up to eighteen zero bytes in place of the end block.
         r.skip(z);
-        return Ok(n);
+        return finished(r, n, false);
     }
     let tail = FILLET_END.len() - FILLET_END_HEAD;
     if let Some(z) = (tail - 1..=tail + 4).find(|&z| {
@@ -5770,11 +5771,15 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
         let mut n = n;
         n.set("end", V::Bytes(r.slice(r.p, FILLET_END_HEAD).to_vec()));
         r.skip(FILLET_END_HEAD + z);
-        return Ok(n);
+        return finished(r, n, false);
     }
     if let Some(end) = fillet_end_len(r) {
         r.skip(end);
-        return Ok(n);
+        return finished(r, n, false);
+    }
+    if fillet_tail::stream_end_at(r) {
+        r.p = r.len();
+        return finished(r, n, false);
     }
     Err(bad(format!("fillet end block at +{}", r.p)))
 }
