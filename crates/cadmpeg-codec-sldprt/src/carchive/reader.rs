@@ -1581,7 +1581,11 @@ impl<'b> Reader<'b> {
     pub(crate) fn obj(&mut self, want: Option<&[&str]>) -> Res<Ptr> {
         let v = self.ptr(want)?;
         if !v.is_obj() {
-            return Err(bad(format!("{} where an object was expected", v.kind())));
+            return Err(bad(format!(
+                "{} where an object was expected at +{}",
+                v.kind(),
+                self.p - 2
+            )));
         }
         Ok(v)
     }
