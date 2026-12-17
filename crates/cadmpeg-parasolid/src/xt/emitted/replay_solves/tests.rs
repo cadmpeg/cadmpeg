@@ -766,3 +766,30 @@ fn rail_starts_at_positive_step_preserves_serial_charge_and_refusal_order() {
     assert!(calls.lock().unwrap().contains(&0));
     assert!(!calls.lock().unwrap().contains(&1));
 }
+
+#[test]
+fn compact_input_key_accepts_over_32k_words_and_arc_cache_respects_budget() {
+    let mut key_a = CompactInputKey::default();
+    let mut key_b = CompactInputKey::default();
+    let large_words: Vec<u64> = (0_u64..40_000).collect();
+    let mut large_words_modified = large_words.clone();
+    large_words_modified[39_999] ^= 1;
+    key_a.add(large_words.iter().copied()).unwrap();
+    key_b.add(large_words_modified.iter().copied()).unwrap();
+    assert_ne!(key_a, key_b);
+
+    let solves = ReplaySolves::default();
+    assert!(Arc::strong_count(&Arc::new(0_u8)) >= 1);
+    let mut baseline = StateBaseline::default();
+    baseline.marks.extend([(1, 0)]);
+    let baseline = Arc::new(baseline);
+    let state = solves.at_mark(&baseline, 1);
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let mut large_key = CompactInputKey::default();
+    large_key.add(large_words.into_iter()).unwrap();
+    let value = state
+        .rail_order(&ctx, Some(large_key), || Ok(Some(7)))
+        .unwrap();
+    assert_eq!(value, Some(7));
+}

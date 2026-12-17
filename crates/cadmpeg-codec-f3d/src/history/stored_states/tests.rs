@@ -1052,3 +1052,331 @@ fn wave_streaming_parallel_matches_serial_under_mid_wave_budget_and_duplicate_wa
         }
     }
 }
+
+#[test]
+fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
+    use cadmpeg_asm::brep::units::{ArenaOrigins, Origins, TailSegment, NEW};
+    use cadmpeg_asm::brep::AsmBrep;
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::{
+        Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, Surface, SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{
+        BodyId, CurveId, EdgeId, FaceId, ProceduralCurveId, ProceduralSurfaceId, RegionId, ShellId,
+        SurfaceId,
+    };
+    use cadmpeg_ir::topology::{
+        Body, BodyKind, Edge, EdgeCarrier, Face, FaceLoops, Region, Sense, Shell,
+    };
+
+    let make_brep = |items: &[(usize, bool)]| -> AsmBrep {
+        let body_id = BodyId::mint("f3d:brep:body#1").unwrap();
+        let region_id = RegionId::mint("f3d:brep:region#2").unwrap();
+        let shell_id = ShellId::mint("f3d:brep:shell#3").unwrap();
+        let mut wire_edges = Vec::new();
+        let mut faces = Vec::new();
+        let mut edges = Vec::new();
+        let mut surfaces = Vec::new();
+        let mut curves = Vec::new();
+        let mut procedural_surfaces = Vec::new();
+        let mut procedural_curves = Vec::new();
+
+        for &(idx, alt_def) in items {
+            let edge_id = EdgeId::mint(format!("f3d:brep:edge#{idx}")).unwrap();
+            let curve_id = CurveId::mint(format!("f3d:brep:curve#{idx}")).unwrap();
+            let proc_curve_id =
+                ProceduralCurveId::mint(format!("f3d:brep:procedural_curve#{idx}")).unwrap();
+            let face_id = FaceId::mint(format!("f3d:brep:face#{idx}")).unwrap();
+            let surface_id = SurfaceId::mint(format!("f3d:brep:surface#{idx}")).unwrap();
+            let proc_surface_id =
+                ProceduralSurfaceId::mint(format!("f3d:brep:procedural_surface#{idx}")).unwrap();
+
+            wire_edges.push(edge_id.clone());
+            edges.push(Edge {
+                id: edge_id,
+                carrier: EdgeCarrier::Curve(curve_id.clone()),
+                ends: None,
+                tolerance: None,
+            });
+            curves.push(Curve {
+                id: curve_id.clone(),
+                geometry: CurveGeometry::Procedural {
+                    construction: proc_curve_id.clone(),
+                    cache: None,
+                },
+                parameter_range: None,
+                source_object: None,
+            });
+            let c_def = if alt_def {
+                ProceduralCurveDefinition::Unknown {
+                    native_kind: Some("intcurve".to_owned()),
+                    record: None,
+                    cache: None,
+                }
+            } else {
+                ProceduralCurveDefinition::Exact { cache: None }
+            };
+            procedural_curves.push((curve_id, ProceduralCurve::new(proc_curve_id, c_def)));
+
+            faces.push(Face {
+                id: face_id,
+                shell: shell_id.clone(),
+                surface: surface_id.clone(),
+                sense: Sense::Forward,
+                loops: FaceLoops::Unspecified { loops: Vec::new() },
+                name: None,
+                color: None,
+                tolerance: None,
+            });
+            surfaces.push(Surface {
+                id: surface_id.clone(),
+                geometry: SurfaceGeometry::Procedural {
+                    construction: proc_surface_id.clone(),
+                    cache: None,
+                },
+                source_object: None,
+            });
+            let s_def = ProceduralSurfaceDefinition::Unknown {
+                record: None,
+                cache: None,
+            };
+            procedural_surfaces.push((
+                surface_id,
+                ProceduralSurface::new(proc_surface_id, s_def, None),
+            ));
+        }
+
+        AsmBrep {
+            bodies: vec![Body {
+                id: body_id.clone(),
+                kind: BodyKind::Solid,
+                transform: None,
+                name: None,
+                color: None,
+                visible: None,
+                unstated: None,
+            }],
+            regions: vec![Region::new(
+                region_id.clone(),
+                body_id,
+                vec![shell_id.clone()],
+            )],
+            shells: vec![Shell::with_members(
+                shell_id,
+                region_id,
+                wire_edges,
+                Vec::new(),
+            )],
+            faces,
+            edges,
+            surfaces,
+            curves,
+            procedural_surfaces,
+            procedural_curves,
+            ..AsmBrep::default()
+        }
+    };
+
+    let full_origins = |asm: &AsmBrep| -> Origins {
+        Origins {
+            bodies: ArenaOrigins::Full(vec![NEW; asm.bodies.len()]),
+            regions: ArenaOrigins::Full(vec![NEW; asm.regions.len()]),
+            shells: ArenaOrigins::Full(vec![NEW; asm.shells.len()]),
+            faces: ArenaOrigins::Full(vec![NEW; asm.faces.len()]),
+            edges: ArenaOrigins::Full(vec![NEW; asm.edges.len()]),
+            surfaces: ArenaOrigins::Full(vec![NEW; asm.surfaces.len()]),
+            curves: ArenaOrigins::Full(vec![NEW; asm.curves.len()]),
+            procedural_surfaces: ArenaOrigins::Full(vec![NEW; asm.procedural_surfaces.len()]),
+            procedural_curves: ArenaOrigins::Full(vec![NEW; asm.procedural_curves.len()]),
+            ..Origins::default()
+        }
+    };
+
+    let prefix_origins = |old_count: usize, new_count: usize, prefix_len: usize| -> ArenaOrigins {
+        let tail_len = new_count - prefix_len;
+        let removed_tail = (prefix_len..old_count)
+            .map(|i| u32::try_from(i).unwrap())
+            .collect();
+        let segments = if tail_len == 0 {
+            Vec::new()
+        } else {
+            vec![TailSegment::Rows(vec![NEW; tail_len])]
+        };
+        ArenaOrigins::PrefixIdentity {
+            prefix_len: u32::try_from(prefix_len).unwrap(),
+            segments,
+            removed_tail,
+        }
+    };
+
+    crate::test_support::with_decode_context(|ctx| {
+        let empty_subtypes = cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&[]);
+        let header = cadmpeg_asm::kernel_header::KernelHeader {
+            save_format_version: None,
+            entity_count: None,
+            flags: None,
+            product_family: None,
+            product_version: None,
+            save_date: None,
+            scale: None,
+            linear: None,
+            angular: None,
+        };
+        let archive = crate::history_records::archive::HistoricalRecordArchive::new();
+        let budget = cadmpeg_core::decode::WorkBudget::new(MAX_STATE_WORK);
+        let tolerances = Tolerances::default();
+        let b = blob(&[]);
+        let decoder = super::StateDecoder {
+            prefix: "p/",
+            blob: &b,
+            header: &header,
+            carriers: cadmpeg_asm::brep::carriers::StreamCarriers::new(&empty_subtypes),
+            archive: &archive,
+            tolerances: &tolerances,
+            budget: &budget,
+            table: std::cell::RefCell::default(),
+            patch: std::cell::RefCell::default(),
+            prior: std::cell::RefCell::default(),
+            sequence: std::cell::Cell::new(0),
+            last: std::cell::RefCell::default(),
+            shadow: std::cell::Cell::new(None),
+        };
+        let selected = [BodyId::mint("f3d:brep:body#1").unwrap()];
+        let mut patch = super::patch::Patch::default();
+
+        // Step 0: full decode with items 10, 20.
+        let asm0 = make_brep(&[(10, false), (20, false)]);
+        let orig0 = full_origins(&asm0);
+        let p0 = patch
+            .records(ctx, &decoder, &asm0, Some(&orig0), &selected, 0)
+            .unwrap();
+        let r0 = patch.commit(asm0, p0);
+        assert_eq!(r0.records.procedural_curves.len(), 2);
+        let before0 = r0.records.clone();
+
+        // Step 1: add item 30 (prefix 2 on procedural_curves/surfaces/curves/surfaces).
+        *decoder.prior.borrow_mut() = Some(r0);
+        let asm1 = make_brep(&[(10, false), (20, false), (30, false)]);
+        let orig1 = Origins {
+            bodies: ArenaOrigins::Identity(1),
+            regions: ArenaOrigins::Identity(1),
+            shells: prefix_origins(1, 1, 0),
+            faces: prefix_origins(2, 3, 2),
+            edges: prefix_origins(2, 3, 2),
+            surfaces: prefix_origins(2, 3, 2),
+            curves: prefix_origins(2, 3, 2),
+            procedural_surfaces: prefix_origins(2, 3, 2),
+            procedural_curves: prefix_origins(2, 3, 2),
+            ..Origins::default()
+        };
+        let p1 = patch
+            .records(ctx, &decoder, &asm1, Some(&orig1), &selected, 1)
+            .unwrap();
+        let r1 = patch.commit(asm1, p1);
+        assert_eq!(r1.records.procedural_curves.len(), 3);
+        let dirty1 = r1.dirty.as_ref().expect("dirty1");
+        super::patch::verify(dirty1, &before0, &r1.records);
+        let before1 = r1.records.clone();
+
+        // Step 2: replace item 20 and drop item 30 (eviction + replacement).
+        *decoder.prior.borrow_mut() = Some(r1);
+        let asm2 = make_brep(&[(10, false), (20, true)]);
+        let orig2 = Origins {
+            bodies: ArenaOrigins::Identity(1),
+            regions: ArenaOrigins::Identity(1),
+            shells: prefix_origins(1, 1, 0),
+            faces: prefix_origins(3, 2, 1),
+            edges: prefix_origins(3, 2, 1),
+            surfaces: prefix_origins(3, 2, 1),
+            curves: prefix_origins(3, 2, 1),
+            procedural_surfaces: prefix_origins(3, 2, 1),
+            procedural_curves: prefix_origins(3, 2, 1),
+            ..Origins::default()
+        };
+        let p2 = patch
+            .records(ctx, &decoder, &asm2, Some(&orig2), &selected, 2)
+            .unwrap();
+        let r2 = patch.commit(asm2, p2);
+        assert_eq!(r2.records.procedural_curves.len(), 2);
+        let dirty2 = r2.dirty.as_ref().expect("dirty2");
+        super::patch::verify(dirty2, &before1, &r2.records);
+
+        // Step 3: duplicate edge key (unique == false) triggers full fallback, then
+        // Step 4 restores unique == true and re-enters incremental mode cleanly.
+        *decoder.prior.borrow_mut() = Some(r2);
+        let mut asm3 = make_brep(&[(10, false), (20, true)]);
+        let dup_edge = asm3.edges[0].clone();
+        asm3.edges.push(dup_edge);
+        let orig3 = Origins {
+            bodies: ArenaOrigins::Identity(1),
+            regions: ArenaOrigins::Identity(1),
+            shells: ArenaOrigins::Identity(1),
+            faces: ArenaOrigins::Identity(2),
+            edges: prefix_origins(2, 3, 2),
+            surfaces: ArenaOrigins::Identity(2),
+            curves: ArenaOrigins::Identity(2),
+            procedural_surfaces: ArenaOrigins::Identity(2),
+            procedural_curves: ArenaOrigins::Identity(2),
+            ..Origins::default()
+        };
+        let p3 = patch
+            .records(ctx, &decoder, &asm3, Some(&orig3), &selected, 3)
+            .unwrap();
+        let r3 = patch.commit(asm3, p3);
+        assert!(
+            r3.dirty.is_none(),
+            "duplicate entity key must disable dirty mode"
+        );
+
+        // Step 4 restores unique == true (still decoded full because prior state was non-unique).
+        *decoder.prior.borrow_mut() = Some(r3);
+        let asm4 = make_brep(&[(10, false), (20, true), (40, false)]);
+        let orig4 = Origins {
+            bodies: ArenaOrigins::Identity(1),
+            regions: ArenaOrigins::Identity(1),
+            shells: prefix_origins(1, 1, 0),
+            faces: prefix_origins(2, 3, 2),
+            edges: prefix_origins(3, 3, 2),
+            surfaces: prefix_origins(2, 3, 2),
+            curves: prefix_origins(2, 3, 2),
+            procedural_surfaces: prefix_origins(2, 3, 2),
+            procedural_curves: prefix_origins(2, 3, 2),
+            ..Origins::default()
+        };
+        let p4 = patch
+            .records(ctx, &decoder, &asm4, Some(&orig4), &selected, 4)
+            .unwrap();
+        let r4 = patch.commit(asm4, p4);
+        assert!(
+            r4.dirty.is_none(),
+            "first unique state after non-unique decodes full"
+        );
+        let before4 = r4.records.clone();
+
+        // Step 5 re-enters incremental mode cleanly with dirty = Some.
+        *decoder.prior.borrow_mut() = Some(r4);
+        let asm5 = make_brep(&[(10, false), (20, true), (40, true)]);
+        let orig5 = Origins {
+            bodies: ArenaOrigins::Identity(1),
+            regions: ArenaOrigins::Identity(1),
+            shells: ArenaOrigins::Identity(1),
+            faces: ArenaOrigins::Identity(3),
+            edges: ArenaOrigins::Identity(3),
+            surfaces: ArenaOrigins::Identity(3),
+            curves: prefix_origins(3, 3, 2),
+            procedural_surfaces: ArenaOrigins::Identity(3),
+            procedural_curves: prefix_origins(3, 3, 2),
+            ..Origins::default()
+        };
+        let p5 = patch
+            .records(ctx, &decoder, &asm5, Some(&orig5), &selected, 5)
+            .unwrap();
+        let r5 = patch.commit(asm5, p5);
+        let dirty5 = r5
+            .dirty
+            .as_ref()
+            .expect("unique restored for incremental build");
+        super::patch::verify(dirty5, &before4, &r5.records);
+    });
+}

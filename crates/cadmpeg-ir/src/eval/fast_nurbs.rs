@@ -1193,7 +1193,21 @@ fn grid_lanes<
                 &sums[sum].untranslated(reference),
             ))
     };
-    let partials = Partials::of::<RATIONAL, ORDER>(&sums);
+    let mut partials = Partials::of::<RATIONAL, ORDER>(&sums);
+    if !RATIONAL && ORDER >= 2 {
+        let zero_u_slopes = u_basis.degree == 0
+            || (u_basis.degree == 1 && u_basis.levels[1][0] == -u_basis.levels[1][1]);
+        if zero_u_slopes {
+            partials.values[DUU] = [0.0; 3];
+            partials.scales[DUU] = [0.0; 3];
+        }
+        let zero_v_slopes = v_basis.degree == 0
+            || (v_basis.degree == 1 && v_basis.levels[1][0] == -v_basis.levels[1][1]);
+        if zero_v_slopes {
+            partials.values[DVV] = [0.0; 3];
+            partials.scales[DVV] = [0.0; 3];
+        }
+    }
     let point = accepted_point(reference, &partials, acceptance)?;
     let point_work = if charged {
         u_basis.value_work() + v_basis.value_work() + sum_work(POINT)
