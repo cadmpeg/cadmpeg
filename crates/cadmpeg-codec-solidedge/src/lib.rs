@@ -33,6 +33,7 @@ mod parts_lite;
 mod patterns;
 mod proxy;
 mod psm;
+mod reference_planes;
 mod settings;
 mod sketches;
 mod sp_curve;

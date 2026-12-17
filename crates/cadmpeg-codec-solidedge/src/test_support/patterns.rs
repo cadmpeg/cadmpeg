@@ -137,11 +137,15 @@ fn assemble_listed(group: Vec<u8>, mut extra: Vec<Object>, listed: &[u32]) -> Ve
             body: part_body("JMProtrusionFunction"),
         });
     }
+    let mut listed = listed.to_vec();
+    if extra.iter().any(|object| object.id == PLANE) {
+        listed.push(PLANE);
+    }
     objects.push(Object {
         id: 5000,
         form: 4,
         flags: 0,
-        body: navigator_body([1, 2, 3], listed),
+        body: navigator_body([1, 2, 3], &listed),
     });
     objects.append(&mut extra);
     objects.sort_by_key(|object| object.id);
