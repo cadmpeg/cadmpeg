@@ -1975,6 +1975,7 @@ mod dimension_curves;
 mod dressup;
 mod extrude;
 mod hole;
+mod hole_start;
 mod hole_witness;
 mod native_values;
 mod operations;
@@ -1988,7 +1989,6 @@ mod scene_lights;
 mod sketch_kinds;
 mod sketch_text;
 pub(crate) mod state_zero;
-
 #[test]
 fn root_states_length_without_an_unread_angle() {
     use cadmpeg_ir::design::units::UnitSymbol;
