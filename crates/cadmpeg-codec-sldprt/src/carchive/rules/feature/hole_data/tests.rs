@@ -105,10 +105,19 @@ fn suffix_preserves_nonzero_unframed_data_as_a_stopped_record() {
 
 /// A reader over `bytes` that knows `moNodeName_c` at class index 1.
 fn with_reader<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> T {
+    with_version_reader(bytes, None, read)
+}
+
+/// [`with_reader`] over a file of `version`.
+fn with_version_reader<T>(
+    bytes: &[u8],
+    version: Option<u32>,
+    read: impl FnOnce(&mut Reader<'_>) -> T,
+) -> T {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
     let known = HashMap::from([(1, std::sync::Arc::from("moNodeName_c"))]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 1000, None);
+    let mut reader = Reader::new(&ctx, bytes, 0, known, 1000, version);
     read(&mut reader)
 }
 
@@ -133,11 +142,13 @@ fn catalogue_flags_hold_a_flag_and_two_words() {
     }
 }
 
-/// Where `take_short_catalog_prefix` leaves the reader, and whether it took the prefix.
-fn short_prefix_at(bytes: &[u8]) -> (bool, usize) {
-    with_reader(bytes, |r| {
+/// Where `take_short_catalog_prefix` leaves the reader in a file of `version`, whether it took the
+/// prefix, and the layout assumptions it recorded.
+fn short_prefix_at(bytes: &[u8], version: u32) -> (bool, usize, Vec<String>) {
+    with_version_reader(bytes, Some(version), |r| {
         let took = take_short_catalog_prefix(r);
-        (took, r.p)
+        let at = r.p;
+        (took, at, std::mem::take(&mut r.layout_assumptions))
     })
 }
 
@@ -152,7 +163,11 @@ fn a_catalogue_prefix_ends_at_the_sentinel_before_an_object_or_the_stream_end() 
         [&words([1, 1, u32::MAX])[..], &declaration[..]].concat(),
         tagged,
     ] {
-        assert_eq!(short_prefix_at(&bytes), (true, 12), "{bytes:?}");
+        assert_eq!(
+            short_prefix_at(&bytes, 9000),
+            (true, 12, [SHORT_PREFIX_ASSUMED.to_owned()].to_vec()),
+            "{bytes:?}"
+        );
     }
 }
 
@@ -165,7 +180,23 @@ fn a_catalogue_prefix_keeps_its_native_bytes_when_a_cstring_follows_or_no_object
     let mut other_bytes = words([1, 1, u32::MAX]);
     other_bytes.extend([0x11, 0x22, 0x33, 0x44]);
     for bytes in [native_then_cstring, other_bytes, words([1, 1, 0])] {
-        assert_eq!(short_prefix_at(&bytes), (false, 0), "{bytes:?}");
+        assert_eq!(
+            short_prefix_at(&bytes, 9000),
+            (false, 0, Vec::new()),
+            "{bytes:?}"
+        );
+    }
+}
+
+#[test]
+fn a_catalogue_prefix_ends_at_its_sentinel_only_below_swversion_10000() {
+    let bytes = words([1, 1, u32::MAX]);
+    for version in [10000, 11000, 16000] {
+        assert_eq!(
+            short_prefix_at(&bytes, version),
+            (false, 0, Vec::new()),
+            "{version}"
+        );
     }
 }
 
