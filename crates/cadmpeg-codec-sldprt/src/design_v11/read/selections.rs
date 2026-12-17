@@ -338,8 +338,9 @@ impl Read<'_> {
         let (lane, start, end) = self.placement_sketch_span(position)?;
         let exact = self.objects.witnessed.exact_profiles;
         // A stop inside this object has not finished its face references.
-        // The walked face below still supplies the start when its hop names
-        // a stored face; otherwise the caller yields to the plane-face marker.
+        // The walked face below still supplies the start when its hop list
+        // is a stored face identity; otherwise the caller yields to the
+        // plane-face marker.
         let stopped_inside = exact
             .walk_stop(&lane.id)
             .is_some_and(|stop| (start..end).contains(&stop.at));

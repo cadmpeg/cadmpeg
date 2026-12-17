@@ -498,8 +498,9 @@ pub(super) fn hole_profile<'a>(
 }
 
 /// A hole start from `candidate`. A face whose walk stopped inside the
-/// placement sketch yields to the plane-face marker when its hop names no
-/// stored face, or when it is the off-plane hop `rejected`.
+/// placement sketch is kept only when its hop list is a stored face
+/// identity and it is not the off-plane hop `rejected`. Any other
+/// unfinished face yields to the plane-face marker.
 fn sketch_hole_start(
     reader: &mut Reader<'_>,
     position: &records::Feature,
@@ -515,13 +516,24 @@ fn sketch_hole_start(
         } => {
             let rejected_hop =
                 rejected.is_some_and(|hop| hops.first().map(Vec::as_slice) == Some(hop));
-            let stored = Stored {
-                hops: &hops,
-                path: String::new(),
-                owner: owner.as_deref(),
-                producers: &[],
-            };
-            if !rejected_hop {
+            let stored_identity = hops.first().is_some_and(|list| {
+                let names = &reader.context.names;
+                names
+                    .identities()
+                    .iter()
+                    .any(|identity| identity.values == *list)
+                    || names
+                        .wrapped()
+                        .iter()
+                        .any(|identity| identity.values == *list)
+            });
+            if !rejected_hop && (!stopped_inside || stored_identity) {
+                let stored = Stored {
+                    hops: &hops,
+                    path: String::new(),
+                    owner: owner.as_deref(),
+                    producers: &[],
+                };
                 if let Some(start) = reader.faces(std::iter::once(&stored)) {
                     return Some(start);
                 }
