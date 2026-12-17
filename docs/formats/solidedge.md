@@ -1505,10 +1505,12 @@ The referenced object of a variable also stores the variable name as
 UTF-16 text. The neutral factor is the K-factor: the distance of the neutral
 surface from the inside of a bend, as a fraction of the thickness.
 
-The decoder states a positive relief width as the relief width of the rule and
-a positive relief length as its relief depth. A relief width or a relief length
-of zero has no field in the relief of the IR. The decoder keeps it as a native
-option of the rule and adds `sheet-metal.relief-unstated`.
+The decoder states a positive relief width as the relief width of the rule. It
+assumes that the relief length is the depth of the relief (DR-1055): a positive
+relief length becomes the relief depth of the rule and adds
+`sheet-metal.relief-depth-assumed`. A relief width or a relief length of zero
+has no field in the relief of the IR. The decoder keeps it as a native option
+of the rule and adds `sheet-metal.relief-unstated`.
 
 The bend method selects the variable that sets the flat length of a bend:
 method `0` the neutral factor, method `1` the bend deduction and method `2`

@@ -157,7 +157,12 @@ fn a_rule_with_one_positive_relief_value_states_it_and_keeps_the_zero_native() {
         assert_eq!(relief.width.is_none(), zero == 6);
         assert_eq!(relief.depth.is_none(), zero == 7);
         assert!(length_option(&rule.native_options, name).abs() <= EPS_VALUE);
-        assert!(codes(&result).contains(&"sheet-metal.relief-unstated".to_owned()));
+        let codes = codes(&result);
+        assert!(codes.contains(&"sheet-metal.relief-unstated".to_owned()));
+        assert_eq!(
+            codes.contains(&"sheet-metal.relief-depth-assumed".to_owned()),
+            zero != 7
+        );
     }
 }
 
@@ -206,6 +211,7 @@ fn twelve_records_state_a_rule() {
         .iter()
         .any(|(key, _)| key.as_str() == "solidedge:relief_length"));
     assert!(!codes(&result).contains(&"sheet-metal.relief-unstated".to_owned()));
+    assert!(codes(&result).contains(&"sheet-metal.relief-depth-assumed".to_owned()));
     let Some(BendAllowance::KFactor(Dimension::Literal(factor))) = &rule.allowance else {
         panic!("expected a K-factor allowance");
     };
