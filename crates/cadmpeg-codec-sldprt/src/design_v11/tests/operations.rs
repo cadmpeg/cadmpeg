@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ids::ParameterId;
@@ -7,11 +8,11 @@ use cadmpeg_ir::design::ops::body::{ScaleFactors, SplitMode, SplitTool, Transfor
 use cadmpeg_ir::design::ops::dressup::{
     ChamferSize, DraftAngle, FilletSet, FilletSize, OffsetResult,
 };
-use cadmpeg_ir::design::ops::shared::{Limit, PatternLayout, Spacing, Span};
+use cadmpeg_ir::design::ops::shared::{Limit, Locus, PatternLayout, Spacing, Span};
 use cadmpeg_ir::design::ops::surface::{CurveDefinition, ExtendLimit, PatchBounds};
 use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape, HelixStart, SweepSection};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, Solidify, Thickness};
-use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
+use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, PrincipalEntity, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::Exactness;
@@ -1723,9 +1724,19 @@ fn a_loft_with_unreadable_guides_keeps_its_sections() {
 /// The scale of a record of class `moScale_c` whose `ScaleFactors` property is `factors`, and the
 /// operands that the decoder says it leaves unread.
 fn scaled(factors: Option<&str>) -> (cadmpeg_ir::design::ops::body::TransformStep, String) {
-    let attribute = factors.map_or_else(String::new, |text| format!(r#" ScaleFactors="{text}""#));
-    let history =
-        format!(r#"<Keywords Name="Part"><Feature Name="Edge1" id="9"{attribute}/></Keywords>"#);
+    scaled_about(factors, None)
+}
+
+/// [`scaled`] for a record whose `ScaleCenter` property is `center`.
+fn scaled_about(
+    factors: Option<&str>,
+    center: Option<&str>,
+) -> (cadmpeg_ir::design::ops::body::TransformStep, String) {
+    let factors = factors.map_or_else(String::new, |text| format!(r#" ScaleFactors="{text}""#));
+    let center = center.map_or_else(String::new, |text| format!(r#" ScaleCenter="{text}""#));
+    let history = format!(
+        r#"<Keywords Name="Part"><Feature Name="Edge1" id="9"{factors}{center}/></Keywords>"#
+    );
     let ir = part_with_history(history.as_bytes(), &[("moScale_c", "Edge1", 9)]);
     let native = crate::test_support::native::load_under(
         ir.native.namespace("sldprt").unwrap(),
@@ -1744,7 +1755,10 @@ fn scaled(factors: Option<&str>) -> (cadmpeg_ir::design::ops::body::TransformSte
     let unread = noted(&typed.operations, SldprtLossCode::DesignOperandUnread)
         .map(|note| note.message.clone())
         .unwrap_or_default();
-    (step.clone(), unread)
+    let assumed = noted(&typed.operations, SldprtLossCode::DesignScaleCenterAssumed)
+        .map(|note| note.message.clone())
+        .unwrap_or_default();
+    (step.clone(), format!("{unread}\n{assumed}"))
 }
 
 fn literal(value: f64) -> Dimension<cadmpeg_ir::scalar::NonZeroReal> {
@@ -1779,6 +1793,53 @@ fn three_different_scale_factors_are_one_factor_per_axis_in_an_unread_frame() {
         }
     );
     assert!(unread.contains("the frame of a per-axis scale"), "{unread}");
+}
+
+#[test]
+fn a_stored_scale_center_is_read_as_the_centroid_or_the_origin_and_assumed() {
+    let (step, unread) = scaled_about(Some("2,2,2"), Some("Centroid"));
+    let TransformStep::Scale { center, .. } = step else {
+        panic!("expected a scale")
+    };
+    assert_eq!(center, Some(Locus::Centroid));
+    assert!(!unread.contains("the center of a scale"), "{unread}");
+    assert!(
+        unread.contains("store center word 0, which is read as the centroid of the scaled bodies"),
+        "{unread}"
+    );
+    assert!(!unread.contains("model origin"), "{unread}");
+    let (step, unread) = scaled_about(Some("2,2,2"), Some("Origin"));
+    let TransformStep::Scale {
+        center: Some(Locus::Point(point)),
+        ..
+    } = step
+    else {
+        panic!("expected a scale about a point")
+    };
+    let [input] = point.inputs.as_slice() else {
+        panic!("expected one input")
+    };
+    let Some(InputReference::Picks(selection)) = &input.reference else {
+        panic!("expected picks")
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("expected named picks")
+    };
+    assert!(matches!(
+        picks.as_slice(),
+        [picked] if picked.target == PickTarget::Principal {
+            entity: PrincipalEntity::Origin,
+            container: None,
+        }
+    ));
+    assert!(!unread.contains("the center of a scale"), "{unread}");
+    assert!(
+        unread.contains("store center word 1, which is read as the model origin"),
+        "{unread}"
+    );
+    let (step, unread) = scaled_about(Some("2,2,2"), Some("Other"));
+    assert!(matches!(step, TransformStep::Scale { center: None, .. }));
+    assert!(unread.contains("the center of a scale"), "{unread}");
 }
 
 #[test]

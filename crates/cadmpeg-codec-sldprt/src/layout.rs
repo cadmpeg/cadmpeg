@@ -2341,6 +2341,26 @@ pub(crate) mod sketch_dimension_tail_before_8000 {
     pub(crate) const ZERO_VALUE: u32 = 0x0000_0000;
 }
 
+/// Byte offsets for the `scale_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 36 B.
+///
+/// ```text
+/// Offsets from the end of the scale's `moPMarkRecord_c`. The scaled bodies follow the body count.
+/// ```
+pub(crate) mod scale_tail {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 36;
+    /// Offset of `factors` (`f64[3]`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FACTORS: usize = 4;
+    /// Offset of `center` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const CENTER: usize = 28;
+    /// Offset of `zero` (`u16`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const ZERO: usize = 32;
+    /// Offset of `body_count` (`u16`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const BODY_COUNT: usize = 34;
+}
+
 /// Byte offsets for the `weldment_feature_own_bytes` record.
 ///
 /// Spec §2.3. Record length 8 B.

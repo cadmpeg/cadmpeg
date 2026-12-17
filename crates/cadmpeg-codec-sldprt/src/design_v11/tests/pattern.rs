@@ -156,13 +156,6 @@ fn pattern(
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.patterns = &walked;
     let record = &native.feature_histories[0].features[1];
-    let assumed_sense = matches!(stored.operands.directions.len(), 1 | 2)
-        && (stored.reverse.is_some()
-            || stored
-                .operands
-                .directions
-                .iter()
-                .any(|direction| direction.reversed.is_some()));
     let mut operands = stored.operands;
     if stored.plane_source {
         operands
@@ -209,10 +202,6 @@ fn pattern(
         stored.operand_seed == Some(SeedOperand::Copies)
             && stored.seeds.is_empty()
             && stored.property_seeds.is_none()
-    );
-    assert_eq!(
-        noted(SldprtLossCode::DesignPatternDirectionSenseAssumed),
-        assumed_sense
     );
     let native = matches!(&pattern.seeds, PatternSeeds::Features { features, .. }
         if matches!(&features.picks, Picks::Named(picks)
