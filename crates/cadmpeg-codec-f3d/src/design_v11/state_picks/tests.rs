@@ -1782,3 +1782,83 @@ mod extrude_extents {
 
 mod fillet_evidence;
 mod shell_removed_face_picks;
+
+#[test]
+fn sweep_path_keeps_its_native_seed_when_the_input_edge_resolves() {
+    let prior = feature(
+        "f3d:model:feature#prior",
+        None,
+        FeatureOperation::unresolved(OperationFamily::Extrude),
+    );
+    let scope = scope_at(DesignFeatureKind::Sweep, SCOPE);
+    let sweep = feature(
+        "f3d:model:feature#sweep",
+        Some(&scope.id),
+        json::from_value(cadmpeg_core::json!({
+            "kind": "sweep",
+            "value": {
+                "section": {"kind": "generated", "shape": {"kind": "circle", "value": {}}},
+                "path": {
+                    "at": {"kind": "input"},
+                    "picks": {"kind": "named", "value": [{
+                        "target": {"kind": "native", "value": {}},
+                        "native": {"codec": "f3d", "value": {"kind": "integers", "value": [201]}}
+                    }]}
+                },
+                "controls": {}, "guides": [], "limits": {},
+                "output": {}, "native_options": {}, "source_settings": {}
+            }
+        }))
+        .unwrap(),
+    );
+    let edge = bare_edge("f3d:brep:entity#20");
+    let mut topology = Topology::default();
+    topology.edges.push(edge);
+    let prior_id = prior.id.clone();
+    let (mut ir, definition) = base_ir(vec![prior, sweep], Some((&prior_id, topology)));
+    let mut records = Records::default();
+    records.design_parameter_scopes.push(scope);
+    let mut path = group(0, 200, &[201], DesignOperandRole::ROLE_0X5);
+    path.selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id: 1,
+        slots: vec![20],
+        member_slots: vec![Some(20)],
+        inferred: false,
+        member_evidence: Vec::new(),
+    });
+    records.design_construction_operand_groups.push(path);
+    resolve(
+        &mut ir,
+        &records,
+        &definition,
+        &Inputs {
+            scope_histories: &HashMap::new(),
+            body_tails: &[],
+            bound_move_faces: &BTreeSet::new(),
+        },
+        &mut Vec::new(),
+        &mut Vec::new(),
+    )
+    .unwrap();
+    let FeatureOperation::Sweep(sweep) = &ir.design.features[1].definition.operation else {
+        panic!("expected sweep");
+    };
+    let Picks::Named(picks) = &sweep.path.picks else {
+        panic!("expected named path");
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("expected one path seed");
+    };
+    assert!(matches!(
+        pick.target,
+        cadmpeg_ir::design::selection::PickTarget::Native { .. }
+    ));
+    assert!(pick.native.is_some());
+    assert_eq!(
+        pick.resolved,
+        Some(vec![EntityRef::Edge(
+            EdgeId::mint("f3d:brep:entity#20").unwrap()
+        )])
+    );
+}
