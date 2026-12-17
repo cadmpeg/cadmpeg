@@ -756,7 +756,7 @@ pub(crate) fn relmgr(r: &mut Reader<'_>) -> Res<V> {
                 && r.pf64(at + UNIT_VALUE_AT).is_ok_and(|v| {
                     v == 0.0 || (UNIT_VALUE_MIN..=UNIT_VALUE_MAX).contains(&v.abs())
                 }))
-                || class.ends_with("Parameter_c")
+                || (class.ends_with("Parameter_c") && parameter_header_at(r, at + 2))
         });
         if declared || unit {
             let saved = r.snapshot();
@@ -777,6 +777,17 @@ pub(crate) fn relmgr(r: &mut Reader<'_>) -> Res<V> {
         stored_part_tail(r)?;
     }
     Ok(V::from(objects))
+}
+
+/// Whether a parameter object's scalar header starts at `body`: six zero
+/// bytes and the bytes `00 40`, then the null tolerance pointer `ff ff ff ff`,
+/// with or without two zero bytes before them.
+fn parameter_header_at(r: &Reader<'_>, body: usize) -> bool {
+    [0, 2].into_iter().any(|lead| {
+        r.zeros(body + lead, 6)
+            && r.eq(body + lead + 6, &[0, 0x40])
+            && r.eq(body + lead + 8, &[0xff; 4])
+    })
 }
 
 /// The most zero bytes after a stored form-tool part before its configuration name.

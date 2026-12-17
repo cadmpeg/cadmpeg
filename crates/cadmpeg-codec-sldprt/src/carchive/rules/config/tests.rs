@@ -163,3 +163,31 @@ fn the_name_token_is_the_quoted_string_with_lead_word_one() {
     let r = Reader::new(&ctx, &bytes, 0, HashMap::new(), 20, Some(15_000));
     assert_eq!(super::quoted_name(&r, 0), Some(name));
 }
+
+#[test]
+fn a_parameter_object_in_the_settings_opens_with_its_scalar_header() {
+    let header = [
+        &[0_u8; 6][..],
+        &[0, 0x40],
+        &[0xff; 4],
+        &[0; 4],
+        &[0xff, 0xfe, 0xff, 0],
+    ]
+    .concat();
+    let held = |body: &[u8]| {
+        let mut bytes = vec![0x34, 0x80];
+        bytes.extend_from_slice(body);
+        run(&bytes, 18_000, HashMap::new(), |r| {
+            r.p = usize::from(super::parameter_header_at(r, 2));
+            Ok(V::None)
+        })
+        .1
+    };
+    assert_eq!(held(&header), 1);
+    assert_eq!(held(&[&[0, 0][..], &header].concat()), 1);
+    // A run of f32 values whose bytes hold the class tag.
+    let floats = [
+        0xb7, 0x39, 0x6f, 0x12, 0x03, 0x3a, 0x34, 0x80, 0x37, 0x3a, 0x6f, 0x12, 0x83, 0x3a,
+    ];
+    assert_eq!(held(&floats), 0);
+}
