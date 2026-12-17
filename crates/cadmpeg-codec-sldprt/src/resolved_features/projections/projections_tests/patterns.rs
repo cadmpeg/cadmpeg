@@ -104,8 +104,10 @@ fn surface_provenance_does_not_invent_linear_or_mirror_seeds() {
         let (mut history, lane) = pattern_fixture();
         history.features[1].input_class = Some(class.into());
         let patterns = crate::resolved_features::patterns::pattern_operands(
+            &[],
             std::slice::from_ref(&history),
             std::slice::from_ref(&lane),
+            None,
         )
         .expect("pattern reading");
         assert!(patterns
@@ -134,8 +136,10 @@ fn mirror_compact_plane_source_selects_one_datum() {
     lane.native_payload = bytes.into();
     let histories = [history.clone()];
     let patterns = crate::resolved_features::patterns::pattern_operands(
+        &[],
         &histories,
         std::slice::from_ref(&lane),
+        None,
     )
     .expect("pattern operands");
     assert_eq!(
@@ -147,9 +151,58 @@ fn mirror_compact_plane_source_selects_one_datum() {
     history.features.push(duplicate);
     let histories = [history];
     let lanes = [lane];
-    let patterns = crate::resolved_features::patterns::pattern_operands(&histories, &lanes)
-        .expect("pattern operands");
+    let patterns =
+        crate::resolved_features::patterns::pattern_operands(&[], &histories, &lanes, None)
+            .expect("pattern operands");
     assert!(patterns["pattern-native"].plane_sources.is_empty());
+}
+
+/// A mirror whose plane is a padded declared `moCompRefPlane_c` record names
+/// the principal plane that the record's selector names; the plane table of
+/// the nodes resolves it (`sldprt.md` §2).
+#[test]
+fn mirror_padded_plane_record_selects_the_principal_plane() {
+    let (mut history, mut lane) = pattern_fixture();
+    let plane = |id: &str, source: &str| {
+        let mut plane = history.features[0].clone();
+        plane.id = id.into();
+        plane.name = id.into();
+        plane.source_id = Some(FeatureSource::try_from(source).expect("source identity"));
+        plane.input_class = Some("moRefPlane_c".into());
+        plane
+    };
+    let planes = [plane("front", "2"), plane("top", "3"), plane("right", "4")];
+    history.features[1].input_class = Some("moMirrorPattern_c".into());
+    history.features.splice(0..1, planes);
+    let mut payload = b"moCompRefPlane_c".to_vec();
+    payload.extend([0; 8]);
+    payload.extend(2u32.to_le_bytes());
+    payload.extend(0x4f96_6817_u32.to_le_bytes());
+    payload.extend([0; 6]);
+    payload.extend(3u16.to_le_bytes());
+    payload.extend([0; 27]);
+    payload.extend(1.0f64.to_le_bytes());
+    payload.extend([
+        0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xf9, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
+        0x68,
+    ]);
+    payload.extend([0; 4]);
+    lane.native_payload = payload.into();
+    let histories = [history];
+    let lanes = [lane];
+    let nodes = crate::design_read::nodes::read(
+        &histories,
+        &crate::resolved_features::datums::Datums::default(),
+        &[],
+    )
+    .expect("synthetic history");
+    let patterns =
+        crate::resolved_features::patterns::pattern_operands(&nodes, &histories, &lanes, None)
+            .expect("pattern operands");
+    assert_eq!(
+        patterns["pattern-native"].plane_sources,
+        [&histories[0].features[0]]
+    );
 }
 
 fn mirror_plane_record(
@@ -278,8 +331,10 @@ fn mirror_embedded_plane_source_resolves_across_unit_component_variants() {
         .into();
         let histories = [history];
         let patterns = crate::resolved_features::patterns::pattern_operands(
+            &[],
             &histories,
             std::slice::from_ref(&lane),
+            None,
         )
         .expect("pattern operands");
         assert_eq!(
@@ -308,8 +363,10 @@ fn mirror_embedded_plane_source_rejects_malformed_or_conflicting_records() {
         lane.native_payload = payload.into();
         let histories = [history];
         let patterns = crate::resolved_features::patterns::pattern_operands(
+            &[],
             &histories,
             std::slice::from_ref(&lane),
+            None,
         )
         .expect("pattern operands");
         assert!(patterns["pattern-native"].plane_sources.is_empty());

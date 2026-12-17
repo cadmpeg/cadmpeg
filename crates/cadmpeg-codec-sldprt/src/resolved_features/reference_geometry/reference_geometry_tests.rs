@@ -1706,8 +1706,9 @@ fn profile_face_plane_reads_the_matrix_and_the_minimal_forms() {
 /// A body behind six zero bytes and a class token is the class's where the
 /// walk's class map gives the token's index the class. Where the walk stopped
 /// before the class declaration, a token at or after the stop whose index is
-/// at or above the map counter at the stop is taken for the class; a walk
-/// that reached the end of its stream gives no such token.
+/// at or above the map counter at the stop is taken for the class, unless a
+/// declared body reads a frame; a walk that reached the end of its stream
+/// gives no such token.
 #[test]
 fn profile_face_plane_reads_tokens_by_the_walked_class_map() {
     use super::FacePlane;
@@ -1772,7 +1773,17 @@ fn profile_face_plane_reads_tokens_by_the_walked_class_map() {
         &token(0x300),
     ]
     .concat();
-    assert_eq!(face_plane(&differing, after_stop), None);
+    assert_eq!(
+        face_plane(&differing, after_stop),
+        Some(FacePlane {
+            frame: (
+                Point3::new(0.0, 0.0, 20.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            ),
+            class_assumed: false,
+        })
+    );
     let conflicting = [
         token(0x300),
         written(0x301, &face_plane_minimal_body([0.0, 0.0, 0.02])),

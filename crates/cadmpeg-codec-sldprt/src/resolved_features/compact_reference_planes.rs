@@ -348,8 +348,13 @@ impl CompactReferencePlaneIndex {
             })
     }
 
-    fn declared_source(&self, start: usize, end: usize) -> Option<PlaneSource> {
-        unique(self.declared_in(start, end))
+    fn declared_source(
+        &self,
+        start: usize,
+        end: usize,
+        plane_frames: &HashMap<u32, SketchPlaneFrame>,
+    ) -> Option<PlaneSource> {
+        agreed_source(self.declared_in(start, end), plane_frames)
     }
 
     /// Whether `[start, end)` holds a plane record of any form read here: a
@@ -362,14 +367,25 @@ impl CompactReferencePlaneIndex {
     }
 
     /// The one plane that the declared and component frame records of
-    /// `[start, end)` name.
-    pub(super) fn reference_source(&self, start: usize, end: usize) -> Option<PlaneSource> {
-        self.reference_source_from(start, end, start)
+    /// `[start, end)` name, the padded records resolved through
+    /// `plane_frames`.
+    pub(super) fn reference_source(
+        &self,
+        start: usize,
+        end: usize,
+        plane_frames: &HashMap<u32, SketchPlaneFrame>,
+    ) -> Option<PlaneSource> {
+        self.reference_source_from([start, end], start, plane_frames)
     }
 
     /// `reference_source` of `[start, end)` where the profile object that a
     /// record with the trailer-kind word `3` places starts at `own`.
-    fn reference_source_from(&self, start: usize, end: usize, own: usize) -> Option<PlaneSource> {
+    fn reference_source_from(
+        &self,
+        [start, end]: [usize; 2],
+        own: usize,
+        plane_frames: &HashMap<u32, SketchPlaneFrame>,
+    ) -> Option<PlaneSource> {
         if start > end || end > self.payload_len {
             return None;
         }
@@ -378,52 +394,51 @@ impl CompactReferencePlaneIndex {
             .map(|record| record.source)
             .filter(|source| *source != 0)
             .map(PlaneSource::Feature);
-        let mut sources = self.declared_in(start, end).chain(components);
-        let first = sources.next()?;
-        sources.all(|source| source == first).then_some(first)
+        agreed_source(self.declared_in(start, end).chain(components), plane_frames)
     }
 
-    fn lane_source(&self) -> Option<PlaneSource> {
-        self.declared_source(0, self.payload_len)
-            .or_else(|| self.reference_source_from(0, self.payload_len, self.payload_len))
+    fn lane_source(&self, plane_frames: &HashMap<u32, SketchPlaneFrame>) -> Option<PlaneSource> {
+        self.declared_source(0, self.payload_len, plane_frames)
+            .or_else(|| {
+                self.reference_source_from([0, self.payload_len], self.payload_len, plane_frames)
+            })
     }
 
     /// Return the reference plane source for a profile.
     pub(super) fn profile_source(
         &self,
-        context_start: usize,
-        profile_start: usize,
-        profile_end: usize,
+        [context_start, profile_start, profile_end]: [usize; 3],
+        plane_frames: &HashMap<u32, SketchPlaneFrame>,
     ) -> Option<PlaneSource> {
-        self.profile_source_route(context_start, profile_start, profile_end)
+        self.profile_source_route([context_start, profile_start, profile_end], plane_frames)
             .map(|(source, _)| source)
     }
 
     /// The reference plane source for a profile and the interval it came from.
     pub(super) fn profile_source_route(
         &self,
-        context_start: usize,
-        profile_start: usize,
-        profile_end: usize,
+        [context_start, profile_start, profile_end]: [usize; 3],
+        plane_frames: &HashMap<u32, SketchPlaneFrame>,
     ) -> Option<(PlaneSource, SourceRoute)> {
-        if let Some(source) = self.reference_source(profile_start, profile_end) {
+        if let Some(source) = self.reference_source(profile_start, profile_end, plane_frames) {
             return Some((source, SourceRoute::Profile));
         }
-        if let Some(source) = self.reference_source_from(context_start, profile_end, profile_start)
+        if let Some(source) =
+            self.reference_source_from([context_start, profile_end], profile_start, plane_frames)
         {
             return Some((source, SourceRoute::Context));
         }
-        self.lane_source().map(|source| (source, SourceRoute::Lane))
+        self.lane_source(plane_frames)
+            .map(|source| (source, SourceRoute::Lane))
     }
 
     pub(crate) fn profile_declared_source(
         &self,
-        context_start: usize,
-        profile_start: usize,
-        profile_end: usize,
+        [context_start, profile_start, profile_end]: [usize; 3],
+        plane_frames: &HashMap<u32, SketchPlaneFrame>,
     ) -> Option<PlaneSource> {
-        self.declared_source(profile_start, profile_end)
-            .or_else(|| self.declared_source(context_start, profile_end))
+        self.declared_source(profile_start, profile_end, plane_frames)
+            .or_else(|| self.declared_source(context_start, profile_end, plane_frames))
     }
 
     /// The model-space sketch frame that the component frame records of a
@@ -499,10 +514,36 @@ fn records_in_range<T>(
     &records[first..stop]
 }
 
-/// The one value of `values`, where they all agree.
-fn unique<T: PartialEq>(mut values: impl Iterator<Item = T>) -> Option<T> {
-    let first = values.next()?;
-    values.all(|value| value == first).then_some(first)
+/// The one plane that `sources` name: the source that they all are, else
+/// the feature number that they all resolve to through `plane_frames`, so
+/// that a padded record and an unpadded record of one plane agree. Padded
+/// records alone keep their selector.
+fn agreed_source(
+    sources: impl Iterator<Item = PlaneSource>,
+    plane_frames: &HashMap<u32, SketchPlaneFrame>,
+) -> Option<PlaneSource> {
+    let sources = sources.collect::<Vec<_>>();
+    let (&first, rest) = sources.split_first()?;
+    if rest.iter().all(|source| *source == first) {
+        return Some(first);
+    }
+    let feature = first.feature(plane_frames)?;
+    if !rest
+        .iter()
+        .all(|source| source.feature(plane_frames) == Some(feature))
+    {
+        return None;
+    }
+    Some(
+        if sources
+            .iter()
+            .any(|source| matches!(source, PlaneSource::Feature(_)))
+        {
+            PlaneSource::Feature(feature)
+        } else {
+            first
+        },
+    )
 }
 
 /// Where the second frame of a record with `00 01 00` after its first frame
@@ -780,7 +821,7 @@ fn declared_record(
 
 #[cfg(test)]
 fn compact_reference_plane_source(payload: &[u8]) -> Option<PlaneSource> {
-    CompactReferencePlaneIndex::new(payload).reference_source(0, payload.len())
+    CompactReferencePlaneIndex::new(payload).reference_source(0, payload.len(), &HashMap::new())
 }
 
 /// The component frame record that starts at `start` (`sldprt.md` §2): the
