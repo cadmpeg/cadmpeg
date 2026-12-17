@@ -77,10 +77,11 @@ fn restated(
     let reported = incomplete.union(native).cloned().collect();
     let mut losses = Vec::new();
     crate::design_v11::gaps::report(records, &[], design, &reported, &mut losses);
+    let mut native = native.clone();
     crate::design_v11::restate_incomplete(
         records,
         design,
-        (incomplete, native),
+        (incomplete, &mut native),
         cleared,
         &mut losses,
     );
@@ -161,7 +162,7 @@ fn a_feature_marked_unstated_or_without_an_operation_stays() {
 }
 
 #[test]
-fn a_resolution_that_clears_no_native_feature_keeps_the_note() {
+fn a_cleared_feature_with_another_gap_stays_and_no_note_is_added() {
     let (records, design) = fixture();
     let incomplete = ids(&design, &[2]);
     let mut losses = restated(

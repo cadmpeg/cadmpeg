@@ -156,11 +156,10 @@ pub(crate) struct Projected {
     pub(crate) states_omitted: bool,
     pub(crate) modeling_history_omitted: bool,
     /// The features that lack a complete definition for an unread or
-    /// unstated operand or a missing operation. They stay counted after pick
-    /// resolution.
+    /// unstated operand or a missing operation.
     pub(crate) incomplete: BTreeSet<FeatureId>,
     /// The features whose operation states operand fields in native terms
-    /// alone, less those that the root's pick resolution cleared.
+    /// alone and that no pick resolution has cleared yet.
     pub(crate) native_incomplete: BTreeSet<FeatureId>,
 }
 
@@ -175,9 +174,6 @@ pub(crate) fn restate_incomplete(
     cleared: &BTreeSet<FeatureId>,
     losses: &mut Vec<LossNote>,
 ) {
-    if native_incomplete.is_disjoint(cleared) {
-        return;
-    }
     native_incomplete.retain(|feature| !cleared.contains(feature));
     let remaining = native_incomplete.union(incomplete).cloned().collect();
     gaps::restate_definition_incomplete(records, design, &remaining, losses);
