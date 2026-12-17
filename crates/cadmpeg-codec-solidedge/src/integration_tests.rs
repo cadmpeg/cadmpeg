@@ -1967,7 +1967,6 @@ fn part_copy_linked_stored_and_wrong_class() {
             assert!(link.source.is_none());
             assert_eq!(link.document.is_some(), linked);
             assert_eq!(link.scale.unwrap().get(), 1.0);
-            assert!(feature.unstated.is_some());
             let codes: Vec<_> = result
                 .report()
                 .losses
@@ -1984,6 +1983,7 @@ fn part_copy_linked_stored_and_wrong_class() {
                 FeatureOperation::Native { .. }
             ));
         }
+        assert!(feature.unstated.is_some());
         let mut ir = result.ir().clone();
         ir.source = None;
         let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();

@@ -153,12 +153,14 @@ pub(super) fn project(
         )));
     }
     for entry in listed {
-        if entry.kind == Kind::Function(Some("JMPartCopyFunction".to_owned()))
-            && ir.design.features.iter().any(|f| {
-                f.id == feature_id(entry.object)
-                    && matches!(f.definition.operation, FeatureOperation::Native { .. })
-            })
-        {
+        if entry.kind != Kind::Function(Some("JMPartCopyFunction".to_owned())) {
+            continue;
+        }
+        if let Some(feature) = ir.design.features.iter_mut().find(|f| {
+            f.id == feature_id(entry.object)
+                && matches!(f.definition.operation, FeatureOperation::Native { .. })
+        }) {
+            feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
             losses.push(SolidEdgeLossCode::FeatureKindUnknown.note("part-copy first source slot does not name a readable CLSID_JMPartReference; the operation stays native"));
         }
     }
