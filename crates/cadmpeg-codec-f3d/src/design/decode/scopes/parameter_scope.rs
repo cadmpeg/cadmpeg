@@ -832,7 +832,9 @@ fn decode_header_chunk(
         if let Some(construction) =
             super::sphere::decode(bytes, records, &scope, parameter_owners, parameters)
                 .map(crate::records::feature::primitives::DesignSolidPrimitive::Sphere)
-                .or_else(|| exact_solid_primitive(bytes, records, &scope, parameter_owners))
+                .or_else(|| {
+                    exact_solid_primitive(bytes, records, &scope, parameter_owners, parameters)
+                })
         {
             match (scope.payload_mut(), construction) {
                 (

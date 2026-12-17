@@ -13,11 +13,9 @@ use crate::F3dCodec;
 fn a_mirrored_then_removed_body_is_generated_by_the_extrude_that_made_it() {
     // Fusion: Extrude1, a cut, Mirror1 of the body across YZ as a new body,
     // then RemoveBody of the original. The final model holds the copy.
+    let bytes = include_bytes!("../../../../corpus/f3d/mirror_remove.f3d");
     let result = F3dCodec
-        .decode(
-            &mut Cursor::new(include_bytes!("../../../../corpus/f3d/mirror_remove.f3d")),
-            &DecodeOptions::default(),
-        )
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
@@ -51,7 +49,13 @@ fn a_mirrored_then_removed_body_is_generated_by_the_extrude_that_made_it() {
     assert_eq!(removed["retain"], "delete_selected", "{removed}");
     assert_eq!(picks(&removed["bodies"]).len(), 1, "{removed}");
 
-    let native = crate::test_support::native_fixture::f3d_native(result.ir());
+    let mut native = crate::test_support::native_fixture::f3d_native(result.ir());
+    assert!(native
+        .asm_histories
+        .iter()
+        .flat_map(crate::history_records::AsmHistory::states)
+        .all(|state| state.transition.is_none()));
+    native.asm_histories = crate::test_support::design_facts::source_histories(bytes);
     let graph = history_graph(&native);
     let scope_of = |row: &serde_json::Value| {
         native

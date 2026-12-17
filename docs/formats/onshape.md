@@ -347,6 +347,8 @@ a native geometry record with the refusal reason.
 
 A `BTMSketchTextEntity-1761` stores `text`, `fontName`, `baselineStartX`,
 `baselineStartY`, `baselineDirectionX`, `baselineDirectionY` and `ascent`.
+`text` and `fontName` can be direct string fields or string-valued
+`parameters` rows selected by `parameterId`. A direct field takes precedence.
 The decoder maps `text` to sketch text content, `fontName` to the font,
 the baseline start to an anchor point, and the baseline vector to rotation
 from the sketch x axis. It reads `ascent` in metres as cap height and charges
@@ -356,6 +358,15 @@ supplies its construction state. Nonempty `parameters` and `controlBoxIds`
 charge `history.parameter-not-projected`. Missing or blank `text` keeps a
 native entity with `sketch.geometry-not-supported`; other sketch entities
 remain decoded.
+
+A text baseline reference has the entity identity followed by
+`.sketch_text.baseline`. Its start is the text baseline start. Its end is
+the start plus the baseline direction vector, in metres. A referenced
+baseline projects as a construction line and accepts line constraints.
+`sketch.text-baseline-unlinked` reports the severed link between this line
+and the text anchor and direction. A zero-radius circle keeps native
+geometry and `sketch.geometry-not-supported`; radial constraints on that
+native geometry keep `sketch.constraint-not-supported`.
 
 Sketch plane queries can name built-in planes, created geometry or a
 historical face. A built-in plane has a conventional frame. A selected
