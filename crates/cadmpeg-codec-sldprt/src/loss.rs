@@ -337,6 +337,9 @@ pub(crate) enum SldprtLossCode {
     /// record states alone: no solid that the decoder tests holds or contradicts that
     /// travel.
     FeatureExtrudeReversalAssumed,
+    /// A cut-class extrusion whose form code states no Boolean operation is
+    /// read as a cut.
+    FeatureExtrudeCutAssumed,
     /// An offset reference plane keeps the side its `D1` sign gives: `D1` is a
     /// magnitude, and neither a stored frame of the object nor the point and
     /// normal of its plane-data object states the side.
@@ -995,6 +998,7 @@ impl SldprtLossCode {
             Self::FeatureLoftGuidesUnresolved => "feature.loft-guides-unresolved",
             Self::FeatureExtrudeReversalContradicted => "feature.extrude-reversal-contradicted",
             Self::FeatureExtrudeReversalAssumed => "feature.extrude-reversal-assumed",
+            Self::FeatureExtrudeCutAssumed => "feature.extrude-cut-assumed",
             Self::FeatureOffsetPlaneSideAssumed => "feature.offset-plane-side-assumed",
             Self::FeaturePlaneDataMatrixFormAssumed => "feature.plane-data-matrix-form-assumed",
             Self::FeatureOffsetPlaneFrameConflict => "feature.offset-plane-frame-conflict",
@@ -1388,6 +1392,7 @@ impl SldprtLossCode {
             | Self::FeatureLoftGuidesUnresolved
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
+            | Self::FeatureExtrudeCutAssumed
             | Self::FeatureOffsetPlaneSideAssumed
             | Self::FeaturePlaneDataMatrixFormAssumed
             | Self::FeatureOffsetPlaneFrameConflict
@@ -1874,6 +1879,7 @@ impl SldprtLossCode {
             | Self::FeatureLoftGuidesUnresolved
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
+            | Self::FeatureExtrudeCutAssumed
             | Self::FeatureOffsetPlaneSideAssumed
             | Self::FeaturePlaneDataMatrixFormAssumed
             | Self::FeatureOffsetPlaneFrameConflict

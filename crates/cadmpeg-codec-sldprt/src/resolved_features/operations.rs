@@ -400,6 +400,24 @@ fn lane_operation(
         .then_some(first)
 }
 
+/// Whether the cut-class extrusion `record` writes form code `11` in every
+/// lane that holds it. The code does not state the operation (§2.3); a cut
+/// class subtracts in every other form that names one.
+pub(crate) fn extrusion_form_11_cut(
+    record: &Feature,
+    lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
+    form_padding: Option<usize>,
+) -> bool {
+    let class = record.input_class.as_deref();
+    if !matches!(class, Some("moICE_c" | "moCut_c")) {
+        return false;
+    }
+    let mut codes = lane_names.iter().filter_map(|(lane, names)| {
+        feature_operation_code(lane, names.of(record)?, class, form_padding)
+    });
+    codes.next() == Some(11) && codes.all(|code| code == 11)
+}
+
 /// The operation that the extrusion `record` of the history `records`, or its
 /// lanes, state.
 pub(crate) fn extrusion_operation_of(
