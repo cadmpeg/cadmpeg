@@ -598,6 +598,12 @@ pub(crate) struct Reader<'b> {
     pub(crate) stop_open: Vec<usize>,
     /// The position and tag word of the latest non-null pointer.
     pub(crate) last_tag: Option<(usize, u16)>,
+    /// A fillet of `swVersion` 6000 to 9000 has been read through its radius entries or its
+    /// short end block. A speculative read restores the previous value.
+    short_fillet_end: bool,
+    /// Tag of the `Chamfer_c` open at the stop, or of the refused object when that object is
+    /// the chamfer. Cleared with [`Self::stop_site`].
+    stop_chamfer: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -726,6 +732,7 @@ pub(crate) struct Snapshot {
     pattern_seeds: usize,
     base_bodies: usize,
     sheet_allowances: usize,
+    short_fillet_end: bool,
 }
 
 impl<'b> Reader<'b> {
@@ -783,7 +790,41 @@ impl<'b> Reader<'b> {
             stop_site: None,
             stop_open: Vec::new(),
             last_tag: None,
+            short_fillet_end: false,
+            stop_chamfer: None,
             checkpoints: Vec::new(),
+        }
+    }
+
+    /// The fillet rule calls this after a short-form fillet has been read through its radius
+    /// entries or its short end block.
+    pub(crate) fn note_short_fillet_end(&mut self) {
+        self.short_fillet_end = true;
+    }
+
+    /// Records the chamfer open around a refused object. `class` is that object's class and
+    /// `at` its tag; ancestors are still on [`Self::open`]. The walk calls this for the first
+    /// refusal only.
+    pub(crate) fn note_refused_class(&mut self, class: &str, at: usize) {
+        self.stop_chamfer = if class == "Chamfer_c" {
+            Some(at)
+        } else {
+            self.open
+                .iter()
+                .rev()
+                .find(|(name, _)| name.as_ref() == "Chamfer_c")
+                .map(|(_, open)| *open)
+        };
+    }
+
+    /// Tag of the `Chamfer_c` open at the stop after a short fillet end. `None` when that end
+    /// was not kept, or the stop is outside a chamfer. Read this before profile recovery:
+    /// recovery clears the stop.
+    pub(crate) fn stopped_chamfer_after_short_end(&self) -> Option<usize> {
+        if self.short_fillet_end {
+            self.stop_chamfer
+        } else {
+            None
         }
     }
 
@@ -846,6 +887,7 @@ impl<'b> Reader<'b> {
             pattern_seeds: self.pattern_seeds.len(),
             base_bodies: self.base_bodies.len(),
             sheet_allowances: self.sheet_allowances.len(),
+            short_fillet_end: self.short_fillet_end,
         }
     }
 
@@ -891,7 +933,9 @@ impl<'b> Reader<'b> {
         self.layout_assumptions
             .truncate(snapshot.layout_assumptions);
         self.sheet_allowances.truncate(snapshot.sheet_allowances);
+        self.short_fillet_end = snapshot.short_fillet_end;
         self.stop_site = None;
+        self.stop_chamfer = None;
     }
 
     pub(crate) fn copy_bytes(&self, at: usize, count: usize) -> Res<Vec<u8>> {
@@ -1448,10 +1492,13 @@ impl<'b> Reader<'b> {
         self.bump_counter()?;
         let outcome = self.open_object(class.clone(), at, want);
         match &outcome {
-            Ok(_) => self.stop_site = None,
+            Ok(_) => {
+                self.stop_site = None;
+                self.stop_chamfer = None;
+            }
             Err(_) if self.stop_site.is_none() => {
                 self.stop_site = Some(StopSite {
-                    class: Some(class),
+                    class: Some(class.clone()),
                     at,
                     tag: w,
                 });
@@ -1461,6 +1508,7 @@ impl<'b> Reader<'b> {
                     .map(|&(_, open)| open)
                     .chain(std::iter::once(at))
                     .collect();
+                self.note_refused_class(&class, at);
             }
             Err(_) => {}
         }

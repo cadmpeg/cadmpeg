@@ -21177,3 +21177,123 @@ offset = 0
 type = "u32"
 source = "spec"
 anchor = "a little-endian u32 (`0` or `1`), a `moSingleFaceRef_w` object and its in-context support"
+
+[[record]]
+name = "fillet_entry_tail_before_10000"
+kind = "byte"
+section = "In-context references"
+anchor = "is followed by 58 zero bytes in place of its 62-byte tail"
+size = 58
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/fillet_tail.rs"
+note = "The bytes after the moCompEdge_c of a fillet's radius entry in a file of swVersion 6000 to 9000."
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[58]"
+source = "spec"
+anchor = "is followed by 58 zero bytes in place of its 62-byte tail"
+
+[[record]]
+name = "fillet_end_block_before_10000"
+kind = "byte"
+section = "In-context references"
+anchor = "The end block of files of `swVersion` 7000 to 9000 is 35 bytes"
+size = 35
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/fillet_tail.rs"
+note = "A fillet's end block in a file of swVersion 7000 to 9000; a file of swVersion 6000 writes its first 26 bytes."
+
+[[record.field]]
+name = "lead"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 `6`, u16 `0`, five little-endian u32 (the first `0x5230`)"
+value = 6
+
+[[record.field]]
+name = "pad"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "u32 `6`, u16 `0`, five little-endian u32 (the first `0x5230`)"
+value = 0
+
+[[record.field]]
+name = "first_word"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "five little-endian u32 (the first `0x5230`)"
+value = 21040
+
+[[record.field]]
+name = "second_word"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "five little-endian u32 (the first `0x5230`)"
+
+[[record.field]]
+name = "third_word"
+offset = 14
+type = "u32"
+source = "spec"
+anchor = "the third to fifth u32 are `0x5b2d`, `0x58b7` and `0x59d1`"
+value = 23341
+
+[[record.field]]
+name = "fourth_word"
+offset = 18
+type = "u32"
+source = "spec"
+anchor = "the third to fifth u32 are `0x5b2d`, `0x58b7` and `0x59d1`"
+value = 22711
+
+[[record.field]]
+name = "fifth_word"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "the third to fifth u32 are `0x5b2d`, `0x58b7` and `0x59d1`"
+value = 22993
+
+[[record.field]]
+name = "zeros"
+offset = 26
+type = "bytes[5]"
+source = "spec"
+anchor = "five zero bytes, a byte `0` or `1` and three zero bytes"
+
+[[record.field]]
+name = "byte"
+offset = 31
+type = "u8"
+source = "spec"
+anchor = "five zero bytes, a byte `0` or `1` and three zero bytes"
+
+[[record.field]]
+name = "trailing_zeros"
+offset = 32
+type = "bytes[3]"
+source = "spec"
+anchor = "five zero bytes, a byte `0` or `1` and three zero bytes"
+
+[[record]]
+name = "fillet_stream_end_zeros"
+kind = "byte"
+section = "In-context references"
+anchor = "a fillet that ends its stream can write 22 zero bytes, the last bytes of the stream, in place of its end block"
+size = 22
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/fillet_tail.rs"
+note = "The zero bytes that end a stream in place of a fillet's end block, in a file of swVersion 16000 or later."
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[22]"
+source = "spec"
+anchor = "can write 22 zero bytes, the last bytes of the stream"
