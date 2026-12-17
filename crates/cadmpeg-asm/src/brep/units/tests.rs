@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The order of the rows of a graph decoded by unit.
 
-use super::{key, merge, prune, prune_and_merge, reclaim, Merged, Pass, Run, NEW, NONE};
+use super::{
+    key, merge, prune, prune_and_merge, reclaim, ArenaOrigins, Merged, Pass, Run, TableDelta,
+    TailSegment, NEW, NONE,
+};
 
 fn run(pass: Pass, index: usize, unit: usize, len: usize) -> Run {
     Run {
         key: key(pass, index),
-        unit,
-        len,
+        unit: if unit == NONE {
+            u32::MAX
+        } else {
+            u32::try_from(unit).unwrap()
+        },
+        len: u32::try_from(len).unwrap(),
+        start: 0,
     }
 }
 
@@ -236,4 +244,306 @@ fn untouched_arena_move_and_fused_prune_and_merge_match_two_pass() {
     assert_eq!(fused_out.origins, [0, 1, 2, NEW, NEW, 5]);
     assert_eq!(fused_stale.rows, ["d", "e", "g"]);
     assert_eq!(fused_stale.origins, [3, 4, 6]);
+}
+
+#[test]
+fn stream_units_prefix_identity_and_mid_arena_insert_match_full_decode() {
+    use super::{clone_graph, Source, StreamUnits};
+    use crate::brep::carriers::StreamCarriers;
+    use crate::nurbs::toks::SubtypeTable;
+    use crate::sab::{Record, Token};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let body_rec = |slot: usize, body_key: i64, next_ref: i64| Record {
+        index: slot,
+        name: "body".into(),
+        tokens: vec![Token::Ref(next_ref), Token::Long(body_key)].into(),
+        offset: slot,
+        len: 1,
+    };
+    let point_rec = |slot: usize, x: f64| Record {
+        index: slot,
+        name: "point".into(),
+        tokens: vec![Token::Position([x, 0.0, 0.0])].into(),
+        offset: slot,
+        len: 1,
+    };
+
+    // Initial table: 5 independent bodies at slots 0, 10, 20, 30, 40,
+    // plus an open body at slot 50 referring to missing slot 99.
+    let step0 = vec![
+        body_rec(0, 100, -1),
+        body_rec(10, 101, -1),
+        body_rec(20, 102, -1),
+        body_rec(30, 103, -1),
+        body_rec(40, 104, -1),
+        body_rec(50, 105, 99),
+    ];
+    // Step 1: tail-only edit at slot 40 (open unit at 50 also re-decodes).
+    let step1 = vec![
+        body_rec(0, 100, -1),
+        body_rec(10, 101, -1),
+        body_rec(20, 102, -1),
+        body_rec(30, 103, -1),
+        body_rec(40, 204, -1),
+        body_rec(50, 105, 99),
+    ];
+    // Step 2: mid-arena insert at slot 15, delete slot 30, update slot 20,
+    // and close the open unit by inserting point at slot 99.
+    let step2 = vec![
+        body_rec(0, 100, -1),
+        body_rec(10, 101, -1),
+        body_rec(15, 301, -1),
+        body_rec(20, 202, -1),
+        body_rec(40, 204, -1),
+        body_rec(50, 105, 99),
+        point_rec(99, 1.0),
+    ];
+    // Step 3: untouched table (empty delta).
+    let step3 = step2.clone();
+
+    let all_records = [step0.as_slice(), &step1, &step2, &step3].concat();
+    let table = SubtypeTable::from_records(&all_records);
+    let carriers = StreamCarriers::new(&table);
+    let source = Source {
+        bytes: &[0; 1024],
+        header: None,
+        carriers: &carriers,
+        stream: "stream",
+        format: crate::asm_format!("f3d"),
+    };
+
+    let mut units = StreamUnits::new();
+    let run_step = |units: &mut StreamUnits, recs: &[Record], delta: TableDelta<'_>| {
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(source.bytes, &arena, &DecodePolicy::service()).unwrap();
+        let decoded = units.decode_delta(&ctx, recs, delta, source).unwrap();
+        let snapshot = clone_graph(&decoded.graph);
+        units.keep(decoded.graph);
+        (snapshot, decoded.origins, ctx.usage())
+    };
+    let full_decode = |recs: &[Record]| {
+        let mut fresh = StreamUnits::new();
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(source.bytes, &arena, &DecodePolicy::service()).unwrap();
+        let decoded = fresh.decode(&ctx, recs, source).unwrap();
+        (decoded.graph, ctx.usage())
+    };
+
+    let to_json = |g: &crate::brep::AsmBrep| cadmpeg_core::serde_erase::json::to_value(g).unwrap();
+
+    let (g0, o0, u0) = run_step(&mut units, &step0, TableDelta::Full);
+    assert!(matches!(o0.bodies, ArenaOrigins::Full(_)));
+    let (f0, fu0) = full_decode(&step0);
+    assert_eq!(to_json(&g0), to_json(&f0));
+    assert_eq!(u0, fu0);
+
+    let (g1, o1, u1) = run_step(&mut units, &step1, TableDelta::Changed { slots: &[40] });
+    assert!(matches!(
+        o1.bodies,
+        ArenaOrigins::PrefixIdentity { prefix_len: 4, .. }
+    ));
+    let (f1, fu1) = full_decode(&step1);
+    assert_eq!(to_json(&g1), to_json(&f1));
+    assert_eq!(u1, fu1);
+
+    let (g2, o2, u2) = run_step(
+        &mut units,
+        &step2,
+        TableDelta::Changed {
+            slots: &[15, 20, 30, 99],
+        },
+    );
+    match &o2.bodies {
+        ArenaOrigins::PrefixIdentity {
+            prefix_len,
+            segments,
+            removed_tail,
+        } => {
+            assert_eq!(*prefix_len, 2);
+            // Slot 15 is new; slot 20 reclaims its Body row from old pos 2;
+            // slot 40 is clean Copy { 4, 1 }; open unit 50 closes and reclaims pos 5; slot 30 is removed.
+            assert_eq!(
+                segments,
+                &[
+                    TailSegment::Rows(vec![NEW, 2]),
+                    TailSegment::Copy {
+                        old_start: 4,
+                        len: 1,
+                    },
+                    TailSegment::Rows(vec![5]),
+                ]
+            );
+            assert_eq!(removed_tail, &[3]);
+        }
+        other => panic!("expected PrefixIdentity for bodies, got {other:?}"),
+    }
+    match &o2.body_native_keys {
+        ArenaOrigins::PrefixIdentity {
+            prefix_len,
+            segments,
+            removed_tail,
+        } => {
+            assert_eq!(*prefix_len, 2);
+            // Body key of slot 20 changed (102 -> 202), so its native key stays NEW.
+            assert_eq!(
+                segments,
+                &[
+                    TailSegment::Rows(vec![NEW, NEW]),
+                    TailSegment::Copy {
+                        old_start: 4,
+                        len: 1,
+                    },
+                    TailSegment::Rows(vec![5]),
+                ]
+            );
+            assert_eq!(removed_tail, &[2, 3]);
+        }
+        other => panic!("expected PrefixIdentity for body_native_keys, got {other:?}"),
+    }
+    let (f2, fu2) = full_decode(&step2);
+    assert_eq!(to_json(&g2), to_json(&f2));
+    assert_eq!(u2, fu2);
+
+    let (g3, o3, u3) = run_step(&mut units, &step3, TableDelta::Changed { slots: &[] });
+    assert!(matches!(o3.bodies, ArenaOrigins::Identity(6)));
+    let (f3, fu3) = full_decode(&step3);
+    assert_eq!(to_json(&g3), to_json(&f3));
+    assert_eq!(u3, fu3);
+
+    // Pure shrink deleting early slot 10 and tail slot 40 while retaining clean spans.
+    let step4 = vec![
+        body_rec(0, 100, -1),
+        body_rec(15, 301, -1),
+        body_rec(20, 202, -1),
+        body_rec(50, 105, 99),
+        point_rec(99, 1.0),
+    ];
+    let (g4, o4, u4) = run_step(&mut units, &step4, TableDelta::Changed { slots: &[10, 40] });
+    match &o4.bodies {
+        ArenaOrigins::PrefixIdentity {
+            prefix_len,
+            segments,
+            removed_tail,
+        } => {
+            assert_eq!(*prefix_len, 1);
+            assert_eq!(
+                segments,
+                &[
+                    TailSegment::Copy {
+                        old_start: 2,
+                        len: 2,
+                    },
+                    TailSegment::Copy {
+                        old_start: 5,
+                        len: 1,
+                    },
+                ]
+            );
+            assert_eq!(removed_tail, &[1, 4]);
+        }
+        other => panic!("expected PrefixIdentity for shrink, got {other:?}"),
+    }
+    let (f4, fu4) = full_decode(&step4);
+    assert_eq!(to_json(&g4), to_json(&f4));
+    assert_eq!(u4, fu4);
+}
+
+#[test]
+fn stream_units_additive_trace_refusal_matches_serial_refusal_site() {
+    use super::{Source, StreamUnits};
+    use crate::brep::carriers::StreamCarriers;
+    use crate::nurbs::toks::SubtypeTable;
+    use crate::sab::{Record, Token};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    // 32 independent units, each a body + name attribute (64 bytes retained per unit).
+    let mut records = Vec::new();
+    for i in 0..32_usize {
+        let body_slot = i * 2;
+        let attr_slot = body_slot + 1;
+        let attr_ref = i64::try_from(attr_slot).unwrap();
+        records.push(Record {
+            index: body_slot,
+            name: "body".into(),
+            tokens: vec![Token::Ref(attr_ref), Token::Long(i64::try_from(i).unwrap())].into(),
+            offset: body_slot,
+            len: 1,
+        });
+        records.push(Record {
+            index: attr_slot,
+            name: "string_attrib-name_attrib-gen-attrib".into(),
+            tokens: vec![Token::Str("name".into()), Token::Str("x".repeat(64))].into(),
+            offset: attr_slot,
+            len: 1,
+        });
+    }
+    let mut updated = records.clone();
+    updated[63].tokens = vec![Token::Str("name".into()), Token::Str("y".repeat(64))].into();
+    updated[63].offset = 1000;
+
+    let table = SubtypeTable::from_records(&records);
+    let carriers = StreamCarriers::new(&table);
+    let source = Source {
+        bytes: &[0; 512],
+        header: None,
+        carriers: &carriers,
+        stream: "stream",
+        format: crate::asm_format!("f3d"),
+    };
+
+    let mut delta_units = StreamUnits::new();
+    {
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(source.bytes, &arena, &DecodePolicy::service()).unwrap();
+        let decoded = delta_units
+            .decode_delta(&ctx, &records, TableDelta::Full, source)
+            .unwrap();
+        delta_units.keep(decoded.graph);
+    }
+
+    let retained_budget = {
+        let mut probe = delta_units.clone();
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(source.bytes, &arena, &DecodePolicy::service()).unwrap();
+        let decoded = probe
+            .decode_delta(&ctx, &updated, TableDelta::Changed { slots: &[63] }, source)
+            .unwrap();
+        probe.keep(decoded.graph);
+        ctx.usage().retained
+    };
+    assert!(retained_budget > 128);
+
+    let mut tight_policy = DecodePolicy::service();
+    tight_policy.limits.max_retained_bytes = retained_budget - 1;
+
+    let run_with_policy = |mut u: StreamUnits, delta: TableDelta<'_>| {
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(source.bytes, &arena, &tight_policy).unwrap();
+        let out = ctx.try_transaction(&arena, |attempt| {
+            u.decode_delta(attempt, &updated, delta, source).map(|_| ())
+        });
+        (
+            out.err().map(|e| format!("{e:?}")),
+            ctx.usage(),
+            ctx.resource_refusal(),
+        )
+    };
+
+    let delta_res = run_with_policy(delta_units, TableDelta::Changed { slots: &[63] });
+    let mut full_units = StreamUnits::new();
+    {
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(source.bytes, &arena, &DecodePolicy::service()).unwrap();
+        let decoded = full_units.decode(&ctx, &records, source).unwrap();
+        full_units.keep(decoded.graph);
+    }
+    let full_res = run_with_policy(full_units, TableDelta::Full);
+    assert!(delta_res.0.is_some());
+    assert_eq!(delta_res, full_res);
 }
