@@ -4334,7 +4334,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component asm_box: document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "component asm_box: document profile pairs other than subType, measurement format, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
@@ -4418,7 +4418,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component asm_cylinder: document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "component asm_cylinder: document profile pairs other than subType, measurement format, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {

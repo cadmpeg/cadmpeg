@@ -1164,7 +1164,7 @@ pub(crate) fn project(
         }
     }
     notes.push(AlibreLossCode::HistoryPresentationUnmapped.note(
-        "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "document profile pairs other than subType, measurement format, font, hatch, configuration, and version records are not mapped",
     ));
     let mut projection = Projection {
         history,
@@ -1378,6 +1378,16 @@ pub(crate) fn project(
         .flat_map(|candidate| candidate.bodies.iter().cloned())
         .collect();
     losses.append(&mut notes);
+    if let Some(kind) = history.document_kind() {
+        if let Some(root) = ir
+            .model
+            .product_definitions
+            .iter_mut()
+            .find(|candidate| candidate.id == *definition)
+        {
+            root.kind.get_or_insert(kind);
+        }
+    }
     ir.design.spatial_sketches.extend(spatial_sketches);
     ir.design.spatial_sketch_entities.extend(spatial_entities);
     ir.design.sketches.extend(sketches);

@@ -2071,6 +2071,7 @@
           "bom_properties": {},
           "id": "alibre:model:product-definition#root",
           "instance_bodies": [],
+          "kind": "part",
           "occurrences": [],
           "storage": {
             "document": {},
@@ -2349,7 +2350,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType, measurement format, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -2712,7 +2713,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "bda0188de915d60797e5823d941a107aff86e2b971b5c57eabe275553546012b",
+    "content_digest": "9847749e443440c44a27038855315bd32903d17277fcd0cdd627e3a5bba1ece2",
     "decode_digest": "a2d5b839460a8e33cd680fe58d5c48a436e6d3964538a51edb591f83bb6725ee",
     "file_digests": {},
     "retained_records": {},
