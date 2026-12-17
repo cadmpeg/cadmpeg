@@ -153,11 +153,26 @@ impl<'a> Reader<'a> {
                 .filter(|child| drawn(child));
             profile = drawn.next().copied().filter(|_| drawn.next().is_none());
         }
+        // A position reference that names the one sketch carrying the
+        // diameters of the hole names its generated profile.
+        if let Some(named) = position
+            .filter(|named| drawn(named) && profile.is_none_or(|profile| profile.id == named.id))
+            .filter(|named| {
+                !children
+                    .iter()
+                    .any(|child| child.id != named.id && drawn(child))
+            })
+        {
+            profile = Some(named);
+            position = None;
+        }
         if let (None, Some(profile)) = (position, profile) {
             let mut others = children.iter().filter(|child| child.id != profile.id);
             position = others.next().copied().filter(|_| others.next().is_none());
             if children.len() < 2 && position.is_none() {
-                position = read.beside(hole, profile);
+                position = read
+                    .beside(hole, profile)
+                    .or_else(|| read.before(hole, profile).filter(|sketch| !drawn(sketch)));
             }
         }
         [position, profile]
