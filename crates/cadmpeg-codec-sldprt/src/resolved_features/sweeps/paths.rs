@@ -424,8 +424,8 @@ fn side_point<G>(curve: &Curve<G>, side: usize) -> Point3 {
 /// order is the walk with fewer reversals; a tie keeps the earliest record
 /// and then the stored direction of that record.
 fn undirected_order<G>(curves: &[Curve<G>]) -> Option<Vec<usize>> {
-    let count = curves.len();
-    let mut links: Vec<[Option<(usize, usize)>; 2]> = vec![[None, None]; count];
+    let mut links: Vec<[Option<(usize, usize)>; 2]> = vec![[None, None]; curves.len()];
+    let count = links.len();
     for left in 0..count {
         for right in left + 1..count {
             for (left_side, right_side) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
