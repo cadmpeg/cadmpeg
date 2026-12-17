@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_measure::value::Reading;
+use cadmpeg_measure::value::{BoxKind, Reading};
 
 use super::*;
 
@@ -51,6 +51,18 @@ fn stated_volume(body: &BodyMeasures) -> (f64, f64) {
         "face-sense volume {sense} versus loop-winding volume {winding}"
     );
     (sense, sense_error)
+}
+
+/// The corners of the tight box a box value states. An enclosing box rests on
+/// the control hull of a spline carrier, which differs between the Alibre
+/// carrier and the STEP spline, so the tight boundary box states the extent.
+fn tight_box(value: &cadmpeg_measure::value::BoxValue) -> ([f64; 3], [f64; 3]) {
+    let (min, max) = match (value.kind, &value.boundary) {
+        (BoxKind::Tight, _) => (value.min.get(), value.max.get()),
+        (BoxKind::Conservative, Some(boundary)) => (boundary.min.get(), boundary.max.get()),
+        (BoxKind::Conservative, None) => panic!("an enclosing box needs its boundary box"),
+    };
+    ([min.x, min.y, min.z], [max.x, max.y, max.z])
 }
 
 #[test]
@@ -112,11 +124,9 @@ fn every_corpus_part_matches_its_step_twin() {
             );
             let actual = part.bbox().measured().expect("Alibre box must be measured");
             let expected = twin.bbox().measured().expect("STEP box must be measured");
-            for (a, b) in [
-                (&actual.value().min, &expected.value().min),
-                (&actual.value().max, &expected.value().max),
-            ] {
-                for (a, b) in [a.x, a.y, a.z].into_iter().zip([b.x, b.y, b.z]) {
+            let (actual, expected) = (tight_box(actual.value()), tight_box(expected.value()));
+            for (a, b) in [(actual.0, expected.0), (actual.1, expected.1)] {
+                for (a, b) in a.into_iter().zip(b) {
                     assert!(
                         (a - b).abs() <= BOX_ABSOLUTE_TOLERANCE_MM,
                         "box coordinate {a} versus {b}"
