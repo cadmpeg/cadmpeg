@@ -1625,7 +1625,7 @@ impl<'a> Reader<'a> {
             };
             self.history.losses.push(
                 AlibreLossCode::HistoryDimensionAnnotationUnmapped.note(format!(
-                    "state {state}: {detail}; save with moved dimension text and changed measurement format to resolve presentation"
+                    "state {state}: {detail}"
                 )),
             );
         }

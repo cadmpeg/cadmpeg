@@ -1444,6 +1444,100 @@ mod synthetic {
 }
 
 #[test]
+fn corpus_pair_constraints_use_documented_operand_classes() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    use crate::container::{AlibreContainer, STEP_STREAM};
+    use crate::part21::Value;
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/alibre");
+    let mut observed = std::collections::BTreeSet::new();
+    for entry in std::fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        if !matches!(
+            path.extension().and_then(|ext| ext.to_str()),
+            Some("AD_PRT" | "AD_ASM")
+        ) {
+            continue;
+        }
+        let bytes = std::fs::read(&path).unwrap();
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+        let container = AlibreContainer::open(&ctx, root).unwrap();
+        let stream = container.stream(&ctx, STEP_STREAM).unwrap();
+        let part = crate::part21::parse(&ctx, stream.window()).unwrap();
+        for pair in part
+            .instances
+            .values()
+            .filter(|r| r.name == "CONSTRAINTPAIRUV")
+        {
+            let kind = pair.arg(2).and_then(Value::as_int).unwrap();
+            let operands = pair.arg(0).and_then(Value::refs).unwrap();
+            assert_eq!(operands.len(), 2, "{}", path.display());
+            let mut classes = operands
+                .iter()
+                .map(|id| part.get(*id).unwrap().name.as_str())
+                .collect::<Vec<_>>();
+            classes.sort_unstable();
+            assert!(
+                matches!(
+                    (kind, classes.as_slice()),
+                    (2, ["REFERENCECIRCLEUV", "REFERENCEPOINTUV"])
+                        | (4, ["REFERENCEAXISUV", "REFERENCEAXISUV"])
+                        | (
+                            6,
+                            [
+                                "REFERENCEAXISUV" | "REFERENCECIRCLEUV" | "REFERENCEPOINTUV",
+                                "REFERENCEPOINTUV"
+                            ]
+                        )
+                ),
+                "{}: {kind} {classes:?}",
+                path.display()
+            );
+            observed.insert((kind, classes.join("/")));
+            if kind == 6 && classes[0] == "REFERENCECIRCLEUV" {
+                let circle = operands
+                    .iter()
+                    .find_map(|id| part.of(*id, "REFERENCECIRCLEUV"))
+                    .unwrap();
+                let point = operands
+                    .iter()
+                    .find_map(|id| part.of(*id, "REFERENCEPOINTUV"))
+                    .unwrap();
+                let dependents =
+                    |record: &crate::part21::Instance| record.arg(3).and_then(Value::refs).unwrap();
+                let circle_owners = dependents(circle)
+                    .into_iter()
+                    .map(|id| {
+                        part.get(id)
+                            .unwrap()
+                            .arg(0)
+                            .and_then(Value::as_ref)
+                            .unwrap()
+                    })
+                    .collect::<Vec<_>>();
+                assert!(
+                    dependents(point).into_iter().any(|id| {
+                        let dependent = part.get(id).unwrap();
+                        dependent
+                            .arg(0)
+                            .and_then(Value::as_ref)
+                            .is_some_and(|owner| circle_owners.contains(&owner))
+                            && matches!(dependent.arg(1).and_then(Value::as_int), Some(2 | 3))
+                    }),
+                    "{}: arc endpoint ownership",
+                    path.display()
+                );
+            }
+        }
+        ctx.finish_session().unwrap();
+    }
+    assert_eq!(observed.len(), 5);
+}
+
+#[test]
 fn variable_fillet_start_names_the_input_corner_on_the_sketch_plane_cap() {
     // The start vertex is a corner of the fillet's input body (the extrusion before the fillet), where the two
     // side faces beside the edge meet the sketch-plane cap. The fillet consumes that corner, so the name is

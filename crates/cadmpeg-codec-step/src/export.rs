@@ -343,7 +343,7 @@ type FastSet<T> = HashSet<T, FastBuildHasher>;
 
 /// A bounded batch of fitted helices. Defer error reporting and entity
 /// allocation until the writer reaches the construction.
-struct Helices<'a, H, T> {
+pub(super) struct Helices<'a, H, T> {
     pending: Vec<(&'a str, &'a H)>,
     ready: FastMap<&'a str, Result<T, HelixNurbsError>>,
 }
@@ -354,6 +354,36 @@ impl<H: Sync, T: Send> Helices<'_, H, T> {
             pending: Vec::new(),
             ready: FastMap::default(),
         }
+    }
+
+    fn pre_fit_tail(
+        &mut self,
+        context: &cadmpeg_core::decode::DecodeContext<'_>,
+        workers: usize,
+        count: usize,
+        fit: impl Fn(&H) -> Result<T, HelixNurbsError> + Sync,
+    ) {
+        if workers < 2 || count == 0 || context.resource_refusal().is_some() {
+            return;
+        }
+        let split_at = if count < self.pending.len() {
+            self.pending.len() - count
+        } else {
+            0
+        };
+        let batch = self.pending.split_off(split_at);
+        let jobs: Vec<_> = batch.into_iter().rev().collect();
+        let forks = context.fork_each(workers, &jobs, |_, &(_, h)| Some(fit(h)));
+        for (&(name, _), fork) in jobs.iter().zip(forks) {
+            if !context.commit_fork(&fork) {
+                break;
+            }
+            self.ready.insert(name, fork.value);
+        }
+    }
+
+    pub(super) fn peek(&self, id: &str) -> Option<&Result<T, HelixNurbsError>> {
+        self.ready.get(id)
     }
 
     fn fit(
@@ -878,6 +908,7 @@ impl<'a> Builder<'a> {
                 });
             });
             let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+            model_index.warm_geometry();
             let (coedge_faces, edge_coedges) = slot_coedges.unwrap_or_else(build_coedge_maps);
             let (points, bodies, shells, children, faces) = slot_topo_a.unwrap_or_else(|| {
                 (
@@ -4366,6 +4397,8 @@ impl<'a> Builder<'a> {
                 }
             }
         }
+        let region_helix_surfaces = walker.helix_surfaces.len();
+        let region_helix_curves = walker.helix_curves.len();
         for face in &self.ir.geometry.faces {
             walker.visit_surface(face.surface.as_str(), 0);
         }
@@ -4385,6 +4418,15 @@ impl<'a> Builder<'a> {
         walker.helix_curves.reverse();
         self.helix_surfaces.pending = walker.helix_surfaces;
         self.helix_curves.pending = walker.helix_curves;
+        let tolerance = self.tables.ir.tolerances.linear;
+        self.helix_surfaces
+            .pre_fit_tail(self.context, workers, region_helix_surfaces, |h| {
+                helix_surface_nurbs(h, tolerance)
+            });
+        self.helix_curves
+            .pre_fit_tail(self.context, workers, region_helix_curves, |h| {
+                helix_nurbs(h, tolerance)
+            });
         self.approximations
             .fit_requests_ahead_with_workers(&walker.requests, workers);
     }
