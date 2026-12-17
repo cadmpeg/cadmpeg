@@ -53,9 +53,12 @@ impl NullLocus {
         Self(asset_settings_registration(scan, bulk_entry_name))
     }
 
-    /// Whether a frame operand that stores `index` is the null locus.
-    pub(crate) fn names(self, index: u32) -> bool {
-        index == 0 || self.0 == AssetSettingsRegistration::Record(index)
+    /// Whether a frame operand that stores `index` is the null locus, where
+    /// `geometry_indices` holds the typed sketch geometry of the stream.
+    pub(crate) fn names(self, index: u32, geometry_indices: &HashSet<u32>) -> bool {
+        index == 0
+            || (self.0 == AssetSettingsRegistration::Record(index)
+                && !geometry_indices.contains(&index))
     }
 }
 
@@ -1043,6 +1046,7 @@ pub(crate) fn decode_dimension_locus_pairs(
     let bounds = CompanionBounds::new(parameters.values().copied(), owners, scopes, headers);
     let geometry = dimension_geometry_indices(points, curves);
     let no_geometry = HashSet::new();
+    let mut null_loci = HashMap::new();
     let mut out = Vec::new();
     for (companion, scope) in companions.iter().filter_map(|companion| {
         let scope = native_stream(companion.id())?;
@@ -1059,7 +1063,9 @@ pub(crate) fn decode_dimension_locus_pairs(
         let Some((start, end)) = bounds.interval(companion, bytes.len()) else {
             continue;
         };
-        let null_locus = NullLocus::of_stream(scan, &entry.name);
+        let null_locus = *null_loci
+            .entry(entry.name.clone())
+            .or_insert_with(|| NullLocus::of_stream(scan, &entry.name));
         let Some(mut pair) = find_dimension_locus_pair(
             bytes,
             start,
@@ -1197,7 +1203,8 @@ fn parse_dimension_locus_pair(
         || bytes.get(start + 19) != Some(&1)
         || View::u32_le_at(bytes, start + 20) != Some(3)
         || bytes.get(start + 24) != Some(&1)
-        || !View::u32_le_at(bytes, start + 25).is_some_and(|index| null_locus.names(index))
+        || !View::u32_le_at(bytes, start + 25)
+            .is_some_and(|index| null_locus.names(index, geometry_indices))
         || bytes.get(start + 29..start + 35) != Some(&[0; 6])
         || bytes.get(start + 39) != Some(&1)
         || bytes.get(start + 44..start + 50) != Some(&[0; 6])
@@ -1292,6 +1299,7 @@ pub(crate) fn decode_dimension_null_locus_pairs(
     {
         typed_companions.insert(key);
     }
+    let mut null_loci = HashMap::new();
     let mut out = Vec::new();
     for (companion, scope) in companions.iter().filter_map(|companion| {
         let scope = native_stream(companion.id())?;
@@ -1308,7 +1316,9 @@ pub(crate) fn decode_dimension_null_locus_pairs(
         let Some((start, end)) = bounds.interval(companion, bytes.len()) else {
             continue;
         };
-        let null_locus = NullLocus::of_stream(scan, &entry.name);
+        let null_locus = *null_loci
+            .entry(entry.name.clone())
+            .or_insert_with(|| NullLocus::of_stream(scan, &entry.name));
         let Some(mut pair) = find_dimension_null_locus_pair(
             bytes,
             start,
@@ -1387,7 +1397,8 @@ fn parse_dimension_null_locus_pair(
         || bytes.get(start + 19) != Some(&1)
         || View::u32_le_at(bytes, start + 20) != Some(2)
         || bytes.get(start + 24) != Some(&1)
-        || !View::u32_le_at(bytes, start + 25).is_some_and(|index| null_locus.names(index))
+        || !View::u32_le_at(bytes, start + 25)
+            .is_some_and(|index| null_locus.names(index, geometry_indices))
         || bytes.get(start + 29..start + 35) != Some(&[0; 6])
         || bytes.get(start + 39) != Some(&1)
         || bytes.get(start + 44..start + 50) != Some(&[0; 6])
@@ -1645,7 +1656,7 @@ fn parse_dimension_annotation_frame(
             return None;
         }
         let stored = View::u32_le_at(bytes, position + 1)?;
-        let geometry_record_index = if null_locus.names(stored) {
+        let geometry_record_index = if null_locus.names(stored, geometry_indices) {
             None
         } else {
             Some(NonZeroU32::new(stored)?)

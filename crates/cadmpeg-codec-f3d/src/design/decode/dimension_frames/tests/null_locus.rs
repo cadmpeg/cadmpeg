@@ -10,14 +10,19 @@ use std::collections::{HashMap, HashSet};
 
 const REGISTERED: NullLocus = NullLocus(AssetSettingsRegistration::Record(4));
 const OTHER: NullLocus = NullLocus(AssetSettingsRegistration::Record(5));
+/// A registration that names a record the stream also types as sketch geometry.
+const GEOMETRY: NullLocus = NullLocus(AssetSettingsRegistration::Record(354));
 
 #[test]
 fn the_null_locus_names_record_zero_and_the_registered_settings_record() {
-    assert!(UNREGISTERED.names(0));
-    assert!(!UNREGISTERED.names(4));
-    assert!(REGISTERED.names(0));
-    assert!(REGISTERED.names(4));
-    assert!(!REGISTERED.names(5));
+    let none = HashSet::new();
+    assert!(UNREGISTERED.names(0, &none));
+    assert!(!UNREGISTERED.names(4, &none));
+    assert!(REGISTERED.names(0, &none));
+    assert!(REGISTERED.names(4, &none));
+    assert!(!REGISTERED.names(5, &none));
+    assert!(!REGISTERED.names(4, &HashSet::from([4])));
+    assert!(REGISTERED.names(0, &HashSet::from([4])));
 }
 
 /// An annotated three-operand frame whose first operand stores `null_slot`.
@@ -97,6 +102,19 @@ fn an_annotation_frame_reads_the_registered_settings_record_as_its_null_locus() 
     assert_eq!(parse_annotation(&annotation_frame(4), OTHER), None);
 }
 
+#[test]
+fn an_annotation_operand_that_stores_registered_geometry_stays_geometry() {
+    let stored = annotation_frame(354);
+    assert_eq!(
+        parse_annotation(&stored, GEOMETRY),
+        parse_annotation(&stored, UNREGISTERED)
+    );
+    assert_ne!(
+        parse_annotation(&stored, GEOMETRY),
+        Some(vec![None, Some(354), Some(376)])
+    );
+}
+
 /// A two-operand null-locus pair whose null operand stores `null_slot`.
 fn null_locus_pair(null_slot: u32) -> Vec<u8> {
     let mut bytes = vec![0; 74];
@@ -129,6 +147,9 @@ fn a_null_locus_pair_reads_the_registered_settings_record_as_its_null_locus() {
     assert_eq!(parse(&null_locus_pair(4), REGISTERED), Some(1109));
     assert_eq!(parse(&null_locus_pair(4), UNREGISTERED), None);
     assert_eq!(parse(&null_locus_pair(4), OTHER), None);
+    let registered_geometry = NullLocus(AssetSettingsRegistration::Record(1109));
+    assert_eq!(parse(&null_locus_pair(1109), registered_geometry), None);
+    assert_eq!(parse(&null_locus_pair(1109), UNREGISTERED), None);
 }
 
 /// A three-operand locus pair whose null operand stores `null_slot`.
@@ -166,7 +187,11 @@ fn a_locus_pair_reads_the_registered_settings_record_as_its_null_locus() {
         })
     };
     assert_eq!(parse(&locus_pair(0), UNREGISTERED), Some([192, 194]));
+    assert_eq!(parse(&locus_pair(0), REGISTERED), Some([192, 194]));
     assert_eq!(parse(&locus_pair(4), REGISTERED), Some([192, 194]));
     assert_eq!(parse(&locus_pair(4), UNREGISTERED), None);
     assert_eq!(parse(&locus_pair(4), OTHER), None);
+    let registered_geometry = NullLocus(AssetSettingsRegistration::Record(192));
+    assert_eq!(parse(&locus_pair(192), registered_geometry), None);
+    assert_eq!(parse(&locus_pair(192), UNREGISTERED), None);
 }
