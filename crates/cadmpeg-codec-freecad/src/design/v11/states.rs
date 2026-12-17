@@ -37,7 +37,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{NameEntry, NameTable, NativeName, NativeNameValue};
-use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
+use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef, StateRef};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{
@@ -355,6 +355,9 @@ pub(crate) fn state(
     // Each body a state holds, by its id in the payload, and its id in the
     // state.
     let mut moved = HashMap::<String, String>::default();
+    // Each record a state holds, by its id in the payload: its id in the
+    // state and the state.
+    let mut rebound = HashMap::<String, (String, StateRef)>::default();
     // The payloads whose shapes are states.
     let mut payload_states = HashSet::<String>::default();
     if let Some(design) = &design {
@@ -397,6 +400,7 @@ pub(crate) fn state(
             let body = &design.bodies[index];
             let mut evaluations = Vec::new();
             let mut moved = HashMap::default();
+            let mut rebound = HashMap::default();
             let mut payload_states = HashSet::default();
             let mut selections = Vec::new();
             let current = &ir.design.scopes[0].current[body.current];
@@ -462,6 +466,16 @@ pub(crate) fn state(
                 )?;
                 let delta_names = diff_names(&base_names, &state_names);
                 selections.push((feature.clone(), snapshot.selection_ids));
+                let state = StateRef {
+                    configuration: None,
+                    of: of.clone(),
+                };
+                rebound.extend(
+                    snapshot
+                        .bound_ids
+                        .into_iter()
+                        .map(|(old, new)| (old, (new, state.clone()))),
+                );
                 moved.extend(snapshot.renamed);
                 payload_states.insert((*key).to_owned());
                 evaluations.push(Evaluation {
@@ -487,7 +501,7 @@ pub(crate) fn state(
                 });
                 base_names = state_names;
             }
-            Ok::<_, CodecError>((evaluations, moved, payload_states, selections))
+            Ok::<_, CodecError>((evaluations, moved, rebound, payload_states, selections))
         };
         // Rewriting consumes each topology. Start workers only if all their
         // entity charges fit, so a refusal needs no copy of the input.
@@ -527,9 +541,10 @@ pub(crate) fn state(
             Ok(result)
         });
         for result in work.serial.into_iter().chain(parallel) {
-            let (states, bodies, payloads, ids) = result?;
+            let (states, bodies, bound, payloads, ids) = result?;
             evaluations.extend(states);
             moved.extend(bodies);
+            rebound.extend(bound);
             payload_states.extend(payloads);
             for (feature, names) in ids {
                 state_ids.entry(feature).or_default().extend(names);
@@ -547,6 +562,20 @@ pub(crate) fn state(
             }
             ctx.charge_entities(1, "state a FreeCAD tool body")?;
             let of = Evaluated::Tool(feature.clone());
+            let state = StateRef {
+                configuration: None,
+                of: of.clone(),
+            };
+            rebound.extend(
+                topology
+                    .bodies
+                    .iter()
+                    .map(|record| record.id.as_str())
+                    .chain(topology.faces.iter().map(|record| record.id.as_str()))
+                    .chain(topology.edges.iter().map(|record| record.id.as_str()))
+                    .chain(topology.vertices.iter().map(|record| record.id.as_str()))
+                    .map(|id| (id.to_owned(), (id.to_owned(), state.clone()))),
+            );
             moved.extend(topology.bodies.iter().map(|body| {
                 let id = body.id.as_str().to_owned();
                 (id.clone(), id)
@@ -580,6 +609,7 @@ pub(crate) fn state(
     restate_references(
         ir,
         &moved,
+        &rebound,
         &payload_states,
         &native,
         design.as_ref(),
@@ -1344,6 +1374,8 @@ struct Snapshot {
     /// Each body's id in the payload and in the state, in body order.
     renamed: Vec<(String, String)>,
     selection_ids: Vec<(String, String)>,
+    /// Each body, face, edge, and vertex's id in the payload and in the state.
+    bound_ids: Vec<(String, String)>,
     id_map: IdMap,
     resolved: Resolved,
 }
@@ -1372,6 +1404,20 @@ fn snapshot(
         .bodies
         .iter()
         .map(|body| (body.id.as_str().to_owned(), in_state(body.id.as_str())))
+        .collect::<Vec<_>>();
+
+    let bound_ids = renamed
+        .iter()
+        .cloned()
+        .chain(
+            topology
+                .faces
+                .iter()
+                .map(|face| face.id.as_str())
+                .chain(topology.edges.iter().map(|edge| edge.id.as_str()))
+                .chain(topology.vertices.iter().map(|vertex| vertex.id.as_str()))
+                .map(|id| (id.to_owned(), in_state(id))),
+        )
         .collect::<Vec<_>>();
 
     let selection_ids = topology
@@ -1414,6 +1460,7 @@ fn snapshot(
         removed,
         renamed,
         selection_ids,
+        bound_ids,
         id_map: map,
         resolved: Resolved {
             keys,
@@ -2211,12 +2258,14 @@ fn couple<'a>(
 }
 
 /// Restate the model-class and design records that name a record the pass
-/// moved out of the geometry: an appearance binding or a tessellation of it
-/// stays in its source record, with a loss; and a stored-geometry feature
+/// moved out of the geometry: an appearance binding of a record a state holds
+/// names it in that state; one of any other moved record, or a tessellation
+/// of it, stays in its source record, with a loss; and a stored-geometry feature
 /// names the bodies of the state after it (§5.10).
 fn restate_references(
     ir: &mut CadIr,
     moved: &HashMap<String, String>,
+    rebound: &HashMap<String, (String, StateRef)>,
     payload_states: &HashSet<String>,
     native: &HashSet<String>,
     design: Option<&Design>,
@@ -2234,23 +2283,40 @@ fn restate_references(
         .is_some()
     };
     let before = ir.model.appearance_bindings.len();
-    ir.model.appearance_bindings.retain(|binding| {
-        let entity = match &binding.target.entity {
-            AppearanceTarget::Body(id) => id.as_str(),
-            AppearanceTarget::Face(id) => id.as_str(),
-            AppearanceTarget::Edge(id) => id.as_str(),
-            AppearanceTarget::Vertex(id) => id.as_str(),
-            AppearanceTarget::Surface(id) => id.as_str(),
-            AppearanceTarget::Curve(id) => id.as_str(),
-            AppearanceTarget::Point(id) => id.as_str(),
+    let mut restated = Vec::with_capacity(before);
+    for mut binding in std::mem::take(&mut ir.model.appearance_bindings) {
+        let target = match &binding.target.entity {
+            AppearanceTarget::Body(id) => Some(id.as_str()),
+            AppearanceTarget::Face(id) => Some(id.as_str()),
+            AppearanceTarget::Edge(id) => Some(id.as_str()),
+            AppearanceTarget::Vertex(id) => Some(id.as_str()),
+            AppearanceTarget::Surface(id) => Some(id.as_str()),
+            AppearanceTarget::Curve(id) => Some(id.as_str()),
+            AppearanceTarget::Point(id) => Some(id.as_str()),
             AppearanceTarget::Tessellation(id)
             | AppearanceTarget::TriangleGroup {
                 tessellation: id, ..
-            } => id.as_str(),
-            _ => return true,
+            } => Some(id.as_str()),
+            _ => None,
         };
-        !away(entity)
-    });
+        let Some(entity) = target.filter(|id| away(id)) else {
+            restated.push(binding);
+            continue;
+        };
+        let Some((id, state)) = rebound.get(entity) else {
+            continue;
+        };
+        match &mut binding.target.entity {
+            AppearanceTarget::Body(target) => *target = mint(id.clone())?,
+            AppearanceTarget::Face(target) => *target = mint(id.clone())?,
+            AppearanceTarget::Edge(target) => *target = mint(id.clone())?,
+            AppearanceTarget::Vertex(target) => *target = mint(id.clone())?,
+            _ => continue,
+        }
+        binding.target.state = Some(state.clone());
+        restated.push(binding);
+    }
+    ir.model.appearance_bindings = restated;
     let bindings = before - ir.model.appearance_bindings.len();
     let before = ir.model.tessellations.len();
     ir.model
@@ -2259,7 +2325,7 @@ fn restate_references(
     let tessellations = before - ir.model.tessellations.len();
     if bindings + tessellations > 0 {
         losses.push(FreecadLossCode::AppearanceStateNotTransferred.note(format!(
-            "{bindings} appearance binding(s) and {tessellations} tessellation(s) of shapes held outside the current geometry remain in the GUI document and the side entries of their shapes"
+            "{bindings} appearance binding(s) and {tessellations} tessellation(s) of records held outside the current geometry that no state binding names remain in the GUI document and the side entries of their shapes"
         )));
     }
 
