@@ -667,7 +667,7 @@ pub(crate) fn project(
                     && slot(
                         &object,
                         end + (profiles.len() - 1) * crate::sketches::LOFT_SECTION_STRIDE,
-                        PROFILE_SIDE_AFTER_NAME,
+                        multi_profile_slots::PROFILE_SIDE,
                     )? == 0
                 {
                     losses.push(SolidEdgeLossCode::FeatureProfileSideAssumed.note(format!(

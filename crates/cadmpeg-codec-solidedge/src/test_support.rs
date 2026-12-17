@@ -852,6 +852,18 @@ pub(crate) fn extent_document(
     feature_with_groups(body, extra, &EXTENT_CLASSES)
 }
 
+/// A feature of `count` readable profiles whose profile-side slot stores
+/// `profile_side`.
+pub(crate) fn multi_profile_extent_with_side(
+    function: &str,
+    count: usize,
+    duplicate: bool,
+    depth: Slot,
+    profile_side: Slot,
+) -> Vec<u8> {
+    multi_profile_extent_document(function, count, duplicate, None, profile_side, depth)
+}
+
 /// A feature of `count` profiles. Profile `broken` has a frame without a
 /// normal, which does not read.
 pub(crate) fn multi_profile_extent_document(
@@ -861,16 +873,6 @@ pub(crate) fn multi_profile_extent_document(
     broken: Option<usize>,
     profile_side: Slot,
     depth: Slot,
-) -> Vec<u8> {
-    multi_profile_extent_with_side(function, count, duplicate, depth, Slot::Double(0.0))
-}
-
-pub(crate) fn multi_profile_extent_with_side(
-    function: &str,
-    count: usize,
-    duplicate: bool,
-    depth: Slot,
-    profile_side: Slot,
 ) -> Vec<u8> {
     let frame = ProfileFrame {
         origin: [0.0, 0.0, 0.0],
