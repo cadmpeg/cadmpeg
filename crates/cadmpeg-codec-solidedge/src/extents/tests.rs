@@ -768,3 +768,15 @@ fn missing_end_limits_leave_the_plane_extent_unresolved() {
     assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
     assert_eq!(design_errors(&result), Vec::<String>::new());
 }
+
+#[test]
+fn a_missing_key_point_extent_stays_unresolved() {
+    let result = extrusion(EXTRUDE, 72.0, 2.0, Slot::Empty);
+    assert!(matches!(
+        result.ir().design.features[0].definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+    assert!(!codes(&result).contains(&"feature.key-point-pick-assumed".to_owned()));
+    assert_eq!(design_errors(&result), Vec::<String>::new());
+}

@@ -522,6 +522,8 @@ With side `3` the object names one point and the feature names no second
 limit. The decoder reads a symmetric extent whose limit is that point and
 charges `feature.key-point-sides-assumed`: side `3` extends every other
 extruded extent equally to both sides.
+A missing extent or vertex slot, a zero reference, or a reference outside
+the cluster leaves the feature unresolved with `feature.extent-unread`.
 The retained finite depth does not replace the point limit. A wrong extent
 or proxy class, a wrong geometry class, or a non-finite point leaves the
 feature unresolved with `feature.extent-unread`.
