@@ -1882,14 +1882,21 @@ fn annotations(
             ),
             _ => continue,
         };
-        let (sheets, through_background) = match direct.get(&object.id).map(Vec::as_slice) {
-            Some(sheets @ [_]) => (sheets, false),
-            None => match background.get(&object.id) {
-                Some(sheets) => (sheets.as_slice(), true),
-                None => (&[][..], false),
-            },
-            Some(_) => (&[][..], false),
+        let inherited = background.get(&object.id);
+        let (mut sheets, through_background) = match direct.get(&object.id).map(Vec::as_slice) {
+            Some([_, _, ..]) => (Vec::new(), false),
+            working => (
+                working
+                    .into_iter()
+                    .flatten()
+                    .chain(inherited.into_iter().flatten())
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                inherited.is_some(),
+            ),
         };
+        sheets.sort();
+        sheets.dedup();
         if sheets.is_empty() {
             unplaced[usize::from(class == BALLOON_CLASS)] += 1;
             continue;
@@ -1916,7 +1923,7 @@ fn annotations(
                 ""
             }
         )));
-        for (copy, sheet) in (0_u64..).zip(sheets) {
+        for (copy, sheet) in (0_u64..).zip(&sheets) {
             let mut presentation = Presentation::new(
                 Some(text.clone()),
                 Some(Placement::Drawing {

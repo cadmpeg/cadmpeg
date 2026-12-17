@@ -129,3 +129,40 @@ fn two_working_sheets_that_list_one_text_box_keep_it_counted() {
     assert!(ir.model.pmi.is_empty());
     assert_eq!(charged(&losses, Loss::DrawingNoteUnread), 1);
 }
+
+#[test]
+fn direct_ownership_keeps_background_copies_without_duplicates() {
+    let mut text = crate::test_support::drawing_text(50, false, "Note");
+    text.form = 0;
+    let (bytes, map) = cluster_and_map(&[text]);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let types = TypeTable::parse(&type_table(&["CLSID_JTextBox"], &[])).unwrap();
+    let direct = BTreeMap::from([(50, vec![id(1)])]);
+    let background = BTreeMap::from([(50, vec![id(1), id(2)])]);
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    annotations(
+        &cluster,
+        &types,
+        [&direct, &background],
+        &mut ir,
+        &mut losses,
+    );
+    let sheets: Vec<_> = ir
+        .model
+        .pmi
+        .iter()
+        .map(|annotation| match &presentation(annotation).placement {
+            Some(Placement::Drawing { on, .. }) => on.clone(),
+            _ => panic!("expected a sheet placement"),
+        })
+        .collect();
+    assert_eq!(sheets, [id(1), id(2)]);
+    assert_ne!(ir.model.pmi[0].id, ir.model.pmi[1].id);
+    assert_eq!(charged(&losses, Loss::DrawingAnnotationAssumed), 1);
+    assert!(losses
+        .iter()
+        .any(|loss| loss.message.contains("assumed to show its background")));
+    assert_eq!(charged(&losses, Loss::DrawingNoteUnread), 0);
+}
