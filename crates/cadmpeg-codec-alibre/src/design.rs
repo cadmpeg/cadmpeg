@@ -763,16 +763,33 @@ impl Projection<'_> {
                 section: SweepSection::Profile(self.sketch_pick(*profile)?),
                 path: named(
                     path.iter()
-                        .map(|sketch| {
-                            self.sketches
+                        .map(|sketch| match &self.history.features[*sketch].operation {
+                            Operation::SpatialSketch(spatial) => spatial
+                                .entities
+                                .iter()
+                                .filter(|(_, curve)| {
+                                    matches!(curve, crate::history::SpatialCurve::Line { .. })
+                                })
+                                .map(|(record, _)| {
+                                    Ok(PickTarget::SpatialSketchEntity(mint(
+                                        "spatial-sketch-entity",
+                                        record,
+                                    )?))
+                                })
+                                .collect::<Result<Vec<_>, CodecError>>(),
+                            _ => self
+                                .sketches
                                 .get(sketch)
                                 .cloned()
-                                .map(PickTarget::Sketch)
+                                .map(|id| vec![PickTarget::Sketch(id)])
                                 .ok_or_else(|| {
                                     invalid("an operation names a state that holds no sketch")
-                                })
+                                }),
                         })
-                        .collect::<Result<Vec<_>, CodecError>>()?,
+                        .collect::<Result<Vec<_>, CodecError>>()?
+                        .into_iter()
+                        .flatten()
+                        .collect(),
                 )?,
                 controls: SweepControls {
                     orientation: None,
