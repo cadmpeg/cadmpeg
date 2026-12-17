@@ -27,6 +27,14 @@ fn short_form(r: &Reader<'_>) -> bool {
     (SHORT_FORM_FROM..LONG_FORM_SINCE).contains(&ver_or(r, LONG_FORM_SINCE))
 }
 
+/// A short-form fillet has been read through an end its radius entries reach, or through its
+/// short end block (`short_end`). A later stop inside a chamfer keeps that chamfer's edges.
+pub(super) fn note_finished(r: &mut Reader<'_>, entries: u32, short_end: bool) {
+    if short_form(r) && (entries > 0 || short_end) {
+        r.note_short_fillet_end();
+    }
+}
+
 /// Reads `count` radius entries: two little-endian u32 (the second a flag), the radius as a
 /// little-endian f64, a `moCompEdge_c` or `moCompFace_c`, and the entry's tail.
 pub(super) fn read_entries(r: &mut Reader<'_>, count: u32) -> Res<()> {

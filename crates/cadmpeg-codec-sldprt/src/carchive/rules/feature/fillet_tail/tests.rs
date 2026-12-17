@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{entry_tail, short_end_len, stream_end_at};
+use super::{entry_tail, note_finished, short_end_len, stream_end_at};
 use crate::carchive::reader::Reader;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
@@ -169,4 +169,21 @@ fn zero_bytes_in_place_of_an_end_block_need_the_version_and_the_stream_end() {
             reader
         )));
     }
+}
+
+#[test]
+fn a_short_fillet_end_is_noted_when_the_entries_or_the_short_block_reach_it() {
+    let noted = |version, entries, short_end| {
+        with_reader(&[], Some(version), |reader| {
+            note_finished(reader, entries, short_end);
+            reader.note_refused_class("Chamfer_c", 80);
+            reader.stopped_chamfer_after_short_end()
+        })
+    };
+    assert_eq!(noted(9000, 0, false), None);
+    assert_eq!(noted(9000, 1, false), Some(80));
+    assert_eq!(noted(9000, 0, true), Some(80));
+    assert_eq!(noted(6000, 2, false), Some(80));
+    assert_eq!(noted(15000, 1, true), None);
+    assert_eq!(noted(5000, 1, true), None);
 }
