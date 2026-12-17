@@ -32,6 +32,8 @@ pub(crate) mod profile_check;
 mod read;
 mod sheet_metal;
 mod sketch;
+#[cfg(test)]
+pub(crate) use sketch::solid_extrude_leaves_unprofiled_helpers;
 pub(crate) mod states;
 mod swept;
 #[cfg(test)]
@@ -157,6 +159,24 @@ pub(crate) struct Projection {
     pub(crate) annotations: Annotations,
     /// Decoded relations represented by a shared point, not a relation record.
     pub(crate) shared_point_relations: Vec<cadmpeg_ir::design::ids::SketchConstraintId>,
+}
+
+/// The loss for helper records that [`sketch::leave_out`] removes.
+fn sketch_helper_left_out_note(
+    left_out: &[SketchEntityId],
+    relations: &[SketchConstraintId],
+) -> LossNote {
+    SldprtLossCode::DesignSketchHelperLeftOut.note(format!(
+        "{} sketch points, curves and text records that state a helper (a text's record, \
+         a point record with selector bit 0 set, a line, arc or circle record of selector \
+         1, 5 or 13, or a point record of type 2, 6, 8 or 19), or that the decoder derived \
+         on such a record, leave the design, as no profile loop, feature or name and no \
+         relation with a value names them and no curve that stays ends or centres on them, \
+         with the {} native relations without a value that name only them: {}",
+        left_out.len(),
+        relations.len(),
+        typed::listed(left_out.iter().map(|id| id.as_str().to_owned())),
+    ))
 }
 
 /// Build the design of a part document and its root definition. Each configuration that is
@@ -934,17 +954,7 @@ pub(crate) fn project(
         )));
     }
     if !left_out.is_empty() {
-        losses.push(SldprtLossCode::DesignSketchHelperLeftOut.note(format!(
-            "{} sketch points, curves and text records that state a helper (a text's record, \
-             a point record with selector bit 0 set, a line, arc or circle record of selector \
-             1, 5 or 13, or a point record of type 2, 6, 8 or 19), or that the decoder derived \
-             on such a record, leave the design, as no profile loop, feature or name and no \
-             relation with a value names them and no curve that stays ends or centres on them, \
-             with the {} native relations without a value that name only them: {}",
-            left_out.len(),
-            relations.len(),
-            typed::listed(left_out.iter().map(|id| id.as_str().to_owned())),
-        )));
+        losses.push(sketch_helper_left_out_note(&left_out, &relations));
     }
     let gone = left_out
         .iter()

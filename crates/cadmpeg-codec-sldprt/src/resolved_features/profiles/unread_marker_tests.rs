@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{
-    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
+    Helper, Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
 };
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -811,6 +811,85 @@ fn a_line_of_state_zero_is_read_and_joins_no_profile() {
         .collect::<Vec<_>>();
     sides.sort();
     assert_eq!(members, sides);
+}
+
+/// A packed selector-5 line inside a closed profile is not a loop member.
+/// `state_at_52` is the u32 at marker +52. Where the projection emits the
+/// line, a solid extrude leaves it out and charges
+/// `design.sketch-helper-left-out`.
+fn assert_packed_selector_five_line_is_absent(state_at_52: u32) {
+    let (mut payload, points, lines) =
+        framed_line_sketch(&SQUARE, &[(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)]);
+    let packed = u64::try_from(payload.len()).unwrap();
+    let at = payload.len();
+    payload.resize(at + 76 + 5, 0);
+    payload[at..at + 5].copy_from_slice(&[0xff, 0xff, 0x07, 0x00, 0x01]);
+    payload[at + 5..at + 13].fill(0xff);
+    payload[at + 19..at + 25].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
+    payload[at + 29] = 5;
+    payload[at + 40..at + 48].copy_from_slice(&1.0f64.to_le_bytes());
+    payload[at + 48..at + 50].copy_from_slice(&0u16.to_le_bytes());
+    payload[at + 50..at + 52].copy_from_slice(&2u16.to_le_bytes());
+    payload[at + 52..at + 56].copy_from_slice(&state_at_52.to_le_bytes());
+    payload[at + 56..at + 64].copy_from_slice(&(-1.0f64).to_le_bytes());
+    payload[at + 66..at + 68].copy_from_slice(&1u16.to_le_bytes());
+    payload[at + 72..at + 76].copy_from_slice(&3u32.to_le_bytes());
+    payload[at + 76..].copy_from_slice(&[0xff, 0xff, 0x07, 0x00, 0x01]);
+    let mut markers = corner_markers(&points);
+    markers.push(marker_at(
+        "packed",
+        4,
+        packed,
+        SketchInputKind::LineOrCircle,
+        None,
+    ));
+    let (sketches, entities, _) = projection(markers, payload);
+    let [sketch] = sketches.as_slice() else {
+        panic!("one sketch: {sketches:?}");
+    };
+    let profiles = sketch.profiles.iter().collect::<Vec<_>>();
+    let [profile] = profiles.as_slice() else {
+        panic!("one profile: {profiles:?}");
+    };
+    let mut members = profile
+        .iter()
+        .map(|entity_use| entity_use.entity.clone())
+        .collect::<Vec<_>>();
+    members.sort();
+    let mut sides = lines
+        .iter()
+        .map(|&offset| record_entity(&entities, offset).id().clone())
+        .collect::<Vec<_>>();
+    sides.sort();
+    assert_eq!(members, sides);
+    let packed_entity = entities
+        .iter()
+        .find(|entity| entity.native_ref.as_deref() == Some("packed"))
+        .expect("the selector-5 line is projected");
+    assert_eq!(packed_entity.helper, Some(Helper::Stated));
+    assert!(!members.contains(packed_entity.id()));
+    let (remaining, picks, note) =
+        crate::design_v11::solid_extrude_leaves_unprofiled_helpers(sketch, &entities);
+    assert!(!remaining.contains(packed_entity.id()));
+    let mut picks = picks;
+    picks.sort();
+    assert_eq!(picks, sides);
+    let note = note.expect("a projected helper leaves the extrude");
+    assert_eq!(note.code, SldprtLossCode::DesignSketchHelperLeftOut.kind());
+}
+
+/// Selector-5 with u32 `0` at marker +52 stays out of the closed profile.
+#[test]
+fn a_packed_selector_five_line_is_absent_from_a_closed_extrude() {
+    assert_packed_selector_five_line_is_absent(0);
+}
+
+/// The same selector-5 helper with u32 `1` at marker +52 is still not a
+/// profile member. A solid extrude leaves it out and charges
+/// `design.sketch-helper-left-out`.
+#[test]
+fn a_packed_selector_five_line_of_profile_state_is_absent_from_a_closed_extrude() {
+    assert_packed_selector_five_line_is_absent(1);
 }
 
 /// A marker that the marker layouts skip, here one whose u32 at +17 holds a
