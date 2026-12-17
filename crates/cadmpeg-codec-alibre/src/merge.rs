@@ -129,9 +129,10 @@ fn rescope_value(value: &mut Value, keyed: Keyed<'_>, design: bool) {
             let source = std::mem::take(members);
             for (name, mut member) in source {
                 rescope_value(&mut member, keyed, design);
-                let name = match design && is_identity(&name) {
-                    true => keyed.rescope(&name).unwrap_or(name),
-                    false => name,
+                let name = if design && is_identity(&name) {
+                    keyed.rescope(&name).unwrap_or(name)
+                } else {
+                    name
                 };
                 members.insert(name, member);
             }
