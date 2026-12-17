@@ -73,3 +73,15 @@ fn lanes_that_store_a_travel_must_agree() {
     assert_eq!(common_travel(&[Some(UP), Some(DOWN)]), None);
     assert_eq!(common_travel(&[None, None]), None);
 }
+
+/// Seventeen zero bytes can stand before the points, each later field one
+/// byte later.
+#[test]
+fn a_depth_dimension_can_write_one_more_zero_before_its_points() {
+    let mut payload = stored([0.01, 0.01, 0.005], UP);
+    payload.insert(VALUE + dimension::ZERO_BEFORE_POINTS, 0);
+    assert_eq!(depth_dimension_travel(&payload, VALUE), Some(UP));
+    // Two more zero bytes are not this form.
+    payload.insert(VALUE + dimension::ZERO_BEFORE_POINTS, 0);
+    assert_eq!(depth_dimension_travel(&payload, VALUE), None);
+}
