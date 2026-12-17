@@ -11,6 +11,7 @@ pub(crate) use bounding_box::bbox;
 pub(crate) mod component_transform;
 pub(crate) mod dimension;
 pub(crate) mod extrusion_block;
+mod fillet_tail;
 mod hole_data;
 pub(crate) mod pattern;
 pub(crate) mod ref_plane;
@@ -5735,14 +5736,10 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
     if k > 4096 {
         return Err(bad("fillet entry count"));
     }
-    for _ in 0..k {
-        r.u32()?;
-        r.u32()?;
-        r.f64()?;
-        r.ptr(Some(EF))?;
-        if r.zeros(r.p, 62) {
-            r.skip(62);
-        }
+    fillet_tail::read_entries(r, k)?;
+    if let Some(end) = fillet_tail::short_end_len(r) {
+        r.skip(end);
+        return Ok(n);
     }
     if fillet_end_at(r, r.p, FILLET_END.len()) {
         r.skip(FILLET_END.len());
@@ -5773,6 +5770,10 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
     }
     if let Some(end) = fillet_end_len(r) {
         r.skip(end);
+        return Ok(n);
+    }
+    if fillet_tail::stream_end_at(r) {
+        r.p = r.len();
         return Ok(n);
     }
     Err(bad(format!("fillet end block at +{}", r.p)))

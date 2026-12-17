@@ -5748,3 +5748,45 @@ pub(crate) mod hole_wizard_face_form_lead {
     /// Record length in bytes. Spec §Extrusion feature objects.
     pub(crate) const LEN: usize = 4;
 }
+
+/// Byte offsets for the `fillet_entry_tail_before_10000` record.
+///
+/// Spec §In-context references. Record length 58 B.
+///
+/// ```text
+/// The bytes after the moCompEdge_c of a fillet's radius entry in a file of swVersion 6000 to 9000.
+/// ```
+pub(crate) mod fillet_entry_tail_before_10000 {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 58;
+}
+
+/// Byte offsets for the `fillet_end_block_before_10000` record.
+///
+/// Spec §In-context references. Record length 35 B.
+///
+/// ```text
+/// A fillet's end block in a file of swVersion 7000 to 9000; a file of swVersion 6000 writes its first 26 bytes.
+/// ```
+pub(crate) mod fillet_end_block_before_10000 {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 35;
+    /// Offset of `zeros` (`bytes[5]`). Spec §In-context references.
+    pub(crate) const ZEROS: usize = 26;
+    /// Offset of `byte` (`u8`). Spec §In-context references.
+    pub(crate) const BYTE: usize = 31;
+    /// Offset of `trailing_zeros` (`bytes[3]`). Spec §In-context references.
+    pub(crate) const TRAILING_ZEROS: usize = 32;
+}
+
+/// Byte offsets for the `fillet_stream_end_zeros` record.
+///
+/// Spec §In-context references. Record length 22 B.
+///
+/// ```text
+/// The zero bytes that end a stream in place of a fillet's end block, in a file of swVersion 16000 or later.
+/// ```
+pub(crate) mod fillet_stream_end_zeros {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 22;
+}

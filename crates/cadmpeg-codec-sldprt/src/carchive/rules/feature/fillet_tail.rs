@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The radius entries of a fillet and the end forms that differ by file version.
+
+use super::{fillet_end_at, objat, ver_or, EF};
+use crate::carchive::reader::{bad, Reader, Res};
+use crate::layout::{
+    fillet_end_block_before_10000 as short_end, fillet_entry_tail_before_10000 as short_tail,
+    fillet_stream_end_zeros as stream_end,
+};
+
+/// The oldest `swVersion` whose fillets write the short entry tail and end block.
+const SHORT_FORM_FROM: u32 = 6000;
+/// The oldest `swVersion` whose short-form end block holds nine bytes after its head.
+const SHORT_END_BYTES_FROM: u32 = 7000;
+/// The first `swVersion` whose fillets write the 62-byte entry tail and the 40-byte end block.
+const LONG_FORM_SINCE: u32 = 10000;
+/// The oldest `swVersion` whose fillet can end its stream with zero bytes in place of its end
+/// block.
+const STREAM_END_SINCE: u32 = 16000;
+/// The zero bytes after the edge of a radius entry in a file of the long form.
+const LONG_TAIL: usize = 62;
+/// The largest flag of a radius entry in a file of the short form.
+const ENTRY_FLAG_MAX: u32 = 1;
+
+/// Whether the file's fillets write the 58-byte entry tail and a short end block.
+fn short_form(r: &Reader<'_>) -> bool {
+    (SHORT_FORM_FROM..LONG_FORM_SINCE).contains(&ver_or(r, LONG_FORM_SINCE))
+}
+
+/// Reads `count` radius entries: two little-endian u32 (the second a flag), the radius as a
+/// little-endian f64, a `moCompEdge_c` or `moCompFace_c`, and the entry's tail.
+pub(super) fn read_entries(r: &mut Reader<'_>, count: u32) -> Res<()> {
+    for _ in 0..count {
+        r.u32()?;
+        let flag = r.u32()?;
+        if short_form(r) && flag > ENTRY_FLAG_MAX {
+            return Err(bad(format!("fillet entry flag {flag} at +{}", r.p)));
+        }
+        r.f64()?;
+        r.ptr(Some(EF))?;
+        entry_tail(r)?;
+    }
+    Ok(())
+}
+
+/// Skips the zero bytes after a radius entry's edge: 58 in a file of the short form, which must
+/// stand; 62 in other files, when they stand.
+fn entry_tail(r: &mut Reader<'_>) -> Res<()> {
+    if short_form(r) {
+        if !r.zeros(r.p, short_tail::LEN) {
+            return Err(bad(format!("fillet entry tail at +{}", r.p)));
+        }
+        r.skip(short_tail::LEN);
+    } else if r.zeros(r.p, LONG_TAIL) {
+        r.skip(LONG_TAIL);
+    }
+    Ok(())
+}
+
+/// The length of a fillet's end block at the reader in a file of the short form: in a file of
+/// `swVersion` 7000 to 9000, the 26-byte head, five zero bytes, a byte `0` or `1` and three zero
+/// bytes, then an object, or zero bytes up to the end of the stream, which the length includes; in
+/// a file of `swVersion` 6000, the head alone before an object.
+pub(super) fn short_end_len(r: &Reader<'_>) -> Option<usize> {
+    if !(short_form(r) && fillet_end_at(r, r.p, short_end::ZEROS)) {
+        return None;
+    }
+    if ver_or(r, LONG_FORM_SINCE) < SHORT_END_BYTES_FROM {
+        return objat(r, r.p + short_end::ZEROS).then_some(short_end::ZEROS);
+    }
+    if !(r.zeros(r.p + short_end::ZEROS, short_end::BYTE - short_end::ZEROS)
+        && r.byte(r.p + short_end::BYTE).is_ok_and(|byte| byte <= 1)
+        && r.zeros(
+            r.p + short_end::TRAILING_ZEROS,
+            short_end::LEN - short_end::TRAILING_ZEROS,
+        ))
+    {
+        return None;
+    }
+    let after = r.p + short_end::LEN;
+    if objat(r, after) {
+        return Some(short_end::LEN);
+    }
+    let rest = r.len().checked_sub(after)?;
+    r.zeros(after, rest).then_some(short_end::LEN + rest)
+}
+
+/// Whether the 22 zero bytes that end the stream in place of a fillet's end block stand at the
+/// reader, in a file of `swVersion` 16000 or later.
+pub(super) fn stream_end_at(r: &Reader<'_>) -> bool {
+    ver_or(r, 0) >= STREAM_END_SINCE
+        && r.len().checked_sub(r.p) == Some(stream_end::LEN)
+        && r.zeros(r.p, stream_end::LEN)
+}
+
+#[cfg(test)]
+mod tests;
