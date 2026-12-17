@@ -497,6 +497,65 @@ pub(super) fn hole_profile<'a>(
     axial_hole_profile(profile, &geometry, &length).map(ProfileEvidence::Geometry)
 }
 
+/// A hole start from `candidate`. A face whose walk stopped inside the
+/// placement sketch is kept only when its hop list is a stored face
+/// identity and it is not the off-plane hop `rejected`. Any other
+/// unfinished face yields to the plane-face marker.
+fn sketch_hole_start(
+    reader: &mut Reader<'_>,
+    position: &records::Feature,
+    candidate: crate::design_v11::read::selections::HoleStartCandidate,
+    rejected: Option<&[u32]>,
+) -> Option<cadmpeg_ir::design::selection::SetSelection> {
+    use crate::design_v11::read::selections::{HoleStartCandidate, Stored};
+    match candidate {
+        HoleStartCandidate::Face {
+            hops,
+            owner,
+            stopped_inside,
+        } => {
+            let rejected_hop =
+                rejected.is_some_and(|hop| hops.first().map(Vec::as_slice) == Some(hop));
+            let stored_identity = hops.first().is_some_and(|list| {
+                let names = &reader.context.names;
+                names
+                    .identities()
+                    .iter()
+                    .any(|identity| identity.values == *list)
+                    || names
+                        .wrapped()
+                        .iter()
+                        .any(|identity| identity.values == *list)
+            });
+            if !rejected_hop && (!stopped_inside || stored_identity) {
+                let stored = Stored {
+                    hops: &hops,
+                    path: String::new(),
+                    owner: owner.as_deref(),
+                    producers: &[],
+                };
+                if let Some(start) = reader.faces(std::iter::once(&stored)) {
+                    return Some(start);
+                }
+            }
+            if !stopped_inside {
+                return None;
+            }
+            let marker = reader.context.read.hole_start_plane_marker(position)?;
+            sketch_hole_start(reader, position, marker, rejected)
+        }
+        HoleStartCandidate::Datum(datum_id) => {
+            let datum = crate::history::project::neutral_feature_id(&datum_id).ok()?;
+            Some(super::Reader::picked(
+                cadmpeg_ir::design::selection::PickTarget::Datum {
+                    feature: datum,
+                    part: None,
+                },
+            ))
+        }
+    }
+}
+
 pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     let [position, profile] = reader.hole_sketches(reader.record);
     let context = reader.context;
@@ -756,32 +815,16 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
                     }
                     face.hops.first().cloned()
                 }
-                [] => None,
-                _ => return None,
+                // Several stored faces are not themselves the start. The sketch's
+                // plane-face marker can still name one.
+                _ => None,
             };
-            let start = match context.read.hole_start_on_sketch(position)? {
-                crate::design_v11::read::selections::HoleStartCandidate::Face { hops, .. }
-                    if rejected.is_some() && hops.first() == rejected.as_ref() =>
-                {
-                    return None;
-                }
-                crate::design_v11::read::selections::HoleStartCandidate::Face { hops, owner } => {
-                    let stored = crate::design_v11::read::selections::Stored {
-                        hops: &hops,
-                        path: String::new(),
-                        owner: owner.as_deref(),
-                        producers: &[],
-                    };
-                    reader.faces(std::iter::once(&stored))?
-                }
-                crate::design_v11::read::selections::HoleStartCandidate::Datum(datum_id) => {
-                    let datum = crate::history::project::neutral_feature_id(&datum_id).ok()?;
-                    super::Reader::picked(cadmpeg_ir::design::selection::PickTarget::Datum {
-                        feature: datum,
-                        part: None,
-                    })
-                }
-            };
+            let start = sketch_hole_start(
+                &mut reader,
+                position,
+                context.read.hole_start_on_sketch(position)?,
+                rejected.as_deref(),
+            )?;
             reader.inferred("definition.operation.value.start");
             reader.out.hole_starts.push(reader.feature.id.clone());
             Some(start)

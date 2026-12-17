@@ -2321,6 +2321,20 @@ pub(crate) mod sketch_relation_head_before_10000 {
     pub(crate) const RELATION_TYPE: usize = 14;
 }
 
+/// Byte offsets for the `compact_plane_box_lead_before_9000` record.
+///
+/// Spec §Sketch objects. Record length 46 B.
+///
+/// ```text
+/// The bytes of a `moCompRefPlane_c` from the end of its time stamp to its box in a file whose `swVersion` is below 9000.
+/// ```
+pub(crate) mod compact_plane_box_lead_before_9000 {
+    /// Record length in bytes. Spec §Sketch objects.
+    pub(crate) const LEN: usize = 46;
+    /// Offset of `version` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const VERSION: usize = 42;
+}
+
 /// Byte offsets for the `sketch_dimension_tail_before_8000` record.
 ///
 /// Spec §Sketch objects. Record length 10 B.
@@ -2331,10 +2345,8 @@ pub(crate) mod sketch_relation_head_before_10000 {
 pub(crate) mod sketch_dimension_tail_before_8000 {
     /// Record length in bytes. Spec §Sketch objects.
     pub(crate) const LEN: usize = 10;
-    /// Offset of `ones` (`bytes[6]`). Spec §Sketch objects.
-    pub(crate) const ONES: usize = 0;
-    /// Stated value of `ones` (`bytes[6]`). Spec §Sketch objects.
-    pub(crate) const ONES_VALUE: [u8; 6] = [0x01, 0x00, 0x01, 0x00, 0x01, 0x00];
+    /// Offset of `words` (`bytes[6]`). Spec §Sketch objects.
+    pub(crate) const WORDS: usize = 0;
     /// Offset of `zero` (`u32`, little-endian). Spec §Sketch objects.
     pub(crate) const ZERO: usize = 6;
     /// Stated value of `zero` (`u32`). Spec §Sketch objects.
@@ -5352,6 +5364,20 @@ pub(crate) mod extrusion_vertex_block_head {
     pub(crate) const TOKEN: usize = 10;
     /// Offset of `zeros` (`bytes[14]`). Spec §Extrusion feature objects.
     pub(crate) const ZEROS: usize = 12;
+}
+
+/// Byte offsets for the `named_two_sentinel_sketch_handle_before_9000` record.
+///
+/// Spec §Sketch objects. Record length 42 B.
+///
+/// ```text
+/// The handle block of a vertex with a name after its six zero bytes, in a file whose `swVersion` is below 9000; the name's string marker follows the block.
+/// ```
+pub(crate) mod named_two_sentinel_sketch_handle_before_9000 {
+    /// Record length in bytes. Spec §Sketch objects.
+    pub(crate) const LEN: usize = 42;
+    /// Offset of `tail` (`bytes[10]`). Spec §Sketch objects.
+    pub(crate) const TAIL: usize = 32;
 }
 
 /// Byte offsets for the `named_two_sentinel_sketch_handle` record.
