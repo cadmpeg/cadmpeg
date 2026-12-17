@@ -96,6 +96,15 @@ pub(crate) fn project(
                         native_options: stored_options(cluster, types, entry.object),
                         source_settings: BTreeMap::new(),
                     }));
+                    let unread = unread_construction(cluster, types, entry.object);
+                    if !unread.is_empty() {
+                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                        losses.push(SolidEdgeLossCode::FeaturePlaneUnread.note(format!(
+                            "reference-plane object {:#x}: the {} do not read; the plane is stated at its stored position without them",
+                            entry.object,
+                            unread.join(", ")
+                        )));
+                    }
                     losses.push(SolidEdgeLossCode::FeaturePlaneConstructionAssumed.note("the reference plane is stated at its stored position and does not follow its parents; the construction selector and parent identifiers remain native"));
                 }
             }
@@ -175,6 +184,50 @@ fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> NativeOp
         }
     }
     options
+}
+
+/// The construction slots of a plane object that do not read: a slot that
+/// lies outside the object, or a stored selector object with no finite value.
+fn unread_construction(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Vec<&'static str> {
+    let Some(object) = cluster.object(id) else {
+        return Vec::new();
+    };
+    let mut unread = Vec::new();
+    match View::u32_le_at(object.bytes, reference_plane_construction::KIND) {
+        None => unread.push("construction selector slot"),
+        Some(0) => {}
+        Some(selector) => {
+            let value = cluster
+                .object(selector)
+                .filter(|target| {
+                    types.class_name(target.form, target.flags) == Some("Double Value Object")
+                })
+                .and_then(|target| View::f64_le_at(target.bytes, double_value::VALUE))
+                .filter(|value| value.is_finite());
+            if value.is_none() {
+                unread.push("construction selector value");
+            }
+        }
+    }
+    for (offset, name) in [
+        (
+            reference_plane_construction::FIRST_PARENT,
+            "first parent slot",
+        ),
+        (
+            reference_plane_construction::SECOND_PARENT,
+            "second parent slot",
+        ),
+        (
+            reference_plane_construction::THIRD_PARENT,
+            "third parent slot",
+        ),
+    ] {
+        if View::u32_le_at(object.bytes, offset).is_none() {
+            unread.push(name);
+        }
+    }
+    unread
 }
 
 fn finite_point(at: Vector3) -> Result<FinitePoint3, String> {
