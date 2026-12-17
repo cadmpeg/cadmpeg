@@ -674,6 +674,26 @@ fn an_extrude_whose_sketch_holds_no_profile_curve_is_reported_empty() {
         SldprtLossCode::DesignExtrudeProfileUnchecked
     )
     .is_none());
+    assert!(noted(&typed.operations, SldprtLossCode::SketchRecordsUnread).is_none());
+}
+
+/// The feature picks a sketch the read states no entity of, whose records
+/// the decoder read as none: the note names the sketch beside the feature
+/// that picks it, with what the sketch object gives of it.
+#[test]
+fn a_picked_sketch_that_holds_no_entity_charges_its_unread_records() {
+    let (mut ir, mut read) = read_fixture(10.0);
+    read.sketch_entities.clear();
+    read.sketch_constraints.clear();
+    set_read_profiles(&mut read, &[]);
+    let (_, typed) = project_read(&mut ir, &read, &HashSet::new());
+    let sketch = read.sketches[0].id.clone();
+    let note = noted(&typed.operations, SldprtLossCode::SketchRecordsUnread)
+        .expect("the unread records of the picked sketch are reported");
+    assert_eq!(note.code, SldprtLossCode::SketchRecordsUnread.kind());
+    assert_eq!(note.severity, cadmpeg_ir::report::Severity::Warning);
+    assert!(note.message.starts_with("1 sketch"), "{}", note.message);
+    assert!(note.message.contains(sketch.as_str()), "{}", note.message);
 }
 
 #[test]

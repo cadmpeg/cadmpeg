@@ -41,7 +41,7 @@ type AxisPick = (FeatureId, Option<String>, Option<SketchEntityId>, usize);
 /// What the revolves of a part state with a loss.
 #[derive(Default)]
 pub(super) struct Losses {
-    profiles: Profiles,
+    pub(super) profiles: Profiles,
     /// The revolves whose stored axis picks a line of their profile sketch
     /// that neither the position nor the segment their axis reference
     /// stores names.

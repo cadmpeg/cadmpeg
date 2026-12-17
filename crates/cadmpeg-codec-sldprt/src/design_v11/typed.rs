@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::parameter::DimensionDisplay;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
@@ -277,6 +277,10 @@ pub(super) fn project<'a>(
     let state_construction = sketches.outside_profile.clone();
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
     let mut notes = operations.notes();
+    notes.extend(sketch_records_unread(
+        &operations.picked_sketches(),
+        &sketches,
+    ));
     crate::resolved_features::projections::note_blend_edge_generators(
         &timeline.features,
         read.lanes,
@@ -762,6 +766,44 @@ pub(super) fn sketch_empty(
     )))
 }
 
+/// One note naming each sketch that an extrude or a revolve picks and that
+/// holds no entity: the sketch object states no curve and no point that the
+/// decoder reads, so the curves the pick takes are unread.
+pub(super) fn sketch_records_unread(
+    picks: &[(FeatureId, Option<String>, SketchId)],
+    sketches: &Sketches,
+) -> Option<LossNote> {
+    let records = sketches
+        .records
+        .iter()
+        .map(|record| &record.id)
+        .collect::<HashSet<_>>();
+    let held = sketches
+        .entities
+        .iter()
+        .map(|entity| &entity.sketch)
+        .collect::<HashSet<_>>();
+    let mut seen = HashSet::new();
+    let empty = picks
+        .iter()
+        .filter(|(_, _, sketch)| records.contains(sketch) && !held.contains(sketch))
+        .filter(|(_, _, sketch)| seen.insert(sketch))
+        .map(|(feature, name, sketch)| {
+            format!("{} ({})", sketch.as_str(), named(feature, name.as_deref()))
+        })
+        .collect::<Vec<_>>();
+    if empty.is_empty() {
+        return None;
+    }
+    Some(SldprtLossCode::SketchRecordsUnread.note(format!(
+        "{} sketches that an extrude or a revolve picks hold no entity: no curve record of the \
+         sketch object gives a curve or a point of the sketch, so the curves the pick takes are \
+         unread: {}",
+        empty.len(),
+        listed(empty.into_iter()),
+    )))
+}
+
 /// One note naming each typed feature of kind `kind` whose
 /// `Sketch` pick's closed regions the check did not compare with the stored
 /// profile, with why.
@@ -877,7 +919,50 @@ fn loss(sketches: &[(FeatureId, &'static str)]) -> Option<LossNote> {
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::serde_erase::json;
+    use cadmpeg_ir::design::evaluation::EvaluationStatus;
     use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane, SketchSolve};
+    use cadmpeg_ir::design::options::NativeOptions;
+
+    use super::Sketches;
+
+    /// An empty planar sketch of the part.
+    fn empty_sketch() -> Sketch {
+        Sketch {
+            id: json::from_value(cadmpeg_core::json!("sldprt:model:sketch#test:1")).unwrap(),
+            owner: json::from_value(cadmpeg_core::json!("sldprt:model:feature#test:1")).unwrap(),
+            name: None,
+            plane: SketchPlane::Block,
+            solve: SketchSolve {
+                state: None,
+                status: EvaluationStatus::Current,
+            },
+            loops: Vec::new(),
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        }
+    }
+
+    /// A sketch that no feature picks states no unread records, and one that
+    /// a feature picks does.
+    #[test]
+    fn only_a_picked_sketch_states_unread_records() {
+        let sketch = empty_sketch();
+        let mut sketches = Sketches::default();
+        sketches.records.push(sketch.clone());
+        assert_eq!(sketches.records.len(), 1);
+        assert!(super::sketch_records_unread(&[], &sketches).is_none());
+        let pick = (sketch.owner.clone(), None, sketch.id.clone());
+        let note = super::sketch_records_unread(&[pick], &sketches)
+            .expect("the picked sketch's records are reported");
+        assert_eq!(note.code, super::SldprtLossCode::SketchRecordsUnread.kind());
+        assert!(
+            note.message.contains(sketch.id.as_str()),
+            "{}",
+            note.message
+        );
+    }
 
     #[test]
     fn the_unresolved_note_names_every_reason_however_many_features_it_lists() {
