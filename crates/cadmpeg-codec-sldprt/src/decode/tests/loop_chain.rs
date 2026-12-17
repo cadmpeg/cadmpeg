@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A FACE keeps the loops before a missing LOOP or a LOOP another FACE owns.
+//! A FACE keeps the loops before a LOOP that is missing, that names no FACE, or
+//! that another FACE owns.
 
 use std::io::Cursor;
 
@@ -108,6 +109,49 @@ fn set_field(nodes: &mut [Node], kind: u16, index: u16, field: usize, value: F) 
     node.2[field] = value;
 }
 
+/// FACE 5 with its closed ring LOOP 6, followed by LOOP 11 with field `field`
+/// set to `value`: LOOP 11's attributes, FIN, FACE, and next LOOP in order.
+fn ring_then_loop(field: usize, value: F) -> Vec<Node> {
+    let mut nodes = two_loop_face_nodes(true);
+    set_field(&mut nodes, 15, 11, field, value);
+    nodes
+}
+
+/// FACE 5 keeps the ring `kept` as a loop of coedges.
+fn assert_ring_stated(ir: &CadIr, kept: &str) {
+    let loop_ = ir
+        .geometry
+        .loops
+        .iter()
+        .find(|loop_| loop_.id.as_str().ends_with(kept))
+        .unwrap_or_else(|| panic!("loop {kept}"));
+    assert!(!loop_.coedges().is_empty(), "{kept}");
+}
+
+/// FACE 5 keeps no loop, and its chain carries `topology.not-transferred`
+/// rather than the cut loss.
+fn assert_chain_unresolved(ir: &CadIr, losses: &[LossNote]) {
+    let face = face(ir, "face#5");
+    assert!(face.loops.is_partial());
+    assert!(
+        loop_ids(face).is_empty(),
+        "{:?} {losses:#?}",
+        loop_ids(face)
+    );
+    assert_eq!(loss_count(losses, SldprtLossCode::TopologyLoopChainCut), 0);
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == SldprtLossCode::TopologyNotTransferred.kind()));
+}
+
+/// The one `topology.loop-chain-cut` note.
+fn cut_note(losses: &[LossNote]) -> &LossNote {
+    losses
+        .iter()
+        .find(|loss| loss.code == SldprtLossCode::TopologyLoopChainCut.kind())
+        .expect("cut note")
+}
+
 #[test]
 fn a_face_keeps_the_loops_before_a_missing_loop() {
     let body = triangle_sheet(&[Triangle::at(10, [0.0, 0.0, 0.0]).with_next_loop(99)]);
@@ -171,6 +215,11 @@ fn a_face_whose_first_loop_is_missing_states_no_loop() {
     assert!(loop_ids(face).is_empty(), "{:?}", loop_ids(face));
     assert!(!has_loop(&ir, "loop#99"));
     assert_eq!(loss_count(&losses, SldprtLossCode::TopologyLoopChainCut), 1);
+    assert!(
+        !cut_note(&losses).message.contains("after LOOP"),
+        "{}",
+        cut_note(&losses).message
+    );
 }
 
 #[test]
@@ -246,4 +295,49 @@ fn a_loop_another_give_up_already_holds_does_not_cut_the_chain() {
         loss.code == SldprtLossCode::TopologyNotTransferred.kind()
             || loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
     }));
+}
+
+#[test]
+fn a_following_loop_with_a_null_face_pointer_cuts_the_chain() {
+    let (ir, losses) = decode_nodes(&ring_then_loop(3, F::P(1)));
+    let face = face(&ir, "face#5");
+    assert!(face.loops.is_partial());
+    let stated = loop_ids(face);
+    assert!(
+        matches!(stated.as_slice(), [only] if only.ends_with("loop#6")),
+        "{stated:?} {losses:#?}"
+    );
+    assert_ring_stated(&ir, "loop#6");
+    assert!(!has_loop(&ir, "loop#11"));
+    assert_eq!(loss_count(&losses, SldprtLossCode::TopologyLoopChainCut), 1);
+    assert!(
+        cut_note(&losses).message.contains("after LOOP 6"),
+        "{}",
+        cut_note(&losses).message
+    );
+}
+
+#[test]
+fn a_following_loop_with_a_zero_face_pointer_leaves_the_chain_unresolved() {
+    let (ir, losses) = decode_nodes(&ring_then_loop(3, F::P(0)));
+    assert_chain_unresolved(&ir, &losses);
+    assert!(!has_loop(&ir, "loop#6"));
+}
+
+#[test]
+fn a_following_loop_whose_face_pointer_names_an_edge_leaves_the_chain_unresolved() {
+    let (ir, losses) = decode_nodes(&ring_then_loop(3, F::P(8)));
+    assert_chain_unresolved(&ir, &losses);
+}
+
+#[test]
+fn a_following_loop_that_names_no_fin_leaves_the_chain_unresolved() {
+    let (ir, losses) = decode_nodes(&ring_then_loop(2, F::P(1)));
+    assert_chain_unresolved(&ir, &losses);
+}
+
+#[test]
+fn a_cycle_after_a_closed_ring_leaves_the_chain_unresolved() {
+    let (ir, losses) = decode_nodes(&ring_then_loop(4, F::P(6)));
+    assert_chain_unresolved(&ir, &losses);
 }

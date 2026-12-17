@@ -286,9 +286,9 @@ pub trait XtHostHooks {
         false
     }
 
-    /// Whether a FACE keeps the loops before a LOOP that is missing or that
-    /// another FACE owns. The chain still fails, and the missing or foreign
-    /// LOOP is not invented.
+    /// Whether a FACE keeps the loops before a LOOP that is missing, that names
+    /// no FACE, or that another FACE owns. The chain still fails, and the
+    /// missing, unowned, or foreign LOOP is not invented.
     fn keeps_loops_before_chain_cut(&self) -> bool {
         false
     }

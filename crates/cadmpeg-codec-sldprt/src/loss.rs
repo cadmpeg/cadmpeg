@@ -471,7 +471,8 @@ pub(crate) enum SldprtLossCode {
     TessellationDisplayWithoutGeometry,
     /// No body record links up with the faces; a body hierarchy was derived.
     TopologyBodyHierarchyDerived,
-    /// A face keeps the loops before a missing loop or a loop another face owns.
+    /// A face keeps the loops before a loop that is missing, names no face, or
+    /// another face owns.
     TopologyLoopChainCut,
     /// Current typed ownership nodes are absent from the decoded topology.
     TopologyOwnershipWithheld,
