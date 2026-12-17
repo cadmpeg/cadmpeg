@@ -157,17 +157,28 @@ pub(crate) fn state_document_units(
     {
         let read = document_length_unit_read(scan);
         root.units = read.as_ref().and_then(|read| ir_unit_system(&read.unit));
-        if let Some(LengthUnitRead {
-            unit,
-            custom_assumed: true,
-        }) = read
-        {
-            losses.push(F3dLossCode::SettingsLengthUnitCustomAssumed.note(format!(
-                "no AssetSettings record states the active unit system; assume the Custom \
-                 system's modelingLengthName `{unit}` is the display length unit"
-            )));
-        }
+        losses.extend(read.as_ref().and_then(assumption_note));
     }
+}
+
+/// The loss that names the assumption a length unit rests on.
+fn assumption_note(read: &LengthUnitRead) -> Option<LossNote> {
+    let unit = &read.unit;
+    Some(match read.assumption? {
+        UnitAssumption::RecordZero { record } => F3dLossCode::SettingsLengthUnitRecordZeroAssumed
+            .note(format!(
+                "record {record}, which the type table registers as AssetSettings, names no unit \
+                 system whose display length unit the decoder reads; assume record 0, which \
+                 names `{unit}`, states the display length unit"
+            )),
+        UnitAssumption::CollectionCustom => {
+            F3dLossCode::SettingsLengthUnitCustomAssumed.note(format!(
+                "no AssetSettings record names a unit system whose display length unit the \
+                 decoder reads; assume the modelingLengthName `{unit}` of the Custom system of \
+                 the UnitSystems collection is the display length unit"
+            ))
+        }
+    })
 }
 
 /// The authoring units represented in CADIR.
@@ -257,39 +268,39 @@ enum ActiveSystem {
     Unread,
 }
 
-/// The active unit system, read from the `AssetSettings` record that the type
-/// table registers, else from record 0.
-fn active_system(
-    bytes: &[u8],
-    offsets: &IndexedRecordOffsets,
-    registration: AssetSettingsRegistration,
-) -> ActiveSystem {
-    match registration {
-        AssetSettingsRegistration::Record(record) if record != 0 => {
-            match active_system_at(bytes, offsets, record) {
-                ActiveSystem::Unread => active_system_at(bytes, offsets, 0),
-                read => read,
-            }
+impl ActiveSystem {
+    /// The display length unit that the system states.
+    fn unit(self) -> Option<&'static str> {
+        match self {
+            Self::Preset(unit) | Self::Custom(Some(unit)) => Some(unit),
+            Self::Custom(None) | Self::Unread => None,
         }
-        _ => active_system_at(bytes, offsets, 0),
     }
 }
 
 /// The `modelingLengthName` of the `ModelingLength` entry of the `Custom`
-/// unit-system record at `system_at`. The system record and its entry records
-/// store ten zero bytes after their indexed header.
+/// unit-system record at `system_at`.
 fn custom_length_unit(
     bytes: &[u8],
     offsets: &IndexedRecordOffsets,
     system_at: usize,
 ) -> Option<&'static str> {
-    let (_, entries) = unit_system(bytes, system_at.checked_add(HEADER_LEN + 10)?)?;
+    let (_, entries) = unit_system(bytes, unit_record_payload(bytes, system_at)?)?;
     entries.iter().find_map(|entry| {
         offsets.offsets(*entry).iter().find_map(|entry_at| {
-            let (property, value) = unit_entry(bytes, entry_at.checked_add(HEADER_LEN + 10)?)?;
+            let (property, value) = unit_entry(bytes, unit_record_payload(bytes, *entry_at)?)?;
             (property == MODELING_LENGTH_PROPERTY).then_some(value)
         })
     })
+}
+
+/// The offset of the key of the unit-system or unit-entry record at `at`,
+/// after its indexed header and its ten zero bytes.
+fn unit_record_payload(bytes: &[u8], at: usize) -> Option<usize> {
+    use crate::layout::unit_record_prefix as prefix;
+    let zero = at.checked_add(prefix::ZERO)?;
+    let end = zero.checked_add(prefix::ZERO_VALUE.len())?;
+    (bytes.get(zero..end)? == prefix::ZERO_VALUE).then_some(end)
 }
 
 fn active_system_at(bytes: &[u8], offsets: &IndexedRecordOffsets, record: u32) -> ActiveSystem {
@@ -337,7 +348,9 @@ fn active_system_at(bytes: &[u8], offsets: &IndexedRecordOffsets, record: u32) -
                 "MMKS" => ActiveSystem::Preset("meter"),
                 "InchImperial" => ActiveSystem::Preset("inch"),
                 "Imperial" => ActiveSystem::Preset("foot"),
-                CUSTOM_SYSTEM => ActiveSystem::Custom(custom_length_unit(bytes, offsets, *system_at)),
+                CUSTOM_SYSTEM => {
+                    ActiveSystem::Custom(custom_length_unit(bytes, offsets, *system_at))
+                }
                 _ => ActiveSystem::Unread,
             };
         }
@@ -345,8 +358,7 @@ fn active_system_at(bytes: &[u8], offsets: &IndexedRecordOffsets, record: u32) -
     ActiveSystem::Unread
 }
 
-/// The document's modelling length unit, read from the first design
-/// `BulkStream` that carries it.
+/// The document's modelling length unit, read from the design `BulkStream`s.
 ///
 /// An entry whose bytes cannot be read is skipped rather than failing the
 /// decode: the unit is presentation metadata, and no geometry depends on it.
@@ -354,56 +366,80 @@ pub(crate) fn decode_document_length_unit(scan: &ContainerScan) -> Option<String
     document_length_unit_read(scan).map(|read| read.unit)
 }
 
-/// A document length unit and whether it rests on the `Custom` system without
-/// an `AssetSettings` record that references it.
+/// The assumption that a document length unit rests on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UnitAssumption {
+    /// The registered `AssetSettings` record names no readable unit system,
+    /// and record 0 names one.
+    RecordZero { record: u32 },
+    /// No `AssetSettings` record names a readable unit system, and the unit
+    /// is the `Custom` value of the `UnitSystems` collection.
+    CollectionCustom,
+}
+
+/// A document length unit and the assumption it rests on, if any.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LengthUnitRead {
     unit: String,
-    custom_assumed: bool,
+    assumption: Option<UnitAssumption>,
 }
 
+/// The unit of the first design `BulkStream` that states one without an
+/// assumption, else of the first that states one with an assumption.
 fn document_length_unit_read(scan: &ContainerScan) -> Option<LengthUnitRead> {
+    let mut assumed = None;
     for entry in scan
         .entries
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        if let Ok(bytes) = scan.entry_bytes(&entry.name) {
-            let Ok(offsets) = scan.design_record_offsets(&entry.name) else {
-                continue;
-            };
-            let registration = asset_settings_registration(scan, &entry.name);
-            if let Some(unit) = stream_length_unit(bytes, &offsets, registration) {
-                return Some(unit);
+        let Ok(bytes) = scan.entry_bytes(&entry.name) else {
+            continue;
+        };
+        let Ok(offsets) = scan.design_record_offsets(&entry.name) else {
+            continue;
+        };
+        let registration = asset_settings_registration(scan, &entry.name);
+        match stream_length_unit(bytes, &offsets, registration) {
+            Some(read) if read.assumption.is_none() => return Some(read),
+            Some(read) => {
+                assumed.get_or_insert(read);
             }
+            None => {}
         }
     }
-    None
+    assumed
 }
 
-/// The length unit of one design `BulkStream`: the referenced preset
-/// system's unit, else the `Custom` system's `modelingLengthName`.
+/// The length unit of one design `BulkStream`: the unit of the system that the
+/// registered `AssetSettings` record names, else the unit of the system that
+/// record 0 names, else the `Custom` value of the `UnitSystems` collection.
 fn stream_length_unit(
     bytes: &[u8],
     offsets: &IndexedRecordOffsets,
     registration: AssetSettingsRegistration,
 ) -> Option<LengthUnitRead> {
-    let custom_assumed = match active_system(bytes, offsets, registration) {
-        ActiveSystem::Preset(unit) | ActiveSystem::Custom(Some(unit)) => {
-            return Some(LengthUnitRead {
-                unit: unit.to_owned(),
-                custom_assumed: false,
-            })
-        }
-        ActiveSystem::Custom(None) => false,
-        ActiveSystem::Unread => true,
+    let registered = match registration {
+        AssetSettingsRegistration::Record(record) if record != 0 => Some(record),
+        _ => None,
     };
-    decode_modeling_length_unit_with_offsets(bytes, offsets, collection_counts(bytes)).map(|unit| {
-        LengthUnitRead {
+    let read = |unit: &str, assumption| LengthUnitRead {
+        unit: unit.to_owned(),
+        assumption,
+    };
+    if let Some(unit) =
+        registered.and_then(|record| active_system_at(bytes, offsets, record).unit())
+    {
+        return Some(read(unit, None));
+    }
+    if let Some(unit) = active_system_at(bytes, offsets, 0).unit() {
+        return Some(read(
             unit,
-            custom_assumed,
-        }
-    })
+            registered.map(|record| UnitAssumption::RecordZero { record }),
+        ));
+    }
+    decode_modeling_length_unit_with_offsets(bytes, offsets, collection_counts(bytes))
+        .map(|unit| read(&unit, Some(UnitAssumption::CollectionCustom)))
 }
 
 #[cfg(test)]
@@ -416,7 +452,13 @@ pub(crate) mod tests {
     use crate::metastream::IndexedRecordOffsets;
     use crate::test_support::{lp_ascii, lp_utf16};
 
-    use super::{decode_modeling_length_unit, stream_length_unit, LengthUnitRead};
+    use super::{
+        assumption_note, decode_modeling_length_unit, state_document_units, stream_length_unit,
+        LengthUnitRead, UnitAssumption,
+    };
+    use crate::loss::F3dLossCode;
+    use cadmpeg_ir::design::units::UnitSymbol;
+    use cadmpeg_ir::report::loss::LossNote;
 
     /// The six systems in collection order.
     const SYSTEMS: [&str; 6] = [
@@ -563,37 +605,47 @@ pub(crate) mod tests {
         assert_eq!(decode_modeling_length_unit(&bytes), None);
     }
 
+    /// Append an `AssetSettings` record at `record` that references the
+    /// unit-system record `system`, and the record `system` with key `key`.
+    /// Returns the offset of the settings record.
+    fn append_settings(out: &mut Vec<u8>, record: u32, system: u32, key: &str) -> usize {
+        use crate::layout::base_feature_asset_settings as settings;
+        let settings_at = out.len();
+        out.extend_from_slice(&settings::TEMPLATE);
+        let mut settings_header = Vec::new();
+        header(&mut settings_header, record);
+        out[settings_at..settings_at + settings_header.len()].copy_from_slice(&settings_header);
+        let mut slot = Vec::new();
+        reference(&mut slot, system);
+        out[settings_at + settings::UNIT_SYSTEM..settings_at + settings::UNIT_SYSTEM + slot.len()]
+            .copy_from_slice(&slot);
+        header(out, system);
+        out.extend_from_slice(&[0u8; 10]);
+        lp_ascii(out, key);
+        lp_ascii(out, &format!("{key} label"));
+        out.push(1);
+        lp_ascii(out, &format!("{key}UnitSystemName"));
+        lp_ascii(out, SYSTEM_NAMESPACE);
+        settings_at
+    }
+
     /// A stream whose collection holds `custom` in the `Custom` system,
     /// followed by an `AssetSettings` record at `settings_record` that
     /// references the `preset` system record 30.
     fn settings_stream(custom: &str, settings_record: u32, preset: &str) -> (Vec<u8>, usize) {
-        use crate::layout::base_feature_asset_settings as settings;
         let mut out = stream(["centimeter", "millimeter", "meter", "inch", "foot", custom]);
-        let settings_at = out.len();
-        out.extend_from_slice(&settings::TEMPLATE);
-        let mut settings_header = Vec::new();
-        header(&mut settings_header, settings_record);
-        out[settings_at..settings_at + settings_header.len()].copy_from_slice(&settings_header);
-        let mut slot = Vec::new();
-        reference(&mut slot, 30);
-        out[settings_at + settings::UNIT_SYSTEM..settings_at + settings::UNIT_SYSTEM + slot.len()]
-            .copy_from_slice(&slot);
-        header(&mut out, 30);
-        out.extend_from_slice(&[0u8; 10]);
-        lp_ascii(&mut out, preset);
-        lp_ascii(&mut out, &format!("{preset} label"));
-        out.push(1);
-        lp_ascii(&mut out, &format!("{preset}UnitSystemName"));
-        lp_ascii(&mut out, SYSTEM_NAMESPACE);
+        let settings_at = append_settings(&mut out, settings_record, 30, preset);
         (out, settings_at)
     }
 
-    fn read(unit: &str, custom_assumed: bool) -> LengthUnitRead {
+    fn read(unit: &str, assumption: Option<UnitAssumption>) -> LengthUnitRead {
         LengthUnitRead {
             unit: unit.to_owned(),
-            custom_assumed,
+            assumption,
         }
     }
+
+    const COLLECTION: Option<UnitAssumption> = Some(UnitAssumption::CollectionCustom);
 
     fn unit_read(bytes: &[u8], registration: AssetSettingsRegistration) -> Option<LengthUnitRead> {
         stream_length_unit(bytes, &IndexedRecordOffsets::build(bytes), registration)
@@ -604,11 +656,25 @@ pub(crate) mod tests {
         let (bytes, _) = settings_stream("millimeter", 4, "InchImperial");
         assert_eq!(
             unit_read(&bytes, AssetSettingsRegistration::Record(4)),
-            Some(read("inch", false))
+            Some(read("inch", None))
         );
         assert_eq!(
             unit_read(&bytes, AssetSettingsRegistration::Unregistered),
-            Some(read("millimeter", true))
+            Some(read("millimeter", COLLECTION))
+        );
+    }
+
+    #[test]
+    fn the_registered_record_comes_before_record_zero() {
+        let (mut bytes, _) = settings_stream("millimeter", 4, "InchImperial");
+        append_settings(&mut bytes, 0, 31, "Imperial");
+        assert_eq!(
+            unit_read(&bytes, AssetSettingsRegistration::Record(4)),
+            Some(read("inch", None))
+        );
+        assert_eq!(
+            unit_read(&bytes, AssetSettingsRegistration::Unregistered),
+            Some(read("foot", None))
         );
     }
 
@@ -618,18 +684,34 @@ pub(crate) mod tests {
         for registration in [
             AssetSettingsRegistration::Record(0),
             AssetSettingsRegistration::Unregistered,
-            AssetSettingsRegistration::Record(4),
         ] {
-            assert_eq!(unit_read(&bytes, registration), Some(read("foot", false)));
+            assert_eq!(unit_read(&bytes, registration), Some(read("foot", None)));
         }
+        assert_eq!(
+            unit_read(&bytes, AssetSettingsRegistration::Record(4)),
+            Some(read("foot", Some(UnitAssumption::RecordZero { record: 4 })))
+        );
     }
 
     #[test]
-    fn a_registered_custom_system_reads_the_custom_unit() {
+    fn an_unreadable_registered_custom_system_falls_back_to_record_zero() {
+        let (mut bytes, _) = settings_stream("furlong", 4, CUSTOM_SYSTEM);
+        append_settings(&mut bytes, 0, 31, "MmMKS");
+        assert_eq!(
+            unit_read(&bytes, AssetSettingsRegistration::Record(4)),
+            Some(read(
+                "millimeter",
+                Some(UnitAssumption::RecordZero { record: 4 })
+            ))
+        );
+    }
+
+    #[test]
+    fn a_custom_system_without_a_readable_entry_assumes_the_collection_unit() {
         let (bytes, _) = settings_stream("centimeter", 4, CUSTOM_SYSTEM);
         assert_eq!(
             unit_read(&bytes, AssetSettingsRegistration::Record(4)),
-            Some(read("centimeter", false))
+            Some(read("centimeter", COLLECTION))
         );
     }
 
@@ -640,14 +722,15 @@ pub(crate) mod tests {
         bytes[settings_at + settings::KEY + 4] ^= 0xFF;
         assert_eq!(
             unit_read(&bytes, AssetSettingsRegistration::Record(4)),
-            Some(read("millimeter", true))
+            Some(read("millimeter", COLLECTION))
         );
     }
 
     /// `settings_stream` whose referenced `Custom` system record 30 stores
     /// ten zero bytes after its header and its nineteen entries, the
-    /// `ModelingLength` entry naming `referenced`.
-    fn referenced_custom_stream(collection: &str, referenced: &str) -> Vec<u8> {
+    /// `ModelingLength` entry naming `referenced` and the `Length` entry
+    /// naming `length`.
+    fn referenced_custom_stream(collection: &str, referenced: &str, length: &str) -> Vec<u8> {
         let (mut out, _) = settings_stream(collection, 4, CUSTOM_SYSTEM);
         let entry_base = 40;
         out.extend_from_slice(&[0u8; 4]);
@@ -666,10 +749,10 @@ pub(crate) mod tests {
             out.extend_from_slice(&[0u8; 4]);
             lp_utf16(
                 &mut out,
-                if *entry == "ModelingLength" {
-                    referenced
-                } else {
-                    "unit"
+                match *entry {
+                    "ModelingLength" => referenced,
+                    "Length" => length,
+                    _ => "unit",
                 },
             );
         }
@@ -678,23 +761,35 @@ pub(crate) mod tests {
 
     #[test]
     fn a_referenced_custom_system_states_its_own_unit() {
-        let bytes = referenced_custom_stream("millimeter", "inch");
+        let bytes = referenced_custom_stream("millimeter", "inch", "centimeter");
         assert_eq!(
             unit_read(&bytes, AssetSettingsRegistration::Record(4)),
-            Some(read("inch", false))
+            Some(read("inch", None))
         );
         assert_eq!(
             unit_read(&bytes, AssetSettingsRegistration::Unregistered),
-            Some(read("millimeter", true))
+            Some(read("millimeter", COLLECTION))
         );
     }
 
     #[test]
-    fn a_referenced_custom_system_without_a_readable_entry_keeps_the_collection_unit() {
-        let bytes = referenced_custom_stream("millimeter", "yard");
+    fn a_referenced_custom_system_without_a_readable_entry_assumes_the_collection_unit() {
+        let bytes = referenced_custom_stream("millimeter", "yard", "unit");
         assert_eq!(
             unit_read(&bytes, AssetSettingsRegistration::Record(4)),
-            Some(read("millimeter", false))
+            Some(read("millimeter", COLLECTION))
+        );
+    }
+
+    #[test]
+    fn a_referenced_custom_record_without_its_zero_bytes_states_no_unit() {
+        let mut bytes = referenced_custom_stream("millimeter", "inch", "unit");
+        let offsets = IndexedRecordOffsets::build(&bytes);
+        let system_at = offsets.offsets(30)[0];
+        bytes[system_at + 11] = 1;
+        assert_eq!(
+            unit_read(&bytes, AssetSettingsRegistration::Record(4)),
+            Some(read("millimeter", COLLECTION))
         );
     }
 
@@ -706,7 +801,10 @@ pub(crate) mod tests {
             AssetSettingsRegistration::Record(0),
             AssetSettingsRegistration::Record(4),
         ] {
-            assert_eq!(unit_read(&bytes, registration), Some(read("meter", true)));
+            assert_eq!(
+                unit_read(&bytes, registration),
+                Some(read("meter", COLLECTION))
+            );
         }
     }
 
@@ -715,7 +813,93 @@ pub(crate) mod tests {
         let (bytes, _) = settings_stream("inch", 4, "Survey");
         assert_eq!(
             unit_read(&bytes, AssetSettingsRegistration::Record(4)),
-            Some(read("inch", true))
+            Some(read("inch", COLLECTION))
+        );
+    }
+
+    #[test]
+    fn each_assumption_charges_its_own_loss() {
+        assert_eq!(assumption_note(&read("inch", None)), None);
+        let zero = assumption_note(&read(
+            "foot",
+            Some(UnitAssumption::RecordZero { record: 4 }),
+        ))
+        .unwrap();
+        assert_eq!(
+            zero.code,
+            F3dLossCode::SettingsLengthUnitRecordZeroAssumed.kind()
+        );
+        assert_eq!(
+            zero.message,
+            "record 4, which the type table registers as AssetSettings, names no unit system \
+             whose display length unit the decoder reads; assume record 0, which names `foot`, \
+             states the display length unit"
+        );
+        let custom = assumption_note(&read("meter", COLLECTION)).unwrap();
+        assert_eq!(
+            custom.code,
+            F3dLossCode::SettingsLengthUnitCustomAssumed.kind()
+        );
+        assert_eq!(
+            custom.message,
+            "no AssetSettings record names a unit system whose display length unit the decoder \
+             reads; assume the modelingLengthName `meter` of the Custom system of the \
+             UnitSystems collection is the display length unit"
+        );
+    }
+
+    /// An archive whose Design stream is `bulk`, without a type table row for
+    /// `AssetSettings`.
+    fn archive(bulk: &[u8]) -> Vec<u8> {
+        use std::io::{Cursor, Write};
+        let meta = crate::test_support::streams_fixture::design_metastream(&[]);
+        let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
+        zip.start_file(
+            "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat",
+            stored,
+        )
+        .unwrap();
+        zip.write_all(bulk).unwrap();
+        zip.start_file(
+            "FusionAssetName[Active]/FusionDesignSegmentType1/MetaStream.dat",
+            stored,
+        )
+        .unwrap();
+        zip.write_all(&meta).unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    /// The root length unit and the losses that stating it charges.
+    fn stated(bulk: &[u8]) -> (Option<UnitSymbol>, Vec<LossNote>) {
+        crate::test_support::zip_fixture::with_scan(&archive(bulk), |scan| {
+            let mut ir = cadmpeg_ir::CadIr::empty();
+            cadmpeg_ir::examples::add_document_root(&mut ir);
+            let mut losses = Vec::new();
+            state_document_units(scan, &mut ir, &mut losses);
+            let root = ir
+                .model
+                .product_definitions
+                .iter()
+                .find(|definition| definition.is_root())
+                .unwrap();
+            (root.units.as_ref().map(|units| units.length), losses)
+        })
+    }
+
+    #[test]
+    fn the_document_states_the_unit_and_charges_the_assumption_it_rests_on() {
+        let (bytes, _) = settings_stream("millimeter", 0, "InchImperial");
+        let (unit, losses) = stated(&bytes);
+        assert_eq!(unit, Some(UnitSymbol::In));
+        assert!(losses.is_empty(), "{losses:?}");
+        let bytes = stream(["centimeter", "millimeter", "meter", "inch", "foot", "meter"]);
+        let (unit, losses) = stated(&bytes);
+        assert_eq!(unit, Some(UnitSymbol::M));
+        assert_eq!(
+            losses.iter().map(|loss| loss.code.clone()).collect::<Vec<_>>(),
+            [F3dLossCode::SettingsLengthUnitCustomAssumed.kind()]
         );
     }
 

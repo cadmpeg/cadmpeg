@@ -64,9 +64,13 @@ pub(crate) enum F3dLossCode {
     ContourSettingsRuleReferenceAssumed,
     ContourRuleFirstRadiusAssumed,
     ContourMaterialScalarFactorAssumed,
-    /// No `AssetSettings` record states the active unit system, and the
-    /// `Custom` system's `modelingLengthName` supplies the display length unit.
+    /// No `AssetSettings` record names a unit system whose display length
+    /// unit the decoder reads, and the `Custom` system of the `UnitSystems`
+    /// collection supplies it.
     SettingsLengthUnitCustomAssumed,
+    /// The registered `AssetSettings` record names no unit system whose
+    /// display length unit the decoder reads, and record 0 supplies it.
+    SettingsLengthUnitRecordZeroAssumed,
     ContourInlineThicknessAssumed,
     ContourDistanceDatabaseUnitAssumed,
     ContourCachedOwnerDistanceAssumed,
@@ -1430,6 +1434,7 @@ impl F3dLossCode {
                 "feature.contour-material-scalar-factor-assumed"
             }
             Self::SettingsLengthUnitCustomAssumed => "settings.length-unit-custom-assumed",
+            Self::SettingsLengthUnitRecordZeroAssumed => "settings.length-unit-record-zero-assumed",
             Self::ContourInlineThicknessAssumed => "feature.contour-inline-thickness-assumed",
             Self::ContourDistanceDatabaseUnitAssumed => {
                 "feature.contour-distance-database-unit-assumed"
@@ -2392,6 +2397,7 @@ impl F3dLossCode {
             | Self::FeatureFaceRecipePriorFeatureAssumed
             | Self::UnfoldSettingsRuleReferenceAssumed => Severity::Warning,
             Self::SettingsLengthUnitCustomAssumed => Severity::Warning,
+            Self::SettingsLengthUnitRecordZeroAssumed => Severity::Warning,
             Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => Severity::Info,
             Self::ScopeOutputOwnerMismatch | Self::ScopeSketchOwnerMismatch => Severity::Warning,
             Self::WriterAppearancePropertiesOmitted => Severity::Warning,
@@ -3063,6 +3069,7 @@ impl F3dLossCode {
             | Self::UnfoldMaterialScalarFactorAssumed
             | Self::UnfoldSettingsRuleReferenceAssumed => LossTaxonomy::FeatureHistoryRetained,
             Self::SettingsLengthUnitCustomAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::SettingsLengthUnitRecordZeroAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => {
                 LossTaxonomy::FeatureHistoryRetained
             }
@@ -3811,6 +3818,7 @@ mod tests {
                 "feature.contour-rule-first-radius-assumed",
                 "feature.contour-material-scalar-factor-assumed",
                 "settings.length-unit-custom-assumed",
+                "settings.length-unit-record-zero-assumed",
                 "feature.contour-inline-thickness-assumed",
                 "feature.contour-distance-database-unit-assumed",
                 "feature.contour-cached-owner-distance-assumed",
