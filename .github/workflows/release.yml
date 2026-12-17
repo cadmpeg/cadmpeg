@@ -257,6 +257,8 @@ jobs:
           # Overwrite the previous copy
           name: artifacts-dist-manifest
           path: dist-manifest.json
+          # A re-run of this job finds the copy an earlier attempt uploaded.
+          overwrite: true
       # Create a GitHub Release while uploading all files to it
       - name: "Download GitHub Artifacts"
         uses: actions/download-artifact@v8
@@ -273,12 +275,20 @@ jobs:
           PRERELEASE_FLAG: "${{ fromJson(steps.host.outputs.manifest).announcement_is_prerelease && '--prerelease' || '' }}"
           ANNOUNCEMENT_TITLE: "${{ fromJson(steps.host.outputs.manifest).announcement_title }}"
           ANNOUNCEMENT_BODY: "${{ fromJson(steps.host.outputs.manifest).announcement_github_body }}"
+          TAG: "${{ needs.plan.outputs.tag }}"
         run: |
           # Write and read notes from a file to avoid quoting breaking things
           echo "$ANNOUNCEMENT_BODY" > $RUNNER_TEMP/notes.txt
 
-          # No --target: the tag exists. See allow-dirty in dist-workspace.toml.
-          gh release create "${{ needs.plan.outputs.tag }}" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt" artifacts/*
+          # No --target: the tag exists. A re-run finds the release an earlier
+          # attempt created and uploads the artifacts to it again.
+          # See allow-dirty in dist-workspace.toml.
+          if gh release view "$TAG" --json isDraft > /dev/null 2>&1; then
+            gh release upload "$TAG" --clobber artifacts/*
+            gh release edit "$TAG" --draft=false
+          else
+            gh release create "$TAG" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt" artifacts/*
+          fi
 
   publish-homebrew-formula:
     needs:
@@ -322,7 +332,8 @@ jobs:
             brew style --except-cops FormulaAudit/Homepage,FormulaAudit/Desc,FormulaAuditStrict --fix "Formula/${filename}" || true
 
             git add "Formula/${filename}"
-            git commit -m "${name} ${version}"
+            # A re-run finds the formula already pushed: nothing to commit.
+            git diff --cached --quiet || git commit -m "${name} ${version}"
           done
           git push
 
