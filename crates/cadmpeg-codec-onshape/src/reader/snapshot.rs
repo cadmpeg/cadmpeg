@@ -39,7 +39,7 @@ pub(super) fn decode(value: &Value, depth: usize) -> Mapping<Value> {
 }
 
 pub(super) fn read(response: &Value) -> Mapping<Value> {
-    let snapshot = decode(
+    let mut snapshot = decode(
         response.get("result").ok_or("snapshot result is missing")?,
         0,
     )?;
@@ -52,6 +52,13 @@ pub(super) fn read(response: &Value) -> Mapping<Value> {
         for id in rows(entity, "ids")? {
             if id.as_str().is_none() {
                 return Err("entity identity is not text".into());
+            }
+        }
+    }
+    if let Some(members) = snapshot.as_object_mut() {
+        if !members.contains_key("createdBy") {
+            if let Some(created) = members.remove("featureCreations") {
+                members.insert("createdBy".into(), created);
             }
         }
     }

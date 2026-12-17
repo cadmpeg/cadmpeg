@@ -145,8 +145,10 @@ The result Map has `schemaVersion` equal to 1, `entityIds`, `entities`,
 `entityType` (`BODY`, `FACE`, `EDGE` or `VERTEX`). Optional fields carry `box`,
 `point`, `plane`, `surface`, `curve` and the body `name`. Coordinates use metres.
 `createdBy` maps feature identities to final entity identities from the
-created-by query. `variables` maps variable names to values. `sketchPlanes`
-maps feature identities to owner sketch planes, with origin, normal and x axis.
+created-by query. `featureCreations` is another name of this member; the reader
+uses it when `createdBy` is absent. `variables` maps variable names to values.
+`sketchPlanes` maps feature identities to owner sketch planes, with origin, normal
+and x axis.
 The snapshot describes final topology. The rollback index continues to identify
 captured input states for consumed selections. The reader uses snapshot topology
 when the input rollback response is absent, created-by identities for producer

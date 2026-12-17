@@ -75,6 +75,29 @@ fn charged(result: &cadmpeg_ir::codec::DecodeResult, code: OnshapeLossCode) -> V
 }
 
 #[test]
+fn feature_creations_names_the_created_by_map() {
+    let legacy = fixture("hole");
+    let snapshot = |creations: &[(&str, Value)]| {
+        let mut snapshot = json!({"schemaVersion":1,"entityIds":[],"entities":[],"variables":{},"sketchPlanes":{}});
+        for (key, value) in creations {
+            snapshot[*key] = value.clone();
+        }
+        decode(&with_snapshot(&legacy, snapshot))
+    };
+    let created = snapshot(&[("createdBy", json!({}))]);
+    for read in [
+        snapshot(&[("featureCreations", json!({}))]),
+        snapshot(&[("featureCreations", json!([])), ("createdBy", json!({}))]),
+    ] {
+        assert!(charged(&read, OnshapeLossCode::SnapshotUnreadable).is_empty());
+        assert_eq!(wire(&created)["design"], wire(&read)["design"]);
+    }
+    for unread in [snapshot(&[]), snapshot(&[("featureCreations", json!([]))])] {
+        assert!(!charged(&unread, OnshapeLossCode::SnapshotUnreadable).is_empty());
+    }
+}
+
+#[test]
 fn final_topology_for_an_absent_input_state_charges_each_feature_once() {
     let bundle = super::projection::face_sketch_bundle([0.0, 0.0, 1.0], true);
     let legacy = members(
