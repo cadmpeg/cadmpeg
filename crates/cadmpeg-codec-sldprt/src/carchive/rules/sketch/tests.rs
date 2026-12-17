@@ -753,13 +753,16 @@ fn long_trailer_ending(hops: &[u16], end: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// Reads an unpadded long plane trailer. The padded helper cannot see the end of the stream.
-fn read_unpadded_plane_trailer(bytes: &[u8]) -> (Result<(), Stop>, usize) {
+/// Reads an unpadded long plane trailer: the result, the read position and the layout assumptions
+/// the read recorded. The padded helper cannot see the end of the stream.
+fn read_unpadded_plane_trailer(bytes: &[u8]) -> (Result<(), Stop>, usize, Vec<String>) {
     let arena = DecodeArena::new();
     let (ctx, _root) =
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(11000));
-    (planetrailer(&mut reader, false), reader.p)
+    let read = planetrailer(&mut reader, false);
+    let at = reader.p;
+    (read, at, reader.layout_assumptions)
 }
 
 #[test]
@@ -769,23 +772,24 @@ fn a_plane_trailer_closing_back_reference_can_be_the_last_bytes_of_the_stream() 
     followed_by_zeros.extend_from_slice(&[0; 4]);
     for end in [&pointer[..], &followed_by_zeros[..]] {
         let bytes = long_trailer_ending(&[], end);
+        let (read, at, assumptions) = read_unpadded_plane_trailer(&bytes);
+        assert_eq!((read, at), (Ok(()), bytes.len()), "{end:?}");
         assert_eq!(
-            read_unpadded_plane_trailer(&bytes),
-            (Ok(()), bytes.len()),
+            assumptions,
+            ["plane trailer: assume the closing back-reference ends the stream"],
             "{end:?}"
         );
     }
 }
 
 #[test]
-fn a_plane_trailer_closing_back_reference_can_stand_before_the_next_object() {
+fn a_plane_trailer_closing_back_reference_before_the_next_object_takes_the_earlier_reading() {
     let mut end = 0x0231_u16.to_le_bytes().to_vec();
     end.extend_from_slice(NEXT_DECLARATION);
     let bytes = long_trailer_ending(&[], &end);
-    assert_eq!(
-        read_unpadded_plane_trailer(&bytes),
-        (Ok(()), bytes.len() - NEXT_DECLARATION.len())
-    );
+    let (read, at, assumptions) = read_unpadded_plane_trailer(&bytes);
+    assert_eq!((read, at), (Ok(()), bytes.len() - NEXT_DECLARATION.len()));
+    assert!(assumptions.is_empty());
 }
 
 #[test]
