@@ -504,7 +504,13 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
             z += 1;
         }
         if z < PATTERN_END_GAP && objat(reader, reader.p + z) {
-            // The pattern ends with its axis.
+            // The pattern ends with its axis. A temporary axis holds the
+            // axis values itself.
+            if let Some(V::List(read)) = ax.value() {
+                if let [_, values @ V::List(_)] = read.as_slice() {
+                    reader.note_pattern_axis(values, 0);
+                }
+            }
             reader.skip(z);
             return Ok(count);
         }
