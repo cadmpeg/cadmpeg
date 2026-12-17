@@ -294,7 +294,7 @@ impl MergeSession<'_, '_> {
             },
             &mut pose_index,
         )?;
-        crate::xref_compose::operation_pose::project_in_members(
+        let (_, applied) = crate::xref_compose::operation_pose::project_in_members_protected(
             self.ctx,
             parent_ir,
             &self.operation_poses,
@@ -302,6 +302,7 @@ impl MergeSession<'_, '_> {
             &mut parent_report.losses,
             self.instance_scopes,
         )?;
+        self.operation_protected.extend(applied);
         left_identity += place_member_boundary_poses_cached(
             self.ctx,
             parent_ir,
@@ -324,7 +325,7 @@ impl MergeSession<'_, '_> {
             },
             &mut pose_index,
         )?;
-        crate::xref_compose::operation_pose::project_in_members(
+        let (_, applied) = crate::xref_compose::operation_pose::project_in_members_protected(
             self.ctx,
             parent_ir,
             &self.operation_poses,
@@ -332,6 +333,7 @@ impl MergeSession<'_, '_> {
             &mut parent_report.losses,
             self.instance_scopes,
         )?;
+        self.operation_protected.extend(applied);
         left_identity += place_contained_poses_in_members_cached(
             self.ctx,
             parent_ir,

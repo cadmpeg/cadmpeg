@@ -698,3 +698,68 @@ fn disagreeing_members_keep_their_poses_without_one_largest_shared_frame() {
         assert_eq!(losses.len(), moved);
     }
 }
+
+#[test]
+fn an_operation_projected_direct_member_keeps_its_pose_outside_the_majority_frame() {
+    let ctx = service_decode_context();
+    let placed = translate(500.0, 0.0, 0.0);
+    let (mut ir, scope_id) = linked_group(def_id("linked"), Transform::identity());
+    let carrier = local_carrier(10, false);
+    let key = carrier.id.clone();
+    ir.model.occurrences[2].native_ref = cadmpeg_ir::native::native_record_id(&key);
+    ir.native
+        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .set_arena(&ctx, "design_component_occurrences", &[carrier])
+        .unwrap();
+    let poses = BTreeMap::from([(
+        key,
+        crate::xref::operation_pose::OperationPose {
+            matrix: translate(50.0, 0.0, 0.0).rows(),
+            frame: Vec::new(),
+            carrier: 20,
+            source_root_record_index: 3,
+            outer_record_index: None,
+            path_record_indices: vec![10],
+            path_ordinal: None,
+            table_version: Some(1),
+        },
+    )]);
+    let joints = group(
+        &scope_id,
+        &member("a", translate(20.0, 0.0, 0.0)),
+        &[
+            member("b", translate(10.0, 0.0, 0.0)),
+            member("holder", Transform::identity()),
+        ],
+    );
+    for in_members in [false, true] {
+        let mut ir = ir.clone();
+        let mut losses = Vec::new();
+        let (_, protected) = if in_members {
+            crate::xref_compose::operation_pose::project_in_members_protected(
+                &ctx,
+                &mut ir,
+                &poses,
+                &BTreeSet::new(),
+                &mut losses,
+                &BTreeMap::new(),
+            )
+        } else {
+            crate::xref_compose::operation_pose::project_protected(
+                &ctx,
+                &mut ir,
+                &poses,
+                &BTreeSet::new(),
+                &mut losses,
+            )
+        }
+        .unwrap();
+        assert_eq!(protected, BTreeSet::from([occ_id("holder")]));
+        assert_transform_close(ir.model.occurrences[2].transform.unwrap(), placed);
+        assert_eq!(state_kept(&mut ir, &joints, &protected, &mut losses), 0);
+        assert_transform_close(ir.model.occurrences[2].transform.unwrap(), placed);
+        assert!(losses
+            .iter()
+            .all(|loss| loss.code != F3dLossCode::AssemblyRigidGroupMajorityAssumed.kind()));
+    }
+}

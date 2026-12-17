@@ -614,6 +614,7 @@ pub(crate) mod operation_pose {
             })
     }
 
+    #[cfg(test)]
     pub(crate) fn project(
         ctx: &DecodeContext<'_>,
         ir: &mut cadmpeg_ir::CadIr,
@@ -621,24 +622,34 @@ pub(crate) mod operation_pose {
         protected: &BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
         losses: &mut Vec<LossNote>,
     ) -> Result<usize, CodecError> {
-        project_in_members(ctx, ir, poses, protected, losses, &BTreeMap::new())
+        project_protected(ctx, ir, poses, protected, losses).map(|(count, _)| count)
     }
 
-    /// [`project`] for a model that places archive member instances, whose
+    pub(crate) fn project_protected(
+        ctx: &DecodeContext<'_>,
+        ir: &mut cadmpeg_ir::CadIr,
+        poses: &BTreeMap<String, OperationPose>,
+        protected: &BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
+        losses: &mut Vec<LossNote>,
+    ) -> Result<(usize, BTreeSet<cadmpeg_ir::ids::OccurrenceId>), CodecError> {
+        project_in_members_protected(ctx, ir, poses, protected, losses, &BTreeMap::new())
+    }
+
+    /// [`project_protected`] for a model that places archive member instances, whose
     /// `instance_scopes` name the placement each member occurrence sits in.
-    pub(crate) fn project_in_members(
+    pub(crate) fn project_in_members_protected(
         ctx: &DecodeContext<'_>,
         ir: &mut cadmpeg_ir::CadIr,
         poses: &BTreeMap<String, OperationPose>,
         protected: &BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
         losses: &mut Vec<LossNote>,
         instance_scopes: &BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
-    ) -> Result<usize, CodecError> {
+    ) -> Result<(usize, BTreeSet<cadmpeg_ir::ids::OccurrenceId>), CodecError> {
         if poses.is_empty() {
-            return Ok(0);
+            return Ok((0, BTreeSet::new()));
         }
         let Some(ns) = ir.native.namespace("f3d") else {
-            return Ok(0);
+            return Ok((0, BTreeSet::new()));
         };
         let mut streams = BTreeMap::new();
         let mut carriers = BTreeMap::new();
@@ -895,6 +906,7 @@ pub(crate) mod operation_pose {
             .count();
         let identity = Transform::identity().rows();
         let mut left_identity = 0;
+        let mut applied_occurrences = BTreeSet::new();
         for (i, transform) in placed {
             if let Some(o) = ir.model.occurrences.get_mut(i) {
                 if crate::xref::is_document_definition(&o.prototype)
@@ -903,6 +915,7 @@ pub(crate) mod operation_pose {
                 {
                     left_identity += 1;
                 }
+                applied_occurrences.insert(o.id.clone());
                 o.transform = Some(transform);
             }
         }
@@ -967,6 +980,6 @@ pub(crate) mod operation_pose {
         if !applied.is_empty() {
             losses.push(F3dLossCode::OperationPoseApplied.note(format!("{} occurrence definition(s) take their direct operation table's final pose in every instance; {count} instance transform(s) changed", applied.len())));
         }
-        Ok(count)
+        Ok((count, applied_occurrences))
     }
 }
