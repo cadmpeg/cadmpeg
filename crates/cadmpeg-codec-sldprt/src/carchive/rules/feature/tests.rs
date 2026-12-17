@@ -239,13 +239,16 @@ fn a_scale_tail_records_its_three_factors_under_the_feature_name() {
         reader.scale_tails,
         vec![crate::carchive::reader::ScaleTail {
             name: Some("Scale1".into()),
-            factors: [2.0, 0.5, 25.4],
+            scale: crate::carchive::reader::Scale {
+                factors: [2.0, 0.5, 25.4],
+                center: crate::carchive::reader::ScaleCenter::Centroid,
+            },
         }]
     );
 }
 
 #[test]
-fn a_scale_tail_of_two_bodies_reads_flag_word_one() {
+fn a_scale_tail_with_center_word_one_scales_about_the_origin() {
     let mut bytes = 1u32.to_le_bytes().to_vec();
     for factor in [2.5_f64; 3] {
         bytes.extend(factor.to_le_bytes());
@@ -269,6 +272,22 @@ fn a_scale_tail_of_two_bodies_reads_flag_word_one() {
     let read = scale_tail(&mut reader, Some("Scale1")).expect("tail");
     assert_eq!(read, vec![V::from(2.5); 3]);
     assert_eq!(reader.p, bytes.len());
+    assert_eq!(
+        reader.scale_tails[0].scale.center,
+        crate::carchive::reader::ScaleCenter::Origin
+    );
+}
+
+#[test]
+fn a_scale_tail_with_another_center_word_records_nothing() {
+    let mut bytes = scale_tail_bytes([2.0; 3]);
+    bytes[4 + 24] = 2;
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    assert!(scale_tail(&mut reader, Some("Scale1")).is_err());
+    assert!(reader.scale_tails.is_empty());
 }
 
 #[test]

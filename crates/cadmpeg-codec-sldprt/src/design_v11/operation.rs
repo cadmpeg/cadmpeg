@@ -91,7 +91,7 @@ fn principal_plane(plane: PrincipalPlane) -> FeatureOperation {
 
 /// A construction with one `Whole` `Coincident` input on a principal entity
 /// of the definition, and no steps.
-fn principal<K: ConstructionKind>(entity: PrincipalEntity) -> Construction<K> {
+pub(super) fn principal<K: ConstructionKind>(entity: PrincipalEntity) -> Construction<K> {
     let pick = Picked {
         target: PickTarget::Principal {
             entity,

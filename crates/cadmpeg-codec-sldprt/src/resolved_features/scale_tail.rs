@@ -1,35 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The scale factors of a `moScale_c` object that ends its stream (sldprt.md
-//! §2.3).
+//! The factors and the center of a `moScale_c` object that ends its stream
+//! (sldprt.md §2.3).
 
 use crate::loss::SldprtLossCode;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::BTreeMap;
 
-use crate::carchive::reader::ScaleTail;
+use crate::carchive::reader::{Scale, ScaleCenter, ScaleTail};
+use crate::layout::scale_tail as layout;
 use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName};
 
 /// The class of the scale feature.
 const SCALE_CLASS: &str = "moScale_c";
 
-/// The bytes from the first factor to the identifier count: three f64, u32
-/// `0`, u16 `0`, and the u16 count of scaled bodies.
-const FACTORS_TO_COUNT: usize = 24 + 4 + 2 + 2;
+/// The bytes from the first factor to the identifier count: three f64, the
+/// center word, u16 `0`, and the u16 count of scaled bodies.
+const FACTORS_TO_COUNT: usize = layout::LEN - layout::FACTORS;
 
-/// The factors of the `moScale_c` object named `name`, when that object is the
-/// last object of the stream `payload` and scales no body.
+/// The factors and the center of the `moScale_c` object named `name`, when
+/// that object is the last object of the stream `payload` and scales no body.
 ///
 /// The object ends after its identifier list, so the tail from the factors
-/// has one length for each identifier count. The factors are those of the one
-/// count whose u32 `0`, u16 `0`, u16 `0`, and count fields all fit; they are
-/// finite and nonzero.
-pub(crate) fn final_factors(
+/// has one length for each identifier count. The scale is that of the one
+/// count whose center word, u16 `0`, u16 `0`, and count fields all fit; its
+/// factors are finite and nonzero.
+pub(crate) fn final_scale(
     payload: &[u8],
     classes: &[FeatureInputClass],
     names: &[FeatureInputName],
     name: &str,
-) -> Option<[f64; 3]> {
+) -> Option<Scale> {
     let last_class = classes.iter().max_by_key(|class| class.offset)?;
     let last_name = names.iter().max_by_key(|entry| entry.offset)?;
     if last_class.name != SCALE_CLASS
@@ -41,11 +42,11 @@ pub(crate) fn final_factors(
     let mut fits = (0..payload.len() / 4).filter_map(|count| {
         let length = FACTORS_TO_COUNT + 4 + 4 * count;
         let start = payload.len().checked_sub(length)?;
-        let count_at = start + FACTORS_TO_COUNT;
-        let fixed = View::u32_le_at(payload, start + 24) == Some(0)
-            && View::u16_le_at(payload, start + 28) == Some(0)
-            && View::u16_le_at(payload, start + 30) == Some(0)
-            && View::u32_le_at(payload, count_at) == u32::try_from(count).ok();
+        let at = |offset: usize| start + offset - layout::FACTORS;
+        let center = ScaleCenter::from_word(View::u32_le_at(payload, at(layout::CENTER))?)?;
+        let fixed = View::u16_le_at(payload, at(layout::ZERO)) == Some(0)
+            && View::u16_le_at(payload, at(layout::BODY_COUNT)) == Some(0)
+            && View::u32_le_at(payload, at(layout::LEN)) == u32::try_from(count).ok();
         if !fixed {
             return None;
         }
@@ -57,30 +58,33 @@ pub(crate) fn final_factors(
         [x, y, z]
             .iter()
             .all(|factor| factor.is_finite() && *factor != 0.0)
-            .then_some([x, y, z])
+            .then_some(Scale {
+                factors: [x, y, z],
+                center,
+            })
     });
     let first = fits.next()?;
     fits.next().is_none().then_some(first)
 }
 
-/// The scale factors of `lane` by feature name: those the archive walk read,
-/// and those of the scale that ends the stream where the walk read none.
+/// The scales of `lane` by feature name: those the archive walk read, and
+/// that of the scale that ends the stream where the walk read none.
 pub(crate) fn lane_scales(
     walked: Vec<ScaleTail>,
     lane: &FeatureInputLane,
     losses: &mut Vec<LossNote>,
-) -> Vec<(String, [f64; 3])> {
+) -> Vec<(String, Scale)> {
     let mut named = BTreeMap::new();
-    for scale in walked {
-        if let Some(name) = scale.name {
-            let entry = named.entry(name).or_insert((0usize, scale.factors));
+    for tail in walked {
+        if let Some(name) = tail.name {
+            let entry = named.entry(name).or_insert((0usize, tail.scale));
             entry.0 += 1;
         }
     }
     let mut scales = Vec::new();
-    for (name, (count, factors)) in &named {
+    for (name, (count, scale)) in &named {
         if *count == 1 {
-            scales.push((name.clone(), *factors));
+            scales.push((name.clone(), *scale));
         } else {
             losses.push(SldprtLossCode::FeatureScaleNameDuplicate.note(format!(
                 "Scale name {name:?} occurs on {count} walked scale objects; factors are unread."
@@ -89,31 +93,38 @@ pub(crate) fn lane_scales(
     }
     if let Some(last) = lane.names.iter().max_by_key(|name| name.offset) {
         if !named.contains_key(&last.value) {
-            let tail = final_factors(
+            let tail = final_scale(
                 &lane.native_payload,
                 &lane.classes,
                 &lane.names,
                 &last.value,
             );
-            scales.extend(tail.map(|factors| (last.value.clone(), factors)));
+            scales.extend(tail.map(|scale| (last.value.clone(), scale)));
         }
     }
     scales
 }
 
+/// Records each scale on the one history feature of its name: the factors in
+/// the `ScaleFactors` property and the center in the `ScaleCenter` property.
 pub(crate) fn store_scales(
-    scales: Vec<(String, [f64; 3])>,
+    scales: Vec<(String, Scale)>,
     histories: &mut [crate::records::FeatureHistory],
 ) {
-    for (name, [x, y, z]) in scales {
+    for (name, scale) in scales {
         let mut features = histories
             .iter_mut()
             .flat_map(|history| &mut history.features)
             .filter(|feature| feature.name == name);
         if let Some(feature) = features.next().filter(|_| features.next().is_none()) {
+            let [x, y, z] = scale.factors;
             feature.properties.insert(
                 cadmpeg_core::nonblank_literal!("ScaleFactors"),
                 format!("{x},{y},{z}"),
+            );
+            feature.properties.insert(
+                cadmpeg_core::nonblank_literal!("ScaleCenter"),
+                scale.center.property().to_owned(),
             );
         }
     }
