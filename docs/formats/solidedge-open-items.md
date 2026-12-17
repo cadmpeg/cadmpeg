@@ -184,6 +184,14 @@ the opaque prefix and name-extension fields.
 
 **Need.** Save one feature with one closed profile, then with two disconnected closed profiles. Save separate copies with only the depth changed and with only one profile changed. Save one sketch with two loops. Reopen each save, compare the profile references and shifted parameter slots, and compare the native and STEP regions to establish the combination and loop rules.
 
+### DR-3806. Reference-plane parent constraints
+
+**Question.** Which constraints does the reference-plane construction selector apply to its parents?
+
+**Known.** Section 8.2 states the resolved point and normal, the construction selector reference and three parent identifiers. The decoder states a datum at its stored position. It keeps the selector and parent identifiers as native options and charges `feature.plane-construction-assumed`: the plane does not follow its parents.
+
+**Need.** Save offset, angled, coincident and tangent planes, with a second unchanged save of each baseline. Change one parent or one construction parameter per save. Change each parent in turn. Reopen and rebuild each variant. Compare the selector, parent identifiers and resolved placement to establish the parent constraint and its response to edits.
+
 ### DR-3807. Absent sketch members and the remaining spline fields
 
 **Question.** Which absent profile member identifiers state an empty entry, and what do the spline fields outside the poles and knots state?
