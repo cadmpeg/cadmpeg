@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 
+use cadmpeg_asm::brep::units::TableDelta;
 use cadmpeg_asm::sab::{Record, Token, TokenSlice};
 
 use crate::history_records::archive::HistoricalRecordArchive;
@@ -72,6 +73,7 @@ impl VersionMap for SlotVersions {
 /// The record table of the last state a read decoded, in slot order, and
 /// what makes it incomplete.
 #[derive(Default)]
+#[cfg_attr(test, derive(Clone))]
 pub(super) struct RecordTable<'a> {
     /// The records of the slots whose revision the archive holds as a record
     /// of that slot, in slot order.
@@ -86,6 +88,13 @@ pub(super) struct RecordTable<'a> {
     /// The slots that the boards of the states walked since the table was
     /// last patched change, or `None` before the first table.
     changed: Option<BTreeSet<i64>>,
+    /// The slots changed since the last complete table returned by
+    /// `records_and_changes`, or `None` before the first complete table.
+    unreported: Option<BTreeSet<i64>>,
+    /// Reusable sorted buffer of changed slots for [`TableDelta::Changed`].
+    delta_buf: Vec<i64>,
+    /// Reusable record buffer for patching `records` in place.
+    scratch: Vec<&'a Record>,
 }
 
 impl<'a> RecordTable<'a> {
@@ -106,11 +115,23 @@ impl<'a> RecordTable<'a> {
     /// of, in slot order, or `None` where the table is empty, the archive
     /// does not hold a slot's revision as a record of that slot, or a record
     /// refers to a slot the table does not hold.
+    #[cfg(test)]
     pub(super) fn records<V: VersionMap>(
         &mut self,
         versions: &V,
         archive: &'a HistoricalRecordArchive,
     ) -> Option<&[&'a Record]> {
+        self.records_and_changes(versions, archive)
+            .map(|(records, _)| records)
+    }
+
+    /// The records of the table `versions` maps each slot to, along with the
+    /// delta since the last complete table returned by this method.
+    pub(super) fn records_and_changes<V: VersionMap>(
+        &mut self,
+        versions: &V,
+        archive: &'a HistoricalRecordArchive,
+    ) -> Option<(&[&'a Record], TableDelta<'_>)> {
         match self.changed.replace(BTreeSet::new()) {
             None => {
                 self.referrers.reserve(versions.len());
@@ -119,11 +140,30 @@ impl<'a> RecordTable<'a> {
             }
             Some(changed) => {
                 let slots = changed.into_iter().collect::<Vec<_>>();
+                if let Some(unreported) = &mut self.unreported {
+                    unreported.extend(slots.iter().copied());
+                }
                 self.patch(&slots, versions, archive);
             }
         }
-        (!versions.is_empty() && self.unread.is_empty() && self.dangling == 0)
-            .then_some(self.records.as_slice())
+        if versions.is_empty() || !self.unread.is_empty() || self.dangling != 0 {
+            return None;
+        }
+        let delta = match &mut self.unreported {
+            None => {
+                self.unreported = Some(BTreeSet::new());
+                TableDelta::Full
+            }
+            Some(unreported) => {
+                self.delta_buf.clear();
+                self.delta_buf.extend(unreported.iter().copied());
+                unreported.clear();
+                TableDelta::Changed {
+                    slots: &self.delta_buf,
+                }
+            }
+        };
+        Some((self.records.as_slice(), delta))
     }
 
     /// Sets each of the sorted `slots` to the record of its revision in
@@ -206,35 +246,41 @@ impl<'a> RecordTable<'a> {
         }
         let old_records = std::mem::take(&mut self.records);
         let cap = old_records.len() - removed.len() + placed.len();
-        let mut out = Vec::with_capacity(cap);
+        self.scratch.clear();
+        if self.scratch.capacity() < cap {
+            self.scratch.reserve(cap - self.scratch.capacity());
+        }
         let mut old_idx = 0_usize;
         let mut rem_idx = 0_usize;
         for record in placed {
             while old_idx < old_records.len() {
-                if rem_idx < removed.len() && removed[rem_idx] == old_idx {
+                let rem_pos = removed.get(rem_idx).copied().unwrap_or(old_records.len());
+                let span = &old_records[old_idx..rem_pos];
+                let keep = span.partition_point(|existing| existing.index < record.index);
+                self.scratch.extend_from_slice(&span[..keep]);
+                old_idx += keep;
+                if old_idx == rem_pos && rem_idx < removed.len() {
                     old_idx += 1;
                     rem_idx += 1;
                     continue;
                 }
-                let existing = old_records[old_idx];
-                if existing.index >= record.index {
-                    break;
-                }
-                out.push(existing);
-                old_idx += 1;
+                break;
             }
-            out.push(record);
+            self.scratch.push(record);
         }
         while old_idx < old_records.len() {
-            if rem_idx < removed.len() && removed[rem_idx] == old_idx {
+            let rem_pos = removed.get(rem_idx).copied().unwrap_or(old_records.len());
+            self.scratch
+                .extend_from_slice(&old_records[old_idx..rem_pos]);
+            old_idx = rem_pos;
+            if rem_idx < removed.len() {
                 old_idx += 1;
                 rem_idx += 1;
-                continue;
             }
-            out.push(old_records[old_idx]);
-            old_idx += 1;
         }
-        self.records = out;
+        self.records = std::mem::take(&mut self.scratch);
+        self.scratch = old_records;
+        self.scratch.clear();
     }
 }
 

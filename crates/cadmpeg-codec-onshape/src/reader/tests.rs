@@ -79,9 +79,10 @@ fn bound_parts(states: &[(usize, &[(&str, &str)])], creators: &[usize]) -> Vec<u
         &[],
         &mut super::Report::default(),
     );
-    let bound = part_bodies(creators, &inputs, &model);
+    let bound = part_bodies(creators, &inputs, &model, usize::MAX);
     assert!(bound
         .values()
+        .flatten()
         .all(|body| *body == model.ir.geometry.bodies[0].id));
     bound.into_keys().collect()
 }
@@ -107,9 +108,9 @@ fn a_part_binds_to_the_feature_that_made_it_by_its_unique_name() {
         (3, &[("c", "Part B")]),
     ];
     assert!(bound_parts(&claimed, &[0, 2]).is_empty());
-    // A feature making two parts binds neither.
+
     let two: [(usize, &[(&str, &str)]); 2] = [(0, &[]), (1, &[("b", "Part B"), ("c", "Part C")])];
-    assert!(bound_parts(&two, &[0]).is_empty());
+    assert_eq!(bound_parts(&two, &[0]), [0]);
 }
 
 /// The revolve fixture's model with its body owned by one of two root products, each placed
@@ -327,4 +328,54 @@ fn custom_features_keep_the_history_loss_whatever_their_type() {
         let empty = super::mapping_loss_code(&feature, false, true, &Cause::Other);
         assert!(!OnshapeLossCode::HistoryNotSupported.matches(&empty.note("built-in")));
     }
+}
+
+#[test]
+fn rollback_ids_bind_multiple_parts_after_names_change() {
+    let mut report = Report::default();
+    let mut model = crate::test_support::read_bytes(
+        std::path::Path::new("synthetic.onshape-bundle"),
+        &fixture("revolve"),
+        &mut report,
+    )
+    .unwrap();
+    let mut second = model.ir.geometry.bodies[0].clone();
+    second.id = cadmpeg_ir::ids::BodyId::mint(id("body", "second")).unwrap();
+    second.name = Some("Final second".into());
+    model.ir.geometry.bodies[0].name = Some("Final first".into());
+    model.ir.geometry.bodies.push(second);
+    let bytes = with_parts(&[
+        (0, &[]),
+        (1, &[("first", "Initial"), ("second", "Initial")]),
+        (2, &[("first", "Final first"), ("second", "Final second")]),
+    ]);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, view) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &bytes,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .unwrap();
+    let bundle = archive::Bundle::open(&ctx, view).unwrap();
+    let inputs = topology::Inputs::new(
+        &bundle,
+        "partstudios/studio",
+        "synthetic-microversion",
+        &[],
+        &mut super::Report::default(),
+    );
+    assert!(inputs.parts(0).unwrap().is_empty());
+    assert_eq!(inputs.parts(1).unwrap().len(), 2);
+    assert_eq!(inputs.parts(2).unwrap().len(), 2);
+    let bound = part_bodies(&[0], &inputs, &model, 2);
+    assert_eq!(
+        bound[&0],
+        model
+            .ir
+            .geometry
+            .bodies
+            .iter()
+            .map(|body| body.id.clone())
+            .collect::<Vec<_>>()
+    );
 }

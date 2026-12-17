@@ -309,6 +309,31 @@ fn a_sheet_metal_part_measures_its_extrusion() {
     assert_volume(&body, 20.0 * 30.0 * 1.5);
 }
 
+/// Each part is a 20 x 30 x 10 box with a boss of radius 3 and height 5, a
+/// fillet of radius 2 on one upright edge, and a cut 4 deep over the length of
+/// the box. The cut of `T04a` is 4 wide and takes that edge with it; the cut of
+/// `T04b` is 3 wide and stays clear of the edge.
+#[test]
+fn cutting_extrusions_remove_a_full_solid() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::options::BodyForm;
+    let boss = PI * 3.0 * 3.0 * 5.0;
+    let corner = (1.0 - PI / 4.0) * 2.0 * 2.0;
+    for (bytes, cut_width, corner_height) in [(T04A, 4.0, 6.0), (T04B, 3.0, 10.0)] {
+        let result = decode(bytes);
+        let expected = 20.0 * 30.0 * 10.0 + boss - cut_width * 30.0 * 4.0 - corner * corner_height;
+        assert_volume(&measured_body(result.ir()), expected);
+        let mut extrusions = 0;
+        for feature in &result.ir().design.features {
+            if let FeatureOperation::Extrude(extrude) = &feature.definition.operation {
+                assert_eq!(extrude.output.body, Some(BodyForm::Solid));
+                extrusions += 1;
+            }
+        }
+        assert_eq!(extrusions, 3);
+    }
+}
+
 #[test]
 fn a_through_hole_removes_its_cylinder() {
     let body = measured_body(decode(BOX_HOLE).ir());
