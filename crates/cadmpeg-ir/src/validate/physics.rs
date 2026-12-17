@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! References of the physical records.
+//! References of the physical records and the primitive shapes of colliders.
 
 use crate::design::feature::{FeatureOperation, OperationFamily};
 use crate::document::CadIr;
 use crate::index::identities::BorrowedIdentities;
 use crate::physics::solver::SolverTarget;
-use crate::physics::PhysicsTarget;
+use crate::physics::{ColliderShape, PhysicsTarget};
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
 
@@ -130,7 +130,22 @@ fn missing(findings: &mut Vec<Finding>, owner: &str, (kind, target): (&'static s
     );
 }
 
-/// Each physical record names records of the model.
+/// The defect of a primitive collider shape: a capsule axis with no
+/// length, or a box placement that is not a proper rigid motion.
+fn primitive_defect(shape: &ColliderShape) -> Option<&'static str> {
+    match shape {
+        ColliderShape::Capsule { start, end, .. } if start.get() == end.get() => {
+            Some("states a capsule whose axis ends coincide")
+        }
+        ColliderShape::Cuboid { placement, .. } if !placement.is_proper_rigid() => {
+            Some("states a box placement that is not a proper rigid motion")
+        }
+        _ => None,
+    }
+}
+
+/// Each physical record names records of the model, and each primitive
+/// collider shape is usable.
 pub(super) fn check_physics(ir: &CadIr, findings: &mut Vec<Finding>) {
     let model = &ir.model;
     let arenas = Arenas::new(ir);
@@ -165,6 +180,18 @@ pub(super) fn check_physics(ir: &CadIr, findings: &mut Vec<Finding>) {
         .flatten()
         {
             missing(findings, owner, gap);
+        }
+        if let Some(defect) = primitive_defect(&record.shape) {
+            record_finding(
+                findings,
+                Check::GeometricConsistency,
+                Severity::Error,
+                Some(owner),
+                crate::rule!(
+                    "physics.collider-primitive-invalid",
+                    "the primitive collider shape {defect}"
+                ),
+            );
         }
     }
     for record in &model.articulations {

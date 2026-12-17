@@ -949,6 +949,7 @@ pub(super) fn folded(
         *child == source
             || stage.prims.get(*child).is_some_and(|child| {
                 child.custom_data_text(crate::brep::solid::FALLBACK_KEY) == Some(name.as_str())
+                    || crate::schema::physics::is_primitive_collider(child, issues)
             })
     });
     (all_fallbacks

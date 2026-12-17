@@ -1174,6 +1174,8 @@ The layer metadata `kilogramsPerUnit` (double, unauthored value `1`, a positive 
 | `boundingSphere` | the bounding sphere |
 | `meshSimplification` | a mesh with fewer faces |
 
+A `Capsule`, `Sphere`, or `Cube` prim with `PhysicsCollisionAPI` and `uniform token purpose = "guide"` is a primitive collider: contact geometry with nothing to render. Its shape is in the coordinates of the definition of its parent prim: a capsule is the segment of length `height` along `axis` through the prim origin, swept by `radius`; a sphere has `radius`; a cube has edge length `size` along each axis. The prim transform is a rotation, a translation, and a scale. The scale of a capsule or a sphere is uniform; a cube can have a different scale on each axis. A prim whose transform does not meet these rules is read as geometry. The writer writes each primitive collider of an occurrence or a definition as a child prim of the occurrence's or the definition's prim, with a `matrix4d xformOp:transform` and, for a box, `double size = 1` and a `double3 xformOp:scale` of its edge lengths. `physics:collisionEnabled` and the physics material binding are as on other colliders. A primitive collider of a body, or of an occurrence of a shared definition, has no prim to hold it and is reported.
+
 ### 16.4 Joints
 
 A joint prim relates two bodies through `rel physics:body0` and `rel physics:body1`. A relationship with no target is the world. Each target of `physics:body0` and `physics:body1` is the path of a prim of the stage. Each side has a joint frame in the local frame of its body: `point3f physics:localPos0`, `quatf physics:localRot0` (`(real, i, j, k)`), and the same with `1`. The joint constrains the two frames.

@@ -84,3 +84,56 @@ fn a_rigid_body_keeps_its_initial_velocities_and_rest_state() {
     assert_eq!(json["starts_asleep"], true);
     assert_eq!(json::from_value::<RigidBody>(json).unwrap(), body);
 }
+
+#[test]
+fn a_primitive_collider_keeps_its_shape_in_millimetres() {
+    use crate::math::Point3;
+    use crate::transform::Transform;
+    use crate::units::FinitePoint3;
+    let point = |x: f64, y: f64, z: f64| FinitePoint3::new(Point3::new(x, y, z)).unwrap();
+    let radius = PositiveReal::new(4.0).unwrap();
+    for shape in [
+        ColliderShape::Capsule {
+            start: point(0.0, 0.0, 0.0),
+            end: point(0.0, 0.0, 30.0),
+            radius,
+        },
+        ColliderShape::Sphere {
+            center: point(1.0, 2.0, 3.0),
+            radius,
+        },
+        ColliderShape::Cuboid {
+            placement: Transform::identity(),
+            size: [10.0, 20.0, 30.0].map(|value| PositiveReal::new(value).unwrap()),
+        },
+    ] {
+        assert!(shape.is_primitive());
+        let collider = Collider {
+            id: ColliderId::mint("test:model:collider#0").unwrap(),
+            target: PhysicsTarget::Occurrence {
+                occurrence: OccurrenceId::mint("test:model:occurrence#0").unwrap(),
+            }
+            .into(),
+            shape,
+            enabled: true,
+            material: None,
+        };
+        let json = json::to_value(&collider).unwrap();
+        assert_eq!(json::from_value::<Collider>(json).unwrap(), collider);
+    }
+    assert!(!ColliderShape::BoundingSphere.is_primitive());
+}
+
+#[test]
+fn a_primitive_collider_with_a_zero_radius_is_refused() {
+    use crate::math::Point3;
+    use crate::units::FinitePoint3;
+    let sphere = ColliderShape::Sphere {
+        center: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        radius: PositiveReal::new(1.0).unwrap(),
+    };
+    let mut json = json::to_value(&sphere).unwrap();
+    assert!(json::from_value::<ColliderShape>(json.clone()).is_ok());
+    json["radius"] = cadmpeg_core::json!(0.0);
+    assert!(json::from_value::<ColliderShape>(json).is_err());
+}

@@ -6668,7 +6668,7 @@
           "$ref": "#/$defs/ColliderId"
         },
         "target": {
-          "description": "The geometry: a body, or the bodies of an occurrence or a definition.",
+          "description": "The geometry: a body, or the bodies of an occurrence or a definition.\nFor a primitive shape, the entity whose coordinates state the shape\nand that the shape moves with.",
           "$ref": "#/$defs/PhysicsTargetInstanceTarget"
         },
         "shape": {
@@ -6697,7 +6697,7 @@
       "$ref": "#/$defs/Identity"
     },
     "ColliderShape": {
-      "description": "The shape a collider gives its target's geometry.",
+      "description": "The shape a collider gives its target's geometry, or a primitive shape\nstated in the target's coordinates in place of its geometry.",
       "oneOf": [
         {
           "description": "The geometry itself.",
@@ -6800,6 +6800,88 @@
           "required": [
             "kind",
             "name"
+          ]
+        },
+        {
+          "description": "The points within `radius` of the segment from `start` to `end`.\nThe two points are distinct.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "capsule"
+            },
+            "start": {
+              "description": "One end of the axis segment, in millimetres.",
+              "$ref": "#/$defs/FinitePoint3"
+            },
+            "end": {
+              "description": "The other end of the axis segment, in millimetres.",
+              "$ref": "#/$defs/FinitePoint3"
+            },
+            "radius": {
+              "description": "Radius in millimetres.",
+              "$ref": "#/$defs/PositiveReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "start",
+            "end",
+            "radius"
+          ]
+        },
+        {
+          "description": "The points within `radius` of `center`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sphere"
+            },
+            "center": {
+              "description": "Center in millimetres.",
+              "$ref": "#/$defs/FinitePoint3"
+            },
+            "radius": {
+              "description": "Radius in millimetres.",
+              "$ref": "#/$defs/PositiveReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "center",
+            "radius"
+          ]
+        },
+        {
+          "description": "A box with its center at the origin of `placement` and its edges\nalong the axes of `placement`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "cuboid"
+            },
+            "placement": {
+              "description": "Rigid placement of the box frame in the target's coordinates,\nwith its translation in millimetres.",
+              "$ref": "#/$defs/Transform"
+            },
+            "size": {
+              "description": "Edge lengths along the x, y, and z axes of the box frame, in\nmillimetres.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PositiveReal"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "placement",
+            "size"
           ]
         }
       ]

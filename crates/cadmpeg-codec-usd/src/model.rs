@@ -653,6 +653,11 @@ impl Builder<'_, '_, '_, '_> {
                 }
             }
         }
+        if let Some(owner) = owner {
+            if self.primitive_collider(prim, owner, &placement)? {
+                return Ok(false);
+            }
+        }
         let definition = self.definition_key(prim);
         let visibility = crate::schema::token(prim, "visibility", &mut self.issues);
         let purpose = crate::schema::token(prim, "purpose", &mut self.issues);
@@ -722,8 +727,12 @@ impl Builder<'_, '_, '_, '_> {
             self.admit("usd_occurrence")?;
         }
         for child in prim.children.clone() {
-            if folded {
-                break;
+            if folded
+                && !stage.prims.get(child).is_some_and(|child| {
+                    crate::schema::physics::is_primitive_collider(child, &mut self.issues)
+                })
+            {
+                continue;
             }
             self.prim(child, Some(&definition), &world)?;
         }

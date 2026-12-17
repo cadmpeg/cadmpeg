@@ -76,3 +76,64 @@ fn a_solver_setting_names_a_joint_feature() {
         ],
     );
 }
+
+#[test]
+fn a_primitive_collider_has_a_capsule_axis_and_a_rigid_box_placement() {
+    use crate::math::Point3;
+    use crate::scalar::PositiveReal;
+    use crate::transform::Transform;
+    use crate::units::FinitePoint3;
+    let mut ir = unit_cube().expect("valid unit cube fixture");
+    let body = ir.geometry.bodies[0].id.clone();
+    let point = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();
+    let radius = PositiveReal::new(1.0).unwrap();
+    let scaled = Transform::affine([
+        [2.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .unwrap();
+    let size = [PositiveReal::new(1.0).unwrap(); 3];
+    for (key, shape) in [
+        (
+            "capsule",
+            ColliderShape::Capsule {
+                start: point,
+                end: point,
+                radius,
+            },
+        ),
+        (
+            "cuboid",
+            ColliderShape::Cuboid {
+                placement: scaled,
+                size,
+            },
+        ),
+        (
+            "valid",
+            ColliderShape::Cuboid {
+                placement: Transform::identity(),
+                size,
+            },
+        ),
+    ] {
+        ir.model.colliders.push(Collider {
+            id: ColliderId::mint(format!("test:model:collider#{key}")).unwrap(),
+            target: PhysicsTarget::Body { body: body.clone() }.into(),
+            shape,
+            enabled: true,
+            material: None,
+        });
+    }
+    let findings: Vec<_> = validate_neutral(&ir)
+        .expect("validate the neutral model")
+        .findings
+        .into_iter()
+        .filter(|finding| finding.rule.as_str() == "physics.collider-primitive-invalid")
+        .map(|finding| (finding.entity.unwrap_or_default(), finding.message))
+        .collect();
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert!(findings[0].0.ends_with("#capsule"), "{findings:?}");
+    assert!(findings[1].0.ends_with("#cuboid"), "{findings:?}");
+}

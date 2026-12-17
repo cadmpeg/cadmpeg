@@ -5,6 +5,8 @@
 //! angles from degrees to radians. At design depth each joint is a design
 //! `Joint` feature on the joint's local frames (`crate::joint`).
 
+mod primitive;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeDepth;

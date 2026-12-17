@@ -5595,7 +5595,12 @@ pub struct Collider {
     pub enabled: bool,
     pub material: Option<PhysicalMaterialId>,
 }
-pub enum ColliderShape { Exact, ConvexHull, ConvexDecomposition, BoundingBox, BoundingSphere, Simplified, Native { name: String } }
+pub enum ColliderShape {
+    Exact, ConvexHull, ConvexDecomposition, BoundingBox, BoundingSphere, Simplified, Native { name: String },
+    Capsule { start: FinitePoint3, end: FinitePoint3, radius: PositiveReal },
+    Sphere { center: FinitePoint3, radius: PositiveReal },
+    Cuboid { placement: Transform, size: [PositiveReal; 3] },
+}
 pub struct Articulation { pub id: ArticulationId, pub root: InstanceTarget<PhysicsTarget> }
 pub struct PhysicsScene {
     pub id: PhysicsSceneId,
@@ -5629,7 +5634,7 @@ pub enum SolverValue {
 
 - A material holds the bulk and contact properties of a substance: its density, its static and dynamic friction, and its restitution. Densities are kilograms per cubic millimetre (§2.3).
 - Mass properties describe one target: its mass, its density, its centre of mass in the target's coordinates, its principal moments of inertia with the frame of their axes, and its material. A stated mass takes precedence over a density, and a density over the material's. The base material of a definition or body (§5.11) is the `material` of the mass-properties record that targets it. A source's stored mass and centre of mass (a SolidWorks part's) are `MassProperties`; its stored volume is a declared measure (below).
-- A rigid body is a target that a simulation moves as one: `kinematic` moves it only by its animated placement, `enabled` includes it, and its initial velocities are in the coordinates its target's placement maps into; `starts_asleep` holds it at rest until a contact or a force wakes it. A collider is the contact geometry of a target, with its shape and its contact material; `BoundingBox` is a box fitted to the target's geometry (UsdPhysics `boundingCube`: "An optimally fitting box collider is computed around the mesh", `schema.usda`). An articulation names the root of a tree of rigid bodies that joints connect and a simulation solves as one system. A scene states the gravity on its rigid bodies: its direction, against the up axis where `None`, and its magnitude, standard gravity where `None`.
+- A rigid body is a target that a simulation moves as one: `kinematic` moves it only by its animated placement, `enabled` includes it, and its initial velocities are in the coordinates its target's placement maps into; `starts_asleep` holds it at rest until a contact or a force wakes it. A collider is the contact geometry of a target, with its shape and its contact material; `BoundingBox` is a box fitted to the target's geometry (UsdPhysics `boundingCube`: "An optimally fitting box collider is computed around the mesh", `schema.usda`). `Capsule`, `Sphere`, and `Cuboid` are primitive shapes in the target's coordinates, in millimetres, in place of the target's geometry: a capsule is the points within `radius` of the segment from `start` to `end`, which are distinct points; a cuboid has its center at the origin of `placement`, a proper rigid motion, and edge lengths `size` along the axes of `placement`. An articulation names the root of a tree of rigid bodies that joints connect and a simulation solves as one system. A scene states the gravity on its rigid bodies: its direction, against the up axis where `None`, and its magnitude, standard gravity where `None`.
 - Solver settings hold the properties that one solver schema (`physx`, with an instance name where the schema applies more than once, as in `PhysxLimitAPI:angular`) states for one target, by schema name: one engine's settings, with no neutral home by scope (Rule N case (c)). A `Real` or `Reals` value is in canonical units of its `dimension`, a `Quantity` (§5.12). A solver setting that targets a joint names the `FeatureId` of a `Joint` feature (`SolverTarget::Joint`); `JointId` and the `assembly_joints` arena do not exist (D30).
 
 **Assets and declared measures.**
