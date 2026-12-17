@@ -83,7 +83,7 @@ pub(super) fn read_states_compact(
     };
     let mut spans = Vec::with_capacity(offsets.len());
     let mut committed = 0;
-    if workers > 1 && offsets.len() >= 16 && bytes.len() >= 4 << 20 {
+    if workers > 1 && offsets.len() >= 16 && bytes.len() >= 256 << 10 {
         let indices = (0..offsets.len()).collect::<Vec<_>>();
         for fork in ctx.fork_each(workers, &indices, |local, ordinal| {
             read(local, ordinal).ok()
