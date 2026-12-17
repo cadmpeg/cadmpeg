@@ -378,3 +378,38 @@ fn a_chart_spine_is_evaluated_at_a_stored_point_first() {
     };
     assert_eq!(super::spine_stations(&spine), Some([1.0, 2.0]));
 }
+
+#[test]
+fn an_offset_resolves_a_spun_support_that_follows_it() {
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+    let mut builder = XtNodes::new();
+    builder
+        .line(9, [0.005, 0.002, 0.003], [0.0, 0.0, 1.0])
+        .offset_surface(4, 5, 0.001)
+        .spun_surface(5, 9, [0.001, 0.002, 0.003], [0.0, 0.0, 1.0]);
+    let bytes = carrier_partition(builder.stream_body());
+    let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let mut ir = CadIr::empty();
+    assert!(super::construction_surface(
+        &ctx,
+        CarrierSource {
+            nodes: &nodes,
+            stream: 0
+        },
+        &mut ir,
+        &mut Emitted::default(),
+        4,
+        0,
+        &mut Vec::new()
+    )
+    .unwrap());
+    assert!(ir
+        .geometry
+        .surfaces
+        .iter()
+        .any(|surface| surface.id == super::surface_id(0, 5)));
+}

@@ -1,4 +1,5 @@
 use super::*;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 
 const TOLERANCE: f64 = 1.0e-12;
 
@@ -304,15 +305,41 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
         entities: &entities,
         stated: &read,
     };
+    let key = cadmpeg_ir::codec_name!("sldprt:retained_setting");
+    let value = NativeOption::Text(Dimension::Literal(NonBlankString::new("stored").unwrap()));
+    let FeatureOperation::Native {
+        native_options,
+        source_settings,
+        ..
+    } = &mut timeline.features[edge].definition.operation
+    else {
+        panic!("native flange")
+    };
+    native_options.insert(key.clone(), value.clone());
+    source_settings.insert(key.clone(), value.clone());
     let typed = project(&mut timeline.features, &brep, &inputs);
     assert!(typed.unprojected.is_empty(), "{:?}", typed.unprojected);
 
+    assert_eq!(typed.notes.len(), 1);
+    assert_eq!(
+        typed.notes[0].code,
+        SldprtLossCode::DesignSheetFlangeReliefUnread.kind()
+    );
+    assert_eq!(
+        timeline.features[edge].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
     let FeatureOperation::SheetMetal(sheet) = &timeline.features[edge].definition.operation else {
         panic!("sheet metal")
     };
+    assert_eq!(sheet.native_options.get(&key), Some(&value));
+    assert_eq!(sheet.source_settings.get(&key), Some(&value));
     let SheetMetalKind::Flange(flange) = &sheet.kind else {
         panic!("flange")
     };
+    assert!(flange.bend.relief.is_none());
+    assert_eq!(flange.position, Some(BendPosition::MaterialInside));
+    assert_eq!(flange.height_datum, Some(HeightDatum::OuterSharp));
     let Picks::Named(picks) = &flange.edges.picks else {
         panic!("named edge")
     };
@@ -338,4 +365,26 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
     let on_ring =
         (0..ring.len()).any(|index| ring[index] == start && ring[(index + 1) % ring.len()] == end);
     assert!(on_ring, "{start:?} {end:?} is no edge of {ring:?}");
+}
+
+#[test]
+fn localized_bookkeeping_kinds_leave_the_sheet_unchanged() {
+    for (kind, unchanged) in [
+        ("sldprt:Blech", true),
+        ("sldprt:Abwicklung", true),
+        ("sldprt:Skizzen-Transformation", true),
+        ("sldprt:Zuschnittslistenelement", true),
+        ("sldprt:Kante-Lasche", false),
+        ("sldprt:Blechkantenrand", false),
+        ("sldprt:Ecke brechen", false),
+    ] {
+        let feature: Feature = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "id": "sldprt:model:feature#900:7",
+            "definition": {"operation": {"kind": "native", "value": {
+                "kind": kind, "native_options": {}, "source_settings": {}
+            }}}
+        }))
+        .unwrap();
+        assert_eq!(leaves_sheet(&feature), unchanged, "{kind}");
+    }
 }
