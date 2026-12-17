@@ -6,9 +6,7 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::{test_support, SolidEdgeCodec};
 
-use super::{assert_geometry_valid, charged, decode_partition};
-
-const EPS_RING_VERTEX_MM: f64 = 1.0e-9;
+use super::{assert_geometry_valid, charged, decode_partition, EPS_RING_VERTEX_MM};
 
 /// A fin names an edge node that the partition does not hold. The loop is
 /// unreadable in a partition whose node framing ends at its terminator, and
