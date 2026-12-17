@@ -102,9 +102,8 @@ impl Out {
         if !self.fillet_radii.is_empty() {
             notes.push(
                 SldprtLossCode::DesignFilletRadiusFromRemaining.note(format!(
-                    "{} fillets name no `D1` among their dimensions, so the one dimension that is \
-                 not the conic ratio states the radius: {}",
-                    self.fillet_radii.len(),
+                    "fillets that name no `D1` among their dimensions: the one dimension that is \
+                     not the conic ratio states the radius: {}",
                     listed(
                         self.fillet_radii
                             .iter()
