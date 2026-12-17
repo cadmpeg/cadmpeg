@@ -1514,7 +1514,8 @@ UTF-16 text. The neutral factor is the K-factor: the distance of the neutral
 surface from the inside of a bend, as a fraction of the thickness.
 
 The decoder states a positive relief width as the relief width of the rule and
-a positive relief length as its relief depth. A relief width or a relief length
+a positive relief length as its relief depth, because the relief length is the
+extent of the notch across the edge (§15.3). A relief width or a relief length
 of zero has no field in the relief of the IR. The decoder keeps it as a native
 option of the rule and adds `sheet-metal.relief-unstated`.
 
