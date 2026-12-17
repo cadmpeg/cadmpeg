@@ -254,7 +254,7 @@ pub(crate) fn reached(
     bodies: &[BodyId],
 ) -> Result<BTreeSet<String>, EditError> {
     Ok(reach(topology, bodies)?
-        .held
+        .held_ids()
         .into_iter()
         .map(str::to_owned)
         .collect())
@@ -325,7 +325,8 @@ pub(super) fn reach_counted<'t>(
         return Ok((HashSet::default(), 0));
     }
     let reached = reach(topology, bodies)?;
-    Ok((reached.held, reached.hashed))
+    let hashed = reached.hashed;
+    Ok((reached.into_held(), hashed))
 }
 
 /// [`reach`], reading the names of `block` records in each task.
@@ -335,11 +336,10 @@ fn reach_in_blocks<'t>(
     block: usize,
 ) -> Result<Reach<'t>, EditError> {
     struct Indexed<'t> {
-        id: &'t str,
         record: &'t (dyn Reaching + Sync),
         parent: Option<&'t str>,
     }
-    let mut count = 0;
+    let mut count = 0usize;
     macro_rules! count {
         ($($field:ident $arm:ident),*) => {
             $(count += topology.$field.len();)*
@@ -347,57 +347,92 @@ fn reach_in_blocks<'t>(
     }
     topology_arenas!(count);
     if bodies.is_empty() {
-        return Ok(Reach {
-            whole: count == 0,
-            held: HashSet::default(),
-            hashed: 0,
-        });
+        return Ok(Reach::empty(count == 0));
+    }
+    if !matches!(u32::try_from(count), Ok(n) if n < u32::MAX) {
+        return Err(malformed("topology exceeds dense index capacity"));
     }
     let mut hashed = 0_usize;
-    let mut slots: HashMap<&str, usize, FastBuildHasher> =
+    let mut slots: HashMap<&'t str, u32, FastBuildHasher> =
         HashMap::with_capacity_and_hasher(count, FastBuildHasher::default());
     let mut indexed: Vec<Indexed<'t>> = Vec::with_capacity(count);
+    let mut ids: Vec<&'t str> = Vec::with_capacity(count);
+    let mut record_slots: Vec<u32> = Vec::with_capacity(count);
     // The parent pointers of records that a later record of the same id
     // replaced in `slots`.
-    let mut replaced: HashSet<(&str, &str), FastBuildHasher> = HashSet::default();
-    let mut index = |id: &'t str, record: &'t (dyn Reaching + Sync)| {
+    let mut replaced_raw: Vec<(u32, &'t str)> = Vec::new();
+    let mut index = |id: &'t str, record: &'t (dyn Reaching + Sync)| -> Result<(), EditError> {
         hashed += 1;
         let entry = Indexed {
-            id,
             record,
             parent: record.parent(),
         };
-        match slots.entry(id) {
-            std::collections::hash_map::Entry::Occupied(slot) => {
-                let old = std::mem::replace(&mut indexed[*slot.get()], entry);
-                if let Some(old) = old.parent {
-                    replaced.insert((id, old));
+        let slot = match slots.entry(id) {
+            std::collections::hash_map::Entry::Occupied(existing) => {
+                let slot = *existing.get();
+                let idx =
+                    usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
+                let old = std::mem::replace(&mut indexed[idx], entry);
+                if let Some(old_parent) = old.parent {
+                    replaced_raw.push((slot, old_parent));
                 }
+                slot
             }
-            std::collections::hash_map::Entry::Vacant(slot) => {
-                slot.insert(indexed.len());
+            std::collections::hash_map::Entry::Vacant(vacant) => {
+                let slot = u32::try_from(indexed.len())
+                    .map_err(|_| malformed("topology exceeds dense index capacity"))?;
+                vacant.insert(slot);
+                ids.push(id);
                 indexed.push(entry);
+                slot
             }
-        }
+        };
+        record_slots.push(slot);
+        Ok(())
     };
     macro_rules! index {
         ($($field:ident $arm:ident),*) => {
             $(for record in &topology.$field {
-                index(record.record_identity(), record);
+                index(record.record_identity(), record)?;
             })*
         };
     }
     topology_arenas!(index);
-    let mut children: HashMap<&str, Vec<&str>, FastBuildHasher> =
-        HashMap::with_capacity_and_hasher(count / 2, FastBuildHasher::default());
+    let num_slots = indexed.len();
+    let mut replaced: HashSet<(u32, u32), FastBuildHasher> = HashSet::default();
+    if !replaced_raw.is_empty() {
+        replaced.reserve(replaced_raw.len());
+        for (slot, old_parent) in replaced_raw {
+            if let Some(&parent_slot) = slots.get(old_parent) {
+                replaced.insert((slot, parent_slot));
+            }
+        }
+    }
+
+    let child_total = topology.regions.len()
+        + topology.shells.len()
+        + topology.faces.len()
+        + topology.loops.len()
+        + topology.coedges.len();
+    let mut head: Vec<u32> = std::iter::repeat_n(u32::MAX, num_slots).collect();
+    let mut next = Vec::with_capacity(child_total);
+    let mut child_slots = Vec::with_capacity(child_total);
+    let mut record_cursor = topology.bodies.len();
     macro_rules! adopt {
         ($arena:ident, $parent:ident) => {
             for record in &topology.$arena {
-                hashed += 2;
-                children
-                    .entry(record.$parent.as_str())
-                    .or_default()
-                    .push(record.id.as_str());
+                let c_slot = record_slots[record_cursor];
+                record_cursor += 1;
+                hashed += 1;
+                if let Some(&p_slot) = slots.get(record.$parent.as_str()) {
+                    let p_idx = usize::try_from(p_slot)
+                        .map_err(|_| malformed("dense index out of range"))?;
+                    let edge_idx = u32::try_from(child_slots.len())
+                        .map_err(|_| malformed("topology exceeds dense index capacity"))?;
+                    child_slots.push(c_slot);
+                    next.push(head[p_idx]);
+                    head[p_idx] = edge_idx;
+                }
             }
         };
     }
@@ -406,20 +441,30 @@ fn reach_in_blocks<'t>(
     adopt!(faces, shell);
     adopt!(loops, face);
     adopt!(coedges, owner_loop);
-    let blocks = indexed.chunks(block).collect::<Vec<_>>();
-    let named = |block: &[Indexed<'t>]| -> Named<'t> {
+
+    let blocks = indexed
+        .chunks(block)
+        .enumerate()
+        .map(|(chunk_idx, slice)| (chunk_idx * block, slice))
+        .collect::<Vec<_>>();
+    let named = |(block_start, slice): (usize, &[Indexed<'t>])| -> Named {
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let policy = cadmpeg_core::decode::DecodePolicy::default();
         let session = || DecodeContext::from_root_bytes(&[], &arena, &policy).map(|(ctx, _)| ctx);
         let mut ctx = session()?;
-        let mut ends = Vec::with_capacity(block.len());
+        let mut ends = Vec::with_capacity(slice.len());
         let mut names = Vec::new();
         let mut failed = Vec::new();
-        for (at, Indexed { id, record, parent }) in block.iter().enumerate() {
+        for (at, Indexed { record, parent }) in slice.iter().enumerate() {
+            let my_slot = cadmpeg_core::decode::id_from_index(block_start + at)
+                .ok_or_else(|| CodecError::malformed("dense index exceeds u32"))?;
             let visited = record.names(&ctx, &mut |text| {
-                if let Some((&named, _)) = slots.get_key_value(text) {
-                    if *parent != Some(named) && !replaced.contains(&(*id, named)) {
-                        names.push(named);
+                if *parent == Some(text) {
+                    return Ok(());
+                }
+                if let Some(&named_slot) = slots.get(text) {
+                    if replaced.is_empty() || !replaced.contains(&(my_slot, named_slot)) {
+                        names.push(named_slot);
                     }
                 }
                 Ok(())
@@ -449,35 +494,48 @@ fn reach_in_blocks<'t>(
         .chain(ordered.parallel)
         .collect::<Result<Vec<_>, _>>()
         .map_err(malformed)?;
-    let mut held = HashSet::with_capacity_and_hasher(count, FastBuildHasher::default());
-    let mut stack: Vec<&str> = bodies
-        .iter()
-        .filter_map(|body| {
-            hashed += 1;
-            slots.get_key_value(body.as_str()).map(|(id, _)| *id)
-        })
-        .collect();
-    while let Some(id) = stack.pop() {
+
+    let word_count = num_slots.div_ceil(64);
+    let mut visited: Vec<u64> = std::iter::repeat_n(0_u64, word_count).collect();
+    let mut stack: Vec<u32> = Vec::with_capacity(bodies.len());
+    for body in bodies {
         hashed += 1;
-        if !held.insert(id) {
+        if let Some(&slot) = slots.get(body.as_str()) {
+            stack.push(slot);
+        }
+    }
+    let mut reached_count = 0_usize;
+    while let Some(slot) = stack.pop() {
+        let idx = usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
+        let word = idx >> 6;
+        let mask = 1_u64 << (idx & 63);
+        if (visited[word] & mask) != 0 {
             continue;
         }
-        hashed += 1;
-        if let Some(items) = children.get(id) {
-            stack.extend(items);
+        visited[word] |= mask;
+        reached_count += 1;
+        let blk = &named[idx / block];
+        let at = idx % block;
+        if !blk.failed.is_empty() {
+            if let Some((_, error)) = blk.failed.iter().find(|(failed, _)| *failed == at) {
+                return Err(malformed(error));
+            }
         }
-        hashed += 1;
-        let slot = slots[id];
-        let (names, at) = (&named[slot / block], slot % block);
-        if let Some((_, error)) = names.failed.iter().find(|(failed, _)| *failed == at) {
-            return Err(malformed(error));
+        let mut edge = head[idx];
+        while edge != u32::MAX {
+            let e_idx = usize::try_from(edge).map_err(|_| malformed("dense index out of range"))?;
+            stack.push(child_slots[e_idx]);
+            edge = next[e_idx];
         }
-        let start = at.checked_sub(1).map_or(0, |before| names.ends[before]);
-        stack.extend(&names.names[start..names.ends[at]]);
+        let start = at.checked_sub(1).map_or(0, |before| blk.ends[before]);
+        stack.extend_from_slice(&blk.names[start..blk.ends[at]]);
     }
     Ok(Reach {
-        whole: held.len() == slots.len(),
-        held,
+        slots,
+        ids,
+        record_slots,
+        visited,
+        whole: reached_count == num_slots,
         hashed,
     })
 }
@@ -488,21 +546,139 @@ const REACH_BLOCK: usize = 512;
 /// The ids each record of one block of the reach index names, in record
 /// order: the names of record `at` end at `ends[at]`. `failed` holds the
 /// records whose names could not be read.
-struct NamedBlock<'t> {
+struct NamedBlock {
     ends: Vec<usize>,
-    names: Vec<&'t str>,
+    names: Vec<u32>,
     failed: Vec<(usize, CodecError)>,
 }
 
-type Named<'t> = Result<NamedBlock<'t>, CodecError>;
+type Named = Result<NamedBlock, CodecError>;
 
 /// The ids some bodies reach.
 struct Reach<'t> {
-    held: HashSet<&'t str, FastBuildHasher>,
+    slots: HashMap<&'t str, u32, FastBuildHasher>,
+    ids: Vec<&'t str>,
+    record_slots: Vec<u32>,
+    visited: Vec<u64>,
     /// Whether every id of the topology is reached.
     whole: bool,
     /// Number of identity hashes performed during the walk.
     hashed: usize,
+}
+
+impl<'t> Reach<'t> {
+    fn empty(whole: bool) -> Self {
+        Self {
+            slots: HashMap::default(),
+            ids: Vec::new(),
+            record_slots: Vec::new(),
+            visited: Vec::new(),
+            whole,
+            hashed: 0,
+        }
+    }
+
+    fn is_slot_reached(&self, slot: u32) -> bool {
+        let Ok(idx) = usize::try_from(slot) else {
+            return false;
+        };
+        let word = idx >> 6;
+        self.visited
+            .get(word)
+            .is_some_and(|bits| ((bits >> (idx & 63)) & 1) != 0)
+    }
+
+    fn contains(&self, id: &str) -> bool {
+        if self.slots.is_empty() {
+            return false;
+        }
+        if self.whole {
+            return self.slots.contains_key(id);
+        }
+        self.slots
+            .get(id)
+            .is_some_and(|&slot| self.is_slot_reached(slot))
+    }
+
+    fn select_topology(&self, topology: &Topology) -> Topology {
+        if self.slots.is_empty() {
+            return Topology::default();
+        }
+        if self.whole {
+            return topology.clone();
+        }
+        let mut selected = Topology::default();
+        let mut offset = 0usize;
+        macro_rules! copy {
+            ($($field:ident $arm:ident),*) => {
+                $(
+                    let len = topology.$field.len();
+                    let Some(arena_slots) = self.record_slots.get(offset..offset + len) else {
+                        return selected;
+                    };
+                    offset += len;
+                    selected.$field = topology.$field
+                        .iter()
+                        .zip(arena_slots)
+                        .filter_map(|(record, &slot)| self.is_slot_reached(slot).then(|| record.clone()))
+                        .collect();
+                )*
+            };
+        }
+        topology_arenas!(copy);
+        if offset != self.record_slots.len() {
+            return selected;
+        }
+        selected
+    }
+
+    fn held_ids(&self) -> Vec<&'t str> {
+        if self.slots.is_empty() {
+            return Vec::new();
+        }
+        if self.whole {
+            return self.ids.clone();
+        }
+        let mut out = Vec::new();
+        for (word_idx, &word) in self.visited.iter().enumerate() {
+            let mut bits = word;
+            while bits != 0 {
+                let tz = usize::try_from(bits.trailing_zeros()).unwrap_or(0);
+                let idx = (word_idx << 6) + tz;
+                if let Some(&id) = self.ids.get(idx) {
+                    out.push(id);
+                }
+                bits &= bits - 1;
+            }
+        }
+        out
+    }
+
+    fn into_held(self) -> HashSet<&'t str, FastBuildHasher> {
+        if self.slots.is_empty() {
+            return HashSet::default();
+        }
+        let mut held =
+            HashSet::with_capacity_and_hasher(self.ids.len(), FastBuildHasher::default());
+        if self.whole {
+            for id in self.ids {
+                held.insert(id);
+            }
+            return held;
+        }
+        for (word_idx, &word) in self.visited.iter().enumerate() {
+            let mut bits = word;
+            while bits != 0 {
+                let tz = usize::try_from(bits.trailing_zeros()).unwrap_or(0);
+                let idx = (word_idx << 6) + tz;
+                if let Some(&id) = self.ids.get(idx) {
+                    held.insert(id);
+                }
+                bits &= bits - 1;
+            }
+        }
+        held
+    }
 }
 
 /// A state as records and maps.
@@ -698,15 +874,11 @@ impl CadIr {
         scope: &ProductDefinitionId,
         current: &CurrentState,
     ) -> Result<(Cow<'_, Topology>, State), EditError> {
-        let Reach {
-            held: reached,
-            whole,
-            ..
-        } = reach(&self.geometry, &current.bodies)?;
-        let records = if whole {
+        let reached = reach(&self.geometry, &current.bodies)?;
+        let records = if reached.whole {
             Cow::Borrowed(&self.geometry)
         } else {
-            Cow::Owned(select_where(&self.geometry, |id| reached.contains(id)))
+            Cow::Owned(reached.select_topology(&self.geometry))
         };
         let names = self
             .design

@@ -304,7 +304,7 @@ pub(crate) mod dimension_older_402 {
 
 /// Byte offsets for the `hole_prop_data` record.
 ///
-/// Spec §7.2. Record length 80 B.
+/// Spec §7.2. Record length 100 B.
 pub(crate) mod hole_prop_data {
     /// Offset of `hole_type` (`u32`, little-endian). Spec §7.2.
     pub(crate) const HOLE_TYPE: usize = 8;
@@ -318,6 +318,8 @@ pub(crate) mod hole_prop_data {
     pub(crate) const SINK_ANGLE: usize = 36;
     /// Offset of `depth` (`f64`, little-endian). Spec §7.2.
     pub(crate) const DEPTH: usize = 72;
+    /// Offset of `thread_depth` (`f64`, little-endian). Spec §7.2.
+    pub(crate) const THREAD_DEPTH: usize = 92;
 }
 
 /// Byte offsets for the `hole_2d` record.
@@ -328,6 +330,18 @@ pub(crate) mod hole_2d {
     pub(crate) const X: usize = 8;
     /// Offset of `y` (`f64`, little-endian). Spec §7.2.
     pub(crate) const Y: usize = 16;
+}
+
+/// Byte offsets for the `hole_thread` record.
+///
+/// Spec §7.2. Record length 1073 B.
+pub(crate) mod hole_thread {
+    /// Offset of `minor_diameter` (`f64`, little-endian). Spec §7.2.
+    pub(crate) const MINOR_DIAMETER: usize = 1053;
+    /// Offset of `major_diameter` (`f64`, little-endian). Spec §7.2.
+    pub(crate) const MAJOR_DIAMETER: usize = 1061;
+    /// Offset of `designation_length` (`u32`, little-endian). Spec §7.2.
+    pub(crate) const DESIGNATION_LENGTH: usize = 1069;
 }
 
 /// Byte offsets for the `ref_axis` record.
@@ -356,14 +370,12 @@ pub(crate) mod pattern_group {
 
 /// Byte offsets for the `mirror_group` record.
 ///
-/// Spec §8.2. Record length 333 B.
+/// Spec §8.2. Record length 329 B.
 pub(crate) mod mirror_group {
     /// Offset of `seed_count` (`u32`, little-endian). Spec §8.2.
     pub(crate) const SEED_COUNT: usize = 92;
     /// Offset of `first_seed` (`u32`, little-endian). Spec §8.2.
     pub(crate) const FIRST_SEED: usize = 96;
-    /// Offset of `plane` (`u32`, little-endian). Spec §8.2.
-    pub(crate) const PLANE: usize = 329;
 }
 
 /// Byte offsets for the `reference_plane` record.
@@ -837,4 +849,55 @@ pub(crate) mod sheet_short_name_prefix {
 pub(crate) mod sheet_long_name_prefix {
     /// Offset of `name_count` (`u32`, little-endian). Spec §14.2.
     pub(crate) const NAME_COUNT: usize = 75;
+}
+
+/// Byte offsets for the `drawing_view_header` record.
+///
+/// Spec §14.4. Record length 34 B.
+pub(crate) mod drawing_view_header {
+    /// Record length in bytes. Spec §14.4.
+    pub(crate) const LEN: usize = 34;
+    /// Offset of `kind` (`u8`). Spec §14.4.
+    pub(crate) const KIND: usize = 1;
+    /// Offset of `related_kind` (`u32`, little-endian). Spec §14.4.
+    pub(crate) const RELATED_KIND: usize = 9;
+    /// Offset of `label_bytes` (`u32`, little-endian). Spec §14.4.
+    pub(crate) const LABEL_BYTES: usize = 30;
+}
+
+/// Byte offsets for the `drawing_view_numeric` record.
+///
+/// Spec §14.4. Record length 104 B.
+///
+/// ```text
+/// Offsets are relative to the numeric base after the two counted UTF-16LE strings and four unresolved bytes.
+/// ```
+pub(crate) mod drawing_view_numeric {
+    /// Record length in bytes. Spec §14.4.
+    pub(crate) const LEN: usize = 104;
+    /// Offset of `diagonal_x` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const DIAGONAL_X: usize = 0;
+    /// Offset of `diagonal_y` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const DIAGONAL_Y: usize = 32;
+    /// Offset of `diagonal_z` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const DIAGONAL_Z: usize = 64;
+    /// Offset of `x` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const X: usize = 72;
+    /// Offset of `y` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const Y: usize = 80;
+    /// Offset of `scale` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const SCALE: usize = 96;
+}
+
+/// Byte offsets for the `drawing_view_orientation` record.
+///
+/// Spec §14.4. Record length 373 B.
+pub(crate) mod drawing_view_orientation {
+    /// Record length in bytes. Spec §14.4.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 373;
+    /// Offset of `numeric_base` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const NUMERIC_BASE: usize = 50;
+    /// Offset of `rotation` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const ROTATION: usize = 365;
 }

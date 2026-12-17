@@ -406,50 +406,86 @@ impl Arena {
         graph: &mut Graph,
         rows: &[T],
         origins: Option<&[u32]>,
+        added: &mut Vec<Link>,
     ) -> Result<Matches, CodecError> {
         let mismatch = || CodecError::malformed("an F3D state row names no row of the last state");
         if origins.is_some_and(|origins| origins.len() != rows.len()) {
             return Err(mismatch());
         }
+        if let Some(origins) = origins {
+            if origins.len() == self.keys.len()
+                && origins
+                    .iter()
+                    .enumerate()
+                    .all(|(at, &origin)| usize::try_from(origin).ok() == Some(at))
+            {
+                return Ok(Matches {
+                    keys: self.keys.clone(),
+                    edges: self.edges.clone(),
+                    ends: self.ends.clone(),
+                    equal: (0..rows.len()).collect(),
+                    subsets: self.subsets.clone(),
+                });
+            }
+        }
         let too_many = || CodecError::malformed("an F3D retention graph holds too many edges");
         let mut keys = Vec::with_capacity(rows.len());
         let mut edges = Vec::with_capacity(self.edges.len());
         let mut ends = Vec::with_capacity(rows.len());
-        let mut added = Vec::new();
         let mut equal = Vec::with_capacity(rows.len());
         let mut subsets = Vec::with_capacity(rows.len());
-        let mut reused = vec![false; self.keys.len()];
-        for (at, row) in rows.iter().enumerate() {
-            let origin = match origins.map(|origins| origins[at]) {
-                None | Some(NEW) => NONE,
-                Some(origin) => usize::try_from(origin).map_err(|_| mismatch())?,
-            };
-            if origin == NONE {
+        if origins.is_none() {
+            for row in rows {
                 let key = match row.key() {
                     Some(id) => graph.node(id)?,
                     None => NONE,
                 };
                 added.clear();
-                row.edges(ctx, graph, key, &mut added)?;
-                graph.link(&added);
+                row.edges(ctx, graph, key, added)?;
+                graph.link(added);
                 keys.push(key);
-                edges.extend_from_slice(&added);
+                edges.extend_from_slice(added);
                 subsets.push(row.subset());
-            } else {
-                if reused.get(origin).is_none_or(|reused| *reused) {
-                    return Err(mismatch());
-                }
-                reused[origin] = true;
-                keys.push(self.keys[origin]);
-                edges.extend_from_slice(self.edges(origin));
-                subsets.push(self.subsets[origin]);
+                ends.push(id_from_index(edges.len()).ok_or_else(too_many)?);
+                equal.push(NONE);
             }
-            ends.push(id_from_index(edges.len()).ok_or_else(too_many)?);
-            equal.push(origin);
-        }
-        for (before, reused) in reused.into_iter().enumerate() {
-            if !reused {
+            for before in 0..self.keys.len() {
                 graph.unlink(self.edges(before));
+            }
+        } else {
+            let mut reused = vec![false; self.keys.len()];
+            for (at, row) in rows.iter().enumerate() {
+                let origin = match origins.map(|origins| origins[at]) {
+                    None | Some(NEW) => NONE,
+                    Some(origin) => usize::try_from(origin).map_err(|_| mismatch())?,
+                };
+                if origin == NONE {
+                    let key = match row.key() {
+                        Some(id) => graph.node(id)?,
+                        None => NONE,
+                    };
+                    added.clear();
+                    row.edges(ctx, graph, key, added)?;
+                    graph.link(added);
+                    keys.push(key);
+                    edges.extend_from_slice(added);
+                    subsets.push(row.subset());
+                } else {
+                    if reused.get(origin).is_none_or(|reused| *reused) {
+                        return Err(mismatch());
+                    }
+                    reused[origin] = true;
+                    keys.push(self.keys[origin]);
+                    edges.extend_from_slice(self.edges(origin));
+                    subsets.push(self.subsets[origin]);
+                }
+                ends.push(id_from_index(edges.len()).ok_or_else(too_many)?);
+                equal.push(origin);
+            }
+            for (before, reused) in reused.into_iter().enumerate() {
+                if !reused {
+                    graph.unlink(self.edges(before));
+                }
             }
         }
         Ok(Matches {
@@ -628,6 +664,9 @@ dirty_arenas!(
 /// kept row or where `forced` names it; a kept row of the last graph is one
 /// where no other kept row reuses it.
 fn candidates(arena: &Arena, matches: &Matches, kept: &Kept, forced: &[bool]) -> Candidates {
+    if kept.rows.is_empty() && arena.kept.iter().all(|&at| at == NONE) {
+        return Candidates::default();
+    }
     let mut matched = vec![false; arena.kept.len()];
     let mut here = Vec::new();
     for (at, (&row, &reused)) in kept.rows.iter().zip(&kept.reused).enumerate() {
@@ -697,13 +736,14 @@ macro_rules! patch {
                 graph: &mut Graph,
                 asm: &AsmBrep,
                 origins: Option<&Origins>,
+                added: &mut Vec<Link>,
             ) -> Result<AllMatches, CodecError> {
                 Ok(AllMatches {
-                    $($entity: self.$entity.matches(ctx, graph, &asm.$entity, origins.map(|origins| origins.$entity.as_slice()))?,)*
-                    $($procedural: self.$procedural.matches(ctx, graph, &asm.$procedural, origins.map(|origins| origins.$procedural.as_slice()))?,)*
-                    $($native: self.$native.matches(ctx, graph, &asm.$native, origins.map(|origins| origins.$native.as_slice()))?,)*
-                    unknowns: self.unknowns.matches(ctx, graph, &asm.unknowns, origins.map(|origins| origins.unknowns.as_slice()))?,
-                    attributes: self.attributes.matches(ctx, graph, &asm.attributes, origins.map(|origins| origins.attributes.as_slice()))?,
+                    $($entity: self.$entity.matches(ctx, graph, &asm.$entity, origins.map(|origins| origins.$entity.as_slice()), added)?,)*
+                    $($procedural: self.$procedural.matches(ctx, graph, &asm.$procedural, origins.map(|origins| origins.$procedural.as_slice()), added)?,)*
+                    $($native: self.$native.matches(ctx, graph, &asm.$native, origins.map(|origins| origins.$native.as_slice()), added)?,)*
+                    unknowns: self.unknowns.matches(ctx, graph, &asm.unknowns, origins.map(|origins| origins.unknowns.as_slice()), added)?,
+                    attributes: self.attributes.matches(ctx, graph, &asm.attributes, origins.map(|origins| origins.attributes.as_slice()), added)?,
                 })
             }
 
@@ -810,6 +850,8 @@ pub(super) struct Patch {
     procedurals: (usize, usize),
     /// Whether no entity arena of it holds two rows with one key.
     unique: bool,
+    /// Reused link buffer across arena matches.
+    scratch_added: Vec<Link>,
 }
 
 /// The records of a graph that a patch gives, and what the patch keeps of
@@ -863,7 +905,9 @@ impl Patch {
     ) -> Result<Patched, CodecError> {
         let mut qualify = Qualify::new(decoder.blob.namespace)
             .map_err(|()| CodecError::malformed("an F3D blob namespace does not qualify ids"))?;
-        let matches = self.arenas.matches(ctx, &mut self.graph, asm, origins)?;
+        let matches =
+            self.arenas
+                .matches(ctx, &mut self.graph, asm, origins, &mut self.scratch_added)?;
         let native = asm
             .body_native_keys
             .iter()
@@ -1163,18 +1207,25 @@ impl Patch {
             &matches.procedural_curves,
             &kept.procedural_curves,
         );
-        let owners = (
+        let owners_0 = if surfaces.is_empty() {
+            Vec::new()
+        } else {
             owned(
                 &surfaces.iter().map(|(key, _, _)| *key).collect(),
                 &matches.surfaces,
                 &kept.surfaces,
-            ),
+            )
+        };
+        let owners_1 = if curves.is_empty() {
+            Vec::new()
+        } else {
             owned(
                 &curves.iter().map(|(key, _, _)| *key).collect(),
                 &matches.curves,
                 &kept.curves,
-            ),
-        );
+            )
+        };
+        let owners = (owners_0, owners_1);
         // A subset curve changes the parameters of the records on it.
         let mut subsets = std::collections::HashSet::<usize>::new();
         for (key, row, here) in curves {
@@ -1292,6 +1343,9 @@ fn projects(
 ) -> Vec<bool> {
     const DECODED: u8 = 1;
     const VERTEX: u8 = 2;
+    if curves.is_empty() && vertices.is_empty() && points.is_empty() {
+        return vec![false; kept.edges.rows.len()];
+    }
     let mut nodes = vec![0_u8; graph.out.len()];
     let mut mark =
         |matches: &Matches, kept: &Kept, positions: &mut dyn Iterator<Item = usize>, flag: u8| {

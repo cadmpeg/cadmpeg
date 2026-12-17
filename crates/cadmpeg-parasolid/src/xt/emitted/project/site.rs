@@ -2410,6 +2410,14 @@ where
                     let [Some(first), Some(second)] = sides else {
                         continue;
                     };
+                    let on_nurbs = [&first, &second].iter().any(|side| {
+                        matches!(
+                            side,
+                            super::super::blend_fit::Side::Surface(SurfaceGeometry::Solved(
+                                SolvedSurfaceGeometry::Nurbs(_)
+                            ))
+                        )
+                    });
                     match ReplaySolves::fit_rolling(
                         solves,
                         ctx,
@@ -2420,13 +2428,28 @@ where
                         rolling.solved_spines,
                     )? {
                         Ok(fit) => {
-                            rolled = Some((
-                                super::super::blend_surface::BlendCache {
-                                    surface: fit.surface,
-                                    fit_tolerance: fit.fit_tolerance,
-                                },
-                                fit_spine,
-                            ));
+                            let cache = super::super::blend_surface::BlendCache {
+                                surface: fit.surface,
+                                fit_tolerance: fit.fit_tolerance,
+                            };
+                            if on_nurbs {
+                                let mut points = covered.clone();
+                                points.extend_from_slice(&vertices);
+                                let miss = ReplaySolves::vertex_miss(
+                                    solves, ctx, &cache, fit_spine, &points,
+                                )?;
+                                if miss.is_none_or(|miss| miss > branch) {
+                                    sections = BlendUnsolved::RollingFit {
+                                        sections: Box::new(sections),
+                                        rolling: miss.map_or_else(
+                                            || "a point of the face boundary does not project onto the spine".to_owned(),
+                                            |miss| format!("the fit on a NURBS support misses the face boundary by {miss:.6} mm, more than {branch:.6} mm"),
+                                        ),
+                                    };
+                                    continue;
+                                }
+                            }
+                            rolled = Some((cache, fit_spine));
                             break;
                         }
                         Err(failure) if attempt == 0 => {

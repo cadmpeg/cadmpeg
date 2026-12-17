@@ -682,6 +682,17 @@ impl XtHostHooks for SldprtXtHost {
         for (index, stream) in parsed.iter() {
             let graph = &stream.graph;
             self.extras.stats.source_entity_records += graph.nodes().count();
+            if self.read == SiteRead::StoredState {
+                if let Some(input) = self.inputs.get(index).filter(|input| !input.deltas) {
+                    let facts = stream_identity_facts(
+                        stream.source,
+                        input.body_offset,
+                        parsed.primary(index),
+                    );
+                    super::site::append_entity_facts(&mut self.facts, facts);
+                }
+                continue;
+            }
             for (kind, target) in [
                 (NodeKind::Face, &mut self.extras.face_bridge_sequences),
                 (NodeKind::Edge, &mut self.extras.edge_use_sequences),
@@ -733,13 +744,15 @@ impl XtHostHooks for SldprtXtHost {
                 graph, index, facts, &omitted,
             )?);
         }
-        for sequences in [
-            &mut self.extras.face_bridge_sequences,
-            &mut self.extras.edge_use_sequences,
-            &mut self.extras.vertex_use_sequences,
-        ] {
-            sequences.sort_unstable();
-            sequences.dedup();
+        if self.read == SiteRead::Current {
+            for sequences in [
+                &mut self.extras.face_bridge_sequences,
+                &mut self.extras.edge_use_sequences,
+                &mut self.extras.vertex_use_sequences,
+            ] {
+                sequences.sort_unstable();
+                sequences.dedup();
+            }
         }
         Ok(())
     }
@@ -980,6 +993,24 @@ fn release_retained_streams(decode: &mut cadmpeg_parasolid::xt::XtDecode) {
     decode.unknowns.clear();
 }
 
+/// Face and body persistent-identity payloads of one stored-state stream.
+fn stream_identity_facts(
+    payload: &[u8],
+    body_offset: usize,
+    records: Option<&cadmpeg_parasolid::records::PrimaryRecords<'_>>,
+) -> entity::Facts {
+    let body = payload.get(body_offset..).unwrap_or_default();
+    let records = records.filter(|records| records.is_terminated());
+    let attributes = records
+        .and_then(attrib::Records::from_nodes)
+        .unwrap_or_else(|| attrib::Records::scan(body));
+    entity::Facts {
+        face_payloads: attrib::face_payloads(&attributes),
+        body_payloads: attrib::body_payloads(&attributes),
+        ..entity::Facts::default()
+    }
+}
+
 /// The `SolidWorks` attribute facts of one partition or plain stream.
 fn stream_entity_facts(
     payload: &[u8],
@@ -1019,27 +1050,32 @@ fn bind_entity_facts(
             site_key: None,
         })
         .collect();
-    let mut face_by_attr: std::collections::HashMap<u32, u32> = model
-        .faces
-        .iter()
-        .filter_map(|face| {
-            let attr = face
-                .id
-                .as_str()
-                .strip_prefix("sldprt:brep:face#")?
-                .parse()
-                .ok()?;
-            Some((attr, attr))
-        })
-        .collect();
-    for (head, faces) in face_heads {
-        if let ([face], false) = (
-            faces.iter().copied().collect::<Vec<_>>().as_slice(),
-            face_by_attr.contains_key(head),
-        ) {
-            face_by_attr.insert(*head, *face);
+    let face_by_attr: std::collections::HashMap<u32, u32> = if extras.face_colors.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        let mut map: std::collections::HashMap<u32, u32> = model
+            .faces
+            .iter()
+            .filter_map(|face| {
+                let attr = face
+                    .id
+                    .as_str()
+                    .strip_prefix("sldprt:brep:face#")?
+                    .parse()
+                    .ok()?;
+                Some((attr, attr))
+            })
+            .collect();
+        for (head, faces) in face_heads {
+            if let ([face], false) = (
+                faces.iter().copied().collect::<Vec<_>>().as_slice(),
+                map.contains_key(head),
+            ) {
+                map.insert(*head, *face);
+            }
         }
-    }
+        map
+    };
     super::site::bind_face_facts(&model.faces, extras, &mut facts, &face_by_attr);
     super::site::bind_body_facts(&model.bodies, extras, &mut facts);
 }

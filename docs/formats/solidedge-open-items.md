@@ -78,14 +78,6 @@
 
 **Note.** The automation interface opens only the first face of a face array, so it cannot build the document.
 
-### DR-1022. Tapped hole thread data
-
-**Question.** At which offset does a tapped hole's `CLSID_JMHolePropData` object store its thread diameters and designation?
-
-**Known.** A tapped hole's property data holds two `f64` diameters in millimetres, then a `u32` character count and the UTF-16LE thread designation. The block's offset varies with the object length. A tapped M6 hole with a 12.7 mm by 12.7 mm counterbore stores a tap drill diameter of 5 mm, and its solid removes about 200 mm³ more than a 5 mm bore with that counterbore.
-
-**Need.** Tapped holes of two thread sizes, with and without a counterbore.
-
 ### DR-1025. Round set kinds
 
 **Question.** What do the blend shape and the setback of a round set store?
@@ -102,21 +94,25 @@
 
 **Need.** One cutout through all material to both sides, saved with each of the side options that the Solid Edge user interface gives.
 
-### DR-1023. Swept, lofted and thin-wall operands
+### DR-1027. Tapped hole with counterbore
 
-**Question.** Where do swept, lofted and thin-wall features store their paths, sections, thicknesses and open faces?
+**Question.** What does a hole of type `3` that has a counterbore remove, and which field stores the thread depth method?
 
-**Known.** Swept and lofted features store their first profile at the §5.3 position. Extruded, revolved, hole, round, chamfer, pattern and mirror features store their parameters as §6 to §8 state.
+**Known.** A hole of type `3` stores the counterbore dimensions and numeric thread depth at the §7.2 offsets. A selected thread with a counterbore removes more material than the tap drill bore with that counterbore. The hole-property object can remain byte-identical when the requested thread depth method changes. The property object has no changed `u32` that directly stores the requested method. A persisted method that distinguishes identical property objects must reside outside that object, in the feature record, a referenced object, or another stream. Its location and encoding remain unresolved.
 
-**Need.** Documents of each of these feature kinds that differ in one parameter.
+**Need.** Reopen a selected-thread hole with a counterbore and a copy with another counterbore depth. Compare their removed volumes with the bore, counterbore and drill-tip dimensions held fixed except for the counterbore depth. For the method, save copies of one document with two distinct methods selected in the user interface and the same numeric thread depth. Verify both methods after reopen. Compare the hole function record, its referenced objects and the other changed streams when the property objects match. Use a second independent pair to confirm the field.
 
-### DR-1024. Circular pattern sense and mirrors of several seeds
+**Note.** The automation method selector uses a shared feature-property enum. Successful setters and save events alone do not establish that a method survives reopen.
 
-**Question.** Which sense does a circular pattern turn about its axis, and where does a mirror of more than one seed store its plane?
+### DR-1028. Lofted feature operands
 
-**Known.** Every read circular pattern fills a full turn. Every read mirror has one seed and stores its plane at object offset 329 (§8.2).
+**Question.** Where does a lofted feature store its centreline and its ruled option?
 
-**Need.** A circular pattern of three instances 30 degrees apart, and a mirror of two features.
+**Known.** A lofted feature stores its sections, guide curves and closed option at the §5.3 positions. The slot 112 + 20·`n` bytes after the end of the function name names a `Double Value Object` of value `1`, and the slots 168 + 20·`n` and 196 + 20·`n` name no object, in an open loft, a closed loft and a guided loft.
+
+**Need.** A loft with a centreline, and a ruled loft, each with a copy that changes the option.
+
+**Note.** The Solid Edge automation interface has no argument or member for a ruled loft or a centreline, so a copy cannot be saved from it.
 
 ### DR-1098. Relation pick objects
 
@@ -179,3 +175,68 @@ with each sheet active. Compare all changed bytes and resolve candidate
 references to sheet rank and tab position. Compare the collection header
 across view-section counts. Change each sheet property separately to assign
 the opaque prefix and name-extension fields.
+
+### DR-1260. Drawing view frame and document reference
+
+**Question.** Which fields store view scale, sheet position, direction,
+x direction, projection angle, derivation and model reference?
+
+**Known.** `CLSID_JDrawingView3d` bodies have lengths 623, 619, 595 and
+593 bytes. The unshifted form stores sheet position and scale. Later numeric fields
+can differ from these values. The scale values are 1, 0.5 and 0.2. The sheet x displacement is
+0.05 metres. Nine consecutive doubles starting at body offset
+50 form an identity matrix, including in projected and isometric views.
+The 595-byte form has identity diagonal values at offsets 66, 98 and 130;
+the 593-byte form has them at 64, 96 and 128. A scale of 2 occurs at offset
+160 in the 593-byte form. `CLSID_ViewDefinitionRelation` and
+`CLSID_ViewTable` are companion classes. Their counts need not equal the
+view count. Local object-reference candidates do not establish the document
+link. GUID matches to reference streams have count zero.
+`CLSID_ViewDefinitionRelation` has a 16-byte body. `CLSID_ViewTable`
+has body lengths 442, 690 and 960. The projection-angle pair has four
+relation records and four table records; the relation bodies stay equal
+while table bytes change. These changes do not select a projection-angle
+flag or a model-axis frame. Cross-cluster candidates do not establish a
+unique view-to-model relation. The prefix contains two byte-counted UTF-16LE strings: the label and
+scale text. The unshifted label byte count is zero. The numeric base is
+42 plus both byte counts. Identity diagonal values at relative offsets
+0, 32 and 64 confirm the numeric reading; sheet position is at 72 and 80,
+and scale is at 96. Kind pairs 5/7 and 4/6 select detail and section
+derivations. Parent references, detail circles and section planes remain
+unresolved. Direction and model reference remain unresolved. The identity frame permits
+both row-vector and column-vector readings. Each reading gives local x as
+`(1, 0, 0)` and local z as `(0, 0, 1)`. It does not select the view-normal
+sign or establish a model-axis frame for projected and isometric views.
+The initial sheet reference list settles view ownership: 12 of 12 views
+have exactly one owner, with zero views named by two sheet lists.
+Per-sheet view counts are 1 + 1 and 3 + 3 for two-sheet groups, and
+1 and 3 for one-sheet groups.
+
+The unshifted sheet rotation is a little-endian double at body offset 365
+in radians. The decoder transfers it to the sheet placement. Shifted angle
+fields are not established. Model document text occurs in
+`CLSID_JModelOccurrence`, but a text match does not establish a persistent
+view-to-model reference. The principal-view code remains unresolved.
+
+**Need.** Keep the model and placement controls fixed. Record the orientation
+control, view vector, local x vector and rotation for each view. Export a table
+of every companion record reachable from each view, with source scope, source
+cluster, source class, reference field offset, target scope, target cluster,
+target class, target body length and target body bytes. Include the view
+definition and view table classes, reference streams and unresolved references.
+Give each reference its candidate count. Include an unchanged save to separate
+save changes from control changes. Compare the principal, oblique, projected
+and rotated views in the same table. Read candidate vectors at every byte
+alignment and test both matrix orders and both signs. Test shifted rotation fields and separate the sheet angle from the
+model-axis frame. Compare the projection-angle control
+separately. Record parent and model references separately.
+
+**Note.** A complete view-body candidate scan covers 10 views. The oblique
+and isometric views have zero matches for either contiguous direction or
+contiguous local x vectors. Both rotated views have zero matches for the
+positive direction, positive local x, rotation in radians and rotation in
+degrees. The orientation-code sequence has zero common byte offsets for
+one-, two- and four-byte unsigned little-endian readings. The numeric prefix identity
+diagonal remains unchanged. These results leave the frame encoding and its
+record owner unresolved. The IR drawing view has direction and x direction
+fields; it has no named principal-view field.

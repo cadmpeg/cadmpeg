@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests of attempts taken in order from forks.
 
-use super::super::{attempt_in_order, attempt_in_order_conflict_aware, BlendGrids};
+use super::super::{attempt_in_order, attempt_in_order_conflict_aware, BlendGrids, TakeOutcome};
 use crate::xt::carrier::blend::BlendSurfaceFrameCache;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::ids::SurfaceId;
@@ -130,7 +130,7 @@ fn conflict_aware_attempts_match_serial_grids_cache_and_trace_state() {
                     },
                     |grids, task, fork| {
                         if !budget.charge() {
-                            return Ok(ControlFlow::Break(()));
+                            return Ok(TakeOutcome::Break);
                         }
                         let expected_warm = task.is_some_and(|idx| {
                             let s = &surfaces[idx];
@@ -145,12 +145,12 @@ fn conflict_aware_attempts_match_serial_grids_cache_and_trace_state() {
                                 })
                                 && ctx.commit_fork(fork)
                         });
-                        let warm = match admitted {
+                        let (warm, outcome) = match admitted {
                             Some(fork) => {
                                 taken += 1;
                                 let (warm, fork_cache) = fork.value;
                                 cache.borrow_mut().absorb(fork_cache);
-                                warm
+                                (warm, TakeOutcome::Committed)
                             }
                             None => {
                                 ctx.charge_entities(1, "serial")?;
@@ -163,14 +163,14 @@ fn conflict_aware_attempts_match_serial_grids_cache_and_trace_state() {
                                         );
                                     }
                                 }
-                                expected_warm
+                                (expected_warm, TakeOutcome::ReplayedSerial)
                             }
                         };
                         if let Some(idx) = *task {
                             grids.entry(surfaces[idx].clone()).or_insert(None);
                         }
                         outcomes.push((*task, warm));
-                        Ok(ControlFlow::Continue(()))
+                        Ok(outcome)
                     },
                 )
                 .expect("conflict-aware attempt succeeds");
@@ -188,5 +188,105 @@ fn conflict_aware_attempts_match_serial_grids_cache_and_trace_state() {
     assert!(
         par_taken > 60,
         "expected mostly admitted forks, got {par_taken}"
+    );
+}
+
+#[test]
+fn attempt_in_order_conflict_aware_invalidates_stale_prefetched_forks() {
+    let surfaces: Vec<SurfaceId> = (0..3)
+        .map(|idx| {
+            SurfaceId::mint(format!("test:model:entity#synthetic:stale-{idx}"))
+                .expect("identity grammar")
+        })
+        .collect();
+    // Task 0 touches surface 0 (cold). Task 1 touches [0, 1] (waits on 0).
+    // Tasks 2..30 touch surface 1 (prefetched in wave 1 while task 1 waited, then
+    // invalidated when task 1 runs serially and populates grids[1]).
+    let mut tasks: Vec<[Option<usize>; 2]> = vec![[Some(0), None], [Some(0), Some(1)]];
+    for _ in 0..30 {
+        tasks.push([Some(1), None]);
+    }
+
+    let run = |workers: usize| {
+        crate::test_support::with_decode_context(|ctx| {
+            let mut grids = BlendGrids::new();
+            let mut outcomes = Vec::new();
+            let mut taken = 0usize;
+            let mut replayed = 0usize;
+            let ((), trace) = ctx.record_trace(|| {
+                attempt_in_order_conflict_aware(
+                    (ctx, workers),
+                    &tasks,
+                    &mut grids,
+                    || Some(()),
+                    (
+                        |task: &[Option<usize>; 2]| {
+                            [
+                                task[0].map(|idx| &surfaces[idx]),
+                                task[1].map(|idx| &surfaces[idx]),
+                            ]
+                        },
+                        |grids, surface| grids.contains_key(surface),
+                    ),
+                    |fork_ctx, (), batch_grids, task| {
+                        let reads: Vec<(SurfaceId, bool)> = task
+                            .iter()
+                            .flatten()
+                            .map(|&idx| {
+                                let s = &surfaces[idx];
+                                (s.clone(), batch_grids.contains_key(s))
+                            })
+                            .collect();
+                        fork_ctx.charge_entities(1, "speculate").ok()?;
+                        Some(reads)
+                    },
+                    |grids, task, fork| {
+                        let admitted = fork.filter(|fork| {
+                            fork.value
+                                .iter()
+                                .all(|(surface, present)| grids.contains_key(surface) == *present)
+                                && ctx.commit_fork(fork)
+                        });
+                        let (was_warm, outcome) = match admitted {
+                            Some(fork) => {
+                                taken += 1;
+                                (
+                                    fork.value.iter().all(|(_, present)| *present),
+                                    TakeOutcome::Committed,
+                                )
+                            }
+                            None => {
+                                replayed += 1;
+                                ctx.charge_entities(1, "serial")?;
+                                (
+                                    task.iter()
+                                        .flatten()
+                                        .all(|&idx| grids.contains_key(&surfaces[idx])),
+                                    TakeOutcome::ReplayedSerial,
+                                )
+                            }
+                        };
+                        for &idx in task.iter().flatten() {
+                            grids.entry(surfaces[idx].clone()).or_insert(None);
+                        }
+                        outcomes.push((*task, was_warm));
+                        Ok(outcome)
+                    },
+                )
+                .expect("conflict-aware attempt succeeds");
+            });
+            (outcomes, grids, taken, replayed, format!("{trace:?}"))
+        })
+    };
+
+    let (serial_outcomes, serial_grids, serial_taken, _, serial_trace) = run(1);
+    assert_eq!(serial_taken, 0);
+    let (par_outcomes, par_grids, par_taken, par_replayed, par_trace) = run(4);
+    assert_eq!(par_outcomes, serial_outcomes);
+    assert_eq!(par_grids, serial_grids);
+    assert_eq!(par_trace, serial_trace);
+    assert!(
+        par_taken >= 28,
+        "expected stale prefetched forks to re-speculate and admit, got taken={par_taken}, replayed={par_replayed}"
     );
 }

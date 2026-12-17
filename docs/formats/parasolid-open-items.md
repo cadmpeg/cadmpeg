@@ -382,3 +382,19 @@ application shows with the stored records.
 
 **Conflict.** `parasolid.md` §5.1 and §5.3 state an owner for these records
 that the `.sldprt` reading does not use.
+
+
+## Shell roles without reciprocal boundary chains
+
+**Question.** Which stored relation gives exterior and cavity roles when
+opposite-side FACE ownership is absent or incomplete?
+
+**Known.** Section 5.3 gives the roles that reciprocal face chains prove.
+The REGION type follows its optional frame pointer in the nine-field form.
+The seven- and eight-field forms place the type directly after the shell
+pointer. Each form gives the same solid and void region graph. A shell whose
+opposite-side chain does not resolve retains an unresolved role.
+
+**Need.** Transmit a hollow solid and the same solid with its cavity removed,
+under field lists with and without the REGION frame pointer. Compare REGION,
+SHELL, and both sides of FACE ownership where a boundary chain is incomplete.

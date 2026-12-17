@@ -250,6 +250,7 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-measure",
  "cadmpeg-test-support",
+ "serde",
  "serde_json",
 ]
 

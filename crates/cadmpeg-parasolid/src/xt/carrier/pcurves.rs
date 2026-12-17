@@ -24,10 +24,10 @@ use super::offset::{
     surface_parameter_periods_with_index, unwrap_periodic_lane,
 };
 use super::support_uv::{
-    attempt_in_order, attempt_in_order_conflict_aware, attempt_in_order_conflict_aware_with_cap,
+    attempt_in_order_conflict_aware, attempt_in_order_conflict_aware_with_cap,
     blend_spine_cache_fit_tolerance_with_index, is_blend_surface, linear_knots,
     parameterization_equivalent_surfaces_with_index, pcurve_holds_null_parameter, BlendGrids,
-    CompletionLedger, LaneAttemptStop, LaneGrids,
+    CompletionLedger, LaneAttemptStop, LaneGrids, TakeOutcome,
 };
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use crate::xt::identity::{XtAnnotationSite, XtIdScope, XtIdentityKind, XtProfiles};
@@ -161,34 +161,103 @@ type Lookup<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuild
 /// The stream-scoped index of intersection support and pcurve incidence.
 #[derive(Default)]
 pub(crate) struct IntersectionIncidenceIndex {
-    loop_faces: Lookup<LoopId, FaceId>,
-    face_surfaces: Lookup<FaceId, SurfaceId>,
-    edge_curves: Lookup<EdgeId, CurveId>,
-    pcurves_by_id: Lookup<PcurveId, usize>,
-    incident_surfaces: Lookup<CurveId, Vec<SurfaceId>>,
-    edge_surfaces: Lookup<CurveId, Lookup<EdgeId, BTreeSet<SurfaceId>>>,
-    incident_pcurves: Lookup<(CurveId, SurfaceId), Vec<PcurveId>>,
-    procedural_by_curve: Lookup<CurveId, Vec<usize>>,
+    curves: Vec<CurveId>,
+    curve_ids: Lookup<CurveId, usize>,
+    surfaces: Vec<SurfaceId>,
+    surface_ids: Lookup<SurfaceId, usize>,
+    pcurve_ids: Lookup<PcurveId, usize>,
+    pcurve_arena_indices: Vec<Option<usize>>,
+    face_ids: Lookup<FaceId, usize>,
+    face_surfaces: Vec<Option<usize>>,
+    loop_faces: Lookup<LoopId, usize>,
+    edge_curves: Lookup<EdgeId, (usize, usize)>,
+    next_edge_index: usize,
+    incident_surfaces: Vec<Vec<usize>>,
+    edge_surfaces: Vec<Lookup<usize, Vec<usize>>>,
+    incident_pcurves: Lookup<(usize, usize), Vec<usize>>,
+    procedural_by_curve: Vec<Vec<usize>>,
 }
 
 impl IntersectionIncidenceIndex {
-    fn index_stream(&mut self, ir: &CadIr, starts: IntersectionEntityStarts) -> BTreeSet<CurveId> {
+    fn intern_curve(&mut self, curve: &CurveId) -> usize {
+        if let Some(&idx) = self.curve_ids.get(curve) {
+            return idx;
+        }
+        let idx = self.curves.len();
+        self.curves.push(curve.clone());
+        self.curve_ids.insert(curve.clone(), idx);
+        self.incident_surfaces.push(Vec::new());
+        self.edge_surfaces.push(Lookup::default());
+        self.procedural_by_curve.push(Vec::new());
+        idx
+    }
+
+    fn intern_surface(&mut self, surface: &SurfaceId) -> usize {
+        if let Some(&idx) = self.surface_ids.get(surface) {
+            return idx;
+        }
+        let idx = self.surfaces.len();
+        self.surfaces.push(surface.clone());
+        self.surface_ids.insert(surface.clone(), idx);
+        idx
+    }
+
+    fn intern_face(&mut self, face: &FaceId) -> usize {
+        if let Some(&idx) = self.face_ids.get(face) {
+            return idx;
+        }
+        let idx = self.face_surfaces.len();
+        self.face_surfaces.push(None);
+        self.face_ids.insert(face.clone(), idx);
+        idx
+    }
+
+    fn intern_pcurve_parts(
+        pcurve_ids: &mut Lookup<PcurveId, usize>,
+        pcurve_arena_indices: &mut Vec<Option<usize>>,
+        pcurve: &PcurveId,
+    ) -> usize {
+        if let Some(&idx) = pcurve_ids.get(pcurve) {
+            return idx;
+        }
+        let idx = pcurve_arena_indices.len();
+        pcurve_arena_indices.push(None);
+        pcurve_ids.insert(pcurve.clone(), idx);
+        idx
+    }
+
+    fn intern_pcurve(&mut self, pcurve: &PcurveId) -> usize {
+        Self::intern_pcurve_parts(&mut self.pcurve_ids, &mut self.pcurve_arena_indices, pcurve)
+    }
+
+    fn index_stream(&mut self, ir: &CadIr, starts: IntersectionEntityStarts) -> Vec<usize> {
         for loop_ in ir.geometry.loops.iter().skip(starts.loops) {
-            self.loop_faces.insert(loop_.id.clone(), loop_.face.clone());
+            let face_idx = self.intern_face(&loop_.face);
+            self.loop_faces.insert(loop_.id.clone(), face_idx);
         }
         for face in ir.geometry.faces.iter().skip(starts.faces) {
-            self.face_surfaces
-                .insert(face.id.clone(), face.surface.clone());
+            let face_idx = self.intern_face(&face.id);
+            let surface_idx = self.intern_surface(&face.surface);
+            self.face_surfaces[face_idx] = Some(surface_idx);
         }
         for edge in ir.geometry.edges.iter().skip(starts.edges) {
             let Some(curve) = edge.curve() else {
                 continue;
             };
-            self.edge_curves.insert(edge.id.clone(), curve.clone());
+            let curve_idx = self.intern_curve(curve);
+            if let Some((_, existing_curve)) = self.edge_curves.get_mut(&edge.id) {
+                *existing_curve = curve_idx;
+            } else {
+                let edge_idx = self.next_edge_index;
+                self.next_edge_index += 1;
+                self.edge_curves
+                    .insert(edge.id.clone(), (edge_idx, curve_idx));
+            }
         }
         self.index_new_pcurves(ir, starts.pcurves);
 
-        let mut affected_curves = BTreeSet::new();
+        let mut affected_seen = vec![false; self.curves.len()];
+        let mut affected_curves = Vec::new();
         let owners = ir.geometry.procedural_curve_owners();
         for (index, procedural) in ir
             .geometry
@@ -200,63 +269,74 @@ impl IntersectionIncidenceIndex {
             let Some(owner) = owners.get(procedural.id.as_str()) else {
                 continue;
             };
-            let owner_key = owner.clone();
-
-            let indices = self.procedural_by_curve.entry(owner_key).or_default();
-
-            indices.push(index);
-            affected_curves.insert(owner.clone());
+            let curve_idx = self.intern_curve(owner);
+            self.procedural_by_curve[curve_idx].push(index);
+            while affected_seen.len() <= curve_idx {
+                affected_seen.push(false);
+            }
+            if !affected_seen[curve_idx] {
+                affected_seen[curve_idx] = true;
+                affected_curves.push(curve_idx);
+            }
         }
         for coedge in ir.geometry.coedges.iter().skip(starts.coedges) {
-            let Some(curve) = self.edge_curves.get(&coedge.edge) else {
+            let Some(&(edge_idx, curve_idx)) = self.edge_curves.get(&coedge.edge) else {
                 continue;
             };
-            let Some(surface) = self
+            let Some(surface_idx) = self
                 .loop_faces
                 .get(&coedge.owner_loop)
-                .and_then(|face| self.face_surfaces.get(face))
+                .and_then(|&face_idx| self.face_surfaces.get(face_idx).copied().flatten())
             else {
                 continue;
             };
-            let curve_key = curve.clone();
-
-            self.edge_surfaces
-                .entry(curve_key.clone())
-                .or_default()
-                .entry(coedge.edge.clone())
-                .or_default()
-                .insert(surface.clone());
-            let surfaces = self.incident_surfaces.entry(curve_key).or_default();
-            if !surfaces.contains(surface) {
-                surfaces.push(surface.clone());
+            let edge_surfaces = self.edge_surfaces[curve_idx].entry(edge_idx).or_default();
+            if !edge_surfaces.contains(&surface_idx) {
+                edge_surfaces.push(surface_idx);
             }
-            let pair_key = (curve.clone(), surface.clone());
-
-            let pcurves = self.incident_pcurves.entry(pair_key).or_default();
+            let surfaces = &mut self.incident_surfaces[curve_idx];
+            if !surfaces.contains(&surface_idx) {
+                surfaces.push(surface_idx);
+            }
+            let pcurves = self
+                .incident_pcurves
+                .entry((curve_idx, surface_idx))
+                .or_default();
             for pcurve in &coedge.pcurves {
-                if !pcurves.contains(&pcurve.pcurve) {
-                    pcurves.push(pcurve.pcurve.clone());
+                let pcurve_handle = Self::intern_pcurve_parts(
+                    &mut self.pcurve_ids,
+                    &mut self.pcurve_arena_indices,
+                    &pcurve.pcurve,
+                );
+                if !pcurves.contains(&pcurve_handle) {
+                    pcurves.push(pcurve_handle);
                 }
             }
-            affected_curves.insert(curve.clone());
+            while affected_seen.len() <= curve_idx {
+                affected_seen.push(false);
+            }
+            if !affected_seen[curve_idx] {
+                affected_seen[curve_idx] = true;
+                affected_curves.push(curve_idx);
+            }
         }
+        affected_curves.sort_by(|&left, &right| self.curves[left].cmp(&self.curves[right]));
         affected_curves
     }
 
     fn index_new_pcurves(&mut self, ir: &CadIr, start: usize) {
         for (index, pcurve) in ir.geometry.pcurves.iter().enumerate().skip(start) {
-            let pcurve_key = pcurve.id.clone();
-
-            self.pcurves_by_id.entry(pcurve_key).or_insert(index);
+            let handle = self.intern_pcurve(&pcurve.id);
+            self.pcurve_arena_indices[handle].get_or_insert(index);
         }
     }
 
-    fn complete_supports(&self, ir: &mut CadIr, affected_curves: &BTreeSet<CurveId>) {
-        for curve in affected_curves {
-            let Some(incident) = self.incident_surfaces.get(curve) else {
+    fn complete_supports(&self, ir: &mut CadIr, affected_curves: &[usize]) {
+        for &curve_idx in affected_curves {
+            let Some(incident) = self.incident_surfaces.get(curve_idx) else {
                 continue;
             };
-            let Some(procedural_indices) = self.procedural_by_curve.get(curve) else {
+            let Some(procedural_indices) = self.procedural_by_curve.get(curve_idx) else {
                 continue;
             };
             for &procedural_index in procedural_indices {
@@ -277,39 +357,40 @@ impl IntersectionIncidenceIndex {
                 if missing.len() != 1 {
                     continue;
                 }
-                let unnamed = |surface: &&SurfaceId| {
+                let unnamed = |&&surface_idx: &&usize| {
+                    let surface = &self.surfaces[surface_idx];
                     !context
                         .sides()
                         .iter()
-                        .any(|side| side.surface.as_ref() == Some(*surface))
+                        .any(|side| side.surface.as_ref() == Some(surface))
                 };
-                let candidates = incident.iter().filter(unnamed).collect::<Vec<_>>();
+                let candidates = incident.iter().filter(unnamed).copied().collect::<Vec<_>>();
                 // Several unnamed incident surfaces leave the support to the
                 // one surface that every edge of the curve lies on.
-                let surface = match candidates.as_slice() {
+                let surface_idx = match candidates.as_slice() {
                     [] => continue,
-                    [surface] => *surface,
+                    [surface_idx] => *surface_idx,
                     _ => {
-                        let Some(edges) = self.edge_surfaces.get(curve) else {
+                        let Some(edges) = self.edge_surfaces.get(curve_idx) else {
                             continue;
                         };
-                        let mut common = candidates
-                            .into_iter()
-                            .filter(|surface| edges.values().all(|set| set.contains(*surface)));
-                        let (Some(surface), None) = (common.next(), common.next()) else {
+                        let mut common = candidates.into_iter().filter(|surface_idx| {
+                            edges.values().all(|set| set.contains(surface_idx))
+                        });
+                        let (Some(surface_idx), None) = (common.next(), common.next()) else {
                             continue;
                         };
-                        surface
+                        surface_idx
                     }
                 };
-                context.set_surface(missing[0], Some(surface.clone()));
+                context.set_surface(missing[0], Some(self.surfaces[surface_idx].clone()));
             }
         }
     }
 
-    fn complete_pcurves(&self, ir: &mut CadIr, affected_curves: &BTreeSet<CurveId>) {
-        for curve in affected_curves {
-            let Some(procedural_indices) = self.procedural_by_curve.get(curve) else {
+    fn complete_pcurves(&self, ir: &mut CadIr, affected_curves: &[usize]) {
+        for &curve_idx in affected_curves {
+            let Some(procedural_indices) = self.procedural_by_curve.get(curve_idx) else {
                 continue;
             };
             for &procedural_index in procedural_indices {
@@ -329,14 +410,18 @@ impl IntersectionIncidenceIndex {
                     let Some(surface) = &side.surface else {
                         continue;
                     };
-                    let Some([pcurve]) = self
+                    let Some(&surface_idx) = self.surface_ids.get(surface) else {
+                        continue;
+                    };
+                    let Some([pcurve_handle]) = self
                         .incident_pcurves
-                        .get(&(curve.clone(), surface.clone()))
+                        .get(&(curve_idx, surface_idx))
                         .map(Vec::as_slice)
                     else {
                         continue;
                     };
-                    let Some(carrier_index) = self.pcurves_by_id.get(pcurve) else {
+                    let Some(Some(carrier_index)) = self.pcurve_arena_indices.get(*pcurve_handle)
+                    else {
                         continue;
                     };
                     let Some(geometry) = ir
@@ -382,7 +467,7 @@ impl IntersectionIncidenceIndex {
 
     /// Re-index pcurves after a prune.
     pub(crate) fn reindex_pcurves_after_prune(&mut self, ir: &CadIr) {
-        self.pcurves_by_id.clear();
+        self.pcurve_arena_indices.fill(None);
         self.index_new_pcurves(ir, 0);
     }
 }
@@ -705,18 +790,21 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
                             && geometry_budget.admits_blend_frame_fork(blend_frames)
                             && geometry_budget.ctx.commit_fork(fork)
                     });
-                    let pcurves = match admitted {
+                    match admitted {
                         Some(fork) => {
                             let (pcurves, work, _, blend_frames) = fork.value;
                             geometry_budget.absorb_blend_frame_fork(blend_frames);
                             let consumed = geometry_budget.consume_work(work);
                             debug_assert!(consumed.is_ok());
-                            pcurves
+                            evaluated.push(pcurves);
+                            Ok(TakeOutcome::Committed)
                         }
-                        None => evaluate_task(ctx, task, geometry_budget)?,
-                    };
-                    evaluated.push(pcurves);
-                    Ok(std::ops::ControlFlow::Continue(()))
+                        None => {
+                            let pcurves = evaluate_task(ctx, task, geometry_budget)?;
+                            evaluated.push(pcurves);
+                            Ok(TakeOutcome::ReplayedSerial)
+                        }
+                    }
                 },
             )?;
         } else {
@@ -1448,18 +1536,21 @@ fn edge_vertex_repair_sides(
                     && geometry_budget.admits_blend_frame_fork(blend_frames)
                     && geometry_budget.ctx.commit_fork(fork)
             });
-            let side = match admitted {
+            match admitted {
                 Some(fork) => {
                     let (side, work, _, blend_frames) = fork.value;
                     geometry_budget.absorb_blend_frame_fork(blend_frames);
                     let consumed = geometry_budget.consume_work(work);
                     debug_assert!(consumed.is_ok());
-                    side
+                    sides.push(side);
+                    Ok(TakeOutcome::Committed)
                 }
-                None => edge_vertex_repair_side(index, probe, geometry_budget)?,
-            };
-            sides.push(side);
-            Ok(std::ops::ControlFlow::Continue(()))
+                None => {
+                    let side = edge_vertex_repair_side(index, probe, geometry_budget)?;
+                    sides.push(side);
+                    Ok(TakeOutcome::ReplayedSerial)
+                }
+            }
         },
     )?;
     Ok(sides)
@@ -1740,8 +1831,8 @@ struct SpeculativeTransfer {
     built_grids: BlendGrids,
 }
 
-/// Attempt the transfer `tasks` in order with [`attempt_in_order`]. A fork
-/// attempt is taken only where the phase admits its slice, holds its
+/// Attempt the transfer `tasks` in order with [`attempt_in_order_conflict_aware`].
+/// A fork attempt is taken only where the phase admits its slice, holds its
 /// transfer work, and answers the blend-frame certificates and blend grids
 /// it read as it would after the attempts before it.
 fn complete_transfer_tasks<'a>(
@@ -1754,7 +1845,7 @@ fn complete_transfer_tasks<'a>(
     let slice = geometry_budget.slice_limit(MAX_TRANSFER_LANE_GEOMETRY_WORK);
     let projections = Projections::current();
     let workers = workers.max(1);
-    attempt_in_order(
+    attempt_in_order_conflict_aware(
         (geometry_budget.ctx, workers),
         tasks,
         &mut BlendGrids::new(),
@@ -1764,6 +1855,38 @@ fn complete_transfer_tasks<'a>(
                 .flatten()
                 .map(|frozen| (frozen, transfer_budget.remaining()))
         },
+        (
+            |task: &TransferTask<'a>| {
+                let Some(ProceduralCurveDefinition::Intersection { context, .. }) = phase
+                    .ir
+                    .geometry
+                    .procedural_curves
+                    .get(task.procedural_index)
+                    .map(cadmpeg_ir::geometry::ProceduralCurve::definition)
+                else {
+                    return [None, None];
+                };
+                let target = task.target;
+                let source = 1 - target;
+                [
+                    context.sides()[source]
+                        .surface
+                        .as_ref()
+                        .filter(|surface| is_blend_surface(phase.index, surface)),
+                    context.sides()[target]
+                        .surface
+                        .as_ref()
+                        .filter(|surface| is_blend_surface(phase.index, surface)),
+                ]
+            },
+            |grids, surface| {
+                grids.contains_key(surface)
+                    || geometry_budget
+                        .blend_frame_cache()
+                        .borrow()
+                        .has_surface_warm(surface)
+            },
+        ),
         |ctx, (frozen, transfer_allowance), grids, task| {
             let transfer = WorkBudget::new(*transfer_allowance);
             let lane = GeometryWorkBudget::forked(ctx, slice, frozen);
@@ -1812,7 +1935,7 @@ fn complete_transfer_tasks<'a>(
                     grids,
                     sinks,
                 )?;
-                return Ok(std::ops::ControlFlow::Continue(()));
+                return Ok(TakeOutcome::ReplayedSerial);
             };
             let transfer = fork.value;
             if transfer.transfer_work > 0 {
@@ -1830,7 +1953,7 @@ fn complete_transfer_tasks<'a>(
                 transfer_budget,
                 sinks,
             );
-            Ok(std::ops::ControlFlow::Continue(()))
+            Ok(TakeOutcome::Committed)
         },
     )
 }
@@ -2263,7 +2386,7 @@ fn boundary_attempts<'t, T: Sync, R: Send, S>(
         },
         |grids, task, fork| {
             if !needed(state, task) {
-                return Ok(std::ops::ControlFlow::Continue(()));
+                return Ok(TakeOutcome::Committed);
             }
             let accepted = fork.filter(|fork| {
                 let (_, work, samples, frames, (_, reads)) = &fork.value;
@@ -2277,21 +2400,25 @@ fn boundary_attempts<'t, T: Sync, R: Send, S>(
                         .all(|(surface, present)| grids.contains_key(surface) == *present)
                     && geometry.ctx.commit_fork(fork)
             });
-            let value = if let Some(fork) = accepted {
-                let (value, work, samples, frames, (built, _)) = fork.value;
-                let charged = geometry.consume_work(work).is_ok() && transfers.charge_by(samples);
-                debug_assert!(charged);
-                geometry.absorb_blend_frame_fork(frames);
-                grids.extend(built);
-                value
-            } else {
-                let mut local = LaneGrids::new(grids);
-                let value = run(task, geometry, transfers, &mut local)?;
-                grids.extend(local.into_parts().0);
-                value
-            };
-            commit(state, task, value);
-            Ok(std::ops::ControlFlow::Continue(()))
+            match accepted {
+                Some(fork) => {
+                    let (value, work, samples, frames, (built, _)) = fork.value;
+                    let charged =
+                        geometry.consume_work(work).is_ok() && transfers.charge_by(samples);
+                    debug_assert!(charged);
+                    geometry.absorb_blend_frame_fork(frames);
+                    grids.extend(built);
+                    commit(state, task, value);
+                    Ok(TakeOutcome::Committed)
+                }
+                None => {
+                    let mut local = LaneGrids::new(grids);
+                    let value = run(task, geometry, transfers, &mut local)?;
+                    grids.extend(local.into_parts().0);
+                    commit(state, task, value);
+                    Ok(TakeOutcome::ReplayedSerial)
+                }
+            }
         },
     )
 }
