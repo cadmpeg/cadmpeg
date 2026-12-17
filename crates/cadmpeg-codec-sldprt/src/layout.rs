@@ -2373,6 +2373,41 @@ pub(crate) mod scale_tail {
     pub(crate) const BODY_COUNT: usize = 34;
 }
 
+/// Byte offsets for the `scale_body_reference` record.
+///
+/// Spec §Extrusion feature objects. Record length 63 B.
+///
+/// ```text
+/// One scaled-body reference. The first starts at the body count. Later references of the same tag pair sit later in the interval.
+/// ```
+pub(crate) mod scale_body_reference {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 63;
+    /// Offset of `body_tag` (`u16`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const BODY_TAG: usize = 0;
+    /// Offset of `child_tag` (`u16`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const CHILD_TAG: usize = 2;
+    /// Offset of `form` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FORM: usize = 4;
+    /// Stated value of `form` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const FORM_VALUE: u32 = 0x0000_0002;
+    /// Offset of `flags` (`bytes[3]`). Spec §Extrusion feature objects.
+    pub(crate) const FLAGS: usize = 8;
+    /// Stated value of `flags` (`bytes[3]`). Spec §Extrusion feature objects.
+    pub(crate) const FLAGS_VALUE: [u8; 3] = [0x00, 0x00, 0x00];
+    /// Offset of `identity` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const IDENTITY: usize = 11;
+    /// Offset of `identity_copy` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const IDENTITY_COPY: usize = 15;
+    /// Offset of `sentinel` (`bytes[16]`). Spec §Extrusion feature objects.
+    pub(crate) const SENTINEL: usize = 47;
+    /// Stated value of `sentinel` (`bytes[16]`). Spec §Extrusion feature objects.
+    pub(crate) const SENTINEL_VALUE: [u8; 16] = [
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff,
+    ];
+}
+
 /// Byte offsets for the `weldment_feature_own_bytes` record.
 ///
 /// Spec §2.3. Record length 8 B.

@@ -14,6 +14,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::carchive::reader::{Scale, ScaleCenter, ScaleTail};
+use crate::layout::scale_body_reference as body_ref;
 use crate::layout::scale_tail as layout;
 use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName};
 
@@ -56,11 +57,24 @@ struct Tail {
 
 /// How the interval of one named scale resolved.
 enum IntervalRead {
-    One(Scale),
+    One {
+        scale: Scale,
+        /// The body list is read from references that repeat one class-tag pair.
+        assumed: bool,
+    },
     /// More than one tail had a body list. The factors stay unread.
     Several,
     /// A tail was present and its body list stayed unread.
     Unread,
+}
+
+/// The scaled bodies of one accepted tail.
+enum BodyList {
+    /// Bodies written in place, or an object pointer with an identifier list:
+    /// the bytes carry no identity that the reader keeps.
+    Stated,
+    /// References that repeat one class-tag pair: the identities are read.
+    References(Vec<u32>),
 }
 
 /// A named object in the stream.
@@ -118,6 +132,7 @@ pub(crate) fn final_scale(
             .then_some(Scale {
                 factors: [x, y, z],
                 center,
+                bodies: None,
             })
     });
     let first = fits.next()?;
@@ -137,14 +152,14 @@ pub(crate) fn lane_scales(
     let mut named = BTreeMap::new();
     for tail in walked {
         if let Some(name) = tail.name {
-            let entry = named.entry(name).or_insert((0usize, tail.scale));
+            let entry = named.entry(name).or_insert((0usize, tail.scale.clone()));
             entry.0 += 1;
         }
     }
     let mut scales = Vec::new();
     for (name, (count, scale)) in &named {
         if *count == 1 {
-            scales.push((name.clone(), *scale));
+            scales.push((name.clone(), scale.clone()));
         } else {
             losses.push(SldprtLossCode::FeatureScaleNameDuplicate.note(format!(
                 "Scale name {name:?} occurs on {count} walked scale objects; factors and center are unread."
@@ -203,7 +218,14 @@ fn record(
         return;
     }
     match read {
-        IntervalRead::One(scale) => scales.push((name, *scale)),
+        IntervalRead::One { scale, assumed } => {
+            if *assumed {
+                losses.push(SldprtLossCode::FeatureScaleBodiesAssumed.note(format!(
+                    "Scale name {name:?} body list is read from references that repeat one class-tag pair; factors, center and body identities are stored."
+                )));
+            }
+            scales.push((name, scale.clone()));
+        }
         IntervalRead::Several => {
             ambiguous.insert(name);
         }
@@ -356,14 +378,21 @@ fn read_interval(
     }
     let accepted: Vec<_> = tails
         .iter()
-        .filter(|tail| accept_bodies(payload, classes, tail, end))
+        .filter_map(|tail| accept_bodies(payload, classes, tail, end).map(|list| (tail, list)))
         .collect();
     Some(match accepted.as_slice() {
         [] => IntervalRead::Unread,
-        [one] => IntervalRead::One(Scale {
-            factors: one.factors,
-            center: one.center,
-        }),
+        [(tail, list)] => IntervalRead::One {
+            scale: Scale {
+                factors: tail.factors,
+                center: tail.center,
+                bodies: match list {
+                    BodyList::Stated => None,
+                    BodyList::References(ids) => Some(ids.clone()),
+                },
+            },
+            assumed: matches!(list, BodyList::References(_)),
+        },
         _ => IntervalRead::Several,
     })
 }
@@ -416,20 +445,27 @@ fn parse_tail(payload: &[u8], at: usize) -> Option<Tail> {
     })
 }
 
-fn accept_bodies(payload: &[u8], classes: &[FeatureInputClass], tail: &Tail, end: usize) -> bool {
-    let Some(tail_end) = tail.at.checked_add(layout::LEN) else {
-        return false;
-    };
+fn accept_bodies(
+    payload: &[u8],
+    classes: &[FeatureInputClass],
+    tail: &Tail,
+    end: usize,
+) -> Option<BodyList> {
+    let tail_end = tail.at.checked_add(layout::LEN)?;
     if tail_end > end {
-        return false;
+        return None;
     }
     if tail.bodies == 0 {
-        return tail_end == end || identifier_list(payload, tail_end, end, true) == Some(end);
+        return (tail_end == end || identifier_list(payload, tail_end, end, true) == Some(end))
+            .then_some(BodyList::Stated);
     }
     if inplace_bodies(classes, tail.at, end) == Some(tail.bodies) {
-        return true;
+        return Some(BodyList::Stated);
     }
-    body_lists(payload, tail_end, tail.bodies, end)
+    if body_lists(payload, tail_end, tail.bodies, end) {
+        return Some(BodyList::Stated);
+    }
+    tagged_references(payload, tail_end, tail.bodies, end).map(BodyList::References)
 }
 
 /// Body classes that start at the tail and do not pass `end`. The class list
@@ -542,6 +578,102 @@ fn identifier_list(payload: &[u8], at: usize, end: usize, last: bool) -> Option<
     None
 }
 
+/// The identities of a body list written as that many references of one
+/// class-tag pair.
+///
+/// The first reference starts at the body count. A later reference is any later
+/// copy of that same tag pair in the interval. Each identity occurs earlier in
+/// the stream, as many times as the references carry it, in the nineteen-byte
+/// head of a reference; the class tags of that earlier head can differ.
+fn tagged_references(payload: &[u8], at: usize, bodies: u16, end: usize) -> Option<Vec<u32>> {
+    let ids = reference_run(payload, at, bodies, end)?;
+    let earlier = identity_heads(payload, at);
+    let mut wanted: BTreeMap<u32, usize> = BTreeMap::new();
+    for id in &ids {
+        *wanted.entry(*id).or_default() += 1;
+    }
+    wanted
+        .iter()
+        .all(|(id, count)| earlier.get(id).is_some_and(|seen| seen >= count))
+        .then_some(ids)
+}
+
+fn reference_run(payload: &[u8], at: usize, bodies: u16, end: usize) -> Option<Vec<u32>> {
+    if bodies == 0 || u32::from(bodies) > BODY_SELECTOR_IDS {
+        return None;
+    }
+    let (body_tag, child_tag, first) = reference_at(payload, at, end)?;
+    let mut ids = vec![first];
+    let mut cursor = at.checked_add(body_ref::LEN)?;
+    while ids.len() <= usize::from(bodies) {
+        let last = end.checked_sub(body_ref::LEN)?;
+        if cursor > last {
+            break;
+        }
+        if let Some((tag, child, id)) = reference_at(payload, cursor, end) {
+            if tag == body_tag && child == child_tag {
+                ids.push(id);
+                cursor = cursor.checked_add(body_ref::LEN)?;
+                continue;
+            }
+        }
+        cursor = cursor.checked_add(1)?;
+    }
+    (ids.len() == usize::from(bodies)).then_some(ids)
+}
+
+fn reference_at(payload: &[u8], at: usize, end: usize) -> Option<(u16, u16, u32)> {
+    let record_end = at.checked_add(body_ref::LEN)?;
+    if record_end > end {
+        return None;
+    }
+    let (body_tag, child_tag, id) = head_at(payload, at)?;
+    let pad_start = body_ref::IDENTITY_COPY.checked_add(4)?;
+    let pad = payload.get(at + pad_start..at + body_ref::SENTINEL)?;
+    if pad.iter().any(|byte| *byte != 0) {
+        return None;
+    }
+    let sentinel = payload.get(at + body_ref::SENTINEL..record_end)?;
+    (sentinel == body_ref::SENTINEL_VALUE.as_slice()).then_some((body_tag, child_tag, id))
+}
+
+/// Class tags, u32 `2`, three zero bytes, and a repeated nonzero identity.
+fn head_at(payload: &[u8], at: usize) -> Option<(u16, u16, u32)> {
+    let body_tag = View::u16_le_at(payload, at + body_ref::BODY_TAG)?;
+    let child_tag = View::u16_le_at(payload, at + body_ref::CHILD_TAG)?;
+    if !super::is_class_token(body_tag) || !super::is_class_token(child_tag) {
+        return None;
+    }
+    if View::u32_le_at(payload, at + body_ref::FORM)? != body_ref::FORM_VALUE {
+        return None;
+    }
+    let flags = payload.get(at + body_ref::FLAGS..at + body_ref::IDENTITY)?;
+    if flags != body_ref::FLAGS_VALUE.as_slice() {
+        return None;
+    }
+    let id = View::u32_le_at(payload, at + body_ref::IDENTITY)?;
+    if id == 0 || id == u32::MAX || View::u32_le_at(payload, at + body_ref::IDENTITY_COPY)? != id {
+        return None;
+    }
+    Some((body_tag, child_tag, id))
+}
+
+/// The number of times each identity of a reference head occurs before
+/// `before`.
+fn identity_heads(payload: &[u8], before: usize) -> BTreeMap<u32, usize> {
+    let mut found = BTreeMap::new();
+    let head = body_ref::IDENTITY_COPY + 4;
+    let Some(last) = before.checked_sub(head) else {
+        return found;
+    };
+    for at in 0..=last {
+        if let Some((_, _, id)) = head_at(payload, at) {
+            *found.entry(id).or_default() += 1;
+        }
+    }
+    found
+}
+
 fn zeros(payload: &[u8], at: usize, len: usize) -> bool {
     let Some(end) = at.checked_add(len) else {
         return false;
@@ -552,7 +684,9 @@ fn zeros(payload: &[u8], at: usize, len: usize) -> bool {
 }
 
 /// Records each scale on the one history feature of its name: the factors in
-/// the `ScaleFactors` property and the center in the `ScaleCenter` property.
+/// the `ScaleFactors` property, the center in the `ScaleCenter` property, and
+/// the identities of the scaled bodies, when the reader kept them, in the
+/// `ScaleBodyIds` property.
 pub(crate) fn store_scales(
     scales: Vec<(String, Scale)>,
     histories: &mut [crate::records::FeatureHistory],
@@ -572,6 +706,16 @@ pub(crate) fn store_scales(
                 cadmpeg_core::nonblank_literal!("ScaleCenter"),
                 scale.center.property().to_owned(),
             );
+            if let Some(bodies) = &scale.bodies {
+                feature.properties.insert(
+                    cadmpeg_core::nonblank_literal!("ScaleBodyIds"),
+                    bodies
+                        .iter()
+                        .map(u32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(","),
+                );
+            }
         }
     }
 }
