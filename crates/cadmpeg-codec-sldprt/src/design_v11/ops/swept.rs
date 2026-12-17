@@ -146,6 +146,9 @@ impl Reader<'_> {
         let profile = profile(sketch, self.context, solid).ok()?;
         let (feature, name) = (self.feature.id.clone(), self.feature.name.clone());
         let found = profiles(self.out);
+        found
+            .picked
+            .push((feature.clone(), name.clone(), sketch.clone()));
         match profile.differences {
             Ok(differs) if !differs.is_empty() => found.differs.push((feature, name, differs)),
             Ok(_) => {}
@@ -164,6 +167,8 @@ pub(super) struct Profiles {
     /// The features whose sketch's closed regions the check did not compare
     /// with the stored profile, with their name and why.
     pub(super) unchecked: Vec<(FeatureId, Option<String>, Unchecked)>,
+    /// The features that pick a sketch, with their name and the sketch.
+    pub(super) picked: Vec<(FeatureId, Option<String>, SketchId)>,
 }
 
 pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {

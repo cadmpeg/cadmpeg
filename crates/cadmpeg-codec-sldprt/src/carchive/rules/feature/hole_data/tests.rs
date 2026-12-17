@@ -238,16 +238,61 @@ fn zero_bytes_after_a_record_end_reach_the_next_object_or_the_stream_end() {
 #[test]
 fn a_record_end_needs_u32_one_its_zero_bytes_and_an_object_after_them() {
     for bytes in [
-        record_end(0, 8, &[1, 128]),
-        record_end(2, 8, &[1, 128]),
         record_end(1, 7, &[1, 128]),
-        record_end(0, 12, &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 128]),
+        record_end(2, 8, &[1, 128]),
         record_end(1, 8, &[0xab, 0x00, 0x00]),
-        record_end(0, 8, &[&[1, 0, 0, 0][..], &[0; 10], &[1, 128]].concat()),
-        record_end(0, 22, &[1, 128]),
     ] {
         assert!(record_end_from(&bytes).is_err(), "{bytes:?}");
     }
+}
+
+/// `lead` bytes and `next` after a record's f64, where the record writes no u32 `1`.
+fn record_lead(lead: &[u8], next: &[u8]) -> Vec<u8> {
+    let mut bytes = lead.to_vec();
+    bytes.extend_from_slice(next);
+    bytes
+}
+
+#[test]
+fn a_record_end_without_its_word_is_bytes_of_zero_and_one_before_the_next_object() {
+    for lead in [&[0][..], &[1][..], &[0; 16][..], &[0; 39][..], &[0; 63][..]] {
+        let bytes = record_lead(lead, &[1, 128]);
+        assert_eq!(record_end_from(&bytes), Ok(lead.len()), "{lead:?}");
+    }
+    let declaration = [&[255, 255, 1, 0, 12, 0][..], b"moNodeName_c"].concat();
+    assert_eq!(
+        record_end_from(&record_lead(&[0; 39], &declaration)),
+        Ok(39)
+    );
+    assert_eq!(
+        record_end_from(&record_lead(&[0, 1, 0, 1], &[1, 128])),
+        Ok(4)
+    );
+}
+
+#[test]
+fn a_record_end_without_its_word_refuses_a_far_object_an_other_byte_and_a_missing_object() {
+    // The next object stands farther than the record's lead can reach.
+    let far = record_lead(&[0; 64], &[1, 128]);
+    assert!(record_end_from(&far).is_err());
+    // A byte above one does not end a record.
+    let other = record_lead(&[0, 0, 2, 0], &[1, 128]);
+    assert!(record_end_from(&other).is_err());
+    // No object follows.
+    assert!(record_end_from(&[0; 8]).is_err());
+    assert!(record_end_from(&[]).is_err());
+}
+
+#[test]
+fn a_record_end_without_its_word_states_its_reading_as_an_assumption() {
+    let read = |bytes: &[u8]| {
+        with_reader(bytes, |r| {
+            let result = read_record_end(r);
+            (result.is_ok(), r.layout_assumptions.len())
+        })
+    };
+    assert_eq!(read(&record_end(1, 8, &[1, 128])), (true, 0));
+    assert_eq!(read(&record_lead(&[0; 16], &[1, 128])), (true, 1));
 }
 
 /// Reads `bytes` as the bytes after an instance table; returns where the reader stands.

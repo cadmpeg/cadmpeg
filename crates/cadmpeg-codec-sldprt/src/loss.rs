@@ -237,6 +237,11 @@ pub(crate) enum SldprtLossCode {
     /// selector has bit 0 set (open item EV-27), its form does not read, or a
     /// point record it indexes gives no point of the sketch.
     SketchCurveRecordUnread,
+    /// A sketch that an extrude or a revolve picks holds no entity: no curve
+    /// record of the sketch object gives a curve or a point of the sketch, so
+    /// the curves the pick takes are unread. The note names the sketch and the
+    /// picking feature.
+    SketchRecordsUnread,
     /// Native sketch relation has no projected neutral constraint.
     SketchRelationUnprojected,
     /// Native sketch relation is claimed by multiple neutral objects.
@@ -843,10 +848,17 @@ pub(crate) enum SldprtLossCode {
     DesignFilletRadiusFromRemaining,
     /// Hole starts read from the sole surface selection of the placement sketch.
     DesignHoleStartAssumed,
-    /// Several faces of a hole's input state carry its start list on the
-    /// placement sketch's plane. The face of least identity among the faces
-    /// the body still holds supplies the start.
+    /// A hole start that a stored face list names on more than one face. Of
+    /// the faces that carry the list the face of least identity supplies the
+    /// start: the faces of the input state the current body still holds on the
+    /// placement sketch's plane, or else the faces of one body of the current
+    /// geometry that no feature after the hole made.
     DesignHoleStartLeastFace,
+    /// A hole start whose list the input state names on no face of the
+    /// placement sketch's plane. The faces of one body of the current geometry
+    /// that carry the list on that plane supply the start, and no feature
+    /// after the hole made one of them.
+    DesignHoleStartCurrentFace,
     /// Hole positions at which the stored solid shows no face of the hole.
     /// Every point of the position sketch stays a position.
     DesignHolePositionsWitnessed,
@@ -1042,6 +1054,7 @@ impl SldprtLossCode {
             Self::SketchListedCurveRelationDropped => "sketch.listed-curve-relation-dropped",
             Self::SketchSplineRecordUnread => "sketch.spline-record-unread",
             Self::SketchCurveRecordUnread => "sketch.curve-record-unread",
+            Self::SketchRecordsUnread => "sketch.records-unread",
             Self::SketchHandleUnresolved => "sketch.handle-unresolved",
             Self::SketchPlacementUnread => "sketch.placement-unread",
             Self::SketchLineDegenerate => "sketch.line-degenerate",
@@ -1322,6 +1335,7 @@ impl SldprtLossCode {
             Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignHoleStartLeastFace => "design.hole-start-least-face",
+            Self::DesignHoleStartCurrentFace => "design.hole-start-current-face",
             Self::DesignHolePositionsWitnessed => "design.hole-positions-witnessed",
             Self::DesignHolePointTypeAssumed => "design.hole-point-type-assumed",
             Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
@@ -1471,6 +1485,7 @@ impl SldprtLossCode {
             | Self::SketchListedCurveRelationDropped
             | Self::SketchSplineRecordUnread
             | Self::SketchCurveRecordUnread
+            | Self::SketchRecordsUnread
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchRelationMultiplyProjected
@@ -1648,6 +1663,7 @@ impl SldprtLossCode {
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
+            | Self::DesignHoleStartCurrentFace
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
@@ -1843,6 +1859,7 @@ impl SldprtLossCode {
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
+            | Self::DesignHoleStartCurrentFace
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
@@ -1987,6 +2004,7 @@ impl SldprtLossCode {
             | Self::SketchListedCurveRelationDropped
             | Self::SketchSplineRecordUnread
             | Self::SketchCurveRecordUnread
+            | Self::SketchRecordsUnread
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchDimensionRepeated
@@ -2292,6 +2310,7 @@ mod tests {
                 "sketch.listed-curve-relation-dropped",
                 "sketch.spline-record-unread",
                 "sketch.curve-record-unread",
+                "sketch.records-unread",
                 "sketch.relation-unprojected",
                 "sketch.relation-multiply-projected",
                 "sketch.dimension-class-unknown",
@@ -2522,6 +2541,7 @@ mod tests {
                 "design.fillet-radius-from-remaining",
                 "design.hole-start-assumed",
                 "design.hole-start-least-face",
+                "design.hole-start-current-face",
                 "design.hole-positions-witnessed",
                 "design.hole-point-type-assumed",
                 "design.pattern-seeds-from-copies",

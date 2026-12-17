@@ -1333,9 +1333,9 @@ fn a_favourite_folder_reads_an_item_count_of_zero_only_below_8000() {
 }
 
 /// A declared `moRefPlane_c` with no inputs: its named block, a body head
-/// with one empty body group, and the plane's own bytes, with 40 and four
-/// zero bytes when `short` and 44 and six otherwise.
-fn reference_plane(short: bool) -> Vec<u8> {
+/// with one empty body group, and the plane's own bytes, with `lead` zero
+/// bytes at +68 and `tail` after the u32 at +136.
+fn reference_plane_object(lead: usize, tail: usize) -> Vec<u8> {
     const PLANE: &str = "moRefPlane_c";
     let mut object = vec![0xff, 0xff, 0, 0];
     object.extend_from_slice(&u16::try_from(PLANE.len()).unwrap().to_le_bytes());
@@ -1350,28 +1350,89 @@ fn reference_plane(short: bool) -> Vec<u8> {
     object.extend_from_slice(&[0; 2]);
     object.extend_from_slice(&[0; 6]);
     put_u32(&mut object, 0);
-    object.extend(vec![0; if short { 40 } else { 44 }]);
+    object.extend(vec![0; lead]);
     put_f64s(&mut object, &[1.0, 2.0, 3.0]);
     put_u32(&mut object, 0);
-    object.extend(vec![0; if short { 4 } else { 6 }]);
+    object.extend(vec![0; tail]);
+    object
+}
+
+/// The plane object of [`reference_plane_object`] as the one object of a
+/// stream.
+fn reference_plane(lead: usize, tail: usize) -> Vec<u8> {
+    stream(2, &reference_plane_object(lead, tail))
+}
+
+/// A `moCompRefPlane_c` whose component is written in place and whose feature
+/// number is `-1`: the component, the number and its time stamp, the plane
+/// written in place with `lead` and `tail` zero bytes, and `data` as the
+/// object its data pointer names.
+fn in_place_plane(lead: usize, tail: usize, data: &[u8]) -> Vec<u8> {
+    const PLANE: &str = "moCompRefPlane_c";
+    const COMPONENT: &str = "moUnitComponent_c";
+    let mut object = vec![0xff, 0xff, 0, 0];
+    object.extend_from_slice(&u16::try_from(PLANE.len()).unwrap().to_le_bytes());
+    object.extend_from_slice(PLANE.as_bytes());
+    object.extend_from_slice(&[0xff, 0xff, 0, 0]);
+    object.extend_from_slice(&u16::try_from(COMPONENT.len()).unwrap().to_le_bytes());
+    object.extend_from_slice(COMPONENT.as_bytes());
+    // The part root word, the flags word and the component's 39 bytes.
+    object.extend_from_slice(&2_u16.to_le_bytes());
+    object.extend_from_slice(&0_u16.to_le_bytes());
+    object.extend_from_slice(&[0; 39]);
+    put_u32(&mut object, u32::MAX);
+    put_u32(&mut object, 0);
+    object.extend(reference_plane_object(lead, tail));
+    object.extend_from_slice(data);
     stream(2, &object)
 }
 
 /// A reference plane of a file below `swVersion` 7000 writes 40 zero bytes
-/// before its three f64 and four after its u32.
+/// before its three f64 and four after its u32; a file from 7000 writes 44
+/// before its three f64 and six after the u32.
 #[test]
-fn a_reference_plane_below_7000_writes_the_short_layout() {
-    assert_eq!(
-        walk_version(&reference_plane(true), 6000).status,
-        Status::End
-    );
-    assert_eq!(
-        walk_version(&reference_plane(false), 7000).status,
+fn a_reference_plane_tail_follows_the_version_of_its_file() {
+    for (lead, tail, version) in [(40, 4, 5000), (40, 4, 6000), (44, 6, 7000)] {
+        let walk = walk_version(&reference_plane(lead, tail), version);
+        assert_eq!(walk.status, Status::End, "{lead}/{tail}/{version}");
+        assert_eq!(walk.tops, 1, "{lead}/{tail}/{version}");
+    }
+    assert_ne!(
+        walk_version(&reference_plane(40, 4), 7000).status,
         Status::End
     );
     assert_ne!(
-        walk_version(&reference_plane(true), 7000).status,
+        walk_version(&reference_plane(40, 6), 7000).status,
         Status::End
+    );
+}
+
+/// A plane whose feature number is `-1` reads its plane-data object behind four
+/// zero bytes below `swVersion` 7000. Two further zero bytes there fill no data
+/// object, and the refusal names the position (open item EV-44).
+#[test]
+fn an_in_place_plane_names_the_position_of_a_data_pointer_that_fills_no_object() {
+    let mut data = vec![0xff, 0xff, 0, 0];
+    data.extend_from_slice(&u16::try_from(NODE_NAME.len()).unwrap().to_le_bytes());
+    data.extend_from_slice(NODE_NAME.as_bytes());
+    data.extend(name_body());
+    let bytes = in_place_plane(40, 6, &data);
+    let walk = walk_version(&bytes, 6000);
+    assert_ne!(walk.status, Status::End);
+    // The two zero bytes that the plane leaves unread are where its data pointer
+    // stands.
+    let site = bytes.len() - data.len() - 2;
+    let description = walk.stop_description().expect("the walk stopped");
+    assert!(
+        description.starts_with(
+            "an object of class moCompRefPlane_c at offset 6: a rule refused it: \
+             null where an object was expected"
+        ),
+        "{description}"
+    );
+    assert!(
+        description.ends_with(&format!("at +{site}")),
+        "{description}"
     );
 }
 
