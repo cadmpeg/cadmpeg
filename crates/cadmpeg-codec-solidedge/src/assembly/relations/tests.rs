@@ -1146,3 +1146,42 @@ fn gear_mode_byte_is_kept_apart_from_the_flags() {
         assert_eq!(records[1]["ratio_values"], cadmpeg_core::json!([7.0, 11.0]));
     }
 }
+
+#[test]
+fn unknown_collection_form_is_read_as_form_3_with_a_loss() {
+    let mut list = relation_list_body(&[30]);
+    list[7] = 2;
+    let result = decode_document(assembly_document_with_list(
+        &occurrences(),
+        &sites(),
+        Some(list),
+        &[ground_first()],
+        &PICKS,
+    ));
+    assert_eq!(records(&result).len(), 1);
+    assert_eq!(count(&result, "assembly.old-list-assumed"), 1);
+}
+
+#[test]
+fn point_relation_with_a_zero_reference_is_not_transferred() {
+    let result = decode_with(
+        &occurrences(),
+        &[
+            RelationSpec::Raw {
+                id: PICKS[0],
+                form: 16,
+                bytes: Vec::new(),
+            },
+            RelationSpec::Point {
+                id: 31,
+                operands: [0, FIRST],
+                picks: PICKS,
+                selectors: [0, 0],
+                flags: 0,
+            },
+        ],
+        &[PICKS[1]],
+    );
+    assert!(records(&result).is_empty());
+    assert_eq!(count(&result, "assembly.relation-unread"), 1);
+}

@@ -811,11 +811,13 @@ relation count `n`. The collection form byte selects the entry grammar.
 Form 3 stores `ceil(n / 8)` bitmap bytes after the count, then `n` entries of
 five bytes. An entry is a `u32` relation identifier and one zero byte. Form 1 uses a four-byte control after the count and eight-byte entries.
 Each eight-byte entry stores a relation identifier and an entry control word.
-The control word takes values 0 and 1.
+The control word takes values 0 and 1. The decoder reads a list with another
+form byte as form 3 and charges `assembly.old-list-assumed`.
 The old collection header stores a marker, a self reference, a document reference,
 a tag, a type word, and the form byte. See the old collection layout table.
-A `JAsmRefPlane` pick identifies an assembly reference plane. A zero occurrence
-reference with this pick selects the assembly frame. The decoder retains the
+A `JAsmRefPlane` pick identifies an assembly reference plane. In a planar,
+axial, tangent or gear relation, a zero occurrence reference with this pick
+selects the assembly frame. The decoder retains the
 pick identifier and charges `assembly.ref-plane-pick-assumed`.
 
 Every relation object of the document has an entry. The class of a relation
@@ -830,6 +832,9 @@ object selects its layout:
 | `CLSID_JAsmAngularConstraint` or `JAsmAngularConstraint` | angular | 9.8 |
 | `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` | point connect | 9.9 |
 | `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` | gear | 9.10 |
+
+The rigid set, coordinate-system and centre-plane relation classes,
+`JMembassy` and `JDoubleValue` are read with or without the `CLSID_` prefix.
 
 ### 9.6 Ground relation
 

@@ -474,12 +474,14 @@ fn pick_object(id: u32) -> Object {
     }
 }
 
-/// The bytes after the frame of the relation list object: `n` at offset 16,
+/// The bytes after the frame of the relation list object: the form byte `3` at
+/// offset 15, `n` at offset 16,
 /// `ceil(n / 8)` bitmap bytes, then an entry of an identifier and a byte for
 /// each listed relation.
 pub(crate) fn relation_list_body(listed: &[u32]) -> Vec<u8> {
     let mut body = vec![0_u8; 12];
     put_words(&mut body, 16, &[u32::try_from(listed.len()).unwrap()]);
+    body[7] = 3;
     body.resize(12 + listed.len().div_ceil(8), 0);
     for id in listed {
         body.extend_from_slice(&id.to_le_bytes());

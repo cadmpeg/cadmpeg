@@ -364,6 +364,12 @@ fn listing(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>)
             "collection form 1 uses a four-byte prefix after the count and eight-byte entries; the second word is reported as an uninterpreted entry control",
         ));
     }
+    let form = bytes.get(old_constraints_collection::FORM).copied();
+    if let Some(form) = form.filter(|form| !wide && *form != 3) {
+        losses.push(SolidEdgeLossCode::AssemblyOldListAssumed.note(format!(
+            "collection form {form} is neither 1 nor 3; the list is read as form 3"
+        )));
+    }
     let room = first
         .and_then(|first| bytes.len().checked_sub(first))
         .map_or(0, |rest| rest / stride);
