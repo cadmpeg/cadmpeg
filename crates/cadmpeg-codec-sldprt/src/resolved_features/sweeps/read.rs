@@ -117,20 +117,48 @@ fn path_placement(lane: &FeatureInputLane, start: usize, end: usize) -> Option<(
         class.name == "moWireContact_c"
             && usize::try_from(class.offset).is_ok_and(|offset| (start..end).contains(&offset))
     });
-    let contact = contacts.next()?;
-    if contacts.next().is_some() {
-        return None;
+    if let Some(contact) = contacts.next() {
+        if contacts.next().is_some() {
+            return None;
+        }
+        let body = class_body(
+            payload,
+            usize::try_from(contact.offset).ok()?,
+            "moWireContact_c",
+        )?;
+        return placed(payload, body);
     }
-    let body = class_body(
-        payload,
-        usize::try_from(contact.offset).ok()?,
-        "moWireContact_c",
-    )?;
+    stored_contact(payload, start, end)
+}
+
+/// The wire-contact end and child prefix of the body at `body`.
+fn placed(payload: &[u8], body: usize) -> Option<(usize, usize)> {
     let offset = wire_contact_end(payload, body)?;
     let child = class_body(payload, offset, "moGeneralCurveRef_w")?;
     let prefix = class_body(payload, child, "moCompProfile_c")
         .or_else(|| class_body(payload, child, "moCompReferenceCurve_c"))?;
     Some((offset, prefix))
+}
+
+/// The wire-contact end and child prefix of the one body in `start..end` whose
+/// reference, child and complete source record follow it, for an object that
+/// stores no class name for its contact.
+fn stored_contact(payload: &[u8], start: usize, end: usize) -> Option<(usize, usize)> {
+    let last = end.checked_sub(wire::LEN)?;
+    let mut found = None;
+    for body in start..=last {
+        let Some(placement) = placed(payload, body) else {
+            continue;
+        };
+        if component_profile_path_record_at(payload, placement.1).is_none() {
+            continue;
+        }
+        if found.is_some() {
+            return None;
+        }
+        found = Some(placement);
+    }
+    found
 }
 
 /// The component-profile or reference-curve prefix of the one wire contact in
