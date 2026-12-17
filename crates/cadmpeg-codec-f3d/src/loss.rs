@@ -349,6 +349,12 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeLimitFaceUnresolved,
     /// A Shell removed-face pick names no unique face of its input state.
     FeatureShellRemovedFaceUnresolved,
+    /// A datum element input names no unique entity of its entering state.
+    FeatureDatumElementUnresolved,
+    /// A datum reference selects the sole entity of its decoded topology recipe.
+    FeatureDatumRecipeAssumed,
+    /// A simple datum face recipe selects its sole referenced candidate.
+    FeatureDatumReferencedFaceAssumed,
     /// Ordering one owner scope's Design parameters exceeded its local work cap.
     ParameterOrderBudgetExceeded,
     /// An ASM history span stays opaque because record framing failed.
@@ -1604,6 +1610,9 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeLimitFaceUnresolved => "feature.extrude-limit-face-unresolved",
             Self::FeatureShellRemovedFaceUnresolved => "feature.shell-removed-face-unresolved",
+            Self::FeatureDatumElementUnresolved => "feature.datum-element-unresolved",
+            Self::FeatureDatumRecipeAssumed => "feature.datum-recipe-assumed",
+            Self::FeatureDatumReferencedFaceAssumed => "feature.datum-referenced-face-assumed",
             Self::FaceRecipeMatchWorkExceeded => "feature.face-recipe-work-exceeded",
             Self::ParameterOrderBudgetExceeded => "parameter.order-budget-exceeded",
             Self::HistoryRecordFramingFailed => "history.record-framing-failed",
@@ -2384,6 +2393,9 @@ impl F3dLossCode {
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
             | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
+            | Self::FeatureDatumReferencedFaceAssumed
+            | Self::FeatureDatumRecipeAssumed
+            | Self::FeatureDatumElementUnresolved
             | Self::FeatureShellRemovedFaceUnresolved
             | Self::FeatureFaceRecipePriorFeatureAssumed
             | Self::UnfoldSettingsRuleReferenceAssumed => Severity::Warning,
@@ -3185,6 +3197,9 @@ impl F3dLossCode {
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
             | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
+            | Self::FeatureDatumReferencedFaceAssumed
+            | Self::FeatureDatumRecipeAssumed
+            | Self::FeatureDatumElementUnresolved
             | Self::FeatureShellRemovedFaceUnresolved
             | Self::FeatureFaceRecipePriorFeatureAssumed
             | Self::ParameterOrderBudgetExceeded
