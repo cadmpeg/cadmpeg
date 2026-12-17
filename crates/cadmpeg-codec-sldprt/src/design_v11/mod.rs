@@ -42,7 +42,7 @@ mod tree;
 mod typed;
 mod units;
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
@@ -52,7 +52,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::{
-    ConfigurationId, ContainerId, FeatureId, SketchConstraintId, SketchEntityId,
+    ConfigurationId, ContainerId, FeatureId, SketchConstraintId, SketchEntityId, SketchId,
 };
 use cadmpeg_ir::design::names::NameTable;
 use cadmpeg_ir::design::refs::{Member, Position};
@@ -950,14 +950,28 @@ pub(crate) fn project(
     design.evaluations.extend(states.evaluations);
     design.evaluations.extend(between.evaluations);
     design.names = NameTable::from(table);
+    let selector_zero_sketches = design
+        .sketch_entities
+        .iter()
+        .filter(|entity| sketches.helpers.selector_zero.contains(&entity.id))
+        .map(|entity| (entity.id.clone(), entity.sketch.clone()))
+        .collect::<HashMap<SketchEntityId, SketchId>>();
     let (left_out, relations) = sketch::leave_out(&mut design, &sketches.helpers);
-    let unread_positions = sketch::name_hole_positions(&mut design, &sketches.helper_points);
-    if !unread_positions.is_empty() {
+    let lost_sketches = left_out
+        .iter()
+        .filter_map(|id| selector_zero_sketches.get(id).cloned())
+        .collect::<HashSet<_>>();
+    let named_holes =
+        sketch::name_hole_positions(&mut design, &sketches.helper_points, &lost_sketches);
+    if !named_holes.unread.is_empty() {
         losses.push(SldprtLossCode::DesignOperandUnread.note(format!(
             "operands of features that the decoder does not read: the positions of a hole \
              whose position sketch holds no point but helper points: {}",
-            typed::listed(unread_positions.iter().map(|id| id.as_str().to_owned())),
+            typed::listed(named_holes.unread.iter().map(|id| id.as_str().to_owned())),
         )));
+    }
+    for feature in &named_holes.assumed {
+        losses.push(sketch::selector_zero_position_note(feature));
     }
     if !left_out.is_empty() {
         losses.push(sketch_helper_left_out_note(&left_out, &relations));

@@ -83,7 +83,9 @@ pub(super) mod spatial;
 mod text;
 
 use curves::{ends, frame, planar_curve};
-pub(super) use helpers::{leave_out, name_hole_positions, BuiltLine, Helpers, Repeated};
+pub(super) use helpers::{
+    leave_out, name_hole_positions, selector_zero_position_note, BuiltLine, Helpers, Repeated,
+};
 use points::Points;
 use records::{first, only, Records};
 use relations::{native_name, native_options, Minted, Relations};

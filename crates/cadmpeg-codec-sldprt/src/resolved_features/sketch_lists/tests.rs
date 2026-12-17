@@ -1338,6 +1338,10 @@ fn helper_records_are_open_records_and_helper_point_types() {
         helper(&sample.payload, sample.points[1]),
         Some(Helper::SelectorZero)
     );
+    for kind in [1u16, 11, 14] {
+        sample.payload[point_type..point_type + 2].copy_from_slice(&kind.to_le_bytes());
+        assert_eq!(helper(&sample.payload, sample.points[1]), None, "{kind}");
+    }
     sample.payload[point_type..point_type + 2].copy_from_slice(&2u16.to_le_bytes());
     assert_eq!(
         helper(&sample.payload, sample.points[1]),
