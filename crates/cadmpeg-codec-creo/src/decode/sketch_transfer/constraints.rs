@@ -1581,14 +1581,14 @@ fn reference_distance_constraint(
     let [Some(u2), Some(v2)] = *coordinates.get(&second_id)? else {
         return None;
     };
-    let axis = if !linear_binding_contradicts(value, [x1, y1], [x2, y2], None) {
-        None
-    } else {
+    let axis = if linear_binding_contradicts(value, [x1, y1], [x2, y2], None) {
         Some(crate::decode::uniqueness::exactly_one(
             [SectionAxis::U, SectionAxis::V]
                 .into_iter()
                 .filter(|axis| !linear_binding_contradicts(value, [x1, y1], [x2, y2], Some(*axis))),
         )?)
+    } else {
+        None
     };
     if linear_binding_contradicts(value, [u1, v1], [u2, v2], axis) {
         return None;
