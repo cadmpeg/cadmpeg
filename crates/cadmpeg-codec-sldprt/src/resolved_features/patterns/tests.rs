@@ -131,8 +131,13 @@ impl Part {
             references: Vec::new(),
             sketch_entities: Vec::new(),
         };
-        let operands =
-            pattern_operands(std::slice::from_ref(&history), std::slice::from_ref(&lane)).unwrap();
+        let operands = pattern_operands(
+            &[],
+            std::slice::from_ref(&history),
+            std::slice::from_ref(&lane),
+            None,
+        )
+        .unwrap();
         check(&operands["feature-10"], &self.payload);
     }
 

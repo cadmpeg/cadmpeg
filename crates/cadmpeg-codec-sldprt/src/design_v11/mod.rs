@@ -340,6 +340,7 @@ pub(crate) fn project(
         losses,
     );
     let templates = crate::resolved_features::template_dimensions::read(histories, lanes);
+    let part_version = scan.and_then(crate::container::part_version);
     let mut configured = Vec::new();
     for (configuration, lane) in
         configuration_lane_assignments(read.configurations.iter().map(Configuration::slot), lanes)
@@ -365,12 +366,30 @@ pub(crate) fn project(
                     active,
                     &mut Vec::new(),
                 ),
-                read::objects::Objects::read(ctx, histories, lane, form_padding, witnessed)?,
+                read::objects::Objects::read(
+                    ctx,
+                    read.configuration_nodes
+                        .get(id)
+                        .map_or(&read.nodes[..], Vec::as_slice),
+                    histories,
+                    lane,
+                    form_padding,
+                    witnessed,
+                    part_version,
+                )?,
                 ir.tolerances.angular.get(),
             ),
         ));
     }
-    let mut objects = read::objects::Objects::read(ctx, histories, lanes, form_padding, witnessed)?;
+    let mut objects = read::objects::Objects::read(
+        ctx,
+        &read.nodes,
+        histories,
+        lanes,
+        form_padding,
+        witnessed,
+        part_version,
+    )?;
     let current = configurations.active.as_ref();
     if let Some((_, read)) = configured.iter_mut().find(|(id, _)| current == Some(id)) {
         read.objects.inherit(&objects);

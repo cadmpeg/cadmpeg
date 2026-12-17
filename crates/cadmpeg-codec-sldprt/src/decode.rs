@@ -4802,7 +4802,10 @@ fn project_design_history(
             ..DesignHistory::default()
         });
     }
-    let length_unit = crate::design_v11::length_unit(scan);
+    let part = crate::history::configuration::PartStatement {
+        length_unit: crate::design_v11::length_unit(scan),
+        version: crate::container::part_version(scan),
+    };
     let mut semantic_projection = histories.to_vec();
     crate::history::enrich_scene_classes(&mut semantic_projection, scene_feature_classes);
     let (datums, notes) = crate::history::configuration::enrich_history_semantic(
@@ -4812,7 +4815,7 @@ fn project_design_history(
         supplemental_lanes,
         pmi_dimensions,
         crate::history::configuration::HistoryEnrichment::Read(walked_starts),
-        length_unit,
+        part,
     )?;
     losses.extend(notes);
     ir.model.pmi = crate::history::project::project_notes(histories)?;
@@ -4863,7 +4866,7 @@ fn project_design_history(
             histories,
             lanes,
             pmi_dimensions,
-            length_unit,
+            part,
             nodes: &nodes,
             walked_starts,
         },

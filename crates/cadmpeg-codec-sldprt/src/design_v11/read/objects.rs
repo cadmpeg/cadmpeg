@@ -11,6 +11,7 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::super::Witnessed;
 use crate::classification::{classify, FeatureClass};
+use crate::design_read::nodes::Node;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use crate::resolved_features::axes::{revolution_inputs, RevolutionInputs};
 use crate::resolved_features::component_paths::adjacent_extrusion_profiles;
@@ -75,12 +76,16 @@ pub(in crate::design_v11) struct Objects<'a> {
 }
 
 impl<'a> Objects<'a> {
+    /// `nodes` place the planes that the lanes name, and `part_version` is
+    /// the part's version (`sldprt.md` §8.2).
     pub(in crate::design_v11) fn read(
         ctx: &DecodeContext<'_>,
+        nodes: &[Node],
         histories: &'a [FeatureHistory],
         lanes: &'a [FeatureInputLane],
         form_padding: Option<usize>,
         witnessed: Witnessed<'a>,
+        part_version: Option<u32>,
     ) -> Result<Self, CodecError> {
         let lane_names = lanes
             .iter()
@@ -158,7 +163,7 @@ impl<'a> Objects<'a> {
             hole_positions,
             hole_profiles,
             helix_fits: crate::resolved_features::helix::fitted(ctx, histories, lanes)?,
-            patterns: pattern_operands(histories, lanes)?,
+            patterns: pattern_operands(nodes, histories, lanes, part_version)?,
             end_specs: extrusion_end_specs(
                 ctx,
                 histories,
@@ -173,7 +178,7 @@ impl<'a> Objects<'a> {
             held,
             unread: HashSet::new(),
             profiles: adjacent_extrusion_profiles(histories, lanes),
-            revolutions: revolution_inputs(histories, lanes),
+            revolutions: revolution_inputs(histories, lanes, part_version),
             witnessed,
             split_lines: split_line_projections(histories, lanes),
             sweeps,
