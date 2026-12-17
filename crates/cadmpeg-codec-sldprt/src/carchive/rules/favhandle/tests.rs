@@ -1,11 +1,13 @@
 //! The favourite handle: its strings, its bit-7 tail, its short form and its view flag.
 
-use super::{display_known, flange_display, read_object, with_display_reader};
+use super::favhandle;
 use crate::carchive::reader::{Reader, Stop};
-use crate::carchive::rules::favhandle::favhandle;
+use crate::test_support::carchive::{
+    favourite_handle_end_in, favourite_handle_head, flange_display, read_object,
+    with_display_reader,
+};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
-use std::sync::Arc;
 
 /// A `moFavoriteHandle_c` with empty strings and flag word `0x380096` (bit 7
 /// set), `tail` zero bytes after its last `CString`, then `next`.
@@ -113,40 +115,6 @@ fn a_favourite_handle_from_11000_writes_a_string_after_its_last_40_bytes() {
 fn a_favourite_handle_from_11000_without_a_string_after_its_last_40_bytes_stops() {
     let (result, _) = read_object(&favourite_handle(None), Some(11000), favhandle);
     assert!(matches!(result, Err(Stop::Bad(_))));
-}
-
-/// The body of a favourite handle up to the block that precedes its flag word, `block` bytes long: 206 bytes, four
-/// empty `CString` values, 92 bytes, two empty values, 12 bytes and an empty value.
-pub(super) fn favourite_handle_head(block: usize) -> Vec<u8> {
-    let empty = [0xff, 0xfe, 0xff, 0x00];
-    let mut bytes = vec![0_u8; 206];
-    for _ in 0..4 {
-        bytes.extend(empty);
-    }
-    bytes.extend([0; 92]);
-    bytes.extend(empty);
-    bytes.extend(empty);
-    bytes.extend([0; 12]);
-    bytes.extend(empty);
-    bytes.extend(vec![0_u8; block]);
-    bytes
-}
-
-/// The position after the favourite handle `bytes` of a file of `version`, read with a sketch open when `in_sketch`.
-pub(super) fn favourite_handle_end_in(
-    bytes: &[u8],
-    version: u32,
-    in_sketch: bool,
-) -> Result<usize, Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, display_known(), 0, Some(version));
-    reader.depth = 3;
-    if in_sketch {
-        reader.open.push((Arc::from("sgSketch"), 0));
-    }
-    favhandle(&mut reader).map(|_| reader.p)
 }
 
 #[test]

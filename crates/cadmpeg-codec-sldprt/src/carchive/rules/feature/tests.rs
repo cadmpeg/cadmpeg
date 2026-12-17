@@ -14,9 +14,9 @@ use crate::carchive::reader::{Reader, Stop, V};
 use crate::carchive::rules::endspec::fromendspec;
 use crate::carchive::rules::favhandle::favhandle;
 use crate::test_support::carchive::{
-    chooser_with_unheld_reference, counted_profile_chains, inline_declaration, name_body,
-    named_feature_object, put_empty_cstring, put_f64s, put_u32, reader_over, revolve_mark,
-    AFTER_NAMED_OBJECT, NODE_NAME,
+    chooser_with_unheld_reference, counted_profile_chains, flange_display, inline_declaration,
+    name_body, named_feature_object, put_empty_cstring, put_f64s, put_u32, read_object,
+    reader_over, revolve_mark, with_display_reader, AFTER_NAMED_OBJECT, NODE_NAME,
 };
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
@@ -926,23 +926,6 @@ fn a_named_object_without_a_header_string_selects_a_64_byte_tail_before_a_name_o
     }
 }
 
-/// Reads the object at the start of `bytes` with `read` as a file of
-/// `version`, with `moNodeName_c` at class index 1; returns the result and
-/// the offset the read ended at.
-fn read_object(
-    bytes: &[u8],
-    version: Option<u32>,
-    read: impl FnOnce(&mut Reader<'_>) -> Result<V, Stop>,
-) -> (Result<V, Stop>, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let known = HashMap::from([(1, Arc::<str>::from("moNodeName_c"))]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, version);
-    let result = read(&mut reader);
-    (result, reader.p)
-}
-
 /// A `moHistoryFeatItemData_c` body: u16 `0`, four u32, the `CString` when
 /// `string`, and a null feature pointer.
 fn history_item(string: bool) -> Vec<u8> {
@@ -1573,39 +1556,6 @@ fn the_next_named_object_after_a_bend_skips_parameter_objects() {
     );
 }
 
-/// The class map with `moNodeName_c` at index 4 and a display class at index 6.
-fn display_known() -> HashMap<u32, Arc<str>> {
-    HashMap::from([
-        (4, Arc::from("moNodeName_c")),
-        (6, Arc::from("moDisplayRadialDim_c")),
-    ])
-}
-
-/// Runs `read` on a reader over `bytes` that holds a display class, at the depth of a display object inside a bend.
-fn with_display_reader<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, display_known(), 0, None);
-    reader.depth = 2;
-    read(&mut reader)
-}
-
-/// A display object of the flange: its class tag, the lead (sixteen zero bytes and the marks), the rest of the 151
-/// bytes before the identifier count, a count of `0`, 261 bytes, an empty `CString`, 132 bytes and two null pointers.
-fn flange_display() -> Vec<u8> {
-    let mut bytes = vec![0x06, 0x80];
-    let mut head = vec![0_u8; 151];
-    head[16..25].copy_from_slice(&[0xff, 0xff, 0, 0, 3, 0xff, 0xff, 0xff, 0xff]);
-    bytes.extend(head);
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend([0; 261]);
-    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
-    bytes.extend([0; 132]);
-    bytes.extend([0; 4]);
-    bytes
-}
-
 #[test]
 fn a_display_object_has_a_lead_of_zero_bytes_and_marks_after_its_class() {
     let display = flange_display();
@@ -1852,8 +1802,6 @@ mod cut_list;
 mod detail_cabinet;
 mod dimension;
 mod end_point_handle;
-mod extrusion_block;
-mod favourite_handle;
 mod favourite_view;
 mod flat_pattern;
 mod folder_own_bytes;

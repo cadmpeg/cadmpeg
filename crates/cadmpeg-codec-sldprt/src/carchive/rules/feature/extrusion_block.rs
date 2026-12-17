@@ -225,3 +225,6 @@ fn short_block_at(reader: &Reader<'_>, start: usize) -> bool {
         && reader.zeros(start + 68, 4)
         && objat(reader, start + SHORT_BLOCK)
 }
+
+#[cfg(test)]
+mod tests;

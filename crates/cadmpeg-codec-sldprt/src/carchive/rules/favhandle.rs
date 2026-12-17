@@ -501,3 +501,6 @@ pub(crate) fn view_frames_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     }
     Some(q)
 }
+
+#[cfg(test)]
+mod tests;

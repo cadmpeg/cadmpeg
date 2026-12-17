@@ -2,6 +2,11 @@
 //! Synthetic MFC `CArchive` streams and a part that carries them.
 
 use super::container::{make_block, outer_header};
+use crate::carchive::reader::{Reader, Stop, V};
+use crate::carchive::rules::favhandle::favhandle;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// The value of the synthetic parameter object.
 pub(crate) const PARAMETER_VALUE: f64 = 0.025;
@@ -509,4 +514,88 @@ pub(crate) fn old_context_component(word: u16, flag: u32, entity: &[u8]) -> Vec<
     bytes.extend_from_slice(&[0; 9]);
     bytes.extend_from_slice(entity);
     bytes
+}
+
+/// Reads the object at the start of `bytes` with `read` as a file of
+/// `version`, with `moNodeName_c` at class index 1; returns the result and
+/// the offset the read ended at.
+pub(crate) fn read_object(
+    bytes: &[u8],
+    version: Option<u32>,
+    read: impl FnOnce(&mut Reader<'_>) -> Result<V, Stop>,
+) -> (Result<V, Stop>, usize) {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let known = HashMap::from([(1, Arc::<str>::from("moNodeName_c"))]);
+    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, version);
+    let result = read(&mut reader);
+    (result, reader.p)
+}
+
+/// The class map with `moNodeName_c` at index 4 and a display class at index 6.
+fn display_known() -> HashMap<u32, Arc<str>> {
+    HashMap::from([
+        (4, Arc::from("moNodeName_c")),
+        (6, Arc::from("moDisplayRadialDim_c")),
+    ])
+}
+
+/// Runs `read` on a reader over `bytes` that holds a display class, at the depth of a display object inside a bend.
+pub(crate) fn with_display_reader<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> T {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, display_known(), 0, None);
+    reader.depth = 2;
+    read(&mut reader)
+}
+
+/// A display object of the flange: its class tag, the lead (sixteen zero bytes and the marks), the rest of the 151
+/// bytes before the identifier count, a count of `0`, 261 bytes, an empty `CString`, 132 bytes and two null pointers.
+pub(crate) fn flange_display() -> Vec<u8> {
+    let mut bytes = vec![0x06, 0x80];
+    let mut head = vec![0_u8; 151];
+    head[16..25].copy_from_slice(&[0xff, 0xff, 0, 0, 3, 0xff, 0xff, 0xff, 0xff]);
+    bytes.extend(head);
+    bytes.extend(0_u32.to_le_bytes());
+    bytes.extend([0; 261]);
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    bytes.extend([0; 132]);
+    bytes.extend([0; 4]);
+    bytes
+}
+
+/// The body of a favourite handle up to the block that precedes its flag word, `block` bytes long: 206 bytes, four
+/// empty `CString` values, 92 bytes, two empty values, 12 bytes and an empty value.
+pub(crate) fn favourite_handle_head(block: usize) -> Vec<u8> {
+    let empty = [0xff, 0xfe, 0xff, 0x00];
+    let mut bytes = vec![0_u8; 206];
+    for _ in 0..4 {
+        bytes.extend(empty);
+    }
+    bytes.extend([0; 92]);
+    bytes.extend(empty);
+    bytes.extend(empty);
+    bytes.extend([0; 12]);
+    bytes.extend(empty);
+    bytes.extend(vec![0_u8; block]);
+    bytes
+}
+
+/// The position after the favourite handle `bytes` of a file of `version`, read with a sketch open when `in_sketch`.
+pub(crate) fn favourite_handle_end_in(
+    bytes: &[u8],
+    version: u32,
+    in_sketch: bool,
+) -> Result<usize, Stop> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, display_known(), 0, Some(version));
+    reader.depth = 3;
+    if in_sketch {
+        reader.open.push((Arc::from("sgSketch"), 0));
+    }
+    favhandle(&mut reader).map(|_| reader.p)
 }

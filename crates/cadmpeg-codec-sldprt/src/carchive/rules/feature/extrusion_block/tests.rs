@@ -1,4 +1,4 @@
-use super::super::extrusion_block::{
+use super::{
     drafted_block, drafted_block_start, drafted_tail_len, face_block_start, second_slot_tail_len,
 };
 use crate::carchive::reader::{Reader, Res};
