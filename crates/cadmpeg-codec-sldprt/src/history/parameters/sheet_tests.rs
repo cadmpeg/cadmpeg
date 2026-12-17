@@ -68,12 +68,12 @@ fn no_thickness_is_named_without_exactly_one_unnumbered_dimension() {
 }
 
 #[test]
-fn the_seventh_dimension_of_an_edge_flange_and_its_bend_is_a_length() {
-    for class in ["moEdgeFlange_c", "moOneBend_c"] {
-        let flange = record("Label B", class, &["D4", "D7", "D8"]);
-        assert!(native_parameter_is_length(&flange, "D7", Some("30")));
-        assert!(!native_parameter_is_length(&flange, "D8", Some("1")));
+fn the_seventh_dimension_of_an_edge_flange_is_a_length() {
+    let flange = record("Label B", "moEdgeFlange_c", &["D4", "D7", "D8"]);
+    assert!(native_parameter_is_length(&flange, "D7", Some("30")));
+    assert!(!native_parameter_is_length(&flange, "D8", Some("1")));
+    for class in ["moOneBend_c", "moSM3dBend_c"] {
+        let bend = record("Label B", class, &["D7", "D8"]);
+        assert!(!native_parameter_is_length(&bend, "D7", Some("30")));
     }
-    let other = record("Label B", "moSM3dBend_c", &["D7"]);
-    assert!(!native_parameter_is_length(&other, "D7", Some("30")));
 }

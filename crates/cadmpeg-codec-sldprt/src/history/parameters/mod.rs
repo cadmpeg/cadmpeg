@@ -4,6 +4,7 @@
 use crate::classification::{classify, FeatureClass, NativeClassKind, TreeNodeRole};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::records::{Feature, FeatureHistory};
+use crate::resolved_features::sheet_classes::{BODY_CLASS, EDGE_FLANGE_CLASS, TEMPLATE_CLASS};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -304,24 +305,15 @@ pub(crate) fn parse_native_parameter_literal(
     parse_parameter_literal(expression)
 }
 
-/// The native classes of the features that hold sheet-metal defaults: the
-/// template, and the sheet-metal feature of a body or of a part without a
-/// template.
-const SHEET_METAL_CLASSES: [&str; 2] = ["moTemplateSheetMetal_c", "moSheetMetal_c"];
-/// The native class of an edge flange.
-const EDGE_FLANGE_CLASS: &str = "moEdgeFlange_c";
-/// The native class of the bend child of an edge flange or a hem.
-const BEND_CLASS: &str = "moOneBend_c";
-
 /// The name of the thickness dimension of the sheet-metal defaults that
 /// `feature` holds: its one dimension whose name is not `D` and a number.
 /// The application writes that name in its user-interface language.
 pub(crate) fn sheet_thickness_name(feature: &Feature) -> Option<&str> {
     let holds_defaults = feature_family(feature, "SheetMetal")
-        || feature
-            .input_class
-            .as_deref()
-            .is_some_and(|class| SHEET_METAL_CLASSES.contains(&class));
+        || matches!(
+            feature.input_class.as_deref(),
+            Some(TEMPLATE_CLASS | BODY_CLASS)
+        );
     if !holds_defaults {
         return None;
     }
@@ -360,13 +352,7 @@ pub(crate) fn native_parameter_is_length(
         return true;
     }
     match name {
-        "D7" if matches!(
-            feature.input_class.as_deref(),
-            Some(EDGE_FLANGE_CLASS | BEND_CLASS)
-        ) =>
-        {
-            true
-        }
+        "D7" if feature.input_class.as_deref() == Some(EDGE_FLANGE_CLASS) => true,
         "D1" => {
             is_extrude(feature)
                 || is_fillet(feature)
