@@ -1207,7 +1207,8 @@ The source must have class `CLSID_JMPart` or `CLSID_JMConstruction`.
 The face reference must have class `CLSID_JMTopologyProxy`. The distance
 reference must resolve to a finite dimension or scalar through the measure
 reader. A missing or invalid operand leaves the operation unresolved and
-charges `feature.construction-offset-unread`. The
+charges `feature.construction-offset-unread`. The feature has unstated
+members when an operand or face membership is unresolved. The
 reader retains the source and proxy as a native selection. It reads the
 dimension in metres as the offset distance along the surface normals and
 the operation as a copy offset. This reading charges

@@ -112,6 +112,7 @@ pub(crate) fn project(
         else {
             continue;
         };
+        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
         match read_offset(cluster, types, &object, end) {
             Ok(operation) => feature.definition.operation = operation,
             Err(reason) => {
