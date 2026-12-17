@@ -359,6 +359,10 @@ fn type_scalars_from_archive(
         scalar.archive_object_id = object_ids.get(&scalar.offset).copied();
     }
     if let Some(stopped) = walk.stop_description() {
+        let mut marks = marks;
+        if let Some(site) = walk.stop_site.as_ref() {
+            empty_unfinished_marks(&mut marks, site.at);
+        }
         losses.push(SldprtLossCode::FeatureInputArchiveWalkStopped.note(format!(
             "the archive walk of {config_name} stopped before the end of the stream, so its \
              scalars keep no parameter class: it stopped in {section} on {stopped}"
@@ -370,6 +374,15 @@ fn type_scalars_from_archive(
         scalar.archive_class = classes.get(&scalar.offset).copied();
     }
     Ok((marks, configuration, patterns, bodies, allowances, tails))
+}
+
+/// Empty the extents of the mark records read at or after `stopped_at`, the
+/// object a walk stopped in: the walk did not finish that object, so its mark
+/// records state no edge references.
+fn empty_unfinished_marks(marks: &mut [crate::carchive::reader::MarkOwner], stopped_at: usize) {
+    for mark in marks.iter_mut().filter(|mark| mark.at >= stopped_at) {
+        mark.end = mark.at;
+    }
 }
 
 /// The `Config-N` name a `Config-N-ResolvedFeatures` section belongs to.
