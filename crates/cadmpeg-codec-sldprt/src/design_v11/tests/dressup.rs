@@ -813,6 +813,31 @@ fn a_chamfer_whose_mark_records_repeat_their_edges_takes_each_edge_once() {
 }
 
 #[test]
+fn a_chamfer_whose_mark_records_name_one_edge_keeps_its_end_edge() {
+    let lanes = |record: &str| {
+        let side = (rim(5, 1, [11, 21]), None);
+        let edges = [side.clone(), side.clone(), side];
+        let mut lane = lane_from(EdgeLane::new(), "0", record, &edges);
+        let ids = lane.edge_selections[0].local_edge_ids.clone();
+        for vector in &mut lane.edge_selections {
+            vector.local_edge_ids = ids.clone();
+        }
+        for vector in &mut lane.edge_selections[..2] {
+            vector.mark_reference = true;
+        }
+        vec![lane]
+    };
+    dressed(CHAMFER, &[("D1", "2mm")], lanes, |feature, _, typed| {
+        assert_eq!(chamfer_picks(feature).len(), 1);
+        let note = noted(
+            &typed.operations,
+            SldprtLossCode::FeatureChamferRecordEdgesAssumed,
+        );
+        assert!(note.is_none());
+    });
+}
+
+#[test]
 fn a_chamfer_of_other_dimensions_states_no_size() {
     for dimensions in [&[][..], &[("D1", "1mm"), ("D2", "2mm"), ("D3", "3mm")]] {
         dressed(CHAMFER, dimensions, one_edge, |feature, _, typed| {

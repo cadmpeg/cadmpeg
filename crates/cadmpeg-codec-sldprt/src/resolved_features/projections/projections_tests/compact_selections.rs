@@ -358,8 +358,8 @@ fn a_blend_with_no_edge_outside_its_mark_record_blends_the_record_edges() {
 
 fn record_edge_paths(lane: &FeatureInputLane) -> Option<Vec<String>> {
     let selections = lane.edge_selections.iter().collect::<Vec<_>>();
-    let edges = super::super::chamfer_record_edges(&selections)?;
     let path = crate::resolved_features::component_paths::compact_edge_path_value;
+    let edges = super::super::chamfer_record_edges(&selections, path)?;
     Some(edges.into_iter().map(path).collect())
 }
 
@@ -401,10 +401,31 @@ fn a_chamfer_with_other_edges_outside_its_mark_record_keeps_them() {
             blend_edge_vector(0, [4, 2, 1, 0], true),
             blend_edge_vector(1, [4, 2, 1, 0], false),
         ],
+        // The records hold the one edge twice.
+        vec![
+            blend_edge_vector(0, [4, 2, 1, 0], true),
+            blend_edge_vector(1, [4, 2, 1, 0], true),
+            blend_edge_vector(2, [4, 2, 1, 0], false),
+        ],
     ];
     for vectors in forms {
         assert_eq!(record_edge_paths(&blend_edge_fixture(vectors)), None);
     }
+}
+
+#[test]
+fn a_chamfer_whose_record_edges_share_a_path_takes_them_where_they_name_other_edges() {
+    // The records hold two references of one path, which name two edges by
+    // what the path does not hold.
+    let lane = blend_edge_fixture(vec![
+        blend_edge_vector(0, [2, 1, 1, 1], true),
+        blend_edge_vector(1, [2, 1, 1, 1], true),
+        blend_edge_vector(2, [2, 1, 1, 1], false),
+    ]);
+    let selections = lane.edge_selections.iter().collect::<Vec<_>>();
+    let by_offset = |vector: &crate::records::FeatureInputEdgeSelection| vector.offset;
+    let edges = super::super::chamfer_record_edges(&selections, by_offset);
+    assert_eq!(edges.map(|edges| edges.len()), Some(2));
 }
 
 #[test]
