@@ -265,6 +265,29 @@ fn a_nurbs_and_plane_intersection_refines_onto_both() {
     )
     .unwrap()
     .unwrap();
+    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(ref nurbs_chart)) = chart else {
+        panic!("degree-one chart");
+    };
+    let (on_supports, first_feet) = super::stored_on_supports_with_feet(
+        &ctx,
+        nurbs_chart,
+        [Support::Analytic(&plane), Support::Analytic(&nurbs_tube)],
+    )
+    .unwrap();
+    assert!(!on_supports);
+    let refined_seeded = super::refine_with_feet(
+        &ctx,
+        &chart,
+        [Support::Analytic(&plane), Support::Analytic(&nurbs_tube)],
+        first_feet,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(refined.curve, refined_seeded.curve);
+    assert_eq!(
+        refined.chord_error_mm.to_bits(),
+        refined_seeded.chord_error_mm.to_bits()
+    );
     assert!(refined.chord_error_mm <= super::REFINED_CHORD_TOLERANCE_MM);
     let [start, end] = assert_on_circle(refined.curve, 64, super::REFINED_CHORD_TOLERANCE_MM);
     assert!(start.distance(Point3::new(10.0, 0.0, 0.0)) < 1.0e-9);

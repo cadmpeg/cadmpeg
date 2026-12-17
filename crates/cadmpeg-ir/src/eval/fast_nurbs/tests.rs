@@ -1197,6 +1197,8 @@ fn exact_second_with_bases_bit_identical_to_exact_path() {
 
     let poly_1x1 = make_poly(0, 0, 1, 1, false);
     let poly_1x3 = make_poly(0, 2, 1, 3, false);
+    let poly_lin_1x1 = make_poly(1, 1, 2, 2, true);
+    let poly_lin_1x3 = make_poly(1, 3, 2, 4, true);
     let poly_3x3 = make_poly(2, 2, 3, 3, true);
     let poly_4x4 = make_poly(3, 3, 4, 4, true);
 
@@ -1233,7 +1235,15 @@ fn exact_second_with_bases_bit_identical_to_exact_path() {
 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let at = [0.37, 0.61];
-    for surface in [&poly_1x1, &poly_1x3, &poly_3x3, &poly_4x4, &rational_4x4] {
+    for surface in [
+        &poly_1x1,
+        &poly_1x3,
+        &poly_lin_1x1,
+        &poly_lin_1x3,
+        &poly_3x3,
+        &poly_4x4,
+        &rational_4x4,
+    ] {
         let mut hint = None;
         let a_budget = WorkBudget::new(1 << 20);
         let b_budget = WorkBudget::new(1 << 20);
