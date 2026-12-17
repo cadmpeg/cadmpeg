@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_container::compound::CompoundClassId;
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
 
 const SECTOR: usize = 512;
