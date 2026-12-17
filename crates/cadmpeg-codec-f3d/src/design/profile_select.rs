@@ -48,6 +48,15 @@ struct ExtrudeFastIndex<'a> {
     entity_groups_by_key:
         FastMap<(&'a str, u32, &'a str), Option<&'a DesignConstructionOperandGroup>>,
     sketches_by_id: FastMap<&'a str, &'a crate::design::sketches::Sketch>,
+    curves_by_owner_primary: FastMap<(&'a str, u32, u64), Vec<&'a SketchCurveIdentity>>,
+    entities_by_sketch_id: FastMap<
+        (
+            &'a cadmpeg_ir::design::ids::SketchId,
+            &'a cadmpeg_ir::design::ids::SketchEntityId,
+        ),
+        Option<&'a crate::design::sketches::SketchEntity>,
+    >,
+    entities_count_by_sketch: FastMap<&'a str, usize>,
 }
 
 impl<'a> ExtrudeFastIndex<'a> {
@@ -82,11 +91,62 @@ impl<'a> ExtrudeFastIndex<'a> {
         for sketch in inputs.sketches {
             sketches_by_id.entry(sketch.id.as_str()).or_insert(sketch);
         }
+        let mut curves_by_owner_primary: FastMap<
+            (&'a str, u32, u64),
+            Vec<&'a SketchCurveIdentity>,
+        > = FastMap::default();
+        for curve in inputs.curve_resolution.curve_identities {
+            if let (Some(stream), Some(owner)) = (native_stream(&curve.id), curve.owner_reference) {
+                curves_by_owner_primary
+                    .entry((stream, owner, curve.primary_id.get()))
+                    .or_default()
+                    .push(curve);
+            }
+        }
+        let mut entities_by_sketch_id: FastMap<
+            (
+                &'a cadmpeg_ir::design::ids::SketchId,
+                &'a cadmpeg_ir::design::ids::SketchEntityId,
+            ),
+            Option<&'a crate::design::sketches::SketchEntity>,
+        > = FastMap::default();
+        let mut entities_count_by_sketch: FastMap<&'a str, usize> = FastMap::default();
+        for entity in inputs.curve_resolution.sketch_entities {
+            entities_by_sketch_id
+                .entry((&entity.sketch, entity.id()))
+                .and_modify(|existing| *existing = None)
+                .or_insert(Some(entity));
+            *entities_count_by_sketch
+                .entry(entity.sketch.as_str())
+                .or_default() += 1;
+        }
         Self {
             groups_by_scope,
             entity_groups_by_key,
             sketches_by_id,
+            curves_by_owner_primary,
+            entities_by_sketch_id,
+            entities_count_by_sketch,
         }
+    }
+
+    fn sketch_weight(&self, extrusion: &Extrusion<'_>) -> usize {
+        use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+        if let ProfileRef::Planar(
+            PlanarProfileRef::Sketch(sketch)
+            | PlanarProfileRef::SketchProfiles { sketch, .. }
+            | PlanarProfileRef::SketchRegions { sketch, .. }
+            | PlanarProfileRef::SketchEntities { sketch, .. }
+            | PlanarProfileRef::SketchSelection { sketch, .. },
+        ) = &extrusion.profile
+        {
+            return self
+                .entities_count_by_sketch
+                .get(sketch.as_str())
+                .copied()
+                .unwrap_or(0);
+        }
+        0
     }
 }
 
@@ -263,38 +323,48 @@ pub(crate) fn bind_extrude_profile_selections(
                         .map(|window| limit.map_or(window, |limit| window.min(limit)))
                         .and_then(|window| done.checked_add(window))
                         .map_or(extrusions.len(), |end| end.min(extrusions.len()));
-                    let results =
-                        ctx.fork_each(workers, &extrusions[done..end], |ctx, extrusion| {
-                            let local = forks.local();
-                            let mut extrusion = extrusion.clone();
-                            let mut notes = Vec::new();
-                            let inputs = ExtrudeBindInputs {
-                                groups,
-                                members,
-                                sketches,
-                                curve_resolution,
-                                resolution: ExtrudeProfileResolution {
-                                    entities,
-                                    spatial_sketches,
-                                    spatial_entities,
-                                    histories,
-                                    scope_histories,
-                                    linear_tolerance,
-                                    angular_tolerance,
-                                    profile_work: &local,
-                                    ctx,
-                                },
-                            };
-                            bind_one_extrude_profile_selection_indexed(
-                                &mut extrusion,
-                                &inputs,
-                                Some(&fast),
-                                &mut notes,
-                            )
-                            .ok()?;
-                            Some((extrusion, notes, local.completed(&forks)?))
-                        });
-                    for result in results {
+                    let mut order: Vec<usize> = (done..end).collect();
+                    order.sort_by_key(|&idx| {
+                        (std::cmp::Reverse(fast.sketch_weight(&extrusions[idx])), idx)
+                    });
+                    let results = ctx.fork_each(workers, &order, |ctx, &idx| {
+                        let local = forks.local();
+                        let mut extrusion = extrusions[idx].clone();
+                        let mut notes = Vec::new();
+                        let inputs = ExtrudeBindInputs {
+                            groups,
+                            members,
+                            sketches,
+                            curve_resolution,
+                            resolution: ExtrudeProfileResolution {
+                                entities,
+                                spatial_sketches,
+                                spatial_entities,
+                                histories,
+                                scope_histories,
+                                linear_tolerance,
+                                angular_tolerance,
+                                profile_work: &local,
+                                ctx,
+                            },
+                        };
+                        bind_one_extrude_profile_selection_indexed(
+                            &mut extrusion,
+                            &inputs,
+                            Some(&fast),
+                            &mut notes,
+                        )
+                        .ok()?;
+                        Some((extrusion, notes, local.completed(&forks)?))
+                    });
+                    let mut ordered_results: Vec<Option<_>> = (done..end).map(|_| None).collect();
+                    for (&idx, result) in order.iter().zip(results) {
+                        ordered_results[idx - done] = Some(result);
+                    }
+                    for slot in ordered_results {
+                        let Some(result) = slot else {
+                            break;
+                        };
                         if !ctx.commit_fork(&result) {
                             break;
                         }
@@ -943,13 +1013,14 @@ fn bind_one_extrude_profile_selection_indexed(
                     .extrude_profile()
                     .zip(native_stream(&scope.id))
                     .and_then(|(profile_operand, stream)| {
-                        resolved_sketch_profile_regions(
+                        resolved_sketch_profile_regions_indexed(
                             stream,
                             profile_operand,
                             sketch,
                             curve_resolution.curve_identities,
                             curve_resolution.sketch_entities,
                             false,
+                            fast,
                         )
                     });
                 let mut unresolved_region_operand = None;
@@ -1020,13 +1091,14 @@ fn bind_one_extrude_profile_selection_indexed(
                                 .flatten()
                                 .flat_map(|region| region.members.iter())
                                 .filter_map(|member| {
-                                    sketch_profile_member_entity(
+                                    sketch_profile_member_entity_indexed(
                                         stream,
                                         u32::try_from(operand.entity_id.suffix()).ok()?,
                                         member,
                                         sketch,
                                         curve_resolution.curve_identities,
                                         curve_resolution.sketch_entities,
+                                        fast,
                                     )
                                     .cloned()
                                 })
@@ -1057,13 +1129,14 @@ fn bind_one_extrude_profile_selection_indexed(
                             ));
                             break 'feature_edit;
                         }
-                        if let Some(regions) = resolved_sketch_profile_regions(
+                        if let Some(regions) = resolved_sketch_profile_regions_indexed(
                             stream,
                             operand,
                             sketch,
                             curve_resolution.curve_identities,
                             curve_resolution.sketch_entities,
                             true,
+                            fast,
                         ) {
                             if let Ok(selected) =
                                 PlanarProfileRef::sketch_regions(sketch_id.clone(), regions)
@@ -6134,6 +6207,52 @@ fn sketch_profile_member_entity<'a>(
     curve_identities: &[SketchCurveIdentity],
     sketch_entities: &'a [crate::design::sketches::SketchEntity],
 ) -> Option<&'a cadmpeg_ir::design::ids::SketchEntityId> {
+    sketch_profile_member_entity_indexed(
+        stream,
+        owner_reference,
+        member,
+        sketch,
+        curve_identities,
+        sketch_entities,
+        None,
+    )
+}
+
+fn sketch_profile_member_entity_indexed<'a>(
+    stream: &str,
+    owner_reference: u32,
+    member: &DesignSketchProfileRegionMember,
+    sketch: &crate::design::sketches::Sketch,
+    curve_identities: &[SketchCurveIdentity],
+    sketch_entities: &'a [crate::design::sketches::SketchEntity],
+    fast: Option<&ExtrudeFastIndex<'a>>,
+) -> Option<&'a cadmpeg_ir::design::ids::SketchEntityId> {
+    if let Some(fast) = fast {
+        let primary_id = u64::from(member.curve_primary_id.get());
+        let candidates =
+            fast.curves_by_owner_primary
+                .get(&(stream, owner_reference, primary_id))?;
+        let mut curves = candidates.iter().copied().filter(|curve| {
+            member
+                .curve_secondary_id
+                .is_none_or(|secondary| curve.secondary_id == u64::from(secondary.get()))
+        });
+        let curve = curves.next()?;
+        if curves.next().is_some() {
+            return None;
+        }
+        let entity_id = crate::ids::neutral_sketch_curve_id(
+            &sketch.id,
+            curve.primary_id.get(),
+            curve.secondary_id,
+        );
+        let entity = fast
+            .entities_by_sketch_id
+            .get(&(&sketch.id, &entity_id))
+            .copied()
+            .flatten()?;
+        return Some(entity.id());
+    }
     let mut curves = curve_identities.iter().filter(|curve| {
         curve.owner_reference == Some(owner_reference)
             && curve.primary_id.get() == u64::from(member.curve_primary_id.get())
@@ -6216,6 +6335,26 @@ pub(crate) fn resolved_sketch_profile_regions(
     sketch_entities: &[crate::design::sketches::SketchEntity],
     whole: bool,
 ) -> Option<Vec<crate::design::profiles::SketchProfileRegion>> {
+    resolved_sketch_profile_regions_indexed(
+        stream,
+        profile,
+        sketch,
+        curve_identities,
+        sketch_entities,
+        whole,
+        None,
+    )
+}
+
+fn resolved_sketch_profile_regions_indexed(
+    stream: &str,
+    profile: &DesignSketchProfileOperand,
+    sketch: &crate::design::sketches::Sketch,
+    curve_identities: &[SketchCurveIdentity],
+    sketch_entities: &[crate::design::sketches::SketchEntity],
+    whole: bool,
+    fast: Option<&ExtrudeFastIndex<'_>>,
+) -> Option<Vec<crate::design::profiles::SketchProfileRegion>> {
     use crate::design::profiles::SketchProfileRegion;
 
     let selection = profile.planar_region_selection()?;
@@ -6240,13 +6379,14 @@ pub(crate) fn resolved_sketch_profile_regions(
                     .members
                     .iter()
                     .map(|member| {
-                        sketch_profile_member_entity(
+                        sketch_profile_member_entity_indexed(
                             stream,
                             owner_reference,
                             member,
                             sketch,
                             curve_identities,
                             sketch_entities,
+                            fast,
                         )
                     })
                     .collect::<Option<Vec<_>>>()?;
