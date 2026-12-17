@@ -201,6 +201,11 @@ fn rule(
             unstated.push((name, index));
         }
     }
+    if depth.is_some() {
+        losses.push(SolidEdgeLossCode::SheetMetalReliefDepthAssumed.note(
+            "the relief length of the sheet-metal rule is assumed to be the depth of its bend relief",
+        ));
+    }
     let relief = (width.is_some() || depth.is_some()).then_some(Relief {
         shape: None,
         width,
