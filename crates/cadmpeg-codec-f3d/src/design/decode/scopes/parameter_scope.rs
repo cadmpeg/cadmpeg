@@ -2410,7 +2410,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                 kind == "Combine" || (registered_boundary_fill && kind == "BoundaryFill");
             let named_tail = label_units > 0
                 && tail_length <= 590
-                && (plain_scope_tail(bytes, kind_end, paired_at).is_some_and(|tail| {
+                && (plain_scope_tail(bytes, kind_end, paired_at, None).is_some_and(|tail| {
                     extended_named || tail.references.extra_bytes() == Some(0)
                 }) || (kind == "Hole"
                     && named_reciprocal_hole_history(
@@ -2426,9 +2426,10 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                     && label_units == 0
                     && !fixed_tail
                     && tail_length <= 590
-                    && plain_scope_tail(bytes, kind_end, paired_at).is_some_and(|tail| {
-                        tail.references.extra_bytes().is_some_and(|extra| extra > 0)
-                    }));
+                    && plain_scope_tail(bytes, kind_end, paired_at, Some(record_index))
+                        .is_some_and(|tail| {
+                            tail.references.extra_bytes().is_some_and(|extra| extra > 0)
+                        }));
             if named_tail
                 && named_candidate
                     .replace((at, kind_end, tail_length, ScopeTailForm::Named, label_units))
@@ -2470,7 +2471,11 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             None
         };
         let named = (tail_form == ScopeTailForm::Named)
-            .then(|| plain_scope_tail(bytes, kind_end, paired_at))
+            .then(|| {
+                let assemble = (kind == scope::DesignFeatureKind::Assemble && label_units == 0)
+                    .then_some(record_index);
+                plain_scope_tail(bytes, kind_end, paired_at, assemble)
+            })
             .flatten();
         let reference_table_end = kind_at.checked_sub(4)?;
         let feature_ordinal = std::num::NonZeroU32::new(View::u32_le_at(bytes, kind_end)?)?;
@@ -2651,10 +2656,10 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                         TailStateAt { state, flags }
                     })
                     .or_else(|| {
-                        plain_scope_tail(bytes, kind_end, paired_at).map(|plain| plain.state)
+                        plain_scope_tail(bytes, kind_end, paired_at, None).map(|plain| plain.state)
                     })
             }
-            ScopeTailForm::Fixed => plain_scope_tail(bytes, kind_end, paired_at)
+            ScopeTailForm::Fixed => plain_scope_tail(bytes, kind_end, paired_at, None)
                 .map(|plain| plain.state)
                 .or_else(|| {
                     end_anchored_scope_tail(
@@ -3358,7 +3363,15 @@ struct PlainScopeTail {
     state: TailStateAt,
 }
 
-fn plain_scope_tail(bytes: &[u8], kind_end: usize, paired_at: usize) -> Option<PlainScopeTail> {
+/// `assemble` is the record index of an unlabeled `Assemble` scope, whose
+/// short tail can also store two associated references, the first naming the
+/// scope, and a closing reference to the scope.
+fn plain_scope_tail(
+    bytes: &[u8],
+    kind_end: usize,
+    paired_at: usize,
+    assemble: Option<u32>,
+) -> Option<PlainScopeTail> {
     let bytes = bytes.get(..paired_at)?;
     let label_end = if View::u32_le_at(bytes, kind_end.checked_add(named_tail::LABEL_LENGTH)?)? == 0
     {
@@ -3418,12 +3431,20 @@ fn plain_scope_tail(bytes: &[u8], kind_end: usize, paired_at: usize) -> Option<P
     let (closing, no_result_at) = match long_form {
         Some(closing) => (closing, cursor.checked_add(1)?),
         None => {
-            let short_form =
-                associated.is_empty() && middle.is_none() && flag(cursor) && flag(cursor + 1);
-            if !short_form || close(cursor + flags - 1)?.is_some() {
+            if middle.is_some() || !flag(cursor) || !flag(cursor + 1) {
                 return None;
             }
-            (None, cursor)
+            let closing = close(cursor + flags - 1)?;
+            let assemble_closing = assemble.is_some_and(|scope| {
+                matches!(associated.as_slice(), [first, _] if first.value == scope)
+                    && closing
+                        .as_ref()
+                        .is_some_and(|closing| closing.value == scope)
+            });
+            if !((associated.is_empty() && closing.is_none()) || assemble_closing) {
+                return None;
+            }
+            (closing, cursor)
         }
     };
     if *bytes.get(no_result_at)? == 0 && state != [0; 3] {

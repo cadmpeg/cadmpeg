@@ -2668,7 +2668,10 @@ nonnull reference, two boolean bytes, a nonnull reference, and either two zero
 bytes or a closing reference to the scope itself and one zero byte (`C = 1`).
 Most scopes store `A = 0` and `C = 0`. Others store `A = 2`, naming the
 scope itself and the second connector's construction record, together with
-`C = 1`; what selects this form is open (DR-1081). The paired indexed header closes the scope with the
+`C = 1`; what selects this form is open (DR-1081). With plain references,
+`A = 2`, `S = 1` and `C = 1`, the tail from the feature ordinal to the paired
+header is 109 bytes; the u32 `A` at tail offset 12 tells it from other
+109-byte `Assemble` tails. The paired indexed header closes the scope with the
 same record identity. The span from primary to paired header is
 `190 + (R + 12 + A) * W + 128 * M + 4 * E + S + (W - 1) * C`, where `M` is the
 number of explicit connector matrices. Owner references select alignment lanes
