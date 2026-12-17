@@ -665,8 +665,23 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
 /// at `value`: the direction from its start point to its end point. An edit
 /// of the value leaves the points of the earlier value.
 pub(super) fn depth_dimension_travel(payload: &[u8], value: usize) -> Option<[f64; 3]> {
+    [0, 1]
+        .into_iter()
+        .find_map(|shift| shifted_depth_dimension_travel(payload, value, shift))
+}
+
+/// [`depth_dimension_travel`] where the zero run before the points is `shift`
+/// bytes longer, and every field after it `shift` bytes later.
+fn shifted_depth_dimension_travel(payload: &[u8], value: usize, shift: usize) -> Option<[f64; 3]> {
     use crate::layout::extrusion_depth_dimension_travel as dimension;
-    let at = |field: usize| value.checked_add(field);
+    let at = |field: usize| {
+        let field = if field > dimension::ZERO_BEFORE_POINTS {
+            field.checked_add(shift)?
+        } else {
+            field
+        };
+        value.checked_add(field)
+    };
     let zero = |start: usize, end: usize| {
         let bytes = at(start)
             .zip(at(end))
