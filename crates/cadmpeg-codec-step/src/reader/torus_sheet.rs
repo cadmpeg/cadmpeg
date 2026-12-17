@@ -23,7 +23,16 @@ pub(super) fn select_spindle_sheets(
     for selection in spindle_sheet_selections(ir, ctx)? {
         let surface_id = selection.surface;
         match selection.sheet {
-            Ok(sheet) => selections.push((surface_id, sheet)),
+            Ok(sheet) => {
+                if let Some(reason) = selection.assumption {
+                    losses.push(StepLossCode::TorusSheetAssumed.note(format!(
+                        "TOROIDAL_SURFACE {surface_id} is assumed to be the nearer, {} sheet: \
+                         {reason}",
+                        sheet.name()
+                    )));
+                }
+                selections.push((surface_id, sheet));
+            }
             Err(reason) => losses.push(StepLossCode::TorusSheetUnresolved.note(format!(
                 "TOROIDAL_SURFACE {surface_id} (major radius {:.6e}, minor radius {:.6e}) \
                  is a spindle torus and carries no sheet selection: {reason}",
