@@ -1247,8 +1247,16 @@ fn a_spline_whose_interior_fit_point_lies_off_the_curve_conflicts() {
     let poles = [[0.0, 0.0], [0.01, 0.02], [0.02, 0.0]];
     let apex = spline_point(2, &knots, &poles, 0.5).expect("the apex evaluates");
     assert!((apex[0] - 0.01).abs() <= EPS_TEST && (apex[1] - 0.01).abs() <= EPS_TEST);
-    let off = spline_distance(2, &knots, &poles, [0.01, 0.012]).expect("a distance");
+    let off = span_distance(2, &knots, &poles, 2, [0.01, 0.012]).expect("the span evaluates");
     assert!((off - 0.002).abs() <= EPS_TEST);
+    assert_eq!(
+        passes_near(2, &knots, &poles, [0.01, 0.012], 0.002 + EPS_TEST),
+        Some(true)
+    );
+    assert_eq!(
+        passes_near(2, &knots, &poles, [0.01, 0.012], EPS_SPLINE_END_M),
+        Some(false)
+    );
 
     let (mut payload, points, record) = spline_sample(&knots, 0);
     let [u, v] = [points[1] + 64 + 2, points[1] + 64 + 2 + 8];

@@ -1243,52 +1243,86 @@ fn spline_point(degree: u32, knots: &[f64], poles: &[[f64; 2]], u: f64) -> Optio
         .filter(|point| point.iter().all(|coordinate| coordinate.is_finite()))
 }
 
-/// The least distance from `point` to the spline of `degree`, `knots` and
-/// `poles` over its domain: in each non-empty knot span, the least distance
-/// at [`SPAN_SAMPLES`] steps, narrowed by golden-section search over the
-/// steps on either side of the closest one. `None` where a point of the
-/// spline does not evaluate.
-fn spline_distance(degree: u32, knots: &[f64], poles: &[[f64; 2]], point: [f64; 2]) -> Option<f64> {
+/// Whether the spline of `degree`, `knots` and `poles` passes within
+/// `tolerance` of `point`: in a non-empty knot span whose control points,
+/// widened by `tolerance`, bound `point` ([`span_distance`]). `None` where a
+/// point of the spline does not evaluate.
+fn passes_near(
+    degree: u32,
+    knots: &[f64],
+    poles: &[[f64; 2]],
+    point: [f64; 2],
+    tolerance: f64,
+) -> Option<bool> {
     let p = usize::try_from(degree).ok()?;
+    for span in p..poles.len() {
+        if knots.get(span.checked_add(1)?)? <= knots.get(span)? {
+            continue;
+        }
+        let hull = poles.get(span.checked_sub(p)?..=span)?;
+        let bounds = |axis: usize| {
+            let values = hull.iter().map(|pole| pole[axis]);
+            let low = values.clone().fold(f64::INFINITY, f64::min) - tolerance;
+            let high = values.fold(f64::NEG_INFINITY, f64::max) + tolerance;
+            low <= point[axis] && point[axis] <= high
+        };
+        if !(bounds(0) && bounds(1)) {
+            continue;
+        }
+        if span_distance(degree, knots, poles, span, point)? <= tolerance {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// The least distance from `point` to the spline of `degree`, `knots` and
+/// `poles` over knot span `span`: the least distance at [`SPAN_SAMPLES`]
+/// steps, narrowed by golden-section search over the steps on either side
+/// of the closest one. `None` for an empty span and where a point of the
+/// spline does not evaluate.
+fn span_distance(
+    degree: u32,
+    knots: &[f64],
+    poles: &[[f64; 2]],
+    span: usize,
+    point: [f64; 2],
+) -> Option<f64> {
     let distance = |u: f64| {
         let at = spline_point(degree, knots, poles, u)?;
         Some((at[0] - point[0]).hypot(at[1] - point[1]))
     };
-    let mut least = f64::INFINITY;
-    for span in p..poles.len() {
-        let low = *knots.get(span)?;
-        let high = *knots.get(span.checked_add(1)?)?;
-        if high <= low {
-            continue;
-        }
-        let step = (high - low) / f64::from(SPAN_SAMPLES);
-        let mut closest = (low, distance(low)?);
-        for sample in 1..=SPAN_SAMPLES {
-            let u = low + step * f64::from(sample);
-            let at = distance(u)?;
-            if at < closest.1 {
-                closest = (u, at);
-            }
-        }
-        let (mut from, mut to) = ((closest.0 - step).max(low), (closest.0 + step).min(high));
-        for _ in 0..GOLDEN_SECTION_STEPS {
-            let left = to - GOLDEN_RATIO_INVERSE * (to - from);
-            let right = from + GOLDEN_RATIO_INVERSE * (to - from);
-            if distance(left)? < distance(right)? {
-                to = right;
-            } else {
-                from = left;
-            }
-        }
-        least = least.min(closest.1).min(distance(0.5 * (from + to))?);
+    let low = *knots.get(span)?;
+    let high = *knots.get(span.checked_add(1)?)?;
+    if high <= low {
+        return None;
     }
-    least.is_finite().then_some(least)
+    let step = (high - low) / f64::from(SPAN_SAMPLES);
+    let mut closest = (low, distance(low)?);
+    for sample in 1..=SPAN_SAMPLES {
+        let u = low + step * f64::from(sample);
+        let at = distance(u)?;
+        if at < closest.1 {
+            closest = (u, at);
+        }
+    }
+    let (mut from, mut to) = ((closest.0 - step).max(low), (closest.0 + step).min(high));
+    for _ in 0..GOLDEN_SECTION_STEPS {
+        let left = to - GOLDEN_RATIO_INVERSE * (to - from);
+        let right = from + GOLDEN_RATIO_INVERSE * (to - from);
+        if distance(left)? < distance(right)? {
+            to = right;
+        } else {
+            from = left;
+        }
+    }
+    Some(closest.1.min(distance(0.5 * (from + to))?))
 }
 
-/// The steps of each knot span at which [`spline_distance`] samples the
+/// The steps of each knot span at which [`span_distance`] samples the
 /// spline.
 const SPAN_SAMPLES: u32 = 16;
-/// The golden-section steps of [`spline_distance`]: they narrow two sample
+/// The golden-section steps of [`span_distance`]: they narrow two sample
 /// steps to less than `1e-12` of one.
 const GOLDEN_SECTION_STEPS: usize = 64;
 /// The inverse of the golden ratio.
@@ -1708,9 +1742,15 @@ fn read_spline_entity(
             .point(usize::from(index))
             .and_then(|at| point_coordinates(payload, at))
             .ok_or(unread("a fit point record writes no planar coordinates"))?;
-        let distance = spline_distance(spline.degree, &spline.knots, &spline.poles, stored)
-            .ok_or(unread("the knots give the spline no span"))?;
-        if distance > EPS_SPLINE_END_M {
+        let near = passes_near(
+            spline.degree,
+            &spline.knots,
+            &spline.poles,
+            stored,
+            EPS_SPLINE_END_M,
+        )
+        .ok_or(unread("a point of the spline does not evaluate"))?;
+        if !near {
             return Err(unread("the curve passes off a fit point record"));
         }
     }
