@@ -339,6 +339,9 @@ pub(crate) enum SldprtLossCode {
     FeatureSweepPathRosterAssumed,
     /// A sweep path component source follows a u32 header word.
     FeatureSweepPathHeaderAssumed,
+    /// Selected path curves form one chain or one cycle whose stored
+    /// directions are not already one open chain, or the path is one full circle.
+    FeatureSweepPathOrientationAssumed,
     /// A generated solid sweep uses the Merge reading of its Boolean operation.
     FeatureSweepMergeAssumed,
     /// An addressed Draft takes its operand roles from the wrapper order
@@ -352,8 +355,8 @@ pub(crate) enum SldprtLossCode {
     /// section order.
     FeatureLoftSectionOrderAssumed,
     /// A sweep or loft names a sketch through a component source record at
-    /// child prefix +41, or a loft reads a section tail of eight zero bytes:
-    /// forms whose sketch no stored surface confirms.
+    /// child prefix +41, or a loft reads a section tail or a guide tail of
+    /// eight zero bytes: forms whose sketch no stored surface confirms.
     FeatureComponentSourceFormAssumed,
     /// A chamfer of two distances whose dimension names give no order takes
     /// their record order as the first and the second distance.
@@ -366,6 +369,8 @@ pub(crate) enum SldprtLossCode {
     /// its section or guide-curve records are unreadable, or its
     /// configurations disagree on them.
     FeatureLoftGuidesUnresolved,
+    /// A loft guide names a sketch through a component-profile source record.
+    FeatureLoftGuideProfileAssumed,
     /// Extrusion keeps the travel its solid shows against the reversal its
     /// record states, by its flag or by the travel its depth dimension stores.
     FeatureExtrudeReversalContradicted,
@@ -854,6 +859,9 @@ pub(crate) enum SldprtLossCode {
     /// Pattern seeds named by the copy identities of their faces. The roster
     /// can lack seeds and can name features that are not seeds.
     DesignPatternSeedsFromCopies,
+    /// Circular patterns whose stored copies contradict the axis that their
+    /// objects state: the axis keeps its reference and no value.
+    DesignPatternAxisContradicted,
     /// Scales whose center word the decoder reads as the centroid or the
     /// model origin. Both readings are assumed.
     DesignScaleCenterAssumed,
@@ -1092,6 +1100,7 @@ impl SldprtLossCode {
             Self::FeatureSweepOptionsRetained => "feature.sweep-options-retained",
             Self::FeatureSweepPathRosterAssumed => "feature.sweep-path-roster-assumed",
             Self::FeatureSweepPathHeaderAssumed => "feature.sweep-path-header-assumed",
+            Self::FeatureSweepPathOrientationAssumed => "feature.sweep-path-orientation-assumed",
             Self::FeatureSweepMergeAssumed => "feature.sweep-merge-assumed",
             Self::FeatureDraftAddressedRolesAssumed => "feature.draft-addressed-roles-assumed",
             Self::FeatureLoftSectionsUnresolved => "feature.loft-sections-unresolved",
@@ -1100,6 +1109,7 @@ impl SldprtLossCode {
             Self::FeatureChamferDistanceOrderAssumed => "feature.chamfer-distance-order-assumed",
             Self::FeatureChamferRecordEdgesAssumed => "feature.chamfer-record-edges-assumed",
             Self::FeatureLoftGuidesUnresolved => "feature.loft-guides-unresolved",
+            Self::FeatureLoftGuideProfileAssumed => "feature.loft-guide-profile-assumed",
             Self::FeatureExtrudeReversalContradicted => "feature.extrude-reversal-contradicted",
             Self::FeatureExtrudeReversalAssumed => "feature.extrude-reversal-assumed",
             Self::FeatureOffsetPlaneSideAssumed => "feature.offset-plane-side-assumed",
@@ -1317,6 +1327,7 @@ impl SldprtLossCode {
             Self::DesignHolePositionsWitnessed => "design.hole-positions-witnessed",
             Self::DesignHolePointTypeAssumed => "design.hole-point-type-assumed",
             Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
+            Self::DesignPatternAxisContradicted => "design.pattern-axis-contradicted",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
@@ -1506,6 +1517,7 @@ impl SldprtLossCode {
             | Self::FeatureSweepPathRetained
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
+            | Self::FeatureSweepPathOrientationAssumed
             | Self::FeatureSweepMergeAssumed
             | Self::FeatureDraftAddressedRolesAssumed
             | Self::FeatureLoftSectionsUnresolved
@@ -1514,6 +1526,7 @@ impl SldprtLossCode {
             | Self::FeatureChamferDistanceOrderAssumed
             | Self::FeatureChamferRecordEdgesAssumed
             | Self::FeatureLoftGuidesUnresolved
+            | Self::FeatureLoftGuideProfileAssumed
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
             | Self::FeatureOffsetPlaneSideAssumed
@@ -1643,6 +1656,7 @@ impl SldprtLossCode {
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
+            | Self::DesignPatternAxisContradicted
             | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
@@ -1834,6 +1848,7 @@ impl SldprtLossCode {
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
+            | Self::DesignPatternAxisContradicted
             | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
@@ -2027,6 +2042,7 @@ impl SldprtLossCode {
             | Self::FeatureSweepPathRetained
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
+            | Self::FeatureSweepPathOrientationAssumed
             | Self::FeatureSweepMergeAssumed
             | Self::FeatureDraftAddressedRolesAssumed
             | Self::FeatureLoftSectionsUnresolved
@@ -2035,6 +2051,7 @@ impl SldprtLossCode {
             | Self::FeatureChamferDistanceOrderAssumed
             | Self::FeatureChamferRecordEdgesAssumed
             | Self::FeatureLoftGuidesUnresolved
+            | Self::FeatureLoftGuideProfileAssumed
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
             | Self::FeatureOffsetPlaneSideAssumed
@@ -2328,6 +2345,7 @@ mod tests {
                 "feature.sweep-options-retained",
                 "feature.sweep-path-roster-assumed",
                 "feature.sweep-path-header-assumed",
+                "feature.sweep-path-orientation-assumed",
                 "feature.sweep-merge-assumed",
                 "feature.draft-addressed-roles-assumed",
                 "feature.loft-sections-unresolved",
@@ -2336,6 +2354,7 @@ mod tests {
                 "feature.chamfer-distance-order-assumed",
                 "feature.chamfer-record-edges-assumed",
                 "feature.loft-guides-unresolved",
+                "feature.loft-guide-profile-assumed",
                 "feature.extrude-reversal-contradicted",
                 "feature.extrude-reversal-assumed",
                 "feature.offset-plane-side-assumed",
@@ -2517,6 +2536,7 @@ mod tests {
                 "design.hole-positions-witnessed",
                 "design.hole-point-type-assumed",
                 "design.pattern-seeds-from-copies",
+                "design.pattern-axis-contradicted",
                 "design.scale-center-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",

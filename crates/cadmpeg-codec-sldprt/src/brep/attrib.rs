@@ -14,6 +14,8 @@
 //! face to the key of its `DisplayLists` table. Deltas streams carry no attribute
 //! dictionary, so a deltas body yields no bindings.
 
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use cadmpeg_ir::ids::FaceId;
 use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::xt::emitted::attribute::{self as shared, NATIVE_FACE_ID_WIDTHS};
 use std::collections::HashMap;
@@ -282,6 +284,44 @@ pub(super) fn body_payloads(records: &Records) -> Vec<(u32, Vec<u32>)> {
 
 pub(super) fn face_keys(records: &Records) -> Vec<(u32, Vec<u32>)> {
     identity_payloads(records, FACE_KEY, FACE_KEY_FIELDS)
+}
+
+/// The `FACE_ID_2001` lists of `faces` that are longer than a native list:
+/// the lists whose first hop wraps the list of another face (§5), in the
+/// order of `attributes`.
+pub(crate) fn wrapped_face_lists(
+    attributes: &[SourceAttribute],
+    faces: &std::collections::HashSet<&FaceId>,
+) -> Vec<NativeIdentity<FaceId>> {
+    attributes
+        .iter()
+        .filter(|attribute| {
+            attribute
+                .name
+                .strip_prefix(FACE_ID)
+                .is_some_and(|field| field.starts_with('.'))
+        })
+        .filter_map(|attribute| {
+            let AttributeTarget::Face(face) = &attribute.target.entity else {
+                return None;
+            };
+            if !faces.contains(face) {
+                return None;
+            }
+            let values = attribute
+                .values
+                .iter()
+                .map(|value| match value {
+                    Some(AttributeValue::Integer(value)) => u32::try_from(*value).ok(),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()?;
+            (values.len() > *NATIVE_FACE_ID_WIDTHS.end()).then(|| NativeIdentity {
+                target: face.clone(),
+                values,
+            })
+        })
+        .collect()
 }
 
 /// Each distinct payload of each owner, by owner, in the order first seen.

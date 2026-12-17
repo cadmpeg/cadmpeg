@@ -71,6 +71,9 @@ mod class {
 pub(crate) struct Persistent<'a> {
     /// Each face's whole `FACE_ID_2001` lists, one entry for each list.
     pub(crate) faces: &'a [NativeIdentity<FaceId>],
+    /// Each face's `FACE_ID_2001` lists that wrap the list of another face,
+    /// one entry for each list.
+    pub(crate) wrapped: &'a [NativeIdentity<FaceId>],
     /// Each body's whole `ATOM_ID_2001` list.
     pub(crate) bodies: &'a [NativeIdentity<BodyId>],
 }
@@ -117,6 +120,8 @@ enum Producer {
 pub(super) struct Names<'a> {
     /// The stored lists of the faces, one entry for each list of a face.
     identities: &'a [NativeIdentity<FaceId>],
+    /// The stored lists of the faces that wrap the list of another face.
+    wrapped: &'a [NativeIdentity<FaceId>],
     faces: FaceLists<'a>,
     bodies: IdValues<'a>,
     producers: HashMap<u32, Producer>,
@@ -148,6 +153,7 @@ impl<'a> Names<'a> {
         let (faces, bodies) = persistent.maps();
         Self {
             identities: persistent.faces,
+            wrapped: persistent.wrapped,
             faces,
             bodies,
             producers,
@@ -159,6 +165,12 @@ impl<'a> Names<'a> {
     /// face.
     pub(super) fn identities(&self) -> &'a [NativeIdentity<FaceId>] {
         self.identities
+    }
+
+    /// The stored lists of the faces of the part that wrap the list of
+    /// another face, one entry for each list of a face.
+    pub(super) fn wrapped(&self) -> &'a [NativeIdentity<FaceId>] {
+        self.wrapped
     }
 
     /// The faces that the Hole Wizard operation `feature` made.
@@ -402,7 +414,7 @@ pub(super) fn native(values: &[u32]) -> NativeName {
 }
 
 /// The faces of `topology` whose shell's region belongs to one of `bodies`.
-fn faces_of<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Vec<&'t FaceId> {
+pub(crate) fn faces_of<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Vec<&'t FaceId> {
     let bodies = bodies.iter().collect::<HashSet<_>>();
     let regions = topology
         .regions
@@ -431,6 +443,7 @@ mod tests {
     fn names<'a>(feature: &FeatureId, faces: Vec<(&'a str, &'a [u32])>) -> Names<'a> {
         Names {
             identities: &[],
+            wrapped: &[],
             faces: faces
                 .into_iter()
                 .map(|(face, values)| (face, vec![values]))
@@ -497,6 +510,7 @@ mod tests {
         let face = |lists: Vec<&'static [u32]>| {
             let names = Names {
                 identities: &[],
+                wrapped: &[],
                 faces: HashMap::from([(ir.geometry.faces[0].id.as_str(), lists)]),
                 bodies: HashMap::new(),
                 producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
@@ -515,6 +529,7 @@ mod tests {
         };
         let names = Names {
             identities: &[],
+            wrapped: &[],
             faces: HashMap::new(),
             bodies: HashMap::new(),
             producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
@@ -536,6 +551,7 @@ mod tests {
         let b = [74, 45, 0, 0, 6];
         let names = Names {
             identities: &[],
+            wrapped: &[],
             faces: HashMap::from([
                 (ir.geometry.faces[0].id.as_str(), vec![a.as_slice()]),
                 (ir.geometry.faces[1].id.as_str(), vec![b.as_slice()]),
