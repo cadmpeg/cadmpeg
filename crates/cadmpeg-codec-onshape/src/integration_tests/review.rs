@@ -1072,3 +1072,37 @@ fn tapped_lookup_path_does_not_supply_missing_construction_facts() {
         validate(result);
     }
 }
+
+#[test]
+fn hole_start_face_keeps_the_rollback_surface_witness() {
+    let bytes = edit(&fixture("hole-forms"), |path, value| {
+        if path.ends_with("features.json") {
+            let parameters = value["features"][5]["parameters"].as_array_mut().unwrap();
+            parameters.retain(|p| {
+                p["parameterId"] != "startStyle" && p["parameterId"] != "startBoundEntity"
+            });
+            parameters.push(json!({"parameterId":"startStyle","value":"PLANE"}));
+            parameters.push(json!({"parameterId":"startBoundEntity","queries":[{"deterministicIds":["start-face"]}]}));
+        }
+    });
+    let bytes = crate::test_support::review::members(&bytes, |members| {
+        members.insert(
+            "partstudios/studio/bodydetails/index.json".into(),
+            b"[5]".to_vec(),
+        );
+        let body = json!({"bodies":[{"id":"body","type":"SOLID","edges":[],"vertices":[],
+            "faces":[{"id":"start-face","loops":[],
+                "surface":{"type":"PLANE","origin":{"x":0.0,"y":0.0,"z":0.002},
+                "normal":{"x":0.0,"y":0.0,"z":1.0}}}]}]});
+        members.insert(
+            "partstudios/studio/bodydetails/5.json".into(),
+            serde_json::to_vec(&body).unwrap(),
+        );
+    });
+    let result = crate::test_support::review::decode(&bytes);
+    let operation = crate::test_support::review::design_operation(result.ir(), "Tapped");
+    let witness = &operation["value"]["start"]["picks"]["value"][0]["witness"];
+    assert_eq!(witness["point"], json!({"x":0.0,"y":0.0,"z":2.0}));
+    assert_eq!(witness["direction"], json!({"x":0.0,"y":0.0,"z":1.0}));
+    crate::test_support::review::validate(result);
+}

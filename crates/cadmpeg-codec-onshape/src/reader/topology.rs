@@ -927,7 +927,19 @@ fn load_response(
     text(feature, "featureId")?;
     let faces_sampled = faces
         .iter()
-        .filter_map(|(id, face)| face_sample(id, face))
+        .filter_map(|(id, face)| {
+            if face.get("surface").is_some_and(|surface| {
+                surface.get("type").and_then(Value::as_str) == Some("CYLINDER")
+                    && surface.get("axis").is_none()
+            }) {
+                report.push_coded(
+                    id,
+                    crate::loss::OnshapeLossCode::CylinderAxisMissing,
+                    format!("rollback index {ordinal}: cylinder surface axis is missing; omitted the face witness direction"),
+                );
+            }
+            face_sample(id, face)
+        })
         .collect();
     Ok(State {
         input: InputState {
@@ -950,7 +962,7 @@ fn face_sample(id: &str, face: &Value) -> Option<FaceSample> {
     let origin = vector(surface.get("origin")?, 1000.0).ok()?;
     let direction = match text(surface, "type").ok()? {
         "PLANE" => surface.get("normal")?,
-        "CYLINDER" => surface.get("axis").or_else(|| surface.get("normal"))?,
+        "CYLINDER" => surface.get("axis")?,
         _ => return None,
     };
     Some(FaceSample {

@@ -193,9 +193,9 @@ Need: The lookup path encoding and table entries for paths that omit resolved di
 
 Question: Which reference direction and trim domain of a rollback face can accompany its deterministic id in a design selection?
 
-Known: A feature input selection can name a rollback face by its deterministic id. In the rollback body details, a face surface has a type, an origin in metres and model coordinates, and, for a plane, a normal. A cylinder surface has a radius. The selection carries the origin and the unit normal or axis as its witness point and direction. The face's loops name edges of the same rollback body.
+Known: A feature input selection can name a rollback face by its deterministic id. In the rollback body details, a face surface has a type, an origin in metres and model coordinates, and, for a plane, a normal. A cylinder surface has a radius and a unit `axis`. The selection carries the origin and the unit normal or axis as its witness point and direction. The face's loops name edges of the same rollback body.
 
-Need: The public contract for the cylinder axis field name, the reference direction of a plane or cylinder, the cone, sphere and torus fields, and the face trim domains on the rollback body-details response, with their frames in a Part Studio.
+Need: The reference direction of a plane or cylinder, the cone, sphere and torus fields, and the face trim domains on the rollback body-details response, with their frames in a Part Studio.
 
 ## ONSHAPE-033 — Centered pattern counts
 

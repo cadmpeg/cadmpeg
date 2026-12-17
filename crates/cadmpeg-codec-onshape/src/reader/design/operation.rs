@@ -657,13 +657,14 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         Some("THROUGH_ALL") => Limit::ThroughAll,
         Some("UP_TO_NEXT") => Limit::Next,
         Some(bound @ ("UP_TO_SURFACE" | "UP_TO_BODY")) => Limit::ToGeometry {
-            target: picks::selected(
+            target: picks::selected_in(
                 source,
                 if bound == "UP_TO_SURFACE" {
                     "endBoundEntityFace"
                 } else {
                     "endBoundEntityBody"
                 },
+                context.state(source).as_deref(),
             )?,
             offset: source
                 .flag("hasOffset")?
@@ -771,7 +772,11 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
                 source.usage.account(&["startOffsetDistance"]);
                 source.usage.account(&["startOffsetOppositeDirection"]);
                 ExtrudeOrigin::Faces {
-                    faces: picks::selected(source, "startOffsetEntity")?,
+                    faces: picks::selected_in(
+                        source,
+                        "startOffsetEntity",
+                        context.state(source).as_deref(),
+                    )?,
                     offset: None,
                 }
             }
@@ -1166,9 +1171,10 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
         None => None,
         Some("NONE") => Some(SweepOrientation::FollowPath),
         Some("KEEP_ORIENTATION") => Some(SweepOrientation::Fixed),
-        Some("LOCK_FACES") => Some(SweepOrientation::Surface(picks::selected(
+        Some("LOCK_FACES") => Some(SweepOrientation::Surface(picks::selected_in(
             source,
             "lockFaces",
+            context.state(source).as_deref(),
         )?)),
         Some("LOCK_DIRECTION") => {
             let axis = features::load(context.topology, source.ordinal, source.record)?

@@ -25,7 +25,7 @@ pub(super) fn move_face(
     } else {
         false
     };
-    let faces = picks::selected(source, "moveFaces")?;
+    let faces = picks::selected_in(source, "moveFaces", context.state(source).as_deref())?;
     source.usage.account(&[
         "surfacesAndFaces",
         "limitEntity",

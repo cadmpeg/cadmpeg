@@ -48,7 +48,7 @@ fn an_inward_face_removal_shell_maps_with_its_thickness_and_dependency() {
     assert_eq!(
         design["value"]["removed"]["picks"]["value"],
         json!([{"target":{"kind":"native","value":{"within":{"kind":"feature","value":"onshape:model:feature#Plate"}}},
-            "native":{"codec":"onshape","value":{"kind":"text","value":"opening"}}}])
+            "native":{"codec":"onshape","value":{"kind":"text","value":"opening"}},"witness":{"curves":[],"point":{"x":0.0,"y":0.0,"z":2.0},"direction":{"x":0.0,"y":0.0,"z":1.0}}}])
     );
     assert_eq!(
         design["value"]["thickness"],

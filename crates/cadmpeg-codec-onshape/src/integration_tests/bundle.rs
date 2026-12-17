@@ -448,7 +448,7 @@ fn up_to_face_uses_analytic_boundaries_of_that_feature_input() {
     assert_eq!(
         design["value"]["span"]["end"],
         json!({"kind":"to_geometry","value":{"extend":{"kind":"literal","value":true},"target":{"at":{"kind":"input"},"picks":{"kind":"named","value":[
-            {"target":{"kind":"native","value":{"within":{"kind":"feature","value":"onshape:model:feature#Plate"}}},"native":{"codec":"onshape","value":{"kind":"text","value":"top"}}}]}}}})
+            {"target":{"kind":"native","value":{"within":{"kind":"feature","value":"onshape:model:feature#Plate"}}},"native":{"codec":"onshape","value":{"kind":"text","value":"top"}},"witness":{"curves":[],"point":{"x":0.0,"y":0.0,"z":2.0},"direction":{"x":0.0,"y":0.0,"z":1.0}}}]}}}})
     );
 
     let curved = changed(&bytes, |path, value| {

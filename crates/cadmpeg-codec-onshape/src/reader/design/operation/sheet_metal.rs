@@ -109,7 +109,11 @@ pub(super) fn project<'a>(
             }
         }
         Some("sheetMetalStart") if source.tag("process") == Some("CONVERT") => {
-            SheetMetalKind::Convert(conversion(source, rule_id.clone())?)
+            SheetMetalKind::Convert(conversion(
+                source,
+                context.state(source).as_deref(),
+                rule_id.clone(),
+            )?)
         }
         Some("sheetMetalFlange") => {
             if source.tag("limitType") != Some("BLIND")
@@ -568,11 +572,12 @@ fn extrusion_span(source: &Source<'_>) -> Reading<cadmpeg_ir::design::ops::share
 
 fn conversion(
     source: &Source<'_>,
+    state: Option<&crate::reader::topology::InputState>,
     rule: Option<cadmpeg_ir::design::ids::SheetMetalRuleId>,
 ) -> Reading<Convert> {
     Ok(Convert {
         body: picks::selected(source, "parts")?,
-        fixed: picks::selected(source, "faces")?,
+        fixed: picks::selected_in(source, "faces", state)?,
         thickness: Some(bound(
             owned(source, "Thickness"),
             source.quantity("thickness", PositiveLength::new)?,
@@ -678,7 +683,7 @@ mod shared_tests {
                 end: Box::new(Limit::Amount(bound(None, Length::new(10.0).unwrap()))),
             }
         );
-        let converted = conversion(&source, Some(rule_id(&source).unwrap())).unwrap();
+        let converted = conversion(&source, None, Some(rule_id(&source).unwrap())).unwrap();
         assert_eq!(converted.from, ConvertFrom::ThinSolid);
         assert_eq!(converted.rule, Some(rule_id(&source).unwrap()));
         assert_eq!(

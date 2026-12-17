@@ -221,12 +221,13 @@ common first intersection across the complete selected profile.
 A face selection that names a face of the consuming feature's rollback
 response carries the face surface as a witness. The surface `origin` in
 metres is the witness point in millimetres. A `PLANE` surface gives its unit
-`normal` as the witness direction. A `CYLINDER` surface gives its unit axis,
-the `axis` vector or else the `normal` vector, as the witness direction. A
+`normal` as the witness direction. A `CYLINDER` surface gives its unit `axis`
+vector as the witness direction. A
 plane has no stored in-plane axis and a cylinder has no stored reference
 direction, so the witness holds no frame and no surface. A face with another
 surface type, a missing or non-finite origin or direction, or an id that is
-absent from the response has no witness and no loss.
+absent from the response has no witness. A cylinder surface with no `axis`
+charges `topology.cylinder-axis-missing`. Other omitted witnesses have no loss.
 
 A feature with a nonblank `namespace` is a custom feature. Its stored
 parameters do not state the operation it performs. The decoder states it as

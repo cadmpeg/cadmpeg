@@ -808,3 +808,19 @@ fn circular_feature_pattern_refusals_preserve_native_parameters() {
         review::validate(result);
     }
 }
+
+#[test]
+fn cylinder_without_axis_charges_loss_and_has_no_direction() {
+    let bytes = with_face(&json!({"type":"CYLINDER","radius":0.001,
+        "origin":{"x":0.001,"y":0.0,"z":0.0},
+        "normal":{"x":0.0,"y":0.0,"z":1.0}}));
+    let result = review::decode(&bytes);
+    let operation = review::design_operation(result.ir(), "Corner round");
+    let pick = &operation["value"]["faces"]["picks"]["value"][0];
+    assert!(pick["witness"].get("direction").is_none());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| crate::loss::OnshapeLossCode::CylinderAxisMissing.matches(loss)));
+}

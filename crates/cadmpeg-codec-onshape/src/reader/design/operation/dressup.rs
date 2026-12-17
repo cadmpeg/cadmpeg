@@ -617,7 +617,10 @@ pub(super) fn shell(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<F
         )
     } else {
         source.usage.account(&["parts"]);
-        (None, picks::selected(source, "entities")?)
+        (
+            None,
+            picks::selected_in(source, "entities", context.state(source).as_deref())?,
+        )
     };
     Ok(FeatureOperation::Shell(Box::new(ShellFeature {
         bodies,
@@ -754,7 +757,11 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
                 .partial("startStyle", "uses SKETCH as the hole depth reference");
             None
         }
-        Some("PLANE") => Some(picks::selected(source, "startBoundEntity")?),
+        Some("PLANE") => Some(picks::selected_in(
+            source,
+            "startBoundEntity",
+            context.state(source).as_deref(),
+        )?),
         _ => return Err("startStyle does not name a supported hole start".into()),
     };
     let owned = |role| context.owned(source, role);
