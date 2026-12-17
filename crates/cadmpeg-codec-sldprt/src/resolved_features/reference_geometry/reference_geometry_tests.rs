@@ -1628,3 +1628,57 @@ fn profile_face_plane_requires_a_unique_valid_tagged_frame() {
     payload[body + 8..body + 16].copy_from_slice(&0.03_f64.to_le_bytes());
     assert_eq!(profile_face_plane_frame(&payload), None);
 }
+
+#[test]
+fn profile_face_plane_reads_a_class_reference_to_a_declaration_earlier_in_the_lane() {
+    use super::class_referenced_face_plane_frame;
+    let declaration = b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c";
+    let mut frame = vec![0; fixed_plane::LEN];
+    for (offset, value) in [(16, -0.03_f64), (40, -1.0), (49, -1.0), (81, 1.0)] {
+        frame[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    frame[fixed_plane::FRAME_MARKER] = 1;
+    let mut object = vec![0; 16];
+    object.extend_from_slice(&0x826c_u16.to_le_bytes());
+    object.extend_from_slice(&frame);
+    object.extend_from_slice(&[0; 16]);
+    let mut payload = declaration.to_vec();
+    payload.resize(declaration.len() + fixed_plane::LEN, 0);
+    let start = payload.len();
+    payload.extend_from_slice(&object);
+    let end = payload.len();
+    let face = (
+        Point3::new(0.0, 0.0, -30.0),
+        Vector3::new(0.0, 0.0, -1.0),
+        Vector3::new(-1.0, 0.0, 0.0),
+    );
+    assert_eq!(
+        class_referenced_face_plane_frame(&payload, start, end),
+        Some((face, true))
+    );
+    // Without a declaration before the object, a class reference names no
+    // known class.
+    assert_eq!(
+        class_referenced_face_plane_frame(&object, 0, object.len()),
+        None
+    );
+    // A word without its high bit is not a class reference.
+    let mut untagged = payload.clone();
+    untagged[start + 17] = 0x02;
+    assert_eq!(
+        class_referenced_face_plane_frame(&untagged, start, end),
+        None
+    );
+    // A frame whose axes are not orthonormal is not a frame.
+    let mut skewed = payload.clone();
+    skewed[start + 18 + 81..start + 18 + 89].copy_from_slice(&0.5_f64.to_le_bytes());
+    assert_eq!(class_referenced_face_plane_frame(&skewed, start, end), None);
+    // A frame whose stored v-axis is the opposite of normal × u-axis gives
+    // the same plane, marked as not right-handed.
+    let mut left_handed = payload.clone();
+    left_handed[start + 18 + 81..start + 18 + 89].copy_from_slice(&(-1.0_f64).to_le_bytes());
+    assert_eq!(
+        class_referenced_face_plane_frame(&left_handed, start, end),
+        Some((face, false))
+    );
+}

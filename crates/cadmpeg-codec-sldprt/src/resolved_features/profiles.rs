@@ -829,6 +829,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 native_ref: Some(lane.id.clone()),
             };
             let Some(transform) = feature_input_sketch_marker_transform(
+                &lane.native_payload,
                 plane_frames,
                 plane_index,
                 [context_start, start, end],
@@ -2022,6 +2023,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 native_ref: Some(lane.id.clone()),
             };
             let Some(transform) = feature_input_sketch_marker_transform(
+                &lane.native_payload,
                 plane_frames,
                 plane_index,
                 [context_start, start, end],

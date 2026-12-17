@@ -2727,10 +2727,42 @@ const DISPLAY_LENGTH_UNITS: [UnitSymbol; 5] = [
 const PLANE_DATA_TOKEN_ZEROS: usize = 6;
 
 pub(super) fn profile_face_plane_frame(payload: &[u8]) -> Option<PlaneFrame> {
-    const TOKEN: &[u8] = b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c";
+    unique_frame(
+        memchr::memmem::find_iter(payload, FACE_PLANE_DATA_TOKEN)
+            .map(|offset| offset + FACE_PLANE_DATA_TOKEN.len()),
+        payload,
+    )
+}
+
+/// The face support frame that the profile object `start..end` of the lane
+/// `payload` stores in a `moFaceRefPlnData_c` record that opens with a
+/// class-reference word, where the lane declares the class before the object
+/// (`sldprt.md` §2.3), and whether its stored v-axis is `normal × u-axis`.
+/// Equal repeated frames give one frame; conflicting frames give none.
+pub(super) fn class_referenced_face_plane_frame(
+    payload: &[u8],
+    start: usize,
+    end: usize,
+) -> Option<(PlaneFrame, bool)> {
+    memchr::memmem::find(payload.get(..start)?, FACE_PLANE_DATA_TOKEN)?;
+    let object = payload.get(start..end)?;
+    let bodies: Vec<usize> = class_referenced_face_frames(object).collect();
+    let frame = unique_frame(bodies.iter().copied(), object)?;
+    let right_handed = bodies.iter().all(|&body| {
+        object
+            .get(body..body + fixed_plane::LEN)
+            .is_some_and(right_handed_frame)
+    });
+    Some((frame, right_handed))
+}
+
+const FACE_PLANE_DATA_TOKEN: &[u8] = b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c";
+
+/// The one frame the 97-byte frames at `bodies` give, when each is valid and
+/// they agree.
+fn unique_frame(bodies: impl Iterator<Item = usize>, payload: &[u8]) -> Option<PlaneFrame> {
     let mut unique = None;
-    for offset in memchr::memmem::find_iter(payload, TOKEN) {
-        let body = offset + TOKEN.len();
+    for body in bodies {
         let frame = fixed_reference_plane_frame(payload.get(body..body + fixed_plane::LEN)?)?;
         if unique.is_some_and(|existing| existing != frame) {
             return None;
@@ -2739,6 +2771,37 @@ pub(super) fn profile_face_plane_frame(payload: &[u8]) -> Option<PlaneFrame> {
     }
     unique
 }
+
+/// Offsets of the frames in `object` that follow a class-reference word, a
+/// little-endian u16 with its high bit set: the records of a class the lane
+/// declared earlier. Only a valid 97-byte frame counts.
+fn class_referenced_face_frames(object: &[u8]) -> impl Iterator<Item = usize> + '_ {
+    (CLASS_REFERENCE_LEN..object.len().saturating_sub(fixed_plane::LEN - 1)).filter(move |&body| {
+        object.get(body + fixed_plane::FRAME_MARKER) == Some(&1)
+            && View::u16_le_at(object, body - CLASS_REFERENCE_LEN).is_some_and(is_class_token)
+            && object
+                .get(body..body + fixed_plane::LEN)
+                .and_then(fixed_reference_plane_frame)
+                .is_some()
+    })
+}
+
+/// Whether the 97-byte frame `bytes` is valid and its stored v-axis is
+/// `normal × u-axis`.
+fn right_handed_frame(bytes: &[u8]) -> bool {
+    let Some((_, normal, u_axis)) = fixed_reference_plane_frame(bytes) else {
+        return false;
+    };
+    let component = |offset| View::f64_le_at(bytes, fixed_plane::V_AXIS + offset);
+    let (Some(x), Some(y), Some(z)) = (component(0), component(8), component(16)) else {
+        return false;
+    };
+    let expected = normal.cross(u_axis);
+    (Vector3::new(x, y, z) - expected).norm() <= REFERENCE_PLANE_FRAME_TOLERANCE
+}
+
+/// Bytes of a class-reference word.
+const CLASS_REFERENCE_LEN: usize = 2;
 
 pub(super) fn explicit_reference_plane_frame(payload: &[u8]) -> Result<Option<PlaneFrame>, ()> {
     let mut first = None;

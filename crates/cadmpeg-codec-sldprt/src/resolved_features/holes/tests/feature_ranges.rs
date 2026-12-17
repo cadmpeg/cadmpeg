@@ -149,6 +149,7 @@ fn own_principal_component_record_names_the_profile_plane() {
                 QUANTUM,
             );
             let transform = crate::resolved_features::holes::feature_input_sketch_marker_transform(
+                &payload,
                 &frames,
                 &index,
                 [context, start, payload.len()],
@@ -268,6 +269,7 @@ fn serialized_offset_component_uses_model_plane_and_local_markers() {
             native_ref: None,
         };
         let transform = feature_input_sketch_marker_transform(
+            &payload,
             &frames,
             &index,
             [0, 0, payload.len()],
@@ -291,6 +293,7 @@ fn serialized_offset_component_uses_model_plane_and_local_markers() {
             Some(opposite)
         );
         let rejected = feature_input_sketch_marker_transform(
+            &payload,
             &opposite_frames,
             &index,
             [0, 0, payload.len()],
@@ -646,6 +649,111 @@ fn profile_face_frame_overrides_inherited_front_reference() {
             .binding,
         PlaneBinding::Borrowed { .. }
     ));
+}
+
+/// A profile that would borrow the lane's plane takes the face frame of its
+/// own class-referenced `moFaceRefPlnData_c` record, and reads its marker
+/// pairs as local sketch coordinates on it.
+#[test]
+fn class_referenced_face_frame_replaces_a_borrowed_plane_and_reads_markers_locally() {
+    use crate::classification::PrincipalPlane;
+    use crate::design_read::sketches::{Sketch, SketchPlacement, SketchProfiles};
+    use crate::resolved_features::compact_reference_planes::{
+        principal_sketch_frame, CompactReferencePlaneIndex, PlaneBinding,
+    };
+    use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
+    use crate::resolved_features::grid::quantize;
+    use crate::resolved_features::holes::{
+        feature_input_sketch_marker_transform, feature_input_support_frame_with_cache,
+    };
+    use cadmpeg_ir::design::ids::SketchId;
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use std::collections::HashMap;
+
+    const QUANTUM: f64 = 1.0e-8;
+    let mut payload = super::profile_reference_plane_payload(false);
+    let context = payload.len();
+    // An earlier profile's record declares the class.
+    payload.extend(b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c");
+    payload.resize(payload.len() + 97, 0);
+    let start = payload.len();
+    payload.extend([0u8; 16]);
+    let tag = payload.len();
+    payload.extend(0x826c_u16.to_le_bytes());
+    let body = payload.len();
+    payload.resize(body + 97, 0);
+    // The face at z = -30 with outward normal -Z: u = -X, v = +Y.
+    for (offset, value) in [(16, -0.03_f64), (40, -1.0), (49, -1.0), (81, 1.0)] {
+        payload[body + offset..body + offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    payload[body + 48] = 1;
+    payload.extend([0u8; 16]);
+    let end = payload.len();
+    let frames = HashMap::from([(
+        2,
+        SketchPlaneFrame::from_frame(
+            principal_sketch_frame(PrincipalPlane::Front),
+            SketchPlaneUAxisSource::Native,
+        ),
+    )]);
+    let face = (
+        Point3::new(0.0, 0.0, -30.0),
+        Vector3::new(0.0, 0.0, -1.0),
+        Vector3::new(-1.0, 0.0, 0.0),
+    );
+    let support = |payload: &[u8]| {
+        let index = CompactReferencePlaneIndex::new(payload);
+        feature_input_support_frame_with_cache(
+            None,
+            payload,
+            &frames,
+            &index,
+            &[],
+            [context, start, end],
+        )
+        .map(|support| (support.frame, support.binding))
+    };
+    assert_eq!(support(&payload), Some((face, PlaneBinding::Stored)));
+    let mut untagged = payload.clone();
+    untagged[tag + 1] = 0x02;
+    assert_eq!(
+        support(&untagged),
+        Some((
+            principal_sketch_frame(PrincipalPlane::Front),
+            PlaneBinding::Borrowed { own_records: false }
+        ))
+    );
+
+    let sketch = Sketch {
+        id: SketchId::mint("sldprt:model:sketch#markers:1:2").unwrap(),
+        name: None,
+        configuration: None,
+        placement: SketchPlacement::try_resolved(face.0, face.1, face.2).unwrap(),
+        profiles: SketchProfiles::default(),
+        native_ref: None,
+    };
+    let transform = |payload: &[u8]| {
+        let index = CompactReferencePlaneIndex::new(payload);
+        feature_input_sketch_marker_transform(
+            payload,
+            &frames,
+            &index,
+            [context, start, end],
+            &sketch,
+            QUANTUM,
+            false,
+        )
+        .unwrap()
+    };
+    let point = quantize(Point2::new(-193.2, 100.4), QUANTUM);
+    assert_eq!(transform(&payload).apply(point), point.cells());
+    assert_ne!(transform(&untagged).apply(point), point.cells());
+    // A stored v-axis opposite to normal × u-axis still gives the plane, but
+    // not the local reading of the marker pairs.
+    let mut left_handed = payload.clone();
+    left_handed[body + 81..body + 89].copy_from_slice(&(-1.0_f64).to_le_bytes());
+    assert_eq!(support(&left_handed), Some((face, PlaneBinding::Stored)));
+    assert_ne!(transform(&left_handed).apply(point), point.cells());
 }
 
 #[test]

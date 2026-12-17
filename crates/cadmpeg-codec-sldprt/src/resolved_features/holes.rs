@@ -1398,6 +1398,7 @@ fn resolved_support_component_frame(
 /// component record (`PlaneBinding::Principal`), so the frame and the
 /// coordinate reading come from one decision.
 pub(super) fn feature_input_sketch_marker_transform(
+    payload: &[u8],
     plane_frames: &HashMap<u32, SketchPlaneFrame>,
     plane_index: &CompactReferencePlaneIndex,
     interval: [usize; 3],
@@ -1407,7 +1408,20 @@ pub(super) fn feature_input_sketch_marker_transform(
 ) -> Option<MarkerTransform> {
     let [context_start, start, end] = interval;
     let source = plane_index.profile_source(context_start, start, end);
-    if resolved_support_component_frame(plane_frames, plane_index, source, interval).is_some() {
+    // On the face frame of the profile's own class-referenced face record
+    // whose stored v-axis is `normal × u-axis`, the marker pair is the local
+    // sketch coordinate.
+    let own_face_frame = || {
+        sketch
+            .resolved_placement()
+            .is_some_and(|(origin, normal, u_axis)| {
+                super::reference_geometry::class_referenced_face_plane_frame(payload, start, end)
+                    == Some(((origin.get(), normal.get(), u_axis.get()), true))
+            })
+    };
+    if resolved_support_component_frame(plane_frames, plane_index, source, interval).is_some()
+        || own_face_frame()
+    {
         Some(MarkerTransform::identity())
     } else {
         component_sketch_marker_transform(sketch, quantum, principal)
@@ -1526,7 +1540,10 @@ impl SupportFrame {
 /// The support frame of the profile `[start, end)`. A frame that its own
 /// records do not settle (open item DI-73) gives way to the frame of the
 /// `moCompRefPlane_c` object that the profile's `sgSketch` plane pointer names
-/// (`pointers`, §2.3), where that object's own records settle one.
+/// (`pointers`, §2.3), where that object's own records settle one. A frame
+/// borrowed from the preceding object or the lane, or no frame, then gives way
+/// to the face frame of a class-referenced `moFaceRefPlnData_c` record of the
+/// profile's own object.
 pub(super) fn feature_input_support_frame_with_cache(
     cached_lane: Option<&super::lane_cache::CachedLane<'_>>,
     payload: &[u8],
@@ -1560,6 +1577,19 @@ pub(super) fn feature_input_support_frame_with_cache(
             )
         })
         .filter(|pointed| pointed.settled())
+        .or_else(|| {
+            // A plane borrowed from the preceding object or the lane gives way
+            // to the face frame of the profile's own class-referenced record.
+            support
+                .is_none_or(|support| matches!(support.binding, PlaneBinding::Borrowed { .. }))
+                .then(|| {
+                    super::reference_geometry::class_referenced_face_plane_frame(
+                        payload, start, end,
+                    )
+                })
+                .flatten()
+                .map(|(frame, _)| SupportFrame::stored(frame))
+        })
         .or(support)
 }
 
