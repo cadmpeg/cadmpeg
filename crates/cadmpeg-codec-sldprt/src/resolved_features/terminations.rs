@@ -2024,8 +2024,11 @@ pub(super) fn compact_extrusion_to_vertex_at(
     let header = (|| {
         let end = super::DeclaredEnd::of(end, payload.len())?.get();
         let payload = payload.get(..end)?;
+        // A one-direction end spec's second-direction code has no effect.
+        let one_direction = View::u32_le_at(payload, offset + 4) == Some(1);
         if !compact_extrusion_end_spec_header(payload, offset, 3)
-            || payload.get(offset + 22..offset + 30) != Some(&[0, 0, 0, 0, 0, 0, 0, 0])
+            || (!one_direction && payload.get(offset + 22..offset + 26) != Some(&[0, 0, 0, 0]))
+            || payload.get(offset + 26..offset + 30) != Some(&[0, 0, 0, 0])
         {
             return None;
         }

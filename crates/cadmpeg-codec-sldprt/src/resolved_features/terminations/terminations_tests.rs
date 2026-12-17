@@ -1545,6 +1545,24 @@ fn compact_extrusion_to_vertex_accepts_both_point_reference_forms() {
     );
     payload[18] = 3;
 
+    // A one-direction end spec can repeat the code in its second-direction
+    // word, which has no effect; a two-direction spec cannot.
+    payload[22] = 3;
+    assert_eq!(
+        compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
+            .expect("parse the compact extrusion termination at a vertex")
+            .map(|(found, ..)| found),
+        Some(marker)
+    );
+    payload[4] = 0;
+    assert_eq!(
+        compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
+            .expect("parse the compact extrusion termination at a vertex"),
+        None
+    );
+    payload[4] = 1;
+    payload[22] = 0;
+
     // Variant B, edge endpoint reference.
     let mut payload = vec![0; 30];
     payload[..2].copy_from_slice(&[0x0c, 0x8e]);
