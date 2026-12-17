@@ -498,7 +498,9 @@ fn geometric_owner_losses_name_only_links_without_carriers() {
         (141, 2, vec![F::P(3), F::P(1), F::P(1), F::P(4)]),
         (141, 5, vec![F::P(1); 4]),
     ]);
-    let primary = crate::records::PrimaryRecords::read(&bytes).unwrap().unwrap();
+    let primary = crate::records::PrimaryRecords::read(&bytes)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         super::untransferred_owner_links(&primary, |id| id == 3),
         [("shared_geometry", 29, 1)]
@@ -557,7 +559,9 @@ fn blend_boundaries_extract_both_exact_rational_cache_rows() {
     .unwrap();
     for boundary in [0, 1] {
         let bytes = blend_boundary_fixture(boundary);
-        let primary = crate::records::PrimaryRecords::read(&bytes).unwrap().unwrap();
+        let primary = crate::records::PrimaryRecords::read(&bytes)
+            .unwrap()
+            .unwrap();
         let bound = primary.nodes().find(|n| n.kind() == 59).unwrap();
         assert_eq!(bound.pointer("blend"), Some(4));
         let geometry = SurfaceGeometry::Procedural {
@@ -609,7 +613,10 @@ fn blend_boundaries_extract_both_exact_rational_cache_rows() {
         let report = cadmpeg_ir::validate::validate_neutral(&decoded.ir).unwrap();
         assert!(!report.findings.iter().any(|finding| {
             finding.rule.as_str() == "carriers_parameterization.orphan-carrier"
-                && finding.entity.as_deref() == Some("xt:s0:blend-bound-curve#3")
+                && matches!(
+                    finding.entity.as_deref(),
+                    Some("xt:s0:blend-bound-curve#3" | "xt:s0:consumer#1")
+                )
         }));
     }
 }
@@ -620,7 +627,9 @@ fn blend_boundary_without_solved_cache_keeps_owner_loss() {
     use cadmpeg_ir::ids::ProceduralSurfaceId;
 
     let bytes = blend_boundary_fixture(0);
-    let primary = crate::records::PrimaryRecords::read(&bytes).unwrap().unwrap();
+    let primary = crate::records::PrimaryRecords::read(&bytes)
+        .unwrap()
+        .unwrap();
     let geometry = SurfaceGeometry::Procedural {
         construction: ProceduralSurfaceId::mint("xt:s0:blend#4").unwrap(),
         cache: None,
@@ -680,7 +689,7 @@ fn blend_boundary_decode(
         given_up: Vec::new(),
         parts: None,
         chart_edges: BTreeMap::new(),
-        completed_rail_orders: Default::default(),
+        completed_rail_orders: crate::xt::carrier::blend::CompletedRailOrders::default(),
         blend_boundaries: super::BlendBoundaries(vec![super::PendingBlendBoundary {
             stream: 0,
             surface: Some(surface),
@@ -699,10 +708,18 @@ fn blend_boundary_decode(
 fn add_blend_boundary_consumer(decoded: &mut super::XtDecode) {
     use cadmpeg_ir::geometry::{CompositeCurveSegment, CompositeCurveTransition, Curve};
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    use cadmpeg_ir::ids::CurveId;
+    use cadmpeg_ir::ids::{CurveId, EdgeId};
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier};
 
+    let consumer = CurveId::mint("xt:s0:consumer#1").unwrap();
+    decoded.ir.geometry.edges.push(Edge {
+        id: EdgeId::mint("xt:s0:edge#1").unwrap(),
+        carrier: EdgeCarrier::unbounded(Some(consumer.clone())),
+        ends: None,
+        tolerance: None,
+    });
     decoded.ir.geometry.curves.push(Curve {
-        id: CurveId::mint("xt:s0:consumer#1").unwrap(),
+        id: consumer,
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
             segments: vec![CompositeCurveSegment {
                 curve: CurveId::mint("xt:s0:blend-bound-curve#3").unwrap(),

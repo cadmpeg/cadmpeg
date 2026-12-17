@@ -18,7 +18,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, StreamName};
 use cadmpeg_parasolid::xt::carrier::geometry_work::projections::Projections;
-use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks, XtSelection};
+use cadmpeg_parasolid::xt::driver::{BlendBoundaries, XtHost, XtHostHooks, XtSelection};
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
 use cadmpeg_parasolid::xt::identity::{
     CarrierKey, XtIdScope, XtIdentityKind, XtIdentityProfile, XtProfiles, XtScopeRole,
@@ -463,7 +463,7 @@ fn empty_decode() -> cadmpeg_parasolid::xt::XtDecode {
         given_up: Vec::new(),
         parts: None,
         chart_edges: std::collections::BTreeMap::new(),
-        blend_boundaries: Default::default(),
+        blend_boundaries: BlendBoundaries::default(),
         completed_rail_orders: cadmpeg_parasolid::xt::carrier::blend::CompletedRailOrders::default(
         ),
     }

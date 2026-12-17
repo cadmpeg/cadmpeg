@@ -1214,7 +1214,12 @@ fn collect_blend_boundaries(
         let links = owner_links.get(&bound.index()).copied().unwrap_or_default();
         let surface = bound
             .pointer("blend")
-            .filter(|xmt| pass.view.blend_surfaces.iter().any(|blend| blend.xmt == *xmt))
+            .filter(|xmt| {
+                pass.view
+                    .blend_surfaces
+                    .iter()
+                    .any(|blend| blend.xmt == *xmt)
+            })
             .and_then(|xmt| carriers.surfaces_by_xmt.get(&xmt))
             .cloned();
         let curve = pass
@@ -1249,10 +1254,13 @@ pub fn complete_blend_boundaries(
         return Ok(());
     }
     let mut consumers = BTreeSet::new();
-    decode.ir.geometry.visit_identity_references(ctx, &mut |id| {
-        consumers.insert(id.to_owned());
-        Ok(())
-    })?;
+    decode
+        .ir
+        .geometry
+        .visit_identity_references(ctx, &mut |id| {
+            consumers.insert(id.to_owned());
+            Ok(())
+        })?;
     let surfaces: BTreeMap<_, _> = decode
         .ir
         .geometry
@@ -1280,7 +1288,10 @@ pub fn complete_blend_boundaries(
             cadmpeg_core::decode::u64_from_index(bound.offset),
             Some("BLEND_BOUND"),
         );
-        annotations.exactness(&bound.curve, crate::xt::policy::XtExactness::Derived.into_ir());
+        annotations.exactness(
+            &bound.curve,
+            crate::xt::policy::XtExactness::Derived.into_ir(),
+        );
         for record in &mut decode.unknowns {
             if record.id() == &bound.retained_stream {
                 record.links_mut().push(bound.curve.as_str().to_owned());
