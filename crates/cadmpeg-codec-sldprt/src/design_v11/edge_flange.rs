@@ -553,9 +553,10 @@ fn edge_pick(
     Some(picked)
 }
 
-/// The flange-length parameter `D7` of the one bend child of each edge flange
-/// of `flanges`. It is a length; the same class makes the bends of a hem and
-/// of a conversion, whose `D7` is not read.
+/// The flange-length parameter `D7` of each bend child in the object window
+/// of each edge flange of `flanges`. It is a length. A hem's bend and a
+/// conversion's bend are the same class and stand outside that window, so
+/// their `D7` is not read.
 pub(super) fn bend_lengths(
     flanges: &[EdgeFlange],
     timeline: &super::tree::Timeline,
@@ -563,7 +564,8 @@ pub(super) fn bend_lengths(
 ) -> Vec<ParameterId> {
     flanges
         .iter()
-        .filter_map(|flange| timeline.features_by_record.get(flange.bend.as_deref()?))
+        .flat_map(|flange| flange.bends.iter())
+        .filter_map(|bend| timeline.features_by_record.get(bend.as_str()))
         .filter_map(|bend| entries.owned(bend, "D7").cloned())
         .collect()
 }

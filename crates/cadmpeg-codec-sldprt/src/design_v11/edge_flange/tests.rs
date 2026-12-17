@@ -274,6 +274,7 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
         feature: edge_record.to_string(),
         source: Some(33),
         bend: Some(bend_record.to_string()),
+        bends: vec![bend_record.to_string()],
         form: Some(Form {
             position: Some(Position::MaterialInside),
             datum: Some(Datum::OuterSharp),
@@ -283,6 +284,13 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
             edge: [0.005, 0.0, 0.0],
         }),
     }];
+    assert_eq!(
+        bend_lengths(&flanges, &timeline, &entries),
+        vec![entries
+            .owned(&timeline.features[bend].id, "D7")
+            .unwrap()
+            .clone()]
+    );
     let rules = [rule];
     let solid = cube_with_bend(2.0, 3.5);
     let brep = Brep {

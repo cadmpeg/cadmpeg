@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sheet-metal edge flange (`moEdgeFlange_c`) as its object stream
-//! states it: the bend child it owns, the form words of its bend block, and
-//! the pick points of its one edge record (`docs/formats/sldprt.md` §2, sheet
-//! metal).
+//! states it: the bend children its window names, the form words of its bend
+//! block, and the pick points of its one edge record
+//! (`docs/formats/sldprt.md` §2, sheet metal).
 
 use std::collections::HashMap;
 use std::f64::consts::PI;
@@ -99,8 +99,12 @@ pub(crate) struct EdgeFlange {
     pub(crate) feature: String,
     /// The object identifier of the edge flange.
     pub(crate) source: Option<u32>,
-    /// The history record of its one `moOneBend_c` child.
+    /// The history record of its one `moOneBend_c` child, when the window
+    /// holds one. A window that holds several children leaves this empty; the
+    /// reader does not project that flange.
     pub(crate) bend: Option<String>,
+    /// Every `moOneBend_c` in the flange's object window, in stream order.
+    pub(crate) bends: Vec<String>,
     /// The form words of its bend block.
     pub(crate) form: Option<Form>,
     /// The pick points of its one edge record.
@@ -110,6 +114,7 @@ pub(crate) struct EdgeFlange {
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Reading {
     bend: Option<String>,
+    bends: Vec<String>,
     form: Option<Form>,
     picks: Option<Picks>,
 }
@@ -142,6 +147,7 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
                 feature: feature.id.clone(),
                 source,
                 bend: reading.bend,
+                bends: reading.bends,
                 form: reading.form,
                 picks: reading.picks,
             });
@@ -212,6 +218,7 @@ fn lane_reading(
     };
     Some(Reading {
         bend,
+        bends,
         form: form(window),
         picks: picks(lane, begin, window),
     })

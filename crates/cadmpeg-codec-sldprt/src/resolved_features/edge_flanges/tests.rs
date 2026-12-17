@@ -163,6 +163,7 @@ fn an_edge_flange_states_its_bend_form_and_pick_points() {
     assert_eq!(flange.feature, "flange");
     assert_eq!(flange.source, Some(FLANGE));
     assert_eq!(flange.bend.as_deref(), Some("bend"));
+    assert_eq!(flange.bends, ["bend"]);
     assert_eq!(
         flange.form,
         Some(Form {
@@ -252,7 +253,26 @@ fn a_flange_with_two_bend_children_names_none() {
     });
     let flanges = read(&[history], &[lane]);
     assert_eq!(flanges[0].bend, None);
+    assert_eq!(flanges[0].bends, ["bend", "second"]);
     assert!(flanges[0].form.is_some());
+}
+
+#[test]
+fn a_bend_after_the_next_object_is_not_a_child() {
+    let mut history = sheet();
+    history.features.push(feature("later", 5, Some(BEND_CLASS)));
+    let mut lane = lane(1, 1);
+    lane.names.push(FeatureInputName {
+        id: "name:5".into(),
+        parent: "lane".into(),
+        ordinal: 0,
+        offset: u64::try_from(END).unwrap() + 50,
+        object_id: ObjectId::from_value(5),
+        value: "object-5".into(),
+    });
+    let flanges = read(&[history], &[lane]);
+    assert_eq!(flanges[0].bends, ["bend"]);
+    assert_eq!(flanges[0].bend.as_deref(), Some("bend"));
 }
 
 #[test]
@@ -261,6 +281,7 @@ fn lanes_that_disagree_state_nothing() {
     assert_eq!(flange.form, None);
     assert_eq!(flange.picks, None);
     assert_eq!(flange.bend, None);
+    assert!(flange.bends.is_empty());
 }
 
 #[test]
