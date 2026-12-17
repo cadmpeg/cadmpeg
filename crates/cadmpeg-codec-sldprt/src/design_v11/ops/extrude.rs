@@ -39,7 +39,7 @@ use crate::resolved_features::terminations::{
 /// What the extrudes of a part state with a loss.
 #[derive(Default)]
 pub(super) struct Losses {
-    profiles: Profiles,
+    pub(super) profiles: Profiles,
     /// The extrudes whose depth is their record's only dimension, named
     /// neither `Depth` nor `D1`, with that dimension.
     assumed: Vec<(FeatureId, ParameterId)>,

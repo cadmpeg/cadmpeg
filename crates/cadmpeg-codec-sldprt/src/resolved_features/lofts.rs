@@ -3,12 +3,13 @@
 use super::component_paths::{component_feature_precedes, is_profile_feature_object};
 use super::scalars::FeatureObjectNames;
 use super::selections::{
-    component_child_prefix_at, component_profile_placed_record_at, component_profile_record_at,
+    component_child_prefix_at, component_profile_path_record_at, component_profile_placed_record_at,
 };
 use super::sweeps::read::{class_body, wire_contact_end};
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::layout::{
-    component_profile_source_placements as placement, loft_section_short_tail as short_tail,
+    component_profile_source_placements as placement,
+    loft_section_reference_tail as reference_tail, loft_section_short_tail as short_tail,
     loft_section_tail as tail, sweep_component_suffix as suffix,
 };
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
@@ -27,44 +28,92 @@ struct Operands {
     /// Each guide curve. `None` is an entity-group child. `Some` is the source
     /// ID of a component-profile child. `Err` is why the guide records do not read.
     guides: Result<Vec<Option<u32>>, &'static str>,
-    /// Whether a section or a guide reads through the short source placement
-    /// or the short section tail.
+    /// Whether a section or a guide reads through a component-source form no
+    /// stored surface confirms.
     short_form: bool,
+    /// Whether every section uses the header-word source placement.
+    all_reference: bool,
 }
 
-/// A `moGeneralCurveRef_w` that holds a `moCompProfile_c`: the referenced
-/// source ID, the offset after the operand, and whether the operand reads
-/// through the short source placement or the short section tail.
-fn section_at(payload: &[u8], offset: usize) -> Option<(u32, usize, bool)> {
-    let child = class_body(payload, offset, "moGeneralCurveRef_w")?;
-    let prefix = class_body(payload, child, "moCompProfile_c")?;
-    let (source, record_end, at) = component_profile_placed_record_at(payload, prefix)?;
-    let (suffix_start, short_tail) = section_tail_end(payload, record_end)?;
+/// Which loft section tail follows a component source record.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SectionTail {
+    /// Twenty zero bytes, a unit f64, and a body flag of `0`.
+    Long,
+    /// Eight zero bytes, a unit f64, and a body flag of `0`.
+    Short,
+    /// Twelve zero bytes, a four-byte `ff` sentinel, eight zero bytes, a unit
+    /// f64, and a body flag of `0`.
+    Reference,
+}
+
+/// The source a component-profile child names: its id, the offset after the
+/// source record, whether the placement is unconfirmed, and whether the
+/// source follows the header word at prefix +81.
+fn profile_source(payload: &[u8], prefix: usize) -> Option<(u32, usize, bool, bool)> {
+    if let Some((source, end, at)) = component_profile_placed_record_at(payload, prefix) {
+        return Some((source, end, at == placement::SHORT_SOURCE, false));
+    }
+    let (source, end, header_word) = component_profile_path_record_at(payload, prefix)?;
+    Some((source, end, header_word, header_word))
+}
+
+/// A closed component profile: the source id, the offset after the suffix,
+/// whether the form is unconfirmed, and whether it is the header-word form.
+fn closed_profile(payload: &[u8], prefix: usize) -> Option<(u32, usize, bool, bool)> {
+    let (source, record_end, placement_assumed, header_word) = profile_source(payload, prefix)?;
+    let (suffix_start, tail) = section_tail_end(payload, record_end)?;
     let end = suffix_start.checked_add(suffix::LEN)?;
     let closing = payload.get(suffix_start..end)?;
     (closing[suffix::SENTINEL..suffix::ZEROS] == suffix::SENTINEL_VALUE
         && closing[suffix::ZEROS..] == suffix::ZEROS_VALUE)
-        .then_some((source, end, short_tail || at == placement::SHORT_SOURCE))
+        .then_some((
+            source,
+            end,
+            placement_assumed || tail != SectionTail::Long,
+            header_word,
+        ))
 }
 
-/// The end of the loft section tail at `start`, and whether the tail is the
-/// short one.
-fn section_tail_end(payload: &[u8], start: usize) -> Option<(usize, bool)> {
+/// A `moGeneralCurveRef_w` that holds a `moCompProfile_c`: the referenced
+/// source ID, the offset after the operand, whether the operand reads through
+/// an unconfirmed component-source form, and whether that form is the
+/// header-word placement with the component-reference tail.
+fn section_at(payload: &[u8], offset: usize) -> Option<(u32, usize, bool, bool)> {
+    let child = class_body(payload, offset, "moGeneralCurveRef_w")?;
+    let prefix = class_body(payload, child, "moCompProfile_c")?;
+    closed_profile(payload, prefix)
+}
+
+/// The end of the loft section tail at `start`, and which tail is stored there.
+fn section_tail_end(payload: &[u8], start: usize) -> Option<(usize, SectionTail)> {
     let long = || {
         let frame = payload.get(start..start.checked_add(tail::LEN)?)?;
         (frame[tail::ZEROS..tail::UNIT] == tail::ZEROS_VALUE
             && View::f64_le_at(frame, tail::UNIT)? == 1.0
             && frame[tail::BODY_FLAG] == tail::BODY_FLAG_VALUE)
-            .then_some((start + tail::LEN, false))
+            .then_some((start + tail::LEN, SectionTail::Long))
     };
     let short = || {
         let frame = payload.get(start..start.checked_add(short_tail::LEN)?)?;
         (frame[short_tail::ZEROS..short_tail::UNIT] == short_tail::ZEROS_VALUE
             && View::f64_le_at(frame, short_tail::UNIT)? == 1.0
             && frame[short_tail::BODY_FLAG] == short_tail::BODY_FLAG_VALUE)
-            .then_some((start + short_tail::LEN, true))
+            .then_some((start + short_tail::LEN, SectionTail::Short))
     };
-    long().or_else(short)
+    let reference = || {
+        let frame = payload.get(start..start.checked_add(reference_tail::LEN)?)?;
+        (frame[reference_tail::LEADING_ZEROS..reference_tail::REFERENCE_SENTINEL]
+            == reference_tail::LEADING_ZEROS_VALUE
+            && frame[reference_tail::REFERENCE_SENTINEL..reference_tail::SECOND_ZEROS]
+                == reference_tail::REFERENCE_SENTINEL_VALUE
+            && frame[reference_tail::SECOND_ZEROS..reference_tail::UNIT]
+                == reference_tail::SECOND_ZEROS_VALUE
+            && View::f64_le_at(frame, reference_tail::UNIT)? == 1.0
+            && frame[reference_tail::BODY_FLAG] == reference_tail::BODY_FLAG_VALUE)
+            .then_some((start + reference_tail::LEN, SectionTail::Reference))
+    };
+    long().or_else(short).or_else(reference)
 }
 
 /// The child of one guide curve.
@@ -72,7 +121,7 @@ enum GuideChild {
     /// A `moCompEntGroup_c` child with no component source record.
     EntityGroup,
     /// A `moCompProfile_c` child, the source it names, and whether that child
-    /// reads through the short source placement or the short section tail.
+    /// reads through an unconfirmed component-source form.
     Profile { source: u32, short_form: bool },
 }
 
@@ -87,9 +136,7 @@ fn guide_at(payload: &[u8], offset: usize) -> Option<GuideChild> {
     let reference = wire_contact_end(payload, body)?;
     let child = class_body(payload, reference, "moGeneralCurveRef_w")?;
     if let Some(prefix) = class_body(payload, child, "moCompEntGroup_c") {
-        if component_child_prefix_at(payload, prefix)
-            && component_profile_record_at(payload, prefix).is_none()
-        {
+        if component_child_prefix_at(payload, prefix) && profile_source(payload, prefix).is_none() {
             return Some(GuideChild::EntityGroup);
         }
     }
@@ -97,16 +144,8 @@ fn guide_at(payload: &[u8], offset: usize) -> Option<GuideChild> {
     if !component_child_prefix_at(payload, prefix) {
         return None;
     }
-    let (source, record_end, at) = component_profile_placed_record_at(payload, prefix)?;
-    let (suffix_start, short_tail) = section_tail_end(payload, record_end)?;
-    let end = suffix_start.checked_add(suffix::LEN)?;
-    let closing = payload.get(suffix_start..end)?;
-    (closing[suffix::SENTINEL..suffix::ZEROS] == suffix::SENTINEL_VALUE
-        && closing[suffix::ZEROS..] == suffix::ZEROS_VALUE)
-        .then_some(GuideChild::Profile {
-            source,
-            short_form: short_tail || at == placement::SHORT_SOURCE,
-        })
+    let (source, _, short_form, _) = closed_profile(payload, prefix)?;
+    Some(GuideChild::Profile { source, short_form })
 }
 
 fn closes_component(payload: &[u8], end: usize) -> bool {
@@ -196,11 +235,13 @@ fn operands_at(
     }
     let mut sections = Vec::new();
     let mut short_form = false;
+    let mut reference_sections = 0;
     let mut cursor = first;
     for _ in 0..count {
-        let (source, next, short) = section_at(payload, cursor)?;
+        let (source, next, short, reference) = section_at(payload, cursor)?;
         sections.push(source);
         short_form |= short;
+        reference_sections += usize::from(reference);
         cursor = next;
     }
     let (guides, guide_short) = guide_count(payload, cursor).map_or(
@@ -211,6 +252,7 @@ fn operands_at(
         sections,
         guides,
         short_form: short_form || guide_short,
+        all_reference: reference_sections == usize::from(count),
     })
 }
 
@@ -305,6 +347,7 @@ fn consensus(
         sections: first.sections,
         guides,
         short_form: votes.iter().flatten().any(|reading| reading.short_form),
+        all_reference: votes.iter().flatten().all(|reading| reading.all_reference),
     })
 }
 
@@ -335,8 +378,15 @@ fn section_producer(
     Ok(producer.id.clone())
 }
 
+fn class_kind(feature: &Feature) -> NativeClassKind {
+    native_object_class(feature.input_class.as_deref().unwrap_or_default())
+}
+
 fn is_loft(feature: &Feature) -> bool {
-    native_object_class(feature.input_class.as_deref().unwrap_or_default()) == NativeClassKind::Loft
+    matches!(
+        class_kind(feature),
+        NativeClassKind::Loft | NativeClassKind::SurfaceLoft
+    )
 }
 
 /// The operands of a loft that its lanes store.
@@ -349,9 +399,22 @@ pub(crate) struct LoftOperands {
     /// curves stay unread. `Some` is the sketch a component-profile child
     /// names, or why that source names none.
     pub(crate) guides: Result<Vec<Option<Result<String, String>>>, &'static str>,
-    /// Whether a section or a guide reads through the short source placement
-    /// or the short section tail.
+    /// Whether a section or a guide reads through a component-source form no
+    /// stored surface confirms.
     pub(crate) short_form: bool,
+}
+
+/// Why a surface loft keeps its sections unread: its section list holds a
+/// section that does not use the header-word source placement.
+const SURFACE_SECTION_FORM: &str = "its sections do not use the header-word source placement";
+
+/// Loft operands whose sections and guides stay unread for `reason`.
+fn unread(reason: &'static str) -> LoftOperands {
+    LoftOperands {
+        sections: Err(reason.to_owned()),
+        guides: Err(reason),
+        short_form: false,
+    }
 }
 
 /// The operands of the loft `record` that every lane that holds it stores.
@@ -363,17 +426,15 @@ pub(crate) fn operands(
     if !is_loft(record) {
         return None;
     }
+    let surface = class_kind(record) == NativeClassKind::SurfaceLoft;
     let operands = match consensus(record, histories, lanes) {
         Ok(operands) => operands,
         Err(Unread::Absent) => return None,
-        Err(Unread::Reason(reason)) => {
-            return Some(LoftOperands {
-                sections: Err(reason.to_owned()),
-                guides: Err(reason),
-                short_form: false,
-            })
-        }
+        Err(Unread::Reason(reason)) => return Some(unread(reason)),
     };
+    if surface && !operands.all_reference {
+        return Some(unread(SURFACE_SECTION_FORM));
+    }
     let sections = operands
         .sections
         .iter()

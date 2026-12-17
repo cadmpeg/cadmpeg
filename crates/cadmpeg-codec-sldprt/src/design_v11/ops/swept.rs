@@ -146,6 +146,9 @@ impl Reader<'_> {
         let profile = profile(sketch, self.context, solid).ok()?;
         let (feature, name) = (self.feature.id.clone(), self.feature.name.clone());
         let found = profiles(self.out);
+        found
+            .picked
+            .push((feature.clone(), name.clone(), sketch.clone()));
         match profile.differences {
             Ok(differs) if !differs.is_empty() => found.differs.push((feature, name, differs)),
             Ok(_) => {}
@@ -164,6 +167,8 @@ pub(super) struct Profiles {
     /// The features whose sketch's closed regions the check did not compare
     /// with the stored profile, with their name and why.
     pub(super) unchecked: Vec<(FeatureId, Option<String>, Unchecked)>,
+    /// The features that pick a sketch, with their name and the sketch.
+    pub(super) picked: Vec<(FeatureId, Option<String>, SketchId)>,
 }
 
 pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
@@ -344,8 +349,8 @@ pub(super) struct LoftLosses {
     order: Vec<(FeatureId, usize)>,
     /// The lofts that keep no guide curves, and why.
     guides: Vec<(FeatureId, String)>,
-    /// The lofts whose sections or guides read through a short source
-    /// placement or a short section tail.
+    /// The lofts whose sections or guides read through an unconfirmed
+    /// component-source form.
     short_forms: Vec<FeatureId>,
     /// The lofts that name a guide sketch from a component-profile source.
     guide_profiles: Vec<FeatureId>,
@@ -367,7 +372,7 @@ impl LoftLosses {
         });
         let short_forms = self.short_forms.iter().map(|feature| {
             SldprtLossCode::FeatureComponentSourceFormAssumed.note(format!(
-                "{feature} reads a section or a guide through a short component source placement or a short section tail."
+                "{feature} reads a section or a guide through a component source record at child prefix +41, a section tail or a guide tail of eight zero bytes, the component-reference tail, or the header-word source placement."
             ))
         });
         let guide_profiles = self.guide_profiles.iter().map(|feature| {
