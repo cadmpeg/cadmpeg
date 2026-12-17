@@ -1,0 +1,1 @@
+Alibre extrusions, revolutions and sweeps state a solid body when their record has the proven full-solid shape. Any other record shape leaves the body form unset and reports `alibre/history.body-form-unresolved`.
