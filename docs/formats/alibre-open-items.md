@@ -157,3 +157,11 @@ This document uses ASD-STE100 Simplified Technical English.
 **Known.** The decoder leaves these body forms unset. `LOFTOPERATION` has solid output; the loft record has no thickness parameter.
 
 **Need.** Save each thin variant with a changed thickness and compare its operation and parameter records.
+
+### ALB-16. Dimension annotation placement and format controls
+
+**Question.** Which roles do the linear dimension axis, point fields, and presentation controls have?
+
+**Known.** `DESIGNDIMENSION` references a presentation, a plane, and a parameter at attributes 1, 2, and 3. `LINEARDIMENSION` repeats the parameter at attribute 2, references planar points at attributes 16, 17, and 21, and references `OWNEDAXISUV` at attribute 18. `DIMENSIONANNOTATION` references a point holder, a composite measurement, and text bundles. The decoder retains the plane and three points on the design parameter. The extent parameter is bound through the operation end condition. No sketch entity reference occurs in these fields.
+
+**Need.** Save an extrusion with only dimension text moved, then with its witness-line spacing changed, then with its measurement unit, decimal count, and tolerance changed separately. Compare the three point fields, the owned axis, the annotation point holder, and the measurement and text records. Repeat for a revolution with a displayed angle dimension.

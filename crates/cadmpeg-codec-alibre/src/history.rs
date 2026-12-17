@@ -288,9 +288,17 @@ pub(crate) struct Feature {
     pub(crate) operation: Operation,
 }
 
+#[derive(Debug)]
+pub(crate) struct DimensionAnnotation {
+    pub(crate) parameter: usize,
+    pub(crate) plane: Frame,
+    pub(crate) points: [Vec2; 3],
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct History {
     pub(crate) parameters: Vec<Parameter>,
+    pub(crate) dimension_annotations: Vec<DimensionAnnotation>,
     pub(crate) features: Vec<Feature>,
     /// The position in `features` of the state that holds each positive index
     /// of the list, which is the state number the face records of
@@ -1568,21 +1576,58 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// Charges the `DESIGNDIMENSION` list of attribute 0, which the history
-    /// does not map.
+    fn dimension_annotation(&mut self, record: u32) -> Result<DimensionAnnotation, CodecError> {
+        let dimension = self.get(record, "DESIGNDIMENSION", "not a DESIGNDIMENSION")?;
+        let parameter = reference(dimension, 3, "a dimension has no parameter")?;
+        let linear = self.get(
+            reference(dimension, 1, "a dimension has no presentation")?,
+            "LINEARDIMENSION",
+            "a dimension presentation is not linear",
+        )?;
+        if reference(linear, 2, "a linear dimension has no parameter")? != parameter {
+            return Err(bad("dimension parameter references disagree"));
+        }
+        let plane = frame(
+            self.part,
+            reference(dimension, 2, "a dimension has no plane")?,
+        )?;
+        let mut points = [[0.0; 2]; 3];
+        for (at, index) in [16, 17, 21].into_iter().enumerate() {
+            let value = point(
+                self.part,
+                reference(linear, index, "a dimension has no point")?,
+                2,
+            )?;
+            points[at] = [value[0] * CM_TO_MM, value[1] * CM_TO_MM];
+        }
+        Ok(DimensionAnnotation {
+            parameter: self.parameter(parameter)?,
+            plane,
+            points,
+        })
+    }
+
     fn dimension_annotations(&mut self, operation: &Instance, state: &str) {
-        if operation
-            .arg(0)
-            .and_then(Value::as_list)
-            .is_some_and(|dimensions| !dimensions.is_empty())
-        {
-            self.history
-                .losses
-                .push(
-                    AlibreLossCode::HistoryDimensionAnnotationUnmapped.note(format!(
-                    "state {state} holds a dimension annotation, which the history does not map"
+        let Some(dimensions) = operation.arg(0).and_then(Value::as_list) else {
+            return;
+        };
+        for dimension in dimensions {
+            let result = dimension
+                .as_ref()
+                .ok_or_else(|| bad("a dimension is not a reference"))
+                .and_then(|record| self.dimension_annotation(record));
+            let detail = match result {
+                Ok(annotation) => {
+                    self.history.dimension_annotations.push(annotation);
+                    "parameter and placement retained; annotation style, measurement format and axis role remain unmapped".to_owned()
+                }
+                Err(reason) => format!("dimension record unread: {reason}"),
+            };
+            self.history.losses.push(
+                AlibreLossCode::HistoryDimensionAnnotationUnmapped.note(format!(
+                    "state {state}: {detail}; save with moved dimension text and changed measurement format to resolve presentation"
                 )),
-                );
+            );
         }
     }
 
