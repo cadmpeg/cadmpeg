@@ -477,7 +477,7 @@ fn standalone_imported_depth_stops_charge_a_loss_and_keep_existing_fields() {
         }
         let lane = FeatureInputLane {
             id: "lane".into(),
-            native_payload: bytes.into(),
+            native_payload: bytes.clone().into(),
             classes: vec![FeatureInputClass {
                 id: "class".into(),
                 parent: "lane".into(),
