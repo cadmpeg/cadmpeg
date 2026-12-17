@@ -12,6 +12,7 @@ mod cc0_controller;
 mod component_insert_moved;
 mod configuration_parameters;
 pub(crate) mod configuration_wire;
+mod definition_incomplete;
 mod design_containment;
 mod design_parameters;
 mod design_v11;

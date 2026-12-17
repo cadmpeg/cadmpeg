@@ -155,6 +155,33 @@ pub(crate) struct Projected {
     /// the decode's demand does not read them.
     pub(crate) states_omitted: bool,
     pub(crate) modeling_history_omitted: bool,
+    /// The features that lack a complete definition for a reason that pick
+    /// resolution does not change.
+    pub(crate) incomplete: BTreeSet<FeatureId>,
+    /// The features whose operation states operand fields in native terms
+    /// alone before pick resolution.
+    pub(crate) native_incomplete: BTreeSet<FeatureId>,
+}
+
+/// Restate `feature.definition-incomplete` in `losses` once pick resolution
+/// has stated every native operand field of the features in `cleared`. A
+/// feature in `incomplete` stays incomplete.
+pub(crate) fn restate_incomplete(
+    records: &Records,
+    design: &cadmpeg_ir::document::Design,
+    (incomplete, native_incomplete): (&BTreeSet<FeatureId>, &BTreeSet<FeatureId>),
+    cleared: &BTreeSet<FeatureId>,
+    losses: &mut Vec<LossNote>,
+) {
+    if native_incomplete.is_disjoint(cleared) {
+        return;
+    }
+    let remaining = native_incomplete
+        .difference(cleared)
+        .chain(incomplete)
+        .cloned()
+        .collect();
+    gaps::restate_definition_incomplete(records, design, &remaining, losses);
 }
 
 /// Project the design of a decoded Fusion document into `ir.design`, and push
@@ -200,6 +227,7 @@ pub(crate) fn project_with_states(
     let sources = document.as_ref();
     let mut marks = Vec::new();
     let mut incomplete = BTreeSet::new();
+    let mut native_incomplete = BTreeSet::new();
     if depth < DecodeDepth::Design {
         return Ok(Projected::default());
     }
@@ -705,6 +733,7 @@ pub(crate) fn project_with_states(
         )?;
         marks.extend(body_projected.marks);
         incomplete.extend(body_projected.incomplete);
+        native_incomplete.extend(body_projected.native);
         bound_move_faces.extend(body_projected.bound_move_faces);
         sketches.append(scope_sketches);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
@@ -797,7 +826,11 @@ pub(crate) fn project_with_states(
     ir.design.sheet_metal_rules = sheet_metal::rules(ctx, records, &definitions, losses)?;
     thread::unowned(&ir.design.features, scope_records, losses);
     native_values::project(&mut ir.design.features, &ir.design.parameters, losses);
-    gaps::report(records, &stored, &ir.design, &incomplete, losses);
+    let reported = incomplete
+        .union(&native_incomplete)
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    gaps::report(records, &stored, &ir.design, &reported, losses);
     for (definition, prefix, bodiless, range) in unwalked {
         if retain_member_scopes
             && member_scopes
@@ -834,7 +867,7 @@ pub(crate) fn project_with_states(
             let projection = states::project(ctx, ir, records, walk, &root, &tails, losses)?;
             (carried, projected_ends) = (projection.carried, projection.projected_ends);
             marks.extend(projection.marks);
-            state_picks::resolve(
+            let cleared = state_picks::resolve(
                 ir,
                 records,
                 &root.definition,
@@ -846,6 +879,13 @@ pub(crate) fn project_with_states(
                 &mut marks,
                 losses,
             )?;
+            restate_incomplete(
+                records,
+                &ir.design,
+                (&incomplete, &native_incomplete),
+                &cleared,
+                losses,
+            );
             extrude::resolve_symmetric_measures(
                 ir,
                 records,
@@ -873,6 +913,8 @@ pub(crate) fn project_with_states(
         bound_move_faces,
         states_omitted,
         modeling_history_omitted,
+        incomplete,
+        native_incomplete,
     })
 }
 

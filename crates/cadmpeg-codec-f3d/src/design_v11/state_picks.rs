@@ -100,7 +100,8 @@ impl SharedBaseGeometry {
 
 /// Populate `Picked.resolved` on features of `scope_definition` whose picks
 /// anchor in a stored state of `ir` and whose ASM slots are already resolved in
-/// `records`.
+/// `records`. Returns the features whose operation, after the resolution,
+/// states no operand field in native terms alone.
 pub(crate) fn resolve(
     ir: &mut CadIr,
     records: &Records,
@@ -108,7 +109,7 @@ pub(crate) fn resolve(
     inputs: &Inputs<'_>,
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<BTreeSet<FeatureId>, CodecError> {
     resolve_inner(ir, None, records, scope_definition, inputs, marks, losses)
 }
 
@@ -122,7 +123,7 @@ pub(crate) fn resolve_with_base(
     inputs: &Inputs<'_>,
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<BTreeSet<FeatureId>, CodecError> {
     resolve_inner(
         ir,
         Some(base),
@@ -142,14 +143,14 @@ fn resolve_inner(
     inputs: &Inputs<'_>,
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<BTreeSet<FeatureId>, CodecError> {
     let Inputs {
         scope_histories,
         body_tails,
         bound_move_faces,
     } = *inputs;
     let Some(meta) = ScopeMeta::collect(ir, scope_definition) else {
-        return Ok(());
+        return Ok(BTreeSet::new());
     };
     let Some(states) = ScopeStates::build(
         &ir.geometry,
@@ -159,7 +160,7 @@ fn resolve_inner(
         meta,
         shared_base,
     ) else {
-        return Ok(());
+        return Ok(BTreeSet::new());
     };
     let slots = OperandSlots::new(records, scope_histories);
     let prefix = history_prefix(scope_definition.as_str());
@@ -252,10 +253,14 @@ fn resolve_inner(
         }
     }
 
+    let mut cleared = BTreeSet::new();
     for (feature_id, selected) in refreshed {
         refresh_native_loss(losses, &feature_id, &selected.native);
+        if selected.native.is_empty() {
+            cleared.insert(feature_id);
+        }
     }
-    Ok(())
+    Ok(cleared)
 }
 
 fn groups_by_scope(

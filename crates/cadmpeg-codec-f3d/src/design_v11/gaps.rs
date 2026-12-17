@@ -24,47 +24,7 @@ pub(super) fn report(
     unread: &BTreeSet<FeatureId>,
     losses: &mut Vec<LossNote>,
 ) {
-    let scopes = records
-        .design_parameter_scopes
-        .iter()
-        .map(|scope| (scope.id.as_str(), scope))
-        .collect::<HashMap<_, _>>();
-    let mut families = BTreeMap::<String, usize>::new();
-    for feature in &design.features {
-        if feature.unstated.is_none()
-            && !unread.contains(&feature.id)
-            && !matches!(
-                feature.definition.operation,
-                FeatureOperation::Native { .. } | FeatureOperation::Unresolved { .. }
-            )
-        {
-            continue;
-        }
-        let family = feature
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-            .and_then(|id| scopes.get(id))
-            .map_or_else(
-                || match &feature.definition.operation {
-                    FeatureOperation::Native { kind, .. } => kind.as_str().to_owned(),
-                    _ => "unresolved".to_owned(),
-                },
-                |scope| scope.kind().as_str().to_owned(),
-            );
-        *families.entry(family).or_default() += 1;
-    }
-    let incomplete = families.values().sum::<usize>();
-    if incomplete != 0 {
-        let families = families
-            .iter()
-            .map(|(family, count)| format!("{family}={count}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        losses.push(F3dLossCode::FeatureDefinitionIncomplete.note(format!(
-            "{incomplete} feature scope(s) have no complete neutral feature definition: {families}."
-        )));
-    }
+    losses.extend(definition_incomplete(records, design, unread));
     let stated_scopes = design
         .features
         .iter()
@@ -169,6 +129,78 @@ pub(super) fn report(
         losses.push(F3dLossCode::ParameterExpressionUnbound.note(format!(
             "{unbound} decoded parameter expression symbol(s) name same-stream parameters without a neutral dependency edge."
         )));
+    }
+}
+
+/// The `feature.definition-incomplete` note of `design`, where a feature is
+/// incomplete when it is marked unstated, its operation is native or
+/// unresolved, or `unread` holds it.
+fn definition_incomplete(
+    records: &Records,
+    design: &Design,
+    unread: &BTreeSet<FeatureId>,
+) -> Option<LossNote> {
+    let scopes = records
+        .design_parameter_scopes
+        .iter()
+        .map(|scope| (scope.id.as_str(), scope))
+        .collect::<HashMap<_, _>>();
+    let mut families = BTreeMap::<String, usize>::new();
+    for feature in &design.features {
+        if feature.unstated.is_none()
+            && !unread.contains(&feature.id)
+            && !matches!(
+                feature.definition.operation,
+                FeatureOperation::Native { .. } | FeatureOperation::Unresolved { .. }
+            )
+        {
+            continue;
+        }
+        let family = feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            .and_then(|id| scopes.get(id))
+            .map_or_else(
+                || match &feature.definition.operation {
+                    FeatureOperation::Native { kind, .. } => kind.as_str().to_owned(),
+                    _ => "unresolved".to_owned(),
+                },
+                |scope| scope.kind().as_str().to_owned(),
+            );
+        *families.entry(family).or_default() += 1;
+    }
+    let incomplete = families.values().sum::<usize>();
+    if incomplete != 0 {
+        let families = families
+            .iter()
+            .map(|(family, count)| format!("{family}={count}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Some(F3dLossCode::FeatureDefinitionIncomplete.note(format!(
+            "{incomplete} feature scope(s) have no complete neutral feature definition: {families}."
+        )));
+    }
+    None
+}
+
+/// Restate the `feature.definition-incomplete` note in `losses` after pick
+/// resolution left `unread` as the set of incomplete features.
+pub(crate) fn restate_definition_incomplete(
+    records: &Records,
+    design: &Design,
+    unread: &BTreeSet<FeatureId>,
+    losses: &mut Vec<LossNote>,
+) {
+    let kind = F3dLossCode::FeatureDefinitionIncomplete.kind();
+    let Some(at) = losses.iter().position(|note| note.code == kind) else {
+        return;
+    };
+    match definition_incomplete(records, design, unread) {
+        Some(note) => losses[at] = note,
+        None => {
+            losses.remove(at);
+        }
     }
 }
 
