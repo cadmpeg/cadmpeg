@@ -588,7 +588,7 @@ fn draft_faces_keep_their_native_paths_without_duplicate_picks() {
     objects.drafts.insert(
         record.id.clone(),
         DraftOperands {
-            anchor: DraftAnchor::NeutralPlane(path(4)),
+            anchor: Some(DraftAnchor::NeutralPlane(path(4))),
             faces: vec![path(7), path(7), path(9)],
             pull_direction: UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
             roles_assumed: true,
