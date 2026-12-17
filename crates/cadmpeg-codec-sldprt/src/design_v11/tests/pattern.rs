@@ -1620,3 +1620,221 @@ fn copies_of_the_current_bodies_keep_the_axis_when_another_bodys_list_does_not()
     )
     .is_none());
 }
+
+/// The seed targets of `Pattern1`, and whether the copy-identity loss is
+/// charged for it. Sketch1 (source 8) and Boss1 (source 12) precede the
+/// pattern (source 30). `hops` are the wrapped face lists. `walked` is the
+/// archive seed list. The copy-identity roster is Boss1 then Sketch1 when
+/// `copies` holds, and the circular identity roster is Boss1 when `identity`
+/// holds.
+fn face_roster(
+    class: &str,
+    dimensions: &[(&str, &str)],
+    hops: &[Vec<u32>],
+    walked: Option<&[&str]>,
+    copies: bool,
+    identity: bool,
+) -> (Vec<PickTarget>, bool, FeatureId, FeatureId) {
+    use crate::brep::attrib::NativeIdentity;
+    use cadmpeg_ir::ids::FaceId;
+
+    let dimensions = dimensions
+        .iter()
+        .map(|(name, text)| [r#"<Dimension Name=""#, name, r#"">"#, text, "</Dimension>"].concat())
+        .collect::<String>();
+    let history = format!(
+        r#"<Keywords Name="Part"><Sketch Name="Sketch1" id="8"/><Feature Name="Boss1" id="12"/><Feature Name="Pattern1" id="30">{dimensions}</Feature></Keywords>"#
+    );
+    let ir = part_with_history(
+        history.as_bytes(),
+        &[
+            ("moProfileFeature_c", "Sketch1", 8),
+            ("moProfileFeature_c", "Boss1", 12),
+            (class, "Pattern1", 30),
+        ],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let feature = |name: &str| {
+        native
+            .feature_histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .find(|feature| feature.name == name)
+            .unwrap_or_else(|| panic!("missing {name}"))
+    };
+    let sketch = feature("Sketch1");
+    let boss = feature("Boss1");
+    let pattern_record = feature("Pattern1");
+    let mut operands = PatternOperands::default();
+    if copies {
+        operands.copied_seeds.extend([boss, sketch]);
+    }
+    if identity {
+        operands.seeds.push(boss);
+    }
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    let mut held = WalkedPatterns::default();
+    if let Some(names) = walked {
+        held.insert(
+            native.feature_input_lanes[0].id.clone(),
+            vec![SeedList {
+                at: 40,
+                pattern: Some("Pattern1".into()),
+                seeds: names.iter().map(|name| Some((*name).to_owned())).collect(),
+                parameters: Vec::new(),
+                axis: None,
+                body_sources: None,
+                body_carrier: None,
+                axis_line: false,
+                axis_reference: None,
+                mirror_plane: None,
+                reverse: None,
+                other_sources: false,
+            }],
+        );
+    }
+    objects.witnessed.patterns = &held;
+    objects.patterns.insert(pattern_record.id.clone(), operands);
+    let wrapped = hops
+        .iter()
+        .enumerate()
+        .map(|(index, values)| NativeIdentity {
+            target: FaceId::mint(format!("sldprt:test:face#copy{index}")).unwrap(),
+            values: values.clone(),
+        })
+        .collect::<Vec<_>>();
+    let persistent = super::super::Persistent {
+        faces: &[],
+        wrapped: Box::leak(wrapped.into_boxed_slice()),
+        bodies: &[],
+    };
+    let datums = crate::resolved_features::datums::Datums::default();
+    let read = crate::design_read::DesignRead {
+        nodes: crate::design_read::nodes::read(
+            &native.feature_histories,
+            &datums,
+            &native.feature_input_lanes,
+        )
+        .unwrap(),
+        parameters: crate::history::parameters::project_parameters(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &native.feature_histories,
+        )
+        .unwrap(),
+        ..Default::default()
+    };
+    let (timeline, _, typed) =
+        super::typed_timeline_with_ids(&ir, &native, None, objects, &read, None, persistent);
+    let feature = timeline_feature(&timeline, "Pattern1");
+    let FeatureOperation::Pattern(pattern) = &feature.definition.operation else {
+        panic!("expected pattern")
+    };
+    let Picks::Named(picks) = &seeds(pattern).picks else {
+        panic!("the seeds are named");
+    };
+    let targets = picks
+        .as_slice()
+        .iter()
+        .map(|pick| pick.target.clone())
+        .collect();
+    let copies_loss = super::noted(
+        &typed.operations,
+        SldprtLossCode::DesignPatternSeedsFromCopies,
+    )
+    .is_some_and(|note| note.message.contains(feature.id.as_str()));
+    (
+        targets,
+        copies_loss,
+        timeline_feature(&timeline, "Sketch1").id.clone(),
+        timeline_feature(&timeline, "Boss1").id.clone(),
+    )
+}
+
+#[test]
+fn copy_faces_name_the_one_seed_the_copy_identities_over_name() {
+    let linear = [57, 30, 200, 0, 1, 0, 74, 8, 100, 0, 1];
+    let mirror = [59, 30, 1, 0, 72, 8, 100, 0, 1];
+    let mirror_indexed = [132, 30, 1, 0, 0, 72, 8, 100, 0, 1];
+    let cases = [
+        (
+            "moLPattern_c",
+            &linear[..],
+            &[("D1", "3"), ("D3", "10")][..],
+        ),
+        ("moMirrorPattern_c", &mirror[..], &[][..]),
+        ("moMirrorPattern_c", &mirror_indexed[..], &[][..]),
+    ];
+    for (class, hop, dimensions) in cases {
+        let (seeds, copies_loss, sketch, boss) =
+            face_roster(class, dimensions, &[hop.to_vec()], None, true, false);
+        assert_eq!(seeds, vec![PickTarget::FeatureResult(sketch.clone())]);
+        assert!(!seeds.contains(&PickTarget::FeatureResult(boss)));
+        assert!(!copies_loss);
+    }
+}
+
+#[test]
+fn a_walked_seed_list_names_the_seeds_ahead_of_the_copy_faces() {
+    let hop = vec![57, 30, 200, 0, 1, 0, 74, 8, 100, 0, 1];
+    let (seeds, copies_loss, sketch, boss) = face_roster(
+        "moLPattern_c",
+        &[("D1", "3"), ("D3", "10")],
+        &[hop],
+        Some(&["Boss1"]),
+        true,
+        false,
+    );
+    assert_eq!(seeds, vec![PickTarget::FeatureResult(boss)]);
+    assert!(!seeds.contains(&PickTarget::FeatureResult(sketch)));
+    assert!(!copies_loss);
+}
+
+#[test]
+fn copy_faces_name_seeds_in_the_order_they_first_name_them() {
+    let hops = [
+        vec![57, 30, 200, 0, 1, 0, 74, 8, 100, 0, 1],
+        vec![57, 30, 201, 0, 0, 1, 74, 12, 100, 0, 2],
+    ];
+    let (seeds, copies_loss, sketch, boss) = face_roster(
+        "moLPattern_c",
+        &[("D1", "3"), ("D3", "10")],
+        &hops,
+        None,
+        true,
+        false,
+    );
+    assert_eq!(
+        seeds,
+        vec![
+            PickTarget::FeatureResult(sketch),
+            PickTarget::FeatureResult(boss),
+        ]
+    );
+    assert!(!copies_loss);
+}
+
+#[test]
+fn copy_faces_name_a_circular_seed_ahead_of_its_generated_identity() {
+    let hops = [
+        vec![52, 30, 200, 0, 1, 74, 8, 100, 0, 1],
+        vec![124, 30, 200, 0, 1, 0, 74, 8, 100, 0, 1],
+    ];
+    for hop in hops {
+        let (seeds, copies_loss, sketch, boss) = face_roster(
+            "moCirPattern_c",
+            &[("D1", "4"), ("D3", "360°")],
+            &[hop],
+            None,
+            false,
+            true,
+        );
+        assert_eq!(seeds, vec![PickTarget::FeatureResult(sketch)]);
+        assert!(!seeds.contains(&PickTarget::FeatureResult(boss)));
+        assert!(!copies_loss);
+    }
+}

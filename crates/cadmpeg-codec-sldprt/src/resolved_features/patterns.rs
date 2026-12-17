@@ -69,7 +69,8 @@ pub(crate) struct PatternOperands<'a> {
     pub(crate) plane_sources: Vec<&'a Feature>,
     pub(crate) seeds: Vec<&'a Feature>,
     /// The features that the copy identities of a linear or mirror pattern
-    /// name, in stream order (DI-41).
+    /// name, in stream order. The design reader uses them when no copy face
+    /// names a seed (DI-41).
     pub(crate) copied_seeds: Vec<&'a Feature>,
     /// The sketches of its path.
     pub(crate) paths: Vec<&'a Feature>,
@@ -416,7 +417,8 @@ impl<'a> Object<'a> {
     /// second component of each identity whose first component is the
     /// pattern, when that feature precedes the pattern. A candidate that
     /// another candidate copies is taken as that candidate's seed and not as a
-    /// seed of the pattern (DI-41).
+    /// seed of the pattern. The design reader uses this roster when no copy
+    /// face names a seed (DI-41).
     fn copied_seeds(
         &self,
         identities: &[FeatureInputGeneratedSurfaceIdentity],

@@ -173,6 +173,15 @@ impl<'a> Names<'a> {
         self.wrapped
     }
 
+    /// The timeline feature that carries `source`, when exactly one history
+    /// record does.
+    pub(super) fn producer_feature(&self, source: u32) -> Option<&FeatureId> {
+        match self.producers.get(&source)? {
+            Producer::Feature(feature) => Some(feature),
+            Producer::Node | Producer::Ambiguous => None,
+        }
+    }
+
     /// The faces that the Hole Wizard operation `feature` made.
     pub(super) fn wizard_hole_faces(&self, feature: &FeatureId) -> HashSet<&'a FaceId> {
         self.identities
