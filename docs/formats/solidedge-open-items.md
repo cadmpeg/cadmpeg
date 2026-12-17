@@ -198,6 +198,48 @@ references to sheet rank and tab position. Compare the collection header
 across view-section counts. Change each sheet property separately to assign
 the opaque prefix and name-extension fields.
 
+### DR-1260. Drawing view frame and document reference
+
+**Question.** Which fields store the rotation angle, principal-view code,
+projection angle and model reference?
+
+**Known.** The view table prefix stores the model-axis direction and X
+direction. The X vector specifies rotation in the view plane.
+The drawing view prefix stores two byte-counted UTF-16LE strings, sheet
+position and scale. Kind pairs 5/7 and 4/6 select detail and section
+derivations. Parent references, detail circles and section planes remain
+unresolved. Companion relation records do not establish a unique
+view-to-model relation.
+
+**Need.** Save views with separate changes to rotation angle, principal
+view, projection angle and model reference. Compare the drawing view,
+view table and relation fields to identify each selector.
+
+### DR-1254. Dimension display and attachment
+
+**Question.** Which fields select the angular display sector, aligned direction, display override, owning view, text position and graphic members?
+
+**Known.** `CLSID_JDim` stores a type selector, a counted reference region and a measured f64. Linear and angular records have a secondary f64 at numeric base plus 89; radial records have one at base plus 65. Diameter secondary values store radius. Sheet reference lists can name dimension objects. The measured angle can differ from the displayed supplementary angle. Aligned display text can round the measured distance. The decoder retains measured quantities and secondary source values.
+
+**Need.** Save paired drawings that change only the angular sector, aligned direction or display override. Compare the dimension selector, reference region and secondary value. For view ownership, keep two views on one sheet and move one dimension between them. Read the dimension references and the sheet and view member lists across all clusters; resolve each reference with its cluster scope and target class. For text position, keep the dimension and geometry fixed and move only the text along each sheet axis by a known distance. Repeat with only the owning view position changed, then with only its scale changed. Compare both candidate coordinate pairs against the decoded view position and scale. For graphic members, change only one picked line, arc or circle. Read each counted entry and its target class across all clusters, then compare the target with the selected graphic member. Retain the reference scope and entry boundaries in each read.
+
+### DR-1255. Drawing curve selectors and table ownership
+
+**Question.** Which selectors store weights, closed spline forms, secondary
+curve styles and indirect view ownership?
+
+**Known.** Primary tables store lines, full and segmented conics, circular arcs
+and polynomial splines. A secondary counted list stores silhouette curves,
+model face identifiers and trailing selectors. Hidden secondary lines have
+a distinct flag. Direct class-qualified view references select candidate owners.
+Auxiliary words, secondary selectors and indirect ownership remain unresolved.
+
+**Need.** Keep geometry fixed and change hidden-edge display, line style and
+width separately. Read the complete primary and secondary sequences, their
+selector bytes, and the referenced style objects across all clusters. Change
+only spline closure, then rational weights, and compare pole, knot and tail
+fields. Use separate views with repeated geometry to compare ownership routes.
+
 ### DR-1283. Extrusion profile combination rule
 
 **Question.** How does a protrusion or cutout combine consecutive profiles and the loops within each profile?
@@ -205,3 +247,11 @@ the opaque prefix and name-extension fields.
 **Known.** A protrusion or cutout stores profile identifiers at name-end + 72 + 20·`k` for `k` from zero through `n` − 1. The run ends at the first identifier that does not name a profile object. The extent-kind, side, profile-side and depth references move by 20·(`n` − 1) from their single-profile positions. The decoder reads the run as one combined region set and charges `feature.profile-combination-assumed`. CADIR v11 states the profiles as distinct sketch picks in one extrusion operation. A repeated profile or an unresolved required slot leaves the operation unresolved with `feature.extent-unread`.
 
 **Need.** Save one feature with one closed profile, then with two disconnected closed profiles. Save separate copies with only the depth changed and with only one profile changed. Save one sketch with two loops. Reopen each save, compare the profile references and shifted parameter slots, and compare the native and STEP regions to establish the combination and loop rules.
+
+### DR-3806. Reference-plane parent constraints
+
+**Question.** Which constraints does the reference-plane construction selector apply to its parents?
+
+**Known.** Section 8.2 states the resolved point and normal, the construction selector reference and three parent identifiers. The decoder states a datum at its stored position. It keeps the selector and parent identifiers as native options and charges `feature.plane-construction-assumed`: the plane does not follow its parents.
+
+**Need.** Save offset, angled, coincident and tangent planes, with a second unchanged save of each baseline. Change one parent or one construction parameter per save. Change each parent in turn. Reopen and rebuild each variant. Compare the selector, parent identifiers and resolved placement to establish the parent constraint and its response to edits.

@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue, PlaneValue};
+use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
@@ -33,7 +33,7 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use crate::construction;
 use crate::extents::{model_point, named, real_at, slot, MM_PER_M, PART_CLASS};
 use crate::features::{feature_id, function_span, Kind, Listed};
-use crate::layout::{arc_2d, line_2d, mirror_group, pattern_group, reference_plane};
+use crate::layout::{arc_2d, line_2d, mirror_group, pattern_group};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profile_frame, profile_members, PROFILE_AFTER_NAME_SHORT};
@@ -76,9 +76,6 @@ const WORD: usize = 4;
 const TRIPLE: usize = 12;
 /// Bytes of one `f64`.
 const REAL: usize = 8;
-
-/// A stored plane normal has unit length within this distance.
-const EPS_NORMAL_UNIT: f64 = 1e-6;
 
 fn word(object: &Object<'_>, at: usize, what: &str) -> Result<u32, String> {
     View::u32_le_at(object.bytes, at)
@@ -343,49 +340,6 @@ fn read_pattern(
     }
 }
 
-/// The plane of a `ReferencePlaneObject` as a construction, in millimetres.
-pub(crate) fn reference_plane_of(
-    object: &Object<'_>,
-    what: &str,
-) -> Result<Construction<kinds::Plane>, String> {
-    let at = |base: usize| -> Result<Vector3, String> {
-        let get = |index: usize| {
-            index
-                .checked_mul(REAL)
-                .and_then(|bytes| base.checked_add(bytes))
-                .ok_or_else(|| "an offset overflows".to_owned())
-                .and_then(|offset| real_at(object, offset, what))
-        };
-        Ok(Vector3::new(get(0)?, get(1)?, get(2)?))
-    };
-    let point = at(reference_plane::POINT)?;
-    let normal = at(reference_plane::NORMAL)?;
-    if (normal.norm() - 1.0).abs() > EPS_NORMAL_UNIT {
-        return Err(format!("the {what} normal is not a unit vector"));
-    }
-    let basis = if normal.x.abs() <= normal.y.abs() && normal.x.abs() <= normal.z.abs() {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else if normal.y.abs() <= normal.z.abs() {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
-    };
-    Ok(Construction::<kinds::Plane> {
-        resolved: Some(PlaneValue {
-            origin: finite_point(Vector3::new(
-                point.x * MM_PER_M,
-                point.y * MM_PER_M,
-                point.z * MM_PER_M,
-            ))?,
-            normal: UnitVector3::normalized(normal)
-                .ok_or_else(|| format!("the {what} normal is not a unit vector"))?,
-            x_axis: UnitVector3::normalized(normal.cross(basis))
-                .ok_or_else(|| format!("the {what} frame is degenerate"))?,
-        }),
-        ..construction::empty()
-    })
-}
-
 /// The seed identifiers of a mirror group, in stored order, and the offset
 /// of the plane identifier that follows them (§8.2).
 fn mirror_seeds(listed: &[Listed], group: &Object<'_>) -> Result<(Vec<u32>, usize), String> {
@@ -426,7 +380,7 @@ fn read_mirror(
         return Err(format!("the mirror plane object is of class {class}"));
     }
     let layout = PatternLayout::Mirror(MirrorLayout {
-        plane: reference_plane_of(&plane, "mirror plane")?,
+        plane: crate::reference_planes::plane(&plane)?,
         stitch_tolerance: None,
     });
     Ok(pattern(seeds(&ids)?, layout))
