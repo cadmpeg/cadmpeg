@@ -139,6 +139,25 @@ pub(crate) fn face_lists(mut values: &[i64]) -> Option<Vec<&[i64]>> {
     values.is_empty().then_some(lists)
 }
 
+/// The most own words that a hop of each tag can hold: the words before the
+/// next hop that starts after it.
+fn room(hops: &BTreeMap<usize, Hop<'_>>) -> HashMap<u16, usize> {
+    let mut room = HashMap::<u16, usize>::new();
+    for (&at, hop) in hops {
+        let HopClass::Tag(tag) = hop.class else {
+            continue;
+        };
+        let next = hops.range(at.saturating_add(1)..).next();
+        if let Some((&next, _)) = next.filter(|&(&next, _)| next >= hop.own) {
+            let words = (next - hop.own) / 4;
+            room.entry(tag)
+                .and_modify(|room| *room = (*room).min(words))
+                .or_insert(words);
+        }
+    }
+    room
+}
+
 /// The offset of the vector of each edge and surface selection of `lane`.
 fn offsets(lane: &FeatureInputLane) -> impl Iterator<Item = u64> + '_ {
     let edges = lane.edge_selections.iter().map(|edge| edge.offset);
@@ -384,6 +403,7 @@ impl<'a> Vectors<'a> {
                     .push((name, fields));
             }
         }
+        let room = room(hops);
         let mut votes = HashMap::<u16, BTreeSet<&'static str>>::new();
         for hop in hops.values() {
             let HopClass::Tag(tag) = hop.class else {
@@ -393,6 +413,7 @@ impl<'a> Vectors<'a> {
                 .get(&(hop.producer, hop.timestamp))
                 .into_iter()
                 .flatten()
+                .filter(|(_, fields)| room.get(&tag).is_none_or(|&room| fields.len() <= room))
                 .filter(|(_, fields)| self.words(hop.own, fields.len()).as_deref() == Some(*fields))
                 .map(|&(name, _)| name)
                 .collect::<BTreeSet<_>>();
