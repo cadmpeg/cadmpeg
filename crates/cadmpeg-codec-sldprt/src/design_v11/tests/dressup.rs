@@ -431,6 +431,38 @@ fn a_fillet_of_several_radii_whose_edges_are_not_established_states_none() {
 }
 
 #[test]
+fn a_variable_fillet_of_several_radii_leaves_the_law_of_its_controls_unread() {
+    let controls = |record: &str| {
+        let mut lanes = one_edge(record);
+        let edge = &mut lanes[0].edge_selections[0];
+        edge.local_edge_ids = vec![28, 36, 4];
+        edge.references = edge
+            .local_edge_ids
+            .iter()
+            .map(|&local| {
+                vec![FeatureInputComponentPathEntry {
+                    instance: Some(0x81a5),
+                    type_signature: [0x38, 0x80, 0x3b, 0, 20, 0, 0, 0, 100, 0, 0, 0].into(),
+                    local_id: Some(local),
+                }]
+            })
+            .collect();
+        lanes
+    };
+    dressed(
+        ("VarFillet", "VarFillet_c"),
+        &[("D0", "R50"), ("D01", "R5"), ("D02", "R4")],
+        controls,
+        |feature, _, typed| {
+            assert_eq!(fillet_size(feature), None);
+            let unread = unread(feature, typed);
+            assert!(unread.contains("the radius at each control of a variable-radius fillet"));
+            assert!(!unread.contains("the radius of a fillet"));
+        },
+    );
+}
+
+#[test]
 fn a_variable_fillet_states_the_radius_of_each_control() {
     let controls = |record: &str| {
         let mut lanes = one_edge(record);
