@@ -852,9 +852,9 @@ pub(crate) enum SldprtLossCode {
     /// Pattern seeds named by the copy identities of their faces. The roster
     /// can lack seeds and can name features that are not seeds.
     DesignPatternSeedsFromCopies,
-    /// Linear-pattern directions whose instances run along the stored line,
-    /// and against it where the reverse flag is `1`.
-    DesignPatternDirectionSenseAssumed,
+    /// Scales whose center word the decoder reads as the centroid or the
+    /// model origin. Both readings are assumed.
+    DesignScaleCenterAssumed,
     /// Typed extrudes whose sketch holds no profile curve, so their `Sketch`
     /// pick takes no region.
     DesignExtrudeSketchEmpty,
@@ -1314,7 +1314,7 @@ impl SldprtLossCode {
             Self::DesignHolePositionsWitnessed => "design.hole-positions-witnessed",
             Self::DesignHolePointTypeAssumed => "design.hole-point-type-assumed",
             Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
-            Self::DesignPatternDirectionSenseAssumed => "design.pattern-direction-sense-assumed",
+            Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
@@ -1639,7 +1639,7 @@ impl SldprtLossCode {
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
-            | Self::DesignPatternDirectionSenseAssumed
+            | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
             | Self::DesignDatumUnresolved
@@ -1830,7 +1830,7 @@ impl SldprtLossCode {
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
-            | Self::DesignPatternDirectionSenseAssumed
+            | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignSketchDimensionCircle
@@ -2511,7 +2511,7 @@ mod tests {
                 "design.hole-positions-witnessed",
                 "design.hole-point-type-assumed",
                 "design.pattern-seeds-from-copies",
-                "design.pattern-direction-sense-assumed",
+                "design.scale-center-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
                 "design.sketch-dimension-circle",

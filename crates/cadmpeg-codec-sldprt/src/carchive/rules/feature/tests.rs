@@ -239,36 +239,70 @@ fn a_scale_tail_records_its_three_factors_under_the_feature_name() {
         reader.scale_tails,
         vec![crate::carchive::reader::ScaleTail {
             name: Some("Scale1".into()),
-            factors: [2.0, 0.5, 25.4],
+            scale: crate::carchive::reader::Scale {
+                factors: [2.0, 0.5, 25.4],
+                center: crate::carchive::reader::ScaleCenter::Centroid,
+            },
         }]
     );
 }
 
-#[test]
-fn a_scale_tail_of_two_bodies_reads_flag_word_one() {
+/// The bytes of a scale after its mark record: center word `center` and
+/// `bodies` scaled bodies, each with an empty identifier list.
+fn scale_tail_of_bodies(center: u32, bodies: u16) -> Vec<u8> {
     let mut bytes = 1u32.to_le_bytes().to_vec();
     for factor in [2.5_f64; 3] {
         bytes.extend(factor.to_le_bytes());
     }
-    bytes.extend(1u32.to_le_bytes());
+    bytes.extend(center.to_le_bytes());
     bytes.extend(0u16.to_le_bytes());
-    bytes.extend(2u16.to_le_bytes());
-    for body in 0..2 {
+    bytes.extend(bodies.to_le_bytes());
+    for body in 0..bodies {
         bytes.extend([0, 0]);
         bytes.extend(0u32.to_le_bytes());
         bytes.extend([0xff; 4]);
-        if body == 0 {
+        if body + 1 < bodies {
             bytes.extend([0; 8]);
         }
     }
     bytes.extend([0; 12]);
+    bytes
+}
+
+#[test]
+fn the_center_of_a_scale_tail_follows_its_center_word_not_its_body_count() {
+    use crate::carchive::reader::ScaleCenter;
+    for (center, bodies, expected) in [
+        (1, 1, ScaleCenter::Origin),
+        (1, 2, ScaleCenter::Origin),
+        (0, 1, ScaleCenter::Centroid),
+        (0, 2, ScaleCenter::Centroid),
+    ] {
+        let bytes = scale_tail_of_bodies(center, bodies);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        let read = scale_tail(&mut reader, Some("Scale1")).expect("tail");
+        assert_eq!(read, vec![V::from(2.5); 3]);
+        assert_eq!(reader.p, bytes.len(), "{center} {bodies}");
+        assert_eq!(
+            reader.scale_tails[0].scale.center, expected,
+            "{center} {bodies}"
+        );
+    }
+}
+
+#[test]
+fn a_scale_tail_with_another_center_word_records_nothing() {
+    let mut bytes = scale_tail_bytes([2.0; 3]);
+    bytes[4 + 24] = 2;
     let arena = DecodeArena::new();
     let (ctx, _root) =
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    let read = scale_tail(&mut reader, Some("Scale1")).expect("tail");
-    assert_eq!(read, vec![V::from(2.5); 3]);
-    assert_eq!(reader.p, bytes.len());
+    assert!(scale_tail(&mut reader, Some("Scale1")).is_err());
+    assert!(reader.scale_tails.is_empty());
 }
 
 #[test]
