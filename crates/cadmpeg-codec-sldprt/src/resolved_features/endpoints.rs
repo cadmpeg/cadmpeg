@@ -2122,150 +2122,6 @@ pub(super) fn implicit_coordinate_roster_curve_endpoints(
     used_inferred.then_some([endpoints[0]?, endpoints[1]?])
 }
 
-pub(super) fn implicit_profile_chain_closure_endpoints<'a>(
-    payload: &[u8],
-    curve: &SketchInputEntity,
-    markers: &(impl CoordinateRosterSource<'a> + ?Sized),
-) -> Option<[[f64; 2]; 2]> {
-    let source = markers;
-    let markers = source.markers();
-    let indices = (|| {
-        let offset = usize::try_from(curve.offset()).ok()?;
-        let indices = packed_compact_legacy_curve_endpoint_indices(payload, offset)?;
-        if marker_profile_curve_role(payload, offset) != Some(1) {
-            return None;
-        }
-        Some(indices)
-    })();
-    let indices = indices?;
-    let eligible = (|| {
-        let coordinate_count = markers
-            .iter()
-            .filter(|marker| {
-                marker.feature_ref == curve.feature_ref
-                    && marker.coordinates_m.is_some()
-                    && matches!(
-                        marker.kind(),
-                        SketchInputKind::Point
-                            | SketchInputKind::ConstrainedPoint
-                            | SketchInputKind::LineOrCircle
-                            | SketchInputKind::Arc
-                    )
-            })
-            .count();
-        if indices.iter().any(|index| {
-            usize::try_from(*index)
-                .ok()
-                .is_some_and(|index| index < coordinate_count)
-        }) {
-            return None;
-        }
-        Some(())
-    })();
-    eligible?;
-    let mut unresolved = None;
-    let mut ambiguous = false;
-    for candidate in markers.iter().copied() {
-        if candidate.feature_ref != curve.feature_ref
-            || !usize::try_from(candidate.offset())
-                .ok()
-                .is_some_and(|offset| {
-                    packed_compact_legacy_curve_endpoint_indices(payload, offset).is_some()
-                        && marker_profile_curve_role(payload, offset) == Some(1)
-                })
-        {
-            continue;
-        }
-        if coordinate_roster_curve_endpoint_markers(payload, candidate, source).len() == 2 {
-            continue;
-        }
-        if unresolved.is_some() {
-            ambiguous = true;
-        } else {
-            unresolved = Some(candidate);
-        }
-    }
-    if ambiguous || unresolved.is_none_or(|candidate| candidate.id() != curve.id()) {
-        return None;
-    }
-    let mut markers_by_id = HashMap::new();
-    for marker in markers.iter().copied() {
-        markers_by_id.insert(marker.id(), marker);
-    }
-    let mut degrees = HashMap::<&str, (usize, [f64; 2], u64)>::new();
-    let mut edge_count = 0usize;
-    for sibling in markers.iter().copied().filter(|sibling| {
-        sibling.feature_ref == curve.feature_ref
-            && sibling.id() != curve.id()
-            && matches!(
-                sibling.kind(),
-                SketchInputKind::LineOrCircle | SketchInputKind::Arc
-            )
-            && usize::try_from(sibling.offset())
-                .ok()
-                .is_some_and(|offset| marker_profile_curve_role(payload, offset) == Some(1))
-    }) {
-        let endpoints = marker_curve_endpoint_markers(payload, sibling, &markers_by_id, source);
-        let [first, second] = endpoints.as_slice() else {
-            continue;
-        };
-        let [Some(first_coordinates), Some(second_coordinates)] = [
-            first
-                .coordinates_m
-                .map(cadmpeg_ir::units::FiniteVector::get),
-            second
-                .coordinates_m
-                .map(cadmpeg_ir::units::FiniteVector::get),
-        ] else {
-            continue;
-        };
-        let coordinates = [first_coordinates, second_coordinates];
-        if first.id() == second.id() || coordinates[0] == coordinates[1] {
-            continue;
-        }
-        for (endpoint, coordinates) in [(*first, coordinates[0]), (*second, coordinates[1])] {
-            let entry = degrees
-                .entry(endpoint.id())
-                .or_insert((0, coordinates, endpoint.offset()));
-            if entry.1 != coordinates {
-                return None;
-            }
-            entry.0 += 1;
-        }
-        edge_count += 1;
-    }
-    if edge_count < 2
-        || edge_count.checked_add(1) != Some(degrees.len())
-        || degrees
-            .values()
-            .any(|(degree, _, _)| !matches!(degree, 1 | 2))
-    {
-        return None;
-    }
-    let mut endpoints = [None, None];
-    for (degree, coordinates, offset) in degrees.values() {
-        if *degree != 1 {
-            continue;
-        }
-        if endpoints[0].is_none() {
-            endpoints[0] = Some((*offset, *coordinates));
-        } else if endpoints[1].is_none() {
-            endpoints[1] = Some((*offset, *coordinates));
-        } else {
-            return None;
-        }
-    }
-    let [Some((first_offset, first)), Some((second_offset, second))] = endpoints else {
-        return None;
-    };
-    let pair = if first_offset > second_offset {
-        [second, first]
-    } else {
-        [first, second]
-    };
-    (first != second).then_some(pair)
-}
-
 pub(super) fn extended_declared_inline_line_endpoints(
     payload: &[u8],
     curve: &SketchInputEntity,
@@ -4347,9 +4203,13 @@ fn compact_legacy_96_profile_roster_curve_uses_complete_roster(
 }
 
 fn packed_legacy_curve_endpoint_indices(payload: &[u8], offset: usize) -> Option<[u32; 2]> {
+    // Value 0, role 1, selector byte 05 is a helper, not a roster curve.
+    let code = marker_native_code(payload, offset)?;
+    let role = marker_profile_curve_role(payload, offset)?;
     if !packed_legacy_marker_body(payload, offset)
-        || !matches!(marker_native_code(payload, offset), Some(0..=2))
-        || !matches!(marker_profile_curve_role(payload, offset), Some(1 | 2))
+        || !matches!(code, 0..=2)
+        || !matches!(role, 1 | 2)
+        || (code == 0 && role == 1 && payload.get(offset + 29) == Some(&5u8))
         || payload.get(offset + 52..offset + 56) != Some(&1u32.to_le_bytes())
         || payload.get(offset + 56..offset + 64) != Some(&(-1.0f64).to_le_bytes())
     {
@@ -4364,19 +4224,19 @@ pub(super) fn packed_compact_legacy_curve_endpoint_indices(
     payload: &[u8],
     offset: usize,
 ) -> Option<[u32; 2]> {
+    // Value 0, role 1, selector byte 05 is a helper. Only the role-2
+    // selector byte 0c construction line carries endpoint ordinals.
     let code = marker_native_code(payload, offset)?;
     let role = marker_profile_curve_role(payload, offset)?;
     let local_state = View::u16_le_at(payload, offset + 66)?;
-    let body_tag = if role == 1 { 5 } else { 12 };
     if !packed_legacy_marker_body(payload, offset)
-        || !matches!((code, role), (0, 1) | (1, 2))
+        || (code, role, local_state) != (1, 2, 2)
         || payload.get(offset + 25..offset + 29) != Some(&[0; 4])
-        || payload.get(offset + 29..offset + 40) != Some(&[body_tag, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        || payload.get(offset + 29..offset + 40) != Some(&[12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
         || payload.get(offset + 40..offset + 48) != Some(&1.0f64.to_le_bytes())
         || payload.get(offset + 52..offset + 56) != Some(&[0; 4])
         || payload.get(offset + 56..offset + 64) != Some(&(-1.0f64).to_le_bytes())
         || payload.get(offset + 64..offset + 66) != Some(&[0; 2])
-        || !matches!((role, local_state), (1, 0..=2) | (2, 2))
         || payload.get(offset + 68..offset + 72) != Some(&[0; 4])
         || payload
             .get(offset + 72..offset + 76)
@@ -5028,8 +4888,6 @@ fn legacy_state_five_curve_endpoint_offset(payload: &[u8], offset: usize) -> Opt
 }
 
 pub(super) fn legacy_undetailed_profile_line(payload: &[u8], offset: usize) -> bool {
-    let packed = packed_compact_legacy_curve_endpoint_indices(payload, offset).is_some()
-        && marker_profile_curve_role(payload, offset) == Some(1);
     let standard = payload.get(offset..offset + LEGACY_SKETCH_MARKER.len())
         == Some(LEGACY_SKETCH_MARKER)
         && payload.get(offset + 23..offset + 27) == Some(&[0x04, 0x00, 0x02, 0x00])
@@ -5069,8 +4927,7 @@ pub(super) fn legacy_undetailed_profile_line(payload: &[u8], offset: usize) -> b
         )
         && compact_indexed_curve_record_end(payload, offset)
             == Some(CompactIndexedCurveRecordEnd::Marker84);
-    (packed || standard || geometry_locus_84)
-        && compact_bounded_curve_tangent(payload, offset).is_none()
+    (standard || geometry_locus_84) && compact_bounded_curve_tangent(payload, offset).is_none()
 }
 
 fn extended_compact_104_indexed_arc(payload: &[u8], offset: usize) -> bool {

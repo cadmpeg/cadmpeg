@@ -64,11 +64,14 @@ fn version_3400_record() -> Vec<u8> {
 }
 
 #[test]
-fn version_3400_record_is_no_line_block() {
+fn version_3400_record_is_a_line_block_only_at_a_later_or_unknown_version() {
     let payload = version_3400_record();
     assert!(line_reference_tail_axes(&payload, 0, payload.len(), Some(3400)).is_empty());
-    assert_eq!(
-        line_reference_tail_axes(&payload, 0, payload.len(), Some(3800)).len(),
-        1
-    );
+    for version in [Some(3800), None] {
+        assert_eq!(
+            line_reference_tail_axes(&payload, 0, payload.len(), version).len(),
+            1,
+            "{version:?}"
+        );
+    }
 }

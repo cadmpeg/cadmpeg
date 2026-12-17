@@ -2523,6 +2523,23 @@ Parsed by:
 | 0 | 6 | `ones` | `bytes[6]` | little | spec | u16 `1` three times · value `[1, 0, 1, 0, 1, 0]` |
 | 6 | 4 | `zero` | `u32` | little | spec | and u32 `0` · value `0` |
 
+## `scale_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 36 B
+
+Offsets from the end of the scale's `moPMarkRecord_c`. The scaled bodies follow the body count.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `lead_word` | `u32` | little | spec | then its scale tail: a little-endian u32 (`0` or `1`) |
+| 4 | 24 | `factors` | `f64[3]` | little | spec | three little-endian f64 scale factors |
+| 28 | 4 | `center` | `u32` | little | spec | `0` is read as the centroid of the scaled bodies and `1` as the model origin. Both readings are assumed. |
+| 32 | 2 | `zero` | `u16` | little | spec | a little-endian u32 center word, u16 `0` · value `0` |
+| 34 | 2 | `body_count` | `u16` | little | spec | a little-endian u16 count *b* of scaled bodies |
+
 ## `weldment_feature_own_bytes`
 
 Spec §2.3 · layout: byte offsets · size: 8 B
@@ -4230,6 +4247,42 @@ Spec §2 · layout: byte offsets · size: 120 B
 | 56 | 24 | `origin` | `f64[3]` | little | spec | finite plane origin in metres at +56 |
 | 80 | 24 | `pull_direction` | `f64[3]` | little | spec | signed unit plane normal at +80 |
 | 104 | 16 | `zero_tail` | `bytes[16]` | little | spec | sixteen zero bytes at +104 |
+
+## `draft_pull_normal_at_16`
+
+Spec §2 · layout: byte offsets · size: 96 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/drafts.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `handles` | `bytes[8]` | little | spec | handle pair `c7 cf ff ff c7 cf ff ff` |
+| 16 | 32 | `bounds` | `f64[4]` | little | spec | four f64 bounds `[-1,+1,+1,-1]` at +16 |
+| 72 | 24 | `pull_direction` | `f64[3]` | little | spec | signed unit normal at +72 |
+
+Unstated regions:
+
+- `8..16` (8 B): A zero u32 and a version word or a zero word. The pull does not use these bytes.
+- `48..72` (24 B): Bytes between the bounds and the normal. The pull does not use them.
+
+## `draft_pull_normal_at_28`
+
+Spec §2 · layout: byte offsets · size: 108 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/drafts.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `handles` | `bytes[8]` | little | spec | handle pair `c7 cf ff ff c7 cf ff ff` |
+| 28 | 32 | `bounds` | `f64[4]` | little | spec | four f64 bounds `[-1,+1,+1,-1]` at +28 |
+| 84 | 24 | `pull_direction` | `f64[3]` | little | spec | signed unit normal at +84 |
+
+Unstated regions:
+
+- `8..28` (20 B): A zero u32, a version word or a zero word, one extra zero u32, and an eight-byte pad. The pull does not use these bytes.
+- `60..84` (24 B): Bytes between the bounds and the normal. The pull does not use them.
 
 ## `compact_line_reference_terminated_eight`
 

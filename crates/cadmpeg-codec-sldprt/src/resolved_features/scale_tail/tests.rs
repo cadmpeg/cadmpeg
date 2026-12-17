@@ -1,5 +1,5 @@
-use super::{final_factors, lane_scales};
-use crate::carchive::reader::ScaleTail;
+use super::{final_scale, lane_scales};
+use crate::carchive::reader::{Scale, ScaleCenter, ScaleTail};
 use crate::records::{FeatureInputClass, FeatureInputName};
 
 fn class(name: &str, offset: u64) -> FeatureInputClass {
@@ -23,13 +23,21 @@ fn name(value: &str, offset: u64) -> FeatureInputName {
     }
 }
 
-/// A stream of `lead` zero bytes and the tail of a scale with `identifiers`.
+/// Forty zero bytes and the tail of a scale with `identifiers` whose center
+/// word is `0`.
 fn stream(factors: [f64; 3], identifiers: &[u32]) -> Vec<u8> {
+    centered(factors, 0, identifiers)
+}
+
+/// Forty zero bytes and the tail of a scale with the center word `center` and
+/// `identifiers`.
+fn centered(factors: [f64; 3], center: u32, identifiers: &[u32]) -> Vec<u8> {
     let mut bytes = vec![0; 40];
     for factor in factors {
         bytes.extend(factor.to_le_bytes());
     }
-    bytes.extend([0; 8]);
+    bytes.extend(center.to_le_bytes());
+    bytes.extend([0; 4]);
     bytes.extend(u32::try_from(identifiers.len()).unwrap().to_le_bytes());
     for identifier in identifiers {
         bytes.extend(identifier.to_le_bytes());
@@ -37,8 +45,8 @@ fn stream(factors: [f64; 3], identifiers: &[u32]) -> Vec<u8> {
     bytes
 }
 
-fn read(bytes: &[u8]) -> Option<[f64; 3]> {
-    final_factors(
+fn read(bytes: &[u8]) -> Option<Scale> {
+    final_scale(
         bytes,
         &[class("moExtrusion_c", 3), class("moScale_c", 10)],
         &[name("Boss", 5), name("Scale1", 20)],
@@ -46,18 +54,35 @@ fn read(bytes: &[u8]) -> Option<[f64; 3]> {
     )
 }
 
+fn scaled(factors: [f64; 3], center: ScaleCenter) -> Scale {
+    Scale { factors, center }
+}
+
 #[test]
 fn a_scale_that_ends_the_stream_gives_its_factors_for_each_identifier_count() {
     for identifiers in [&[][..], &[100_001], &[100_001, 100_002, 100_003]] {
         let bytes = stream([0.5, 2.0, 0.5], identifiers);
-        assert_eq!(read(&bytes), Some([0.5, 2.0, 0.5]), "{identifiers:?}");
+        assert_eq!(
+            read(&bytes),
+            Some(scaled([0.5, 2.0, 0.5], ScaleCenter::Centroid)),
+            "{identifiers:?}"
+        );
     }
+}
+
+#[test]
+fn the_center_word_states_the_centroid_or_the_origin() {
+    for (word, center) in [(0, ScaleCenter::Centroid), (1, ScaleCenter::Origin)] {
+        let bytes = centered([2.0; 3], word, &[100_001]);
+        assert_eq!(read(&bytes), Some(scaled([2.0; 3], center)), "{word}");
+    }
+    assert_eq!(read(&centered([2.0; 3], 2, &[100_001])), None);
 }
 
 #[test]
 fn a_tail_with_a_nonzero_field_gives_no_factors() {
     let bytes = stream([0.5, 2.0, 0.5], &[]);
-    for at in [40 + 24, 40 + 28, 40 + 30, 40 + 32] {
+    for at in [40 + 28, 40 + 30, 40 + 32] {
         let mut bytes = bytes.clone();
         bytes[at] = 1;
         assert_eq!(read(&bytes), None, "{at}");
@@ -80,11 +105,11 @@ fn a_scale_that_is_not_the_last_object_gives_no_factors() {
     let bytes = stream([0.5, 2.0, 0.5], &[]);
     let classes = [class("moScale_c", 10), class("moExtrusion_c", 30)];
     let names = [name("Scale1", 20), name("Boss", 35)];
-    assert_eq!(final_factors(&bytes, &classes, &names, "Scale1"), None);
+    assert_eq!(final_scale(&bytes, &classes, &names, "Scale1"), None);
     let classes = [class("moScale_c", 10)];
     let names = [name("Scale1", 20), name("Boss", 35)];
-    assert_eq!(final_factors(&bytes, &classes, &names, "Scale1"), None);
-    assert_eq!(final_factors(&bytes, &classes, &names[..1], "Other"), None);
+    assert_eq!(final_scale(&bytes, &classes, &names, "Scale1"), None);
+    assert_eq!(final_scale(&bytes, &classes, &names[..1], "Other"), None);
 }
 
 #[test]
@@ -106,15 +131,18 @@ fn a_lane_takes_the_walked_factors_before_the_factors_at_the_stream_end() {
     let lane = lane(stream([0.5, 2.0, 0.5], &[]));
     assert_eq!(
         lane_scales(Vec::new(), &lane, &mut Vec::new()),
-        vec![("Scale1".to_owned(), [0.5, 2.0, 0.5])]
+        vec![(
+            "Scale1".to_owned(),
+            scaled([0.5, 2.0, 0.5], ScaleCenter::Centroid)
+        )]
     );
     let walked = ScaleTail {
         name: Some("Scale1".into()),
-        factors: [3.0; 3],
+        scale: scaled([3.0; 3], ScaleCenter::Origin),
     };
     assert_eq!(
         lane_scales(vec![walked], &lane, &mut Vec::new()),
-        vec![("Scale1".to_owned(), [3.0; 3])]
+        vec![("Scale1".to_owned(), scaled([3.0; 3], ScaleCenter::Origin))]
     );
 }
 
@@ -132,7 +160,7 @@ fn duplicate_walked_names_drop_factors_without_tail_recovery() {
         let walked = (0..count)
             .map(|index| ScaleTail {
                 name: Some("Scale1".into()),
-                factors: [f64::from(index + 1); 3],
+                scale: scaled([f64::from(index + 1); 3], ScaleCenter::Centroid),
             })
             .collect();
         let mut losses = Vec::new();
@@ -141,7 +169,7 @@ fn duplicate_walked_names_drop_factors_without_tail_recovery() {
         assert_eq!(
             losses[0],
             crate::loss::SldprtLossCode::FeatureScaleNameDuplicate.note(format!(
-                "Scale name \"Scale1\" occurs on {count} walked scale objects; factors are unread."
+                "Scale name \"Scale1\" occurs on {count} walked scale objects; factors and center are unread."
             ))
         );
     }
@@ -161,7 +189,7 @@ fn scale_factors_require_one_history_feature_of_the_name() {
         let lane = lane(Vec::new());
         let walked = vec![ScaleTail {
             name: Some("Scale1".into()),
-            factors: [3.0; 3],
+            scale: scaled([3.0; 3], ScaleCenter::Origin),
         }];
         let mut losses = Vec::new();
         super::store_scales(lane_scales(walked, &lane, &mut losses), &mut histories);
@@ -170,6 +198,10 @@ fn scale_factors_require_one_history_feature_of_the_name() {
             assert_eq!(
                 feature.properties.get("ScaleFactors").map(String::as_str),
                 if duplicate { None } else { Some("3,3,3") }
+            );
+            assert_eq!(
+                feature.properties.get("ScaleCenter").map(String::as_str),
+                if duplicate { None } else { Some("Origin") }
             );
         }
     }

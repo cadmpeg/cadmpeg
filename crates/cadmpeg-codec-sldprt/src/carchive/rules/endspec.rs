@@ -317,9 +317,9 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
         // The display object of the end's depth dimension stands in place of the two bytes.
         if !isclass(r, r.p, super::feature::dimension::DISPLAY)? {
             r.skip(2);
-        }
-        if is76(r, r.p) && is76(r, r.p + 76) {
-            r.skip(76);
+            if is76(r, r.p) && is76(r, r.p + 76) {
+                r.skip(76);
+            }
         }
         return Ok(list(vec![V::from("depth"), V::from(typ)]));
     }
@@ -354,40 +354,44 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
             }
         }
         let at = r.p;
-        if ver_or(r, 0) == EXTRUSION_OVERLAP_VERSION
+        let short_lead = ver_or(r, 0) == EXTRUSION_OVERLAP_VERSION
             && r.eq(
                 at + surface_tail_short::LEAD,
                 &surface_tail_short::LEAD_VALUE,
+            );
+        if short_lead
+            && r.pf64(at + surface_tail_short::SURFACE_OFFSET)
+                .is_ok_and(f64::is_finite)
+            && r.zeros(
+                at + surface_tail_short::ZEROS,
+                surface_tail_short::FLAG - surface_tail_short::ZEROS,
             )
+            && matches!(r.pu32(at + surface_tail_short::FLAG), Ok(0 | 1))
+            && r.zeros(
+                at + surface_tail_short::TRAILING_ZEROS,
+                surface_tail_short::LEN - surface_tail_short::TRAILING_ZEROS,
+            )
+            && isclass(r, at + surface_tail_short::LEN, &["moFromEndSpec_c"])?
         {
             // The target's two identifiers and the 67-byte remainder of the extrusion's block,
             // up to the from-end specification.
-            let tail = r
-                .pf64(at + surface_tail_short::SURFACE_OFFSET)
-                .is_ok_and(f64::is_finite)
-                && r.zeros(
-                    at + surface_tail_short::ZEROS,
-                    surface_tail_short::FLAG - surface_tail_short::ZEROS,
-                )
-                && matches!(r.pu32(at + surface_tail_short::FLAG), Ok(0 | 1))
-                && r.zeros(
-                    at + surface_tail_short::TRAILING_ZEROS,
-                    surface_tail_short::LEN - surface_tail_short::TRAILING_ZEROS,
-                )
-                && isclass(r, at + surface_tail_short::LEN, &["moFromEndSpec_c"])?;
-            if !tail {
-                return Err(bad(format!("up-to-surface short tail at +{at}")));
-            }
             r.skip(surface_tail_short::LEN);
             return Ok(list(vec![V::from("up-to-surface"), V::from(n)]));
         }
         let mut found = false;
         for l in [5_usize, 3] {
-            if r.eq(r.p + l + 4, &[0x00, 0x01, 0x00, 0x00]) {
+            // After the short tail's lead, the later tail stands only before a 76-byte block or
+            // the next object.
+            if r.eq(r.p + l + 4, &[0x00, 0x01, 0x00, 0x00])
+                && (!short_lead || is76(r, r.p + l) || objat(r, r.p + l))
+            {
                 r.skip(l);
                 found = true;
                 break;
             }
+        }
+        if short_lead && !found {
+            return Err(bad(format!("up-to-surface short tail at +{at}")));
         }
         if !found && r.eq(r.p + 8, &[1, 1, 0]) {
             return up_to_body(r);

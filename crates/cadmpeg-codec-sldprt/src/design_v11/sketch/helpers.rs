@@ -221,8 +221,9 @@ pub(in crate::design_v11) struct Helpers {
     /// Those of [`Self::records`] that are point records of type 6 or 8
     /// ([`Helper::PointType`]), each with its point type.
     pub(in crate::design_v11) point_types: Vec<(SketchEntityId, u16)>,
-    /// Those of [`Self::records`] that are curve records: no curve of a
-    /// profile that a feature takes.
+    /// Those of [`Self::records`] that are line, arc or circle records. A
+    /// text record and any other helper are not curves, so an operation that
+    /// takes open curves does not keep them.
     pub(in crate::design_v11) curves: HashSet<SketchEntityId>,
     /// The points the decoder derived whose roles are all on those helper
     /// curves.
@@ -285,7 +286,12 @@ pub(super) fn sketch_helpers<'a>(
         .collect();
     let helper_curves = helpers
         .iter()
-        .filter(|entity| !matches!(entity.geometry.definition(), Geometry::Point { .. }))
+        .filter(|entity| {
+            matches!(
+                entity.geometry.definition(),
+                Geometry::Line { .. } | Geometry::Arc { .. } | Geometry::Circle { .. }
+            )
+        })
         .map(|entity| entity.id().clone())
         .collect();
     let curves = records.iter().collect::<HashSet<_>>();
@@ -316,9 +322,10 @@ fn bare(relation: &SketchRelation<Planar>) -> bool {
 /// only entities left out, and the roles on those entities. A helper stays
 /// where a relation still names it, where it holds a role on a curve that
 /// stays, for a point record of type 6 or 8 where an operation that keeps
-/// the type picks its sketch as a whole ([`keeps`]), and for a curve record
-/// where an operation that can take open profile curves picks its sketch as
-/// a whole ([`takes_open_curves`]). The entities and the relations left out.
+/// the type picks its sketch as a whole ([`keeps`]), and for a line, arc or
+/// circle record where an operation that can take open profile curves picks
+/// its sketch as a whole ([`takes_open_curves`]). The entities and the
+/// relations left out.
 pub(in crate::design_v11) fn leave_out(
     design: &mut Design,
     helpers: &Helpers,
@@ -652,8 +659,8 @@ mod tests {
     use cadmpeg_ir::design::ids::{FeatureId, SketchConstraintId, SketchEntityId, SketchId};
     use cadmpeg_ir::design::ops::dressup::{Bore, CenterSource, Hole, HolePositions, HoleShape};
     use cadmpeg_ir::design::ops::sketch::{
-        AngleOperands, DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve,
-        SketchConstraint, SketchEntity, SketchRelation,
+        AngleOperands, DefiningRole, EntityDefinition, EntityForm, EntityRole, Operand, Planar,
+        PlanarCurve, SketchConstraint, SketchEntity, SketchRelation, SketchText, TextContent,
     };
     use cadmpeg_ir::design::ops::swept::Rib;
     use cadmpeg_ir::design::options::NativeOptions;
@@ -1305,6 +1312,52 @@ mod tests {
         let (entities, _) = leave_out(&mut ribbed, &helpers);
         assert!(entities.is_empty());
         assert_eq!(ribbed.sketch_entities.len(), 3);
+    }
+
+    /// A stated text helper is not a curve, so a rib that picks the sketch
+    /// as a whole leaves it out.
+    #[test]
+    fn a_stated_text_helper_on_a_whole_sketch_rib_is_left_out() {
+        let mut text = read::SketchEntity::new(
+            entity_id("note"),
+            sketch(),
+            SketchGeometry::native(cadmpeg_core::nonblank_literal!("synthetic:text")),
+        );
+        text.helper = Some(Helper::Stated);
+        let helpers = sketch_helpers(&[&text], std::iter::empty(), &HashSet::new(), &[]);
+        assert_eq!(helpers.records, [entity_id("note")]);
+        assert!(helpers.curves.is_empty());
+        let mut design = Design {
+            sketch_entities: vec![SketchEntity {
+                definition: EntityDefinition::Defined {
+                    form: Box::new(EntityForm::Text(Box::new(SketchText {
+                        text: TextContent {
+                            content: cadmpeg_core::nonblank_literal!("note"),
+                            font: None,
+                            height: None,
+                            width_factor: None,
+                            angle: None,
+                            horizontal: None,
+                            vertical: None,
+                            horizontal_box: None,
+                            vertical_box: None,
+                            tracking: None,
+                            oblique: None,
+                            filled: None,
+                        },
+                        layout: None,
+                    }))),
+                    solved: None,
+                },
+                ..point("note", Vec::new())
+            }],
+            features: vec![whole_sketch_rib(sketch())],
+            ..Design::default()
+        };
+        let (entities, relations) = leave_out(&mut design, &helpers);
+        assert_eq!(entities, [entity_id("note")]);
+        assert!(relations.is_empty());
+        assert!(design.sketch_entities.is_empty());
     }
 
     /// A rib, a sweep, a sheet metal flange and an operation with a thin

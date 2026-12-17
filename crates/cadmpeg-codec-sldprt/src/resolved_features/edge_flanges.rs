@@ -10,10 +10,9 @@ use std::f64::consts::PI;
 use cadmpeg_core::decode::View;
 
 use super::component_paths::is_profile_feature_object;
+use super::sheet_classes::{BEND_CLASS, EDGE_FLANGE_CLASS};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
 
-const EDGE_FLANGE_CLASS: &str = "moEdgeFlange_c";
-const BEND_CLASS: &str = "moOneBend_c";
 const EDGE_DATA_CLASS: &str = "moMultiEdgeFlangeDataPerEdge_c";
 const EDGE_GEOMETRY_CLASS: &str = "moLinearEdgeGeom_c";
 
