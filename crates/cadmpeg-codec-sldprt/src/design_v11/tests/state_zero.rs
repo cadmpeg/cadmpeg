@@ -391,7 +391,7 @@ fn an_extrude_picks_its_whole_sketch() {
     let sketch = read.sketches[0].id.clone();
     assert_eq!(targets(&extrude), vec![PickTarget::Sketch(sketch)]);
     assert!(
-        typed.state_construction.is_none(),
+        typed.state_construction.is_empty(),
         "{:?}",
         typed.state_construction
     );
@@ -438,8 +438,7 @@ fn a_curve_of_state_zero_is_construction() {
         targets(&extrude),
         vec![PickTarget::Sketch(read.sketches[0].id.clone())]
     );
-    let note = typed
-        .state_construction
+    let note = crate::design_v11::typed::state_construction(&typed.state_construction)
         .expect("the construction reading is reported");
     assert_eq!(
         note.code,
@@ -596,7 +595,7 @@ fn a_curve_of_state_zero_that_closes_the_profile_stays_profile_geometry() {
         .unwrap();
     assert_eq!(l2.construction, None);
     assert!(
-        typed.state_construction.is_none(),
+        typed.state_construction.is_empty(),
         "{:?}",
         typed.state_construction
     );

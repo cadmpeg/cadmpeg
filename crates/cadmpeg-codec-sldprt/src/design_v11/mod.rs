@@ -499,7 +499,7 @@ pub(crate) fn project(
         .map(|sources| states::between::joins(sources, &timeline.features));
     losses.extend(folders_dropped);
     losses.extend(typed.loss);
-    losses.extend(typed.state_construction);
+    let state_construction = typed.state_construction;
     losses.extend(typed.dimension_circles);
     let sketch_notes = typed.sketch_notes;
     losses.extend(typed.operations);
@@ -906,11 +906,12 @@ pub(crate) fn project(
     }
     if !left_out.is_empty() {
         losses.push(SldprtLossCode::DesignSketchHelperLeftOut.note(format!(
-            "{} sketch points and text records that state a helper (a text's record, a \
-             point record with selector bit 0 set, or a point record of type 2, 6, 8 or 19), \
-             or that the decoder derived on such a record, leave the design, as nothing in it \
-             names them and no curve that stays ends or centres on them, with the {} native \
-             relations without a value that name only them: {}",
+            "{} sketch points, curves and text records that state a helper (a text's record, \
+             a point record with selector bit 0 set, a line, arc or circle record of selector \
+             1, 5 or 13, or a point record of type 2, 6, 8 or 19), or that the decoder derived \
+             on such a record, leave the design, as no profile loop, feature or name and no \
+             relation with a value names them and no curve that stays ends or centres on them, \
+             with the {} native relations without a value that name only them: {}",
             left_out.len(),
             relations.len(),
             typed::listed(left_out.iter().map(|id| id.as_str().to_owned())),
@@ -922,6 +923,12 @@ pub(crate) fn project(
         .chain(relations.iter().map(SketchConstraintId::as_str))
         .collect::<HashSet<_>>();
     losses.retain(|note| !(note_names_entity(note) && typed::names_any(&note.message, &gone)));
+    losses.extend(typed::state_construction(
+        &state_construction
+            .into_iter()
+            .filter(|entity| !gone.contains(entity.as_str()))
+            .collect::<Vec<_>>(),
+    ));
     losses.extend(sketch_notes.finish(&gone));
     let mut annotations = AnnotationBuilder::resume(between.annotations);
     for (feature, path) in &inferred {

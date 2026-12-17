@@ -132,9 +132,9 @@ fn an_ext_object_with_two_strings_has_the_gap_where_the_third_string_stood() {
 }
 
 #[test]
-fn an_ext_object_below_8000_writes_no_document_string() {
+fn an_ext_object_below_9000_writes_no_document_string() {
     let bytes = extobject_bytes(&[], "cfg", 12);
-    for version in [4700, 6000, 7000] {
+    for version in [4700, 6000, 7000, 8000] {
         assert_eq!(
             read_extobject(&bytes, Some(version)),
             Ok(("cfg".to_owned(), bytes.len())),
@@ -155,10 +155,22 @@ fn an_ext_object_with_one_string_has_the_gap_after_it() {
 #[test]
 fn an_ext_object_with_no_string_stops() {
     let bytes = extobject_bytes(&[], "cfg", 12);
-    assert!(matches!(
-        read_extobject(&bytes, Some(11000)),
-        Err(Stop::Bad(_))
-    ));
+    for version in [9000, 11000] {
+        assert!(
+            matches!(read_extobject(&bytes, Some(version)), Err(Stop::Bad(_))),
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn an_ext_object_of_8000_reads_a_document_string_as_its_configuration_name() {
+    let bytes = extobject_bytes(&["p"], "cfg", 12);
+    let string_end = 11 + cstring("p").len();
+    assert_eq!(
+        read_extobject(&bytes, Some(8000)),
+        Ok(("p".to_owned(), string_end + 12))
+    );
 }
 
 #[test]

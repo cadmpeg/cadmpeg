@@ -1328,6 +1328,7 @@ fn restate(
     );
     out.helpers.records.extend(sketch_helpers.records);
     out.helpers.point_types.extend(sketch_helpers.point_types);
+    out.helpers.curves.extend(sketch_helpers.curves);
     out.helper_points.extend(
         entities
             .iter()

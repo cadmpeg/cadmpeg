@@ -6,6 +6,8 @@
 pub(crate) mod axis;
 pub(crate) mod base_body;
 mod blend;
+mod bounding_box;
+pub(crate) use bounding_box::bbox;
 pub(crate) mod component_transform;
 pub(crate) mod dimension;
 pub(crate) mod extrusion_block;
@@ -1155,6 +1157,26 @@ fn revolve_axis_tail(reader: &mut Reader<'_>) -> Res<()> {
         reader.f64()?;
     }
     reader.expect_bytes(&[0], "revolve u8 0")
+}
+
+/// How far an up-to-surface face's handle block can stand after the face.
+pub(crate) const SURFACE_BODY_HANDLE_REACH: usize = 120;
+
+/// The most split items a box lists.
+const SPLIT_ITEMS: u16 = 4096;
+
+/// `moSplitItem_c`: a split body's file path, u16 `0`, a u32 count and that many compressed bodies.
+pub(crate) fn split_item(r: &mut Reader<'_>) -> Res<V> {
+    let path = r.cstring()?;
+    r.expect_zeros(2, "split item u16 0")?;
+    let count = r.u32()?;
+    if count > u32::from(SPLIT_ITEMS) {
+        return Err(bad("split item body count"));
+    }
+    for _ in 0..count {
+        sketch::blob(r)?;
+    }
+    Ok(V::map([("path", V::Str(path)), ("bodies", V::from(count))]))
 }
 
 #[cfg(test)]
@@ -3937,308 +3959,6 @@ pub(crate) fn perbody(r: &mut Reader<'_>) -> Res<V> {
 const CHOOSER_PAD: usize = 8;
 /// The step of those zero bytes.
 const CHOOSER_PAD_STEP: usize = 2;
-
-/// The bytes of a bounding box's longest zero and flag tail before the next
-/// object.
-const BBOX_FLAG_TAIL: usize = 18;
-/// The most bodies the last u16 of a box's 18-byte tail counts.
-const BBOX_TAIL_BODIES: u16 = 64;
-
-/// The words a bounding box writes before the next body chooser in its
-/// short form: u16 `0` and u32 `1`.
-const BBOX_MORE_WORDS: [u8; 6] = [0, 0, 1, 0, 0, 0];
-
-/// The most zero bytes between a short bounding box's name and the next
-/// body chooser.
-const BBOX_SHORT_ZEROS: usize = 6;
-
-/// Whether the short form of a bounding box ends at `at`: the next object,
-/// or a `CString` and up to six zero bytes before it.
-fn bbox_short_end(r: &Reader<'_>, at: usize) -> Res<bool> {
-    if objat(r, at) {
-        return Ok(true);
-    }
-    if !r.eq(at, &FFFEFF) {
-        return Ok(false);
-    }
-    let len = usize::from(r.byte(at + 3)?);
-    let end = at + 4 + 2 * len;
-    Ok((0..=BBOX_SHORT_ZEROS).any(|z| r.zeros(end, z) && objat(r, end + z)))
-}
-
-/// `moBBoxCenterData_c`.
-pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
-    if r.u32()? != 1 {
-        return Err(bad("bbox u32 1"));
-    }
-    let mut v = Vec::new();
-    for _ in 0..4 {
-        v.push(V::from(r.f64()?));
-    }
-    if r.st.core.skbox {
-        r.u32()?;
-        let bid = short_or_long_ref(r)?;
-        let c = r.u16()?;
-        r.expect_zeros(14, "sketch box 14 zero")?;
-        let x = r.u32()?;
-        if 1 < c && c < 16 && r.zeros(r.p, 2 * usize::from(c - 1)) {
-            r.skip(2 * usize::from(c - 1));
-        }
-        return Ok(V::map([
-            ("v", V::List(v)),
-            ("id", V::from(bid)),
-            ("x", V::from(x)),
-        ]));
-    }
-    r.u32()?;
-    r.u32()?;
-    let n = r.pu16(r.p)?;
-    if 0 < n && n <= 64 && (100_000..100_064).contains(&r.pu32(r.p + 2)?) || bbox_index_list(r, r.p)
-    {
-        r.skip(2);
-        for _ in 0..n {
-            r.u32()?;
-        }
-        r.expect_zeros(4, "bbox ids u32 0")?;
-        if let Some(end) = super::endspec::id_list_box_end(r, &v)? {
-            return Ok(end);
-        }
-    } else if r.eq(r.p, &BBOX_MORE_WORDS) && bbox_short_end(r, r.p + BBOX_MORE_WORDS.len())? {
-        r.skip(BBOX_MORE_WORDS.len());
-        let name = if r.eq(r.p, &FFFEFF) {
-            V::Str(r.cstring()?)
-        } else {
-            V::None
-        };
-        let mut z = 0;
-        while z < BBOX_SHORT_ZEROS && !objat(r, r.p) {
-            r.skip(1);
-            z += 1;
-        }
-        return Ok(V::map([
-            ("v", V::List(v)),
-            ("id", V::None),
-            ("name", name),
-            ("more", V::Bool(true)),
-        ]));
-    } else {
-        let fl = r.u32()?;
-        if r.eq(r.p, &[0, 0]) && r.eq(r.p + 2, &FFFEFF) {
-            r.skip(2);
-            r.cstring()?;
-            r.expect_zeros(4, "bbox guid u32 0")?;
-        }
-        let words = (fl & u32::from(u16::MAX)).clamp(1, BBOX_FLAG_WORDS);
-        if fl != 0 {
-            for _ in 0..words {
-                r.u32()?;
-            }
-        }
-        r.u16()?;
-        if objat(r, r.p) {
-            return Ok(V::map([
-                ("v", V::List(v)),
-                ("id", V::None),
-                ("more", V::Bool(true)),
-            ]));
-        }
-        let held = if r.eq(r.p, &LONG_REF_MARK) {
-            2 + LONG_REF_EXTRA
-        } else {
-            2
-        };
-        if r.pu16(r.p + held)
-            .is_ok_and(|n| (1..=SPLIT_ITEMS).contains(&n))
-            && isclass(r, r.p + held + 2, &["moSplitItem_c"])?
-        {
-            // A split body's reference, a u16 count and that many `moSplitItem_c` objects.
-            let bid = short_or_long_ref(r)?;
-            let count = r.u16()?;
-            let items = ptrs(r, usize::from(count))?;
-            return Ok(V::map([
-                ("v", V::List(v)),
-                ("id", V::from(bid)),
-                ("items", V::from(items)),
-            ]));
-        }
-    }
-    if let Some((bid, len)) = bbox_long_ids(r, r.p) {
-        r.skip(len);
-        return Ok(V::map([
-            ("v", V::List(v)),
-            ("id", V::from(bid)),
-            ("more", V::Bool(true)),
-        ]));
-    }
-    let bid = short_or_long_ref(r)?;
-    let more = r.u16()?;
-    r.u32()?;
-    if more != 0 || (bid != 0 && u32::from(r.pu16(r.p)?) == bid) {
-        short_or_long_ref(r)?;
-    }
-    let mut tail_last = None;
-    for l in [6_usize, 8, 20, 10, BBOX_FLAG_TAIL, BBOX_MARK_TAIL] {
-        let w = r.pu16(r.p + l)?;
-        if l == 6 {
-            if r.pu32(r.p)? <= 1 && box_tail_tag(w) {
-                if isclass(r, r.p + 6, &["moCompSolidBody_c"])? {
-                    r.u32()?;
-                    let bodies = bbox_bodies(r)?;
-                    r.native_body_lists.push(bodies);
-                } else {
-                    r.skip(6);
-                }
-                tail_last = Some(0);
-                break;
-            }
-            continue;
-        }
-        if l == 10 || l == BBOX_FLAG_TAIL || l == BBOX_MARK_TAIL {
-            let flags = if l == BBOX_FLAG_TAIL {
-                // The last u16 of the longer tail counts the bodies that
-                // follow.
-                r.slice(r.p, l - 2).iter().all(|&x| x <= 1)
-                    && r.pu16(r.p + l - 2).is_ok_and(|n| n <= BBOX_TAIL_BODIES)
-            } else {
-                r.slice(r.p, l).iter().all(|&x| x <= 1)
-            };
-            if flags && box_tail_tag(w) {
-                r.skip(l);
-                tail_last = Some(0);
-                break;
-            }
-            continue;
-        }
-        let mut vals = Vec::new();
-        for i in 0..l / 4 {
-            vals.push(r.pu32(r.p + 4 * i)?);
-        }
-        if l == 8
-            && vals.iter().all(|&x| x <= 1)
-            && (zrun_to(r, r.p + 8, "suObList")? >= 40
-                || (r.zeros(r.p + 8, 6) && zrun_object(r, r.p + 18)? >= 40))
-        {
-            r.skip(8);
-            tail_last = vals.last().copied();
-            break;
-        }
-        if vals.iter().all(|&x| x <= 1) && inplace_pmark_at(r, r.p + l)? {
-            r.skip(l);
-            tail_last = vals.last().copied();
-            break;
-        }
-        // Before an extrusion's zero block in place of its mark record.
-        if l == 20 && vals.iter().all(|&x| x <= 1) && zrun_to(r, r.p + 20, "moEndSpec_c")? >= 40 {
-            r.skip(20);
-            tail_last = vals.last().copied();
-            break;
-        }
-        if vals.iter().all(|&x| x <= 1 || x == 0x10001) && box_tail_tag(w) {
-            r.skip(l);
-            tail_last = vals.last().copied();
-            break;
-        }
-    }
-    let Some(tail_last) = tail_last else {
-        return Err(bad(format!("bbox tail at +{}", r.p)));
-    };
-    Ok(V::map([
-        ("v", V::List(v)),
-        ("id", V::from(bid)),
-        ("more", V::Bool(more != 0 && tail_last == 0x10001)),
-    ]))
-}
-
-/// The most entries of a box's descending index list.
-const BBOX_INDEX_LIST_MAX: u16 = 64;
-
-/// Whether a box's identifier list at `at` holds descending indices: a
-/// little-endian u16 count *n* above `1`, the u32 values *n*−1 down to `0`,
-/// and u32 `0`.
-fn bbox_index_list(r: &Reader<'_>, at: usize) -> bool {
-    let Ok(n) = r.pu16(at) else {
-        return false;
-    };
-    (2..=BBOX_INDEX_LIST_MAX).contains(&n)
-        && (0..n).all(|i| {
-            r.pu32(at + 2 + 4 * usize::from(i))
-                .is_ok_and(|v| v == u32::from(n - 1 - i))
-        })
-        && r.zeros(at + 2 + 4 * usize::from(n), 4)
-}
-
-/// Whether `w` opens an object after a box's tail: a declaration, a class
-/// tag or the long form's u16 `0x7fff`.
-/// How far an up-to-surface face's handle block can stand after the face.
-pub(crate) const SURFACE_BODY_HANDLE_REACH: usize = 120;
-
-/// The most split items a box lists.
-const SPLIT_ITEMS: u16 = 4096;
-
-/// `moSplitItem_c`: a split body's file path, u16 `0`, a u32 count and that many compressed bodies.
-pub(crate) fn split_item(r: &mut Reader<'_>) -> Res<V> {
-    let path = r.cstring()?;
-    r.expect_zeros(2, "split item u16 0")?;
-    let count = r.u32()?;
-    if count > u32::from(SPLIT_ITEMS) {
-        return Err(bad("split item body count"));
-    }
-    for _ in 0..count {
-        sketch::blob(r)?;
-    }
-    Ok(V::map([("path", V::Str(path)), ("bodies", V::from(count))]))
-}
-
-fn box_tail_tag(w: u16) -> bool {
-    w == 0xffff || w == 0x7fff || w & 0x8000 != 0
-}
-
-/// The bytes `0` and `1` that can close a box before the next object (a mark record).
-const BBOX_MARK_TAIL: usize = 14;
-
-/// The most u32 values a box's flag word counts in its low sixteen bits.
-const BBOX_FLAG_WORDS: u32 = 2;
-
-/// The bytes of a box's identifier block in its long form: a little-endian
-/// u32 identifier, u32 `1`, the identifier again and the u16 words `0`, `1`
-/// and `1`.
-const BBOX_LONG_IDS: usize = 18;
-
-/// The identifier of a box's long identifier block at `at`, when one stands
-/// there before the next object.
-fn bbox_long_ids(r: &Reader<'_>, at: usize) -> Option<(u32, usize)> {
-    let (id, len) = if r.eq(at, &LONG_REF_MARK) {
-        // A long reference in place of the identifier, u32 `1` and the identifier; u32 `1` can
-        // stand in place of the u16 `0` that follows it.
-        let id = r.pu32(at + LONG_REF_MARK.len()).ok()?;
-        let words = at + LONG_REF_MARK.len() + 4;
-        let extra = usize::from(r.eq(words, &[1, 0, 0, 0, 1, 0, 1, 0])) * 2;
-        (id, LONG_REF_MARK.len() + 4 + extra + BBOX_LONG_WORDS.len())
-    } else {
-        let id = r.pu32(at).ok()?;
-        if !(r.pu32(at + 4).ok()? == 1 && r.pu32(at + 8).ok()? == id) {
-            return None;
-        }
-        (id, BBOX_LONG_IDS)
-    };
-    let words = at + len - BBOX_LONG_WORDS.len();
-    if !(id > u32::from(u16::MAX)
-        && ((r.eq(words, &BBOX_LONG_WORDS[..4])
-            && r.pu16(words + 4).is_ok_and(|w| (1..=2).contains(&w)))
-            || r.eq(words - 2, &[1, 0, 0, 0, 1, 0, 1, 0])))
-    {
-        return None;
-    }
-    if objat(r, at + len) {
-        return Some((id, len));
-    }
-    // A further u32 identifier before the next object.
-    (r.pu32(at + len).ok()? > u32::from(u16::MAX) && objat(r, at + len + 4))
-        .then_some((id, len + 4))
-}
-
-/// The u16 words `0`, `1` and `1` (or `2`) that end a box's long identifier block.
-const BBOX_LONG_WORDS: [u8; 6] = [0, 0, 1, 0, 1, 0];
 
 /// `zrun_to`: the length of the zero run at `q` when an object of
 /// class `cls` follows it, else 0.
@@ -8980,7 +8700,7 @@ pub(crate) fn combine(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("combine id count"));
     }
     u32s(r, k)?;
-    let op = r.u32()?;
+    let word = r.u32()?;
     r.expect_zeros(8, "combine 8 zero")?;
     let nt = r.u16()?;
     let mut handled = false;
@@ -9007,7 +8727,7 @@ pub(crate) fn combine(r: &mut Reader<'_>) -> Res<V> {
         // The tools hold the handle blocks; the closing word follows them.
         return Ok(V::map([
             ("n", n),
-            ("op", V::from(op)),
+            ("word", V::from(word)),
             ("tools", V::from(nt)),
         ]));
     }
@@ -9039,7 +8759,7 @@ pub(crate) fn combine(r: &mut Reader<'_>) -> Res<V> {
     }
     Ok(V::map([
         ("n", n),
-        ("op", V::from(op)),
+        ("word", V::from(word)),
         ("tools", V::from(nt)),
     ]))
 }

@@ -6,7 +6,6 @@ use super::feature::dimension::{display_object_at, DISPLAY};
 use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
     before_named_string, f64s, fill_rings_at, is76, isclass, list, objat, ver_or, FFFEFF,
-    FIRST_BLOCK_CONTAINER_VERSION,
 };
 use crate::layout::extrusion_start_block as extrusion_block;
 use crate::layout::favourite_drafted_block_lead as drafted_lead;
@@ -82,7 +81,7 @@ const FAV_BLOCK: usize = 40;
 const FAV_SHORT_BLOCK: usize = 36;
 
 /// The bytes between the string that the flag `0x80` announces and the next field, in a favourite handle in the short
-/// form and in every favourite handle of a file whose `swVersion` is below [`FIRST_BLOCK_CONTAINER_VERSION`].
+/// form and in every favourite handle of a file whose `swVersion` is below [`FAV_THIRD_GROUP_VERSION`].
 const FAV_SHORT_STRING_GAP: usize = 8;
 
 const FAV_VIEW_STRING_GAP: usize = crate::layout::favourite_view_string_tail::LEN;
@@ -155,7 +154,7 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
                 return Err(bad(format!("favourite handle -1 at +{}", r.p)));
             }
             r.skip(4);
-            version < FIRST_BLOCK_CONTAINER_VERSION || sketch_favourite(r)
+            true
         } else {
             r.skip(12);
             s.push(V::from(r.cstring()?));

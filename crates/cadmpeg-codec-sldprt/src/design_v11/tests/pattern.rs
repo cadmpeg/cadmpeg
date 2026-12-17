@@ -358,39 +358,60 @@ fn a_full_turn_spreads_the_count_of_a_circular_pattern_over_the_turn() {
 }
 
 #[test]
+fn a_d2_angle_is_the_step_between_neighbours() {
+    let dimensions = [("D1", "3"), ("D2", "45°")];
+    pattern(
+        "moCirPattern_c",
+        &dimensions,
+        Stored::default(),
+        |pattern, _, parameter| {
+            let PatternLayout::Circular(layout) = &pattern.layout else {
+                panic!("the layout is circular");
+            };
+            assert_eq!(
+                layout.angular.spacing,
+                Spacing::Pitch {
+                    count: Some(Dimension::Parameter(parameter("D1"))),
+                    pitch: Some(Dimension::Parameter(parameter("D2"))),
+                }
+            );
+            assert!(pattern.native_options.is_empty());
+        },
+    );
+}
+
+#[test]
 fn an_angle_that_is_no_full_turn_keeps_the_spacing_and_its_dimensions_native() {
-    for name in ["D2", "D3"] {
-        let dimensions = [("D1", "3"), (name, "45°")];
-        pattern(
-            "moCirPattern_c",
-            &dimensions,
-            Stored::default(),
-            |pattern, _, parameter| {
-                let PatternLayout::Circular(layout) = &pattern.layout else {
-                    panic!("the layout is circular");
-                };
-                assert_eq!(
-                    layout.angular.spacing,
-                    Spacing::Native(cadmpeg_core::nonblank_literal!("sldprt:circular_angle"))
-                );
-                let key =
-                    |name: &str| CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name).unwrap();
-                assert_eq!(
-                    pattern.native_options,
-                    NativeOptions::from([
-                        (
-                            key("D1"),
-                            NativeOption::Integer(Dimension::Parameter(parameter("D1")))
-                        ),
-                        (
-                            key(name),
-                            NativeOption::Angle(Dimension::Parameter(parameter(name)))
-                        ),
-                    ])
-                );
-            },
-        );
-    }
+    let name = "D3";
+    let dimensions = [("D1", "3"), (name, "45°")];
+    pattern(
+        "moCirPattern_c",
+        &dimensions,
+        Stored::default(),
+        |pattern, _, parameter| {
+            let PatternLayout::Circular(layout) = &pattern.layout else {
+                panic!("the layout is circular");
+            };
+            assert_eq!(
+                layout.angular.spacing,
+                Spacing::Native(cadmpeg_core::nonblank_literal!("sldprt:circular_angle"))
+            );
+            let key = |name: &str| CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name).unwrap();
+            assert_eq!(
+                pattern.native_options,
+                NativeOptions::from([
+                    (
+                        key("D1"),
+                        NativeOption::Integer(Dimension::Parameter(parameter("D1")))
+                    ),
+                    (
+                        key(name),
+                        NativeOption::Angle(Dimension::Parameter(parameter(name)))
+                    ),
+                ])
+            );
+        },
+    );
 }
 
 #[test]
