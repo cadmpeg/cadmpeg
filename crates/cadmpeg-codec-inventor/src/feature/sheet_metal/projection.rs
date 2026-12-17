@@ -441,12 +441,21 @@ fn partial_plate_profile(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> O
     else {
         return Some(native());
     };
+    let link = match &selection.kind {
+        crate::feature::PmDcFeaturePropertyKind::ProfileSelection { entity_link, .. } => {
+            entity_link.index().checked_sub(1)
+        }
+        _ => None,
+    };
     Some(
         index
             .sketch_ids
             .get(source_sketch.id().as_str())
             .and_then(|id| index.sketches_by_id.get(id.as_str()))
-            .and_then(|sketch| index.profiles.whole_sketch(token, ordinal, sketch))
+            .and_then(|sketch| {
+                link.and_then(|link| index.profiles.material(token, ordinal, sketch, &[link]))
+                    .or_else(|| index.profiles.whole_sketch(token, ordinal, sketch))
+            })
             .unwrap_or_else(|| ProfileRead::Native(source_sketch.id())),
     )
 }

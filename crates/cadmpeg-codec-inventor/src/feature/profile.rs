@@ -39,9 +39,9 @@ const CUSTOM_NAMING_FAMILY: &str = "INV_NMX_GEN_TAG";
 const CURVE_LINK_ENTITY_TYPE: u32 = 2;
 /// Entity type of an entity-style link that names a sketch block instance.
 const BLOCK_INSTANCE_LINK_ENTITY_TYPE: u32 = 0x0800_0000;
-/// Offset from a block instance's associative id to the first id of the
+/// Offset from a block instance's base associative id to the first id of the
 /// geometry it places.
-const BLOCK_CURVE_FIRST_ID_OFFSET: i64 = 2;
+const BLOCK_CURVE_FIRST_ID_OFFSET: i64 = 1;
 /// Largest distance, in millimetres, between a profile wire vertex and the
 /// sketch-curve end or plane it lies on: one kernel linear tolerance.
 pub(crate) const EPS_PROFILE_WIRE_POINT_MM: f64 = 1.0e-5;
@@ -479,21 +479,33 @@ impl<'a> ProfileIndex<'a> {
                     .or_insert(Some(id));
             }
         };
-        for link in entity_style_links {
+        let resolve_link = |link: &'a crate::feature::PmDcEntityStyleLink| {
             let token = link.identity.segment_token.as_str();
-            let Some(entity) = link
+            let entity = link
                 .header
                 .owner
                 .index()
                 .checked_sub(1)
-                .and_then(|ordinal| raw.get(&(token, ordinal)))
-            else {
+                .and_then(|ordinal| raw.get(&(token, ordinal)))?;
+            let sketch = entity.sketch.index().checked_sub(1)?;
+            Some((token, sketch, *entity, i64::from(link.associative_id)))
+        };
+        let mut owner_associative_ids = HashMap::new();
+        let mut max_sketch_associative_ids = HashMap::<_, i64>::new();
+        for link in entity_style_links {
+            let Some((token, sketch, entity, associative_id)) = resolve_link(link) else {
                 continue;
             };
-            let Some(sketch) = entity.sketch.index().checked_sub(1) else {
+            owner_associative_ids.insert((token, entity.identity.record_ordinal), associative_id);
+            max_sketch_associative_ids
+                .entry((token, sketch))
+                .and_modify(|max| *max = (*max).max(associative_id))
+                .or_insert(associative_id);
+        }
+        for link in entity_style_links {
+            let Some((token, sketch, entity, associative_id)) = resolve_link(link) else {
                 continue;
             };
-            let associative_id = i64::from(link.associative_id);
             match (link.entity_type, &entity.kind) {
                 (CURVE_LINK_ENTITY_TYPE, _) => name(
                     (token, sketch, associative_id),
@@ -502,16 +514,32 @@ impl<'a> ProfileIndex<'a> {
                 (BLOCK_INSTANCE_LINK_ENTITY_TYPE, PmDcSketchEntityKind::BlockInstance { .. }) => {
                     // A block instance names the curves it places with ids
                     // of its own, which no entity-style link stores.
-                    let definition = crate::sketch::block_definition_curves(entity, raw_entities);
+                    let definition = crate::sketch::block_definition_curves_ordered(
+                        entity,
+                        raw_entities,
+                        |curve| {
+                            owner_associative_ids
+                                .get(&(
+                                    curve.identity.segment_token.as_str(),
+                                    curve.identity.record_ordinal,
+                                ))
+                                .copied()
+                        },
+                    );
                     let Some(offsets) = crate::sketch::block_curve_offsets(&definition) else {
                         continue;
                     };
+                    let base_id = max_sketch_associative_ids
+                        .get(&(token, sketch))
+                        .copied()
+                        .unwrap_or(associative_id)
+                        .max(associative_id);
                     for (curve, offset) in definition.into_iter().zip(offsets) {
                         name(
                             (
                                 token,
                                 sketch,
-                                associative_id + BLOCK_CURVE_FIRST_ID_OFFSET + i64::from(offset),
+                                base_id + BLOCK_CURVE_FIRST_ID_OFFSET + i64::from(offset),
                             ),
                             crate::sketch::block_curve_id(entity, curve)
                                 .map(|id| id.as_str().to_owned()),
@@ -664,7 +692,7 @@ impl<'a> ProfileIndex<'a> {
         sketch: &ReadSketch,
         links: &[u32],
     ) -> Option<ProfileRead> {
-        self.select(token, sketch_ordinal, sketch, links, false)
+        self.select(token, sketch_ordinal, sketch, links, None, false)
     }
 
     /// The regions of the material that the profile selections of one
@@ -682,7 +710,27 @@ impl<'a> ProfileIndex<'a> {
         sketch: &ReadSketch,
         links: &[u32],
     ) -> Option<ProfileRead> {
-        self.select(token, sketch_ordinal, sketch, links, true)
+        self.select(token, sketch_ordinal, sketch, links, None, true)
+    }
+
+    /// The material regions of selections that state which of them are
+    /// inner loops. `inner[selection]` is true for a selection that is an
+    /// inner loop of the region selection before it, and false for a
+    /// selection that starts a region. A region selection whose ring lies
+    /// inside another region selection's ring is a face of its own, and the
+    /// ring is a hole of the enclosing region.
+    pub(super) fn material_marked(
+        &self,
+        token: &str,
+        sketch_ordinal: u32,
+        sketch: &ReadSketch,
+        links: &[u32],
+        inner: &[bool],
+    ) -> Option<ProfileRead> {
+        if inner.len() != links.len() {
+            return None;
+        }
+        self.select(token, sketch_ordinal, sketch, links, Some(inner), true)
     }
 
     fn select(
@@ -691,6 +739,7 @@ impl<'a> ProfileIndex<'a> {
         sketch_ordinal: u32,
         sketch: &ReadSketch,
         links: &[u32],
+        inner: Option<&[bool]>,
         material: bool,
     ) -> Option<ProfileRead> {
         let incomplete = self
@@ -703,7 +752,8 @@ impl<'a> ProfileIndex<'a> {
             return Some(read);
         }
         let mut rings = Vec::new();
-        for ordinal in links {
+        let mut ring_marks = Vec::new();
+        for (position, ordinal) in links.iter().enumerate() {
             let link = self.kernel_links.get(&(token, *ordinal))?;
             let body = self
                 .bodies
@@ -719,6 +769,10 @@ impl<'a> ProfileIndex<'a> {
                 .filter(|wire| wire.key == u64::from(link.entity_id))
             {
                 rings.push(self.ring(token, sketch_ordinal, sketch, &frame, link, wire)?);
+                ring_marks.push(RingMark {
+                    selection: position,
+                    inner: inner.is_some_and(|marks| marks[position]),
+                });
             }
             if rings.len() == known {
                 return None;
@@ -728,7 +782,8 @@ impl<'a> ProfileIndex<'a> {
             .iter()
             .all(|ring| ring.iter().all(|piece| piece.whole))
         {
-            self.loop_regions(sketch, &rings, material, incomplete)
+            let marks = inner.map(|_| ring_marks.as_slice());
+            self.loop_regions(sketch, &rings, marks, material, incomplete)
         } else {
             trimmed_regions(sketch, &rings)
         }
@@ -802,6 +857,7 @@ impl<'a> ProfileIndex<'a> {
         &self,
         sketch: &ReadSketch,
         rings: &[Vec<Piece<'a>>],
+        marks: Option<&[RingMark]>,
         material: bool,
         incomplete: &[Option<LoopCurve>],
     ) -> Option<ProfileRead> {
@@ -810,7 +866,7 @@ impl<'a> ProfileIndex<'a> {
             table.extend(added.iter().cloned());
         }
         let known = table.len();
-        let mut loops = Vec::new();
+        let mut ring_loops = Vec::new();
         for ring in rings {
             let mut curves = Vec::<&ReadEntity>::new();
             for piece in ring {
@@ -830,16 +886,41 @@ impl<'a> ProfileIndex<'a> {
                     table.len() - 1
                 }
             };
-            if loops.contains(&index) {
-                return None;
+            ring_loops.push(index);
+        }
+        let ring_inner = match marks {
+            Some(marks) => {
+                let geometry = ring_loops
+                    .iter()
+                    .map(|index| self.loop_curves(table.get(*index)?))
+                    .collect::<Option<Vec<_>>>()?;
+                inner_rings(&geometry, marks)?
+            }
+            None => vec![false; ring_loops.len()],
+        };
+        let mut loops = Vec::new();
+        let mut inner = Vec::new();
+        for (index, is_inner) in ring_loops.into_iter().zip(ring_inner) {
+            if let Some(at) = loops.iter().position(|loop_| *loop_ == index) {
+                // One loop selected both as the inner loop of a region and as
+                // a region of its own is one region.
+                if marks.is_none() || inner[at] == is_inner {
+                    return None;
+                }
+                inner[at] = false;
+                continue;
             }
             loops.push(index);
+            inner.push(is_inner);
         }
         let geometry = loops
             .iter()
             .map(|index| self.loop_curves(table.get(*index)?))
             .collect::<Option<Vec<_>>>()?;
-        let nested = nest(&geometry)?;
+        let nested = match marks {
+            Some(_) => nest_marked(&geometry, &inner)?,
+            None => nest(&geometry)?,
+        };
         let mut regions = Vec::new();
         for (outer, holes) in &nested {
             let holes = holes
@@ -1047,6 +1128,73 @@ fn nest(rings: &[Vec<LoopCurve>]) -> Option<Vec<(usize, Vec<usize>)>> {
         regions.push((outer, holes));
     }
     Some(regions)
+}
+
+/// The selection that a ring comes from, and whether that selection is an
+/// inner loop.
+struct RingMark {
+    selection: usize,
+    inner: bool,
+}
+
+/// Whether each ring is an inner loop. A ring of an inner-loop selection is
+/// one. A ring of a region selection is one when an odd number of the other
+/// rings of that selection contain it.
+fn inner_rings(rings: &[Vec<LoopCurve>], marks: &[RingMark]) -> Option<Vec<bool>> {
+    let contains = containment(rings)?;
+    Some(
+        marks
+            .iter()
+            .enumerate()
+            .map(|(ring, mark)| {
+                let around = marks
+                    .iter()
+                    .zip(&contains)
+                    .filter(|(other, row)| other.selection == mark.selection && row[ring])
+                    .count();
+                mark.inner || around % 2 == 1
+            })
+            .collect(),
+    )
+}
+
+/// Selected rings nested by their selection marks. A ring that `inner` marks
+/// is a hole of the innermost ring that contains it, and that ring is a
+/// region ring. A ring that `inner` does not mark is a region of its own and
+/// is also a hole of the innermost ring that contains it. Each result pairs a
+/// region ring with its holes, in source order. A marked ring without a
+/// region ring as its innermost container has no result.
+fn nest_marked(rings: &[Vec<LoopCurve>], inner: &[bool]) -> Option<Vec<(usize, Vec<usize>)>> {
+    let contains = containment(rings)?;
+    let count = rings.len();
+    let parent = (0..count)
+        .map(|ring| {
+            let around = (0..count)
+                .filter(|outer| contains[*outer][ring])
+                .collect::<Vec<_>>();
+            around.iter().copied().find(|candidate| {
+                around
+                    .iter()
+                    .all(|other| other == candidate || contains[*other][*candidate])
+            })
+        })
+        .collect::<Vec<_>>();
+    for ring in (0..count).filter(|ring| inner[*ring]) {
+        if parent[ring].is_none_or(|outer| inner[outer]) {
+            return None;
+        }
+    }
+    Some(
+        (0..count)
+            .filter(|ring| !inner[*ring])
+            .map(|outer| {
+                let holes = (0..count)
+                    .filter(|ring| parent[*ring] == Some(outer))
+                    .collect();
+                (outer, holes)
+            })
+            .collect(),
+    )
 }
 
 /// Whether each ring lies inside each other ring: `result[outer][inner]`.

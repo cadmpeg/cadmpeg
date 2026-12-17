@@ -215,7 +215,7 @@ pub(crate) fn decode(
         };
         let frames = primary_record_frames(&meta, root.remaining())?;
         let nodes = super::body_consumers::entities_of(&meta, |guid| {
-            crate::design::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
+            crate::records::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
         });
         let by_entity: std::collections::HashMap<_, _> = frames
             .into_iter()

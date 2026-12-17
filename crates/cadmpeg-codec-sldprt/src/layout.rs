@@ -4914,3 +4914,17 @@ pub(crate) mod extrusion_drafted_compact_tail {
     /// Offset of `trailing_zeros` (`bytes[8]`). Spec §Extrusion feature objects.
     pub(crate) const TRAILING_ZEROS: usize = 24;
 }
+
+/// Byte offsets for the `sheet_metal_convert_parameters_head` record.
+///
+/// Spec §Extrusion feature objects. Record length 121 B.
+///
+/// ```text
+/// The head of the parameters of a Convert to Sheet Metal, from the end of the `moCompSheetmetalFeat_c` declaration to the class of its fixed face.
+/// ```
+pub(crate) mod sheet_metal_convert_parameters_head {
+    /// Offset of `thickness` (`f64`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const THICKNESS: usize = 111;
+    /// Offset of `fixed_face_class` (`bytes[2]`). Spec §Extrusion feature objects.
+    pub(crate) const FIXED_FACE_CLASS: usize = 119;
+}

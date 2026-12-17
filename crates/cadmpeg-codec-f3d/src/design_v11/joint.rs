@@ -694,6 +694,7 @@ impl<'a> Site<'_, 'a> {
                     domain: None,
                     witness: None,
                     resolved: None,
+                    resolution: None,
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -722,6 +723,7 @@ impl<'a> Site<'_, 'a> {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         };
         let member_root = connector.member_root.as_ref();
         let (pick, after, resolved) = match (&operand.container, member_root) {

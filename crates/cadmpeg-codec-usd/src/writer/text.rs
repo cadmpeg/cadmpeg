@@ -8,6 +8,8 @@ use crate::text::syntax::{Numbers, Packed, Value};
 
 /// Spaces per nesting level.
 const INDENT: usize = 4;
+/// Active text buffer flush threshold; keeps prior chunks out of reallocs.
+const CHUNK_LIMIT: usize = 8 << 20;
 /// Magnitudes at or above this, and below [`SMALLEST_PLAIN`], use exponent
 /// notation.
 const LARGEST_PLAIN: f64 = 1e15;
@@ -48,6 +50,7 @@ struct Block {
 #[derive(Debug, Default)]
 pub(super) struct Finished {
     pub(super) text: String,
+    pub(super) depth: usize,
     pub(super) has_physx_placeholders: bool,
     /// The paths of the prims left out because their geometry holds a
     /// point past the binary32 range.
@@ -72,6 +75,8 @@ pub(super) struct Finished {
 /// its fallback value (CADIR §3.4).
 #[derive(Debug, Default)]
 pub(super) struct Emitter {
+    chunks: Vec<String>,
+    past_len: usize,
     text: String,
     depth: usize,
     /// Each open block, innermost last.
@@ -103,14 +108,30 @@ impl Emitter {
         self.stored.is_some()
     }
 
+    pub(super) fn current_depth(&self) -> usize {
+        self.depth
+    }
+
     /// Prepare numeric properties at relative indentation. Properties
     /// outside the binary32 range need the enclosing prim to record losses.
+    #[cfg(test)]
     pub(super) fn properties(holding: bool, write: impl FnOnce(&mut Self)) -> Option<Finished> {
+        Self::properties_at_depth(0, holding, write)
+    }
+
+    /// Prepare numeric properties indented for `depth`. When appended at the
+    /// same depth on a non-holding emitter, the formatted buffer moves in O(1).
+    pub(super) fn properties_at_depth(
+        depth: usize,
+        holding: bool,
+        write: impl FnOnce(&mut Self),
+    ) -> Option<Finished> {
         let mut out = if holding {
             Self::holding()
         } else {
             Self::default()
         };
+        out.depth = depth;
         write(&mut out);
         let mut finished = out.finish();
         if !finished.values.is_empty() {
@@ -119,26 +140,42 @@ impl Emitter {
         if holding {
             crate::usdc::write::compress_indices(&mut finished.stored);
         }
+        finished.depth = depth;
         Some(finished)
     }
 
     /// Append prepared properties at the current depth, numbering held
     /// arrays after all properties already emitted in scene order.
     pub(super) fn append(&mut self, properties: Finished) {
-        if let Some(block) = self.blocks.last_mut() {
-            block.rounded += properties.rounded;
+        self.left_out.has_physx_placeholders |= properties.has_physx_placeholders;
+        match self.blocks.last_mut() {
+            Some(block) => block.rounded += properties.rounded,
+            None => self.left_out.rounded += properties.rounded,
         }
+        if self.depth == properties.depth && self.stored.is_none() && !self.skipping {
+            self.push_preformatted_owned(properties.text);
+            return;
+        }
+        let strip = properties.depth * INDENT;
         let mut next = self.stored.as_ref().map_or(0, Vec::len);
         for line in properties.text.split_terminator('\n') {
+            let mut stripped = line;
+            for _ in 0..strip {
+                if let Some(rest) = stripped.strip_prefix(' ') {
+                    stripped = rest;
+                } else {
+                    break;
+                }
+            }
             if self.stored.is_some() {
-                if let Some((before, after)) = line.split_once(STORED) {
+                if let Some((before, after)) = stripped.split_once(STORED) {
                     let tail = after.trim_start_matches(|c: char| c.is_ascii_digit());
                     self.raw_line(&format!("{before}{STORED}{next}{tail}"));
                     next += 1;
                     continue;
                 }
             }
-            self.raw_line(line);
+            self.raw_line(stripped);
         }
         if let Some(stored) = &mut self.stored {
             stored.extend(properties.stored);
@@ -147,17 +184,71 @@ impl Emitter {
     }
 
     pub(super) fn begin_layer(&mut self, header: &str) {
-        debug_assert!(self.text.is_empty());
+        debug_assert!(self.chunks.is_empty() && self.text.is_empty());
         self.text.push_str(header);
     }
 
     /// The text, and what was left out because the layer does not state it.
     pub(crate) fn finish(self) -> Finished {
+        let text = if self.chunks.is_empty() {
+            self.text
+        } else {
+            let mut out = String::with_capacity(self.past_len + self.text.len());
+            for chunk in self.chunks {
+                out.push_str(&chunk);
+                drop(chunk);
+            }
+            out.push_str(&self.text);
+            out
+        };
         Finished {
-            text: self.text,
+            text,
+            depth: 0,
             stored: self.stored.unwrap_or_default(),
             ..self.left_out
         }
+    }
+
+    fn total_len(&self) -> usize {
+        self.past_len + self.text.len()
+    }
+
+    fn flush_chunk(&mut self) {
+        if !self.text.is_empty() {
+            let chunk = std::mem::take(&mut self.text);
+            self.past_len += chunk.len();
+            self.chunks.push(chunk);
+        }
+    }
+
+    fn push_preformatted_owned(&mut self, text: String) {
+        if text.is_empty() {
+            return;
+        }
+        if text.len() >= CHUNK_LIMIT {
+            self.flush_chunk();
+            self.past_len += text.len();
+            self.chunks.push(text);
+            return;
+        }
+        if self.text.len() + text.len() > CHUNK_LIMIT {
+            self.flush_chunk();
+            self.text = text;
+            return;
+        }
+        self.text.push_str(&text);
+    }
+
+    fn truncate(&mut self, len: usize) {
+        while len < self.past_len {
+            if let Some(last) = self.chunks.pop() {
+                self.past_len -= last.len();
+                self.text = last;
+            } else {
+                break;
+            }
+        }
+        self.text.truncate(len - self.past_len);
     }
 
     /// Writes one indented line.
@@ -189,21 +280,15 @@ impl Emitter {
     }
 
     fn reserve(&mut self, additional: usize) {
-        const STEP: usize = 16 << 20;
-        if self.text.len() >= 2 * STEP && self.text.capacity() - self.text.len() < additional {
-            self.text.reserve_exact(STEP.max(additional));
+        if self.text.len() >= CHUNK_LIMIT && self.text.len() + additional > self.text.capacity() {
+            self.flush_chunk();
         }
     }
 
     fn raw_line(&mut self, content: &str) {
-        const SPACES: &str = "                                                                ";
-        let mut indent = self.depth * INDENT;
+        let indent = self.depth * INDENT;
         self.reserve(indent + content.len() + 1);
-        while indent >= SPACES.len() {
-            self.text.push_str(SPACES);
-            indent -= SPACES.len();
-        }
-        self.text.push_str(&SPACES[..indent]);
+        push_spaces(&mut self.text, indent);
         self.text.push_str(content);
         self.text.push('\n');
     }
@@ -249,7 +334,7 @@ impl Emitter {
     pub(crate) fn open(&mut self) {
         let (name, start, past_range) = match self.pending.take() {
             Some((name, start, head)) => (Some(name), start, head),
-            None => (None, self.text.len(), false),
+            None => (None, self.total_len(), false),
         };
         self.line("{");
         self.depth += 1;
@@ -269,7 +354,7 @@ impl Emitter {
             return;
         };
         if block.past_range {
-            self.text.truncate(block.start);
+            self.truncate(block.start);
             let inside = format!("{path}/");
             let property = format!("{path}.");
             self.left_out
@@ -289,7 +374,7 @@ impl Emitter {
 
     /// Names the prim whose block opens next; its head starts here.
     pub(crate) fn name_next(&mut self, name: &str) {
-        self.pending = Some((name.to_owned(), self.text.len(), false));
+        self.pending = Some((name.to_owned(), self.total_len(), false));
     }
 
     /// The path of the innermost open prim.
@@ -392,13 +477,7 @@ impl Emitter {
             return;
         }
         let checked = format.may_mark() || self.skipping;
-        let mut emit = |line: &str| {
-            if checked {
-                self.line(line);
-            } else {
-                self.raw_line(line);
-            }
-        };
+        let indent = self.depth * INDENT;
         let workers = cadmpeg_core::parallelism().min(FORMAT_WINDOW);
         if workers > 1 && items.len() >= FORMAT_WINDOW * VALUES_PER_CHUNK {
             cadmpeg_core::parallelism::stream(
@@ -413,6 +492,9 @@ impl Emitter {
                     let chunk = &items[first..items.len().min(first + VALUES_PER_CHUNK)];
                     let mut text = String::new();
                     for (offset, values) in chunk.chunks(VALUES_PER_LINE).enumerate() {
+                        if !checked {
+                            push_spaces(&mut text, indent);
+                        }
                         append(&mut text, first / VALUES_PER_LINE + offset, values);
                         text.push('\n');
                     }
@@ -420,8 +502,12 @@ impl Emitter {
                 },
                 String::capacity,
                 |_, text| {
-                    for line in text.lines() {
-                        emit(line);
+                    if checked {
+                        for line in text.lines() {
+                            self.line(line);
+                        }
+                    } else {
+                        self.push_preformatted_owned(text);
                     }
                     true
                 },
@@ -431,12 +517,25 @@ impl Emitter {
             for (index, values) in items.chunks(VALUES_PER_LINE).enumerate() {
                 line.clear();
                 append(&mut line, index, values);
-                emit(&line);
+                if checked {
+                    self.line(&line);
+                } else {
+                    self.raw_line(&line);
+                }
             }
         }
         self.outdent();
         self.line(&format!("]{tail}"));
     }
+}
+
+fn push_spaces(out: &mut String, mut indent: usize) {
+    const SPACES: &str = "                                                                ";
+    while indent >= SPACES.len() {
+        out.push_str(SPACES);
+        indent -= SPACES.len();
+    }
+    out.push_str(&SPACES[..indent]);
 }
 
 pub(crate) trait Format<T>: Sync {

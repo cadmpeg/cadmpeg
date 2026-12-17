@@ -42,10 +42,18 @@ CADIR JSON loads through `CadIr::read`, which requires exact `ir_version` `"11"`
 cadmpeg compiles parametric CAD design history from one native format into an editable target file in another native format through `CadIr` version 11. Five design constraints govern this pipeline.
 
 1. **Kernel-free compiler architecture.** cadmpeg embeds no solid-modeling B-rep kernel and never automates or instruments vendor CAD applications. Decoders extract feature trees, sketches, constraints, expressions, configurations, and persistent topological references into `CadIr`. Target writers translate those construction programs into the target format's native design language. The target CAD application builds new B-rep geometry and resolves attachments when it reopens and rebuilds the file.
-2. **Symbolic references and stored historical states.** Target writers map source persistent references into the target format's reference rules. When lowering needs geometric context from an intermediate step, the writer queries decoded historical states in `design.evaluations` instead of running a B-rep kernel to recreate intermediate bodies.
+2. **Symbolic references and stored historical states.** Target writers map CADIR persistent references into the target format's reference rules. When lowering needs geometric context from an intermediate step, the writer queries decoded historical states in `design.evaluations` instead of running a B-rep kernel to recreate intermediate bodies.
 3. **Behavioral preservation contract.** Matching initial static geometry is necessary, but it does not prove a parametric conversion. Converted files are verified against live edits: parameter changes, feature suppressions, pattern-count changes, and cache-free reopens. When a referenced entity vanishes, the converted file must fail on rebuild instead of attaching a downstream feature to another face or edge.
 4. **Standalone runtime.** cadmpeg runs standalone with no runtime dependency on any CAD application. External target CAD engines or CLIs are used only during development and testing as verification oracles for rebuilds, edits, and cache-free reopens.
 5. **Explicit dependency-aware fallback.** When a source feature or topological reference cannot lower natively into a target format, the writer must never bake the entire model silently into static geometry. Dependency-aware fallback freezes only the required boundary, such as an explicit imported B-rep step, and the export report identifies the feature that triggered the cut along with every upstream relationship that was severed.
+
+### Writer boundary
+
+Decoders own source semantics. CADIR owns portable meaning. Writers own target semantics. A decoder resolves source syntax, identifiers, and dependencies into neutral records. If a writer needs a missing fact, first project it in the decoder. Extend CADIR if no neutral representation exists. Do not add a pairwise translator to the writer.
+
+Writers may use their own native records for replay and patching. For synthesis, lower the neutral program without branching on a foreign format. Follow [CADIR §3.4](cadir-v11.md#34-write): prefer an equivalent primitive, then an edit-equivalent construction, then the stored result at that feature, then omission. Report the prescribed losses. Ignore foreign `source_settings` without loss. For foreign `native_options` and `Native` operations, charge a loss naming the record.
+
+For design expressions, use `Expression::for_design_writer`. Render the neutral tree or the target's own usable tokens. For opaque expressions, use the cached value and report flattening. Without a cache, follow the unstated-value rule in [CADIR §5.13](cadir-v11.md#513-expressions). Never reconstruct dependencies from foreign text.
 
 ## Source recovery
 
@@ -126,11 +134,11 @@ Resource refusals report `code: "resource_limit"` with `resource: { dimension, r
 
 Decoders return `DecodeReport`, which contains `DecodeTransfer` (tagged as `container`, `geometry`, or `design` plus `geometry_transferred`), a coverage census, notes, and `LossNote` entries. Every codec defines a `*LossCode` enum in `src/loss.rs` whose `code.note(message)` binds the `family.detail` ID, `LossTaxonomy`, severity, and strict floor.
 
-Encoders return `ExportReport`, which records the format ID, `target`, entity census, losses, notes, and `write_path`:
+Encoders return `ExportReport`, which records the format ID, `target`, entity census, losses, notes, and `write_path`. The CLI reports the path the encoder took. The format lists below describe current capabilities, not a guarantee for every input or dialect:
 
 - `verbatim_replay`: unchanged retained source bytes (F3D, SLDPRT, IGES, SolidCraft).
 - `patched`: retained source patched in place (F3D, SLDPRT, FreeCAD, SolidCraft).
-- `synthesized`: generated from neutral IR (F3D, SLDPRT, IGES, CADIR, STEP, Rhino, SolidCraft, USD, XT).
+- `synthesized`: generated from neutral IR (F3D, SLDPRT, FreeCAD, IGES, CADIR, STEP, Rhino, SolidCraft, USD, XT).
 
 Replaying or patching retained records marked `untyped` emits `export:source.carried` (`Info`), plus `export:source.unchecked` (`Warning`) on patched writes.
 
@@ -174,7 +182,7 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | `cadmpeg-codec-creo` | PTC Creo `.prt` PSB inspection and decode. |
 | `cadmpeg-codec-edrawings` | SolidWorks eDrawings `.eprt`/`.easm` ZIP/HSF inspection and faceted B-rep decode. |
 | `cadmpeg-codec-f3d` | Autodesk Fusion `.f3d`/`.f3z` decode, parallel member composition, patching, and synthesis. |
-| `cadmpeg-codec-freecad` | FreeCAD `.FCStd` decode and retained-document patching. |
+| `cadmpeg-codec-freecad` | FreeCAD `.FCStd` decode, retained-document patching, and schema-4 synthesis of bodies, product structure, and supported parametric histories. |
 | `cadmpeg-codec-iges` | IGES Fixed/Compressed ASCII and Binary decode, replay, and Fixed ASCII writing. |
 | `cadmpeg-codec-inventor` | Autodesk Inventor `.ipt`/`.iam` CFB/RSe, ASM/ACIS body, assembly, and design decode. |
 | `cadmpeg-codec-ironcad` | IronCAD `.ics` scene decode. |

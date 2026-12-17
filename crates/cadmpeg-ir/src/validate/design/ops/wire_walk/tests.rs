@@ -96,6 +96,7 @@ fn region_pick(sketch: &str, ent: &str) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 
@@ -318,6 +319,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         definition: FeatureDefinition {
             operation: FeatureOperation::Native {
                 kind: CodecName::new(&codec(), "custom").unwrap(),
+                marker: None,
                 native_options: opt_map(&["sel", "nat_dup"], Some(("sk_nat", "bad_e7"))),
                 source_settings: opt_map(&["nat_dup"], None),
             },
@@ -443,6 +445,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
                     definition: Some(FeatureDefinition {
                         operation: FeatureOperation::Native {
                             kind: CodecName::new(&codec(), "ov").unwrap(),
+                            marker: None,
                             native_options: opt_map(&["cfg_ov_dup"], None),
                             source_settings: opt_map(&["cfg_ov_dup"], None),
                         },
@@ -483,6 +486,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
                     definition: Some(FeatureDefinition {
                         operation: FeatureOperation::Native {
                             kind: CodecName::new(&codec(), "arr_ov").unwrap(),
+                            marker: None,
                             native_options: opt_map(&["arr_ov_dup"], None),
                             source_settings: opt_map(&["arr_ov_dup"], None),
                         },

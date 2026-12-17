@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{FastMap, Slots};
+use super::Slots;
+use crate::history_records::fast_map::FastMap;
 use crate::history_records::{
     AsmHistoricalBodyDesignLink, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,
     AsmHistoricalCone, AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge,
@@ -293,8 +294,16 @@ fn group<T>(
     family: Families,
     slots: &mut SlotTable,
 ) -> FamilyMap<T> {
+    let iter = rows.into_iter();
+    let (hint, _) = iter.size_hint();
     let mut map = FamilyMap::default();
-    for row in rows {
+    if hint > 0 {
+        if !slots.has_overflow() {
+            map.index.resize(slots.families.len(), u32::MAX);
+        }
+        map.pool.reserve(hint);
+    }
+    for row in iter {
         let slot = key(&row);
         let Some(idx) = slots.intern(slot) else {
             continue;
@@ -405,6 +414,14 @@ macro_rules! indexed_topology {
             pub(super) fn ordered(topology: &AsmHistoricalTopology) -> bool {
                 $(ordered_rows(&topology.$entity, $ekey))&&*
                     && $(ordered_rows(&topology.$container, $ckey))&&*
+            }
+
+            pub(super) fn ordered_part(topology: &AsmHistoricalTopology, containers: bool) -> bool {
+                if containers {
+                    $(ordered_rows(&topology.$container, $ckey))&&*
+                } else {
+                    $(ordered_rows(&topology.$entity, $ekey))&&*
+                }
             }
 
             fn emit_slot_rows(
@@ -585,7 +602,10 @@ macro_rules! indexed_topology {
                 diff_out: (&mut AsmHistoricalTopology, &mut AsmHistoricalTopology),
             ) {
                 let (prior, older) = diff_out;
-                if !Self::ordered(&part)
+                if keys.is_empty() && restamped.is_empty() {
+                    return;
+                }
+                if !Self::ordered_part(&part, containers)
                     || !strictly_sorted_slice(keys)
                     || !strictly_sorted_slice(restamped)
                 {
@@ -928,9 +948,9 @@ mod tests {
                 topology: &newer,
                 versions: &newer_versions,
             };
-            let older_fast: super::FastMap<i64, i64> =
+            let older_fast: crate::history_records::fast_map::FastMap<i64, i64> =
                 older_versions.iter().map(|(&k, &v)| (k, v)).collect();
-            let newer_fast: super::FastMap<i64, i64> =
+            let newer_fast: crate::history_records::fast_map::FastMap<i64, i64> =
                 newer_versions.iter().map(|(&k, &v)| (k, v)).collect();
             assert_eq!(
                 super::super::transition_for_changes(

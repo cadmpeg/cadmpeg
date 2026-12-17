@@ -97,13 +97,13 @@ cadmpeg edit bracket.cadir.json --set width=30mm -o bracket.edited.cadir.json --
 - `--scope SCOPE`: selects the product definition of `--config` by ID, unique ID suffix, source name, or label (optional when the document has only one design scope). Requires `--config`.
 - A `--set` to the value the parameter has, or a `--config` of the active configuration, changes nothing and marks no state stale.
 
-Target edit support depends on the output format:
+Check the target writer's `EDIT` column in `cadmpeg formats` (`edit_support` in `--json`). Write support alone does not guarantee that an edit survives a cache-free reopen. The default build has these tiers:
 
-| Support tier | Formats | `--set` | `--config` |
+| `edit_support` | Current targets | `--set` | `--config` |
 | --- | --- | --- | --- |
-| Verified history | `cadir`, `solidcraft` | Admitted | Admitted |
-| Evaluated geometry | `step`, `iges`, `rhino`, `xt`, `usd` | Refused (`edit_requires_history`) | Admitted when switching configurations leaves no exported state stale |
-| Unverified history | `f3d`, `sldprt`, `fcstd` | Refused (`edit_target_unverified`) | Refused (`edit_target_unverified`) |
+| `verified_history` | `cadir`, `solidcraft` | Admitted | Admitted |
+| `evaluated_only` | `step`, `iges`, `rhino`, `xt`, `usd` | Refused (`edit_requires_history`) | Admitted when switching configurations leaves no exported state stale |
+| `unverified_history` | `f3d`, `sldprt`, `fcstd` | Refused (`edit_target_unverified`) | Refused (`edit_target_unverified`) |
 
 Refused edits write no CAD file, and exports also refuse `export:edit.dropped`, `export:evaluation.stale`, and `export:edit.unverified`. The same rules apply to `convert` of a CADIR file whose content differs from the digest its decode sidecar records, such as the output of `edit -o FILE.cadir.json`: the target must keep the edit. `edit` prints one line per edited value and one line of its impact on standard error.
 
@@ -131,14 +131,15 @@ cadmpeg inspect bracket.f3d --json
 
 `inspect` probes container and format signatures and refuses equal-confidence format candidates by name.
 
-`inspect features FILE` reads the feature table of a Fusion (`.f3d`) file under bounded scan ceilings (source bytes, expansion, retention, time, feature count, and nesting depth). It prints the detected format, the scanned count, and one row per admitted feature (`ordinal`, `kind`):
+Use `query features FILE` for the decoded timeline, operations, suppression, and state status. `inspect features FILE` instead scans native records without decoding the design. It prints the detected format, the scanned count, and one row per admitted feature (`ordinal`, `kind`). Only the Fusion (`.f3d`) reader currently provides this bounded scan:
 
 ```sh
+cadmpeg query features corpus/freecad_fcstd/fixtures/design_history.FCStd
 cadmpeg inspect features corpus/f3d/cylinder_primitive_prefixed_489.f3d
 cadmpeg inspect features corpus/f3d/cylinder_primitive_prefixed_489.f3d --json
 ```
 
-If the scan hits a budget ceiling or a partial record, `inspect features` exits `0` with the admitted rows and the stop reason. Fusion is the only format with a bounded feature scan. Another format exits `2`, names the detected format, and names `cadmpeg query features FILE`, which reads the decoded design. An unrecognized file, and a scan that stops before it selects a reader (such as a truncated Fusion file), exit `2`.
+The scan limits source bytes, expansion, retention, time, feature count, and nesting depth. After reader selection, a limit or partial record stops the scan with exit `0`, the admitted rows, and the stop reason. A reader without a scan exits `2` and suggests `cadmpeg query features FILE`. An unrecognized file or a scan that stops before reader selection also exits `2`.
 
 Common input admission flags:
 
@@ -408,7 +409,7 @@ Report guarantees:
 
 ### Examples by task
 
-Inspect reports, findings, losses, coverage, and lowering plans:
+Inspect reports, findings, losses, and coverage:
 
 ```sh
 cadmpeg check bracket.f3d --report report.json
@@ -416,10 +417,21 @@ cadmpeg query summary report.json
 cadmpeg query findings report.json
 cadmpeg query losses report.json
 cadmpeg query coverage report.json
-cadmpeg convert corpus/f3d/join_absorbs_new_body.f3d -o join.sc --to solidcraft:json-v87 \
+```
+
+Inspect how a writer maps CADIR features to target features. `query lowering` reads the optional `export.lowering` section of a `convert` or `edit` report, including a dry run. `--freeze-boundaries` shows which feature triggered each freeze and which upstream links it cut.
+
+The SolidCraft writer and FreeCAD parametric synthesis report feature mappings. A FreeCAD archive patch does not. An `editable` feature in a report does not change the target's `EDIT` tier.
+
+The `history.sc` example needs the `step` feature (enabled by default). The SolidCraft writer uses the STEP exporter to freeze geometry.
+
+```sh
+cadmpeg convert corpus/freecad_fcstd/fixtures/design_history.FCStd -o history.FCStd \
+  --dry-run --report - | cadmpeg query lowering - --json
+cadmpeg convert corpus/freecad_fcstd/fixtures/design_history.FCStd -o history.sc \
+  --dry-run --report - | cadmpeg query lowering - --freeze-boundaries
+cadmpeg edit corpus/f3d/join_absorbs_new_body.f3d --set d9=4mm -o join.sc --to solidcraft:json-v87 \
   --dry-run --report - | cadmpeg query lowering -
-cadmpeg query lowering bracket.conversion.json --freeze-boundaries
-cadmpeg query lowering bracket.conversion.json --json
 ```
 
 Inspect arena counts, records, and group aggregations:
@@ -480,7 +492,7 @@ cadmpeg query fidelity part.cadir.fidelity.json --stream S -o s.bin
 | `coverage`, `losses` | Report, decode sidecar | TSV | Projects decode coverage or codec losses. |
 | `findings` | `check` or `convert` report | TSV | Projects validation findings. `index` is the finding's position in the report, the value `repro --finding` takes. |
 | `fidelity` | Decode sidecar | TSV / raw bytes | Lists retained source records; `--stream NAME -o FILE` reassembles that stream byte-exactly and refuses gapped or extent-only records. |
-| `lowering` | `convert` / `edit` report | TSV | Lists each source feature as `editable`, `frozen`, or `omitted` (`source_operation` wire name). `--freeze-boundaries` lists the freeze boundaries in place of the features. Unknown keys are ignored. A writer that reports no lowering prints the header and names the writer on stderr, exit `0`; the SolidCraft writer reports lowering. A refused report states its refusal. Exits `2` on native CAD files and on reports without `export`. |
+| `lowering` | `convert` / `edit` report | TSV | Lists `editable`, `frozen`, or `omitted` per reported feature. `--freeze-boundaries` lists boundaries instead. Without lowering data, prints the header and a note on stderr, exit `0`. `--json` distinguishes absent data (`payload.reported: false`) from a reported empty list. A refused report states its refusal. Native CAD files and reports without `export` exit `2`. |
 | `params` | CADIR, native CAD | TSV | One row per parameter, grouped by `owner` (the feature, container, or attribute that holds it) in timeline order. Each scope resolves its active configuration, else its base with its active arrangements in force; `--scope` and `--config` select by ID, name, or unique suffix. `value_kind` is the value kind; `value` is in `unit` with twelve significant digits. `driver` is `expression`, `driven`, `assigned`, or `unset`; `overridden` is `yes` when a configuration or an arrangement in force states the parameter. |
 | `features` | CADIR, native CAD | TSV | Timeline order of decoded design (omits unplaced features). Columns are `scope`, `container`, `ordinal`, `id`, `name`, `operation`, `suppressed`, `rolled_back`, and `status`. `suppressed` is `yes`, `no`, or `unknown` where no level states it. `status` is the status of the stored state after the feature, from an evaluation or the scope's current state: `current`, `stale`, `failed`, `stateless`, or `none`. Unlike `inspect features`, reads decoded design rather than running a bounded native scan. |
 | `history` | CADIR, native CAD | TSV | Scope order, then timeline position. `kind` is `current_state` or `evaluation`; `name` is the feature the position follows. `bodies` counts the bodies of the resolved state and is empty where the evaluation stores no content or its base chain does not resolve. `base_depth` is `0` for a current state or an evaluation with no content, and empty on a cycle or a missing evaluation. |
@@ -522,7 +534,7 @@ In `group --by PATH`, TSV columns are `value`, `kind`, and `count`, sorted by co
 | --- | --- | --- |
 | `0` | Success / positive verdict | Completed non-verdict commands (`dump`, `query`, `measure`, `inspect` except `cmp`, including `measure` with unavailable quantities or refused mesh faces, and `inspect features` hitting a budget ceiling), plus positive verdicts on `convert`, `edit`, `check`, `diff`, and `inspect cmp`. |
 | `1` | Negative verdict or semantic refusal | `convert` (refused write), `edit` (`edit_rejected`, `edit_requires_history`, `edit_target_unverified`, `strict_export_rejected`), `check` (failed check), `diff` (models differ, `inconclusive`, or `insufficient_depth` on container-depth input), `inspect cmp` (differences found), `dump` (`strict_decode_rejected`, `unsupported_dialect`), `measure` (`strict_decode_rejected`, `unsupported_dialect`, `strict_measure_rejected`, `stale_state_rejected`, `insufficient_depth`). |
-| `2` | Operational error | Invalid arguments, unrecognized input format, decode/encode failure, I/O error, `--report -` when CAD output goes to stdout, incompatible `query` view, a `query` field path that reaches no value, or `inspect features` on a format other than Fusion, an unrecognized file, or a scan that stops before it selects a reader. |
+| `2` | Operational error | Invalid arguments, unrecognized input format, decode/encode failure, I/O error, `--report -` when CAD output goes to stdout, incompatible `query` view, a `query` field path that reaches no value, or `inspect features` without a bounded scan or before reader selection. |
 
 Run `cadmpeg help <command>` for full command options.
 

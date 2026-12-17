@@ -47,6 +47,7 @@ fn an_eight_item_timeline_walks_past_geometric_relationship_features() {
     let native_gr = FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "GeometricRelationship")
             .expect("codec name"),
+        marker: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     };

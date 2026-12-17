@@ -604,6 +604,8 @@ fn build_result(
         annotation_records,
         unbounded_faces,
         withheld,
+        undecoded_procedural_curve_edges: _,
+        approximated_procedural_curve_edges: _,
     } = if geometry_only {
         transfer_typed(ctx, &mut ir, brep)?.1
     } else {

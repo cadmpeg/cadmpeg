@@ -94,7 +94,7 @@ pub(crate) fn read<'a>(
         if let (Some(travel), Some(profile)) = (travel, profile) {
             extrusions.push(Extrusion {
                 scope,
-                feature: crate::ids::neutral_feature_id(scope),
+                feature: crate::record_ids::neutral_feature_id(scope),
                 profile,
                 inferred: false,
                 travel,

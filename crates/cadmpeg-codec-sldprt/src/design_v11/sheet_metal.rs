@@ -10,7 +10,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendAllowance, BendSpec, SheetMetalKind, SheetMetalRule,
+    BendAllowance, BendSpec, SheetMetal, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::design::ops::sketch::{Sketch, SpatialSketch};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
@@ -23,10 +23,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::parameters::Entries;
 use super::swept::Context;
 use super::tree::Timeline;
-use super::{base_flange, edge_flange};
+use super::{base_flange, convert, edge_flange};
 use crate::loss::SldprtLossCode;
 use crate::records::{Feature as Record, FeatureHistory, FeatureInputLane};
 use crate::resolved_features::base_flanges::BaseFlange;
+use crate::resolved_features::conversions::Conversion;
 use crate::resolved_features::edge_flanges::EdgeFlange;
 use crate::resolved_features::template_dimensions;
 
@@ -36,6 +37,7 @@ pub(super) struct Inputs<'a> {
     pub(super) base_flanges: &'a [BaseFlange],
     pub(super) edge_flanges: &'a [EdgeFlange],
     pub(super) rules: &'a [SheetMetalRule],
+    pub(super) conversions: &'a [Conversion],
 }
 
 /// What typing the base flanges states.
@@ -56,12 +58,50 @@ pub(super) fn project(
 ) -> Typed {
     let walls = base_flange::project(features, context, inputs);
     edge_flange::name(features, context, inputs.edge_flanges, inputs.base_flanges);
+    let converted = convert::project(features, context, inputs.conversions);
     let mut out = Typed::default();
+    out.notes.extend(project_templates(features, inputs.rules));
     out.bound.extend(walls.bound);
+    out.bound.extend(converted.bound.iter().cloned());
+    out.notes.extend(convert::notes(&converted));
     out.notes.extend(base_flange::note(&walls.unprojected));
     out.notes
         .extend(base_flange::first_flag_note(&walls.first_flag_unread));
     out
+}
+
+fn project_templates(features: &mut [Feature], rules: &[SheetMetalRule]) -> Vec<LossNote> {
+    let mut notes = Vec::new();
+    for feature in features {
+        let FeatureOperation::Native {
+            native_options,
+            source_settings,
+            ..
+        } = &mut feature.definition.operation
+        else {
+            continue;
+        };
+        let Some(rule) = rules
+            .iter()
+            .find(|rule| rule.native_ref.is_some() && rule.native_ref == feature.native_ref)
+        else {
+            continue;
+        };
+        let native_options = std::mem::take(native_options);
+        let source_settings = std::mem::take(source_settings);
+        feature.definition.operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
+            kind: SheetMetalKind::ApplyRule {
+                rule: rule.id.clone(),
+                bodies: None,
+            },
+            native_options,
+            source_settings,
+        }));
+        notes.push(SldprtLossCode::DesignSheetTemplateFieldsUnread.note(
+            "the sheet-metal template retains body selection, bend radius side, relief and remaining settings in its native record",
+        ));
+    }
+    notes
 }
 
 /// The length in metres that the object stream states for the `Thickness`
@@ -78,13 +118,31 @@ pub(super) fn exact_lengths(
         let Some(owner) = timeline.features_by_record.get(&template.feature) else {
             continue;
         };
-        for (name, metres) in [("Thickness", template.thickness), ("D1", template.radius)] {
-            if let (Some(id), Some(metres)) = (entries.owned(owner, name), metres) {
+        for (id, metres) in [
+            (thickness_parameter(entries, owner).0, template.thickness),
+            (entries.owned(owner, "D1"), template.radius),
+        ] {
+            if let (Some(id), Some(metres)) = (id, metres) {
                 exact.insert(id.clone(), metres);
             }
         }
     }
     exact
+}
+
+/// The template's thickness parameter: `Thickness`, else `Dicke`. A
+/// `Dicke` parameter beside `Thickness` is returned second, as unused.
+fn thickness_parameter<'a>(
+    entries: &'a Entries<'_>,
+    owner: &FeatureId,
+) -> (Option<&'a ParameterId>, Option<&'a ParameterId>) {
+    match (
+        entries.owned(owner, "Thickness"),
+        entries.owned(owner, "Dicke"),
+    ) {
+        (Some(id), unused) => (Some(id), unused),
+        (None, localized) => (localized, None),
+    }
 }
 
 pub(super) fn rules(
@@ -101,7 +159,14 @@ pub(super) fn rules(
         .filter(|feature| feature.input_class.as_deref() == Some("moTemplateSheetMetal_c"))
         .filter_map(|feature| {
             let owner = timeline.features_by_record.get(&feature.id)?;
-            let thickness = entries.owned(owner, "Thickness").cloned();
+            let (thickness, unused) = thickness_parameter(entries, owner);
+            let thickness = thickness.cloned();
+            if let Some(unused) = unused {
+                losses.push(SldprtLossCode::DesignSheetThicknessNameConflict.note(format!(
+                    "{}: the template states both Thickness and Dicke; Thickness is bound and the Dicke parameter {} is not",
+                    feature.id, unused
+                )));
+            }
             let radius = entries.owned(owner, "D1").cloned();
             if thickness.is_none() && radius.is_none() {
                 return None;

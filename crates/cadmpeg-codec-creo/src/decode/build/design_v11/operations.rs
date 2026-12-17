@@ -88,6 +88,7 @@ impl Projected {
 fn native(kind: &str, native_options: NativeOptions) -> Result<Projected, CodecError> {
     Ok(Projected::whole(FeatureOperation::Native {
         kind: options::key(kind)?,
+        marker: None,
         native_options,
         source_settings: NativeOptions::new(),
     }))

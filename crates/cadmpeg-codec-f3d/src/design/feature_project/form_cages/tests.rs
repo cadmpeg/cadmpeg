@@ -24,7 +24,7 @@ mod tracking;
 
 fn form_cage_objects(
     bytes: &[u8],
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
     record: u32,
     owner: u32,
 ) -> Option<Vec<Option<u64>>> {
@@ -36,7 +36,7 @@ fn form_cage_objects(
 
 fn parsed_serializers(
     bytes: &[u8],
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
 ) -> FormCageSerializers {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
@@ -290,7 +290,7 @@ fn serializers_preserve_primary_frame_order() {
 
 fn class_328_form_fixture() -> (
     Vec<u8>,
-    crate::design::decode::sketch::IndexedRecordOffsets,
+    crate::metastream::IndexedRecordOffsets,
     crate::records::feature::scope::DesignParameterScope,
 ) {
     let scope_record = 201;

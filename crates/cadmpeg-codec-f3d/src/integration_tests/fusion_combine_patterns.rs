@@ -71,7 +71,7 @@ fn combine_operands(bytes: &[u8]) -> (serde_json::Value, Vec<String>, Vec<String
                         == crate::ids::native_stream(&scope.id)
             })
             .expect("tool producer");
-        let id = crate::ids::neutral_feature_id(producer);
+        let id = crate::record_ids::neutral_feature_id(producer);
         let name = rows(&ir["design"]["features"])
             .iter()
             .find(|row| row["id"] == id.as_str())

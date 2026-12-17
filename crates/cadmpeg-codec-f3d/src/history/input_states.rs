@@ -13,7 +13,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::binding_histories::{history_state_indexes, visit_states_oldest_first};
-use super::history_states::{
+use crate::history_records::states::{
     bound_scope_history, effective_scope_previous_history_state_id, unique_history_state,
     unique_history_state_pair,
 };

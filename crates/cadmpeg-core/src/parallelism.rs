@@ -31,6 +31,40 @@ pub fn parallelism() -> usize {
     })
 }
 
+/// Runs `caller` on the calling thread while up to `helpers` workers of the
+/// process's pool each run `task` once, returning what `caller` returned once
+/// every started run of `task` has returned.
+pub fn join_pool<F: Fn() + Sync, R>(helpers: usize, task: &F, caller: impl FnOnce() -> R) -> R {
+    WorkerPool::global().join(helpers, task, caller)
+}
+
+type IdleCleanups = Mutex<Vec<fn()>>;
+
+static WORKER_IDLE_CLEANUPS: OnceLock<IdleCleanups> = OnceLock::new();
+
+/// Registers a cleanup hook called on each worker thread when it becomes idle.
+/// Duplicate function pointers are registered once.
+pub fn register_worker_idle_cleanup(hook: fn()) {
+    let hooks = WORKER_IDLE_CLEANUPS.get_or_init(|| Mutex::new(Vec::new()));
+    let mut guard = hooks.lock().unwrap_or_else(PoisonError::into_inner);
+    if !guard
+        .iter()
+        .any(|&existing| std::ptr::fn_addr_eq(existing, hook))
+    {
+        guard.push(hook);
+    }
+}
+
+pub(crate) fn run_worker_idle_cleanups() {
+    let Some(hooks) = WORKER_IDLE_CLEANUPS.get() else {
+        return;
+    };
+    let hooks: Vec<fn()> = hooks.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    for hook in hooks {
+        hook();
+    }
+}
+
 /// Time the items of one [`Schedule::ordered`] call run on the calling thread
 /// before the rest start worker threads, so that a short call starts none.
 const SERIAL_SPAN: Duration = Duration::from_millis(5);

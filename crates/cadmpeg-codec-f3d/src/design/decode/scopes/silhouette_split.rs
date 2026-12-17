@@ -2,12 +2,12 @@
 
 use super::point_direction::{point_direction_carrier_at, PointDirectionBoundary};
 use crate::bytes::local_reference_target;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::decode::text::fixed_guid_end;
 use crate::layout::{
     silhouette_split_scope_header as header, silhouette_split_selection_prefix as selection,
 };
 use crate::loss::F3dLossCode;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::silhouette_split::{DesignSilhouetteDirection, DesignSilhouetteSplit};
 use crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;

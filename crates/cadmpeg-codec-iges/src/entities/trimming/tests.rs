@@ -1809,4 +1809,5 @@ fn a_trimmed_face_on_a_surface_over_the_pole_limit_is_dropped_with_the_surface()
         .any(|loss| cadmpeg_ir::unknown::part::needs(loss).is_some()));
 }
 
+mod parallel;
 mod sewing;

@@ -23,7 +23,7 @@ use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
 use self::constraints::{Constraint, Selector};
 use super::parameters::Parameters;
-use super::{expressions, unsupported};
+use super::{expressions, local_settings, unsupported};
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 use crate::loss::FreecadLossCode;
 use crate::writer::synthesis::{dropped, placement, value};
@@ -130,7 +130,8 @@ fn sketch_frame(
     owner: Option<&ContainerId>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Transform, CodecError> {
-    if !sketch.native_options.is_empty() || !sketch.source_settings.is_empty() {
+    if !sketch.native_options.is_empty() || local_settings(&sketch.source_settings).next().is_some()
+    {
         return Err(refuse("sketch has unsupported native options"));
     }
     let SketchPlane::Placed(plane) = &sketch.plane else {
@@ -144,11 +145,9 @@ fn sketch_frame(
             "plane has a nonliteral post-step, selected solution, or configuration placement",
         ));
     }
-    if plane
-        .mode
-        .as_ref()
-        .is_some_and(|mode| !mode.native_options.is_empty() || !mode.source_settings.is_empty())
-    {
+    if plane.mode.as_ref().is_some_and(|mode| {
+        !mode.native_options.is_empty() || local_settings(&mode.source_settings).next().is_some()
+    }) {
         return Err(refuse("plane has unsupported mode settings"));
     }
     let frame = plane
@@ -264,7 +263,7 @@ pub(super) fn lower(
             return Err(refuse(format!("Defined sketch entity {id}")));
         };
         if !entity.native_options.is_empty()
-            || !entity.source_settings.is_empty()
+            || local_settings(&entity.source_settings).next().is_some()
             || entity.centerline == Some(true)
         {
             return Err(refuse(format!(
@@ -322,6 +321,13 @@ pub(super) fn lower(
     }
     check_region(region, &curves)?;
     boundary::check(&geometry)?;
+    if !sketch.loops.is_empty() {
+        dropped(
+            losses,
+            sketch.id.as_str(),
+            "sketch loop inventory replaced by a single profile",
+        );
+    }
     let mut joins = Vec::new();
     for point in role_points {
         let mut selected = BTreeSet::new();

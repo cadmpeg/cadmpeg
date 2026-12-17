@@ -26,7 +26,7 @@ use crate::math::{Point2, Point3};
 use crate::topology::{Edge, Face};
 use crate::CadIr;
 use cadmpeg_core::convert::f64_from_index;
-use cadmpeg_core::decode::{DecodeContext, Forked, ResourceLimit, WorkBudget};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, Forked, ResourceLimit, WorkBudget};
 
 /// Largest patch count along one parameter axis.
 // resource-cap: MAX_PATCHES = N
@@ -90,7 +90,11 @@ struct Drawn<'p> {
     item: usize,
     /// The work of each counter, in the order of [`FitEvaluation::counters`].
     work: [Cell<usize>; 3],
-    interrupted: Cell<bool>,
+    exhausted_by_settle: [Cell<bool>; 3],
+    samples: Cell<usize>,
+    strict_interrupted: Cell<bool>,
+    hard_interrupted: Cell<bool>,
+    used_strict: Cell<bool>,
 }
 
 impl<'c> FitEvaluation<'c> {
@@ -103,6 +107,13 @@ impl<'c> FitEvaluation<'c> {
         [&self.work, &self.exact_curve_work, &self.strict_curve_work]
     }
 
+    fn strict_curve_work(&self) -> &WorkBudget {
+        if let Some(drawn) = &self.ahead {
+            drawn.used_strict.set(true);
+        }
+        &self.strict_curve_work
+    }
+
     /// For a fit run ahead, adds the work spent since the last call to its item and draws
     /// `samples` point evaluations. A counter the fit draws on runs out where the items up to
     /// this one have spent more of it than the export had, or where the evaluations are spent.
@@ -111,22 +122,47 @@ impl<'c> FitEvaluation<'c> {
             return;
         };
         let pools = drawn.pools;
-        let starved = !draw(&pools.samples, samples);
-        for (((counter, drawn_work), sums), start) in self
+        if samples > 0 {
+            drawn.samples.set(drawn.samples.get() + samples);
+            pools.samples.add(drawn.item, samples);
+        }
+        let starved = pools
+            .samples
+            .through(drawn.item)
+            .is_none_or(|total| total > pools.start.samples);
+        for (at, ((((counter, drawn_work), exhausted_here), sums), start)) in self
             .counters()
             .into_iter()
             .zip(&drawn.work)
+            .zip(&drawn.exhausted_by_settle)
             .zip(&pools.work)
             .zip(pools.start_work)
+            .enumerate()
         {
+            // Once `settle` exhausted this counter, `counter.consumed()` includes the forfeited
+            // remainder (`self.limit`) rather than real work spent by this item.
+            if exhausted_here.get() {
+                continue;
+            }
             let spent = counter.consumed();
             // A counter's consumption only grows.
             if let Some(added) = spent.checked_sub(drawn_work.replace(spent)) {
                 sums.add(drawn.item, added);
             }
             let over = sums.through(drawn.item).is_none_or(|work| work > start);
-            if spent > 0 && (over || starved) {
-                drawn.interrupted.set(true);
+            if starved {
+                drawn.hard_interrupted.set(true);
+                if spent > 0 {
+                    exhausted_here.set(true);
+                    counter.exhaust();
+                }
+            } else if spent > 0 && over {
+                if at == 2 {
+                    drawn.strict_interrupted.set(true);
+                } else {
+                    drawn.hard_interrupted.set(true);
+                }
+                exhausted_here.set(true);
                 counter.exhaust();
             }
         }
@@ -172,6 +208,8 @@ struct AheadFit<T> {
     /// The work of each counter, in the order of [`FitEvaluation::counters`].
     work: [usize; 3],
     strict_exhausted: bool,
+    assumed_strict_exhausted: bool,
+    used_strict: bool,
     samples: usize,
     poles: usize,
     largest_grid: usize,
@@ -184,25 +222,88 @@ struct CurveFit {
     relaxed: bool,
 }
 
-/// A curve fit to run ahead.
+/// A surface or curve approximation request to execute ahead of emission.
 #[derive(Clone, Copy)]
-enum CurveRequest<'c> {
-    ExactIntersection(&'c str),
-    Sampled(&'c str),
+pub enum AheadRequest<'a> {
+    /// A procedural surface to sample as a B-spline carrier.
+    Surface(&'a str),
+    /// An intersection curve chart to fit against its exact supports.
+    ExactIntersection(&'a str),
+    /// A procedural curve to sample as a B-spline carrier.
+    Sampled(&'a str),
+}
+
+/// Kind of precomputed [`Approximator`] entry consumed during parallel emission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AheadKind {
+    /// A precomputed procedural surface approximation.
+    Surface,
+    /// A precomputed exact surface-surface intersection curve.
+    ExactIntersection,
+    /// A precomputed sampled procedural curve.
+    SampledCurve,
+}
+
+/// Result of a read-only [`Approximator::peek_surface`] lookup.
+pub enum SurfacePeek<'a> {
+    /// Already known to fail or the evaluation budget is spent.
+    Failed,
+    /// Precomputed ahead; `None` inside means fitting returned no surface.
+    Ahead(Option<&'a NurbsSurface>),
+    /// Not precomputed ahead; caller must fall back to serial mutation.
+    Miss,
+}
+
+/// Result of a read-only [`Approximator::peek_exact_intersection`] lookup.
+pub enum ExactCurvePeek<'a> {
+    /// Already resolved and cached by an earlier call.
+    Cached(Option<&'a SolvedCurveGeometry>),
+    /// Precomputed ahead; `None` inside means fitting returned no curve.
+    Ahead(Option<&'a SolvedCurveGeometry>),
+    /// Not an eligible degree-one intersection chart; serial call would return `None` with zero budget.
+    NotApplicable,
+    /// Eligible intersection chart not precomputed ahead; caller must fall back to serial mutation.
+    Miss,
+}
+
+/// Result of a read-only [`Approximator::peek_sampled_curve`] lookup.
+pub enum SampledCurvePeek<'a> {
+    /// Already resolved and cached by an earlier call.
+    Cached(Option<&'a SolvedCurveGeometry>),
+    /// Precomputed ahead; `None` inside means sampling returned no curve.
+    Ahead(Option<&'a SolvedCurveGeometry>),
+    /// Not precomputed ahead; caller must fall back to serial mutation.
+    Miss,
+}
+
+/// Outcome of atomically committing a parallel chunk's precomputed approximations and context fork.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BatchCommitOutcome {
+    /// All precomputed approximations and the chunk fork committed cleanly.
+    Committed,
+    /// An approximation budget differed from the precomputed fit; fall back to serial for this chunk.
+    ApproximatorMismatch,
+    /// The `DecodeContext` refused a fork; fall back to serial from this chunk onward.
+    ContextRefused,
+}
+
+enum AheadResult {
+    Surface(Option<AheadFit<Option<SurfaceFit>>>),
+    Curve(Option<AheadFit<Option<CurveFit>>>),
 }
 
 /// What the fits run ahead draw on together. The fits are items in the order they are expected
-/// to be asked for, and an item may spend the work that the export had left when they started
-/// less what the items before it spent, as it would when asked for in that order. A fit draws
-/// its point evaluations as it makes them and its poles once it is done, and the fits together
-/// make no more point evaluations, and hold no more poles, than the export had left.
+/// to be asked for, and an item may spend the work, point evaluations, and poles that the export
+/// had left when they started less what the items before it spent, as it would when asked for in
+/// that order.
 struct AheadPools {
     /// The work of each counter, in the order of [`FitEvaluation::counters`].
     work: [PrefixSums; 3],
-    samples: AtomicUsize,
-    poles: AtomicUsize,
+    samples: PrefixSums,
+    poles: PrefixSums,
     /// The export's work and budgets when the fits started, which each fit is allowed.
     start_work: [usize; 3],
+    strict_initially_exhausted: bool,
     start: FitBudget,
 }
 
@@ -211,10 +312,25 @@ struct AheadPools {
 struct PrefixSums(Vec<AtomicUsize>);
 
 impl PrefixSums {
+    fn new(items: usize) -> Self {
+        Self((0..items).map(|_| AtomicUsize::new(0)).collect())
+    }
+
     fn add(&self, item: usize, work: usize) {
         let mut node = item + 1;
         while let Some(counter) = self.0.get(node - 1) {
             counter.fetch_add(work, Ordering::Relaxed);
+            node += lowest_bit(node);
+        }
+    }
+
+    fn sub(&self, item: usize, work: usize) {
+        if work == 0 {
+            return;
+        }
+        let mut node = item + 1;
+        while let Some(counter) = self.0.get(node - 1) {
+            counter.fetch_sub(work, Ordering::Relaxed);
             node += lowest_bit(node);
         }
     }
@@ -236,27 +352,30 @@ fn lowest_bit(node: usize) -> usize {
     1 << node.trailing_zeros()
 }
 
-/// Takes `amount` from `pool`, or nothing where it holds less.
-fn draw(pool: &AtomicUsize, amount: usize) -> bool {
-    let mut left = pool.load(Ordering::Relaxed);
-    while let Some(next) = left.checked_sub(amount) {
-        match pool.compare_exchange_weak(left, next, Ordering::Relaxed, Ordering::Relaxed) {
-            Ok(_) => return true,
-            Err(actual) => left = actual,
-        }
-    }
-    false
-}
-
 impl AheadPools {
-    fn new(items: usize, work: [usize; 3], budget: FitBudget) -> Self {
+    fn new(
+        items: usize,
+        work: [usize; 3],
+        strict_initially_exhausted: bool,
+        budget: FitBudget,
+    ) -> Self {
         Self {
-            work: [(); 3].map(|()| PrefixSums((0..items).map(|_| AtomicUsize::new(0)).collect())),
-            samples: AtomicUsize::new(budget.samples),
-            poles: AtomicUsize::new(budget.poles),
+            work: [(); 3].map(|()| PrefixSums::new(items)),
+            samples: PrefixSums::new(items),
+            poles: PrefixSums::new(items),
             start_work: work,
+            strict_initially_exhausted,
             start: FitBudget::new(budget.samples, budget.poles),
         }
+    }
+
+    fn strict_pre_exhausted(&self, item: usize) -> bool {
+        self.strict_initially_exhausted
+            || (self.start_work[2] > 0
+                && item > 0
+                && self.work[2]
+                    .through(item - 1)
+                    .is_none_or(|spent| spent >= self.start_work[2]))
     }
 
     /// Runs `fit`, item `item`, on `context`. `None` where a pool, a budget or a refusal cut
@@ -265,54 +384,109 @@ impl AheadPools {
         &self,
         context: &DecodeContext<'_>,
         item: usize,
-        relaxed: impl FnOnce(&T) -> bool,
-        fit: impl FnOnce(&FitEvaluation<'_>, &mut FitBudget) -> T,
+        required_work_counter: usize,
+        mut relaxed: impl FnMut(&T) -> bool,
+        mut fit: impl FnMut(&FitEvaluation<'_>, &mut FitBudget) -> T,
     ) -> Option<AheadFit<T>> {
         let (work, start) = (self.start_work, self.start);
-        let spent = (0..3).filter(|&counter| work[counter] > 0).all(|counter| {
-            self.work[counter]
+        if work[required_work_counter] == 0
+            || self.work[required_work_counter]
                 .through(item)
-                .is_none_or(|spent| spent >= work[counter])
-        });
-        if spent {
+                .is_none_or(|spent| spent >= work[required_work_counter])
+            || self
+                .samples
+                .through(item)
+                .is_none_or(|spent| spent >= start.samples)
+            || self
+                .poles
+                .through(item)
+                .is_none_or(|spent| spent >= start.poles)
+        {
             return None;
         }
-        let evaluation = FitEvaluation {
-            context,
-            work: WorkBudget::new(work[0]),
-            exact_curve_work: WorkBudget::new(work[1]),
-            strict_curve_work: WorkBudget::new(work[2]),
-            refusal: Cell::new(None),
-            ahead: Some(Drawn {
-                pools: self,
-                item,
-                work: Default::default(),
-                interrupted: Cell::new(false),
-            }),
-        };
-        let mut budget = start;
-        let fit = fit(&evaluation, &mut budget);
-        evaluation.settle(0);
-        let poles = start.poles - budget.poles;
-        let whole = !budget.samples_ran_out
-            && budget.largest_grid <= start.poles
-            && evaluation.refusal.get().is_none()
-            && !evaluation.work.exhausted()
-            && !evaluation.exact_curve_work.exhausted()
-            && !evaluation
-                .ahead
-                .as_ref()
-                .is_some_and(|draw| draw.interrupted.get())
-            && (!evaluation.strict_curve_work.exhausted() || relaxed(&fit))
-            && draw(&self.poles, poles);
-        whole.then(|| AheadFit {
-            fit,
-            work: evaluation.counters().map(WorkBudget::consumed),
-            strict_exhausted: evaluation.strict_curve_work.exhausted(),
-            samples: start.samples - budget.samples,
-            poles,
-            largest_grid: budget.largest_grid,
-        })
+        let mut assumed_strict_exhausted =
+            required_work_counter == 1 && self.strict_pre_exhausted(item);
+        loop {
+            let strict_curve_work = if assumed_strict_exhausted {
+                let budget = WorkBudget::new(0);
+                budget.exhaust();
+                budget
+            } else {
+                WorkBudget::new(work[2])
+            };
+            let evaluation = FitEvaluation {
+                context,
+                work: WorkBudget::new(work[0]),
+                exact_curve_work: WorkBudget::new(work[1]),
+                strict_curve_work,
+                refusal: Cell::new(None),
+                ahead: Some(Drawn {
+                    pools: self,
+                    item,
+                    work: Default::default(),
+                    exhausted_by_settle: Default::default(),
+                    samples: Cell::new(0),
+                    strict_interrupted: Cell::new(false),
+                    hard_interrupted: Cell::new(false),
+                    used_strict: Cell::new(false),
+                }),
+            };
+            let mut budget = start;
+            let fitted = fit(&evaluation, &mut budget);
+            evaluation.settle(0);
+            let drawn = evaluation.ahead.as_ref()?;
+            let drawn_samples = start.samples - budget.samples;
+            if !assumed_strict_exhausted
+                && drawn.strict_interrupted.get()
+                && !drawn.hard_interrupted.get()
+                && !budget.samples_ran_out
+                && evaluation.refusal.get().is_none()
+                && !evaluation.work.exhausted()
+                && !evaluation.exact_curve_work.exhausted()
+            {
+                self.samples.sub(item, drawn.samples.replace(0));
+                if self.strict_pre_exhausted(item) {
+                    for (sums, drawn_work) in self.work.iter().zip(&drawn.work) {
+                        sums.sub(item, drawn_work.replace(0));
+                    }
+                    assumed_strict_exhausted = true;
+                    continue;
+                }
+                return None;
+            }
+            let poles = start.poles - budget.poles;
+            let whole = !budget.samples_ran_out
+                && budget.largest_grid <= start.poles
+                && evaluation.refusal.get().is_none()
+                && !evaluation.work.exhausted()
+                && !evaluation.exact_curve_work.exhausted()
+                && !drawn.hard_interrupted.get()
+                && (assumed_strict_exhausted
+                    || (!drawn.strict_interrupted.get()
+                        && (!evaluation.strict_curve_work.exhausted() || relaxed(&fitted))));
+            if !whole {
+                return None;
+            }
+            self.poles.add(item, poles);
+            if self
+                .poles
+                .through(item)
+                .is_none_or(|total| total > start.poles)
+            {
+                self.poles.sub(item, poles);
+                return None;
+            }
+            return Some(AheadFit {
+                fit: fitted,
+                work: evaluation.counters().map(WorkBudget::consumed),
+                strict_exhausted: evaluation.strict_curve_work.exhausted(),
+                assumed_strict_exhausted,
+                used_strict: drawn.used_strict.get(),
+                samples: drawn_samples,
+                poles,
+                largest_grid: budget.largest_grid,
+            });
+        }
     }
 }
 
@@ -340,8 +514,8 @@ struct CurveEdges<'a> {
 }
 
 impl CurveEdges<'_> {
-    fn get(&self, curve: &CurveId) -> &[&Edge] {
-        let by_curve = self.by_curve.get_or_init(|| {
+    fn warm(&self) -> &HashMap<&CurveId, Vec<&Edge>, FastBuildHasher> {
+        self.by_curve.get_or_init(|| {
             let mut groups = HashMap::<_, Vec<_>, FastBuildHasher>::default();
             for edge in self.edges {
                 if let Some(curve) = edge.curve() {
@@ -349,8 +523,11 @@ impl CurveEdges<'_> {
                 }
             }
             groups
-        });
-        by_curve.get(curve).map_or(&[], Vec::as_slice)
+        })
+    }
+
+    fn get(&self, curve: &CurveId) -> &[&Edge] {
+        self.warm().get(curve).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -497,47 +674,18 @@ impl<'a> Approximator<'a> {
     /// only through whether they run out, so what is written does not depend on which fits ran
     /// ahead, nor on the number of workers.
     pub fn fit_ahead(&mut self, surfaces: &[&str]) {
-        let ir = self.ir;
-        let index = &*self
-            .index
-            .get_or_insert_with(|| ModelIndex::new_model_only(ir));
-        let mut seen = HashSet::new();
-        let surfaces: Vec<&str> = surfaces
+        self.fit_ahead_with_workers(surfaces, cadmpeg_core::parallelism::parallelism());
+    }
+
+    /// Fits `surfaces`, in the order they are expected to be asked for, on up to `workers`
+    /// worker threads.
+    pub fn fit_ahead_with_workers(&mut self, surfaces: &[&str], workers: usize) {
+        let requests: Vec<AheadRequest<'_>> = surfaces
             .iter()
             .copied()
-            .filter(|surface| {
-                !self.failed_surfaces.contains(*surface)
-                    && !self.ahead.contains_key(*surface)
-                    && seen.insert(*surface)
-            })
+            .map(AheadRequest::Surface)
             .collect();
-        let pools = AheadPools::new(
-            surfaces.len(),
-            // A surface fit draws on neither curve counter; a charge to one cuts the fit short.
-            [self.evaluation.work.remaining(), 0, 0],
-            self.budget,
-        );
-        let items: Vec<(usize, &str)> = surfaces.iter().copied().enumerate().collect();
-        let workers = cadmpeg_core::parallelism::parallelism();
-        let (faces, edges) = (&self.faces, &self.edges);
-        let forks =
-            self.evaluation
-                .context
-                .fork_each(workers, &items, |context, &(item, surface)| {
-                    Some(pools.run(
-                        context,
-                        item,
-                        |_| false,
-                        |evaluation, budget| {
-                            crate::eval::with_section_memo(|| {
-                                fit_surface(ir, index, faces, edges, evaluation, budget, surface)
-                            })
-                        },
-                    ))
-                });
-        for (surface, forked) in surfaces.into_iter().zip(forks) {
-            self.ahead.insert(surface.to_owned(), forked);
-        }
+        self.fit_requests_ahead_with_workers(&requests, workers);
     }
 
     /// Fits the exact intersections `exact` and the sampled carriers `sampled`, each in the
@@ -552,80 +700,162 @@ impl<'a> Approximator<'a> {
         );
     }
 
-    fn fit_curves_ahead_with_workers(&mut self, exact: &[&str], sampled: &[&str], workers: usize) {
+    /// Fits the exact intersections `exact` and the sampled carriers `sampled`, each in the
+    /// order it is expected to be asked for, on up to `workers` worker threads.
+    pub fn fit_curves_ahead_with_workers(
+        &mut self,
+        exact: &[&str],
+        sampled: &[&str],
+        workers: usize,
+    ) {
+        let requests: Vec<AheadRequest<'_>> = exact
+            .iter()
+            .copied()
+            .map(AheadRequest::ExactIntersection)
+            .chain(sampled.iter().copied().map(AheadRequest::Sampled))
+            .collect();
+        self.fit_requests_ahead_with_workers(&requests, workers);
+    }
+
+    /// Fits `requests`, in the order they are expected to be asked for, on up to `workers`
+    /// worker threads without wave barriers, sharing [`AheadPools`] prefix budgets.
+    pub fn fit_requests_ahead_with_workers(
+        &mut self,
+        requests: &[AheadRequest<'_>],
+        workers: usize,
+    ) {
         let ir = self.ir;
         let index = &*self
             .index
             .get_or_insert_with(|| ModelIndex::new_model_only(ir));
-        let mut seen = HashSet::new();
-        let exact = exact
+        index.warm_geometry();
+        index.warm_procedural();
+        self.edges.warm();
+        if workers < 2 || self.evaluation.context.resource_refusal().is_some() {
+            return;
+        }
+        let rem_work = self.evaluation.counters().map(WorkBudget::remaining);
+        if self.budget.samples == 0
+            || self.budget.poles == 0
+            || (rem_work[0] == 0 && rem_work[1] == 0)
+        {
+            return;
+        }
+        let mut seen_surfaces = HashSet::new();
+        let mut seen_exact = HashSet::new();
+        let mut seen_sampled = HashSet::new();
+        let filtered: Vec<AheadRequest<'_>> = requests
             .iter()
             .copied()
-            .filter(|curve| {
-                !self.exact_intersections.contains_key(*curve)
-                    && !self.exact_ahead.contains_key(*curve)
-                    && exact_intersection_chart(index, curve).is_some()
-                    && seen.insert(*curve)
+            .filter(|request| match *request {
+                AheadRequest::Surface(surface) => {
+                    rem_work[0] > 0
+                        && !self.failed_surfaces.contains(surface)
+                        && !self.ahead.contains_key(surface)
+                        && seen_surfaces.insert(surface)
+                }
+                AheadRequest::ExactIntersection(curve) => {
+                    rem_work[1] > 0
+                        && !self.exact_intersections.contains_key(curve)
+                        && !self.exact_ahead.contains_key(curve)
+                        && exact_intersection_chart(index, curve).is_some()
+                        && seen_exact.insert(curve)
+                }
+                AheadRequest::Sampled(curve) => {
+                    rem_work[0] > 0
+                        && !self.curves.contains_key(curve)
+                        && !self.sampled_ahead.contains_key(curve)
+                        && index
+                            .procedural_curves_for_curve(curve, StandardIndex)
+                            .and_then(|constructions| constructions.first())
+                            .is_some_and(|procedural| {
+                                !matches!(
+                                    procedural.definition(),
+                                    ProceduralCurveDefinition::Helix(_)
+                                )
+                            })
+                        && seen_sampled.insert(curve)
+                }
             })
-            .map(CurveRequest::ExactIntersection);
-        let mut seen = HashSet::new();
-        let sampled = sampled
-            .iter()
-            .copied()
-            .filter(|curve| {
-                !self.curves.contains_key(*curve)
-                    && !self.sampled_ahead.contains_key(*curve)
-                    && index
-                        .procedural_curves_for_curve(curve, StandardIndex)
-                        .and_then(|constructions| constructions.first())
-                        .is_some_and(|procedural| {
-                            !matches!(procedural.definition(), ProceduralCurveDefinition::Helix(_))
-                        })
-                    && seen.insert(*curve)
-            })
-            .map(CurveRequest::Sampled);
-        let requests: Vec<CurveRequest<'_>> = exact.chain(sampled).collect();
+            .collect();
+        if filtered.len() < 2 {
+            return;
+        }
         let pools = AheadPools::new(
-            requests.len(),
-            self.evaluation.counters().map(WorkBudget::remaining),
+            filtered.len(),
+            rem_work,
+            self.evaluation.strict_curve_work.exhausted(),
             self.budget,
         );
-        let items: Vec<(usize, CurveRequest<'_>)> = requests.iter().copied().enumerate().collect();
-        let edges = &self.edges;
+        let (faces, edges) = (&self.faces, &self.edges);
+        let items: Vec<(usize, AheadRequest<'_>)> = filtered.iter().copied().enumerate().collect();
         let forks =
             self.evaluation
                 .context
-                .fork_each(workers, &items, |context, &(item, request)| {
-                    Some(pools.run(
+                .fork_each(workers, &items, |context, &(item, request)| match request {
+                    AheadRequest::Surface(surface) => Some(AheadResult::Surface(pools.run(
                         context,
                         item,
+                        0,
+                        |_| false,
+                        |evaluation, budget| {
+                            crate::eval::with_section_memo(|| {
+                                fit_surface(ir, index, faces, edges, evaluation, budget, surface)
+                            })
+                        },
+                    ))),
+                    AheadRequest::ExactIntersection(curve) => Some(AheadResult::Curve(pools.run(
+                        context,
+                        item,
+                        1,
                         |fit: &Option<CurveFit>| fit.as_ref().is_some_and(|fit| fit.relaxed),
                         |evaluation, budget| {
-                            match request {
-                                CurveRequest::ExactIntersection(curve) => fit_exact_intersection(
-                                    ir, index, edges, evaluation, budget, curve,
-                                ),
-                                // A sampled curve may read the same rolling-ball
-                                // section repeatedly. Each read spends work on
-                                // the export's shared sampling allowance.
-                                CurveRequest::Sampled(curve) => sample_curve(
-                                    ir, index, edges, evaluation, budget, curve,
-                                )
-                                .map(|curve| CurveFit {
+                            fit_exact_intersection(ir, index, edges, evaluation, budget, curve)
+                        },
+                    ))),
+                    AheadRequest::Sampled(curve) => Some(AheadResult::Curve(pools.run(
+                        context,
+                        item,
+                        0,
+                        |fit: &Option<CurveFit>| fit.as_ref().is_some_and(|fit| fit.relaxed),
+                        |evaluation, budget| {
+                            sample_curve(ir, index, edges, evaluation, budget, curve).map(|curve| {
+                                CurveFit {
                                     curve,
                                     relaxed: false,
-                                }),
-                            }
+                                }
+                            })
                         },
-                    ))
+                    ))),
                 });
-        for (request, forked) in requests.into_iter().zip(forks) {
+        for (request, forked) in filtered.into_iter().zip(forks) {
             match request {
-                CurveRequest::ExactIntersection(curve) => {
-                    self.exact_ahead.insert(curve.to_owned(), forked);
+                AheadRequest::Surface(surface) => {
+                    let forked = forked.map(|result| match result {
+                        AheadResult::Surface(value) => value,
+                        AheadResult::Curve(_) => None,
+                    });
+                    if forked.value.is_some() {
+                        self.ahead.insert(surface.to_owned(), forked);
+                    }
                 }
-                CurveRequest::Sampled(curve) => {
-                    self.sampled_ahead.insert(curve.to_owned(), forked);
+                AheadRequest::ExactIntersection(curve) => {
+                    let forked = forked.map(|result| match result {
+                        AheadResult::Curve(value) => value,
+                        AheadResult::Surface(_) => None,
+                    });
+                    if forked.value.is_some() {
+                        self.exact_ahead.insert(curve.to_owned(), forked);
+                    }
+                }
+                AheadRequest::Sampled(curve) => {
+                    let forked = forked.map(|result| match result {
+                        AheadResult::Curve(value) => value,
+                        AheadResult::Surface(_) => None,
+                    });
+                    if forked.value.is_some() {
+                        self.sampled_ahead.insert(curve.to_owned(), forked);
+                    }
                 }
             }
         }
@@ -636,17 +866,20 @@ impl<'a> Approximator<'a> {
     fn take<T>(&mut self, forked: Forked<Option<AheadFit<T>>>) -> Option<AheadFit<T>> {
         let ahead = forked.value.as_ref()?;
         let counters = self.evaluation.counters();
-        // A fit that drew nothing on a curve counter runs the same on a spent one.
-        let affordable =
-            counters
-                .iter()
-                .zip(ahead.work)
-                .enumerate()
-                .all(|(at, (counter, work))| {
-                    (at > 0 && work == 0) || (!counter.exhausted() && work <= counter.remaining())
-                })
-                && ahead.samples <= self.budget.samples
-                && ahead.largest_grid <= self.budget.poles;
+        let strict_matches = if ahead.assumed_strict_exhausted {
+            counters[2].exhausted()
+        } else if ahead.used_strict || ahead.strict_exhausted || ahead.work[2] > 0 {
+            !counters[2].exhausted()
+        } else {
+            true
+        };
+        // A fit that drew nothing on a counter runs the same on a spent one.
+        let affordable = strict_matches
+            && counters.iter().zip(ahead.work).all(|(counter, work)| {
+                work == 0 || (!counter.exhausted() && work <= counter.remaining())
+            })
+            && ahead.samples <= self.budget.samples
+            && ahead.largest_grid <= self.budget.poles;
         if !affordable || !self.evaluation.context.commit_fork(&forked) {
             return None;
         }
@@ -841,6 +1074,26 @@ impl Approximator<'_> {
             .map(SolvedCurveGeometry::Nurbs)
     }
 
+    /// Fit a carrier with the edge's residual limit in model length units.
+    pub fn curve_with_residual_limit(
+        &mut self,
+        curve: &str,
+        tolerance: crate::scalar::PositiveLength,
+    ) -> Option<SolvedCurveGeometry> {
+        let ir = self.ir;
+        let index = &*self
+            .index
+            .get_or_insert_with(|| ModelIndex::new_model_only(ir));
+        sample_curve_with_limit(
+            index,
+            &self.edges,
+            &self.evaluation,
+            &mut self.budget,
+            curve,
+            tolerance.get(),
+        )
+    }
+
     /// A sampled B-spline carrier for a procedural curve, sampled once.
     pub fn curve(&mut self, curve: &str) -> Option<SolvedCurveGeometry> {
         if let Some(sampled) = self.curves.get(curve) {
@@ -869,6 +1122,282 @@ impl Approximator<'_> {
         };
         self.curves.insert(curve.to_owned(), sampled.clone());
         sampled
+    }
+}
+
+/// Read-only `Sync` view of precomputed [`Approximator`] fits for parallel emission.
+#[derive(Clone, Copy)]
+pub struct ApproximatorView<'view, 'ir> {
+    index: Option<&'view ModelIndex<'ir>>,
+    edges: &'view CurveEdges<'ir>,
+    surface_work_spent: bool,
+    failed_surfaces: &'view HashSet<String>,
+    ahead: &'view HashMap<String, Forked<Option<AheadFit<Option<SurfaceFit>>>>>,
+    exact_ahead: &'view HashMap<String, Forked<Option<AheadFit<Option<CurveFit>>>>>,
+    sampled_ahead: &'view HashMap<String, Forked<Option<AheadFit<Option<CurveFit>>>>>,
+    exact_intersections: &'view HashMap<String, Option<SolvedCurveGeometry>>,
+    curves: &'view HashMap<String, Option<SolvedCurveGeometry>>,
+}
+
+impl<'view> ApproximatorView<'view, '_> {
+    /// Read-only check for a precomputed surface approximation.
+    pub fn peek_surface(&self, surface: &str) -> SurfacePeek<'view> {
+        if self.surface_work_spent || self.failed_surfaces.contains(surface) {
+            return SurfacePeek::Failed;
+        }
+        match self.ahead.get(surface) {
+            Some(forked) => match forked.value.as_ref() {
+                Some(ahead) => SurfacePeek::Ahead(ahead.fit.as_ref().map(|fit| &fit.surface)),
+                None => SurfacePeek::Miss,
+            },
+            None => SurfacePeek::Miss,
+        }
+    }
+
+    /// Read-only check for a precomputed exact intersection curve.
+    pub fn peek_exact_intersection(&self, curve: &str) -> ExactCurvePeek<'view> {
+        if let Some(cached) = self.exact_intersections.get(curve) {
+            return ExactCurvePeek::Cached(cached.as_ref());
+        }
+        if let Some(forked) = self.exact_ahead.get(curve) {
+            return match forked.value.as_ref() {
+                Some(ahead) => ExactCurvePeek::Ahead(ahead.fit.as_ref().map(|fit| &fit.curve)),
+                None => ExactCurvePeek::Miss,
+            };
+        }
+        let Some(index) = self.index else {
+            return ExactCurvePeek::Miss;
+        };
+        if exact_intersection_chart(index, curve).is_none() {
+            ExactCurvePeek::NotApplicable
+        } else {
+            ExactCurvePeek::Miss
+        }
+    }
+
+    /// Read-only check for a precomputed sampled procedural curve.
+    pub fn peek_sampled_curve(&self, curve: &str) -> SampledCurvePeek<'view> {
+        if let Some(cached) = self.curves.get(curve) {
+            return SampledCurvePeek::Cached(cached.as_ref());
+        }
+        match self.sampled_ahead.get(curve) {
+            Some(forked) => match forked.value.as_ref() {
+                Some(ahead) => SampledCurvePeek::Ahead(ahead.fit.as_ref().map(|fit| &fit.curve)),
+                None => SampledCurvePeek::Miss,
+            },
+            None => SampledCurvePeek::Miss,
+        }
+    }
+
+    /// Read-only equivalent of [`Approximator::chart_on_edge_vertices`] using the index
+    /// initialized by [`Approximator::fit_requests_ahead_with_workers`].
+    pub fn chart_on_edge_vertices_ro(&self, curve: &str) -> Option<SolvedCurveGeometry> {
+        let index = self.index?;
+        let (owner, chart, cache) = exact_intersection_chart(index, curve)?;
+        chart_ending_on_edge_vertices(index, self.edges.get(owner), chart, cache)
+            .map(SolvedCurveGeometry::Nurbs)
+    }
+}
+
+impl<'ir> Approximator<'ir> {
+    /// Returns a `Sync` read-only view of precomputed fits for parallel region emission.
+    pub fn ahead_view(&self) -> ApproximatorView<'_, 'ir> {
+        ApproximatorView {
+            index: self.index.as_ref(),
+            edges: &self.edges,
+            surface_work_spent: self.evaluation.work.exhausted()
+                && self.evaluation.context.resource_refusal().is_none(),
+            failed_surfaces: &self.failed_surfaces,
+            ahead: &self.ahead,
+            exact_ahead: &self.exact_ahead,
+            sampled_ahead: &self.sampled_ahead,
+            exact_intersections: &self.exact_intersections,
+            curves: &self.curves,
+        }
+    }
+
+    /// Read-only check for a precomputed surface approximation.
+    pub fn peek_surface(&self, surface: &str) -> SurfacePeek<'_> {
+        self.ahead_view().peek_surface(surface)
+    }
+
+    /// Read-only check for a precomputed exact intersection curve.
+    pub fn peek_exact_intersection(&self, curve: &str) -> ExactCurvePeek<'_> {
+        self.ahead_view().peek_exact_intersection(curve)
+    }
+
+    /// Read-only check for a precomputed sampled procedural curve.
+    pub fn peek_sampled_curve(&self, curve: &str) -> SampledCurvePeek<'_> {
+        self.ahead_view().peek_sampled_curve(curve)
+    }
+
+    /// Read-only equivalent of [`Self::chart_on_edge_vertices`] using the index initialized by
+    /// [`Self::fit_requests_ahead_with_workers`].
+    pub fn chart_on_edge_vertices_ro(&self, curve: &str) -> Option<SolvedCurveGeometry> {
+        self.ahead_view().chart_on_edge_vertices_ro(curve)
+    }
+
+    /// Atomically verifies and commits a chunk's precomputed approximation hits (in exact call
+    /// order) together with `chunk_fork`. On failure, neither `self` nor the context is mutated.
+    pub fn commit_ahead_batch_with_chunk<T>(
+        &mut self,
+        items: &[(AheadKind, &str)],
+        chunk_fork: &Forked<T>,
+    ) -> BatchCommitOutcome {
+        fn check_entry<U>(
+            forked: Option<&Forked<Option<AheadFit<U>>>>,
+            trial: &DecodeContext<'_>,
+            rem_work: &mut [Option<usize>; 3],
+            rem_samples: &mut usize,
+            rem_poles: &mut usize,
+        ) -> BatchCommitOutcome {
+            let Some(forked) = forked else {
+                return BatchCommitOutcome::ApproximatorMismatch;
+            };
+            let Some(ahead) = forked.value.as_ref() else {
+                return BatchCommitOutcome::ApproximatorMismatch;
+            };
+            let strict_matches = if ahead.assumed_strict_exhausted {
+                rem_work[2].is_none()
+            } else if ahead.used_strict || ahead.strict_exhausted || ahead.work[2] > 0 {
+                rem_work[2].is_some()
+            } else {
+                true
+            };
+            if !strict_matches {
+                return BatchCommitOutcome::ApproximatorMismatch;
+            }
+            for (rem_slot, &work) in rem_work.iter_mut().zip(&ahead.work) {
+                if work > 0 {
+                    let Some(rem) = *rem_slot else {
+                        return BatchCommitOutcome::ApproximatorMismatch;
+                    };
+                    if work > rem {
+                        return BatchCommitOutcome::ApproximatorMismatch;
+                    }
+                    *rem_slot = Some(rem - work);
+                }
+            }
+            if ahead.strict_exhausted {
+                rem_work[2] = None;
+            }
+            if ahead.samples > *rem_samples || ahead.largest_grid > *rem_poles {
+                return BatchCommitOutcome::ApproximatorMismatch;
+            }
+            *rem_samples -= ahead.samples;
+            *rem_poles -= ahead.poles;
+            if !trial.commit_fork(forked) {
+                return BatchCommitOutcome::ContextRefused;
+            }
+            BatchCommitOutcome::Committed
+        }
+
+        if items.is_empty() {
+            return if self.evaluation.context.commit_fork(chunk_fork) {
+                BatchCommitOutcome::Committed
+            } else {
+                BatchCommitOutcome::ContextRefused
+            };
+        }
+
+        let surface_spent = self.evaluation.work.exhausted()
+            && self.evaluation.context.resource_refusal().is_none();
+        let counters = self.evaluation.counters();
+        let mut rem_work =
+            counters.map(|counter| (!counter.exhausted()).then(|| counter.remaining()));
+        let mut rem_samples = self.budget.samples;
+        let mut rem_poles = self.budget.poles;
+        let arena = DecodeArena::new();
+        let trial = self.evaluation.context.checkpoint().resume(&arena);
+
+        let mut seen = HashSet::new();
+        for &(kind, key) in items {
+            if !seen.insert((kind, key)) {
+                return BatchCommitOutcome::ApproximatorMismatch;
+            }
+            if matches!(kind, AheadKind::Surface)
+                && (surface_spent || self.failed_surfaces.contains(key))
+            {
+                return BatchCommitOutcome::ApproximatorMismatch;
+            }
+            let outcome = match kind {
+                AheadKind::Surface => check_entry(
+                    self.ahead.get(key),
+                    &trial,
+                    &mut rem_work,
+                    &mut rem_samples,
+                    &mut rem_poles,
+                ),
+                AheadKind::ExactIntersection => check_entry(
+                    self.exact_ahead.get(key),
+                    &trial,
+                    &mut rem_work,
+                    &mut rem_samples,
+                    &mut rem_poles,
+                ),
+                AheadKind::SampledCurve => check_entry(
+                    self.sampled_ahead.get(key),
+                    &trial,
+                    &mut rem_work,
+                    &mut rem_samples,
+                    &mut rem_poles,
+                ),
+            };
+            if outcome != BatchCommitOutcome::Committed {
+                return outcome;
+            }
+        }
+        if !trial.commit_fork(chunk_fork) {
+            return BatchCommitOutcome::ContextRefused;
+        }
+
+        for &(kind, key) in items {
+            match kind {
+                AheadKind::Surface => {
+                    let Some(ahead) = self.ahead.remove(key).and_then(|forked| self.take(forked))
+                    else {
+                        debug_assert!(false, "verified ahead surface must commit");
+                        return BatchCommitOutcome::ApproximatorMismatch;
+                    };
+                    if let Some(fit) = ahead.fit {
+                        self.free_form_blends += usize::from(fit.free_form_blend);
+                        self.analytic_blends += usize::from(fit.analytic_blend);
+                    } else {
+                        self.failed_surfaces.insert(key.to_owned());
+                    }
+                }
+                AheadKind::ExactIntersection => {
+                    let Some(ahead) = self
+                        .exact_ahead
+                        .remove(key)
+                        .and_then(|forked| self.take(forked))
+                    else {
+                        debug_assert!(false, "verified ahead exact intersection must commit");
+                        return BatchCommitOutcome::ApproximatorMismatch;
+                    };
+                    let fitted = ahead.fit.map(|fit| {
+                        self.free_form_curves += usize::from(fit.relaxed);
+                        fit.curve
+                    });
+                    self.exact_intersections.insert(key.to_owned(), fitted);
+                }
+                AheadKind::SampledCurve => {
+                    let Some(ahead) = self
+                        .sampled_ahead
+                        .remove(key)
+                        .and_then(|forked| self.take(forked))
+                    else {
+                        debug_assert!(false, "verified ahead sampled curve must commit");
+                        return BatchCommitOutcome::ApproximatorMismatch;
+                    };
+                    let sampled = ahead.fit.map(|fit| fit.curve);
+                    self.curves.insert(key.to_owned(), sampled);
+                }
+            }
+        }
+        let committed = self.evaluation.context.commit_fork(chunk_fork);
+        debug_assert!(committed, "verified chunk fork must commit");
+        BatchCommitOutcome::Committed
     }
 }
 
@@ -925,7 +1454,7 @@ fn fit_exact_intersection(
     // free-form limit, which the export states.
     let attempts: &[(f64, &WorkBudget)] = if free_form {
         &[
-            (strict_limit, &evaluation.strict_curve_work),
+            (strict_limit, evaluation.strict_curve_work()),
             (
                 FREE_FORM_BLEND_RESIDUAL.max(strict_limit),
                 &evaluation.exact_curve_work,
@@ -982,6 +1511,11 @@ fn fit_exact_intersection(
                     fit = Some((grid, free_form && attempt > 0));
                     break;
                 }
+                if evaluation.ahead.as_ref().is_some_and(|drawn| {
+                    drawn.strict_interrupted.get() || drawn.hard_interrupted.get()
+                }) {
+                    break;
+                }
             }
             fit
         })
@@ -1016,7 +1550,24 @@ fn sample_curve(
     budget: &mut FitBudget,
     curve: &str,
 ) -> Option<SolvedCurveGeometry> {
-    let tolerance = ir.tolerances.linear.get() * TOLERANCE_FRACTION;
+    sample_curve_with_limit(
+        index,
+        edges,
+        evaluation,
+        budget,
+        curve,
+        ir.tolerances.linear.get() * TOLERANCE_FRACTION,
+    )
+}
+
+fn sample_curve_with_limit(
+    index: &ModelIndex<'_>,
+    edges: &CurveEdges<'_>,
+    evaluation: &FitEvaluation<'_>,
+    budget: &mut FitBudget,
+    curve: &str,
+    tolerance: f64,
+) -> Option<SolvedCurveGeometry> {
     let procedural = index
         .procedural_curves_for_curve(curve, StandardIndex)?
         .first()?;

@@ -222,22 +222,38 @@ fn strings(value: &Json) -> Vec<&str> {
     found
 }
 
-/// Removes the `resolved` cache of every pick that lists a record of
-/// `gone` (§5.8), and reports whether it removed one.
+/// Clears a pick's resolved entities and alias proof, or its candidate
+/// list, if the list names a deleted record (§5.8). Keep the stated reason
+/// for an unresolved pick: fewer surviving candidates prove no resolution.
 pub(super) fn clear_resolved(value: &mut Json, gone: &BTreeSet<String>) -> bool {
+    let stale = |list: &Json| list.is_array() && strings(list).iter().any(|id| gone.contains(*id));
     let mut changed = false;
     let mut stack = vec![value];
     while let Some(node) = stack.pop() {
         match node {
             Json::Array(items) => stack.extend(items.iter_mut()),
             Json::Object(object) => {
-                let stale = object.contains_key("target")
-                    && object.get("resolved").is_some_and(|resolved| {
-                        resolved.is_array() && strings(resolved).iter().any(|id| gone.contains(*id))
-                    });
-                if stale {
-                    object.remove("resolved");
-                    changed = true;
+                if object.contains_key("target") {
+                    if object.get("resolved").is_some_and(stale) {
+                        object.remove("resolved");
+                        if object
+                            .get("resolution")
+                            .is_some_and(|r| unit_arm(r, "alias"))
+                        {
+                            object.remove("resolution");
+                        }
+                        changed = true;
+                    }
+                    if let Some(resolution) =
+                        object.get_mut("resolution").and_then(Json::as_object_mut)
+                    {
+                        if kind(resolution) == Some("unresolved")
+                            && resolution.get("candidates").is_some_and(stale)
+                        {
+                            resolution.remove("candidates");
+                            changed = true;
+                        }
+                    }
                 }
                 stack.extend(object.values_mut());
             }

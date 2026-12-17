@@ -214,12 +214,13 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
             body.losses.push(loss);
         }
 
+        let typed_records = header::add_protocol_attributes(exchange, &mut attributes);
         Self {
             ir,
             matched: primary,
             source_attributes: attributes,
             body,
-            typed_records: Claims::default(),
+            typed_records,
             admitted_ir_entities: 0,
             ctx,
         }
@@ -755,6 +756,20 @@ fn decode_exchange_mode(
                 bytes,
                 Vec::new(),
             ));
+        }
+        if session
+            .ctx
+            .wants_native(crate::dialect::registry_ids::FORMAT)
+        {
+            session
+                .ir
+                .native
+                .namespace_mut(cadmpeg_ir::codec_id!("step"))
+                .set_arena(
+                    session.ctx,
+                    crate::native::LENGTH_UNITS_ARENA,
+                    std::slice::from_ref(&geometry.value.length_unit_record),
+                )?;
         }
         source_fidelity.attach_native_unknown_records(
             &mut session.ir,

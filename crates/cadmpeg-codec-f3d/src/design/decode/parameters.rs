@@ -8,7 +8,6 @@ use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
 use crate::design::decode::body::decode_stream;
 use crate::design::decode::dimension_frames::CompanionBounds;
-use crate::design::decode::sketch::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::design::decode::text::design_record_id;
 use crate::ids::{self, native_stream};
 use crate::layout::design_parameter_comment_discriminated_prefix as comment_prefix;
@@ -28,6 +27,7 @@ use crate::layout::design_parameter_wide_expression_trailer as wide_trailer;
 use crate::layout::indexed_companion_record_prefix as companion_prefix;
 use crate::layout::indexed_design_record_header as indexed_header;
 use crate::layout::typed_reference_companion_prefix as typed_companion;
+use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::records::{
     decal::DesignRecordHeader,
     entity_header::DesignEntityHeader,

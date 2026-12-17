@@ -25,17 +25,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CLIS = [
     Path.home() / ".local" / "bin" / "solidcraft-cli",
-    Path.home() / "Dev" / "solidcraft" / "target" / "ci" / "solidcraft-cli.exe",
     Path("C:/Program Files/SolidCraft/solidcraft-cli.exe"),
 ]
+
+
 def default_cli() -> Path:
-    installed = next((path for path in DEFAULT_CLIS if path.exists()), None)
-    if installed is not None:
-        return installed
     found = shutil.which("solidcraft-cli")
     if found:
         return Path(found)
-    return DEFAULT_CLIS[0]
+    return next((path for path in DEFAULT_CLIS if path.is_file()), DEFAULT_CLIS[0])
+
+
 # The container's block has holes whose volume does not scale with the
 # extent, so its ratio sits a little over 35/20.
 VOLUME_TOLERANCE = 0.1

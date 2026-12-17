@@ -1154,8 +1154,14 @@ pub(super) fn check_edge_endpoint_consistency(
     ctx: &DecodeContext<'_>,
     index: &crate::index::ModelIndex<'_>,
     findings: &mut Vec<Finding>,
+    workers: Option<usize>,
 ) -> Result<(), CodecError> {
-    check_endpoints_on(ctx, index, findings, cadmpeg_core::parallelism())
+    check_endpoints_on(
+        ctx,
+        index,
+        findings,
+        workers.unwrap_or_else(|| cadmpeg_core::parallelism().min(4)),
+    )
 }
 
 fn check_endpoints_on(
@@ -1314,13 +1320,14 @@ pub(super) fn check_pcurve_surface_consistency(
     index: &crate::index::ModelIndex<'_>,
     evaluations: &ModelEvaluationPass,
     findings: &mut Vec<Finding>,
+    workers: Option<usize>,
 ) -> Result<(), CodecError> {
     pcurve_image_comparisons(
         ctx,
         index,
         evaluations,
         &BTreeMap::new(),
-        cadmpeg_core::parallelism(),
+        workers.unwrap_or_else(|| cadmpeg_core::parallelism().min(4)),
         |comparison| {
             if !comparison.agrees {
                 let mismatch = comparison.mismatch;

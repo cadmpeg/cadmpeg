@@ -344,8 +344,11 @@ enum Command {
     /// recognized extension or when writing to standard output.
     /// Edit decodes the whole source, then checks and writes as `convert`
     /// does: the `--reject-*` flags, `--missing-states`,
-    /// `--geometry-findings`, and `--dry-run` act as they do there. The write
-    /// refuses a target that cannot keep the edit.
+    /// `--geometry-findings`, and `--dry-run` act as they do there.
+    /// Check `EDIT` in `cadmpeg formats` before selecting a target.
+    /// `--set` requires `verified_history`. An `evaluated_only` target
+    /// accepts `--config` only if the exported states stay current.
+    /// An `unverified_history` target refuses both.
     #[command(
         display_order = 1,
         group(clap::ArgGroup::new("change").args(["set", "config"]).required(true)),
@@ -359,8 +362,9 @@ enum Command {
         #[command(flatten)]
         write: WriteArgs,
         /// Set a parameter to a value. Repeat the flag for each parameter.
-        /// `PARAM` is an id, one unique id suffix, or one unique parameter
-        /// name. `VALUE` is `true`, `false`, a JSON string, or a number with
+        /// `PARAM` is an ID, unique ID suffix, unique parameter name,
+        /// or unique `owner.name` from `query params`.
+        /// `VALUE` is `true`, `false`, a JSON string, or a number with
         /// an optional unit (`30mm`, `30 mm`, `-3.5 deg`).
         #[arg(
             long,
@@ -385,7 +389,7 @@ enum Command {
         #[command(flatten)]
         listing: ListingArgs,
     },
-    /// List the formats this build reads and writes.
+    /// List read, write, and edit support by format.
     #[command(
         display_order = 8,
         after_help = "Examples:\n  cadmpeg formats\n  cadmpeg formats --json"
@@ -414,9 +418,9 @@ enum Command {
     /// Show what is inside a CAD file.
     ///
     /// Prints the format, container layout, and stored streams.
-    /// `inspect features` lists the native feature kinds of a Fusion file
-    /// under the scan budget. `query features` reads the decoded design,
-    /// configuration state, and dependencies of every format.
+    /// `inspect features` lists native feature kinds when the reader
+    /// provides a bounded scan. Use `query features` for the decoded
+    /// timeline, suppression, and state status.
     ///
     /// Byte tools (hex, find, extract, ...) dump raw bytes. They work on any file.
     ///
@@ -429,7 +433,7 @@ enum Command {
         subcommand_help_heading = "Tools",
         after_help = "Examples:\n  cadmpeg inspect part.sldprt\n  \
                       cadmpeg inspect features corpus/f3d/combine_join_control.f3d\n  \
-                      cadmpeg query features corpus/f3d/timeline_suppressed_rolled.f3d"
+                      cadmpeg query features corpus/freecad_fcstd/fixtures/design_history.FCStd"
     )]
     Inspect(inspect::InspectArgs),
     /// Write a CAD file as CADIR JSON.
@@ -461,7 +465,8 @@ enum Command {
     /// `params`, `features`, `history`, `assembly`, and `dependents` decode a
     /// native CAD file at design depth. `coverage`, `findings`, `losses`, and
     /// `fidelity` read a command report or a decode sidecar. `lowering`
-    /// reads `export.lowering` from a `convert` or `edit` report.
+    /// reads the optional `export.lowering` field of a `convert` or `edit`
+    /// report. An export without this field gives a header and a note.
     #[command(
         display_order = 7,
         subcommand_help_heading = "Views",

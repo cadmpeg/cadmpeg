@@ -446,6 +446,7 @@ fn bounded_pick(
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 

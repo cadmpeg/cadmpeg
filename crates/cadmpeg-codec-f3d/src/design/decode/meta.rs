@@ -4,6 +4,8 @@
 use crate::bytes::lp_utf16_bounded;
 use cadmpeg_core::container::{ContainerEntry, ContainerRole};
 
+use crate::history_records::fast_map::FastMap;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::View;
@@ -276,42 +278,6 @@ fn linked_component_binding(
     Some((component_record_index, context_uuid, uuid_offset))
 }
 
-/// A run of records after a Design `BulkStream`'s last indexed record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct UnindexedRecordRun {
-    /// Offset of the run's first indexed header, where the indexed extent ends.
-    pub(crate) start: usize,
-    /// Record index of the run's first header.
-    pub(crate) first_record_index: u32,
-    /// Indexed headers in the run.
-    pub(crate) headers: usize,
-}
-
-/// The unindexed suffix whose first header has a lower record index than
-/// the header at the greatest offset in either `MetaStream` index.
-pub(crate) fn unindexed_record_run(
-    bulk: &[u8],
-    meta: &crate::metastream::MetaStream,
-) -> Option<UnindexedRecordRun> {
-    let last_indexed = usize::try_from(
-        meta.records
-            .iter()
-            .chain(&meta.secondary_records)
-            .map(|record| record.bulk_offset)
-            .max()?,
-    )
-    .ok()?;
-    let preceding = super::sketch::indexed_record_header_at(bulk, last_indexed)?;
-    let tail_start = last_indexed.checked_add(1)?;
-    let mut headers = super::sketch::indexed_record_offsets(bulk.get(tail_start..)?);
-    let first = headers.next()?;
-    (first.record_index < preceding.record_index).then(|| UnindexedRecordRun {
-        start: tail_start + first.offset,
-        first_record_index: first.record_index,
-        headers: 1 + headers.count(),
-    })
-}
-
 /// Component naming spaces decoded from one document, with the count of
 /// registered component entities that bind no context UUID in this document.
 /// A component registered locally whose binding lives in another document
@@ -361,7 +327,7 @@ pub(crate) fn decode_component_naming_spaces(
         }
         let bulk_name = paired_bulk_entry_name(scan, meta_entry.prefix)?;
         let bytes = scan.entry_bytes(bulk_name)?;
-        let headers = super::sketch::indexed_record_offsets(bytes)
+        let headers = crate::metastream::indexed_record_offsets(bytes)
             .map(|header| (header.offset, header.record_index))
             .collect::<Vec<_>>();
         let mut by_component = ComponentBindings::new();
@@ -670,12 +636,25 @@ pub(super) fn design_primary_frames<'a>(
         .map(|(frames, _)| frames)
 }
 
+pub(super) fn scan_cached_primary_frames(
+    scan: &ContainerScan,
+    bulk_entry_name: &str,
+) -> Result<Option<std::sync::Arc<Vec<CachedDesignPrimaryFrame>>>, CodecError> {
+    scan.cached_optional(bulk_entry_name, || {
+        let Some(meta) = metadata_for_bulk_stream(scan, bulk_entry_name)? else {
+            return Ok(None);
+        };
+        let bytes = scan.entry_bytes(bulk_entry_name)?;
+        collect_cached_design_primary_frames(bytes, &meta).map(Some)
+    })
+}
+
 pub(super) fn scan_design_primary_frames<'a>(
     scan: &ContainerScan,
     bulk_entry_name: &str,
     meta: &'a crate::metastream::MetaStream,
 ) -> Result<Vec<DesignPrimaryFrame<'a>>, CodecError> {
-    let Some(cached) = scan.design_primary_frames(bulk_entry_name)? else {
+    let Some(cached) = scan_cached_primary_frames(scan, bulk_entry_name)? else {
         return Ok(Vec::new());
     };
     cached
@@ -1020,149 +999,58 @@ pub(crate) enum OriginClassification {
     Unknown,
 }
 
-pub(crate) fn classify_origin_entity(
-    types: &[SegmentType],
-    stream: &str,
-    identity: u64,
-) -> OriginClassification {
-    let Some(entry) = stream
-        .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
-    else {
-        return OriginClassification::Unknown;
-    };
-    let roles = stream_origin_roles(types, &entry);
-    let components = stream_component_count(types, &entry);
-    let member = |first, ordinal| origin_member(&roles, first, ordinal);
-    let is_complete = |first: u64| is_complete_origin(&roles, first);
-    // A partial run needs one listed member, and no listed member can contradict it.
-    let is_partial = |first: u64| {
-        let compatible = (0..6).all(|ordinal| {
-            member(first, ordinal).is_some_and(|(role, expected)| {
-                role.is_none_or(|role| role == expected || role == OriginRole::Conflict)
-            })
-        });
-        compatible && (0..6).any(|ordinal| matches!(member(first, ordinal), Some((Some(_), _))))
-    };
-    let candidate_runs = || {
-        (0..6_u64).filter_map(|position| {
-            identity
-                .checked_sub(position)
-                .map(|first| (position, first))
-        })
-    };
-    if let Some((position, _)) = candidate_runs().find(|&(_, first)| is_complete(first)) {
-        let Ok(ordinal) = usize::try_from(position) else {
-            return OriginClassification::Unknown;
-        };
-        return OriginClassification::Origin(if ordinal < 3 {
-            OriginEntity::Axis(ordinal)
-        } else {
-            OriginEntity::Plane(ordinal - 3)
-        });
-    }
-    // A stream stores one origin per component, so as many complete runs as
-    // components leave no origin for a partial run to hold.
-    let complete_runs = roles.keys().filter(|&&first| is_complete(first)).count();
-    let every_origin_listed = components > 0 && complete_runs == components;
-    if roles.get(&identity) == Some(&OriginRole::Conflict)
-        || (!every_origin_listed && candidate_runs().any(|(_, first)| is_partial(first)))
+struct OriginSummary {
+    roles: FastMap<u64, OriginRole>,
+    components: usize,
+    complete_runs: usize,
+}
+
+struct CachedOriginSummary {
+    ptr: usize,
+    len: usize,
+    fingerprint: u64,
+    by_bulk: FastMap<String, OriginSummary>,
+}
+
+std::thread_local! {
+    static ORIGIN_ROLE_CACHE: RefCell<Option<CachedOriginSummary>> = const { RefCell::new(None) };
+}
+
+fn types_fingerprint(types: &[SegmentType]) -> u64 {
+    let mut hash = cadmpeg_core::decode::u64_from_index(types.len());
+    let last = types.len().checked_sub(1);
+    for idx in [
+        Some(0),
+        Some(types.len() / 4),
+        Some(types.len() / 2),
+        Some(types.len() * 3 / 4),
+        last,
+    ]
+    .into_iter()
+    .flatten()
     {
-        return OriginClassification::Unknown;
+        if let Some(t) = types.get(idx) {
+            hash = hash.rotate_left(13) ^ t.byte_offset;
+            hash = hash.rotate_left(7) ^ cadmpeg_core::decode::u64_from_index(t.entities.len());
+            hash = hash.rotate_left(5) ^ cadmpeg_core::decode::u64_from_index(t.id().len());
+            if let Some(&first) = t.type_guid.as_str().as_bytes().first() {
+                hash ^= u64::from(first);
+            }
+        }
     }
-    if roles.get(&identity) == Some(&OriginRole::Other)
-        || roles.keys().any(|&first| is_complete(first))
-    {
-        return OriginClassification::NotOrigin;
-    }
-    OriginClassification::Unknown
+    hash
 }
 
-/// The listed and the expected role of one entity of the origin at `first`.
-fn origin_member(
-    roles: &HashMap<u64, OriginRole>,
-    first: u64,
-    ordinal: u64,
-) -> Option<(Option<OriginRole>, OriginRole)> {
-    let expected = if ordinal < 3 {
-        OriginRole::Axis
-    } else {
-        OriginRole::Plane
-    };
-    let entity = first.checked_add(ordinal)?;
-    Some((roles.get(&entity).copied(), expected))
-}
-
-fn is_complete_origin(roles: &HashMap<u64, OriginRole>, first: u64) -> bool {
-    (0..6).all(|ordinal| {
-        origin_member(roles, first, ordinal).is_some_and(|(role, expected)| role == Some(expected))
-    })
-}
-
-/// The entities of the origin of a stream that stores one component.
-pub(crate) fn sole_origin(types: &[SegmentType], stream: &str) -> HashMap<u64, OriginEntity> {
-    let Some(entry) = stream
-        .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
-        .filter(|entry| stream_component_count(types, entry) == 1)
-    else {
-        return HashMap::new();
-    };
-    let roles = stream_origin_roles(types, &entry);
-    roles
-        .keys()
-        .filter(|first| is_complete_origin(&roles, **first))
-        .flat_map(|first| {
-            (*first..).zip([
-                OriginEntity::Axis(0),
-                OriginEntity::Axis(1),
-                OriginEntity::Axis(2),
-                OriginEntity::Plane(0),
-                OriginEntity::Plane(1),
-                OriginEntity::Plane(2),
-            ])
-        })
-        .collect()
-}
-
-/// Return whether the Design type table lists `identity` under the
-/// construction-plane type and under no other type.
-pub(crate) fn is_construction_plane_entity(
-    types: &[SegmentType],
-    stream: &str,
-    identity: u64,
-) -> bool {
-    let Some(entry) = stream
-        .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
-    else {
-        return false;
-    };
-    stream_origin_roles(types, &entry).get(&identity) == Some(&OriginRole::Plane)
-}
-
-/// Number of distinct component naming-space entities the stream registers.
-fn stream_component_count(types: &[SegmentType], bulk_entry_name: &str) -> usize {
-    types
-        .iter()
-        .filter(|design_type| {
-            native_stream(design_type.id())
-                .is_some_and(|scope| meta_scope_matches_bulk(scope, bulk_entry_name))
-                && is_component_naming_space_type(design_type)
-        })
-        .flat_map(|design_type| design_type.entities.values().copied())
-        .collect::<HashSet<_>>()
-        .len()
-}
-
-/// Role of each listed entity. Registrations that disagree on the origin role
-/// are a conflict, so row order cannot select a role.
-fn stream_origin_roles(types: &[SegmentType], bulk_entry_name: &str) -> HashMap<u64, OriginRole> {
-    let mut roles = HashMap::new();
+fn build_origin_summary(types: &[SegmentType], bulk_entry_name: &str) -> OriginSummary {
+    let mut roles = FastMap::default();
+    let mut components = HashSet::new();
     for design_type in types.iter().filter(|design_type| {
         native_stream(design_type.id())
             .is_some_and(|scope| meta_scope_matches_bulk(scope, bulk_entry_name))
     }) {
+        if is_component_naming_space_type(design_type) {
+            components.extend(design_type.entities.values().copied());
+        }
         let guid = design_type.type_guid.as_str();
         let role = if guid.eq_ignore_ascii_case(ORIGIN_AXIS_TYPE_GUID) {
             OriginRole::Axis
@@ -1182,7 +1070,175 @@ fn stream_origin_roles(types: &[SegmentType], bulk_entry_name: &str) -> HashMap<
                 .or_insert(role);
         }
     }
-    roles
+    let complete_runs = roles
+        .keys()
+        .filter(|&&first| is_complete_origin(&roles, first))
+        .count();
+    OriginSummary {
+        roles,
+        components: components.len(),
+        complete_runs,
+    }
+}
+
+fn with_origin_summary<T>(
+    types: &[SegmentType],
+    bulk_entry_name: &str,
+    read: impl FnOnce(&OriginSummary) -> T,
+) -> T {
+    if types.len() < 16 {
+        let summary = build_origin_summary(types, bulk_entry_name);
+        return read(&summary);
+    }
+    let ptr = types.as_ptr().addr();
+    let len = types.len();
+    let fingerprint = types_fingerprint(types);
+    ORIGIN_ROLE_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        let matches = cache
+            .as_ref()
+            .is_some_and(|c| c.ptr == ptr && c.len == len && c.fingerprint == fingerprint);
+        if !matches {
+            *cache = None;
+        }
+        let cached = cache.get_or_insert_with(|| CachedOriginSummary {
+            ptr,
+            len,
+            fingerprint,
+            by_bulk: FastMap::default(),
+        });
+        let summary = cached
+            .by_bulk
+            .entry(bulk_entry_name.to_owned())
+            .or_insert_with(|| build_origin_summary(types, bulk_entry_name));
+        read(summary)
+    })
+}
+
+pub(crate) fn classify_origin_entity(
+    types: &[SegmentType],
+    stream: &str,
+    identity: u64,
+) -> OriginClassification {
+    let Some(entry) = stream
+        .strip_prefix("f3d:")
+        .and_then(crate::ids::decode_identity_key_component)
+    else {
+        return OriginClassification::Unknown;
+    };
+    with_origin_summary(types, &entry, |summary| {
+        let roles = &summary.roles;
+        let components = summary.components;
+        let member = |first, ordinal| origin_member(roles, first, ordinal);
+        let is_complete = |first: u64| is_complete_origin(roles, first);
+        // A partial run needs one listed member, and no listed member can contradict it.
+        let is_partial = |first: u64| {
+            let compatible = (0..6).all(|ordinal| {
+                member(first, ordinal).is_some_and(|(role, expected)| {
+                    role.is_none_or(|role| role == expected || role == OriginRole::Conflict)
+                })
+            });
+            compatible && (0..6).any(|ordinal| matches!(member(first, ordinal), Some((Some(_), _))))
+        };
+        let candidate_runs = || {
+            (0..6_u64).filter_map(|position| {
+                identity
+                    .checked_sub(position)
+                    .map(|first| (position, first))
+            })
+        };
+        if let Some((position, _)) = candidate_runs().find(|&(_, first)| is_complete(first)) {
+            let Ok(ordinal) = usize::try_from(position) else {
+                return OriginClassification::Unknown;
+            };
+            return OriginClassification::Origin(if ordinal < 3 {
+                OriginEntity::Axis(ordinal)
+            } else {
+                OriginEntity::Plane(ordinal - 3)
+            });
+        }
+        // A stream stores one origin per component, so as many complete runs as
+        // components leave no origin for a partial run to hold.
+        let every_origin_listed = components > 0 && summary.complete_runs == components;
+        if roles.get(&identity) == Some(&OriginRole::Conflict)
+            || (!every_origin_listed && candidate_runs().any(|(_, first)| is_partial(first)))
+        {
+            return OriginClassification::Unknown;
+        }
+        if roles.get(&identity) == Some(&OriginRole::Other) || summary.complete_runs > 0 {
+            return OriginClassification::NotOrigin;
+        }
+        OriginClassification::Unknown
+    })
+}
+
+/// The listed and the expected role of one entity of the origin at `first`.
+fn origin_member(
+    roles: &FastMap<u64, OriginRole>,
+    first: u64,
+    ordinal: u64,
+) -> Option<(Option<OriginRole>, OriginRole)> {
+    let expected = if ordinal < 3 {
+        OriginRole::Axis
+    } else {
+        OriginRole::Plane
+    };
+    let entity = first.checked_add(ordinal)?;
+    Some((roles.get(&entity).copied(), expected))
+}
+
+fn is_complete_origin(roles: &FastMap<u64, OriginRole>, first: u64) -> bool {
+    (0..6).all(|ordinal| {
+        origin_member(roles, first, ordinal).is_some_and(|(role, expected)| role == Some(expected))
+    })
+}
+
+/// The entities of the origin of a stream that stores one component.
+pub(crate) fn sole_origin(types: &[SegmentType], stream: &str) -> HashMap<u64, OriginEntity> {
+    let Some(entry) = stream
+        .strip_prefix("f3d:")
+        .and_then(crate::ids::decode_identity_key_component)
+    else {
+        return HashMap::new();
+    };
+    with_origin_summary(types, &entry, |summary| {
+        if summary.components != 1 {
+            return HashMap::new();
+        }
+        let roles = &summary.roles;
+        roles
+            .keys()
+            .filter(|first| is_complete_origin(roles, **first))
+            .flat_map(|first| {
+                (*first..).zip([
+                    OriginEntity::Axis(0),
+                    OriginEntity::Axis(1),
+                    OriginEntity::Axis(2),
+                    OriginEntity::Plane(0),
+                    OriginEntity::Plane(1),
+                    OriginEntity::Plane(2),
+                ])
+            })
+            .collect()
+    })
+}
+
+/// Return whether the Design type table lists `identity` under the
+/// construction-plane type and under no other type.
+pub(crate) fn is_construction_plane_entity(
+    types: &[SegmentType],
+    stream: &str,
+    identity: u64,
+) -> bool {
+    let Some(entry) = stream
+        .strip_prefix("f3d:")
+        .and_then(crate::ids::decode_identity_key_component)
+    else {
+        return false;
+    };
+    with_origin_summary(types, &entry, |summary| {
+        summary.roles.get(&identity) == Some(&OriginRole::Plane)
+    })
 }
 
 /// Complete type-table row keyed by the segment-local dynamic class tag.

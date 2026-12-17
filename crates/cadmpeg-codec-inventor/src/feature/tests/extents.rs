@@ -1367,10 +1367,17 @@ fn native_profile_direction_and_operation_values_are_exact() {
             assert_native_profile,
         )
         .expect("reversed extrusion");
-        let Operation::Extrude { direction, op, .. } = feature else {
+        let Operation::Extrude {
+            direction,
+            profile_normal,
+            op,
+            ..
+        } = feature
+        else {
             panic!("extrusion fixture");
         };
         assert_eq!(op, expected);
+        assert_eq!(profile_normal, Some(true));
         assert_eq!(*direction.as_raw(), Vector3::new(0.0, 0.0, -1.0));
     }
 }
@@ -1782,4 +1789,48 @@ fn extent_and_hole_form_type_values_follow_the_segment_major_version() {
     for (major, hole) in [(10, 2), (13, 3), (16, 3), (31, 3)] {
         assert_eq!(crate::feature::hole_type_value(major), hole, "{major}");
     }
+}
+
+#[test]
+fn extrusion_direction_tracks_profile_normal_only_when_resolved() {
+    for (slot, expected) in [
+        (60, Some(false)),
+        (62, None),
+        (63, None),
+        (64, None),
+        (65, None),
+        (66, Some(false)),
+        (67, None),
+    ] {
+        configured_extent_extrusion(
+            1,
+            false,
+            &[(2, slot)],
+            vec![],
+            |_| {},
+            |source, label, index, _| {
+                let operands = crate::feature::extrusion::indexed_operands(
+                    source,
+                    label,
+                    index,
+                    Output::Solid,
+                )
+                .expect("extrusion operands");
+                assert_eq!(operands.profile_normal, expected);
+            },
+        );
+    }
+    let operation = configured_extent_extrusion(
+        1,
+        false,
+        &[],
+        vec![],
+        |index| index.transforms.clear(),
+        |_, _, _, _| {},
+    )
+    .expect("unplaced extrusion");
+    let Operation::Extrude { profile_normal, .. } = operation else {
+        panic!("extrude");
+    };
+    assert_eq!(profile_normal, None);
 }

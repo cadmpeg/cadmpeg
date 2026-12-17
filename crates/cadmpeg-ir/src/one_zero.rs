@@ -193,6 +193,7 @@ mod tests {
                     domain: Some(domain),
                     witness: None,
                     resolved: None,
+                    resolution: None,
                 };
                 let mut pick = make_pick(PickDomain::EdgeInterval {
                     start: FiniteReal::new(-0.0).unwrap(),

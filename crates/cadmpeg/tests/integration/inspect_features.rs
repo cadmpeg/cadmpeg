@@ -16,6 +16,12 @@ use predicates::prelude::predicate;
 
 use crate::binary_support::cadmpeg;
 
+#[cfg(any(
+    feature = "f3d",
+    feature = "sldprt",
+    feature = "inventor",
+    feature = "step"
+))]
 fn corpus(relative: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus")

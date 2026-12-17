@@ -620,3 +620,128 @@ fn a_pick_states_resolved_only_where_its_anchored_state_is_stored() {
         UNSTORED,
     );
 }
+
+#[test]
+fn a_pick_resolution_enforces_alias_and_unresolved_invariants() {
+    let mut alias_pick = datum_pick("a");
+    alias_pick["resolution"] = json!({"kind": "alias"});
+    let no_resolved = plane_b_with(input(
+        "offset",
+        Some(named(input_anchor(), vec![alias_pick])),
+        Some(length(1.0)),
+    ));
+    assert_finding(
+        &no_resolved,
+        Check::Design,
+        Severity::Error,
+        "a pick marked Alias does not state `resolved` entities",
+    );
+
+    let mut both = datum_pick("a");
+    both["resolved"] = json!([{"kind": "face", "value": "test:model:face#f0"}]);
+    both["resolution"] = json!({"kind": "unresolved", "reason": "not_found"});
+    assert_finding(
+        &plane_b_with(input(
+            "offset",
+            Some(named(input_anchor(), vec![both])),
+            Some(length(1.0)),
+        )),
+        Check::Design,
+        Severity::Error,
+        "a pick marked Unresolved also states `resolved` entities",
+    );
+
+    let mut empty_candidates = datum_pick("a");
+    empty_candidates["resolution"] =
+        json!({"kind": "unresolved", "reason": "multiple_candidates", "candidates": []});
+    assert_finding(
+        &plane_b_with(input(
+            "offset",
+            Some(named(input_anchor(), vec![empty_candidates])),
+            Some(length(1.0)),
+        )),
+        Check::Design,
+        Severity::Error,
+        "an Unresolved pick states an empty `candidates` list",
+    );
+
+    let mut unstored_candidates = datum_pick("a");
+    unstored_candidates["resolution"] = json!({
+        "kind": "unresolved",
+        "reason": "multiple_candidates",
+        "candidates": [{"kind": "face", "value": "test:model:face#gone"}]
+    });
+    assert_finding(
+        &plane_b_with(input(
+            "offset",
+            Some(named(input_anchor(), vec![unstored_candidates])),
+            Some(length(1.0)),
+        )),
+        Check::Design,
+        Severity::Error,
+        "a pick states `candidates`, but the document stores no state at its anchor",
+    );
+
+    // Canonical precedes alias in a valid selection; reversing in Ordered fails.
+    let mut stored = plane_b_with(input("offset", None, Some(length(1.0))));
+    let records = crate::examples::unit_cube().unwrap().geometry;
+    let face = EntityRef::Face(records.faces[0].id.clone());
+    stored
+        .design
+        .evaluations
+        .push(crate::design::evaluation::Evaluation {
+            id: id("evaluation", "after_a"),
+            scope: stored.design.scopes[0].definition.clone(),
+            configuration: None,
+            of: from(json!({"kind": "state", "value": after_feature("a")})),
+            status: EvaluationStatus::Current,
+            content: Some(StateContent {
+                base: from(json!({"kind": "empty"})),
+                delta: StateDelta {
+                    records,
+                    ..StateDelta::default()
+                },
+            }),
+            native_ref: None,
+        });
+    let canonical = json!({
+        "target": {"kind": "feature", "value": key("feature", "a")},
+        "resolved": [face]
+    });
+    let alias = json!({
+        "target": {"kind": "feature", "value": key("feature", "other")},
+        "resolved": [face],
+        "resolution": {"kind": "alias"}
+    });
+    let with_fillet_order = |picks: Vec<Value>| {
+        let mut ir = stored.clone();
+        ir.design.features[1] = feature(
+            "b",
+            json!({
+                "kind": "fillet",
+                "value": {
+                    "sets": [{
+                        "kind": "edges",
+                        "edges": {"at": input_anchor(), "picks": {"kind": "named", "value": picks}},
+                        "section": {},
+                        "hold": [null, null]
+                    }],
+                    "controls": {"corners": [], "limits": [], "transitions": []},
+                    "native_options": {},
+                    "source_settings": {}
+                }
+            }),
+        );
+        ir
+    };
+    assert_no_finding(
+        &with_fillet_order(vec![canonical.clone(), alias.clone()]),
+        "Alias",
+    );
+    assert_finding(
+        &with_fillet_order(vec![alias, canonical]),
+        Check::Design,
+        Severity::Error,
+        "a pick marked Alias has no matching canonical pick in its selection",
+    );
+}

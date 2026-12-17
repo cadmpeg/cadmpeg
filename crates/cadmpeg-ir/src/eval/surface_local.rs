@@ -9,12 +9,12 @@ use super::admission;
 use super::basis;
 use super::decode;
 use super::fast_nurbs;
-use super::rational::{finite_lanes, Homogeneous};
+use super::rational::{finite_lanes, polynomial_weight_only, Homogeneous, LanePass};
 use super::{
     finite_point, finite_vector, nurbs_surface_partials_evaluation_cost, pay_at_once,
     periodic_parameter, EvaluationFailure, SurfaceFirstOrder, SurfaceJet,
 };
-use crate::geometry::nurbs::NurbsSurface;
+use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface};
 use crate::math::Point3;
 use crate::scalar::{FiniteReal, NonZeroReal};
 use crate::units::FinitePoint3;
@@ -24,7 +24,9 @@ use crate::units::FinitePoint3;
 pub(super) struct NurbsSurfaceLocal<'a> {
     pub(super) surface: &'a NurbsSurface,
     parameters: [f64; 2],
+    pub(super) spans: [usize; 2],
     pub(super) point: [FiniteReal; 3],
+    point_cache: Option<fast_nurbs::FastPointCache>,
     base: LocalBase,
 }
 
@@ -137,8 +139,8 @@ impl NurbsSurfaceLocal<'_> {
     fn exact(&self) -> Result<&ExactLocal, EvaluationFailure<()>> {
         match &self.base {
             LocalBase::Exact(local) => Ok(local),
-            LocalBase::Fast(kept) => {
-                if let Some(local) = kept.get() {
+            LocalBase::Fast(exact) => {
+                if let Some(local) = exact.get() {
                     return Ok(local);
                 }
                 let local = super::finite_or_refusal(nurbs_surface_local_unsettled(
@@ -147,7 +149,7 @@ impl NurbsSurfaceLocal<'_> {
                     self.parameters,
                 ))?
                 .ok_or(EvaluationFailure::NonFinite(()))?;
-                Ok(kept.get_or_init(|| Box::new(local)))
+                Ok(exact.get_or_init(|| Box::new(local)))
             }
         }
     }
@@ -271,15 +273,50 @@ impl ExactLocal {
 /// it reached. A parameter that is not finite, a knot vector or pole net that
 /// states no span at the parameter, and a zero weight sum have no value.
 #[inline]
+pub(super) fn nurbs_surface_point_only(
+    scratch: &decode::Scratch<'_, '_>,
+    surface: &NurbsSurface,
+    u_at: f64,
+    v_at: f64,
+) -> Result<[FiniteReal; 3], EvaluationFailure<Point3>> {
+    let result = nurbs_surface_parameters(surface, u_at, v_at).and_then(|at| {
+        if fast_nurbs::enabled() {
+            if let Some((point, work)) = fast_nurbs::surface_point_only(
+                surface,
+                at,
+                scratch.admission.counted_work().is_some(),
+            ) {
+                if pay_at_once(scratch, work).is_some() {
+                    return Ok(point);
+                }
+            }
+        }
+        nurbs_surface_local_unsettled(scratch, surface, at).map(|local| local.point)
+    });
+    scratch.settle(result)
+}
+
+#[inline]
 pub(super) fn nurbs_surface_local<'a>(
     scratch: &decode::Scratch<'_, '_>,
     surface: &'a NurbsSurface,
     u_at: f64,
     v_at: f64,
 ) -> Result<NurbsSurfaceLocal<'a>, EvaluationFailure<Point3>> {
+    nurbs_surface_local_with_hint(scratch, surface, u_at, v_at, None)
+}
+
+#[inline]
+pub(super) fn nurbs_surface_local_with_hint<'a>(
+    scratch: &decode::Scratch<'_, '_>,
+    surface: &'a NurbsSurface,
+    u_at: f64,
+    v_at: f64,
+    span_hints: Option<[usize; 2]>,
+) -> Result<NurbsSurfaceLocal<'a>, EvaluationFailure<Point3>> {
     let result =
         nurbs_surface_parameters(surface, u_at, v_at).and_then(
-            |at| match fast_nurbs_surface_local(scratch, surface, at) {
+            |at| match fast_nurbs_surface_local(scratch, surface, at, span_hints) {
                 Some(local) => Ok(local),
                 None => nurbs_surface_local_exact(scratch, surface, at),
             },
@@ -298,7 +335,9 @@ fn nurbs_surface_local_exact<'a>(
     Ok(NurbsSurfaceLocal {
         surface,
         parameters: at,
+        spans: local.spans,
         point: local.point,
+        point_cache: None,
         base: LocalBase::Exact(Box::new(local)),
     })
 }
@@ -310,12 +349,17 @@ fn fast_nurbs_surface_local<'a>(
     scratch: &decode::Scratch<'_, '_>,
     surface: &'a NurbsSurface,
     at: [f64; 2],
+    span_hints: Option<[usize; 2]>,
 ) -> Option<NurbsSurfaceLocal<'a>> {
     if !fast_nurbs::enabled() {
         return None;
     }
-    let lanes =
-        fast_nurbs::surface_lanes::<0>(surface, at, scratch.admission.counted_work().is_some())?;
+    let lanes = fast_nurbs::surface_lanes_hinted::<0>(
+        surface,
+        at,
+        span_hints,
+        scratch.admission.counted_work().is_some(),
+    )?;
     pay_at_once(scratch, lanes.point_work)?;
     Some(fast_nurbs_local(surface, at, &lanes))
 }
@@ -333,6 +377,8 @@ fn fast_nurbs_local<'a>(
     NurbsSurfaceLocal {
         surface,
         parameters: at,
+        spans: lanes.spans,
+        point_cache: lanes.point_cache,
         base: LocalBase::Fast(OnceCell::new()),
         point: lanes.point,
     }
@@ -482,8 +528,10 @@ impl NurbsSurfaceLocal<'_> {
             return None;
         }
         let charged = scratch.admission.counted_work().is_some();
-        let (first, work) =
-            fast_nurbs::surface_lanes::<1>(self.surface, self.parameters, charged)?.first?;
+        let (first, work) = match &self.point_cache {
+            Some(cache) => fast_nurbs::surface_first_from_cached(self.surface, cache, charged)?,
+            None => fast_nurbs::surface_lanes::<1>(self.surface, self.parameters, charged)?.first?,
+        };
         pay_at_once(scratch, work)?;
         Some(first)
     }
@@ -507,11 +555,23 @@ pub(super) fn nurbs_surface_jet(
     u_at: f64,
     v_at: f64,
 ) -> Result<SurfaceJet, EvaluationFailure<Point3>> {
+    let mut span_hint = None;
+    nurbs_surface_jet_with_hint(scratch, surface, u_at, v_at, &mut span_hint)
+}
+
+/// [`nurbs_surface_jet`] with a reusable span hint for [`fast_nurbs`].
+pub(super) fn nurbs_surface_jet_with_hint(
+    scratch: &decode::Scratch<'_, '_>,
+    surface: &NurbsSurface,
+    u_at: f64,
+    v_at: f64,
+    span_hint: &mut Option<[usize; 2]>,
+) -> Result<SurfaceJet, EvaluationFailure<Point3>> {
     scratch
         .admission
         .independent_cost(nurbs_surface_partials_evaluation_cost(surface))?;
     let result = nurbs_surface_parameters(surface, u_at, v_at).and_then(|at| {
-        if let Some(jet) = fast_nurbs_surface_jet(scratch, surface, at) {
+        if let Some(jet) = fast_nurbs_surface_jet(scratch, surface, at, span_hint) {
             return Ok(jet);
         }
         nurbs_surface_local_exact(scratch, surface, at).map(|local| local.jet_exact(scratch))
@@ -526,12 +586,14 @@ fn fast_nurbs_surface_jet(
     scratch: &decode::Scratch<'_, '_>,
     surface: &NurbsSurface,
     at: [f64; 2],
+    span_hint: &mut Option<[usize; 2]>,
 ) -> Option<SurfaceJet> {
     if !fast_nurbs::enabled() {
         return None;
     }
     let charged = scratch.admission.counted_work().is_some();
-    let lanes = fast_nurbs::surface_lanes::<2>(surface, at, charged)?;
+    let lanes = fast_nurbs::surface_lanes_hinted::<2>(surface, at, *span_hint, charged)?;
+    *span_hint = Some(lanes.spans);
     let point = finite_point(lanes.point);
     if let (Some((first, first_work)), Some((second, second_work))) = (lanes.first, lanes.second) {
         if pay_at_once(scratch, lanes.point_work + first_work + second_work).is_some() {
@@ -547,9 +609,15 @@ fn fast_nurbs_surface_jet(
         if pay_at_once(scratch, lanes.point_work + first_work).is_some() {
             // The second partials correct the exact path's first partials,
             // whose work the fast partials have paid.
-            let second = local
-                .first(&unpaid_scratch())
-                .and_then(|exact| local.second(scratch, &exact));
+            let second = lanes
+                .basis_pair
+                .as_deref()
+                .and_then(|bases| exact_second_with_bases(scratch, surface, bases))
+                .unwrap_or_else(|| {
+                    local
+                        .first(&unpaid_scratch())
+                        .and_then(|exact| local.second(scratch, &exact))
+                });
             return Some(SurfaceJet {
                 point,
                 first: Ok(first.map(finite_vector)),
@@ -576,4 +644,325 @@ impl NurbsSurfaceLocal<'_> {
             second: second.map(|lanes| lanes.map(finite_vector)),
         }
     }
+}
+
+/// Exact second partials computed directly from the already-validated
+/// `AxisBasis` values, slopes, and curvatures when `S=6` second partials
+/// reject and `charges_each_step()` is inactive.
+pub(super) fn exact_second_with_bases(
+    scratch: &decode::Scratch<'_, '_>,
+    surface: &NurbsSurface,
+    bases: &fast_nurbs::FastBasisPair,
+) -> Option<Result<[[FiniteReal; 3]; 3], EvaluationFailure<()>>> {
+    if super::charges_each_step() {
+        return None;
+    }
+    let charged = scratch.admission.work_slice().is_some();
+    if !charged && scratch.refused().is_some() {
+        return None;
+    }
+    let [u_deg, v_deg] = bases.degrees;
+    let u_values = &bases.u_levels[0][..=u_deg];
+    let u_slopes = &bases.u_levels[1][..=u_deg];
+    let u_curvatures = &bases.u_levels[2][..=u_deg];
+    let v_values = &bases.v_levels[0][..=v_deg];
+    let v_slopes = &bases.v_levels[1][..=v_deg];
+    let v_curvatures = &bases.v_levels[2][..=v_deg];
+    if u_values.is_empty()
+        || v_values.is_empty()
+        || !u_values
+            .iter()
+            .chain(u_slopes)
+            .chain(u_curvatures)
+            .chain(v_values)
+            .chain(v_slopes)
+            .chain(v_curvatures)
+            .all(|v| v.is_finite())
+    {
+        return None;
+    }
+    let first = [
+        bases.spans[0].checked_sub(u_deg)?,
+        bases.spans[1].checked_sub(v_deg)?,
+    ];
+    let rows = first[0]..first[0].checked_add(u_values.len())?;
+    let columns = first[1]..first[1].checked_add(v_values.len())?;
+
+    let (base, point, u, v, du, dv, uu, uv, vv) = match surface.pole_grid() {
+        NurbsPoleGrid::Polynomial { rows: grid } => {
+            let rows_slice = grid.get(rows)?;
+            if rows_slice
+                .iter()
+                .any(|row| row.get(columns.clone()).is_none())
+            {
+                return None;
+            }
+            let base_w = polynomial_weight_only(u_values, v_values)?;
+            let need_uu_poles = u_deg >= 2;
+            let need_uv_poles = u_deg >= 1 && v_deg >= 1;
+            let need_vv_poles = v_deg >= 2;
+            let mut uu_pass = LanePass::default();
+            let mut uv_pass = LanePass::default();
+            let mut vv_pass = LanePass::default();
+            if need_uu_poles || need_uv_poles || need_vv_poles {
+                for (i, row) in rows_slice.iter().enumerate() {
+                    let (u_val, u_slp, u_crv) = (u_values[i], u_slopes[i], u_curvatures[i]);
+                    if u_val == 0.0 && u_slp == 0.0 && u_crv == 0.0 {
+                        continue;
+                    }
+                    let row = &row[columns.clone()];
+                    for (j, &point) in row.iter().enumerate() {
+                        let (v_val, v_slp, v_crv) = (v_values[j], v_slopes[j], v_curvatures[j]);
+                        if need_uu_poles && u_crv != 0.0 && v_val != 0.0 {
+                            uu_pass.add_polynomial(u_crv, v_val, point);
+                        }
+                        if need_uv_poles && u_slp != 0.0 && v_slp != 0.0 {
+                            uv_pass.add_polynomial(u_slp, v_slp, point);
+                        }
+                        if need_vv_poles && u_val != 0.0 && v_crv != 0.0 {
+                            vv_pass.add_polynomial(u_val, v_crv, point);
+                        }
+                    }
+                }
+            }
+            let uu_done = need_uu_poles.then(|| uu_pass.finish_lanes());
+            let uv_done = need_uv_poles.then(|| uv_pass.finish_lanes());
+            let vv_done = need_vv_poles.then(|| vv_pass.finish_lanes());
+            let uu_replays = uu_done.as_ref().map_or(0, |(_, r)| *r);
+            let uv_replays = uv_done.as_ref().map_or(0, |(_, r)| *r);
+            let vv_replays = vv_done.as_ref().map_or(0, |(_, r)| *r);
+            let sum_work = if charged {
+                let n = u_values.len().checked_mul(v_values.len())?;
+                (15_usize + uu_replays + uv_replays + vv_replays).checked_mul(n)?
+            } else {
+                0
+            };
+            let needed_work = bases.curvature_work.checked_add(sum_work)?;
+            if !scratch.can_pay(needed_work) {
+                return None;
+            }
+            let uu = match uu_done {
+                Some((uu_lanes, _)) => uu_pass.settle_polynomial(
+                    uu_lanes,
+                    rows_slice,
+                    columns.clone(),
+                    u_curvatures,
+                    v_values,
+                ),
+                None => Homogeneous::zero(),
+            };
+            let uv = match uv_done {
+                Some((uv_lanes, _)) => uv_pass.settle_polynomial(
+                    uv_lanes,
+                    rows_slice,
+                    columns.clone(),
+                    u_slopes,
+                    v_slopes,
+                ),
+                None => Homogeneous::zero(),
+            };
+            let vv = match vv_done {
+                Some((vv_lanes, _)) => vv_pass.settle_polynomial(
+                    vv_lanes,
+                    rows_slice,
+                    columns.clone(),
+                    u_values,
+                    v_curvatures,
+                ),
+                None => Homogeneous::zero(),
+            };
+
+            let u_w = (u_deg >= 1)
+                .then(|| polynomial_weight_only(u_slopes, v_values))
+                .flatten();
+            let v_w = (v_deg >= 1)
+                .then(|| polynomial_weight_only(u_values, v_slopes))
+                .flatten();
+            let need_first = u_w.is_some() || v_w.is_some();
+            let need_point = uu.has_weight() || uv.has_weight() || vv.has_weight() || need_first;
+            let (base, point, u, v, du, dv) = if need_point {
+                let mut base_pass = LanePass::default();
+                let mut u_pass = LanePass::default();
+                let mut v_pass = LanePass::default();
+                for (i, row) in rows_slice.iter().enumerate() {
+                    let (u_val, u_slp) = (u_values[i], u_slopes[i]);
+                    if u_val == 0.0 && (!need_first || u_slp == 0.0) {
+                        continue;
+                    }
+                    let row = &row[columns.clone()];
+                    for (j, &point) in row.iter().enumerate() {
+                        let (v_val, v_slp) = (v_values[j], v_slopes[j]);
+                        if u_val != 0.0 && v_val != 0.0 {
+                            base_pass.add_polynomial(u_val, v_val, point);
+                        }
+                        if need_first && u_slp != 0.0 && v_val != 0.0 {
+                            u_pass.add_polynomial(u_slp, v_val, point);
+                        }
+                        if need_first && u_val != 0.0 && v_slp != 0.0 {
+                            v_pass.add_polynomial(u_val, v_slp, point);
+                        }
+                    }
+                }
+                let (base_lanes, _) = base_pass.finish_lanes();
+                let base = base_pass.settle_polynomial(
+                    base_lanes,
+                    rows_slice,
+                    columns.clone(),
+                    u_values,
+                    v_values,
+                );
+                let point = finite_lanes(base.project(base, &[])?).ok()?;
+                if need_first {
+                    let (u_lanes, _) = u_pass.finish_lanes();
+                    let (v_lanes, _) = v_pass.finish_lanes();
+                    let u = u_pass.settle_polynomial(
+                        u_lanes,
+                        rows_slice,
+                        columns.clone(),
+                        u_slopes,
+                        v_values,
+                    );
+                    let v =
+                        v_pass.settle_polynomial(v_lanes, rows_slice, columns, u_values, v_slopes);
+                    let du = finite_lanes(u.project(base, &[(u, point)])?).ok()?;
+                    let dv = finite_lanes(v.project(base, &[(v, point)])?).ok()?;
+                    (base, point, u, v, du, dv)
+                } else {
+                    (
+                        base,
+                        point,
+                        Homogeneous::zero(),
+                        Homogeneous::zero(),
+                        [FiniteReal::ZERO; 3],
+                        [FiniteReal::ZERO; 3],
+                    )
+                }
+            } else {
+                (
+                    Homogeneous::with_weight(base_w),
+                    [FiniteReal::ZERO; 3],
+                    Homogeneous::zero(),
+                    Homogeneous::zero(),
+                    [FiniteReal::ZERO; 3],
+                    [FiniteReal::ZERO; 3],
+                )
+            };
+            pay_at_once(scratch, needed_work)?;
+            (base, point, u, v, du, dv, uu, uv, vv)
+        }
+        NurbsPoleGrid::Rational { rows: grid } => {
+            let rows_slice = grid.get(rows)?;
+            if rows_slice
+                .iter()
+                .any(|row| row.get(columns.clone()).is_none())
+            {
+                return None;
+            }
+            let mut base_pass = LanePass::default();
+            let mut u_pass = LanePass::default();
+            let mut v_pass = LanePass::default();
+            for (i, row) in rows_slice.iter().enumerate() {
+                let (u_val, u_slp) = (u_values[i], u_slopes[i]);
+                if u_val == 0.0 && u_slp == 0.0 {
+                    continue;
+                }
+                let row = &row[columns.clone()];
+                for (j, pole) in row.iter().enumerate() {
+                    let (v_val, v_slp) = (v_values[j], v_slopes[j]);
+                    let weight = pole.weight.get();
+                    if u_val != 0.0 && v_val != 0.0 {
+                        base_pass.add([u_val, v_val], weight, pole.point);
+                    }
+                    if u_slp != 0.0 && v_val != 0.0 {
+                        u_pass.add([u_slp, v_val], weight, pole.point);
+                    }
+                    if u_val != 0.0 && v_slp != 0.0 {
+                        v_pass.add([u_val, v_slp], weight, pole.point);
+                    }
+                }
+            }
+            let (base_lanes, _) = base_pass.finish_lanes();
+            let base = base_pass.settle_rational(
+                base_lanes,
+                rows_slice,
+                columns.clone(),
+                u_values,
+                v_values,
+            );
+            let point = finite_lanes(base.project(base, &[])?).ok()?;
+            let (u_lanes, _) = u_pass.finish_lanes();
+            let (v_lanes, _) = v_pass.finish_lanes();
+            let u =
+                u_pass.settle_rational(u_lanes, rows_slice, columns.clone(), u_slopes, v_values);
+            let v =
+                v_pass.settle_rational(v_lanes, rows_slice, columns.clone(), u_values, v_slopes);
+            let du = finite_lanes(u.project(base, &[(u, point)])?).ok()?;
+            let dv = finite_lanes(v.project(base, &[(v, point)])?).ok()?;
+
+            if !scratch.can_pay(bases.curvature_work) {
+                return None;
+            }
+            let mut uu_pass = LanePass::default();
+            let mut uv_pass = LanePass::default();
+            let mut vv_pass = LanePass::default();
+            for (i, row) in rows_slice.iter().enumerate() {
+                let (u_val, u_slp, u_crv) = (u_values[i], u_slopes[i], u_curvatures[i]);
+                if u_val == 0.0 && u_slp == 0.0 && u_crv == 0.0 {
+                    continue;
+                }
+                let row = &row[columns.clone()];
+                for (j, pole) in row.iter().enumerate() {
+                    let (v_val, v_slp, v_crv) = (v_values[j], v_slopes[j], v_curvatures[j]);
+                    let weight = pole.weight.get();
+                    if u_crv != 0.0 && v_val != 0.0 {
+                        uu_pass.add([u_crv, v_val], weight, pole.point);
+                    }
+                    if u_slp != 0.0 && v_slp != 0.0 {
+                        uv_pass.add([u_slp, v_slp], weight, pole.point);
+                    }
+                    if u_val != 0.0 && v_crv != 0.0 {
+                        vv_pass.add([u_val, v_crv], weight, pole.point);
+                    }
+                }
+            }
+            let (uu_lanes, uu_replays) = uu_pass.finish_lanes();
+            let (uv_lanes, uv_replays) = uv_pass.finish_lanes();
+            let (vv_lanes, vv_replays) = vv_pass.finish_lanes();
+            let sum_work = if charged {
+                let n = u_values.len().checked_mul(v_values.len())?;
+                (15_usize + uu_replays + uv_replays + vv_replays).checked_mul(n)?
+            } else {
+                0
+            };
+            let needed_work = bases.curvature_work.checked_add(sum_work)?;
+            if !scratch.can_pay(needed_work) {
+                return None;
+            }
+            let uu = uu_pass.settle_rational(
+                uu_lanes,
+                rows_slice,
+                columns.clone(),
+                u_curvatures,
+                v_values,
+            );
+            let uv =
+                uv_pass.settle_rational(uv_lanes, rows_slice, columns.clone(), u_slopes, v_slopes);
+            let vv = vv_pass.settle_rational(vv_lanes, rows_slice, columns, u_values, v_curvatures);
+            pay_at_once(scratch, needed_work)?;
+            (base, point, u, v, du, dv, uu, uv, vv)
+        }
+    };
+
+    let result = scratch.settle((|| {
+        let non_finite = EvaluationFailure::NonFinite(());
+        let lane = |sum: Homogeneous, corrections: &[(Homogeneous, [FiniteReal; 3])]| {
+            finite_lanes(sum.project(base, corrections).ok_or(non_finite)?).map_err(|_| non_finite)
+        };
+        Ok([
+            lane(uu, &[(uu, point), (u, du), (u, du)])?,
+            lane(uv, &[(uv, point), (u, dv), (v, du)])?,
+            lane(vv, &[(vv, point), (v, dv), (v, dv)])?,
+        ])
+    })());
+    Some(result)
 }

@@ -1404,6 +1404,7 @@ pub(super) fn pick(target: PickTarget, native: Option<NativeName>) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 
@@ -2138,6 +2139,7 @@ fn model_operand(at: &Anchor, text: String) -> Operand<Planar> {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     });
     Operand::Model(Box::new(Selection {
         at: at.clone(),

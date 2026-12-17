@@ -677,9 +677,6 @@ pub(crate) fn project_with_states(
             },
         );
         read.tolerances = ir.tolerances;
-        if let Some(walk) = walk {
-            read.bind_model_faces(&ir.geometry.faces, walk.scope_histories);
-        }
         read.unordered_sketches.extend(
             scope_sketches
                 .records
@@ -706,7 +703,6 @@ pub(crate) fn project_with_states(
             },
             losses,
         )?;
-        read.report_face_assumptions(losses);
         marks.extend(body_projected.marks);
         incomplete.extend(body_projected.incomplete);
         bound_move_faces.extend(body_projected.bound_move_faces);
@@ -850,6 +846,13 @@ pub(crate) fn project_with_states(
                 &mut marks,
                 losses,
             )?;
+            extrude::resolve_symmetric_measures(
+                ir,
+                records,
+                Some(&root.definition),
+                &mut marks,
+                losses,
+            );
         }
         (Some(root), None) if records.stored_histories => {
             losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
@@ -1600,28 +1603,4 @@ fn held_definitions<T>(
         }
     }
     held
-}
-
-pub(crate) fn offset_face_selection(
-    distance: cadmpeg_ir::scalar::Length,
-    history: &crate::history_records::AsmHistory,
-    states: (
-        &crate::history_records::AsmDeltaState,
-        &crate::history_records::AsmDeltaState,
-    ),
-    topologies: (
-        &crate::history_records::AsmHistoricalTopology,
-        &crate::history_records::AsmHistoricalTopology,
-    ),
-    operand: &crate::records::topology::face::DesignFaceOperand,
-) -> Option<Vec<i64>> {
-    move_faces::binding::selected_in_topologies(
-        &[operand.record_index()],
-        &move_faces::FaceMotion::Offset { distance },
-        std::slice::from_ref(history),
-        history,
-        states,
-        topologies,
-        &[operand],
-    )
 }

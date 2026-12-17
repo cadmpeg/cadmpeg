@@ -8,17 +8,20 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::design::configuration::{Arrangement, Overrides, ParameterOverride};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::CurrentState;
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
 use cadmpeg_ir::design::feature::{Driver, FeatureOperation, OperationFamily};
-use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{ArrangementId, FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
+use cadmpeg_ir::design::spreadsheet::{CellAddress, Spreadsheet, SpreadsheetCell};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::export::{FeatureOperationKind, LoweringOutcome, WritePath};
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::*;
@@ -119,6 +122,105 @@ fn rectangle_ir() -> CadIr {
     };
     **end = Limit::Amount(Dimension::Parameter(depth));
     ir
+}
+
+#[test]
+fn box_dimensions_do_not_reuse_the_base_cache_under_an_arrangement() {
+    let mut ir = design::cube_with_extrusion();
+    let Dimension::Parameter(id) = design::push_length::<Length>(&mut ir, "Boss", "box_side", 10.0)
+    else {
+        panic!("box parameter")
+    };
+    let arrangement: ArrangementId = "test:design:arrangement#one".try_into().unwrap();
+    let mut overrides = Overrides::default();
+    overrides.parameters.insert(
+        id.clone(),
+        ParameterOverride {
+            expression: Some(solidcraft_text("15 mm")),
+            value: Some(ParameterValue::Number(FiniteReal::new(15.0).unwrap())),
+        },
+    );
+    ir.design.arrangements.push(Arrangement {
+        id: arrangement.clone(),
+        scope: ir.design.scopes[0].definition.clone(),
+        name: None,
+        kind: None,
+        configuration: None,
+        overrides,
+        appearances: Vec::new(),
+        moves: Vec::new(),
+        nested: Vec::new(),
+        unstated: None,
+        native_ref: None,
+    });
+    ir.design.scopes[0].active_arrangements.insert(arrangement);
+    assert_eq!(effective_numbers(&ir).unwrap()[&id], 15.0);
+    ir.design.arrangements[0]
+        .overrides
+        .parameters
+        .get_mut(&id)
+        .unwrap()
+        .value = None;
+    assert!(!effective_numbers(&ir).unwrap().contains_key(&id));
+}
+
+#[test]
+fn spreadsheet_layout_loss_preserves_the_live_depth_cell() {
+    let mut ir = rectangle_ir();
+    let depth = parameter(&ir, "d");
+    let mut feature = ir.design.features[0].clone();
+    feature.id = "test:design:feature#sheet".try_into().unwrap();
+    feature.native_ref = None;
+    feature.name = Some("Dimensions".into());
+    let sheet = Spreadsheet::new(
+        "test:design:spreadsheet#sheet".try_into().unwrap(),
+        vec![SpreadsheetCell {
+            address: CellAddress::new(1, 1).unwrap(),
+            parameter: depth.clone(),
+        }],
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        None,
+    )
+    .unwrap();
+    feature.definition.operation = FeatureOperation::Spreadsheet(sheet.id.clone());
+    let owner = feature.id.clone();
+    ir.design.spreadsheets.push(sheet);
+    ir.design.features.push(feature);
+    let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
+        panic!("timeline");
+    };
+    members.insert(0, Member::Feature(owner.clone()));
+    let cell = ir
+        .design
+        .parameters
+        .iter_mut()
+        .find(|p| p.id == depth)
+        .unwrap();
+    cell.owner = Some(ParameterOwner::Feature(owner.clone()));
+    cell.position = None;
+    let (report, output) = synthesize(&ir);
+    assert_eq!(names_of(&output), ["Sketch", "Extrude1"]);
+    assert_eq!(output["features"][1]["extent"]["distance"], "d");
+    assert!(output["params"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|param| { param["name"] == "d" && param["expr"] == "2 * w + 5 mm" }));
+    assert!(report.losses.iter().any(|loss| {
+        loss.code == SolidcraftLossCode::WriterSpreadsheetLayoutOmitted.kind()
+            && loss.message.contains(owner.as_str())
+    }));
+    assert!(report.lowering().unwrap().freeze_boundaries.is_empty());
+
+    ir.design.parameters.retain(|p| p.id != depth);
+    assert!(document(
+        &ir,
+        Encoding::Json,
+        Some(crate::writer::import::test_step_exporter)
+    )
+    .is_err());
 }
 
 fn freeze_ir() -> CadIr {
@@ -483,6 +585,7 @@ fn canvas_prefix_ir() -> CadIr {
     canvas.definition.assembly = None;
     canvas.definition.operation = FeatureOperation::Native {
         kind: cadmpeg_ir::codec_name!("f3d:Canvas"),
+        marker: Some(TimelineMarker::ReferenceImage),
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
     };
@@ -520,6 +623,26 @@ fn current_state_read_keeps_live_features_out_of_the_freeze_boundary() {
     assert!(!boundary
         .severed_parameters
         .contains(&parameter(&ir, "live")));
+}
+
+#[test]
+fn native_kind_alone_never_authorizes_marker_omission() {
+    for kind in [
+        cadmpeg_ir::codec_name!("f3d:Canvas"),
+        cadmpeg_ir::codec_name!("f3d:Ground"),
+        cadmpeg_ir::codec_name!("f3d:Position"),
+        cadmpeg_ir::codec_name!("f3d:NewComponent"),
+    ] {
+        let mut ir = rectangle_ir();
+        ir.design.features[0].definition.operation = FeatureOperation::Native {
+            kind,
+            marker: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        };
+        let error = document(&ir, Encoding::Json, None).unwrap_err();
+        assert!(error.to_string().contains("has no serializer"), "{error}");
+    }
 }
 
 #[test]

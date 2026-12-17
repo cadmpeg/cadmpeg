@@ -11,7 +11,7 @@ mod diff;
 mod discovery;
 mod dry_run;
 mod edit;
-#[cfg(all(feature = "f3d", feature = "fcstd"))]
+#[cfg(all(feature = "fcstd", any(feature = "f3d", feature = "solidcraft")))]
 mod f3d_freecad;
 #[cfg(all(feature = "f3d", feature = "solidcraft"))]
 mod f3d_solidcraft;
@@ -20,6 +20,8 @@ mod inspect_bytes;
 mod inspect_features;
 mod low_confidence_inspect;
 mod measure;
+#[cfg(all(feature = "fcstd", feature = "solidcraft"))]
+mod portable_pad;
 mod query;
 mod query_fidelity;
 mod query_graph;

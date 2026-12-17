@@ -339,6 +339,7 @@ pub(crate) enum F3dLossCode {
     FaceRecipeMatchWorkExceeded,
     /// A complete Extrude profile boundary uses references to one earlier feature.
     FeatureFaceRecipePriorFeatureAssumed,
+    FeatureFaceRecipeDesignReferenceStaleAssumed,
     /// An Extrude termination selects the sole changed predecessor of its first reference.
     FeatureExtrudeTerminationChangedSupportAssumed,
     /// An Extrude start or termination face recipe binds several faces, and
@@ -346,6 +347,8 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeFaceRecipeEveryNameAssumed,
     /// An Extrude start or termination pick names no unique face of its input state.
     FeatureExtrudeLimitFaceUnresolved,
+    /// A Shell removed-face pick names no unique face of its input state.
+    FeatureShellRemovedFaceUnresolved,
     /// Ordering one owner scope's Design parameters exceeded its local work cap.
     ParameterOrderBudgetExceeded,
     /// An ASM history span stays opaque because record framing failed.
@@ -490,6 +493,12 @@ pub(crate) enum F3dLossCode {
     /// faces of its role-0x4 body as candidates is read with that operand as
     /// no extent face.
     HoleThroughAllBodyFaceAssumed,
+    /// A Hole with extent control 1 and a saved depth is read as Through All
+    /// although its face operands are not only start faces.
+    HoleThroughAllAssumed,
+    /// The extent controls and the parameters of a Hole do not establish how
+    /// the hole ends.
+    HoleTerminationUnresolved,
     /// A Hole whose face selection has no resolved historical face is read
     /// as starting on the one plane face of its input state that holds its
     /// positions and faces against its drilling direction.
@@ -779,6 +788,8 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeProfileSketchAbsent,
     FeatureExtrudeSurfaceProfileAssumed,
     FeatureExtrudeSymmetricDistanceAssumed,
+    /// A symmetric Extrude lacks both a native measurement word and a stored-state cap-plane proof.
+    FeatureExtrudeSymmetricMeasureUnstated,
     FeatureExtrudeAuxiliarySelectionNative,
     FeatureExtrudeFaceControlAssumed,
     FeatureExtrudeTargetOptionAssumed,
@@ -1245,6 +1256,9 @@ pub(crate) enum F3dLossCode {
     MeshSurfaceSentinel,
     /// Edges reference a procedural 3D curve with no decodable B-spline cache.
     ProceduralCurveUndecoded,
+    /// Cacheless procedural 3D `intcurve` edges recovered by fitting an
+    /// approximate cubic B-spline curve to surface intersection samples.
+    ProceduralCurveApproximated,
     /// Vertex tolerance is widened to cover the ends of its edges' curves:
     /// exact cache endpoints on read, the vertices of a ranged open edge on write.
     VertexToleranceWidened,
@@ -1576,6 +1590,9 @@ impl F3dLossCode {
             Self::HistoryBindingBudgetExceeded => "history.binding-budget-exceeded",
             Self::HistoryBindingWorkExceeded => "history.binding-work-exceeded",
             Self::RecipeSideSearchBudgetExceeded => "feature.recipe-search-budget-exceeded",
+            Self::FeatureFaceRecipeDesignReferenceStaleAssumed => {
+                "feature.face-recipe-design-reference-stale-assumed"
+            }
             Self::FeatureFaceRecipePriorFeatureAssumed => {
                 "feature.face-recipe-prior-feature-assumed"
             }
@@ -1586,6 +1603,7 @@ impl F3dLossCode {
                 "feature.extrude-face-recipe-every-name-assumed"
             }
             Self::FeatureExtrudeLimitFaceUnresolved => "feature.extrude-limit-face-unresolved",
+            Self::FeatureShellRemovedFaceUnresolved => "feature.shell-removed-face-unresolved",
             Self::FaceRecipeMatchWorkExceeded => "feature.face-recipe-work-exceeded",
             Self::ParameterOrderBudgetExceeded => "parameter.order-budget-exceeded",
             Self::HistoryRecordFramingFailed => "history.record-framing-failed",
@@ -1725,6 +1743,8 @@ impl F3dLossCode {
             Self::HoleParametersIndependentAssumed => "feature.hole-parameters-independent-assumed",
             Self::HoleExtentLeadingWordAssumed => "feature.hole-extent-leading-word-assumed",
             Self::HoleThroughAllBodyFaceAssumed => "feature.hole-through-all-body-face-assumed",
+            Self::HoleThroughAllAssumed => "feature.hole-through-all-assumed",
+            Self::HoleTerminationUnresolved => "feature.hole-termination-unresolved",
             Self::HoleStartFaceAssumed => "feature.hole-start-face-assumed",
             Self::HoleThreadMinorDiameterAssumed => "feature.hole-thread-minor-diameter-assumed",
             Self::HoleTappedDiameterStored => "feature.hole-tapped-diameter-stored",
@@ -1868,6 +1888,9 @@ impl F3dLossCode {
             Self::FeatureExtrudeSurfaceProfileAssumed => "feature.extrude-surface-profile-assumed",
             Self::FeatureExtrudeSymmetricDistanceAssumed => {
                 "feature.extrude-symmetric-distance-assumed"
+            }
+            Self::FeatureExtrudeSymmetricMeasureUnstated => {
+                "feature.extrude-symmetric-measure-unstated"
             }
             Self::FeatureExtrudeAuxiliarySelectionNative => {
                 "feature.extrude-auxiliary-selection-native"
@@ -2247,6 +2270,7 @@ impl F3dLossCode {
             Self::SurfaceShapeNotDecoded => "geometry.surface-shape-not-decoded",
             Self::MeshSurfaceSentinel => "geometry.mesh-surface-sentinel",
             Self::ProceduralCurveUndecoded => "geometry.procedural-curve-undecoded",
+            Self::ProceduralCurveApproximated => "geometry.procedural-curve-approximated",
             Self::VertexToleranceWidened => "geometry.vertex-tolerance-widened",
             Self::ProceduralSupportChartUnresolved => {
                 "geometry.procedural-support-chart-unresolved"
@@ -2359,6 +2383,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
+            | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
+            | Self::FeatureShellRemovedFaceUnresolved
             | Self::FeatureFaceRecipePriorFeatureAssumed
             | Self::UnfoldSettingsRuleReferenceAssumed => Severity::Warning,
             Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => Severity::Info,
@@ -2599,6 +2625,7 @@ impl F3dLossCode {
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
             | Self::HoleThroughAllBodyFaceAssumed
+            | Self::HoleThroughAllAssumed
             | Self::HoleStartFaceAssumed
             | Self::HoleTappedDiameterStored
             | Self::HoleThreadMinorDiameterAssumed
@@ -2716,6 +2743,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeProfileSketchAbsent
             | Self::FeatureExtrudeSurfaceProfileAssumed
             | Self::FeatureExtrudeSymmetricDistanceAssumed
+            | Self::FeatureExtrudeSymmetricMeasureUnstated
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
@@ -2878,6 +2906,7 @@ impl F3dLossCode {
             | Self::FeatureSplitToolExtensionUnresolved
             | Self::FeatureSplitBodyFaceToolGroupAssumed
             | Self::FeatureSplitToolFaceUnresolved
+            | Self::HoleTerminationUnresolved
             | Self::FeatureSplitSketchNormalAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
@@ -2938,6 +2967,7 @@ impl F3dLossCode {
             | Self::MeshVertexPrecisionReduced
             | Self::SurfaceShapeNotDecoded
             | Self::ProceduralCurveUndecoded
+            | Self::ProceduralCurveApproximated
             | Self::ProceduralSupportChartUnresolved
             | Self::LineEndpointOffCarrier
             | Self::SpringSupportPcurveUnresolved
@@ -3154,6 +3184,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
+            | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
+            | Self::FeatureShellRemovedFaceUnresolved
             | Self::FeatureFaceRecipePriorFeatureAssumed
             | Self::ParameterOrderBudgetExceeded
             | Self::FeatureHistoryBodyBounded
@@ -3223,6 +3255,7 @@ impl F3dLossCode {
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
             | Self::HoleThroughAllBodyFaceAssumed
+            | Self::HoleThroughAllAssumed
             | Self::HoleStartFaceAssumed
             | Self::HoleTappedDiameterStored
             | Self::HoleThreadMinorDiameterAssumed
@@ -3330,6 +3363,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeProfileSketchAbsent
             | Self::FeatureExtrudeSurfaceProfileAssumed
             | Self::FeatureExtrudeSymmetricDistanceAssumed
+            | Self::FeatureExtrudeSymmetricMeasureUnstated
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
@@ -3492,6 +3526,7 @@ impl F3dLossCode {
             | Self::FeatureSplitToolExtensionUnresolved
             | Self::FeatureSplitBodyFaceToolGroupAssumed
             | Self::FeatureSplitToolFaceUnresolved
+            | Self::HoleTerminationUnresolved
             | Self::FeatureSplitSketchNormalAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
@@ -3635,6 +3670,7 @@ impl F3dLossCode {
             | Self::SketchCurveRegionBoundary
             | Self::SketchCurveUnprofiledSelected => LossTaxonomy::DecodeDiagnostic,
             Self::ProceduralCurveUndecoded
+            | Self::ProceduralCurveApproximated
             | Self::ProceduralSupportChartUnresolved
             | Self::LineEndpointOffCarrier
             | Self::SpringSupportPcurveUnresolved
@@ -3682,6 +3718,20 @@ impl F3dLossCode {
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
+    }
+}
+
+pub(crate) fn give_up_error(
+    cause: cadmpeg_ir::unknown::part::Cause,
+    message: impl std::fmt::Display,
+) -> cadmpeg_core::CodecError {
+    match cause {
+        cadmpeg_ir::unknown::part::Cause::Unreadable => {
+            cadmpeg_core::CodecError::malformed(message)
+        }
+        cadmpeg_ir::unknown::part::Cause::Undecoded => {
+            cadmpeg_core::CodecError::NotImplemented(message.to_string())
+        }
     }
 }
 
@@ -3890,9 +3940,11 @@ mod tests {
                 "feature.recipe-search-budget-exceeded",
                 "feature.face-recipe-work-exceeded",
                 "feature.face-recipe-prior-feature-assumed",
+                "feature.face-recipe-design-reference-stale-assumed",
                 "feature.extrude-termination-changed-support-assumed",
                 "feature.extrude-face-recipe-every-name-assumed",
                 "feature.extrude-limit-face-unresolved",
+                "feature.shell-removed-face-unresolved",
                 "parameter.order-budget-exceeded",
                 "history.record-framing-failed",
                 "design.body-binding-unresolved",
@@ -3969,6 +4021,8 @@ mod tests {
                 "feature.hole-parameters-independent-assumed",
                 "feature.hole-extent-leading-word-assumed",
                 "feature.hole-through-all-body-face-assumed",
+                "feature.hole-through-all-assumed",
+                "feature.hole-termination-unresolved",
                 "feature.hole-start-face-assumed",
                 "feature.hole-tapped-diameter-stored",
                 "feature.hole-thread-minor-diameter-assumed",
@@ -4091,6 +4145,7 @@ mod tests {
                 "feature.extrude-profile-sketch-absent",
                 "feature.extrude-surface-profile-assumed",
                 "feature.extrude-symmetric-distance-assumed",
+                "feature.extrude-symmetric-measure-unstated",
                 "feature.extrude-auxiliary-selection-native",
                 "feature.extrude-face-control-assumed",
                 "feature.extrude-target-option-assumed",
@@ -4337,6 +4392,7 @@ mod tests {
                 "geometry.surface-shape-not-decoded",
                 "geometry.mesh-surface-sentinel",
                 "geometry.procedural-curve-undecoded",
+                "geometry.procedural-curve-approximated",
                 "geometry.vertex-tolerance-widened",
                 "geometry.spring-support-pcurve-unresolved",
                 "geometry.line-endpoint-off-carrier",

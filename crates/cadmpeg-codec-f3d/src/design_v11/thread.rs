@@ -18,7 +18,7 @@ use super::read::Read;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadForm};
+use crate::records::feature::thread::DesignThreadConstruction;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 mod helix_hand;
@@ -131,11 +131,10 @@ fn detail(
     scope: &DesignParameterScope,
     source: &mut Source<'_>,
 ) {
-    let starts_off = matches!(stored.form, DesignThreadForm::CompactExtended(_))
-        && source
-            .read
-            .local_owner(scope, 0)
-            .is_some_and(|owner| owner.evaluated_value().get() > 0.0);
+    let starts_off = source
+        .read
+        .local_owner(scope, 0)
+        .is_some_and(|owner| owner.evaluated_value().get() > 0.0);
     if starts_off {
         source.unstated("the start of the thread");
     }

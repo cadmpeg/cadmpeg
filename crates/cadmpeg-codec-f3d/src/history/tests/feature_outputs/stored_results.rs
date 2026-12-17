@@ -102,7 +102,7 @@ fn outputs_follow_the_records_of_a_scope() {
         let bound = crate::history::feature_outputs::bind_source_outputs(
             &[crate::design::stored_results::Producer {
                 scope: &scope,
-                id: crate::ids::neutral_feature_id(&scope),
+                id: crate::record_ids::neutral_feature_id(&scope),
                 history_bindings: None,
                 group: None,
                 results: stated.then(|| vec![body.id.clone()]),
@@ -164,7 +164,7 @@ fn history_only_base_bindings_require_one_active_body_in_their_namespace() {
             let bound = crate::history::feature_outputs::bind_source_outputs(
                 &[crate::design::stored_results::Producer {
                     scope: &scope,
-                    id: crate::ids::neutral_feature_id(&scope),
+                    id: crate::record_ids::neutral_feature_id(&scope),
                     group: None,
                     results: None,
                     history_bindings: Some(vec![&binding]),

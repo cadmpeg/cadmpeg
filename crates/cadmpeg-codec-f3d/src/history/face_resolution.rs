@@ -397,7 +397,7 @@ pub(super) fn resolve_bounded_face_recipe_target<'a>(
         return Ok(None);
     }
     let first_clause = &operand.recipe_references[..first_clause_len];
-    let topology_faces = super::selection::FamilySlots::new(&preceding.faces);
+    let topology_faces = crate::history_records::FamilySlots::new(&preceding.faces);
     let mut target_candidates = BTreeSet::new();
     for face in first_clause
         .first()
@@ -655,7 +655,7 @@ pub(super) fn resolve_direct_face_recipe_clauses(
             clauses.push((key.0, key.1, grouped));
         }
     }
-    let topology_faces = super::selection::FamilySlots::new(&topology.faces);
+    let topology_faces = crate::history_records::FamilySlots::new(&topology.faces);
     let mut resolved = Vec::new();
     for (_, _, references) in clauses {
         let mut intersection = None::<HashSet<i64>>;

@@ -72,19 +72,11 @@
           "definition": {
             "kind": "expression",
             "value": {
-              "kind": "source",
+              "kind": "neutral",
               "value": {
-                "dialect": {
-                  "kind": "native",
-                  "value": "solidcraft"
-                },
-                "tokens": [
-                  {
-                    "kind": "text",
-                    "value": "20 mm"
-                  }
-                ],
-                "unplaced": []
+                "measures": [],
+                "refs": [],
+                "text": "20[mm]"
               }
             }
           },
@@ -338,9 +330,9 @@
       "provenance": {}
     },
     "codec_digests": {
-      "solidcraft_document_local_sha256": "bccfda6b2d38467540dec6a6820c2960fe8bac0156638e81d37b10a5f2c025a2"
+      "solidcraft_document_local_sha256": "0b813e09b7114567b64983bf49e6a15f5a8622d4ce3eaacdf9387b09700d6b1b"
     },
-    "content_digest": "63f85413fedb8a8128a6ab33cc237b1386120270c13c397cd9b4b42e9e17ec86",
+    "content_digest": "1690f8788cdbe5d7bb5f3cf376a59f288f232001c688b0c29a674438f30d04e0",
     "decode_digest": "b63e1b109ce9f4ec6574c8183e9775f8085768a45a6a8d4f17709ff453d83225",
     "file_digests": {},
     "retained_records": {

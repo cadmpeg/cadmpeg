@@ -3,7 +3,6 @@
 
 use super::shared_frames::marked_record_reference;
 use crate::bytes::lp_ascii_filtered_view;
-use crate::design::decode::sketch::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::ids::native_stream;
@@ -14,6 +13,7 @@ use crate::layout::fillet_set_compact_constant as compact;
 use crate::layout::fillet_set_constant as constant;
 use crate::layout::fillet_set_short_constant as short;
 use crate::layout::fillet_set_variable as variable;
+use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::records::feature::fillet_set::{
     DesignFilletMidpointOwners, DesignFilletSet, DesignFilletSetLaw, DesignFilletSetList,
     DesignFilletSetListForm,

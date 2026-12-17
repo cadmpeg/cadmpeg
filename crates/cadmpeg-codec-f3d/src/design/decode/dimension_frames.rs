@@ -8,13 +8,13 @@ use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
 use crate::design::construction_recipe_family_name_len;
 use crate::design::decode::meta::{decode_types, stream_types_by_class_tag};
-use crate::design::decode::sketch::{indexed_record_offsets, next_indexed_record_offset};
 use crate::design::decode::text::design_record_id;
 use crate::ids::native_stream;
 use crate::layout::dimension_annotation_absent_metadata as annotation_absent_metadata;
 use crate::layout::dimension_annotation_genesis_metadata as annotation_genesis;
 use crate::layout::dimension_annotation_metadata_header as annotation_metadata;
 use crate::layout::grouped_recipe_reference_prefix as grouped_recipe;
+use crate::metastream::{indexed_record_offsets, next_indexed_record_offset};
 use crate::records::{
     decal::DesignRecordHeader,
     dimensions::{
@@ -783,7 +783,7 @@ fn recipe_reference_suffix(bytes: &[u8]) -> bool {
 /// in a single tag only once.
 #[derive(Default)]
 pub(crate) struct RecipeTags<'a>(
-    crate::history::binding::FastMap<i64, Vec<&'a PersistentSubentityTag>>,
+    crate::history_records::fast_map::FastMap<i64, Vec<&'a PersistentSubentityTag>>,
 );
 
 impl<'a> RecipeTags<'a> {
@@ -1058,7 +1058,7 @@ pub(crate) fn decode_dimension_locus_pairs(
 }
 
 pub(crate) struct DimensionOwners<'a>(
-    crate::history::binding::FastMap<(&'a str, u64), Option<u32>>,
+    crate::history_records::fast_map::FastMap<(&'a str, u64), Option<u32>>,
 );
 
 impl<'a> DimensionOwners<'a> {
@@ -1066,7 +1066,7 @@ impl<'a> DimensionOwners<'a> {
         owners: &'a [DesignParameterOwner],
         parameters: impl IntoIterator<Item = &'p DesignParameter>,
     ) -> Self {
-        use crate::history::binding::FastMap;
+        use crate::history_records::fast_map::FastMap;
         let mut dimensions = FastMap::default();
         for parameter in parameters {
             if let Some(stream) = native_stream(&parameter.id) {

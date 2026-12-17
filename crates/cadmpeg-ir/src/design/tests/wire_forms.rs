@@ -16,10 +16,10 @@ use crate::design::expr::{self, AddOp, Expression, ExpressionDialect, MulOp, Neu
 use crate::design::names::{NameTable, SplitSide, TopoName};
 use crate::design::ops::sketch::SketchLoop;
 use crate::design::options::{Boolean, BooleanOp, Hand};
-use crate::design::refs::{Evaluated, StateRef};
+use crate::design::refs::{EntityRef, Evaluated, StateRef};
 use crate::design::selection::{
-    BoundaryUse, Keyed, Members, Ordered, PickDomain, PickKey, PickTarget, Picked, Picks,
-    Unordered, Witness,
+    BoundaryUse, Keyed, Members, Ordered, PickDomain, PickKey, PickResolution, PickTarget, Picked,
+    Picks, Unordered, UnresolvedPick, UnresolvedPickReason, Witness,
 };
 use crate::design::units::{Duration, Unit, UnitFactor, UnitSymbol};
 use crate::geometry::analytic::{CircleCurve, DegenerateCurve, LineCurve};
@@ -706,4 +706,50 @@ fn a_loop_region_pick_names_its_loops_by_index() {
         &json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": 0, "holes": [], "loops": []}})
             .to_string(),
     );
+}
+
+/// `Picked.resolution` records alias and structured unresolved evidence, and
+/// rejects null fields or extra payloads.
+#[test]
+fn a_pick_resolution_keeps_structured_alias_and_unresolved_forms() {
+    let edge = EntityRef::Edge(id("edge", 1));
+    let mut alias = picked(1);
+    alias.resolved = Some(vec![edge.clone()]);
+    alias.resolution = Some(PickResolution::Alias);
+    let alias_json = json::to_string(&alias).unwrap();
+    let back: Picked = read_desktop(&alias_json).unwrap();
+    assert_eq!(back, alias);
+
+    for reason in [
+        UnresolvedPickReason::NotFound,
+        UnresolvedPickReason::ConflictingIdentities,
+        UnresolvedPickReason::MultipleCandidates,
+        UnresolvedPickReason::DifferentEvaluation,
+    ] {
+        let mut unresolved = picked(2);
+        unresolved.resolution = Some(PickResolution::Unresolved(UnresolvedPick {
+            reason,
+            candidates: (reason == UnresolvedPickReason::MultipleCandidates)
+                .then(|| vec![edge.clone()]),
+        }));
+        let written = json::to_string(&unresolved).unwrap();
+        let back: Picked = read_desktop(&written).unwrap();
+        assert_eq!(back, unresolved);
+    }
+
+    let base = to_value(&picked(3));
+    let with_resolution = |value: serde_json::Value| {
+        let mut object = base.as_object().unwrap().clone();
+        object.insert("resolution".to_owned(), value);
+        serde_json::Value::Object(object).to_string()
+    };
+    assert!(refuses::<Picked>(&with_resolution(json!(null))).contains("null"));
+    refuses::<Picked>(&with_resolution(json!({"kind": "alias", "value": null})));
+    refuses::<Picked>(&with_resolution(
+        json!({"kind": "unresolved", "reason": "other"}),
+    ));
+    assert!(refuses::<Picked>(&with_resolution(
+        json!({"kind": "unresolved", "reason": "not_found", "candidates": null})
+    ))
+    .contains("null"));
 }

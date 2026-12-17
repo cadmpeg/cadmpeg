@@ -59,6 +59,7 @@ fn pick(key: u32, entity: EntityRef) -> Picked {
         domain: None,
         witness: None,
         resolved: Some(vec![entity]),
+        resolution: None,
     }
 }
 

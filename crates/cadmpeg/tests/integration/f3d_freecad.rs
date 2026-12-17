@@ -8,6 +8,7 @@ use std::process::Command;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_core::json;
+#[cfg(feature = "f3d")]
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::construction::{
@@ -22,7 +23,7 @@ use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_test_support::design;
 
-fn fixture() -> Vec<u8> {
+pub(super) fn pad() -> cadmpeg_ir::CadIr {
     let mut ir = design::cube();
     design::push_sketch(
         &mut ir,
@@ -78,7 +79,12 @@ fn fixture() -> Vec<u8> {
     };
     **end = Limit::Amount(depth);
     ir.source = None;
+    ir
+}
 
+#[cfg(feature = "f3d")]
+fn fixture() -> Vec<u8> {
+    let ir = pad();
     let mut bytes = Vec::new();
     cadmpeg_codec_f3d::F3dCodec
         .plan(EncodeInput::new(&ir, None))
@@ -146,6 +152,7 @@ fn assert_features(ir: &cadmpeg_ir::document::CadIr) {
         .any(|c| matches!(c.relation, SketchRelation::Vertical { .. })));
 }
 
+#[cfg(feature = "f3d")]
 #[test]
 fn f3d_parametric_extrusion_converts_to_freecad() {
     let f3d = fixture();
@@ -187,6 +194,25 @@ fn f3d_parametric_extrusion_converts_to_freecad() {
             && note.message.contains(source.design.sketches[0].id.as_str())
     }));
 
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("f3d.FCStd");
+    fs::write(&output, fcstd).expect("write temporary FCStd archive");
+    verify_pad(&output);
+}
+
+pub(super) fn verify_pad(output: &Path) {
+    let fcstd = fs::read(output).unwrap();
+    let mut archive = zip::ZipArchive::new(Cursor::new(&fcstd)).unwrap();
+    for index in 0..archive.len() {
+        let file = archive.by_index(index).unwrap();
+        let name = file.name().unwrap().to_ascii_lowercase();
+        assert!(
+            ![".brp", ".brep", ".bin"]
+                .iter()
+                .any(|ext| name.ends_with(ext)),
+            "{name}"
+        );
+    }
     let redecoded = cadmpeg_codec_freecad::FcstdCodec
         .decode(
             &mut Cursor::new(&fcstd),
@@ -204,17 +230,15 @@ fn f3d_parametric_extrusion_converts_to_freecad() {
         .expect("native validation");
     assert!(findings.is_empty(), "{findings:#?}");
     assert_features(redecoded.ir());
+    assert!(redecoded.ir().geometry.bodies.is_empty());
     assert_eq!(redecoded.ir().design.spreadsheets.len(), 1);
 
     let Some(cli) = freecad_cli_path() else {
+        eprintln!("FreeCAD unavailable; checked only the decoded history");
         return;
     };
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let output_directory = root.join("target/freecad-parametric-integration");
-    fs::create_dir_all(&output_directory).expect("create integration output directory");
-    let output = output_directory.join(format!("f3d-{}.FCStd", std::process::id()));
     let expectations_path = output.with_extension("json");
-    fs::write(&output, fcstd).expect("write temporary FCStd archive");
     let expectations = json!({
         "shapes": {
             "Body": {
@@ -262,7 +286,7 @@ fn f3d_parametric_extrusion_converts_to_freecad() {
         .arg("--cli")
         .arg(cli)
         .arg("--input")
-        .arg(&output)
+        .arg(output)
         .arg("--expectations")
         .arg(&expectations_path)
         .status()

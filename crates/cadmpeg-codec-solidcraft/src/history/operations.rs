@@ -39,7 +39,7 @@ use cadmpeg_ir::design::ops::swept::{
     SweepControls, SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
-    Hand, NativeOptions, SymmetricMeasure, Targets, Thickness, WallSide,
+    Hand, LoopNesting, NativeOptions, SymmetricMeasure, Targets, Thickness, WallSide,
 };
 use cadmpeg_ir::design::selection::{
     Anchor, NativeOwner, Ordered, PickTarget, PrincipalEntity, Selection, Unordered,
@@ -1185,6 +1185,11 @@ fn open_coincident(input: &ConstructionInput) -> bool {
         && input.role.as_ref().is_some_and(|role| {
             role.subject == Subject::Whole && role.relation == Relation::Coincident
         })
+}
+
+/// `all` takes every face, including the inside of a nested loop.
+pub(super) fn loop_nesting(record: &Value) -> Option<LoopNesting> {
+    (record.get("profiles")?.get("type")?.as_str()? == "all").then_some(LoopNesting::EveryLevel)
 }
 
 /// The profile of an operation on the sketch of `sketch`: the whole sketch,

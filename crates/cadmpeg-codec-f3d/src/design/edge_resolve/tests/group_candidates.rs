@@ -24,7 +24,7 @@ fn fallback(
     >,
     notes: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    crate::design::edge_resolve::fragment_fallback::apply_group(
+    crate::history::fragment_fallback::apply_group(
         selection, group, operands, identities, boundaries, notes,
     );
 }

@@ -148,6 +148,48 @@ fn stored_history_is_omitted_alone_and_in_an_archive() {
 }
 
 #[test]
+fn neutral_design_keeps_the_delta_states_its_evaluations_name() {
+    let document = include_bytes!("../../../../corpus/f3d/join_absorbs_new_body.f3d");
+    let archive = f3z_archive("root.f3d", &[("root.f3d", document)]);
+    let demand = DecodeDemand::everything().with_native(NativeDemand::None);
+    for bytes in [document.as_slice(), archive.as_slice()] {
+        let full = decode(bytes, DecodeDemand::everything());
+        let selected = decode(bytes, demand);
+        let evaluations = &selected.ir().design.evaluations;
+        assert_eq!(evaluations, &full.ir().design.evaluations);
+        let linked = evaluations
+            .iter()
+            .filter_map(|evaluation| evaluation.native_ref.as_ref())
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(!linked.is_empty());
+        let arenas = selected.ir().native.namespace("f3d").unwrap().arenas();
+        let states = arenas["asm_delta_states"]
+            .iter()
+            .map(cadmpeg_ir::NativeRecord::id)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(states, linked);
+        for arena in [
+            "asm_history_records",
+            "asm_bulletin_boards",
+            "asm_entity_changes",
+        ] {
+            assert!(!arenas.contains_key(arena));
+        }
+
+        let skipped = decode(bytes, demand.without(Product::StoredStates));
+        assert!(skipped.ir().design.evaluations.is_empty());
+        assert!(!skipped
+            .ir()
+            .native
+            .namespace("f3d")
+            .unwrap()
+            .arenas()
+            .contains_key("asm_delta_states"));
+    }
+}
+
+#[test]
 fn only_the_active_configuration_survives() {
     let (configured, _) = super::configuration_wire::fixture(true);
     let source = configured

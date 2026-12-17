@@ -89,6 +89,25 @@ fn fixture_with_flags(
     Vec<SketchCurveIdentity>,
     DesignParameterScope,
 ) {
+    let members = members
+        .iter()
+        .map(|(primary, reversed)| (*primary, *reversed, [3, 8]))
+        .collect::<Vec<_>>();
+    fixture_with_pieces(geometry, profile_entities, &members)
+}
+
+/// The fixture whose counted members carry a primary curve identity, traversal
+/// direction flag, and `[ordinal, count]` piece words.
+fn fixture_with_pieces(
+    geometry: Vec<SketchGeometry>,
+    profile_entities: &[&[usize]],
+    members: &[(u32, bool, [u32; 2])],
+) -> (
+    Sketch,
+    Vec<SketchEntity>,
+    Vec<SketchCurveIdentity>,
+    DesignParameterScope,
+) {
     let sketch_id = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#42").unwrap();
     let mut entities = Vec::new();
     let mut curves = Vec::new();
@@ -144,11 +163,11 @@ fn fixture_with_flags(
     };
     let members = members
         .iter()
-        .map(|(primary, reversed)| {
+        .map(|(primary, reversed, [ordinal, count])| {
             json!({
                 "kind": 3, "kind_offset": 0, "curve_primary_id": primary,
                 "curve_primary_id_offset": 4,
-                "incidence_words": [0, 0, 0, u32::from(*reversed), 3, 8, 0, 0],
+                "incidence_words": [0, 0, 0, u32::from(*reversed), ordinal, count, 0, 0],
                 "incidence_words_offset": 8,
             })
         })
@@ -358,7 +377,15 @@ fn counted_members_name_both_curves_of_a_coincident_boundary_stretch() {
         line((0.0, 2.0), (0.0, 1.0)),
     ];
     let loops: &[&[usize]] = &[&[0, 1, 2, 3], &[4, 5, 6, 7]];
-    let profile = bound_fixture(fixture_with(geometry.clone(), loops, &[1, 2, 3, 3, 5, 4]));
+    let full_members = [
+        (1, false, [1, 1]),
+        (2, false, [1, 1]),
+        (3, false, [1, 2]),
+        (3, false, [2, 2]),
+        (5, false, [1, 2]),
+        (4, false, [1, 1]),
+    ];
+    let profile = bound_fixture(fixture_with_pieces(geometry.clone(), loops, &full_members));
     let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &profile else {
         panic!("square region: {profile:?}");
     };
@@ -372,7 +399,17 @@ fn counted_members_name_both_curves_of_a_coincident_boundary_stretch() {
     assert!(hole_boundaries.is_empty());
     assert_eq!(outer_boundary.len(), 5);
     assert!(matches!(
-        bound_fixture(fixture_with(geometry, loops, &[1, 2, 3, 5, 4])),
+        bound_fixture(fixture_with_pieces(
+            geometry,
+            loops,
+            &[
+                (1, false, [1, 1]),
+                (2, false, [1, 1]),
+                (3, false, [1, 2]),
+                (5, false, [1, 2]),
+                (4, false, [1, 1]),
+            ]
+        )),
         ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
     ));
 }
@@ -390,8 +427,18 @@ fn a_selection_through_a_coincident_edge_reports_the_direction_assumption() {
         line((0.0, 2.0), (0.0, 1.0)),
     ];
     let loops: &[&[usize]] = &[&[0, 1, 2, 3], &[4, 5, 6, 7]];
-    let (profile, losses) =
-        bound_fixture_with_losses(fixture_with(geometry, loops, &[1, 2, 3, 3, 5, 4]));
+    let (profile, losses) = bound_fixture_with_losses(fixture_with_pieces(
+        geometry,
+        loops,
+        &[
+            (1, false, [1, 1]),
+            (2, false, [1, 1]),
+            (3, false, [1, 2]),
+            (3, false, [2, 2]),
+            (5, false, [1, 2]),
+            (4, false, [1, 1]),
+        ],
+    ));
     assert!(matches!(
         profile,
         ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
@@ -530,7 +577,11 @@ fn counted_members_name_each_coincident_uncut_circle_once() {
         line((-2.0, 2.0), (-2.0, -2.0)),
     ];
     let loops: &[&[usize]] = &[&[0], &[1], &[2, 3, 4, 5]];
-    let profile = bound_fixture(fixture_with(geometry.clone(), loops, &[1, 2]));
+    let profile = bound_fixture(fixture_with_pieces(
+        geometry.clone(),
+        loops,
+        &[(1, false, [1, 1]), (2, false, [1, 1])],
+    ));
     let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &profile else {
         panic!("disk region: {profile:?}");
     };
@@ -542,7 +593,11 @@ fn counted_members_name_each_coincident_uncut_circle_once() {
     };
     assert!(hole_boundaries.is_empty());
     assert!(matches!(
-        bound_fixture(fixture_with(geometry, loops, &[1, 2, 2])),
+        bound_fixture(fixture_with_pieces(
+            geometry,
+            loops,
+            &[(1, false, [1, 1]), (2, false, [1, 1]), (2, false, [1, 1])],
+        )),
         ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
     ));
 }
@@ -785,4 +840,235 @@ fn model_profile_names_both_atomic_regions_of_a_split_exterior() {
         assert_eq!(outer_boundary.len(), 4);
         assert!(outer_boundary.iter().any(|use_| use_.entity == divider));
     }
+}
+
+#[test]
+fn disjoint_loops_select_only_witnessed_loop_independent_of_curve_order() {
+    let square = |dx: f64| {
+        vec![
+            line((dx, 0.0), (dx + 2.0, 0.0)),
+            line((dx + 2.0, 0.0), (dx + 2.0, 2.0)),
+            line((dx + 2.0, 2.0), (dx, 2.0)),
+            line((dx, 2.0), (dx, 0.0)),
+        ]
+    };
+    let mut first_geom = square(0.0);
+    first_geom.extend(square(10.0));
+    let mut second_geom = square(10.0);
+    second_geom.extend(square(0.0));
+
+    let extract_outer = |geom: Vec<SketchGeometry>, members: &[u32]| {
+        let (sketch, entities, curves, scope) =
+            fixture_with(geom, &[&[0, 1, 2, 3], &[4, 5, 6, 7]], members);
+        let profile = bound_fixture((sketch, entities.clone(), curves, scope));
+        let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = profile else {
+            panic!("expected SketchRegions, got {profile:?}");
+        };
+        assert_eq!(regions.len(), 1);
+        let mut names = match &regions[0] {
+            SketchProfileRegion::Trimmed { outer_boundary, .. } => outer_boundary
+                .iter()
+                .map(|u| {
+                    let e = entities.iter().find(|e| e.id() == &u.entity).unwrap();
+                    match &e.geometry {
+                        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => (
+                            cadmpeg_core::convert::truncate_f64_to_i64(start.get().u.round())
+                                .unwrap(),
+                            cadmpeg_core::convert::truncate_f64_to_i64(start.get().v.round())
+                                .unwrap(),
+                            cadmpeg_core::convert::truncate_f64_to_i64(end.get().u.round())
+                                .unwrap(),
+                            cadmpeg_core::convert::truncate_f64_to_i64(end.get().v.round())
+                                .unwrap(),
+                        ),
+                        _ => unreachable!(),
+                    }
+                })
+                .collect::<Vec<_>>(),
+            SketchProfileRegion::Loops { .. } => panic!("expected trimmed"),
+        };
+        names.sort_unstable();
+        names
+    };
+
+    assert_eq!(
+        extract_outer(first_geom, &[1, 2, 3, 4]),
+        extract_outer(second_geom, &[8, 5, 7, 6])
+    );
+}
+
+#[test]
+fn open_curves_and_other_sketch_entities_stay_unresolved() {
+    // Open L-shape does not bound any closed region.
+    let open = vec![line((0.0, 0.0), (2.0, 0.0)), line((2.0, 0.0), (2.0, 2.0))];
+    let (sketch, entities, curves, scope) = fixture_with(open, &[], &[1, 2]);
+    let profile = bound_fixture((sketch, entities, curves, scope));
+    assert!(
+        matches!(
+            profile,
+            ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
+        ),
+        "open curves must stay unresolved, got {profile:?}"
+    );
+
+    // Closed square whose entity belongs to another sketch stays unresolved.
+    let closed = vec![
+        line((0.0, 0.0), (2.0, 0.0)),
+        line((2.0, 0.0), (2.0, 2.0)),
+        line((2.0, 2.0), (0.0, 2.0)),
+        line((0.0, 2.0), (0.0, 0.0)),
+    ];
+    let (sketch, mut entities, curves, scope) =
+        fixture_with(closed, &[&[0, 1, 2, 3]], &[1, 2, 3, 4]);
+    let later = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#999").unwrap();
+    let moved = SketchEntity::new(
+        entities[0].id().clone(),
+        later,
+        entities[0].geometry.clone(),
+    );
+    entities[0] = moved;
+    let profile = bound_fixture((sketch, entities, curves, scope));
+    assert!(
+        matches!(
+            profile,
+            ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
+        ),
+        "curve owned by a different sketch must stay unresolved, got {profile:?}"
+    );
+}
+
+#[test]
+fn split_curve_carrier_pieces_resolve_when_secondary_ids_change_and_reject_parallel_curves() {
+    let sketch_id = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#42").unwrap();
+    let frame = SketchFrame::new(
+        Point3::new(0.0, 0.0, 10.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let curve_ident = |record_index: u32, primary: u64, secondary: u64| SketchCurveIdentity {
+        id: format!("f3d:Design/BulkStream.dat:curve#{record_index}"),
+        record_index,
+        owner_reference: Some(42),
+        geometry_group: None,
+        class_tag: "300".to_owned().try_into().unwrap(),
+        byte_offset: 0,
+        geometry_offset: 0,
+        entity_genesis: None,
+        primary_id: std::num::NonZeroU64::new(primary).unwrap(),
+        secondary_id: secondary,
+        geometry: None,
+        planar_z_noise: None,
+        tail_marker: None,
+        construction: Some(false),
+        fixed: None,
+    };
+    let entity = |primary: u64, secondary: u64, geom: SketchGeometry| {
+        SketchEntity::new(
+            crate::ids::neutral_sketch_curve_id(&sketch_id, primary, secondary),
+            sketch_id.clone(),
+            geom,
+        )
+    };
+    let make_scope = |members: Vec<serde_json::Value>| -> DesignParameterScope {
+        let operand: DesignSketchProfileOperand = json::from_value(json!({
+            "scope_reference_ordinal": 0, "record_index": 100, "byte_offset": 10,
+            "class_tag": "301", "asset_id": "01234567-89ab-cdef-0123-456789abcdef",
+            "asset_id_offset": 20, "entity_id": "0_42", "entity_suffix": 42,
+            "entity_reference_offset": 100, "paired_class_tag": "259", "paired_byte_offset": 200,
+            "region_selection": {
+                "record_index": 103, "byte_offset": 300, "class_tag": "302",
+                "region_count_offset": 336,
+                "regions": [{"member_count_offset": 340, "members": members}],
+                "companion_class_tag": "260", "companion_byte_offset": 700,
+            }
+        }))
+        .unwrap();
+        DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:scope#10",
+            DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+                extrude_profile: Some(operand),
+                ..DesignExtrudeScope::default()
+            })),
+            10,
+        )
+    };
+    let sketch = Sketch {
+        id: sketch_id.clone(),
+        name: None,
+        visible: None,
+        frame,
+        profiles: Vec::new(),
+        native_ref: None,
+    };
+
+    // Positive: top horizontal carrier primary_id=10 was split into two collinear segments
+    // (10, 101) and (10, 102) on two adjacent squares, while the member still names stale
+    // (10, 99). The unique right-hand square matching concrete curves [13, 14, 15] resolves.
+    let entities = vec![
+        entity(10, 101, line((0.0, 2.0), (2.0, 2.0))),
+        entity(10, 102, line((2.0, 2.0), (4.0, 2.0))),
+        entity(11, 0, line((0.0, 0.0), (2.0, 0.0))),
+        entity(12, 0, line((0.0, 2.0), (0.0, 0.0))),
+        entity(13, 0, line((2.0, 0.0), (2.0, 2.0))),
+        entity(14, 0, line((2.0, 0.0), (4.0, 0.0))),
+        entity(15, 0, line((4.0, 0.0), (4.0, 2.0))),
+    ];
+    let curves = vec![
+        curve_ident(1, 10, 101),
+        curve_ident(2, 10, 102),
+        curve_ident(3, 11, 0),
+        curve_ident(4, 12, 0),
+        curve_ident(5, 13, 0),
+        curve_ident(6, 14, 0),
+        curve_ident(7, 15, 0),
+    ];
+    let right_scope = make_scope(vec![
+        json!({"kind": 3, "kind_offset": 0, "curve_primary_id": 10, "curve_secondary_id": 99, "curve_primary_id_offset": 4, "incidence_words": [0, 0, 0, 0, 2, 2, 0, 0], "incidence_words_offset": 8}),
+        json!({"kind": 3, "kind_offset": 0, "curve_primary_id": 13, "curve_primary_id_offset": 4, "incidence_words": [0, 0, 0, 0, 1, 1, 0, 0], "incidence_words_offset": 8}),
+        json!({"kind": 3, "kind_offset": 0, "curve_primary_id": 14, "curve_primary_id_offset": 4, "incidence_words": [0, 0, 0, 0, 1, 1, 0, 0], "incidence_words_offset": 8}),
+        json!({"kind": 3, "kind_offset": 0, "curve_primary_id": 15, "curve_primary_id_offset": 4, "incidence_words": [0, 0, 0, 0, 1, 1, 0, 0], "incidence_words_offset": 8}),
+    ]);
+    let resolved = bound_fixture((sketch.clone(), entities, curves, right_scope));
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = resolved else {
+        panic!("expected resolved split-carrier region, got {resolved:?}");
+    };
+    assert_eq!(regions.len(), 1);
+    let SketchProfileRegion::Trimmed { outer_boundary, .. } = &regions[0] else {
+        panic!("expected trimmed region");
+    };
+    let expected_split = crate::ids::neutral_sketch_curve_id(&sketch_id, 10, 102);
+    let left_split = crate::ids::neutral_sketch_curve_id(&sketch_id, 10, 101);
+    assert!(outer_boundary.iter().any(|u| u.entity == expected_split));
+    assert!(!outer_boundary.iter().any(|u| u.entity == left_split));
+
+    // Negative: two parallel non-collinear segments sharing primary_id=20 MUST stay unresolved.
+    let parallel_entities = vec![
+        entity(20, 101, line((0.0, 2.0), (2.0, 2.0))),
+        entity(20, 102, line((0.0, 2.5), (2.0, 2.5))),
+        entity(21, 0, line((0.0, 0.0), (2.0, 0.0))),
+        entity(22, 0, line((0.0, 0.0), (0.0, 2.0))),
+        entity(23, 0, line((2.0, 0.0), (2.0, 2.0))),
+    ];
+    let parallel_curves = vec![
+        curve_ident(1, 20, 101),
+        curve_ident(2, 20, 102),
+        curve_ident(3, 21, 0),
+        curve_ident(4, 22, 0),
+        curve_ident(5, 23, 0),
+    ];
+    let parallel_scope = make_scope(vec![
+        json!({"kind": 3, "kind_offset": 0, "curve_primary_id": 20, "curve_secondary_id": 99, "curve_primary_id_offset": 4, "incidence_words": [0, 0, 0, 0, 1, 1, 0, 0], "incidence_words_offset": 8}),
+        json!({"kind": 3, "kind_offset": 0, "curve_primary_id": 21, "curve_primary_id_offset": 4, "incidence_words": [0, 0, 0, 0, 1, 1, 0, 0], "incidence_words_offset": 8}),
+        json!({"kind": 3, "kind_offset": 0, "curve_primary_id": 22, "curve_primary_id_offset": 4, "incidence_words": [0, 0, 0, 0, 1, 1, 0, 0], "incidence_words_offset": 8}),
+        json!({"kind": 3, "kind_offset": 0, "curve_primary_id": 23, "curve_primary_id_offset": 4, "incidence_words": [0, 0, 0, 0, 1, 1, 0, 0], "incidence_words_offset": 8}),
+    ]);
+    let unresolved = bound_fixture((sketch, parallel_entities, parallel_curves, parallel_scope));
+    assert!(
+        matches!(
+            unresolved,
+            ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
+        ),
+        "non-collinear entities sharing a primary id must stay unresolved, got {unresolved:?}"
+    );
 }

@@ -88,8 +88,8 @@ use std::sync::{
 };
 
 use crate::container::ContainerScan;
-use crate::decode::geometry_admission::Note;
 use crate::design::components::HistoryPairOwner;
+use crate::geometry_admission::Note;
 use crate::history::face_resolution::historical_brep_source;
 use crate::history::stored_states::{self, Blob, Read, Want};
 use crate::loss::F3dLossCode;
@@ -115,7 +115,7 @@ macro_rules! topology_arenas {
     };
 }
 
-mod steps;
+pub(crate) mod steps;
 
 use steps::{Change, Current, Source, StepStop, Stepper, Steps, Target};
 
@@ -154,30 +154,53 @@ pub(crate) struct Projection {
     pub(crate) marks: Vec<super::exactness::Mark>,
 }
 
-/// Pushes to `ir` the evaluations of the stored states of `scope`, read from
-/// `records` and `walk`, and to `losses` a note for each state it does not
-/// state. Returns the native records that the evaluations reference and the
-/// document does not hold, the number of line endpoints projected in their
-/// stored snapshots, and the exactness of the input faces it resolves.
-/// The walk runs as a task of `ctx`: where it fails, or its charges reach a
-/// limit of the decode, `ir` and `ctx` are unchanged and one loss names the
-/// scope.
-pub(crate) fn project(
+pub(crate) struct PreparedScopeProjection {
+    evaluations: Vec<Evaluation>,
+    carried: Vec<UnknownRecord>,
+    projected_ends: usize,
+    losses: Vec<LossNote>,
+}
+
+pub(crate) enum PreparedScope {
+    Projected(PreparedScopeProjection),
+    Unread(LossNote),
+}
+
+pub(crate) fn prepare_projection(
     ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
+    ir: &CadIr,
     records: &Records,
     walk: &Inputs<'_>,
     scope: &Scope,
     tails: &Tails<'_>,
-    losses: &mut Vec<LossNote>,
-) -> Result<Projection, CodecError> {
+) -> Result<PreparedScope, CodecError> {
+    prepare_projection_with_workers(
+        ctx,
+        ir,
+        records,
+        walk,
+        scope,
+        tails,
+        cadmpeg_core::parallelism(),
+    )
+}
+
+pub(crate) fn prepare_projection_with_workers(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    records: &Records,
+    walk: &Inputs<'_>,
+    scope: &Scope,
+    tails: &Tails<'_>,
+    workers: usize,
+) -> Result<PreparedScope, CodecError> {
     let arena = DecodeArena::new();
     let local = ctx.checkpoint().resume(&arena);
     let mut evaluations = Vec::new();
     let mut carried = Vec::new();
     let mut found = Vec::new();
     let mut reader = Reader {
-        workers: cadmpeg_core::parallelism(),
+        workers: workers.max(1),
         projected_ends: 0,
         ctx: &local,
         ir,
@@ -200,8 +223,34 @@ pub(crate) fn project(
         Ok(Ok(())) if ctx.accept_trace(&local.take_trace()) => Ok(()),
         Ok(Ok(())) => Err(unfit()),
     };
-    match outcome {
-        Ok(()) => {
+    Ok(match outcome {
+        Ok(()) => PreparedScope::Projected(PreparedScopeProjection {
+            evaluations,
+            carried,
+            projected_ends,
+            losses: found,
+        }),
+        Err(reason) => PreparedScope::Unread(F3dLossCode::HistoryStatesUnread.note(format!(
+            "scope {}: the states after its timeline items are not stated: {reason}.",
+            scope.definition
+        ))),
+    })
+}
+
+pub(crate) fn commit_projection(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    scope: &Scope,
+    prepared: PreparedScope,
+    losses: &mut Vec<LossNote>,
+) -> Result<Projection, CodecError> {
+    match prepared {
+        PreparedScope::Projected(PreparedScopeProjection {
+            evaluations,
+            carried,
+            projected_ends,
+            losses: found,
+        }) => {
             losses.extend(found);
             ir.design.evaluations.extend(evaluations);
             let mut marks = Vec::new();
@@ -212,14 +261,32 @@ pub(crate) fn project(
                 marks,
             })
         }
-        Err(reason) => {
-            losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
-                "scope {}: the states after its timeline items are not stated: {reason}.",
-                scope.definition
-            )));
+        PreparedScope::Unread(loss) => {
+            losses.push(loss);
             Ok(Projection::default())
         }
     }
+}
+
+/// Pushes to `ir` the evaluations of the stored states of `scope`, read from
+/// `records` and `walk`, and to `losses` a note for each state it does not
+/// state. Returns the native records that the evaluations reference and the
+/// document does not hold, the number of line endpoints projected in their
+/// stored snapshots, and the exactness of the input faces it resolves.
+/// The walk runs as a task of `ctx`: where it fails, or its charges reach a
+/// limit of the decode, `ir` and `ctx` are unchanged and one loss names the
+/// scope.
+pub(crate) fn project(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    records: &Records,
+    walk: &Inputs<'_>,
+    scope: &Scope,
+    tails: &Tails<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Projection, CodecError> {
+    let prepared = prepare_projection(ctx, ir, records, walk, scope, tails)?;
+    commit_projection(ctx, ir, scope, prepared, losses)
 }
 
 /// The identity prefix of the records of the document whose stored
@@ -1765,7 +1832,8 @@ impl<'r> Reader<'r, '_> {
                     revision_work: &Rc<WorkBudget>,
                     index: usize,
                     reach: Reach,
-                    shared: Option<&AtomicUsize>|
+                    shared: Option<&AtomicUsize>,
+                    inner_workers: usize|
          -> Result<Attempt, CodecError> {
             let history = &histories[index];
             let head = heads[index].map(|state| Want {
@@ -1808,7 +1876,14 @@ impl<'r> Reader<'r, '_> {
                 native: &native,
                 carried: HashMap::new(),
             }));
-            let read = reader.read(ctx, &history.blob, &bodies, &wanted, &mut stepper)?;
+            let read = reader.read_with_workers(
+                ctx,
+                &history.blob,
+                &bodies,
+                &wanted,
+                &mut stepper,
+                inner_workers,
+            )?;
             let cancelled = stepper.cancelled.get();
             let walk = read.and_then(|read| {
                 if Some(read.head) != heads[index] {
@@ -1847,14 +1922,31 @@ impl<'r> Reader<'r, '_> {
             .map_or(0, |last| last + 1);
         let workers = self.workers.min(parallel);
         if workers > 1 {
+            struct OuterGuard<'a>(&'a AtomicUsize);
+            impl Drop for OuterGuard<'_> {
+                fn drop(&mut self) {
+                    self.0.fetch_sub(1, Relaxed);
+                }
+            }
+            let outer_workers = self.workers;
+            let heavy_inner_workers = (outer_workers / 2).max(1);
+            let light_cap = outer_workers.min(4);
+            let light_floor = 2.min(light_cap);
+            let active_outer = AtomicUsize::new(0);
             let indices = (0..parallel).collect::<Vec<_>>();
             let options = ForkOptions {
                 workers,
                 max_inflight_weight: Some(WINDOW),
             }
             .with_heavy_weight(8 << 20);
-            // The worker count is bounded by the length of the History slice.
-            'waves: for end in [2 * workers, 4 * workers, parallel] {
+            let mut wave_ends = vec![(2 * workers).min(parallel)];
+            let step = (4 * workers).clamp(16, 64);
+            let mut next = 2 * workers;
+            while next < parallel {
+                next = (next + step).min(parallel);
+                wave_ends.push(next);
+            }
+            'waves: for end in wave_ends {
                 let end = end.min(parallel);
                 let start = out.len();
                 if end <= start {
@@ -1870,11 +1962,21 @@ impl<'r> Reader<'r, '_> {
                     &indices[start..end],
                     |&index| u64_from_index(histories[index].blob.bytes.len()),
                     |ctx, &index| {
+                        active_outer.fetch_add(1, Relaxed);
+                        let _guard = OuterGuard(&active_outer);
                         let reader = stored_states::StateReader::with_budget(
                             ir.tolerances,
                             WorkBudget::drawing_from(&state_pool, work),
                         );
                         let revision = Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
+                        let item_workers = if histories[index].blob.bytes.len() > (8 << 20) {
+                            heavy_inner_workers
+                        } else if outer_workers > 1 {
+                            (outer_workers / active_outer.load(Relaxed).max(1))
+                                .clamp(light_floor, light_cap)
+                        } else {
+                            1
+                        };
                         let result = read(
                             ctx,
                             &reader,
@@ -1882,6 +1984,7 @@ impl<'r> Reader<'r, '_> {
                             index,
                             Reach(shared.load(Relaxed)),
                             Some(&shared),
+                            item_workers,
                         )
                         .ok()?;
                         if reader.work.exhausted() || revision.exhausted() {
@@ -1936,6 +2039,7 @@ impl<'r> Reader<'r, '_> {
                 index,
                 Reach(reach.0),
                 None,
+                self.workers,
             )?;
             reach.0 = reach.0.min(attempt.stop);
             out.push(attempt.walk);
@@ -2731,7 +2835,7 @@ fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, Strin
     for (mut blob, states) in blobs.into_iter().zip(ids) {
         let basename = blob.stream.rsplit('/').next().unwrap_or(blob.stream);
         if qualified {
-            let Some(namespace) = crate::decode::brep_identity_namespace(blob.stream) else {
+            let Some(namespace) = crate::brep::brep_identity_namespace(blob.stream) else {
                 return Ok(Err(format!(
                     "the model blob {} has no namespace",
                     blob.stream

@@ -19,8 +19,8 @@ use crate::design::names::NameKind;
 use crate::design::ops::datum::DatumElement;
 use crate::design::refs::{EntityRef, Member, Position};
 use crate::design::selection::{
-    Anchor, DatumPart, DefinitionRef, OccurrencePath, PickContext, PickDomain, PickTarget, Picked,
-    SelectionRule, SetSelection, StepRef,
+    Anchor, DatumPart, DefinitionRef, OccurrencePath, PickContext, PickDomain, PickResolution,
+    PickTarget, Picked, SelectionRule, SetSelection, StepRef,
 };
 use crate::ids::ProductDefinitionId;
 use crate::native::view::NativeView;
@@ -79,6 +79,7 @@ pub(super) fn check<'a>(
             let site = Site::of(index, record, selection.at);
             check_anchor(index, site, selection, findings);
             check_rules(selection, site, findings);
+            check_selection_resolution(selection, site, findings);
             for pick in selection.picks() {
                 check_pick(index, matchers, site, pick, moved, findings);
                 check_witness_body(ctx, document, site.holder.record(), pick, findings)?;
@@ -97,6 +98,16 @@ pub(super) fn check<'a>(
             anchor: &Anchor::Current,
             owner: Some(&publication.scope),
         };
+        if matches!(&target.resolution, Some(PickResolution::Alias)) {
+            super::error(
+                findings,
+                publication.id.as_str(),
+                crate::rule!(
+                    "design.alias-pick-outside-selection",
+                    "a pick marked Alias sits outside a selection's member list"
+                ),
+            );
+        }
         check_pick(index, matchers, site, target, moved, findings);
         check_witness_body(ctx, document, publication.id.as_str(), target, findings)?;
     }
@@ -412,6 +423,43 @@ fn check_pick<'a>(
     }
     check_datum_part(index, pick, at, findings);
     check_container_target(index, site, pick, findings);
+    match &pick.resolution {
+        Some(PickResolution::Alias) => {
+            if pick.resolved.as_ref().is_none_or(Vec::is_empty) {
+                super::error(
+                    findings,
+                    at,
+                    crate::rule!(
+                        "design.alias-pick-without-resolved",
+                        "a pick marked Alias does not state `resolved` entities"
+                    ),
+                );
+            }
+        }
+        Some(PickResolution::Unresolved(unresolved)) => {
+            if pick.resolved.is_some() {
+                super::error(
+                    findings,
+                    at,
+                    crate::rule!(
+                        "design.unresolved-pick-with-resolved",
+                        "a pick marked Unresolved also states `resolved` entities"
+                    ),
+                );
+            }
+            if unresolved.candidates.as_ref().is_some_and(Vec::is_empty) {
+                super::error(
+                    findings,
+                    at,
+                    crate::rule!(
+                        "design.unresolved-pick-empty-candidates",
+                        "an Unresolved pick states an empty `candidates` list"
+                    ),
+                );
+            }
+        }
+        None => {}
+    }
     match &pick.context {
         Some(PickContext::Occurrence(path)) => check_path(
             &index.records,
@@ -661,6 +709,10 @@ fn check_anchored<'a>(
     let states = matchers.states();
     let at = site.holder.record();
     let stored = anchored_states(index, states, site);
+    let candidates = match &pick.resolution {
+        Some(PickResolution::Unresolved(unresolved)) => unresolved.candidates.as_deref(),
+        _ => None,
+    };
     if stored.is_empty() && pick.resolved.is_some() && names_unstored_state(index, site) {
         super::error(
             findings,
@@ -671,8 +723,124 @@ fn check_anchored<'a>(
             ),
         );
     }
+    if stored.is_empty() && candidates.is_some() && names_unstored_state(index, site) {
+        super::error(
+            findings,
+            at,
+            crate::rule!(
+                "design.candidates-without-stored-state",
+                "a pick states `candidates`, but the document stores no state at its anchor"
+            ),
+        );
+    }
     for state in stored {
         check_in_state(states, matchers, &state, site, pick, findings);
+    }
+}
+
+/// Every `Alias` pick sits directly in a selection member list with another
+/// non-alias pick that resolves to the same entities (earlier in an ordered
+/// selection). Non-member picks never carry `Alias`.
+fn check_selection_resolution<'a>(
+    selection: &SelectionView<'a>,
+    site: Site<'a>,
+    findings: &mut Vec<Finding>,
+) {
+    let at = site.holder.record();
+    match &selection.picks {
+        PicksView::Unread => {}
+        PicksView::Named(picks) => {
+            check_member_aliases(picks, selection.ordered, at, findings);
+            for pick in *picks {
+                check_no_nested_aliases(pick, at, findings);
+            }
+        }
+        PicksView::Rule {
+            terms,
+            excluded,
+            resolved,
+        } => {
+            for term in terms.iter().chain(excluded) {
+                check_member_aliases(term.seeds, selection.ordered, at, findings);
+                for pick in term.seeds {
+                    check_no_nested_aliases(pick, at, findings);
+                }
+                for pick in super::walk::rule_picks(term.rule) {
+                    if matches!(&pick.resolution, Some(PickResolution::Alias)) {
+                        super::error(
+                            findings,
+                            at,
+                            crate::rule!(
+                                "design.alias-pick-outside-selection",
+                                "a pick marked Alias sits outside a selection's member list"
+                            ),
+                        );
+                    }
+                    check_no_nested_aliases(pick, at, findings);
+                }
+            }
+            if let Some(resolved) = resolved {
+                check_member_aliases(resolved, selection.ordered, at, findings);
+                for pick in *resolved {
+                    check_no_nested_aliases(pick, at, findings);
+                }
+            }
+        }
+    }
+}
+
+fn check_member_aliases(picks: &[Picked], ordered: bool, at: &str, findings: &mut Vec<Finding>) {
+    for (index, pick) in picks.iter().enumerate() {
+        if !matches!(&pick.resolution, Some(PickResolution::Alias)) {
+            continue;
+        }
+        let Some(resolved) = pick.resolved.as_ref().filter(|ids| !ids.is_empty()) else {
+            continue;
+        };
+        let has_canonical = picks.iter().enumerate().any(|(other_index, other)| {
+            let valid_position = if ordered {
+                other_index < index
+            } else {
+                other_index != index
+            };
+            valid_position
+                && !matches!(&other.resolution, Some(PickResolution::Alias))
+                && other.resolved.as_ref() == Some(resolved)
+        });
+        if !has_canonical {
+            super::error(
+                findings,
+                at,
+                crate::rule!(
+                    "design.alias-pick-without-target",
+                    "a pick marked Alias has no matching canonical pick in its selection"
+                ),
+            );
+        }
+    }
+}
+
+fn check_no_nested_aliases(pick: &Picked, at: &str, findings: &mut Vec<Finding>) {
+    let mut stack = Vec::new();
+    if let Some(PickDomain::Limits { start, end }) = &pick.domain {
+        stack.extend(start.as_deref());
+        stack.extend(end.as_deref());
+    }
+    while let Some(nested) = stack.pop() {
+        if matches!(&nested.resolution, Some(PickResolution::Alias)) {
+            super::error(
+                findings,
+                at,
+                crate::rule!(
+                    "design.alias-pick-outside-selection",
+                    "a pick marked Alias sits outside a selection's member list"
+                ),
+            );
+        }
+        if let Some(PickDomain::Limits { start, end }) = &nested.domain {
+            stack.extend(start.as_deref());
+            stack.extend(end.as_deref());
+        }
     }
 }
 
@@ -901,6 +1069,21 @@ fn check_in_state<'a>(
                     entity.id()
                 ),
             );
+        }
+    }
+    if let Some(PickResolution::Unresolved(unresolved)) = &pick.resolution {
+        for entity in unresolved.candidates.iter().flatten() {
+            if !holds(entity) {
+                super::error(
+                    findings,
+                    at,
+                    crate::rule!(
+                        "design.pick-candidate-entity-not-record-anchored",
+                        "a pick's candidate entity {} is not a record of its anchored state",
+                        entity.id()
+                    ),
+                );
+            }
         }
     }
     let PickTarget::Entity(name) = &pick.target else {

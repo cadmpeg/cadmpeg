@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Historical feature selection and persistent identity resolution.
 
-use super::binding::{FastMap, FastSet};
-use super::body_closures::{same_axis_line, stable_ref};
+use super::body_closures::stable_ref;
 use super::edge_operand_history::{design_axis, historical_edge_axis};
-use super::history_states::{
-    bound_scope_history, effective_scope_previous_history_state_id, history_state_reaches,
-    unique_history_state_pair,
-};
 use super::treatment_candidates::treatment_edge_candidates;
 use super::{
     projection_was_finalized, EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9,
@@ -15,7 +10,13 @@ use super::{
     EPS_HISTORY_MIRROR_PLANES_COINCIDENT_E9,
 };
 use crate::history_records::{
-    AsmHistoricalCoedge, AsmHistoricalTopology, AsmHistory, AsmTopologyScope,
+    fast_map::{FastMap, FastSet},
+    same_axis_line,
+    states::{
+        bound_scope_history, effective_scope_previous_history_state_id, history_state_reaches,
+        unique_history_state_pair,
+    },
+    AsmHistoricalCoedge, AsmHistoricalTopology, AsmHistory, AsmTopologyScope, FamilySlots,
 };
 use crate::records::{
     bodies::DesignBodyBinding,
@@ -510,30 +511,6 @@ pub(super) fn bind_face_selection(
     }
 }
 
-/// Membership in one topology family. Replayed families are in slot order and
-/// are searched in place; any other family is hashed.
-pub(crate) enum FamilySlots<'a> {
-    Sorted(&'a [i64]),
-    Hashed(HashSet<i64>),
-}
-
-impl<'a> FamilySlots<'a> {
-    pub(crate) fn new(family: &'a [i64]) -> Self {
-        if family.is_sorted() {
-            Self::Sorted(family)
-        } else {
-            Self::Hashed(family.iter().copied().collect())
-        }
-    }
-
-    pub(crate) fn contains(&self, slot: i64) -> bool {
-        match self {
-            Self::Sorted(family) => family.binary_search(&slot).is_ok(),
-            Self::Hashed(family) => family.contains(&slot),
-        }
-    }
-}
-
 pub(super) fn faces_in_topology<'a>(
     candidates: impl IntoIterator<Item = &'a cadmpeg_ir::ids::FaceId>,
     topology: &AsmHistoricalTopology,
@@ -926,15 +903,43 @@ pub(crate) fn extrude_selection_identity_kinds(
             .or_default()
             .push(ordinal);
     }
-    for (history_indices, member_ordinals) in grouped_members {
-        let index = HistoricalIdentityIndex::build(
-            history_indices.iter().map(|&idx| &histories[idx]),
+    let workers = cadmpeg_core::parallelism();
+    let groups: Vec<_> = grouped_members.into_iter().collect();
+    if workers > 1 && groups.len() > 1 {
+        let batches = crate::scoped::ordered(groups.len(), |i| {
+            let (history_indices, member_ordinals) = &groups[i];
+            let index = HistoricalIdentityIndex::build(
+                history_indices.iter().map(|&idx| &histories[idx]),
+                member_ordinals
+                    .iter()
+                    .map(|&ordinal| members[ordinal].local_id),
+            );
             member_ordinals
                 .iter()
-                .map(|&ordinal| members[ordinal].local_id),
-        );
-        for ordinal in member_ordinals {
-            resolved[ordinal] = index.selection_identity_kind(members[ordinal].local_id);
+                .map(|&ordinal| {
+                    (
+                        ordinal,
+                        index.selection_identity_kind(members[ordinal].local_id),
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+        for batch in batches {
+            for (ordinal, kind) in batch {
+                resolved[ordinal] = kind;
+            }
+        }
+    } else {
+        for (history_indices, member_ordinals) in groups {
+            let index = HistoricalIdentityIndex::build(
+                history_indices.iter().map(|&idx| &histories[idx]),
+                member_ordinals
+                    .iter()
+                    .map(|&ordinal| members[ordinal].local_id),
+            );
+            for ordinal in member_ordinals {
+                resolved[ordinal] = index.selection_identity_kind(members[ordinal].local_id);
+            }
         }
     }
     resolved
@@ -962,6 +967,12 @@ pub(crate) fn bind_extrude_selection_history(
 /// Resolve both identities of each nested entity-selection operand, other than
 /// a compact sketch-point identity, against the owning feature's exact input
 /// topology.
+struct OperandTarget {
+    primary: u64,
+    secondary: Option<u64>,
+    prev: Option<(usize, usize, i64)>,
+}
+
 pub(crate) fn bind_selection_history(
     operands: &mut [crate::records::topology::entity_selection::DesignEntitySelectionOperand],
     scopes: &mut [crate::records::feature::scope::DesignParameterScope],
@@ -1007,58 +1018,166 @@ pub(crate) fn bind_selection_history(
     let faces = StateFaces::new(&identities_by_history, primaries);
     let scope_index = super::binding_histories::scope_index(scopes);
     let mut states = FastMap::default();
-    for history in histories {
-        for state in history.states() {
+    for (history_index, history) in histories.iter().enumerate() {
+        for (state_index, state) in history.states().iter().enumerate() {
             states
                 .entry(state.state_id)
                 .and_modify(|value| *value = None)
-                .or_insert(Some((history, state)));
+                .or_insert(Some((history_index, state_index)));
         }
     }
-    for operand in operands {
+    let operand_targets = operands
+        .iter()
+        .map(|operand| {
+            let (primary, secondary) = operand.topology_identities()?;
+            let stream = crate::ids::native_stream(&operand.id);
+            let prev = scope_index
+                .get(&(stream, operand.scope_record_index))
+                .and_then(|entry| *entry)
+                .and_then(
+                    crate::records::feature::scope::DesignParameterScope::previous_history_state_id,
+                )
+                .and_then(|prev_id| {
+                    states
+                        .get(&prev_id)
+                        .and_then(|entry| *entry)
+                        .map(|(h, s)| (h, s, prev_id))
+                });
+            Some(OperandTarget {
+                primary,
+                secondary,
+                prev,
+            })
+        })
+        .collect::<Vec<_>>();
+    let workers = cadmpeg_core::parallelism().max(1);
+    let resolve_faces = |target: &Option<OperandTarget>| {
+        let Some(OperandTarget { primary, .. }) = target else {
+            return Vec::new();
+        };
+        entity_selection_face_candidates_from_refs(
+            *primary,
+            &identities_by_history,
+            |ordinal, _, index, identity| faces.face(ordinal, index, identity),
+        )
+    };
+    let face_results = if operands.len() >= 16 && workers > 1 {
+        let chunk_size = (operands.len() / workers).clamp(4, 32);
+        let chunks = operand_targets.chunks(chunk_size).collect::<Vec<_>>();
+        crate::scoped::ordered(chunks.len(), |ci| {
+            chunks[ci].iter().map(resolve_faces).collect::<Vec<_>>()
+        })
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+    } else {
+        operand_targets
+            .iter()
+            .map(resolve_faces)
+            .collect::<Vec<_>>()
+    };
+    let mut edge_jobs = Vec::new();
+    for (position, (operand, (target, face_candidates))) in operands
+        .iter_mut()
+        .zip(operand_targets.iter().zip(face_results))
+        .enumerate()
+    {
+        operand.historical_face_candidates = face_candidates;
         operand.historical_edge_candidates.clear();
-        operand.historical_face_candidates.clear();
         operand.resolved_edge_slot = None;
-        let Some((primary, secondary)) = operand.topology_identities() else {
-            continue;
-        };
-        operand.historical_face_candidates = entity_selection_face_candidates_from_refs(
+        if let Some(OperandTarget {
             primary,
-            &identities_by_history,
-            |ordinal, _, index, identity| faces.face(ordinal, index, identity),
-        );
-        let stream = crate::ids::native_stream(&operand.id);
-        let Some(&Some(scope)) = scope_index.get(&(stream, operand.scope_record_index)) else {
-            continue;
-        };
-        let Some(previous_state_id) = scope.previous_history_state_id() else {
-            continue;
-        };
-        let Some(&Some((history, state))) = states.get(&previous_state_id) else {
-            continue;
-        };
-        let Some(topology) = history.topology(state) else {
-            continue;
-        };
-        let selections =
-            std::iter::once((0, primary)).chain(secondary.map(|secondary| (1, secondary)));
-        operand.historical_edge_candidates =
-            entity_selection_edge_candidates(selections, previous_state_id, &identities, &topology);
-        operand.resolved_edge_slot =
-            unique_entity_selection_edge(&operand.historical_edge_candidates);
+            secondary,
+            prev: Some((h, s, previous_state_id)),
+        }) = target
+        {
+            edge_jobs.push((*h, *s, (position, *primary, *secondary, *previous_state_id)));
+        }
     }
-    for scope in scopes {
-        let Some(construction) = scope.hole_construction_mut() else {
-            continue;
-        };
-        let Some(selection) = &mut construction.face_selection else {
-            continue;
-        };
-        selection.historical_face_candidates = entity_selection_face_candidates_from_refs(
-            selection.primary_identity,
-            &identities_by_history,
-            |ordinal, _, index, identity| faces.face(ordinal, index, identity),
-        );
+    let edge_batches = super::binding_histories::visit_histories_parallel(
+        super::binding_histories::BindingHistories::Shared(histories),
+        edge_jobs,
+        true,
+        |histories,
+         h,
+         s,
+         group,
+         updates: &mut Vec<(
+            usize,
+            Vec<crate::records::topology::entity_selection::DesignEntitySelectionEdgeCandidate>,
+            Option<i64>,
+        )>| {
+            let Some(history) = histories.get(h) else {
+                return;
+            };
+            let Some(state) = history.states().get(s) else {
+                return;
+            };
+            let Some(topology) = history.topology(state) else {
+                return;
+            };
+            for (position, primary, secondary, previous_state_id) in group {
+                let selections =
+                    std::iter::once((0, primary)).chain(secondary.map(|secondary| (1, secondary)));
+                let edge_candidates = entity_selection_edge_candidates(
+                    selections,
+                    previous_state_id,
+                    &identities,
+                    &topology,
+                );
+                let resolved_edge = unique_entity_selection_edge(&edge_candidates);
+                updates.push((position, edge_candidates, resolved_edge));
+            }
+        },
+    );
+    for history in histories {
+        history.clear_topologies();
+    }
+    for batch in edge_batches {
+        for (position, edge_candidates, resolved_edge) in batch {
+            if let Some(operand) = operands.get_mut(position) {
+                operand.historical_edge_candidates = edge_candidates;
+                operand.resolved_edge_slot = resolved_edge;
+            }
+        }
+    }
+    let hole_targets = scopes
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, scope)| {
+            scope
+                .hole_construction()
+                .and_then(|construction| construction.face_selection.as_ref())
+                .map(|selection| (idx, selection.primary_identity))
+        })
+        .collect::<Vec<_>>();
+    let hole_results = if hole_targets.len() >= 8 && workers > 1 {
+        crate::scoped::ordered(hole_targets.len(), |i| {
+            entity_selection_face_candidates_from_refs(
+                hole_targets[i].1,
+                &identities_by_history,
+                |ordinal, _, index, identity| faces.face(ordinal, index, identity),
+            )
+        })
+    } else {
+        hole_targets
+            .iter()
+            .map(|(_, primary)| {
+                entity_selection_face_candidates_from_refs(
+                    *primary,
+                    &identities_by_history,
+                    |ordinal, _, index, identity| faces.face(ordinal, index, identity),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    for ((idx, _), candidates) in hole_targets.into_iter().zip(hole_results) {
+        if let Some(selection) = scopes[idx]
+            .hole_construction_mut()
+            .and_then(|construction| construction.face_selection.as_mut())
+        {
+            selection.historical_face_candidates = candidates;
+        }
     }
 }
 
@@ -1126,7 +1245,7 @@ pub(super) fn historical_pattern_identity_axes(
     identities: &HistoricalIdentityIndex,
     history: &AsmHistory,
     input_state_id: Option<i64>,
-) -> Vec<crate::records::feature::patterns::DesignAxis> {
+) -> Vec<crate::records::recipes::DesignAxis> {
     if let Some((kind, entity_ref, state_ids)) = identities.selection_identity_kind(identity) {
         let state_ids = if let Some(input_state_id) = input_state_id {
             if !state_ids.contains(&input_state_id) {
@@ -1170,7 +1289,7 @@ pub(super) fn snapshot_edge_identity_revision(identity: u64, history: &AsmHistor
 pub(super) fn historical_pattern_identity_axes_for_selection(
     selected: Option<(AsmHistoricalEntityKind, i64, &[i64])>,
     history: &AsmHistory,
-) -> Vec<crate::records::feature::patterns::DesignAxis> {
+) -> Vec<crate::records::recipes::DesignAxis> {
     let Some((kind, entity_ref, state_ids)) = selected else {
         return Vec::new();
     };
@@ -1287,7 +1406,7 @@ pub(crate) fn bind_mirror_selection_planes(
         // A scope that stores no preceding state takes it from its history
         // state.
         let previous_history_state_id =
-            crate::history::history_states::effective_scope_previous_history_state_id(
+            crate::history_records::states::effective_scope_previous_history_state_id(
                 scope, histories,
             );
         let Some(construction) = scope.mirror_construction_mut() else {
@@ -2031,6 +2150,7 @@ fn unique_identity_face(
     faces.next().is_none().then_some(face)
 }
 
+#[cfg(test)]
 fn identity_faces(
     topology: &AsmHistoricalTopology,
     queries: &FastSet<(AsmHistoricalEntityKind, i64)>,
@@ -2120,7 +2240,6 @@ impl StateFaces {
         let local_ids = local_ids.into_iter().collect::<BTreeSet<_>>();
         Self(crate::scoped::ordered(histories.len(), |ordinal| {
             let (history, identities) = histories[ordinal];
-            let mut faces = FaceLookup::default();
             let mut queries = FastMap::<usize, FastSet<(AsmHistoricalEntityKind, i64)>>::default();
             for &local_id in &local_ids {
                 if let Some((kind, entity_ref, _, indexes)) = identity_states(identities, local_id)
@@ -2130,16 +2249,46 @@ impl StateFaces {
                     }
                 }
             }
-            let wanted = queries.keys().copied().collect::<BTreeSet<_>>();
-            history.visit_topologies(&wanted, |index, topology| {
-                if let Some(topology) = topology {
-                    identity_faces(topology, &queries[&index], |kind, entity, face| {
-                        faces.insert((index, kind, entity), face);
-                    });
-                }
-            });
-            faces
+            Self::collect_history_faces(history, &queries)
         }))
+    }
+
+    fn collect_history_faces(
+        history: &AsmHistory,
+        queries: &FastMap<usize, FastSet<(AsmHistoricalEntityKind, i64)>>,
+    ) -> FaceLookup {
+        let mut faces = FaceLookup::default();
+        if queries.is_empty() {
+            return faces;
+        }
+        let wanted = queries.keys().copied().collect::<BTreeSet<_>>();
+        history.visit_face_carriers(&wanted, |index, carriers| {
+            if let Some(carriers) = carriers {
+                for &(kind, entity) in &queries[&index] {
+                    if let Some(face) = carriers.face_of(kind, entity) {
+                        faces.insert((index, kind, entity), face);
+                    }
+                }
+            }
+        });
+        faces
+    }
+
+    #[cfg(test)]
+    fn collect_history_faces_serial(
+        history: &AsmHistory,
+        queries: &FastMap<usize, FastSet<(AsmHistoricalEntityKind, i64)>>,
+    ) -> FaceLookup {
+        let mut faces = FaceLookup::default();
+        let wanted = queries.keys().copied().collect::<BTreeSet<_>>();
+        history.visit_topologies(&wanted, |index, topology| {
+            if let Some(topology) = topology {
+                identity_faces(topology, &queries[&index], |kind, entity, face| {
+                    faces.insert((index, kind, entity), face);
+                });
+            }
+        });
+        faces
     }
 
     fn face(
@@ -2266,30 +2415,31 @@ pub(crate) fn bind_edge_identity_history(
         treatment_edges: Vec<i64>,
         deleted_edges: Vec<i64>,
     }
+    struct EdgeIdentityUpdate {
+        position: usize,
+        treatment_radius_candidates:
+            Vec<crate::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate>,
+        transition_edge_candidates: Vec<i64>,
+        resolved_edge_slot: Option<i64>,
+        resolution_identity_id: Option<String>,
+    }
 
-    if projection_was_finalized(histories.get()) {
+    if projection_was_finalized(histories.get()) || operands.is_empty() {
         return;
     }
-    let mut compact_group_counts = HashMap::<(String, u32, u32), Option<usize>>::new();
-    for operand in operands.iter() {
-        let Some(stream) = crate::ids::native_stream(&operand.id) else {
+    let scopes_by_key = super::binding_histories::scope_index(scopes);
+    let mut identities_by_group = FastMap::<
+        (&str, u32),
+        Vec<&crate::records::topology::construction::DesignConstructionOperandIdentity>,
+    >::default();
+    for identity in identities {
+        let Some(stream) = crate::ids::native_stream(&identity.id) else {
             continue;
         };
-        let stream = stream.to_owned();
-        let key = (
-            stream,
-            operand.scope_record_index,
-            operand.group_record_index,
-        );
-        compact_group_counts
-            .entry(key)
-            .and_modify(|count| {
-                *count = count.and_then(|count| operand.layout().is_compact().then_some(count + 1));
-            })
-            .or_insert(operand.layout().is_compact().then_some(1));
-    }
-    if operands.is_empty() {
-        return;
+        identities_by_group
+            .entry((stream, identity.group_record_index))
+            .or_default()
+            .push(identity);
     }
     let local_ids = operands
         .iter()
@@ -2302,9 +2452,9 @@ pub(crate) fn bind_edge_identity_history(
         .collect::<Vec<_>>();
     let history_identities =
         HistoricalIdentityIndex::build(histories.get(), local_ids.iter().copied());
-    let mut identities_by_history: HashMap<usize, HistoricalIdentityIndex> = HashMap::new();
     let multi_history = histories.get().len() > 1;
-    let mut jobs = Vec::new();
+    let mut pre_entries = Vec::with_capacity(operands.len());
+    let mut distinct_histories = FastSet::default();
     for (position, operand) in operands.iter_mut().enumerate() {
         operand.historical = None;
         operand.treatment_radius_candidates.clear();
@@ -2315,16 +2465,13 @@ pub(crate) fn bind_edge_identity_history(
         let Some(stream) = crate::ids::native_stream(&operand.id) else {
             continue;
         };
-        let mut matching_scopes = scopes.iter().filter(|scope| {
-            crate::ids::native_stream(&scope.id) == Some(stream)
-                && scope.record_index == operand.scope_record_index
-        });
-        let Some(scope) = matching_scopes.next() else {
+        let Some(scope) = scopes_by_key
+            .get(&(Some(stream), operand.scope_record_index))
+            .copied()
+            .flatten()
+        else {
             continue;
         };
-        if matching_scopes.next().is_some() {
-            continue;
-        }
         let Some(previous_state_id) = scope.previous_history_state_id() else {
             continue;
         };
@@ -2336,28 +2483,72 @@ pub(crate) fn bind_edge_identity_history(
                     .iter()
                     .position(|item| std::ptr::eq(item, history))
             });
-        let scoped_identities = match bound_history {
-            Some(history_index) if multi_history => identities_by_history
-                .entry(history_index)
-                .or_insert_with(|| {
-                    HistoricalIdentityIndex::build(
-                        std::slice::from_ref(&histories.get()[history_index]),
-                        local_ids.iter().copied(),
+        if multi_history {
+            if let Some(history_index) = bound_history {
+                distinct_histories.insert(history_index);
+            }
+        }
+        pre_entries.push((
+            position,
+            operand.local_id,
+            scope,
+            previous_state_id,
+            current_state_id,
+            bound_history,
+        ));
+    }
+    let identities_by_history: FastMap<usize, HistoricalIdentityIndex> =
+        if multi_history && !distinct_histories.is_empty() {
+            let mut indices: Vec<usize> = distinct_histories.into_iter().collect();
+            indices.sort_unstable();
+            if cadmpeg_core::parallelism() > 1 && indices.len() > 1 {
+                crate::scoped::ordered(indices.len(), |i| {
+                    let history_index = indices[i];
+                    (
+                        history_index,
+                        HistoricalIdentityIndex::build(
+                            std::slice::from_ref(&histories.get()[history_index]),
+                            local_ids.iter().copied(),
+                        ),
                     )
-                }),
-            _ => &history_identities,
+                })
+                .into_iter()
+                .collect()
+            } else {
+                indices
+                    .into_iter()
+                    .map(|history_index| {
+                        (
+                            history_index,
+                            HistoricalIdentityIndex::build(
+                                std::slice::from_ref(&histories.get()[history_index]),
+                                local_ids.iter().copied(),
+                            ),
+                        )
+                    })
+                    .collect()
+            }
+        } else {
+            FastMap::default()
         };
+    let mut jobs = Vec::new();
+    for (position, local_id, scope, previous_state_id, current_state_id, bound_history) in
+        pre_entries
+    {
+        let scoped_identities = bound_history
+            .filter(|_| multi_history)
+            .and_then(|history_index| identities_by_history.get(&history_index))
+            .unwrap_or(&history_identities);
         if let Some((kind, entity_ref, states)) = scoped_identities
-            .selection_identity_kind(operand.local_id)
-            .filter(|(_, _, states)| {
-                !lineage_scopes.contains(&scope.id) && states.contains(&previous_state_id)
-            })
+            .selection_identity_kind(local_id)
+            .filter(|_| !lineage_scopes.contains(&scope.id))
         {
-            operand.historical = Some(crate::records::topology::fillet::HistoricalBinding {
-                kind,
-                entity_ref,
-                state_ids: states,
-            });
+            operands[position].historical =
+                Some(crate::records::topology::fillet::HistoricalBinding {
+                    kind,
+                    entity_ref,
+                    state_ids: states,
+                });
         }
         let Some((history_index, history)) = bound_history
             .and_then(|history_index| Some((history_index, histories.get().get(history_index)?)))
@@ -2381,51 +2572,91 @@ pub(crate) fn bind_edge_identity_history(
             (position, scope, current_state_id),
         ));
     }
-    let mut treatment_candidates_by_transition =
-        HashMap::<(String, i64, i64), EdgeTreatmentTransitionCandidates>::new();
-    super::binding_histories::visit_state_groups_oldest_first(
-        histories,
-        jobs,
-        |histories, history_index, previous_index, group| {
-            let Some(history) = histories.get(history_index) else {
-                return;
+    let batches = {
+        let snapshot: &[DesignEdgeIdentityOperand] = operands;
+        let mut compact_group_counts = FastMap::<(&str, u32, u32), Option<usize>>::default();
+        for operand in snapshot {
+            let Some(stream) = crate::ids::native_stream(&operand.id) else {
+                continue;
             };
-            let Some(previous_state) = history.states().get(previous_index) else {
-                return;
-            };
-            let held = crate::history_records::HeldTopologies::new(histories);
-            let Some(topology) = held.topology(history, previous_state) else {
-                return;
-            };
-            let previous_state_id = previous_state.state_id;
-            let scoped_identities = identities_by_history
-                .get(&history_index)
-                .unwrap_or(&history_identities);
-            let mut treatment_cache = super::treatment_index::TreatmentCache::default();
-            for (position, scope, current_state_id) in group {
-                let Some(operand) = operands.get_mut(position) else {
-                    continue;
+            let key = (
+                stream,
+                operand.scope_record_index,
+                operand.group_record_index,
+            );
+            compact_group_counts
+                .entry(key)
+                .and_modify(|count| {
+                    *count =
+                        count.and_then(|count| operand.layout().is_compact().then_some(count + 1));
+                })
+                .or_insert(operand.layout().is_compact().then_some(1));
+        }
+        super::binding_histories::visit_histories_parallel(
+            histories,
+            jobs,
+            true,
+            |histories,
+             history_index,
+             previous_index,
+             group,
+             updates: &mut Vec<EdgeIdentityUpdate>| {
+                let Some(history) = histories.get(history_index) else {
+                    return;
                 };
-                let Some(stream) = crate::ids::native_stream(&operand.id) else {
-                    continue;
+                let Some(previous_state) = history.states().get(previous_index) else {
+                    return;
                 };
-                if let Some(current_state_id) = current_state_id {
-                    let mut current_states = history
-                        .states()
-                        .iter()
-                        .filter(|state| state.state_id == current_state_id);
-                    let current_state = current_states.next();
-                    if current_states.next().is_none()
-                        && current_state.is_some_and(|state| {
-                            history_state_reaches(history, state, previous_state_id)
-                        })
-                    {
-                        let key = (history.id.clone(), current_state_id, previous_state_id);
-                        if !treatment_candidates_by_transition.contains_key(&key) {
-                            if let Some(result) =
-                                current_state.and_then(|state| held.topology(history, state))
-                            {
-                                let mut preceding_faces = HashSet::new();
+                let Some(topology) = history.topology(previous_state) else {
+                    return;
+                };
+                let previous_state_id = previous_state.state_id;
+                let scoped_identities = identities_by_history
+                    .get(&history_index)
+                    .unwrap_or(&history_identities);
+                let mut current_topologies: FastMap<
+                    i64,
+                    Option<std::sync::Arc<crate::history_records::AsmHistoricalTopology>>,
+                > = FastMap::default();
+                let mut treatment_candidates_by_current =
+                    FastMap::<i64, Option<EdgeTreatmentTransitionCandidates>>::default();
+                for (position, scope, current_state_id) in group {
+                    let Some(operand) = snapshot.get(position) else {
+                        continue;
+                    };
+                    let Some(stream) = crate::ids::native_stream(&operand.id) else {
+                        continue;
+                    };
+                    let mut treatment_radius_candidates = Vec::new();
+                    let mut transition_edge_candidates = Vec::new();
+                    if let Some(current_state_id) = current_state_id {
+                        let cached = treatment_candidates_by_current
+                            .entry(current_state_id)
+                            .or_insert_with(|| {
+                                let result_arc = current_topologies
+                                    .entry(current_state_id)
+                                    .or_insert_with(|| {
+                                        let mut current_states = history
+                                            .states()
+                                            .iter()
+                                            .filter(|state| state.state_id == current_state_id);
+                                        let current_state = current_states.next()?;
+                                        if current_states.next().is_some()
+                                            || !history_state_reaches(
+                                                history,
+                                                current_state,
+                                                previous_state_id,
+                                            )
+                                        {
+                                            return None;
+                                        }
+                                        history.topology(current_state)
+                                    })
+                                    .clone();
+                                let result = result_arc.as_deref()?;
+                                let mut treatment_cache =
+                                    super::treatment_index::TreatmentCache::default();
+                                let mut preceding_faces = FastSet::default();
                                 for face in &topology.faces {
                                     preceding_faces.insert(*face);
                                 }
@@ -2435,7 +2666,7 @@ pub(crate) fn bind_edge_identity_history(
                                     .copied()
                                     .filter(|face| !preceding_faces.contains(face))
                                     .collect::<Vec<_>>();
-                                let mut result_edges = HashSet::new();
+                                let mut result_edges = FastSet::default();
                                 for edge in &result.edges {
                                     result_edges.insert(*edge);
                                 }
@@ -2449,25 +2680,18 @@ pub(crate) fn bind_edge_identity_history(
                                     None,
                                     &inserted_faces,
                                     result,
-                                    topology,
+                                    &topology,
                                     &deleted_edges,
                                     &mut treatment_cache,
                                 );
-
-                                treatment_candidates_by_transition.insert(
-                                    (history.id.clone(), current_state_id, previous_state_id),
-                                    EdgeTreatmentTransitionCandidates {
-                                        radii,
-                                        treatment_edges,
-                                        deleted_edges,
-                                    },
-                                );
-                            }
-                        }
-                        if let Some(candidates) = treatment_candidates_by_transition.get(&key) {
-                            operand
-                                .treatment_radius_candidates
-                                .clone_from(&candidates.radii);
+                                Some(EdgeTreatmentTransitionCandidates {
+                                    radii,
+                                    treatment_edges,
+                                    deleted_edges,
+                                })
+                            });
+                        if let Some(candidates) = cached.as_ref() {
+                            treatment_radius_candidates.clone_from(&candidates.radii);
                             let mut treatment_edges = candidates.treatment_edges.clone();
                             // The geometric chain is transition-scoped. The deleted-
                             // set fallback is group-scoped because its proof depends
@@ -2475,7 +2699,7 @@ pub(crate) fn bind_edge_identity_history(
                             if lineage_scopes.contains(&scope.id) {
                                 if treatment_edges.len() != 1 {
                                     treatment_edges.clear();
-                                    operand.treatment_radius_candidates.clear();
+                                    treatment_radius_candidates.clear();
                                 }
                             } else if treatment_edges.is_empty() {
                                 let is_edge_treatment = matches!(
@@ -2487,7 +2711,7 @@ pub(crate) fn bind_edge_identity_history(
                                 );
                                 let compact_member_count = compact_group_counts
                                     .get(&(
-                                        stream.to_owned(),
+                                        stream,
                                         operand.scope_record_index,
                                         operand.group_record_index,
                                     ))
@@ -2499,62 +2723,79 @@ pub(crate) fn bind_edge_identity_history(
                                     &candidates.deleted_edges,
                                 );
                             }
-                            operand.transition_edge_candidates =
-                                treatment_edges.into_iter().collect::<Vec<_>>();
+                            transition_edge_candidates = treatment_edges;
                         }
                     }
-                }
-                if lineage_scopes.contains(&scope.id) {
-                    continue;
-                }
-                let direct = if let Some(binding) = operand
-                    .historical
-                    .as_ref()
-                    .filter(|binding| binding.state_ids.contains(&previous_state_id))
-                {
-                    historical_identity_edge(binding.kind, binding.entity_ref, topology)
-                } else {
-                    None
-                };
-                if let Some(edge) = direct {
-                    operand.resolved_edge_slot = Some(edge);
-                    operand.resolution_identity_id = Some(operand.id.clone());
-                    continue;
-                }
-                let mut resolved = Vec::new();
-                for identity in identities.iter().filter(|identity| {
-                    crate::ids::native_stream(&identity.id) == Some(stream)
-                        && identity.group_record_index == operand.group_record_index
-                }) {
-                    let Some(persistent) = identity.persistent_identity() else {
-                        continue;
-                    };
-                    let Some((kind, entity_ref, states)) =
-                        scoped_identities.selection_identity_kind(persistent.local_id)
-                    else {
-                        continue;
-                    };
-                    if !states.contains(&previous_state_id) {
-                        continue;
+                    let mut resolved_edge_slot = None;
+                    let mut resolution_identity_id = None;
+                    if !lineage_scopes.contains(&scope.id) {
+                        let direct = operand
+                            .historical
+                            .as_ref()
+                            .filter(|binding| binding.state_ids.contains(&previous_state_id))
+                            .and_then(|binding| {
+                                historical_identity_edge(
+                                    binding.kind,
+                                    binding.entity_ref,
+                                    &topology,
+                                )
+                            });
+                        if let Some(edge) = direct {
+                            resolved_edge_slot = Some(edge);
+                            resolution_identity_id = Some(operand.id.clone());
+                        } else if let Some(group_identities) =
+                            identities_by_group.get(&(stream, operand.group_record_index))
+                        {
+                            let mut resolved = Vec::new();
+                            for identity in group_identities {
+                                let Some(persistent) = identity.persistent_identity() else {
+                                    continue;
+                                };
+                                let Some((kind, entity_ref, states)) =
+                                    scoped_identities.selection_identity_kind(persistent.local_id)
+                                else {
+                                    continue;
+                                };
+                                if !states.contains(&previous_state_id) {
+                                    continue;
+                                }
+                                let Some(edge) =
+                                    historical_identity_edge(kind, entity_ref, &topology)
+                                else {
+                                    continue;
+                                };
+                                resolved.push((edge, identity.id.as_str()));
+                            }
+                            let mut resolved = resolved.into_iter();
+                            if let Some((edge, identity_id)) = resolved.next() {
+                                if !resolved.any(|candidate| candidate.0 != edge) {
+                                    resolved_edge_slot = Some(edge);
+                                    resolution_identity_id = Some(identity_id.to_owned());
+                                }
+                            }
+                        }
                     }
-                    let Some(edge) = historical_identity_edge(kind, entity_ref, topology) else {
-                        continue;
-                    };
-
-                    resolved.push((edge, identity.id.as_str()));
+                    updates.push(EdgeIdentityUpdate {
+                        position,
+                        treatment_radius_candidates,
+                        transition_edge_candidates,
+                        resolved_edge_slot,
+                        resolution_identity_id,
+                    });
                 }
-                let mut resolved = resolved.into_iter();
-                let Some((edge, identity_id)) = resolved.next() else {
-                    continue;
-                };
-                if resolved.any(|candidate| candidate.0 != edge) {
-                    continue;
-                }
-                operand.resolved_edge_slot = Some(edge);
-                operand.resolution_identity_id = Some(identity_id.to_owned());
+            },
+        )
+    };
+    for batch in batches {
+        for update in batch {
+            if let Some(operand) = operands.get_mut(update.position) {
+                operand.treatment_radius_candidates = update.treatment_radius_candidates;
+                operand.transition_edge_candidates = update.transition_edge_candidates;
+                operand.resolved_edge_slot = update.resolved_edge_slot;
+                operand.resolution_identity_id = update.resolution_identity_id;
             }
-        },
-    );
+        }
+    }
 }
 
 pub(super) fn complete_compact_edge_treatment_deletions(

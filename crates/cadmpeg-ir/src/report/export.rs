@@ -11,7 +11,7 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::design::feature::{FeatureOperation, OperationFamily};
+use crate::design::feature::{Feature, FeatureOperation, OperationFamily};
 use crate::design::ids::{FeatureId, ParameterId};
 use crate::document::CensusKey;
 use crate::report::loss::LossNote;
@@ -395,6 +395,24 @@ pub struct FeatureLowering {
     pub outcome: LoweringOutcome,
     /// Names of the target features this source feature became.
     pub target_features: Vec<NonBlankString>,
+}
+
+impl FeatureLowering {
+    /// Record the target's decision against the effective source feature.
+    #[must_use]
+    pub fn for_feature(
+        source: &Feature,
+        outcome: LoweringOutcome,
+        target_features: Vec<NonBlankString>,
+    ) -> Self {
+        Self {
+            source_feature: source.id.clone(),
+            source_name: source.name.as_deref().and_then(NonBlankString::new),
+            source_operation: FeatureOperationKind::from_operation(&source.definition.operation),
+            outcome,
+            target_features,
+        }
+    }
 }
 
 /// The features a writer froze, and the dependencies that freeze severed.

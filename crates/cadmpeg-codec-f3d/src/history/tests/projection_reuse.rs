@@ -2,9 +2,9 @@
 //! Projection indexes retain ambiguity and reuse immutable snapshots.
 use crate::history::cache::SnapshotCache;
 use crate::history::face_boundaries::face_boundary_edges;
-use crate::history::history_states::history_state_index;
 use crate::history::topology_cache::TopologyQueryCache;
 use crate::history::vertex_recipes::common_face_vertex;
+use crate::history_records::states::history_state_index;
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation,
     AsmHistoricalTopology,

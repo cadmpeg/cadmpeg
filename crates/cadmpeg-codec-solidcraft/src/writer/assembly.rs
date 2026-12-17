@@ -25,6 +25,7 @@ pub(super) struct AssemblyPlan {
     pub occurrences: BTreeMap<cadmpeg_ir::ids::OccurrenceId, u64>,
     pub component_records: Vec<Value>,
     pub occurrence_records: Vec<Value>,
+    pub has_grounded_occurrence: bool,
     pub hidden_occurrences: Vec<Vec<u64>>,
 }
 
@@ -125,6 +126,7 @@ impl AssemblyPlan {
         }
         let mut occurrences = BTreeMap::new();
         let mut occurrence_records = Vec::new();
+        let mut has_grounded_occurrence = false;
         let mut edges_by_parent = BTreeMap::<u64, Vec<OccurrenceEdge>>::new();
         for occurrence in &ir.model.occurrences {
             if occurrence.suppressed == Some(true) || !occurrence.overrides.is_empty() {
@@ -172,6 +174,7 @@ impl AssemblyPlan {
                 .iter()
                 .filter_map(|scope| scope.occurrences.get(&occurrence.id))
                 .any(|state| state.grounded == Some(true));
+            has_grounded_occurrence |= grounded;
             occurrence_records.push(json!({"id": id, "component": component, "parent": parent, "name": occurrence.name.as_deref().unwrap_or("Occurrence"), "transform": matrix, "grounded": grounded}));
         }
         let hidden_count = ir
@@ -192,6 +195,7 @@ impl AssemblyPlan {
             occurrences,
             component_records,
             occurrence_records,
+            has_grounded_occurrence,
             hidden_occurrences,
         })
     }

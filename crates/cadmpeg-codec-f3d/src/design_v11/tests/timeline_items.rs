@@ -7,7 +7,7 @@ fn a_native_or_unresolved_operation_states_the_parameters_that_its_feature_owns(
 
     for kind in [DesignFeatureKind::MotionLink, DesignFeatureKind::Extrude] {
         let source = scope(STREAM, kind, 10);
-        let id = crate::ids::neutral_feature_id(&source);
+        let id = crate::record_ids::neutral_feature_id(&source);
         let (mut documents, _) = documents(
             std::slice::from_ref(&source),
             &[timeline(STREAM, 0, &[10])],
@@ -102,7 +102,7 @@ fn each_item_of_a_listing_timeline_is_one_feature_in_item_order() {
     let [link, extrude, ground] = projected.features.as_slice() else {
         panic!("three features")
     };
-    assert_eq!(link.id, crate::ids::neutral_feature_id(&scopes[1]));
+    assert_eq!(link.id, crate::record_ids::neutral_feature_id(&scopes[1]));
     assert_eq!(link.name.as_deref(), Some("Link"));
     assert_eq!(link.suppressed, Some(Dimension::Literal(false)));
     assert!(matches!(
@@ -124,7 +124,11 @@ fn each_item_of_a_listing_timeline_is_one_feature_in_item_order() {
     );
     assert!(matches!(
         &ground.definition.operation,
-        FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:Ground"
+        FeatureOperation::Native {
+            kind,
+            marker: Some(cadmpeg_ir::design::feature::TimelineMarker::Grounding),
+            ..
+        } if kind.as_str() == "f3d:Ground"
     ));
     assert_eq!(ground.suppressed, None);
     assert_eq!(

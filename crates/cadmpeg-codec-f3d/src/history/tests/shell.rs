@@ -580,3 +580,72 @@ fn a_partial_shell_recipe_does_not_claim_a_wall_dispute() {
     second.resolved_face_slots.clear();
     assert!(notes(&[first, second]).is_empty());
 }
+
+#[test]
+fn shell_wall_selection_binds_only_unresolved_groups() {
+    use crate::records::feature::direct_face::DesignShellOperation;
+    use crate::records::feature::scope::DesignScopePayloadMut;
+    use crate::records::topology::construction::DesignGroupEntity;
+
+    let mut shell = scope(42);
+    let DesignScopePayloadMut::Shell(stored) = shell.payload_mut() else {
+        panic!("shell scope")
+    };
+    *stored = Some(DesignShellOperation {
+        thickness: cadmpeg_ir::scalar::PositiveReal::new(0.2).unwrap(),
+        thickness_record_index: 300,
+        thickness_offset: 0,
+        outward: false,
+        outward_offset: 0,
+        wall_slots: None,
+        prefix_flag: None,
+        auxiliary_references: Vec::new(),
+    });
+    let mut output = topology(true);
+    output.faces.retain(|face| *face != 2);
+    output.face_surfaces.retain(|binding| binding.entity != 2);
+    let history = crate::test_support::history::history(
+        "f3d:history".into(),
+        0,
+        None,
+        false,
+        vec![
+            state(2, output, Some(1), &[2]),
+            state(1, topology(false), None, &[]),
+        ],
+    );
+    let mut unresolved_operand = crate::test_support::history::bounded_face_operand(Vec::new());
+    unresolved_operand
+        .group
+        .as_mut()
+        .unwrap()
+        .group_record_index = 43;
+    unresolved_operand.resolved_face_slots.clear();
+
+    let mut groups = vec![group(42, &[110])];
+    crate::history::shell_walls::bind_shell_wall_selections(
+        std::slice::from_ref(&shell),
+        &mut groups,
+        std::slice::from_ref(&unresolved_operand),
+        &Default::default(),
+        std::slice::from_ref(&history),
+    );
+    let selected = groups[0].selected.as_ref().expect("wall selection bound");
+    assert_eq!(selected.entity, DesignGroupEntity::Face);
+    assert_eq!(selected.state_id, 1);
+    assert_eq!(selected.slots, [2]);
+    assert_eq!(selected.member_slots, [Some(2)]);
+    assert!(!selected.inferred);
+
+    let mut resolved_operand = unresolved_operand;
+    resolved_operand.resolved_face_slots = vec![2];
+    let mut resolved_groups = vec![group(42, &[110])];
+    crate::history::shell_walls::bind_shell_wall_selections(
+        &[shell],
+        &mut resolved_groups,
+        &[resolved_operand],
+        &Default::default(),
+        &[history],
+    );
+    assert_eq!(resolved_groups[0].selected, None);
+}

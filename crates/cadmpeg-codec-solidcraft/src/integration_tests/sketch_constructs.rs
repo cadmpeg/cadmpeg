@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ops::shared::Spacing;
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityForm, EntityRole, Operand, PlanarCurve, RadialMeasure,
     SketchOffset, SketchPattern, SketchPatternAxis, SketchPatternDirection, SketchPatternInstance,
-    SketchPatternLayout, SketchRelation,
+    SketchPatternLayout, SketchRelation, SketchText,
 };
 use cadmpeg_ir::design::options::Boolean;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
@@ -583,13 +583,25 @@ fn annotated() -> CadIr {
         PlanarCurve::Point(design::point(3.0, 4.0)),
     );
     text.definition = EntityDefinition::Defined {
-        form: Box::new(EntityForm::Native(cadmpeg_core::nonblank_literal!(
-            "f3d:text"
-        ))),
+        form: Box::new(EntityForm::Text(Box::new(SketchText {
+            text: cadmpeg_core::serde_erase::json::from_value(json!({"content": "Label"})).unwrap(),
+            layout: None,
+        }))),
         solved: None,
     };
     text.construction = Some(true);
     ir.design.sketch_entities.push(text);
+    let mut anchor = design::entity(
+        &design::sketch_id("Sketch"),
+        "anchor",
+        PlanarCurve::Point(design::point(3.0, 4.0)),
+    );
+    anchor.construction = Some(true);
+    anchor.roles.push(EntityRole {
+        of: design::entity_id("label"),
+        role: DefiningRole::Anchor,
+    });
+    ir.design.sketch_entities.push(anchor);
     ir
 }
 
@@ -602,6 +614,9 @@ fn unused_sketch_text_has_one_warning_and_no_curve() {
     assert!(losses[0]
         .message
         .contains(design::entity_id("label").as_str()));
+    assert!(losses[0]
+        .message
+        .contains(design::entity_id("anchor").as_str()));
     let sketch = &doc["features"][0]["sketch"];
     assert_eq!(sketch["curves"].as_array().unwrap().len(), 1);
     assert_eq!(sketch["points"].as_array().unwrap().len(), 2);
@@ -678,6 +693,10 @@ fn even_inactive_constraints_roles_and_later_profile_picks_protect_text() {
     );
     ir.design.sketch_constraints[0].active = Some(Dimension::Literal(false));
     assert!(matches!(write(&ir), Err(EncodeError::Failed(_))));
+    ir.design.sketch_constraints[0].relation = SketchRelation::Fixed {
+        of: Operand::Entity(design::entity_id("anchor")),
+    };
+    assert!(matches!(write(&ir), Err(EncodeError::Failed(_))));
 
     let mut ir = annotated();
     let mut point = design::entity(
@@ -697,6 +716,14 @@ fn even_inactive_constraints_roles_and_later_profile_picks_protect_text() {
     assert!(matches!(write(&ir), Err(EncodeError::Failed(_))));
 
     let mut ir = annotated();
+    ir.design.sketch_entities.pop();
+    ir.design.sketch_entities[1].definition = EntityDefinition::Defined {
+        form: Box::new(EntityForm::Native(cadmpeg_core::nonblank_literal!(
+            "f3d:text"
+        ))),
+        solved: None,
+    };
+    assert!(matches!(write(&ir), Err(EncodeError::Failed(_))));
     ir.design.sketch_entities[1].definition = EntityDefinition::Defined {
         form: Box::new(EntityForm::Native(cadmpeg_core::nonblank_literal!(
             "f3d:projection"
@@ -710,6 +737,31 @@ fn even_inactive_constraints_roles_and_later_profile_picks_protect_text() {
         unreachable!()
     };
     *solved = Some(design::circle([0.0, 0.0], 2.0));
+    assert!(matches!(write(&ir), Err(EncodeError::Failed(_))));
+}
+
+#[test]
+fn a_native_kind_is_not_a_neutral_coincidence() {
+    let mut ir = model(vec![design::circle([0.0, 0.0], 10.0)]);
+    let mut operands = Vec::new();
+    for key in ["first", "second", "third"] {
+        ir.design.sketch_entities.push(design::entity(
+            &design::sketch_id("Sketch"),
+            key,
+            PlanarCurve::Point(design::point(3.0, 4.0)),
+        ));
+        operands.push(Operand::Entity(design::entity_id(key)));
+    }
+    design::push_constraint(
+        &mut ir,
+        "Sketch",
+        "group",
+        SketchRelation::Native {
+            kind: cadmpeg_core::nonblank_literal!("f3d:coincident"),
+            operands,
+            values: Vec::new(),
+        },
+    );
     assert!(matches!(write(&ir), Err(EncodeError::Failed(_))));
 }
 

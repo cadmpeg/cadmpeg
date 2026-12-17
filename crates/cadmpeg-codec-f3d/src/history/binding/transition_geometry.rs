@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{FastMap, HistoricalRecordArchive, Record, Token};
+use super::{Record, Token};
+use crate::history_records::archive::HistoricalRecordArchive;
+use crate::history_records::fast_map::FastMap;
+use crate::history_records::tail::same_content;
 use crate::history_records::AsmHistoricalTransition;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -155,40 +158,6 @@ fn inserted_saved_free_edges<V: SlotVersions>(
 
 fn attribute(record: &Record) -> bool {
     record.name.ends_with("-attrib")
-}
-
-pub(crate) fn same_content(before: &Record, after: &Record) -> bool {
-    if before.name != after.name {
-        return false;
-    }
-    let (before, after) = (payload(before), payload(after));
-    match (before.split_first(), after.split_first()) {
-        (Some((Token::Ref(_), before)), Some((Token::Ref(_), after))) => before == after,
-        _ => before == after,
-    }
-}
-
-/// The payload fields of `record`. The first retained snapshot record keeps
-/// the entity name chain that the `End-of-ASM-History-Section` chain wraps
-/// at the start of its tokens; its fields follow the terminal identifier.
-fn payload(record: &Record) -> &[Token] {
-    let mut rest = record.name.as_str();
-    for (index, token) in record.tokens.iter().enumerate() {
-        match token {
-            Token::SubIdent(part) => {
-                let Some(tail) = rest
-                    .strip_prefix(part.as_str())
-                    .and_then(|suffix| suffix.strip_prefix('-'))
-                else {
-                    break;
-                };
-                rest = tail;
-            }
-            Token::Ident(part) if rest == part => return &record.tokens[index + 1..],
-            _ => break,
-        }
-    }
-    &record.tokens
 }
 
 #[cfg(test)]

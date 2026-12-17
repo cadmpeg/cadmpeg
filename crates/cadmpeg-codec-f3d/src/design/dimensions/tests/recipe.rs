@@ -4,7 +4,7 @@ use crate::design::sketches::SketchConstraintDefinition;
 use crate::design::sketches::SketchEntity;
 use crate::design::sketches::SketchGeometry;
 use crate::ids::neutral_parameter_id_parts;
-use crate::ids::neutral_sketch_id;
+use crate::record_ids::neutral_sketch_id;
 use crate::records::dimensions::DesignDimensionLocus;
 use crate::records::dimensions::DesignDimensionLocusGroup;
 use crate::records::dimensions::DesignDimensionRecipeRecord;

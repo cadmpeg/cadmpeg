@@ -108,6 +108,11 @@ pub enum EditSupport {
 ///
 /// Backends declare one target domain and receive only a request already
 /// resolved through that domain. Callers use the sealed [`Encoder`] wrapper.
+///
+/// Decoders interpret source records. CADIR states their portable meaning.
+/// Writers lower that meaning to the target. If a writer needs a missing
+/// fact, project it in the decoder or extend CADIR. Do not interpret another
+/// codec's syntax, identifiers, native operations, or options in a writer.
 pub trait EncoderBackend {
     /// Stable output format id, taken from the codec that reads the format.
     const FORMAT: FormatId;
@@ -682,7 +687,9 @@ type PlannedOutputBody = (
 /// written. The report charges `export:record.unheld` for each other record
 /// that no written output holds, or that a written output holds without a
 /// record of another output it names ([`encode_set::Holdings`]), and each
-/// `target.*` loss names the output it charges. The encode refuses where no
+/// `target.*` loss names the output it charges. If any output reports
+/// lowering, the notes identify each written output's rows or state that
+/// it reported none. The encode refuses where no
 /// output can be written, with the first output's refusal, and where the
 /// session runs out (§3.4, Refusals).
 /// Returns the outputs written with the payload and census of each, and the
@@ -712,6 +719,7 @@ fn plan_encode_set<E: EncoderBackend>(
     let mut payloads = Vec::with_capacity(outputs.len());
     let mut unwritten = Vec::new();
     let mut root_annotations = None;
+    let mut unreported = Vec::new();
     for (position, output) in outputs.into_iter().enumerate() {
         let definition = output.definition.as_ref();
         let planned_output =
@@ -750,6 +758,22 @@ fn plan_encode_set<E: EncoderBackend>(
         };
         name_target_losses::<E>(&mut report, &output_names[position]);
         let census = report.census.clone();
+        let name = &output_names[position];
+        if let Some(rows) = report.lowering() {
+            // Target names are local to a file. Keep them intact and identify
+            // the file by the ranges it contributes to the merged report.
+            let previous = planned.as_ref().and_then(|(report, _)| report.lowering());
+            let features = previous.map_or(0, |rows| rows.features.len());
+            let boundaries = previous.map_or(0, |rows| rows.freeze_boundaries.len());
+            report.notes.push(format!(
+                "the output {name:?} reports lowering features[{features}..{}] and \
+                 freeze_boundaries[{boundaries}..{}] (zero-based, end excluded)",
+                features + rows.features.len(),
+                boundaries + rows.freeze_boundaries.len(),
+            ));
+        } else {
+            unreported.push(name);
+        }
         match &mut planned {
             None => {
                 let mut report = report;
@@ -770,6 +794,14 @@ fn plan_encode_set<E: EncoderBackend>(
             |(_, error)| error,
         ));
     };
+    if report.lowering.is_some() {
+        for name in unreported {
+            report.notes.push(format!(
+                "the output {name:?} reports no lowering; the merged lowering covers only \
+                 the outputs that report one"
+            ));
+        }
+    }
     report.losses.extend(unwritten_factories(E::NAME, input.ir));
     let mut named = std::collections::BTreeSet::new();
     for (output, error) in &unwritten {
@@ -833,7 +865,7 @@ fn output_note(output: &PlannedOutput, report: &ExportReport) -> String {
 
 /// Adds the report of `output`, an output other than the root's, to
 /// `merged`: its losses and notes, its census where both count on one basis,
-/// and a note naming the output and its write path.
+/// its lowering rows, and a note naming the output and its write path.
 fn merge_output(
     merged: &mut ExportReport,
     output: &PlannedOutput,
@@ -863,6 +895,14 @@ fn merge_output(
     }
     merged.losses.extend(report.losses);
     merged.notes.extend(report.notes);
+    if let Some(rows) = report.lowering {
+        if let Some(kept) = &mut merged.lowering {
+            kept.features.extend(rows.features);
+            kept.freeze_boundaries.extend(rows.freeze_boundaries);
+        } else {
+            merged.lowering = Some(rows);
+        }
+    }
     Ok(())
 }
 
@@ -1143,6 +1183,11 @@ static PERMISSIVE: Strictness = Strictness {
 
 /// Borrowed inputs used to plan an export. Build one with
 /// [`EncodeInput::new`] and its `with_` methods.
+///
+/// Use neutral records for cross-format synthesis. A backend can read its
+/// own preserved records for same-format replay, patching, or regeneration.
+/// Treat foreign native data as opaque and ignore foreign `source_settings`
+/// without charging a loss (§3.4).
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct EncodeInput<'a> {

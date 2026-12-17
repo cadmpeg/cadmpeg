@@ -361,6 +361,12 @@ fn container_id(side: &str) -> ContainerId {
     id(side, "container")
 }
 
+#[cfg(any(
+    feature = "fcstd",
+    feature = "alibre",
+    feature = "sldprt",
+    feature = "step"
+))]
 fn corpus_file(relative: &str) -> String {
     crate::support::corpus(relative)
         .to_str()

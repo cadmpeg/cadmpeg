@@ -37,6 +37,7 @@ pub(crate) mod primitives;
 pub(crate) mod rib;
 pub(crate) mod scope;
 pub(crate) mod scope_joint;
+pub(crate) mod scope_layout;
 pub(crate) mod sheet_metal;
 pub(crate) mod silhouette_split;
 pub(crate) mod split_face;

@@ -3,6 +3,7 @@ A task brief or issue may narrow these rules; it may not loosen them.
 ## North star
 
 - cadmpeg is a standalone, kernel-free compiler for cross-format parametric CAD design history. It decodes one native CAD format into neutral `CadIr` v11 and writes editable native target files in another format that keep live parametric behavior under edits and rebuilds ([docs/architecture.md](docs/architecture.md#parametric-compilation-model), [docs/roadmap.md](docs/roadmap.md)).
+- Decoders own source semantics. CADIR owns portable meaning. Writers own target semantics. Do not build pairwise translators in writers. Project missing facts in the decoder; extend CADIR if it cannot express them. Use the [specified fallback](docs/architecture.md#writer-boundary) for unsupported constructs. A writer may replay or patch its own format.
 - Do not propose embedding a solid-modeling B-rep kernel, automating vendor CAD applications, or abandoning standalone cross-format parametric conversion because cadmpeg has no B-rep kernel.
 - Translate construction programs and symbolic persistent references, query decoded historical states in `design.evaluations` when geometric context is needed, and leave B-rep construction to the target CAD engine on reopen.
 - Keep cadmpeg completely standalone with zero runtime dependency on any CAD application. External CAD tools and CLIs are strictly development and test verification oracles.
@@ -13,6 +14,7 @@ cadmpeg decodes as much of each file as current format knowledge allows. When th
 Writing:
 
 - Write dense, direct technical prose in ASD-STE100. No hype, filler, rhetorical framing, or emphasis.
+- State the CLI contract independently of current codec support. Label capability limits and examples as such.
 - Follow [docs/formats/README.md](docs/formats/README.md) for specifications and open items.
 - Text in this repository refers only to CAD files committed under `corpus/`. This holds for specifications, open items, code, tests, commit messages, pull request titles and descriptions, and review comments. Each author applies it to the text they write.
 - Fixed byte offsets live in `docs/layouts/<format>.toml`. Read the table before you derive an offset, and record a settled fixed-offset layout there. `docs/layouts/README.md` gives the check and regeneration commands.

@@ -436,6 +436,148 @@ fn custom_edge_names_restore_a_selected_loop_that_the_sketch_table_lacks() {
 }
 
 #[test]
+fn a_region_selection_inside_another_region_is_a_face_of_its_own() {
+    let (sketch, entities) = square_with_hole();
+    let bodies = [profile_body((0.0, 0.0))];
+    let links = [kernel_link(20, 7), kernel_link(21, 8)];
+    let index = index(&bodies, &links, &entities);
+    let profile = index
+        .material_marked(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20, 21],
+            &[false, false],
+        )
+        .expect("resolved profile");
+    let ProfileRead::Regions { regions, .. } = profile else {
+        panic!("profile regions");
+    };
+    assert_eq!(
+        regions.as_slice(),
+        [loop_region(&sketch, 0, &[1]), loop_region(&sketch, 1, &[])]
+    );
+}
+
+#[test]
+fn a_region_selection_of_two_wires_keeps_the_inner_wire_as_a_hole() {
+    let (sketch, entities) = square_with_hole();
+    for hole_first in [false, true] {
+        let mut body = profile_body((0.0, 0.0));
+        body.wires[1].key = 7;
+        if hole_first {
+            body.wires.reverse();
+        }
+        let bodies = [body];
+        let links = [kernel_link(20, 7)];
+        let index = index(&bodies, &links, &entities);
+        let profile = index.material_marked("segment", SKETCH_ORDINAL, &sketch, &[20], &[false]);
+        assert_eq!(region_list(profile), [loop_region(&sketch, 0, &[1])]);
+    }
+}
+
+#[test]
+fn rings_of_one_region_selection_nest_among_themselves() {
+    let circle = |x: f64, radius: f64| {
+        vec![LoopCurve::Circle {
+            center: Point2::new(x, 0.0),
+            radius,
+        }]
+    };
+    let rings = [
+        circle(0.0, 8.0),
+        circle(0.0, 4.0),
+        circle(0.0, 1.0),
+        circle(20.0, 1.0),
+        circle(6.0, 1.0),
+    ];
+    let mark = |selection| super::RingMark {
+        selection,
+        inner: false,
+    };
+    // The last ring is a region selection of its own.
+    let marks = [mark(0), mark(0), mark(0), mark(0), mark(1)];
+    assert_eq!(
+        super::inner_rings(&rings, &marks),
+        Some(vec![false, true, false, false, false])
+    );
+}
+
+#[test]
+fn an_inner_loop_selection_is_only_a_hole_of_the_region_before_it() {
+    let (sketch, entities) = square_with_hole();
+    let bodies = [profile_body((0.0, 0.0))];
+    let links = [kernel_link(20, 7), kernel_link(21, 8)];
+    let index = index(&bodies, &links, &entities);
+    let profile = index
+        .material_marked(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20, 21],
+            &[false, true],
+        )
+        .expect("resolved profile");
+    let ProfileRead::Regions { regions, .. } = profile else {
+        panic!("profile regions");
+    };
+    assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
+    // An inner loop that no region selection encloses has no region.
+    assert!(index
+        .material_marked("segment", SKETCH_ORDINAL, &sketch, &[21], &[true])
+        .is_none());
+    assert!(index
+        .material_marked("segment", SKETCH_ORDINAL, &sketch, &[20, 21], &[false])
+        .is_none());
+}
+
+#[test]
+fn an_inner_loop_belongs_to_the_innermost_region_even_when_selected_later() {
+    let square = |half: f64| {
+        let points = [
+            Point2::new(-half, -half),
+            Point2::new(half, -half),
+            Point2::new(half, half),
+            Point2::new(-half, half),
+        ];
+        (0..4)
+            .map(|i| LoopCurve::Line {
+                start: points[i],
+                end: points[(i + 1) % 4],
+            })
+            .collect::<Vec<_>>()
+    };
+    let rings = [
+        square(10.0),
+        vec![LoopCurve::Circle {
+            center: Point2::new(0.0, 0.0),
+            radius: 1.0,
+        }],
+        square(5.0),
+    ];
+    assert_eq!(
+        super::nest_marked(&rings, &[false, true, false]),
+        Some(vec![(0, vec![2]), (2, vec![1])])
+    );
+}
+
+#[test]
+fn a_disjoint_inner_loop_requires_unmarked_containment() {
+    let rings = [
+        vec![LoopCurve::Circle {
+            center: Point2::new(0.0, 0.0),
+            radius: 1.0,
+        }],
+        vec![LoopCurve::Circle {
+            center: Point2::new(4.0, 0.0),
+            radius: 1.0,
+        }],
+    ];
+    assert_eq!(super::nest_marked(&rings, &[false, true]), None);
+    assert_eq!(super::nest(&rings), Some(vec![(0, vec![]), (1, vec![])]));
+}
+
+#[test]
 fn a_loop_inside_another_selected_loop_is_a_hole_of_its_region() {
     let (sketch, entities) = square_with_hole();
     let bodies = [profile_body((0.0, 0.0))];
@@ -536,7 +678,7 @@ fn a_curve_that_a_block_instance_places_resolves_through_the_instance_identifier
         }],
     ];
     // The instance's associative identifier is 10, so its first placed
-    // curve, the circle, is 12.
+    // curve, the circle, is 11.
     let instance_link = Located::new(
         PmDcEntityStyleLinkPayload {
             save_version_major: 22,
@@ -561,13 +703,137 @@ fn a_curve_that_a_block_instance_places_resolves_through_the_instance_identifier
     for edge in &mut body.wires[1].edges {
         edge.name = Some(EdgeName {
             naming_type: i64::from(NAMING_TYPE),
-            associative_id: 12,
+            associative_id: 11,
         });
     }
     let bodies = [body];
     let links = [kernel_link(20, 7), kernel_link(21, 8)];
     let raw = [instance, circle];
     let style_links = [instance_link];
+    let mut index = ProfileIndex::new(&bodies, &links, &style_links, &raw, &entities);
+    for id in 1..=4 {
+        index.curves.insert(
+            ("segment", SKETCH_ORDINAL, id),
+            Some(format!("inventor:design:sketch-entity#segment-{}", 10 + id)),
+        );
+    }
+    let profile = index
+        .regions("segment", SKETCH_ORDINAL, &sketch, &[20, 21])
+        .expect("resolved profile");
+    let ProfileRead::Regions { regions, .. } = profile else {
+        panic!("profile regions");
+    };
+    assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
+}
+
+#[test]
+fn a_block_instance_orders_curves_by_definition_link_and_bases_on_max_sketch_id() {
+    let style_link = |owner_one_based: u32, associative_id: u32, entity_type: u32, at: u32| {
+        Located::new(
+            PmDcEntityStyleLinkPayload {
+                save_version_major: 22,
+                header: PmDcLinkedHeader {
+                    header_value: 0,
+                    header_id: 0,
+                    values: [0; 2],
+                    flags_extension: None,
+                    owner: PmDcReference::new(owner_one_based, true).expect("owner reference"),
+                    parent: PmDcReference::new(0, false).expect("null reference"),
+                    next: PmDcReference::new(0, false).expect("null reference"),
+                },
+                value: 0,
+                associative_id,
+                entity_type,
+            },
+            RecordTypeId::from_bytes(ENTITY_STYLE_LINK_TYPE),
+            cadmpeg_ir::identity_key!("segment"),
+            at,
+        )
+    };
+    let (mut sketch, mut entities) = square_with_hole();
+    let instance = raw_entity(
+        16,
+        SKETCH_ORDINAL + 1,
+        &cadmpeg_core::json!({
+            "form": "block_instance",
+            "definition": {"index": 41, "qualified": true},
+            "group": {"index": 0, "qualified": false},
+            "masks": [0x0111, 0x00ca],
+            "placement": [[1.0, 0.0, 1.0], [0.0, 1.0, 1.0], [0.0, 0.0, 1.0]],
+            "value": 1,
+        }),
+    );
+    let sketch_line = raw_entity(
+        17,
+        SKETCH_ORDINAL + 1,
+        &cadmpeg_core::json!({
+            "form": "line",
+            "points": {
+                "marker": 2,
+                "metadata": {"values": [2, 0], "width": "u32"},
+                "references": [
+                    {"index": 0, "qualified": false},
+                    {"index": 0, "qualified": false},
+                ],
+            },
+            "auxiliary": [],
+            "origin": [0.0, 0.0],
+            "direction": [1.0, 0.0],
+        }),
+    );
+    let circle_json = cadmpeg_core::json!({
+        "form": "circle",
+        "points": {
+            "marker": 2,
+            "metadata": {"values": [2, 0], "width": "u32"},
+            "references": [
+                {"index": 0, "qualified": false},
+                {"index": 0, "qualified": false},
+            ],
+        },
+        "auxiliary": [],
+        "center": {"index": 41, "qualified": true},
+        "radius": 0.3,
+        "state": 1,
+    });
+    // Record 41 has a lower entity-style associative id (10) than record 40 (20),
+    // so placed ids number record 41 before record 40, starting at 5 + 1 = 6.
+    let circle_later_id = raw_entity(40, 41, &circle_json);
+    let circle_earlier_id = raw_entity(41, 41, &circle_json);
+    let mut placed_first = entities[4].clone();
+    placed_first.id =
+        crate::sketch::block_curve_id(&instance, &circle_earlier_id).expect("placed curve id");
+    placed_first.native_ref = Some(circle_earlier_id.id());
+    entities[4] = placed_first.clone();
+    sketch.profiles = vec![
+        entities[..4]
+            .iter()
+            .map(|entity| CurveUse {
+                entity: entity.id.clone(),
+                reversed: false,
+            })
+            .collect(),
+        vec![CurveUse {
+            entity: placed_first.id.clone(),
+            reversed: false,
+        }],
+    ];
+    let mut body = profile_body((0.0, 0.0));
+    for edge in &mut body.wires[1].edges {
+        edge.name = Some(EdgeName {
+            naming_type: i64::from(NAMING_TYPE),
+            associative_id: 6,
+        });
+    }
+    let bodies = [body];
+    let links = [kernel_link(20, 7), kernel_link(21, 8)];
+    let raw = [instance, sketch_line, circle_later_id, circle_earlier_id];
+    let style_links = [
+        style_link(17, 2, super::BLOCK_INSTANCE_LINK_ENTITY_TYPE, 60),
+        style_link(18, 5, super::CURVE_LINK_ENTITY_TYPE, 61),
+        style_link(41, 20, super::CURVE_LINK_ENTITY_TYPE, 62),
+        style_link(42, 10, super::CURVE_LINK_ENTITY_TYPE, 63),
+    ];
     let mut index = ProfileIndex::new(&bodies, &links, &style_links, &raw, &entities);
     for id in 1..=4 {
         index.curves.insert(

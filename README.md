@@ -2,7 +2,7 @@
 
 cadmpeg is a standalone command-line tool and Rust library that compiles parametric CAD design history across native formats, and inspects, measures, and exports native CAD files.
 
-cadmpeg decodes proprietary native CAD files into neutral CADIR v11. Each document contains feature trees, sketches, constraints, expressions, configurations, persistent topological references, and stored geometry. Writers compile that history into editable native target files without an embedded solid-modeling kernel or a runtime dependency on any CAD application. cadmpeg also exports geometry and product data to interchange formats such as STEP, IGES, Rhino, OpenUSD, and Parasolid.
+Decoders translate native CAD files into neutral CADIR v11. CADIR represents feature trees, sketches, constraints, expressions, configurations, persistent topological references, and stored geometry. Each writer translates the supported subset of that design into its target format. cadmpeg needs no embedded solid-modeling kernel or CAD application. It also exports geometry and product data to formats such as STEP, IGES, Rhino, OpenUSD, and Parasolid.
 
 Native CAD formats are proprietary and sparsely documented. cadmpeg implements standalone decoders and writers in Rust using legally possessed CAD files and public specifications. Vendor SDKs, decompiled binaries, and confidential material are prohibited ([LEGAL.md](LEGAL.md)).
 
@@ -68,12 +68,15 @@ Compare geometry between two files, such as a native part and its STEP export:
 cadmpeg diff part.f3d part.step --geometry
 ```
 
-List the parameters of a design, then change one and write a target file that keeps the design history:
+List the design parameters, then change the pad length and save the edited history as CADIR:
 
 ```sh
-cadmpeg query params corpus/f3d/join_absorbs_new_body.f3d
-cadmpeg edit corpus/f3d/join_absorbs_new_body.f3d --set d9=4mm -o join.sc --to solidcraft:json-v87
+cadmpeg query params corpus/freecad_fcstd/fixtures/design_history.FCStd
+cadmpeg edit corpus/freecad_fcstd/fixtures/design_history.FCStd --set Pad.Length=12mm -o history.cadir.json
+cadmpeg query history history.cadir.json
 ```
+
+An edit can leave stored geometry stale. Check the `EDIT` column of `cadmpeg formats` before selecting an output format. `cadmpeg query lowering REPORT` lists editable, frozen, and omitted features when the writer reports them.
 
 [`crates/cadmpeg/README.md`](crates/cadmpeg/README.md) documents every command.
 

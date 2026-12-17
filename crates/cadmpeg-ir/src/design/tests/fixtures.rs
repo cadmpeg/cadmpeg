@@ -332,6 +332,7 @@ pub(super) fn picked(key: u32) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 
@@ -528,6 +529,7 @@ pub(super) fn picks_full() -> Vec<Picked> {
             }),
             witness: witnesses().into_iter().next(),
             resolved: Some(vec![EntityRef::Face(id("face", 2))]),
+            resolution: None,
         },
     ]
 }

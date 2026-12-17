@@ -352,6 +352,49 @@ impl Selections {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
+        })
+    }
+
+    pub(crate) fn fillet_start(&self, signature: &str) -> Option<Picked> {
+        let Target::Edge(a, b) = self.autograph.target(signature)? else {
+            return None;
+        };
+        let (a, b) = (self.whole(a)?, self.whole(b)?);
+        let side_feature = |name: &TopoName| match name {
+            TopoName::Generated {
+                feature,
+                role: Some(GenerationRole::Side),
+                ..
+            } => Some(feature.clone()),
+            _ => None,
+        };
+        let feature = side_feature(&a.name)?;
+        if side_feature(&b.name)? != feature || a.face == b.face {
+            return None;
+        }
+        let mut caps = self.named.iter().filter(|(records, entry)| {
+            records.len() == 1
+                && !self.split.contains_key(&records[0])
+                && matches!(&entry.name, TopoName::Generated {
+                    feature: owner, role: Some(GenerationRole::Start), ..
+                } if *owner == feature)
+        });
+        let (_, cap) = caps.next()?;
+        if caps.next().is_some() {
+            return None;
+        }
+        Some(Picked {
+            target: PickTarget::Entity(TopoName::Meeting {
+                faces: BTreeSet::from([a.name.clone(), b.name.clone(), cap.name.clone()]),
+                index: None,
+            }),
+            context: None,
+            native: None,
+            domain: None,
+            witness: None,
+            resolved: None,
+            resolution: None,
         })
     }
 
@@ -376,6 +419,7 @@ impl Selections {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         })
     }
 }

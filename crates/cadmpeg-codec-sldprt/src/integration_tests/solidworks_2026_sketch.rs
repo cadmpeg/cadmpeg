@@ -144,3 +144,88 @@ fn the_extrusion_of_p01a_consumes_the_sketch_profile() {
         "the profile lines of the sketch the extrusion names"
     );
 }
+
+#[test]
+fn the_extrusion_of_p01a_joins_side_faces_and_leaves_duplicate_corners_unroled() {
+    use cadmpeg_ir::design::names::{GenerationRole, Generator, TopoName};
+    use cadmpeg_ir::design::ops::sketch::DefiningRole;
+
+    let result = decode_p01a();
+    let design = &result.ir().design;
+    let side_generators = design
+        .names
+        .entries()
+        .values()
+        .filter_map(|row| match &row.name {
+            Some(TopoName::Generated {
+                role: Some(GenerationRole::Side),
+                generator,
+                ..
+            }) => Some(generator.as_ref()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(side_generators.len(), 4);
+    assert!(side_generators
+        .iter()
+        .all(|generator| matches!(generator, Some(Generator::SketchEntity(_)))));
+    let points_with_roles = design
+        .sketch_entities
+        .iter()
+        .filter(|entity| {
+            matches!(
+                entity.definition,
+                EntityDefinition::Free(PlanarCurve::Point(_))
+            ) && !entity.roles.is_empty()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(points_with_roles.len(), 4);
+    for point in points_with_roles {
+        assert_eq!(point.roles.len(), 2);
+        assert!(point
+            .roles
+            .iter()
+            .all(|role| matches!(role.role, DefiningRole::Start | DefiningRole::End)));
+    }
+}
+
+#[test]
+fn sketch_arcs_cw_ccw_joins_all_planar_and_cylindrical_side_faces() {
+    use cadmpeg_ir::design::names::{GenerationRole, Generator, TopoName};
+
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/sldprt/Pair4/sketch_arcs_cw_ccw.SLDPRT");
+    let bytes =
+        std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+    let result = SldprtCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("sketch_arcs_cw_ccw decodes");
+    let design = &result.ir().design;
+    let mut line_faces = 0usize;
+    let mut arc_faces = 0usize;
+    for row in design.names.entries().values() {
+        let Some(TopoName::Generated {
+            role: Some(GenerationRole::Side),
+            generator,
+            ..
+        }) = &row.name
+        else {
+            continue;
+        };
+        let Some(Generator::SketchEntity(entity_id)) = generator else {
+            panic!("missing side generator on sketch_arcs_cw_ccw face: {row:?}");
+        };
+        let entity = design
+            .sketch_entities
+            .iter()
+            .find(|entity| entity.id == *entity_id)
+            .expect("generator references stated sketch entity");
+        match &entity.definition {
+            EntityDefinition::Free(PlanarCurve::Line { .. }) => line_faces += 1,
+            EntityDefinition::Free(PlanarCurve::Arc { .. }) => arc_faces += 1,
+            other => panic!("unexpected generator entity kind: {other:?}"),
+        }
+    }
+    assert_eq!(line_faces, 3);
+    assert_eq!(arc_faces, 2);
+}

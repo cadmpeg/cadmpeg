@@ -368,7 +368,8 @@ enum Geometry<'ir> {
     /// The mesh of faces of a body with no tessellation, and the triangles
     /// of each face.
     Meshed(
-        Box<Tessellation>,
+        Option<Box<Tessellation>>,
+        cadmpeg_ir::tessellation::TessellationId,
         Vec<brep::FaceTriangles>,
         Option<Box<text::Finished>>,
     ),
@@ -564,6 +565,12 @@ struct Writer<'ir> {
     pub(super) materialx: bool,
 }
 
+#[derive(Clone, Copy)]
+enum MeshTessellation<'a> {
+    Loaded(&'a Tessellation),
+    Consumed(&'a cadmpeg_ir::tessellation::TessellationId),
+}
+
 impl<'ir> Writer<'ir> {
     fn new(
         ctx: &'ir DecodeContext<'ir>,
@@ -728,7 +735,11 @@ impl<'ir> Writer<'ir> {
             paths: BTreeMap::new(),
             target_paths: BTreeMap::new(),
             physics: physics::Plan::new(ir, millimetres_per_unit),
-            index: cadmpeg_ir::index::ModelIndex::new_model_only(ir),
+            index: {
+                let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+                index.warm_geometry();
+                index
+            },
             positions: positions(ir),
             body_tessellations: {
                 let mut out: BTreeMap<&'ir BodyId, Vec<&'ir Tessellation>> = BTreeMap::new();
@@ -756,16 +767,6 @@ impl<'ir> Writer<'ir> {
             exact_brep: scene.exact_brep,
             materialx: scene.materialx,
         }
-    }
-
-    /// [`brep::mesh_options`] of `body`, computed once per body.
-    fn mesh_options(&mut self, body: &Body) -> cadmpeg_tessellate::Options {
-        if let Some(options) = self.mesh_options.get(&body.id) {
-            return *options;
-        }
-        let options = brep::mesh_options(&self.index, body);
-        self.mesh_options.insert(body.id.clone(), options);
-        options
     }
 
     /// The placement of a root prim: the turn to the layer's up axis.
@@ -1580,14 +1581,6 @@ impl<'ir> Writer<'ir> {
         text::identifier(body.and_then(|body| body.name.as_deref()).unwrap_or("Body"))
     }
 
-    /// The tessellations of a body.
-    fn tessellations(&self, body: &BodyId) -> Vec<&'ir Tessellation> {
-        self.body_tessellations
-            .get(body)
-            .cloned()
-            .unwrap_or_default()
-    }
-
     /// The geometry prims of a body. Records no prim carries are counted
     /// here, once per written body.
     fn geometry(&mut self, body: &'ir Body) -> Vec<Geometry<'ir>> {
@@ -1620,67 +1613,7 @@ impl<'ir> Writer<'ir> {
     /// Whether the one loop of `face` runs along the boundary of the domain
     /// of its surface `nurbs`: each pcurve is a segment on one side.
     fn whole_domain(&self, face: &cadmpeg_ir::topology::Face, nurbs: &NurbsSurface) -> bool {
-        let Some(
-            FaceBoundary::Unspecified([loop_id])
-            | FaceBoundary::Classified {
-                outer: loop_id,
-                inner: [],
-            },
-        ) = face.loops.boundary()
-        else {
-            return false;
-        };
-        let Some(loop_) = self
-            .index
-            .loops(loop_id.as_str(), cadmpeg_ir::index::StandardIndex)
-        else {
-            return false;
-        };
-        let bounds = |knots: &[f64], degree: u32, count: usize| {
-            let degree = usize::try_from(degree).ok()?;
-            Some([*knots.get(degree)?, *knots.get(count)?])
-        };
-        let (Some(u), Some(v)) = (
-            bounds(
-                nurbs.u_knots().as_slice(),
-                nurbs.u_degree(),
-                nurbs.u_count(),
-            ),
-            bounds(
-                nurbs.v_knots().as_slice(),
-                nurbs.v_degree(),
-                nurbs.v_count(),
-            ),
-        ) else {
-            return false;
-        };
-        !loop_.coedges().is_empty()
-            && loop_.coedges().iter().all(|coedge| {
-                let Some(pcurve) = self
-                    .index
-                    .coedges(coedge.as_str(), cadmpeg_ir::index::StandardIndex)
-                    .and_then(|coedge| coedge.pcurves.first())
-                    .and_then(|use_| {
-                        self.index
-                            .pcurves(use_.pcurve.as_str(), cadmpeg_ir::index::StandardIndex)
-                    })
-                else {
-                    return false;
-                };
-                let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs: pcurve } =
-                    &pcurve.geometry
-                else {
-                    return false;
-                };
-                let points = pcurve.control_points();
-                let [first, last] = [points.first(), points.last()];
-                let (Some(first), Some(last)) = (first, last) else {
-                    return false;
-                };
-                let (a, b) = (first.get(), last.get());
-                let on = |value: f64, range: [f64; 2]| value == range[0] || value == range[1];
-                points.len() == 2 && ((a.u == b.u && on(a.u, u)) || (a.v == b.v && on(a.v, v)))
-            })
+        whole_domain_of(&self.index, face, nurbs)
     }
 
     /// Writes the bodies of one prim or the layer in their given order.
@@ -1800,12 +1733,15 @@ impl<'ir> Writer<'ir> {
                 placement.properties.extend(collider.1.iter().cloned());
                 self.mesh(tessellation, name, Some(body), &placement, None, None);
             }
-            Geometry::Meshed(tessellation, faces, properties) => {
+            Geometry::Meshed(tessellation, tessellation_id, faces, properties) => {
                 let mut placement = placement.clone();
                 placement.metadata.extend(collider.0.iter().cloned());
                 placement.properties.extend(collider.1.iter().cloned());
-                self.mesh(
-                    &tessellation,
+                self.mesh_with(
+                    match tessellation.as_deref() {
+                        Some(t) => MeshTessellation::Loaded(t),
+                        None => MeshTessellation::Consumed(&tessellation_id),
+                    },
                     name,
                     Some(body),
                     &placement,
@@ -1823,39 +1759,6 @@ impl<'ir> Writer<'ir> {
         }
     }
 
-    /// The faces of a body with their surfaces.
-    fn body_faces(
-        &self,
-        body: &Body,
-    ) -> Vec<(
-        &'ir cadmpeg_ir::topology::Face,
-        Option<&'ir cadmpeg_ir::geometry::Surface>,
-    )> {
-        let query = cadmpeg_ir::index::StandardIndex;
-        let mut out = Vec::new();
-        let lists = self.index.child_lists();
-        for region in self.ordered(
-            lists.stated_body_regions(&body.id).iter().copied(),
-            |region| region.id.as_str(),
-        ) {
-            for shell in self.ordered(
-                region
-                    .stated_shells()
-                    .filter_map(|shell| self.index.shells(shell.as_str(), query)),
-                |shell| shell.id.as_str(),
-            ) {
-                for face in self.ordered(
-                    lists.stated_shell_faces(&shell.id).iter().copied(),
-                    |face| face.id.as_str(),
-                ) {
-                    let surface = self.index.surfaces(face.surface.as_str(), query);
-                    out.push((face, surface));
-                }
-            }
-        }
-        out
-    }
-
     /// `records` in model arena order, without repeats. Each record is one
     /// of the arena, so each has a position.
     fn ordered<T>(
@@ -1863,14 +1766,123 @@ impl<'ir> Writer<'ir> {
         records: impl Iterator<Item = &'ir T>,
         id: impl Fn(&T) -> &str,
     ) -> Vec<&'ir T> {
-        let mut out: Vec<(usize, &'ir T)> = records
-            .filter_map(|record| Some((*self.positions.get(id(record))?, record)))
-            .collect();
-        out.sort_by_key(|(position, _)| *position);
-        out.dedup_by_key(|(position, _)| *position);
-        out.into_iter().map(|(_, record)| record).collect()
+        ordered_records(&self.positions, records, id)
     }
+}
 
+pub(super) fn whole_domain_of(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    face: &cadmpeg_ir::topology::Face,
+    nurbs: &NurbsSurface,
+) -> bool {
+    let Some(
+        FaceBoundary::Unspecified([loop_id])
+        | FaceBoundary::Classified {
+            outer: loop_id,
+            inner: [],
+        },
+    ) = face.loops.boundary()
+    else {
+        return false;
+    };
+    let Some(loop_) = index.loops(loop_id.as_str(), cadmpeg_ir::index::StandardIndex) else {
+        return false;
+    };
+    let bounds = |knots: &[f64], degree: u32, count: usize| {
+        let degree = usize::try_from(degree).ok()?;
+        Some([*knots.get(degree)?, *knots.get(count)?])
+    };
+    let (Some(u), Some(v)) = (
+        bounds(
+            nurbs.u_knots().as_slice(),
+            nurbs.u_degree(),
+            nurbs.u_count(),
+        ),
+        bounds(
+            nurbs.v_knots().as_slice(),
+            nurbs.v_degree(),
+            nurbs.v_count(),
+        ),
+    ) else {
+        return false;
+    };
+    !loop_.coedges().is_empty()
+        && loop_.coedges().iter().all(|coedge| {
+            let Some(pcurve) = index
+                .coedges(coedge.as_str(), cadmpeg_ir::index::StandardIndex)
+                .and_then(|coedge| coedge.pcurves.first())
+                .and_then(|use_| {
+                    index.pcurves(use_.pcurve.as_str(), cadmpeg_ir::index::StandardIndex)
+                })
+            else {
+                return false;
+            };
+            let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs: pcurve } =
+                &pcurve.geometry
+            else {
+                return false;
+            };
+            let points = pcurve.control_points();
+            let [first, last] = [points.first(), points.last()];
+            let (Some(first), Some(last)) = (first, last) else {
+                return false;
+            };
+            let (a, b) = (first.get(), last.get());
+            let on = |value: f64, range: [f64; 2]| value == range[0] || value == range[1];
+            points.len() == 2 && ((a.u == b.u && on(a.u, u)) || (a.v == b.v && on(a.v, v)))
+        })
+}
+
+pub(super) fn body_faces_of<'ir>(
+    index: &cadmpeg_ir::index::ModelIndex<'ir>,
+    positions: &BTreeMap<&'ir str, usize>,
+    body: &Body,
+) -> Vec<(
+    &'ir cadmpeg_ir::topology::Face,
+    Option<&'ir cadmpeg_ir::geometry::Surface>,
+)> {
+    let query = cadmpeg_ir::index::StandardIndex;
+    let mut out = Vec::new();
+    let lists = index.child_lists();
+    for region in ordered_records(
+        positions,
+        lists.stated_body_regions(&body.id).iter().copied(),
+        |region| region.id.as_str(),
+    ) {
+        for shell in ordered_records(
+            positions,
+            region
+                .stated_shells()
+                .filter_map(|shell| index.shells(shell.as_str(), query)),
+            |shell| shell.id.as_str(),
+        ) {
+            for face in ordered_records(
+                positions,
+                lists.stated_shell_faces(&shell.id).iter().copied(),
+                |face| face.id.as_str(),
+            ) {
+                let surface = index.surfaces(face.surface.as_str(), query);
+                out.push((face, surface));
+            }
+        }
+    }
+    out
+}
+
+pub(super) fn ordered_records<'ir, T>(
+    positions: &BTreeMap<&'ir str, usize>,
+    records: impl Iterator<Item = &'ir T>,
+    id: impl Fn(&T) -> &str,
+) -> Vec<&'ir T> {
+    let mut out: Vec<(usize, &'ir T)> = records
+        .filter_map(|record| Some((*positions.get(id(record))?, record)))
+        .collect();
+    out.sort_by_key(|(position, _)| *position);
+    out.dedup_by_key(|(position, _)| *position);
+    out.into_iter().map(|(_, record)| record).collect()
+}
+
+impl<'ir> Writer<'ir> {
     fn color_primvars(&mut self, color: Option<Color>) {
         let Some(color) = color else {
             return;
@@ -1936,17 +1948,41 @@ impl<'ir> Writer<'ir> {
         derived: Option<(&[brep::FaceTriangles], Option<Box<text::Finished>>)>,
         instance: Option<OccurrencePath>,
     ) {
+        self.mesh_with(
+            MeshTessellation::Loaded(tessellation),
+            name,
+            body,
+            placement,
+            derived,
+            instance,
+        );
+    }
+
+    fn mesh_with(
+        &mut self,
+        source: MeshTessellation<'_>,
+        name: &str,
+        body: Option<&Body>,
+        placement: &Placement<'_>,
+        derived: Option<(&[brep::FaceTriangles], Option<Box<text::Finished>>)>,
+        instance: Option<OccurrencePath>,
+    ) {
+        let (tessellation, tessellation_id) = match source {
+            MeshTessellation::Loaded(t) => (Some(t), &t.id),
+            MeshTessellation::Consumed(id) => (None, id),
+        };
         let binding = self
-            .binding_path(&tessellation.id.to_string())
+            .binding_path(&tessellation_id.to_string())
             .or_else(|| body.and_then(|body| self.binding_path(&body.id.to_string())));
         self.geometry_head("Mesh", name, placement, binding.as_deref());
         let (faces, properties) = derived.unwrap_or_default();
         if let Some(properties) = properties {
             self.out.append(*properties);
-        } else {
+        } else if let Some(tessellation) = tessellation {
             mesh_properties(&mut self.out, self.millimetres_per_unit, tessellation);
         }
-        if let Some(colors) = tessellation.colors() {
+        let colors = tessellation.and_then(Tessellation::colors);
+        if let Some(colors) = colors {
             let interpolation = match colors.addressing {
                 ColorAddressing::Vertex => "vertex",
                 ColorAddressing::Corner => "faceVarying",
@@ -1976,59 +2012,65 @@ impl<'ir> Writer<'ir> {
             self.out.line(")");
         } else {
             let mut target = cadmpeg_ir::references::InstanceTarget::new(
-                AppearanceTarget::Tessellation(tessellation.id.clone()),
+                AppearanceTarget::Tessellation(tessellation_id.clone()),
             );
-            target.state.clone_from(&tessellation.state);
+            if let Some(tessellation) = tessellation {
+                target.state.clone_from(&tessellation.state);
+            }
             target.path = instance;
             let effective = self.ir.effective_display_color(&target).ok().flatten();
-            let own = match &tessellation.of {
+            let own = tessellation.and_then(|tessellation| match &tessellation.of {
                 Meshed::Definition { color, .. } => *color,
                 _ => None,
-            };
+            });
             let body_color = body.and_then(|body| {
                 target.entity = AppearanceTarget::Body(body.id.clone());
                 self.ir.effective_display_color(&target).ok().flatten()
             });
             self.color_primvars(own.or(effective).or(body_color));
         }
-        for set in tessellation.texture_coordinates() {
-            let values: Vec<String> = set
-                .values
-                .iter()
-                .map(|value| {
-                    let point = value.get();
-                    floats(&[point.u, point.v])
-                })
-                .collect();
-            let interpolation = match set.addressing {
-                TextureCoordinateAddressing::Vertex => "vertex",
-                TextureCoordinateAddressing::Corner => "faceVarying",
-            };
-            self.out.array(
-                &format!(
-                    "texCoord2f[] primvars:{}",
-                    text::identifier(set.name.as_str())
-                ),
-                &values,
-                " (",
-            );
-            self.out
-                .line(&format!("    interpolation = {}", quoted(interpolation)));
-            self.out.line(")");
+        if let Some(tessellation) = tessellation {
+            for set in tessellation.texture_coordinates() {
+                let values: Vec<String> = set
+                    .values
+                    .iter()
+                    .map(|value| {
+                        let point = value.get();
+                        floats(&[point.u, point.v])
+                    })
+                    .collect();
+                let interpolation = match set.addressing {
+                    TextureCoordinateAddressing::Vertex => "vertex",
+                    TextureCoordinateAddressing::Corner => "faceVarying",
+                };
+                self.out.array(
+                    &format!(
+                        "texCoord2f[] primvars:{}",
+                        text::identifier(set.name.as_str())
+                    ),
+                    &values,
+                    " (",
+                );
+                self.out
+                    .line(&format!("    interpolation = {}", quoted(interpolation)));
+                self.out.line(")");
+            }
         }
         self.out.line("uniform token subdivisionScheme = \"none\"");
-        if !tessellation.channels().is_empty() || !tessellation.texture_assignments().is_empty() {
+        if tessellation.is_some_and(|tessellation| {
+            !tessellation.channels().is_empty() || !tessellation.texture_assignments().is_empty()
+        }) {
             self.unwritten.channels += 1;
         }
-        let tessellation_id = tessellation.id.to_string();
-        let bound: Vec<Option<String>> = tessellation
-            .triangle_groups()
+        let tessellation_id_str = tessellation_id.to_string();
+        let triangle_groups = tessellation.map_or(&[][..], Tessellation::triangle_groups);
+        let bound: Vec<Option<String>> = triangle_groups
             .iter()
             .map(|group| {
                 group
                     .source_id
                     .as_deref()
-                    .and_then(|id| self.group_binding_path(&tessellation_id, id))
+                    .and_then(|id| self.group_binding_path(&tessellation_id_str, id))
             })
             .collect();
         // The triangles of the faces that each material binds: the faces of a
@@ -2043,7 +2085,7 @@ impl<'ir> Writer<'ir> {
                     .extend(triangles.clone());
             }
         }
-        for (group, own) in tessellation.triangle_groups().iter().zip(&bound) {
+        for (group, own) in triangle_groups.iter().zip(&bound) {
             let Some(face) = group.face.as_ref().filter(|_| own.is_none()) else {
                 continue;
             };
@@ -2065,7 +2107,7 @@ impl<'ir> Writer<'ir> {
                 .line("uniform token subsetFamily:materialBind:familyType = \"nonOverlapping\"");
         }
         let mut subsets = Names::default();
-        for (group, binding) in tessellation.triangle_groups().iter().zip(bound) {
+        for (group, binding) in triangle_groups.iter().zip(bound) {
             if group.face.is_some() {
                 self.unwritten.group_faces += 1;
             }

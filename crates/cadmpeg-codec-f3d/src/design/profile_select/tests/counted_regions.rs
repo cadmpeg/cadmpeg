@@ -163,9 +163,9 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
     for scope in scopes(&operand) {
         let mut scopes = [scope];
         let placements = [super::placement()];
-        crate::design::swept_selections::bind_operand_regions(
+        crate::history::swept_selections::bind_operand_regions(
             &mut scopes,
-            &crate::design::swept_selections::OperandSources {
+            &crate::history::swept_selections::OperandSources {
                 groups: &[],
                 faces: &[],
                 profiles: &std::collections::HashMap::new(),
@@ -228,9 +228,9 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
     }
     let mut extrude = [scopes(&holed)[0].clone()];
     let placements = [super::placement()];
-    crate::design::swept_selections::bind_operand_regions(
+    crate::history::swept_selections::bind_operand_regions(
         &mut extrude,
-        &crate::design::swept_selections::OperandSources {
+        &crate::history::swept_selections::OperandSources {
             groups: &[],
             faces: &[],
             profiles: &std::collections::HashMap::new(),
@@ -446,9 +446,9 @@ fn base_flange_profile_bounded_by_intersecting_lines_resolves_to_sketch_region()
         .unwrap();
         assert!(bound.losses.is_empty(), "{:?}", bound.losses);
         let scope_slice = std::slice::from_mut(&mut base_flange);
-        crate::design::swept_selections::bind_operand_regions(
+        crate::history::swept_selections::bind_operand_regions(
             scope_slice,
-            &crate::design::swept_selections::OperandSources {
+            &crate::history::swept_selections::OperandSources {
                 groups: &[],
                 faces: &[],
                 profiles: &bound.profiles,
@@ -643,5 +643,110 @@ fn unresolved_base_flange_profile_emits_region_unresolved_loss() {
             bound.losses[0].code,
             crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.kind()
         );
+    });
+}
+
+#[test]
+fn sweep_sketch_profile_selection_binds_trimmed_region() {
+    let placement = placement();
+    let sketch_id = neutral_sketch_id(&placement);
+    let curves = [
+        curve(30, 100, 0),
+        curve(31, 101, 0),
+        curve(32, 102, 0),
+        curve(33, 103, 0),
+    ];
+    let entities = [
+        SketchEntity::new(
+            neutral_sketch_curve_id(&sketch_id, 100, 0),
+            sketch_id.clone(),
+            SketchGeometry::line(Point2::new(-1.0, 0.0), Point2::new(11.0, 0.0)).unwrap(),
+        ),
+        SketchEntity::new(
+            neutral_sketch_curve_id(&sketch_id, 101, 0),
+            sketch_id.clone(),
+            SketchGeometry::line(Point2::new(10.0, -1.0), Point2::new(10.0, 11.0)).unwrap(),
+        ),
+        SketchEntity::new(
+            neutral_sketch_curve_id(&sketch_id, 102, 0),
+            sketch_id.clone(),
+            SketchGeometry::line(Point2::new(11.0, 10.0), Point2::new(-1.0, 10.0)).unwrap(),
+        ),
+        SketchEntity::new(
+            neutral_sketch_curve_id(&sketch_id, 103, 0),
+            sketch_id.clone(),
+            SketchGeometry::line(Point2::new(0.0, 11.0), Point2::new(0.0, -1.0)).unwrap(),
+        ),
+    ];
+    let source = Sketch {
+        id: sketch_id.clone(),
+        name: None,
+        visible: None,
+        frame: crate::design::test_support::sketch_frame(),
+        profiles: Vec::new(),
+        native_ref: None,
+    };
+    let operand = sheet_metal_profile_operand(
+        &placement,
+        vec![DesignSketchProfileRegion {
+            member_count_offset: 0,
+            region_ordinal: 0,
+            hole: false,
+            members: vec![
+                region_member(100, false, [2, 3]),
+                region_member(101, false, [2, 3]),
+                region_member(102, false, [2, 3]),
+                region_member(103, false, [2, 3]),
+            ],
+        }],
+        Vec::new(),
+    );
+    let mut sweep = scopes(&operand)[2].clone();
+    crate::test_support::with_decode_context(|ctx| {
+        let profile_work = ProfileGeometryWork::new();
+        let placements = [placement];
+        let resolution = super::planar_resolution(
+            &[],
+            &placements,
+            &curves,
+            std::slice::from_ref(&source),
+            &entities,
+        );
+        let bound = super::super::bind_sweep_sketch_profiles(
+            ctx,
+            &profile_work,
+            std::slice::from_ref(&sweep),
+            &[],
+            &resolution,
+        )
+        .unwrap();
+        assert!(bound.losses.is_empty(), "{:?}", bound.losses);
+        let scope_slice = std::slice::from_mut(&mut sweep);
+        crate::history::swept_selections::bind_operand_regions(
+            scope_slice,
+            &crate::history::swept_selections::OperandSources {
+                groups: &[],
+                faces: &[],
+                profiles: &bound.profiles,
+                loft_sections: &bound.loft_sections,
+                placements: &placements,
+                curves: &curves,
+                sketches: std::slice::from_ref(&source),
+                spatial_sketches: &[],
+                entities: &entities,
+                arrangements: &cadmpeg_ir::design::regions::Arrangements::default(),
+                linear_tolerance: 1.0e-7,
+            },
+        );
+        let [selected] = scope_slice[0].profile_regions.as_slice() else {
+            panic!("expected resolved Sweep region");
+        };
+        assert_eq!(selected.selected.sketch, sketch_id);
+        let [region] = selected.selected.regions.as_slice() else {
+            panic!("expected one Sweep region");
+        };
+        assert_eq!(region.outer.len(), 4);
+        assert!(region.holes.is_empty());
+        assert!(region.outer.iter().all(|usage| usage.fragment.is_some()));
     });
 }

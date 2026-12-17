@@ -403,6 +403,7 @@ fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
     Ok(FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("nx"), kind)
             .ok_or_else(|| CodecError::malformed("NX design operation kind is blank"))?,
+        marker: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })
@@ -486,6 +487,7 @@ fn pick(name: &str) -> Option<Picked> {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     })
 }
 

@@ -874,8 +874,6 @@ pub(crate) mod shell_marked_slot_scope_prefix {
     pub(crate) const ZERO_RUN_3: usize = 22;
     /// Offset of `slot_marker` (`u8`). Spec §3.1.
     pub(crate) const SLOT_MARKER: usize = 25;
-    /// Stated value of `slot_marker` (`u8`). Spec §3.1.
-    pub(crate) const SLOT_MARKER_VALUE: u8 = 1;
     /// Offset of `marked_slots` (`u8`). Spec §3.1.
     pub(crate) const MARKED_SLOTS: usize = 26;
 }
@@ -4544,8 +4542,10 @@ pub(crate) mod coil_compact_scope_discriminators {
 /// Offsets are relative to the primary indexed scope header. The two marked references repeat ordered-reference ordinals four and eight; their target records are dynamic indexed records.
 /// ```
 pub(crate) mod coil_long_scope_fixed_prologue {
-    /// Offset of `zero_run_11` (`bytes[11]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_11: usize = 11;
+    /// Offset of `zero_run_10` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_10: usize = 11;
+    /// Offset of `left_hand` (`u8`). Spec §3.1.
+    pub(crate) const LEFT_HAND: usize = 21;
     /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OPERATION: usize = 22;
     /// Offset of `structural_constant` (`u32`, little-endian). Spec §3.1.
@@ -4554,6 +4554,26 @@ pub(crate) mod coil_long_scope_fixed_prologue {
     pub(crate) const FIFTH_REFERENCE: usize = 30;
     /// Offset of `ninth_reference` (`bytes[11]`). Spec §3.1.
     pub(crate) const NINTH_REFERENCE: usize = 41;
+}
+
+/// Byte offsets for the `coil_prefixed_long_scope_prologue` record.
+///
+/// Spec §3.1. Record length 56 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed scope header. Every later field of the 578-byte form is four bytes later.
+/// ```
+pub(crate) mod coil_prefixed_long_scope_prologue {
+    /// Offset of `zero_run_9` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_9: usize = 11;
+    /// Offset of `one_prefix` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ONE_PREFIX: usize = 20;
+    /// Offset of `zero_flag` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_FLAG: usize = 24;
+    /// Offset of `left_hand` (`u8`). Spec §3.1.
+    pub(crate) const LEFT_HAND: usize = 25;
+    /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const OPERATION: usize = 26;
 }
 
 /// Byte offsets for the `coil_ten_reference_compact_prologue` record.
@@ -8105,7 +8125,7 @@ pub(crate) mod paramesh_flagged_mesh_collection_prefix {
 /// Spec §3.1. Record length 50 B.
 ///
 /// ```text
-/// Offsets are relative to the Revolve primary indexed header. The marked angle-owner reference occupies offsets 39 through 49.
+/// Offsets are relative to the Revolve primary indexed header. The marked angle-owner reference occupies offsets 39 through 49. The 350- and 372-byte token-independent frames use this prefix.
 /// ```
 pub(crate) mod referenced_angle_revolve_prologue {
     /// Offset of `marker` (`u8`). Spec §3.1.
@@ -11013,6 +11033,28 @@ pub(crate) mod thread_extended_standard_trailer {
     pub(crate) const RIGHT_HANDED: usize = 23;
 }
 
+/// Byte offsets for the `thread_standard_typed_owners_trailer` record.
+///
+/// Spec §3.1. Record length 108 B.
+pub(crate) mod thread_standard_typed_owners_trailer {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 108;
+    /// Offset of `zero_flag` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_FLAG: usize = 0;
+    /// Stated value of `zero_flag` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_FLAG_VALUE: u8 = 0;
+    /// Offset of `length_reference` (`bytes[51]`). Spec §3.1.
+    pub(crate) const LENGTH_REFERENCE: usize = 1;
+    /// Offset of `offset_reference` (`bytes[51]`). Spec §3.1.
+    pub(crate) const OFFSET_REFERENCE: usize = 52;
+    /// Offset of `flag` (`u8`). Spec §3.1.
+    pub(crate) const FLAG: usize = 103;
+    /// Stated value of `flag` (`u8`). Spec §3.1.
+    pub(crate) const FLAG_VALUE: u8 = 1;
+    /// Offset of `group_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const GROUP_COUNT: usize = 104;
+}
+
 /// Byte offsets for the `thread_extended_compact_trailer` record.
 ///
 /// Spec §3.1. Record length 34 B.
@@ -12185,6 +12227,18 @@ pub(crate) mod marked_reference_box_prefix {
     pub(crate) const ZERO_RUN_3: usize = 332;
     /// Offset of `reference_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const REFERENCE_COUNT: usize = 335;
+}
+
+/// Byte offsets for the `widened_marked_reference_box_prefix` record.
+///
+/// Spec §3.1. Record length 343 B.
+pub(crate) mod widened_marked_reference_box_prefix {
+    /// Offset of `guid_code_unit_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const GUID_CODE_UNIT_COUNT: usize = 260;
+    /// Offset of `zero_run_3` (`bytes[3]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_3: usize = 336;
+    /// Offset of `reference_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const REFERENCE_COUNT: usize = 339;
 }
 
 /// Byte offsets for the `prefixed_marked_reference_box_prefix` record.
@@ -14947,6 +15001,18 @@ pub(crate) mod coil_matrix_new_body_section {
     pub(crate) const SECTION_PLACEMENT: usize = 216;
     /// Offset of `section_shape` (`u32`, little-endian). Spec §3.1.
     pub(crate) const SECTION_SHAPE: usize = 231;
+}
+
+/// Byte offsets for the `assembly_version_four_short_connector_prefix` record.
+///
+/// Spec §Assembly operands. Record length 17 B.
+///
+/// ```text
+/// Offsets are relative to a version-four connector with the five-zero prefix.
+/// ```
+pub(crate) mod assembly_version_four_short_connector_prefix {
+    /// Stated value of `zeros` (`bytes[5]`). Spec §Assembly operands.
+    pub(crate) const ZEROS_VALUE: [u8; 5] = [0x00, 0x00, 0x00, 0x00, 0x00];
 }
 
 /// Byte offsets for the `pathless_attributed_external_placement_prefix` record.

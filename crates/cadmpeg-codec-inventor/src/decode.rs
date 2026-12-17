@@ -796,6 +796,8 @@ fn decode_container<'a>(
             annotation_records: kernel_annotations,
             unbounded_faces: kernel_unbounded_faces,
             withheld: _,
+            undecoded_procedural_curve_edges: _,
+            approximated_procedural_curve_edges: _,
         },
     ) = transfer_into_ir(ctx, &mut ir, cadmpeg_ir::codec_id!("inventor"), kernel_brep)?;
     let history_framing = match &container.rse.active_carrier {
@@ -1554,7 +1556,7 @@ fn decode_container<'a>(
         losses.extend(crate::sketch::curve::native_losses(
             &sketch_inventory.entities,
         ));
-        losses.extend(crate::sketch::curve::relation_loss(&sketch_inventory));
+        losses.extend(crate::sketch::curve::relation_losses(&sketch_inventory));
         losses.extend(crate::sketch::curve::member_losses(
             &sketch_inventory,
             &container.rse,

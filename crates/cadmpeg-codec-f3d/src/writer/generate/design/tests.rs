@@ -32,6 +32,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::pmi::{FitZone, LimitsAndFits};
 use cadmpeg_ir::report::export::ExportReport;
+use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::scalar::NonNegativeReal;
 use cadmpeg_ir::transform::Transform;
@@ -296,6 +297,93 @@ fn assert_length(ir: &CadIr, name: &str, expression: &str, millimetres: f64) {
     });
     assert_eq!(text, expression, "{name}");
     assert!((value - millimetres).abs() < 1e-9, "{name}: {value}");
+}
+
+#[test]
+fn fusion_arithmetic_keeps_its_source_spelling_and_recomputes_after_an_edit() {
+    let mut ir = scoped_cube();
+    ir.design.parameters = vec![
+        parameter(
+            "d1",
+            "d1",
+            neutral(number(10.0, Some(UnitSymbol::Mm))),
+            Some(10.0),
+        ),
+        parameter(
+            "d9",
+            "d9",
+            ParameterDefinition::Expression(Expression::Source {
+                dialect: ExpressionDialect::Fusion,
+                tokens: vec![
+                    ExpressionToken::Reference(ParameterRef {
+                        target: RefTarget::Parameter(parameter_id("d1")),
+                        through: None,
+                    }),
+                    ExpressionToken::Text(" - 1 mm".into()),
+                ],
+                unplaced: Vec::new(),
+            }),
+            Some(9.0),
+        ),
+    ];
+    let (_, _, bytes) = write_bytes(&ir);
+    let source = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let mut target = CadIr::from_json(&source.ir().to_canonical_json().unwrap()).unwrap();
+    let find = |name: &str| {
+        target
+            .design
+            .parameters
+            .iter()
+            .position(|p| p.name.as_ref().is_some_and(|n| n.as_str() == name))
+            .unwrap()
+    };
+    let (d1, d9) = (find("d1"), find("d9"));
+    let id = target.design.parameters[d1].id.clone();
+    let formula = cadmpeg_ir::design::expr::parse(
+        "$0 - 1[mm]",
+        &[ParameterRef {
+            target: RefTarget::Parameter(id.clone()),
+            through: None,
+        }],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(target.design.parameters[d9].definition, neutral(formula));
+    assert_eq!(
+        source
+            .source_fidelity()
+            .annotations
+            .exactness()
+            .get(target.design.parameters[d9].id.as_str())
+            .and_then(|note| note.fields().get("definition.value")),
+        Some(&cadmpeg_ir::Exactness::Derived)
+    );
+    target
+        .edit(&Strictness::default())
+        .unwrap()
+        .set_parameter_expression(
+            &id,
+            Expression::Neutral(Neutral(number(17.0, Some(UnitSymbol::Mm)))),
+        )
+        .unwrap();
+    assert_eq!(
+        target.design.parameters[d9].value,
+        Some(ParameterValue::Number(crate::test_support::real(16.0)))
+    );
+    for sidecar in [Some(source.source_fidelity()), None] {
+        let mut bytes = Vec::new();
+        F3dCodec
+            .plan(EncodeInput::new(&target, sidecar))
+            .unwrap()
+            .write_to(&mut bytes)
+            .unwrap();
+        let back = F3dCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .unwrap();
+        assert_length(back.ir(), "d9", "d1 - 1 mm", 16.0);
+    }
 }
 
 #[test]

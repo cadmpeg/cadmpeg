@@ -212,6 +212,8 @@ fn transfer(
         annotation_records,
         unbounded_faces,
         withheld: _,
+        undecoded_procedural_curve_edges: _,
+        approximated_procedural_curve_edges: _,
     } = match brep {
         Some(brep) => transfer_into_ir(ctx, &mut ir, cadmpeg_ir::codec_id!("ironcad"), brep)?.1,
         None => AsmTransferRemainder {
@@ -220,6 +222,8 @@ fn transfer(
             annotation_records: Vec::new(),
             unbounded_faces: Vec::new(),
             withheld: Vec::new(),
+            undecoded_procedural_curve_edges: Vec::new(),
+            approximated_procedural_curve_edges: Vec::new(),
         },
     };
     let acis_unknowns = unknowns.len();

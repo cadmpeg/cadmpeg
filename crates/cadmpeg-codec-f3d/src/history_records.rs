@@ -9,6 +9,18 @@ use std::sync::Arc;
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
+const EPS_HISTORY_SAME_AXIS_LINE_E9: f64 = 1.0e-9;
+const EPS_HISTORY_SAME_AXIS_LINE_E8: f64 = 1.0e-8;
+
+pub(crate) fn same_axis_line(left: (Point3, Vector3), right: (Point3, Vector3)) -> bool {
+    let direction_dot = left.1.dot(right.1);
+    if (direction_dot.abs() - 1.0).abs() > EPS_HISTORY_SAME_AXIS_LINE_E9 {
+        return false;
+    }
+    let distance = right.0.vector_from(left.0).cross(left.1).norm();
+    distance.is_finite() && distance <= EPS_HISTORY_SAME_AXIS_LINE_E8
+}
+
 /// Stream-size and history-entry-count pair from an ASM history preamble.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AsmPreamble {
@@ -1771,6 +1783,10 @@ pub(crate) enum AsmTransitionError {
 }
 
 pub(crate) use chain::{
-    AsmStateSnapshot, CachedRecordArchive, HeldTopologies, MaterializedTopologies,
+    AsmStateSnapshot, CachedRecordArchive, FamilySlots, HeldTopologies, MaterializedTopologies,
 };
+pub(crate) mod archive;
 pub(crate) mod chain;
+pub(crate) mod fast_map;
+pub(crate) mod states;
+pub(crate) mod tail;

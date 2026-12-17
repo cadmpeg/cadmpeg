@@ -1140,3 +1140,299 @@ fn a_brep_input_read_only_by_a_dropped_loop_is_lost_with_its_give_up() {
     assert!(cadmpeg_ir::unknown::part::gives_up(&losses[0].code));
     assert!(losses[0].message.contains("\"D15\""), "{losses:#?}");
 }
+
+#[test]
+fn type186_parallel_bodies_match_serial_and_refuse_deterministically() {
+    use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+
+    let mut entities = Vec::new();
+    for body_idx in 0..2_usize {
+        let offset = body_idx * 28;
+        let shift = f64::from(u32::try_from(body_idx).unwrap()) * 10.0;
+        let seq = |local: usize| -> usize { offset * 2 + local };
+        let push = |entities: &mut Vec<OwnedTestEntity>,
+                    entity_type: i64,
+                    form: i64,
+                    label: &str,
+                    status: &'static str,
+                    parameters: String| {
+            entities.push(OwnedTestEntity {
+                entity_type,
+                form,
+                label: format!("{label}_{body_idx}"),
+                status,
+                parameters,
+            });
+        };
+        push(
+            &mut entities,
+            116,
+            0,
+            "PA",
+            "00010000",
+            format!("116,{shift},0,0,0;"),
+        );
+        push(
+            &mut entities,
+            116,
+            0,
+            "PB",
+            "00010000",
+            format!("116,{},0,0,0;", shift + 1.0),
+        );
+        push(
+            &mut entities,
+            123,
+            0,
+            "NZ",
+            "00010000",
+            "123,0,0,-1;".into(),
+        );
+        push(
+            &mut entities,
+            123,
+            0,
+            "NY",
+            "00010000",
+            "123,0,-1,0;".into(),
+        );
+        push(
+            &mut entities,
+            123,
+            0,
+            "NX",
+            "00010000",
+            "123,-1,0,0;".into(),
+        );
+        push(
+            &mut entities,
+            123,
+            0,
+            "DG",
+            "00010000",
+            "123,0.5773502691896258,0.5773502691896258,0.5773502691896258;".into(),
+        );
+        push(
+            &mut entities,
+            190,
+            0,
+            "S1",
+            "00010000",
+            format!("190,{},{};", seq(1), seq(5)),
+        );
+        push(
+            &mut entities,
+            190,
+            0,
+            "S2",
+            "00010000",
+            format!("190,{},{};", seq(1), seq(7)),
+        );
+        push(
+            &mut entities,
+            190,
+            0,
+            "S3",
+            "00010000",
+            format!("190,{},{};", seq(1), seq(9)),
+        );
+        push(
+            &mut entities,
+            190,
+            0,
+            "S4",
+            "00010000",
+            format!("190,{},{};", seq(3), seq(11)),
+        );
+        push(
+            &mut entities,
+            110,
+            0,
+            "AB",
+            "00010000",
+            format!("110,{shift},0,0,{},0,0;", shift + 1.0),
+        );
+        push(
+            &mut entities,
+            110,
+            0,
+            "AC",
+            "00010000",
+            format!("110,{shift},0,0,{shift},1,0;"),
+        );
+        push(
+            &mut entities,
+            110,
+            0,
+            "AD",
+            "00010000",
+            format!("110,{shift},0,0,{shift},0,1;"),
+        );
+        push(
+            &mut entities,
+            110,
+            0,
+            "BC",
+            "00010000",
+            format!("110,{},0,0,{shift},1,0;", shift + 1.0),
+        );
+        push(
+            &mut entities,
+            110,
+            0,
+            "BD",
+            "00010000",
+            format!("110,{},0,0,{shift},0,1;", shift + 1.0),
+        );
+        push(
+            &mut entities,
+            110,
+            0,
+            "CD",
+            "00010000",
+            format!("110,{shift},1,0,{shift},0,1;"),
+        );
+        push(
+            &mut entities,
+            502,
+            1,
+            "V",
+            "00010000",
+            format!(
+                "502,4,{shift},0,0,{},0,0,{shift},1,0,{shift},0,1;",
+                shift + 1.0
+            ),
+        );
+        let v = seq(33);
+        push(
+            &mut entities,
+            504,
+            1,
+            "E",
+            "00010001",
+            format!(
+                "504,6,{},{v},1,{v},2,{},{v},1,{v},3,{},{v},1,{v},4,{},{v},2,{v},3,{},{v},2,{v},4,{},{v},3,{v},4;",
+                seq(21),
+                seq(23),
+                seq(25),
+                seq(27),
+                seq(29),
+                seq(31)
+            ),
+        );
+        let e = seq(35);
+        push(
+            &mut entities,
+            508,
+            1,
+            "L1",
+            "00010000",
+            format!("508,3,0,{e},2,1,0,0,{e},4,0,0,0,{e},1,0,0;"),
+        );
+        push(
+            &mut entities,
+            508,
+            1,
+            "L2",
+            "00010000",
+            format!("508,3,0,{e},1,1,0,0,{e},5,1,0,0,{e},3,0,0;"),
+        );
+        push(
+            &mut entities,
+            508,
+            1,
+            "L3",
+            "00010000",
+            format!("508,3,0,{e},3,1,0,0,{e},6,0,0,0,{e},2,0,0;"),
+        );
+        push(
+            &mut entities,
+            508,
+            1,
+            "L4",
+            "00010000",
+            format!("508,3,0,{e},4,1,0,0,{e},6,1,0,0,{e},5,0,0;"),
+        );
+        push(
+            &mut entities,
+            510,
+            1,
+            "F1",
+            "00010000",
+            format!("510,{},1,1,{};", seq(13), seq(37)),
+        );
+        push(
+            &mut entities,
+            510,
+            1,
+            "F2",
+            "00010000",
+            format!("510,{},1,1,{};", seq(15), seq(39)),
+        );
+        push(
+            &mut entities,
+            510,
+            1,
+            "F3",
+            "00010000",
+            format!("510,{},1,1,{};", seq(17), seq(41)),
+        );
+        push(
+            &mut entities,
+            510,
+            1,
+            "F4",
+            "00010000",
+            format!("510,{},1,1,{};", seq(19), seq(43)),
+        );
+        push(
+            &mut entities,
+            514,
+            1,
+            "SH",
+            "00010000",
+            format!(
+                "514,4,{},1,{},1,{},1,{},1;",
+                seq(45),
+                seq(47),
+                seq(49),
+                seq(51)
+            ),
+        );
+        push(
+            &mut entities,
+            186,
+            0,
+            "SO",
+            "00000000",
+            format!("186,{},1,0;", seq(53)),
+        );
+    }
+
+    let bytes = owned_test_file(&entities);
+    let result = IgesCodec
+        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(result.ir().geometry.bodies.len(), 2);
+    assert!(
+        result.report().losses.is_empty(),
+        "{:#?}",
+        result.report().losses
+    );
+
+    // Trigger entity-limit refusal during the second Type 186 body.
+    let mut options = DecodeOptions::default();
+    options.policy.limits.max_entities = 175;
+    let err = IgesCodec
+        .decode(&mut Cursor::new(bytes), &options)
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            cadmpeg_ir::DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+                if limit.dimension == ResourceDimension::Entities
+                    && limit.operation == "iges_geometry_brep"
+        ),
+        "{err:?}"
+    );
+}

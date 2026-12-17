@@ -9,11 +9,13 @@ from pathlib import Path
 import runpy
 import subprocess
 import tempfile
+import traceback
 import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUEST = "CADMPEG_FCSTD_PARAMETRIC_REQUEST"
+SHAPE_EXTENSIONS = (".brp", ".brep", ".bin")
 
 
 def require(condition, message):
@@ -24,10 +26,25 @@ def require(condition, message):
 def check_carriers(document, path):
     with zipfile.ZipFile(path) as archive:
         xml = ET.fromstring(archive.read("Document.xml"))
+    restored = {obj.Name: obj for obj in document.Objects}
+    expected = []
+    for obj in xml.findall("./Objects/Object"):
+        name, kind = obj.attrib["name"], obj.attrib["type"]
+        require(name in restored, f"{path}: FreeCAD did not restore {name} ({kind})")
+        if kind == "Sketcher::SketchObject":
+            expected.append(name)
+    sketches = {name: obj for name, obj in restored.items() if obj.TypeId == "Sketcher::SketchObject"}
+    require(sorted(expected) == sorted(sketches),
+            f"{path}: expected sketches {sorted(expected)}, restored {sorted(sketches)}")
+    checked = set()
     for obj in xml.findall("./ObjectData/Object"):
-        sketch = document.getObject(obj.attrib["name"])
-        if sketch.TypeId != "Sketcher::SketchObject":
+        name = obj.attrib["name"]
+        require(name in restored, f"{path}: missing object {name} from ObjectData")
+        if name not in sketches:
             continue
+        require(name not in checked, f"{path}: duplicate ObjectData for sketch {name}")
+        checked.add(name)
+        sketch = sketches[name]
         geometry = obj.findall("./Properties/Property[@name='Geometry']/GeometryList/Geometry")
         require(len(geometry) == sketch.GeometryCount, f"{sketch.Name} lost geometry")
         for index, item in enumerate(geometry):
@@ -38,6 +55,7 @@ def check_carriers(document, path):
             require(flag in ("0", "1") and (flag == "1") == bool(flags & 2) == actual,
                     f"{sketch.Name} geometry {index} has inconsistent construction flags, "
                     f"getConstruction={actual}")
+    require(checked == sketches.keys(), f"{path}: missing sketch ObjectData for {sketches.keys() - checked}")
 
 
 def check_document(document, case, interop):
@@ -74,6 +92,21 @@ def check_edit(document, edit, content):
     return sheet, address
 
 
+def without_shapes(saved):
+    cold = saved.with_suffix(".cold.FCStd")
+    with zipfile.ZipFile(saved) as source, zipfile.ZipFile(cold, "w") as target:
+        xml = ET.fromstring(source.read("Document.xml"))
+        for props in xml.findall("./ObjectData/Object/Properties"):
+            for shape in props.findall("./Property[@name='Shape']"):
+                props.remove(shape)
+                props.set("Count", str(len(props.findall("Property"))))
+        target.writestr("Document.xml", ET.tostring(xml, encoding="utf-8", xml_declaration=True))
+        for entry in source.infolist():
+            if entry.filename != "Document.xml" and not entry.filename.lower().endswith(SHAPE_EXTENSIONS):
+                target.writestr(entry, source.read(entry))
+    return cold
+
+
 def native_check(request):
     import FreeCAD as app
 
@@ -95,6 +128,8 @@ def native_check(request):
     edit = case.get("edit")
     edited = request.with_suffix(".FCStd")
     try:
+        for name in case["shapes"]:
+            require(document.getObject(name).Shape.isNull(), f"{name} already has a shape")
         require(document.recompute() >= 0, "initial recompute failed")
         check_carriers(document, case["input"])
         check_document(document, case, interop)
@@ -108,14 +143,18 @@ def native_check(request):
     finally:
         app.closeDocument(document.Name)
     if edit:
-        document = app.openDocument(str(edited))
-        try:
-            interop["recompute"](document)
-            check_edit(document, edit, edit["value"])
-            check_document(document, edit["after"], interop)
-            check_carriers(document, edited)
-        finally:
-            app.closeDocument(document.Name)
+        for path in (edited, without_shapes(edited)):
+            document = app.openDocument(str(path))
+            try:
+                if path != edited:
+                    for name in edit["after"]["shapes"]:
+                        require(document.getObject(name).Shape.isNull(), f"{name} already has a shape")
+                interop["recompute"](document)
+                check_edit(document, edit, edit["value"])
+                check_document(document, edit["after"], interop)
+                check_carriers(document, path)
+            finally:
+                app.closeDocument(document.Name)
     # FreeCAD can return exit code zero after an uncaught Python exception.
     request.with_suffix(".ok").touch()
 
@@ -123,7 +162,7 @@ def native_check(request):
 def verify_input(cli, path, case, work):
     with zipfile.ZipFile(path) as archive:
         require("Document.xml" in archive.namelist(), "missing Document.xml")
-        require(not any(name.lower().endswith((".brp", ".brep", ".bin"))
+        require(not any(name.lower().endswith(SHAPE_EXTENSIONS)
                         for name in archive.namelist()), "input has a shape cache")
     require(case.get("shapes"), "missing shape expectations")
     request = work / "case.json"
@@ -155,16 +194,25 @@ def main():
             verify_input(cli, args.input, case, Path(directory))
         return
     env = {**os.environ, "FREECAD_CLI": str(cli)}
+    integration = ["-p", "cadmpeg", "--no-default-features", "--features", "fcstd,f3d,solidcraft",
+                   "--test", "integration"]
     for selection in (["-p", "cadmpeg-codec-freecad", "--lib", "parametric_live"],
-                      ["-p", "cadmpeg", "--test", "integration", "f3d_freecad"]):
+                      [*integration, "f3d_freecad"],
+                      [*integration, "f3d_parametric_extrude_converts_to_solidcraft_v87"],
+                      [*integration, "portable_pad"]):
         result = subprocess.run(["cargo", "test", "-q", *selection], cwd=ROOT, env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
         print(result.stdout.decode(errors="replace"), end="", flush=True)
         require(result.returncode == 0 and b"test result: ok." in result.stdout
-                and b"running 0 tests" not in result.stdout, f"test selection failed: {selection}")
+                and b"test result: ok. 0 passed" not in result.stdout,
+                f"test selection failed: {selection}")
 
 
 if REQUEST in os.environ:
-    native_check(Path(os.environ[REQUEST]))
+    try:
+        native_check(Path(os.environ[REQUEST]))
+    except Exception:
+        traceback.print_exc()
+        raise
 elif __name__ == "__main__":
     main()

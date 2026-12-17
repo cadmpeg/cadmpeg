@@ -281,3 +281,37 @@ fn f3z_archive_member_features_emit_states_and_resolve_brep_picks() {
         "member_resolved_bodies={member_resolved_bodies}"
     );
 }
+
+#[test]
+fn without_stored_states_emits_no_resolved_historical_picks_and_validates() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDemand, DecodePolicy, Product};
+    use cadmpeg_ir::validate::validate_neutral_for_decode;
+
+    let options = DecodeOptions {
+        demand: DecodeDemand::everything().without(Product::StoredStates),
+        ..DecodeOptions::default()
+    };
+    let fixtures: [&[u8]; 4] = [
+        include_bytes!("../../../../corpus/f3d/1WireRGBWController.f3d"),
+        include_bytes!("../../../../corpus/f3d/combine_join_control.f3d"),
+        include_bytes!("../../../../corpus/f3d/extrude_from_face_bottom_minus5.f3d"),
+        include_bytes!("../../../../corpus/f3d/extrude_from_face_top_minus5.f3d"),
+    ];
+    for bytes in fixtures {
+        let result = F3dCodec
+            .decode(&mut Cursor::new(bytes), &options)
+            .expect("decode fixture without stored states");
+        let ir = result.ir();
+        assert!(ir.design.evaluations.is_empty());
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let ctx = DecodeContext::new(&arena, &policy, DecodeDemand::everything());
+        let report = validate_neutral_for_decode(&ctx, ir).expect("validate document");
+        let errors: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|finding| finding.severity == Severity::Error)
+            .collect();
+        assert!(errors.is_empty(), "validation errors: {errors:#?}");
+    }
+}

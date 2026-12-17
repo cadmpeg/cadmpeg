@@ -5,10 +5,12 @@ use super::*;
 use crate::writer::import::test_step_exporter;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::Codec;
+use cadmpeg_ir::design::container::{OrderedKind, UnorderedKind};
 use cadmpeg_ir::design::ops::assembly::Place;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::report::export::FeatureOperationKind;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
@@ -122,12 +124,13 @@ fn assembly_with_appearance() -> (CadIr, cadmpeg_ir::ids::ProductDefinitionId) {
     (ir, part)
 }
 
-fn add_native(ir: &mut CadIr, name: &str, kind: cadmpeg_ir::design::names::CodecName) {
+fn add_native(ir: &mut CadIr, name: &str, marker: impl Into<Option<TimelineMarker>>) {
     design::push_feature(
         ir,
         name,
         FeatureOperation::Native {
-            kind,
+            kind: cadmpeg_ir::codec_name!("test:opaque"),
+            marker: marker.into(),
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         },
@@ -207,11 +210,7 @@ fn joint_from_source() -> cadmpeg_ir::design::ops::shared::Joint {
 
 fn fallback_ir() -> (CadIr, cadmpeg_ir::design::ids::FeatureId) {
     let (mut ir, part) = assembly_with_appearance();
-    add_native(
-        &mut ir,
-        "Unsupported",
-        cadmpeg_ir::codec_name!("f3d:Unsupported"),
-    );
+    add_native(&mut ir, "Unsupported", None);
     ir.design.features.last_mut().unwrap().component = Some(part);
     let trigger = ir.design.features.last().unwrap().id.clone();
     (ir, trigger)
@@ -361,10 +360,10 @@ fn hidden_top_level_and_nested_occurrences_survive_save_and_reopen() {
 fn represented_timeline_markers_omit_with_structured_losses() {
     let (mut ir, part) = assembly_cube(false);
     add_place(&mut ir, "Place", Vec::new());
-    add_native(&mut ir, "New", cadmpeg_ir::codec_name!("f3d:NewComponent"));
+    add_native(&mut ir, "New", TimelineMarker::ComponentCreation);
     ground_first(&mut ir);
-    add_native(&mut ir, "Ground", cadmpeg_ir::codec_name!("f3d:Ground"));
-    add_native(&mut ir, "Position", cadmpeg_ir::codec_name!("f3d:Position"));
+    add_native(&mut ir, "Ground", TimelineMarker::Grounding);
+    add_native(&mut ir, "Position", TimelineMarker::PositionCapture);
     add_cube_features(&mut ir, Some(part), 10.0);
     let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
     assert!(!imported);
@@ -422,7 +421,7 @@ fn marker_or_joint_only_assembly_imports_component_geometry() {
             );
         } else {
             add_place(&mut ir, "Place", Vec::new());
-            add_native(&mut ir, "New", cadmpeg_ir::codec_name!("f3d:NewComponent"));
+            add_native(&mut ir, "New", TimelineMarker::ComponentCreation);
         }
         assert!(matches!(
             document(&ir, Encoding::Json, None),
@@ -465,7 +464,7 @@ fn native_root_features_cannot_drop_an_instanced_body() {
 #[test]
 fn ground_requires_a_grounded_occurrence() {
     let (mut ir, _) = assembly_cube(false);
-    add_native(&mut ir, "Ground", cadmpeg_ir::codec_name!("f3d:Ground"));
+    add_native(&mut ir, "Ground", TimelineMarker::Grounding);
     refuses(&ir);
 }
 
@@ -504,17 +503,9 @@ fn placement_modifiers_prevent_omission() {
     check_place(&|place| place.base = Some(PlacementBase::Parent));
     check_place(&|place| place.packaged = Some(false));
     ground_first(&mut base);
-    add_native(
-        &mut base,
-        "New",
-        cadmpeg_ir::codec_name!("f3d:NewComponent"),
-    );
-    add_native(&mut base, "Ground", cadmpeg_ir::codec_name!("f3d:Ground"));
-    add_native(
-        &mut base,
-        "Position",
-        cadmpeg_ir::codec_name!("f3d:Position"),
-    );
+    add_native(&mut base, "New", TimelineMarker::ComponentCreation);
+    add_native(&mut base, "Ground", TimelineMarker::Grounding);
+    add_native(&mut base, "Position", TimelineMarker::PositionCapture);
     for name in ["Place", "New", "Ground", "Position"] {
         let mut ir = base.clone();
         design::feature(&mut ir, name).placement = Some(Box::new(frame.clone()));
@@ -535,9 +526,9 @@ fn placement_modifiers_prevent_omission() {
 fn inactive_or_unrepresented_markers_cannot_fall_back() {
     for kind in [
         None,
-        Some(cadmpeg_ir::codec_name!("f3d:NewComponent")),
-        Some(cadmpeg_ir::codec_name!("f3d:Ground")),
-        Some(cadmpeg_ir::codec_name!("f3d:Position")),
+        Some(TimelineMarker::ComponentCreation),
+        Some(TimelineMarker::Grounding),
+        Some(TimelineMarker::PositionCapture),
     ] {
         let (mut ir, _) = fallback_ir();
         ground_first(&mut ir);
@@ -572,9 +563,9 @@ fn inactive_or_unrepresented_markers_cannot_fall_back() {
     missing.model.product_definitions[0].occurrences.clear();
     refuses(&missing);
     for kind in [
-        cadmpeg_ir::codec_name!("f3d:NewComponent"),
-        cadmpeg_ir::codec_name!("f3d:Ground"),
-        cadmpeg_ir::codec_name!("f3d:Position"),
+        TimelineMarker::ComponentCreation,
+        TimelineMarker::Grounding,
+        TimelineMarker::PositionCapture,
     ] {
         let mut ir = design::cube();
         add_native(&mut ir, "Marker", kind);
@@ -585,21 +576,21 @@ fn inactive_or_unrepresented_markers_cannot_fall_back() {
 #[test]
 fn capture_position_with_a_later_joint_is_refused() {
     let (mut ir, _) = assembly_cube(false);
-    add_native(&mut ir, "Position", cadmpeg_ir::codec_name!("f3d:Position"));
+    add_native(&mut ir, "Position", TimelineMarker::PositionCapture);
     design::push_feature(
         &mut ir,
         "Joint",
         FeatureOperation::Joint(Box::new(joint_from_source())),
     );
     let err = document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap_err();
-    assert!(err.to_string().contains("f3d:Position"), "{err}");
+    assert!(err.to_string().contains("test:opaque"), "{err}");
 }
 
 #[test]
 fn omitted_markers_do_not_shift_rollback() {
     let (mut ir, part) = assembly_cube(false);
     add_place(&mut ir, "Place", Vec::new());
-    add_native(&mut ir, "New", cadmpeg_ir::codec_name!("f3d:NewComponent"));
+    add_native(&mut ir, "New", TimelineMarker::ComponentCreation);
     design::push_sketch(
         &mut ir,
         "Sketch",
@@ -607,8 +598,8 @@ fn omitted_markers_do_not_shift_rollback() {
         design::polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
     );
     ground_first(&mut ir);
-    add_native(&mut ir, "Ground", cadmpeg_ir::codec_name!("f3d:Ground"));
-    add_native(&mut ir, "Position", cadmpeg_ir::codec_name!("f3d:Position"));
+    add_native(&mut ir, "Ground", TimelineMarker::Grounding);
+    add_native(&mut ir, "Position", TimelineMarker::PositionCapture);
     design::push_extrusion(&mut ir, "Extrude", "Sketch", Boolean::NewBody, 10.0);
     design::feature(&mut ir, "Sketch").component = Some(part.clone());
     design::feature(&mut ir, "Extrude").component = Some(part);
@@ -622,7 +613,7 @@ fn omitted_markers_do_not_shift_rollback() {
 fn omitted_feature_result_is_unavailable_to_downstream_references() {
     let (mut ir, _) = assembly_cube(false);
     ground_first(&mut ir);
-    add_native(&mut ir, "Ground", cadmpeg_ir::codec_name!("f3d:Ground"));
+    add_native(&mut ir, "Ground", TimelineMarker::Grounding);
     design::push_feature(
         &mut ir,
         "Pattern",
@@ -750,7 +741,7 @@ fn assembly_input_state_read_omits_markers_and_joints_from_severed_features() {
 
     let (mut ir, part) = assembly_with_appearance();
     add_place(&mut ir, "Place", Vec::new());
-    add_native(&mut ir, "New", cadmpeg_ir::codec_name!("f3d:NewComponent"));
+    add_native(&mut ir, "New", TimelineMarker::ComponentCreation);
     design::push_feature(
         &mut ir,
         "Joint",
@@ -785,11 +776,7 @@ fn assembly_input_state_read_omits_markers_and_joints_from_severed_features() {
         })),
     );
     design::feature(&mut ir, "Box").component = Some(part.clone());
-    add_native(
-        &mut ir,
-        "Unsupported",
-        cadmpeg_ir::codec_name!("f3d:Unsupported"),
-    );
+    add_native(&mut ir, "Unsupported", None);
     design::feature(&mut ir, "Unsupported").component = Some(part);
     let trigger = design::feature_id("Unsupported");
 
@@ -1019,6 +1006,149 @@ fn add_root_cube(ir: &mut CadIr) {
     ir.geometry.bodies.append(&mut root.bodies);
 }
 
+fn independent_component() -> CadIr {
+    let (mut ir, trigger) = fallback_ir();
+    let mut part = ir.design.scopes[0].clone();
+    part.definition = ir.model.product_definitions[1].id.clone();
+    let container = "synthetic:test:container#part".try_into().unwrap();
+    part.roots = vec![container];
+    let first = design::members(&mut ir).remove(0);
+    assert_eq!(first, Member::Feature(trigger));
+    ir.design.containers.push(Container::Ordered {
+        id: part.roots[0].clone(),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members: vec![first],
+        folders: Vec::new(),
+        rollback: Some(Rollback::End),
+        placement: None,
+    });
+    ir.design.features[0].component = None;
+    ir.design.scopes.push(part);
+    add_root_cube(&mut ir);
+    add_cube_features(&mut ir, None, 2.0);
+    ir.design.scopes[0].current[0].bodies = ir.model.product_definitions[0].bodies.clone();
+    let depth = design::push_length(&mut ir, "Extrude", "depth", 2.0);
+    let FeatureOperation::Extrude(extrude) =
+        &mut design::feature(&mut ir, "Extrude").definition.operation
+    else {
+        panic!("extrude");
+    };
+    let Some(Span::Between { end, .. }) = &mut extrude.span else {
+        panic!("extent");
+    };
+    **end = Limit::Amount(depth);
+    ir
+}
+
+#[test]
+fn independent_component_import_keeps_root_edits_and_body_ownership() {
+    let ir = independent_component();
+    let built = build_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+    let output = &built.document;
+    assert_eq!(names_of(output), ["Sketch", "Extrude", "Import1"]);
+    assert_eq!(output["features"][1]["extent"]["distance"], "depth");
+    assert_eq!(output["features"][2]["component"], 1);
+    assert_eq!(output["body_components"], json!({"Body2": 1}));
+    assert_eq!(
+        output["appearances"]["bodies"]["Body2"]["color"],
+        json!([255, 0, 0])
+    );
+    let [cut] = built.lowering.freeze_boundaries.as_slice() else {
+        panic!("one component cut");
+    };
+    assert_eq!(cut.frozen_features, [design::feature_id("Unsupported")]);
+    assert!(cut.live_downstream_features.is_empty());
+    assert!(cut.severed_parameters.is_empty());
+    assert_eq!(
+        built.lowering.features[1].outcome,
+        LoweringOutcome::Editable
+    );
+    assert_eq!(built.lowering.features[2].outcome, LoweringOutcome::Frozen);
+    assert!(built.losses.iter().any(|loss| {
+        loss.code == SolidcraftLossCode::WriterHistoryStepFallback.kind()
+            && loss.message.contains(cut.trigger_feature.as_str())
+    }));
+    assert!(document(&ir, Encoding::Json, None).is_err());
+}
+
+#[test]
+fn independent_component_refuses_cross_scope_reads_and_ambiguous_states() {
+    let ir = independent_component();
+    let mut stale = ir.clone();
+    stale.design.scopes[1].current[0].status = EvaluationStatus::Stale;
+    refuses(&stale);
+    let mut duplicate = ir.clone();
+    duplicate.design.scopes[1]
+        .current
+        .push(ir.design.scopes[1].current[0].clone());
+    refuses(&duplicate);
+    let mut wrong = ir.clone();
+    wrong.design.scopes[1].current[0].bodies = ir.design.scopes[0].current[0].bodies.clone();
+    refuses(&wrong);
+    let mut rolled = ir.clone();
+    mark_before(&mut rolled, &design::feature_id("Extrude"));
+    refuses(&rolled);
+    let mut cross = ir.clone();
+    let FeatureOperation::Native { native_options, .. } =
+        &mut cross.design.features[0].definition.operation
+    else {
+        panic!("native");
+    };
+    native_options.insert(
+        cadmpeg_ir::codec_name!("test:depth"),
+        NativeOption::Length(Dimension::Parameter(ir.design.parameters[0].id.clone())),
+    );
+    refuses(&cross);
+    let mut driven = ir;
+    driven.design.features[0].driven_by = Some(cadmpeg_ir::design::feature::Driver::Feature(
+        design::feature_id("Extrude"),
+    ));
+    refuses(&driven);
+}
+
+#[test]
+fn unordered_imports_use_only_the_member_result_and_report_its_links() {
+    let mut ir = design::cube();
+    add_native(&mut ir, "First", None);
+    let first = ir.design.scopes[0].current[0].clone();
+    add_root_cube(&mut ir);
+    add_native(&mut ir, "Second", None);
+    ir.design.scopes[0].current[0].bodies = vec![ir.geometry.bodies[1].id.clone()];
+    ir.design.scopes[0].current.push(first);
+    let depth = design::push_length(&mut ir, "First", "depth", 10.0);
+    let FeatureOperation::Native { native_options, .. } =
+        &mut ir.design.features[0].definition.operation
+    else {
+        panic!("native");
+    };
+    native_options.insert(
+        cadmpeg_ir::codec_name!("test:depth"),
+        NativeOption::Length(depth),
+    );
+    ir.design.containers[0] = Container::Unordered {
+        id: ir.design.scopes[0].roots[0].clone(),
+        name: None,
+        kind: UnorderedKind::Group,
+        members: design::members(&mut ir).iter().cloned().collect(),
+    };
+    let built = build_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+    assert_eq!(names_of(&built.document), ["Import1", "Import2"]);
+    let [first, second] = built.lowering.freeze_boundaries.as_slice() else {
+        panic!("two separate results");
+    };
+    assert_eq!(first.frozen_features, [design::feature_id("First")]);
+    assert_eq!(
+        first.severed_parameters,
+        [ir.design.parameters[0].id.clone()]
+    );
+    assert_eq!(second.frozen_features, [design::feature_id("Second")]);
+    assert!(second.severed_parameters.is_empty());
+    assert_ne!(first.boundary_targets, second.boundary_targets);
+    ir.design.scopes[0].current.pop();
+    refuses(&ir);
+}
+
 #[test]
 fn history_free_outcome_counts_component_imports() {
     let (mut ir, _) = assembly_cube(false);
@@ -1072,10 +1202,10 @@ fn root_and_instanced_component_import_only_their_own_bodies() {
 fn live_count_excludes_markers_before_a_stored_import() {
     let (mut ir, part) = assembly_cube(false);
     add_place(&mut ir, "Place", Vec::new());
-    add_native(&mut ir, "New", cadmpeg_ir::codec_name!("f3d:NewComponent"));
+    add_native(&mut ir, "New", TimelineMarker::ComponentCreation);
     ground_first(&mut ir);
-    add_native(&mut ir, "Ground", cadmpeg_ir::codec_name!("f3d:Ground"));
-    add_native(&mut ir, "Position", cadmpeg_ir::codec_name!("f3d:Position"));
+    add_native(&mut ir, "Ground", TimelineMarker::Grounding);
+    add_native(&mut ir, "Position", TimelineMarker::PositionCapture);
     let bodies = ir.model.product_definitions[1].bodies.clone();
     design::push_feature(
         &mut ir,

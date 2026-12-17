@@ -10,6 +10,7 @@ mod declared_measures;
 mod general_tolerance;
 mod header_attributes;
 mod item_names;
+mod length_units;
 mod partial_geometry;
 mod plant_units;
 mod pmi_scope;
@@ -90,7 +91,14 @@ mod validation_properties;
 fn assert_valid(result: &EditableDecodeResult) {
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
-    assert!(result.ir().native.namespace("step").is_some());
+    assert!(result
+        .ir()
+        .source
+        .as_ref()
+        .unwrap()
+        .attributes
+        .keys()
+        .any(|key| { key.as_str().starts_with("application_protocol_definition.") }));
 }
 
 #[test]
@@ -278,5 +286,7 @@ mod tolerance_order;
 
 mod near_coincident_edges;
 mod reflected_and_visibility;
+
+mod tolerant_edges;
 
 mod projection_offsets;

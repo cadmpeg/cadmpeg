@@ -219,9 +219,9 @@ pub(crate) fn generated_design_types(
     };
     let mut types: Vec<(&str, &str, u32, &str, &[u64])> = vec![
         (
-            crate::design::presentation::BODY_PRESENTATION_TYPE_GUID,
-            crate::design::presentation::BODY_PRESENTATION_BASE_TYPE_GUID,
-            crate::design::presentation::BODY_PRESENTATION_TYPE_VERSION,
+            crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
+            crate::records::presentation::BODY_PRESENTATION_BASE_TYPE_GUID,
+            crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION,
             "Body",
             &[985],
         ),
@@ -247,23 +247,23 @@ pub(crate) fn generated_design_types(
             &[33, 44],
         ),
         (
-            crate::design::presentation::BROWSER_NODE_TYPE_GUID,
-            crate::design::presentation::BROWSER_NODE_BASE_TYPE_GUID,
-            crate::design::presentation::BROWSER_NODE_TYPE_VERSION,
+            crate::records::presentation::BROWSER_NODE_TYPE_GUID,
+            crate::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+            crate::records::presentation::BROWSER_NODE_TYPE_VERSION,
             crate::records::entity_header::DESIGN_MODULE_FUSION,
             &[900],
         ),
         (
-            crate::design::presentation::BREP_CONTAINER_TYPE_GUID,
+            crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
             base,
-            crate::design::presentation::BREP_CONTAINER_TYPE_VERSION,
+            crate::records::presentation::BREP_CONTAINER_TYPE_VERSION,
             crate::records::entity_header::DESIGN_MODULE_BODY,
             &[7],
         ),
         (
-            crate::design::presentation::BODY_SCENE_NODE_TYPE_GUID,
+            crate::records::presentation::BODY_SCENE_NODE_TYPE_GUID,
             base,
-            crate::design::presentation::BODY_SCENE_NODE_TYPE_VERSION,
+            crate::records::presentation::BODY_SCENE_NODE_TYPE_VERSION,
             "Scene",
             &[986],
         ),
@@ -702,7 +702,7 @@ pub(super) fn generated_design_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     lp_utf16(&mut out, "99999999-8888-8777-A666-555555555555");
     lp_utf16(
         &mut out,
-        crate::design::presentation::PHYSICAL_MATERIAL_LIBRARY_ID,
+        crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID,
     );
     lp_utf16(&mut out, "PrismMaterial-018");
     push_reference_u64(&mut out, 7);
@@ -712,7 +712,10 @@ pub(super) fn generated_design_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     out.extend_from_slice(&1.0f32.to_le_bytes());
     out.extend_from_slice(&[1, 1]);
     lp_utf16(&mut out, "11111111-2222-3333-4444-555555555555");
-    lp_utf16(&mut out, crate::design::presentation::APPEARANCE_LIBRARY_ID);
+    lp_utf16(
+        &mut out,
+        crate::records::presentation::APPEARANCE_LIBRARY_ID,
+    );
     lp_utf16(&mut out, "Prism-001");
     records.push((
         900,

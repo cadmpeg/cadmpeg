@@ -2,7 +2,8 @@
 //! Map a complete indexed grid or turn to the copy relations used on rebuild.
 
 use super::{
-    indexed_point, point_id, push_named, refuse, scalar, unit_direction, Construct, EntityIndices,
+    configured_value, indexed_point, point_id, push_named, refuse, scalar, unit_direction,
+    Construct, EntityIndices,
 };
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -31,18 +32,11 @@ fn count(ctx: &Construct<'_>, dim: &Dimension<u32>) -> Result<(u32, Option<Strin
     let (n, expr) = match dim {
         Dimension::Literal(n) => (*n, None),
         Dimension::Parameter(id) => {
-            let param = ctx
-                .ir
-                .design
-                .parameters
-                .iter()
-                .find(|p| p.id == *id)
-                .ok_or_else(bad)?;
-            let Some(ParameterValue::Integer(n)) = param.value.as_ref() else {
+            let Some(ParameterValue::Integer(n)) = configured_value(ctx.ir, id) else {
                 return Err(bad());
             };
             (
-                u32::try_from(*n).map_err(|_| bad())?,
+                u32::try_from(n).map_err(|_| bad())?,
                 Some(ctx.names.get(id).ok_or_else(bad)?.clone()),
             )
         }

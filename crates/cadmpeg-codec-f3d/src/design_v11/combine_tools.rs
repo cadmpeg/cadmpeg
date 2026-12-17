@@ -40,8 +40,10 @@ struct Tool<'a> {
 /// The identity of the body of another design that `tool` names.
 fn external(tool: &DesignCombineBodySelection) -> Option<String> {
     match (&tool.external_identity, &tool.legacy_external_identity) {
-        (Some(identity), None) => Some(crate::ids::neutral_combine_external_body_id(identity)),
-        (None, Some(identity)) => Some(crate::ids::neutral_combine_legacy_external_body_id(
+        (Some(identity), None) => Some(crate::record_ids::neutral_combine_external_body_id(
+            identity,
+        )),
+        (None, Some(identity)) => Some(crate::record_ids::neutral_combine_legacy_external_body_id(
             identity,
         )),
         _ => None,

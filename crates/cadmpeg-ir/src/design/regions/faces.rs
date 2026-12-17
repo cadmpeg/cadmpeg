@@ -15,7 +15,8 @@ use super::{
     distance, Arrangement, Bounds, Curve, Projected, EPS_RING_GAP_MM, EPS_USE_END_MM, UNREAD_CURVE,
 };
 use crate::design::ids::SketchEntityId;
-use crate::design::options::ProfileRef;
+use crate::design::ops::sketch::{Sketch, SketchLoop};
+use crate::design::options::{LoopNesting, ProfileRef};
 use crate::design::selection::{BoundaryUse, Fragment, PickTarget, Picked, Picks, SketchRegion};
 use crate::math::portable::Portable;
 use crate::math::Point2;
@@ -356,6 +357,41 @@ struct Walk {
     bounds: Bounds,
 }
 
+fn ellipse_heading_turn(curve: Curve, [from, to]: [f64; 2], away: f64) -> f64 {
+    let start = curve.point_at(from);
+    let span = to - from;
+    let farthest = [0.25, 0.5, 0.75, 1.0]
+        .into_iter()
+        .map(|fraction| from + fraction * span)
+        .chain((span.abs() > PI).then(|| from + PI.copysign(span)))
+        .max_by(|left, right| {
+            distance(start, curve.point_at(*left))
+                .total_cmp(&distance(start, curve.point_at(*right)))
+        })
+        .unwrap_or(to);
+    let reach_span = farthest - from;
+    let steps = 16_u32;
+    let mut lo = from;
+    let mut hi = farthest;
+    for step in 1..=steps {
+        let t = from + reach_span * (f64::from(step) / f64::from(steps));
+        if distance(start, curve.point_at(t)) >= away {
+            hi = t;
+            break;
+        }
+        lo = t;
+    }
+    for _ in 0..54 {
+        let mid = 0.5 * (lo + hi);
+        if distance(start, curve.point_at(mid)) >= away {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    0.5 * (lo + hi) - from
+}
+
 impl Curve {
     /// The distance of the farthest point of the piece from its start.
     fn reach(self, [from, to]: [f64; 2]) -> f64 {
@@ -363,6 +399,18 @@ impl Curve {
             Self::Line { .. } => distance(self.point_at(from), self.point_at(to)),
             Self::Arc { radius, .. } | Self::Circle { radius, .. } => {
                 2.0 * radius * ((to - from).min(PI) / 2.0).portable_sin()
+            }
+            Self::EllipticalArc { .. } | Self::Ellipse { .. } => {
+                let start = self.point_at(from);
+                let span = to - from;
+                [0.25, 0.5, 0.75, 1.0]
+                    .into_iter()
+                    .map(|fraction| distance(start, self.point_at(from + fraction * span)))
+                    .chain(
+                        (span.abs() > PI)
+                            .then(|| distance(start, self.point_at(from + PI.copysign(span)))),
+                    )
+                    .fold(0.0_f64, f64::max)
             }
         }
     }
@@ -376,6 +424,9 @@ impl Curve {
                 let turn = 2.0 * (away / (2.0 * radius)).min(1.0).portable_asin();
                 turn.copysign(to - from)
             }
+            Self::EllipticalArc { .. } | Self::Ellipse { .. } => {
+                ellipse_heading_turn(self, [from, to], away)
+            }
         };
         let (start, end) = (self.point_at(from), self.point_at(from + turn));
         (end.v - start.v).portable_atan2(end.u - start.u)
@@ -388,28 +439,52 @@ impl Curve {
             (point.v - at.v).portable_atan2(point.u - at.u)
         };
         let swept = (angle(to) - angle(from)).rem_euclid(TAU);
-        match self {
-            // From inside its circle an arc turns one way, by a whole turn
-            // where it is the whole circle.
-            Self::Arc { center, radius, .. } | Self::Circle { center, radius }
-                if distance(center, at) < radius =>
-            {
-                // Two cuts of a circle are farther apart than this.
-                if (TAU - (to - from).abs()) * radius <= EPS_USE_END_MM {
-                    TAU.copysign(to - from)
-                } else if to > from {
-                    swept
-                } else {
-                    swept - TAU
-                }
+        let inside = match self {
+            Self::Arc { center, radius, .. } | Self::Circle { center, radius } => {
+                distance(center, at) < radius
             }
-            Self::Line { .. } | Self::Arc { .. } | Self::Circle { .. } => {
-                if swept > PI {
-                    swept - TAU
-                } else {
-                    swept
-                }
+            Self::EllipticalArc {
+                center,
+                major: [ux, uy],
+                radii: [a, b],
+                ..
             }
+            | Self::Ellipse {
+                center,
+                major: [ux, uy],
+                radii: [a, b],
+            } => {
+                let du = at.u - center.u;
+                let dv = at.v - center.v;
+                let x = (du * ux + dv * uy) / a;
+                let y = (-du * uy + dv * ux) / b;
+                x * x + y * y < 1.0
+            }
+            Self::Line { .. } => false,
+        };
+        if inside {
+            // From inside its conic an arc turns one way, by a whole turn
+            // where it is the whole conic.
+            let full_turn = match self {
+                Self::Arc { radius, .. } | Self::Circle { radius, .. } => {
+                    (TAU - (to - from).abs()) * radius <= EPS_USE_END_MM
+                }
+                Self::EllipticalArc { radii: [a, b], .. } | Self::Ellipse { radii: [a, b], .. } => {
+                    (TAU - (to - from).abs()) * a.max(b) <= EPS_USE_END_MM
+                }
+                Self::Line { .. } => false,
+            };
+            if full_turn {
+                TAU.copysign(to - from)
+            } else if to > from {
+                swept
+            } else {
+                swept - TAU
+            }
+        } else if swept > PI {
+            swept - TAU
+        } else {
+            swept
         }
     }
 }
@@ -649,6 +724,37 @@ fn joints(ends: &[Point2]) -> Vec<usize> {
     (0..ends.len()).map(|end| sets.of(end)).collect()
 }
 
+impl Sketch {
+    /// The boundary of a loop-index pick, in the sketch's stored loop order
+    /// for each ring and the pick's order for its holes (§6.1).
+    ///
+    /// # Errors
+    ///
+    /// A selected index is repeated, absent, unread, or has no boundary.
+    pub fn loop_region(&self, outer: u32, holes: &[u32]) -> Projected<SketchRegion> {
+        let mut selected = BTreeSet::new();
+        let mut boundary = |index: u32| {
+            if !selected.insert(index) {
+                return Err("a profile names the same sketch loop twice");
+            }
+            match usize::try_from(index).ok().and_then(|i| self.loops.get(i)) {
+                Some(SketchLoop::Boundary(ring)) if !ring.is_empty() => Ok(ring.clone()),
+                Some(SketchLoop::Boundary(_)) => Err("a selected sketch loop is empty"),
+                Some(SketchLoop::Unread) => Err("a selected sketch loop is unread"),
+                None => Err("a profile names a missing sketch loop"),
+            }
+        };
+        Ok(SketchRegion {
+            outer: boundary(outer)?,
+            holes: holes
+                .iter()
+                .copied()
+                .map(boundary)
+                .collect::<Projected<_>>()?,
+        })
+    }
+}
+
 impl Arrangement {
     /// The faces that the curves that are read bound, and their pieces
     /// among those curves. A curve that is not read may divide a face.
@@ -784,7 +890,8 @@ impl Arrangement {
     /// The faces of each region that `profile` takes, where no loop rule of
     /// its operation says otherwise (§6, "Sources" and "Loops"): each picked
     /// region, and the regions that the loops of the sketch or of the picked
-    /// entities bound, nested alternately.
+    /// entities bound, nested alternately. Use [`Self::taken_in`] for profiles
+    /// that can name a sketch's stored loops.
     ///
     /// # Errors
     ///
@@ -792,6 +899,60 @@ impl Arrangement {
     /// region is no region of it, the sketch is picked and a curve that is
     /// not read can bound a face, or a loop meets one that it lies inside of.
     pub fn taken(&self, profile: &ProfileRef) -> Projected<Vec<BTreeSet<usize>>> {
+        self.taken_with_inventory(profile, None)
+    }
+
+    /// As [`Self::taken`], resolving loop indices against `sketch` rather
+    /// than the faces inferred from its curves.
+    ///
+    /// # Errors
+    ///
+    /// The sketch is not this arrangement's, a selected loop has no usable
+    /// boundary, or the profile fails the checks of [`Self::taken`].
+    pub fn taken_in(
+        &self,
+        profile: &ProfileRef,
+        sketch: &Sketch,
+    ) -> Projected<Vec<BTreeSet<usize>>> {
+        if sketch.id != self.sketch {
+            return Err(NO_PROFILE);
+        }
+        self.taken_with_inventory(profile, Some(sketch))
+    }
+
+    /// The regions a writer with alternating loop nesting can use. A whole
+    /// sketch with one face and no holes selects the same material at every
+    /// level as it does with alternating nesting.
+    ///
+    /// # Errors
+    ///
+    /// The profile fails [`Self::taken_in`] or its nesting rule cannot be
+    /// represented by alternating regions.
+    pub fn taken_as_alternate(
+        &self,
+        profile: &ProfileRef,
+        sketch: &Sketch,
+        nesting: Option<LoopNesting>,
+    ) -> Projected<Vec<BTreeSet<usize>>> {
+        let regions = self.taken_in(profile, sketch)?;
+        match nesting {
+            None | Some(LoopNesting::Alternate) => Ok(regions),
+            Some(LoopNesting::EveryLevel)
+                if matches!(&profile.picks, Picks::Named(picks)
+                    if matches!(picks.as_slice(), [Picked { target: PickTarget::Sketch(_), .. }]))
+                    && matches!(self.faces()?.faces(), [face] if face.holes.is_empty()) =>
+            {
+                Ok(regions)
+            }
+            _ => Err("the profile's loop nesting is not established as alternating"),
+        }
+    }
+
+    fn taken_with_inventory(
+        &self,
+        profile: &ProfileRef,
+        inventory: Option<&Sketch>,
+    ) -> Projected<Vec<BTreeSet<usize>>> {
         let Picks::Named(members) = &profile.picks else {
             return Err(NO_PROFILE);
         };
@@ -818,6 +979,16 @@ impl Arrangement {
                     }
                     PickTarget::SketchRegion { sketch, region } if *sketch == self.sketch => {
                         regions.push(self.enclosed(faces, region)?);
+                    }
+                    PickTarget::SketchLoopRegion {
+                        sketch,
+                        outer,
+                        holes,
+                    } if *sketch == self.sketch => {
+                        let region = inventory
+                            .ok_or("the profile requires the sketch's loop inventory")?
+                            .loop_region(*outer, holes)?;
+                        regions.push(self.enclosed(faces, &region)?);
                     }
                     _ => return Err(NO_PROFILE),
                 },

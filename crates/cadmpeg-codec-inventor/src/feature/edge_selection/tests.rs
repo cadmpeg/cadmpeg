@@ -623,7 +623,7 @@ fn legacy_history_snapshots_join_like_active_records() {
     for record in &mut records[1..] {
         let family = record.name.split('-').next().expect("class").to_owned();
         record.name = "End-of-ASM-History-Section".into();
-        let mut tokens = vec![Token::SubIdent(family)];
+        let mut tokens = vec![Token::SubIdent(family.into())];
         tokens.extend(record.tokens.iter().cloned());
         record.tokens = tokens.into();
     }
@@ -695,6 +695,13 @@ fn the_selector_join_runs_for_legacy_carriers_only_with_a_flange() {
     }
     for schema in [0, 37, 39, 43, 45] {
         assert!(!names_joined(schema, true));
+    }
+    for schema in [38, 40, 41, 42, 43, 44] {
+        assert!(!corner_names_joined(schema, false));
+        assert!(corner_names_joined(schema, true));
+    }
+    for schema in [0, 37, 39, 45] {
+        assert!(!corner_names_joined(schema, true));
     }
 }
 

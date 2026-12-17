@@ -103,6 +103,7 @@ mod tests {
         .collect::<cadmpeg_ir::design::options::NativeOptions>();
         let mut operation = FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("sldprt:Imported"),
+            marker: None,
             native_options: options.clone(),
             source_settings: options.clone(),
         };

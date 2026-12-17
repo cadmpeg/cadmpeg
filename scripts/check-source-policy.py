@@ -39,6 +39,13 @@ _DIALECT_SPEC.loader.exec_module(_DIALECTS)
 GENERATED_DIALECT_PATHS = frozenset(
     owner.path.as_posix() for owner in _DIALECTS.GENERATED_ID_OWNERS.values()
 )
+CODEC_FORMATS = {
+    owner.path.parts[1]: fmt for fmt, owner in _DIALECTS.GENERATED_ID_OWNERS.items()
+    if owner.path.parts[1].startswith("cadmpeg-codec-")
+}
+EXPRESSION_FORMAT_ALIASES = {
+    "Fusion": "f3d", "FusionCam": "f3d", "SolidWorks": "sldprt", "FreeCad": "fcstd",
+}
 
 
 # Parsing results belong to one checker invocation. A new invocation reads the
@@ -754,8 +761,10 @@ def scan_patterns(path: Path, source: str) -> list[Finding]:
             report("platform_libm", code.count("\n", 0, match.start()) + 1,
                    "Call the cadmpeg_ir::math::portable::Portable method; the platform's libm gives another result on another target.")
 
-    codec = re.match(r"crates/(cadmpeg-codec-[^/]+)/src/", relative_path(path))
+    codec = re.match(r"crates/(cadmpeg-codec-[^/]+)/src/(.*)", relative_path(path))
     if codec is not None:
+        if codec[2] == "writer.rs" or codec[2].startswith("writer/"):
+            findings.extend(scan_writer_semantics(path, source, code, CODEC_FORMATS.get(codec[1])))
         namespace_calls = list(re.finditer(r"\.\s*namespace(?:_mut)?\s*\(", code))
         native_maps = list(re.finditer(r"\.\s*native\s*\.\s*0\b", code))
         if namespace_calls or native_maps:
@@ -870,6 +879,98 @@ def codec_native_format(crate_root: Path) -> str | None:
         if literal is not None:
             return literal[1]
     return None
+
+
+def source_format_before(words: list[str], end: int) -> bool:
+    if words[end - 4:end] in ([".", "as_str", "(", ")"], [".", "as_ref", "(", ")"]):
+        end -= 4
+    if words[end - 2:end] == ["(", ")"]:
+        end -= 2
+    return words[end - 3:end] == ["source", ".", "format"]
+
+
+def source_format_after(words: list[str], start: int) -> bool:
+    while words[start + 1:start + 2] == ["."]:
+        if words[start:start + 3] == ["source", ".", "format"]:
+            return True
+        start += 2
+    return False
+
+
+def writer_literal_test(
+    words: list[str], pairs: dict[int, int], parents: dict[int, int], index: int, qualified: bool,
+) -> bool:
+    """The masked literal falls in the gap immediately before token `index`."""
+    start = end = index
+    if (start >= 3 and words[start - 3] in {"codec_id", "codec_name"}
+            and words[start - 2:start] == ["!", "("] and end - 1 in pairs):
+        start = evaluation_expression_start(words, pairs, start - 3)
+        end = pairs[end - 1] + 1
+    if words[start - 1:start] == ["&"]:
+        start -= 1
+
+    if words[start - 2:start] in (["=", "="], ["!", "="]):
+        return qualified or source_format_before(words, start - 2)
+    if words[end:end + 2] in (["=", "="], ["!", "="]):
+        return qualified or source_format_after(words, end + 2)
+    if (start >= 3 and words[start - 3] == "." and words[start - 1] == "("
+            and words[start - 2] in {"eq", "ne", "eq_ignore_ascii_case", "starts_with", "strip_prefix"}):
+        return qualified or source_format_before(words, start - 3)
+
+    # A tuple or variant can enclose a literal in a pattern.
+    opening = parents.get(end)
+    while opening in pairs and words[opening] == "(":
+        previous = words[opening - 1] if opening else ""
+        if previous == "!" or (previous.isidentifier() and previous.islower() and previous != "let"):
+            break
+        start = opening
+        if previous[:1].isupper():
+            start = evaluation_expression_start(words, pairs, opening - 1)
+        end = pairs[opening] + 1
+        opening = parents.get(end)
+    if words[start - 1:start] == ["let"] and words[end:end + 1] == ["="]:
+        return qualified or source_format_after(words, end + 1)
+    if opening is None:
+        return False
+    if words[opening - 2:opening] == ["matches", "!"]:
+        comma = next((i for i in range(opening + 1, start)
+                      if words[i] == "," and parents.get(i) == opening), None)
+        return (comma is not None and "if" not in words[comma:start]
+                and (qualified or source_format_before(words, comma)))
+    if words[opening] == "{" and words[end:end + 1] in (["=>"], ["if"], ["|"]):
+        return qualified or source_format_before(words, opening)
+    return False
+
+
+def scan_writer_semantics(path: Path, source: str, code: str, target: str | None) -> list[Finding]:
+    findings = []
+
+    def report(offset: int, owner: str) -> None:
+        findings.append(Finding(
+            "foreign_codec_semantics", relative_path(path), code.count("\n", 0, offset) + 1,
+            f"Move {owner} interpretation to its decoder. Lower portable CADIR in the writer "
+            "or use the specified fallback (CADIR §§3.4, 5.13).",
+        ))
+
+    for match in re.finditer(r"\bExpressionDialect\s*::\s*(\w+|\{[^{}]*\})", code):
+        for variant in re.finditer(r"(?:^|[,{])\s*(\w+)", match[1]):
+            owner = EXPRESSION_FORMAT_ALIASES.get(variant[1], variant[1].lower())
+            if owner != target and owner in CODEC_FORMATS.values():
+                report(match.start(1) + variant.start(1), owner)
+
+    tokens, pairs, parents = evaluation_tokens(code)
+    words = [token[0] for token in tokens]
+    excluded = test_only_spans(mask_rust_non_code(source))
+    for start, end in rust_non_code_spans(source):
+        literal = re.match(r'(?:r#*)?"([a-z0-9]+)(:|"#*\Z)', source[start:end])
+        if not literal or literal[1] == target or literal[1] not in CODEC_FORMATS.values():
+            continue
+        if any(left <= start < right for left, right in excluded):
+            continue
+        index = bisect_right(tokens, start, key=lambda token: token.start())
+        if writer_literal_test(words, pairs, parents, index, literal[2] == ":"):
+            report(start, literal[1])
+    return findings
 
 
 def scan_placement(sources: dict[Path, str]) -> list[Finding]:

@@ -1687,3 +1687,90 @@ fn straight_parameter_scale_multiplies_direction_length_by_the_explicit_scale() 
     let bound = vec![Token::True, Token::Double(7.0), Token::False];
     near(with([1.0, 0.0, 0.0], bound), 1.0);
 }
+
+#[test]
+fn decode_graph_purpose_parity_model_neutral_state_unit_history() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let text = concat!(
+        "700 0 1 0\n",
+        "10 cadmpeg_test 11 ASM_VERSION 24 Thu Jan  1 00:00:00 1970\n",
+        "10 9.9999999999999995e-07 1e-10\n",
+        "asmheader $-1 -1 $-1 224 0 0 #\n",
+        "body $1 -1 $-1 $-1 $2 $-1 $-1 #\n",
+        "text_attrib $-1 -1 $-1 $0 $0 0 @4 name #\n",
+        "lump $-1 -1 $-1 $-1 $3 $0 #\n",
+        "shell $-1 -1 $-1 $-1 $-1 $4 $2 #\n",
+        "face $-1 -1 $-1 $-1 $2 $-1 $5 forward single #\n",
+        "plane $-1 -1 $-1 0 0 0 0 0 1 1 0 0 forward_v I I I I #\n",
+        "End-of-ASM-data\n",
+    );
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(text.as_bytes(), &arena, &policy).expect("root bytes");
+    let parsed = crate::sat::parse(&ctx, text.as_bytes()).expect("SAT parses");
+    let table = nurbs::toks::SubtypeTable::from_records(&parsed.records)
+        .with_save_format_version(Some(224));
+
+    let model = super::decode_with_table(
+        &ctx,
+        &parsed.records,
+        text.as_bytes(),
+        (None, &table),
+        "test",
+        FORMAT,
+        DecodePurpose::Model,
+    )
+    .expect("Model decode");
+    let neutral = super::decode_with_table(
+        &ctx,
+        &parsed.records,
+        text.as_bytes(),
+        (None, &table),
+        "test",
+        FORMAT,
+        DecodePurpose::Neutral,
+    )
+    .expect("Neutral decode");
+    let history = super::decode_history_with_header_and_subtypes(
+        &ctx,
+        &parsed.records,
+        text.as_bytes(),
+        None,
+        FORMAT,
+        &table,
+    )
+    .expect("History decode");
+
+    let carriers = super::carriers::StreamCarriers::new(&table);
+    let state = super::decode_with_carriers(
+        &ctx,
+        &parsed.records,
+        text.as_bytes(),
+        None,
+        &carriers,
+        "test",
+        FORMAT,
+    )
+    .expect("State decode");
+    let unit = ctx
+        .scratch(text.len(), |scratch| {
+            super::inspect_with_table(scratch, &parsed.records, (None, &table), "test", FORMAT)
+        })
+        .expect("scratch context")
+        .expect("Unit inspect");
+
+    // Same geometric & topological skeleton across all 5 purposes.
+    for other in [&neutral, &state, &history, &unit] {
+        assert_eq!(model.bodies.len(), other.bodies.len());
+        assert_eq!(model.faces.len(), other.faces.len());
+        assert_eq!(model.surfaces.len(), other.surfaces.len());
+        assert_eq!(model.shells.len(), other.shells.len());
+        assert_eq!(model.regions.len(), other.regions.len());
+    }
+    // Model keeps withheld/annotation/attribute tables; Neutral/State omit annotations.
+    assert!(neutral.annotation_records.is_empty());
+    assert!(state.annotation_records.is_empty());
+    assert!(history.withheld.is_empty());
+}

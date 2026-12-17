@@ -152,6 +152,9 @@ fn write_step_outcome_inner(
         b.losses.push(note);
     }
     b.build_with_workers(workers);
+    if let Some(error) = b.precompute_error.take() {
+        return Err(error);
+    }
     if let Some(error) = b.edge_split_error.take() {
         return Err(error);
     }
@@ -164,7 +167,7 @@ fn write_step_outcome_inner(
 
     write_header(w, schema, opts)?;
     writeln!(w, "DATA;")?;
-    emitter.write_data(w)?;
+    emitter.write_data_with_workers(workers, w)?;
     writeln!(w, "ENDSEC;")?;
     writeln!(w, "END-ISO-10303-21;")?;
     Ok(outcome)
@@ -326,6 +329,7 @@ type PcurveEnds = ([f64; 2], [f64; 2]);
 #[derive(Clone, Copy)]
 struct PcurveUse<'a> {
     use_: &'a cadmpeg_ir::topology::PcurveUse,
+    use_index: usize,
     coedge: &'a str,
     surface: &'a str,
     face: &'a str,
@@ -339,7 +343,7 @@ type FastSet<T> = HashSet<T, FastBuildHasher>;
 
 /// A bounded batch of fitted helices. Defer error reporting and entity
 /// allocation until the writer reaches the construction.
-struct Helices<'a, H, T> {
+pub(super) struct Helices<'a, H, T> {
     pending: Vec<(&'a str, &'a H)>,
     ready: FastMap<&'a str, Result<T, HelixNurbsError>>,
 }
@@ -350,6 +354,36 @@ impl<H: Sync, T: Send> Helices<'_, H, T> {
             pending: Vec::new(),
             ready: FastMap::default(),
         }
+    }
+
+    fn pre_fit_tail(
+        &mut self,
+        context: &cadmpeg_core::decode::DecodeContext<'_>,
+        workers: usize,
+        count: usize,
+        fit: impl Fn(&H) -> Result<T, HelixNurbsError> + Sync,
+    ) {
+        if workers < 2 || count == 0 || context.resource_refusal().is_some() {
+            return;
+        }
+        let split_at = if count < self.pending.len() {
+            self.pending.len() - count
+        } else {
+            0
+        };
+        let batch = self.pending.split_off(split_at);
+        let jobs: Vec<_> = batch.into_iter().rev().collect();
+        let forks = context.fork_each(workers, &jobs, |_, &(_, h)| Some(fit(h)));
+        for (&(name, _), fork) in jobs.iter().zip(forks) {
+            if !context.commit_fork(&fork) {
+                break;
+            }
+            self.ready.insert(name, fork.value);
+        }
+    }
+
+    pub(super) fn peek(&self, id: &str) -> Option<&Result<T, HelixNurbsError>> {
+        self.ready.get(id)
     }
 
     fn fit(
@@ -391,6 +425,7 @@ pub(crate) struct Builder<'a> {
     edge_midpoints: FastMap<&'a str, Ref>,
     /// The encode's evaluation session, under the caller's limits.
     context: &'a cadmpeg_core::decode::DecodeContext<'a>,
+    precompute_error: Option<cadmpeg_core::CodecError>,
     edge_split_error: Option<cadmpeg_core::CodecError>,
     edge_occurrence_refs: FastMap<(&'a str, usize), Vec<Ref>>,
     vertex_refs: FastMap<&'a str, Ref>,
@@ -518,8 +553,8 @@ pub(crate) struct Builder<'a> {
     angle_unit: Option<Ref>,
     ratio_unit: Option<Ref>,
     geometry_emission_depth: usize,
-    construction_supports: BTreeSet<String>,
-    construction_only: ownership::ConstructionOnly,
+    construction_supports: FastSet<&'a str>,
+    construction_only: ownership::ConstructionOnly<'a>,
     approximations: approximation::Approximator<'a>,
 }
 
@@ -753,8 +788,6 @@ impl<'a> Builder<'a> {
         recovered_edges: HashSet<EdgeId>,
         context: &'a cadmpeg_core::decode::DecodeContext<'a>,
     ) -> Result<Self, cadmpeg_core::CodecError> {
-        let construction_supports = ownership::construction_supports(ir, context)?;
-        let construction_only = ownership::ConstructionOnly::new(ir, context)?;
         let geom = &ir.geometry;
         let use_parallel_tables =
             cadmpeg_core::parallelism() > 1 && geom.faces.len() + geom.edges.len() >= 512;
@@ -785,12 +818,13 @@ impl<'a> Builder<'a> {
                 let Some((surface, face)) = coedge_faces.get(coedge.id.as_str()) else {
                     continue;
                 };
-                for pcurve in &coedge.pcurves {
+                for (use_index, pcurve) in coedge.pcurves.iter().enumerate() {
                     edge_coedges
                         .entry(coedge.edge.as_str())
                         .or_default()
                         .push(PcurveUse {
                             use_: pcurve,
+                            use_index,
                             coedge: coedge.id.as_str(),
                             surface,
                             face,
@@ -874,6 +908,7 @@ impl<'a> Builder<'a> {
                 });
             });
             let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+            model_index.warm_geometry();
             let (coedge_faces, edge_coedges) = slot_coedges.unwrap_or_else(build_coedge_maps);
             let (points, bodies, shells, children, faces) = slot_topo_a.unwrap_or_else(|| {
                 (
@@ -982,6 +1017,49 @@ impl<'a> Builder<'a> {
             )
         };
 
+        let resolve_carrier = |id: &str| {
+            surfaces
+                .key_of(id)
+                .or_else(|| curves.key_of(id))
+                .or_else(|| points.key_of(id))
+        };
+        let mut construction_supports = None;
+        let mut construction_only = None;
+        if use_parallel_tables && context.resource_refusal().is_none() {
+            enum OwnershipPart<'a> {
+                Supports(FastSet<&'a str>),
+                Only(ownership::ConstructionOnly<'a>),
+            }
+            let forks = context.fork_each(2, &[0_u8, 1_u8], |fork_ctx, &task| {
+                if task == 0 {
+                    ownership::construction_supports(ir, fork_ctx, resolve_carrier)
+                        .ok()
+                        .map(OwnershipPart::Supports)
+                } else {
+                    ownership::ConstructionOnly::new(ir, fork_ctx, resolve_carrier)
+                        .ok()
+                        .map(OwnershipPart::Only)
+                }
+            });
+            for forked in forks {
+                if !context.commit_fork(&forked) {
+                    break;
+                }
+                match forked.value {
+                    OwnershipPart::Supports(s) => construction_supports = Some(s),
+                    OwnershipPart::Only(o) => construction_only = Some(o),
+                }
+            }
+        }
+        let construction_supports = match construction_supports {
+            Some(s) => s,
+            None => ownership::construction_supports(ir, context, resolve_carrier)?,
+        };
+        let construction_only = match construction_only {
+            Some(o) => o,
+            None => ownership::ConstructionOnly::new(ir, context, resolve_carrier)?,
+        };
+
         let tables = face_emit::ModelTables {
             ir,
             schema,
@@ -1011,8 +1089,9 @@ impl<'a> Builder<'a> {
             seam_rings: FastMap::default(),
             collapsed_curveless_coedges: BTreeSet::new(),
             omitted_prototype_bodies: FastSet::default(),
+            precomputed_directed_ranges: FastMap::default(),
         };
-        let mut builder = Builder {
+        let builder = Builder {
             tables,
             approximations: approximation::Approximator::new(ir, context),
             model_name: "cadmpeg_model",
@@ -1034,6 +1113,7 @@ impl<'a> Builder<'a> {
             ),
             edge_midpoints: FastMap::default(),
             context,
+            precompute_error: None,
             edge_split_error: None,
             edge_occurrence_refs: FastMap::default(),
             vertex_refs: FastMap::with_capacity_and_hasher(
@@ -1131,12 +1211,29 @@ impl<'a> Builder<'a> {
             construction_supports,
             construction_only,
         };
-        builder.tables.pcurve_period_shifts = builder.tables.loop_pcurve_period_shifts(context)?;
-        builder.tables.implicit_outer_bounds = builder.implicit_outer_bounds()?;
-        builder.tables.seam_rings = builder.tables.seam_rings(context)?;
-        builder.tables.collapsed_curveless_coedges =
-            builder.tables.collapsed_curveless_coedges(context)?;
         Ok(builder)
+    }
+
+    pub(crate) fn precompute_tables(
+        &mut self,
+        workers: usize,
+    ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
+        let support_feet =
+            std::sync::Arc::<cadmpeg_ir::eval::nurbs_projection::SupportFeet>::default();
+        self.tables
+            .precompute_directed_ranges_with(self.context, workers, &support_feet);
+        self.tables.pcurve_period_shifts =
+            self.tables
+                .loop_pcurve_period_shifts_parallel(self.context, workers, &support_feet)?;
+        self.tables.implicit_outer_bounds =
+            self.implicit_outer_bounds_parallel(workers, &support_feet)?;
+        self.tables.seam_rings =
+            self.tables
+                .seam_rings_parallel(self.context, workers, &support_feet)?;
+        self.tables.collapsed_curveless_coedges = self
+            .tables
+            .collapsed_curveless_coedges_parallel(self.context, workers, &support_feet)?;
+        Ok(())
     }
 
     fn loss(&mut self, code: StepLossCode, message: String) {
@@ -1163,8 +1260,16 @@ impl<'a> Builder<'a> {
     }
 
     fn build_with_workers(&mut self, workers: usize) {
-        self.fit_sampled_surfaces_ahead();
-        self.fit_curves_ahead();
+        self.tables.omitted_prototype_bodies = instances::lower(self.ir)
+            .omitted
+            .into_iter()
+            .flat_map(|(_, bodies)| bodies)
+            .collect();
+        self.fit_ahead(workers);
+        if let Err(limit) = self.precompute_tables(workers) {
+            self.precompute_error = Some(limit.into());
+            return;
+        }
         self.losses
             .extend(cadmpeg_ir::codec::write::partial_topology_omitted(
                 "STEP",
@@ -1196,11 +1301,6 @@ impl<'a> Builder<'a> {
         }
         let context = self.emit_context();
 
-        self.tables.omitted_prototype_bodies = instances::lower(self.ir)
-            .omitted
-            .into_iter()
-            .flat_map(|(_, bodies)| bodies)
-            .collect();
         self.drawn = pmi::Drawn::of(self.ir, self.schema);
         let mut emitted_items = self.emit_shape_items(context, workers);
         let standalone_items = self.emit_standalone_geometry();
@@ -4078,94 +4178,257 @@ impl<'a> Builder<'a> {
         face_emit::emit_curve_with(self, key)
     }
 
-    fn fit_sampled_surfaces_ahead(&mut self) {
-        let mut seen = FastSet::default();
-        let mut helices = Vec::new();
-        let surfaces: Vec<&str> = self
-            .ir
-            .geometry
-            .faces
-            .iter()
-            .map(|face| face.surface.as_str())
-            .filter(|surface| {
-                if let Some((id, helix)) = self.tables.unsolved_helix_surface(surface) {
-                    if seen.insert(id) {
-                        helices.push((id, helix));
-                    }
-                    return false;
-                }
-                let carrier = self.surfaces.get(surface);
-                let solved = carrier.and_then(|carrier| carrier.geometry.solved());
-                let constructed = self
-                    .procedural_surfaces
-                    .get(surface)
-                    .is_none_or(|procedural| {
-                        let definition = procedural.definition();
-                        will_emit_procedural_surface(solved, definition)
-                            || matches!(definition, ProceduralSurfaceDefinition::Helix { .. })
-                    });
-                let supported =
-                    carrier.is_none() || solved.is_some_and(geometry::surface_is_supported);
-                !constructed && !supported
-            })
-            .collect();
-        helices.reverse();
-        self.helix_surfaces.pending = helices;
-        self.approximations.fit_ahead(&surfaces);
-    }
+    fn fit_ahead(&mut self, workers: usize) {
+        struct AheadWalker<'a, 'b> {
+            tables: &'b face_emit::ModelTables<'a>,
+            requests: Vec<approximation::AheadRequest<'a>>,
+            seen_surfaces: FastSet<&'a str>,
+            seen_curves: FastSet<&'a str>,
+            seen_helix_surfaces: FastSet<&'a str>,
+            seen_helix_curves: FastSet<&'a str>,
+            helix_surfaces: Vec<(&'a str, &'a HelixSurfaceConstruction)>,
+            helix_curves: Vec<(&'a str, &'a HelixCurveConstruction)>,
+        }
 
-    fn fit_curves_ahead(&mut self) {
-        let mut exact = Vec::new();
-        let mut sampled = Vec::new();
-        let mut seen = FastSet::default();
-        let mut helices = Vec::new();
-        let face_edges = self
-            .ir
-            .geometry
-            .faces
-            .iter()
-            .filter_map(|face| face.loops.boundary())
-            .flatten()
-            .filter_map(|loop_id| self.loops.get(loop_id.as_str()))
-            .flat_map(|loop_| loop_.coedges())
-            .filter_map(|coedge| self.coedges.get(coedge.as_str()))
-            .filter_map(|coedge| self.edges.get(coedge.edge.as_str()).copied());
-        for curve in face_edges
-            .chain(&self.ir.geometry.edges)
-            .filter_map(Edge::curve)
-        {
-            let curve = curve.as_str();
-            let (Some(procedural), Some(carrier)) =
-                (self.procedural_curves.get(curve), self.curves.get(curve))
-            else {
-                continue;
-            };
-            let definition = procedural.definition();
-            if let Some((id, helix)) = self.tables.unsolved_helix(curve) {
-                if seen.insert(id) {
-                    helices.push((id, helix));
+        impl<'a> AheadWalker<'a, '_> {
+            fn visit_surface(&mut self, surface: &'a str, depth: usize) {
+                if depth >= 256 || !self.seen_surfaces.insert(surface) {
+                    return;
                 }
-                continue;
+                if let Some((id, helix)) = self.tables.unsolved_helix_surface(surface) {
+                    if self.seen_helix_surfaces.insert(id) {
+                        self.helix_surfaces.push((id, helix));
+                    }
+                    return;
+                }
+                let Some(carrier) = self.tables.surfaces.get(surface).copied() else {
+                    return;
+                };
+                let solved = carrier.geometry.solved();
+                if let Some(procedural) = self.tables.procedural_surfaces.get(surface).copied() {
+                    let definition = procedural.definition();
+                    if will_emit_procedural_surface(solved, definition) {
+                        match definition {
+                            ProceduralSurfaceDefinition::LinearSweep(payload) => {
+                                self.visit_curve(payload.directrix().as_str(), depth + 1);
+                            }
+                            ProceduralSurfaceDefinition::Extrusion(payload) => {
+                                self.visit_curve(payload.directrix().as_str(), depth + 1);
+                            }
+                            ProceduralSurfaceDefinition::AxisRevolution(payload) => {
+                                self.visit_curve(payload.directrix().as_str(), depth + 1);
+                            }
+                            ProceduralSurfaceDefinition::ParallelOffset(payload) => {
+                                self.visit_surface(payload.support().as_str(), depth + 1);
+                            }
+                            ProceduralSurfaceDefinition::Offset(payload) => {
+                                self.visit_surface(payload.support().as_str(), depth + 1);
+                            }
+                            ProceduralSurfaceDefinition::Subset(payload) => {
+                                self.visit_surface(payload.support().as_str(), depth + 1);
+                            }
+                            ProceduralSurfaceDefinition::Replica { source, .. } => {
+                                self.visit_surface(source.as_str(), depth + 1);
+                            }
+                            _ => {}
+                        }
+                        return;
+                    }
+                    if matches!(definition, ProceduralSurfaceDefinition::Helix { .. }) {
+                        return;
+                    }
+                }
+                if !solved.is_some_and(geometry::surface_is_supported) {
+                    self.requests
+                        .push(approximation::AheadRequest::Surface(surface));
+                }
             }
-            let constructed = will_emit_procedural_curve(definition)
-                || matches!(definition, ProceduralCurveDefinition::Helix(_))
-                || matches!(
-                    carrier.geometry,
-                    CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
-                );
-            if constructed {
-                continue;
-            }
-            if matches!(definition, ProceduralCurveDefinition::Intersection { .. }) {
-                exact.push(curve);
-            }
-            if !geometry::curve_is_supported(&carrier.geometry) {
-                sampled.push(curve);
+
+            fn visit_curve(&mut self, curve: &'a str, depth: usize) {
+                if depth >= 256 || !self.seen_curves.insert(curve) {
+                    return;
+                }
+                let Some(carrier) = self.tables.curves.get(curve).copied() else {
+                    return;
+                };
+                if let Some(procedural) = self.tables.procedural_curves.get(curve).copied() {
+                    let definition = procedural.definition();
+                    if let Some((id, helix)) = self.tables.unsolved_helix(curve) {
+                        if self.seen_helix_curves.insert(id) {
+                            self.helix_curves.push((id, helix));
+                        }
+                        return;
+                    }
+                    if will_emit_procedural_curve(definition) {
+                        match definition {
+                            ProceduralCurveDefinition::Subset(payload) => {
+                                self.visit_curve(payload.source().as_str(), depth + 1);
+                            }
+                            ProceduralCurveDefinition::Replica { source, .. } => {
+                                self.visit_curve(source.as_str(), depth + 1);
+                            }
+                            ProceduralCurveDefinition::SpatialOffset(payload) => {
+                                self.visit_curve(payload.source().as_str(), depth + 1);
+                            }
+                            _ => {}
+                        }
+                        return;
+                    }
+                    if let CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+                        segments, ..
+                    }) = &carrier.geometry
+                    {
+                        for segment in segments {
+                            self.visit_curve(segment.curve.as_str(), depth + 1);
+                        }
+                        return;
+                    }
+                    let constructed = matches!(definition, ProceduralCurveDefinition::Helix(_));
+                    if constructed {
+                        return;
+                    }
+                    if matches!(definition, ProceduralCurveDefinition::Intersection { .. }) {
+                        self.requests
+                            .push(approximation::AheadRequest::ExactIntersection(curve));
+                    }
+                    if !geometry::curve_is_supported(&carrier.geometry) {
+                        self.requests
+                            .push(approximation::AheadRequest::Sampled(curve));
+                    }
+                } else if let CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+                    segments,
+                    ..
+                }) = &carrier.geometry
+                {
+                    for segment in segments {
+                        self.visit_curve(segment.curve.as_str(), depth + 1);
+                    }
+                }
             }
         }
-        helices.reverse();
-        self.helix_curves.pending = helices;
-        self.approximations.fit_curves_ahead(&exact, &sampled);
+
+        let mut walker = AheadWalker {
+            tables: &self.tables,
+            requests: Vec::new(),
+            seen_surfaces: FastSet::default(),
+            seen_curves: FastSet::default(),
+            seen_helix_surfaces: FastSet::default(),
+            seen_helix_curves: FastSet::default(),
+            helix_surfaces: Vec::new(),
+            helix_curves: Vec::new(),
+        };
+
+        for region in &self.ir.geometry.regions {
+            if self.omitted_prototype_bodies.contains(&region.body) {
+                continue;
+            }
+            let complete = self.children.complete_shells(region);
+            let stated: Vec<ShellId>;
+            let region_shells = match complete {
+                Some(shells) => shells,
+                None => {
+                    stated = region.stated_shells().cloned().collect();
+                    stated.as_slice()
+                }
+            };
+            for shell_id in region_shells {
+                let Some(shell) = self.shells.get(shell_id.as_str()).copied() else {
+                    continue;
+                };
+                for face in self.children.stated_shell_faces(&shell.id) {
+                    if face.loops.is_partial() {
+                        continue;
+                    }
+                    let outer_bound = self.tables.implicit_outer_bounds.get(face.id.as_str());
+                    if matches!(outer_bound, Some(implicit_outer::OuterBound::Unwritable(_))) {
+                        continue;
+                    }
+                    let is_spindle = matches!(
+                        outer_bound,
+                        Some(implicit_outer::OuterBound::Closed(bound))
+                            if matches!(bound.as_ref(), closed_surfaces::ClosedBound::Spindle(_))
+                    );
+                    if !is_spindle {
+                        walker.visit_surface(face.surface.as_str(), 0);
+                    }
+                    if let Some(boundary) = face.loops.boundary() {
+                        for loop_id in boundary {
+                            let Some(lp) = self.loops.get(loop_id.as_str()).copied() else {
+                                continue;
+                            };
+                            for coedge_id in lp.coedges() {
+                                let Some(coedge) = self.coedges.get(coedge_id.as_str()).copied()
+                                else {
+                                    continue;
+                                };
+                                let edge_id = coedge.edge.as_str();
+                                let Some(edge) = self.edges.get(edge_id).copied() else {
+                                    continue;
+                                };
+                                if let Some(curve) = edge.curve() {
+                                    walker.visit_curve(curve.as_str(), 0);
+                                }
+                                // `emit_pcurve_with` resolves each associated pcurve's surface.
+                                if let Some(occ) =
+                                    self.tables.coedge_edge_occurrences.get(coedge.id.as_str())
+                                {
+                                    if let Some(uses) =
+                                        self.tables.edge_occurrence_pcurves.get(&(edge_id, *occ))
+                                    {
+                                        for use_ in uses {
+                                            walker.visit_surface(use_.surface, 0);
+                                        }
+                                    }
+                                } else if let Some(uses) = self.tables.edge_coedges.get(edge_id) {
+                                    for use_ in uses {
+                                        walker.visit_surface(use_.surface, 0);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                for edge_id in shell.wire_edges() {
+                    if let Some(edge) = self.edges.get(edge_id.as_str()).copied() {
+                        if let Some(curve) = edge.curve() {
+                            walker.visit_curve(curve.as_str(), 0);
+                        }
+                    }
+                }
+            }
+        }
+        let region_helix_surfaces = walker.helix_surfaces.len();
+        let region_helix_curves = walker.helix_curves.len();
+        for face in &self.ir.geometry.faces {
+            walker.visit_surface(face.surface.as_str(), 0);
+        }
+        for surface in &self.ir.geometry.surfaces {
+            walker.visit_surface(surface.id.as_str(), 0);
+        }
+        for edge in &self.ir.geometry.edges {
+            if let Some(curve) = edge.curve() {
+                walker.visit_curve(curve.as_str(), 0);
+            }
+        }
+        for curve in &self.ir.geometry.curves {
+            walker.visit_curve(curve.id.as_str(), 0);
+        }
+
+        walker.helix_surfaces.reverse();
+        walker.helix_curves.reverse();
+        self.helix_surfaces.pending = walker.helix_surfaces;
+        self.helix_curves.pending = walker.helix_curves;
+        let tolerance = self.tables.ir.tolerances.linear;
+        self.helix_surfaces
+            .pre_fit_tail(self.context, workers, region_helix_surfaces, |h| {
+                helix_surface_nurbs(h, tolerance)
+            });
+        self.helix_curves
+            .pre_fit_tail(self.context, workers, region_helix_curves, |h| {
+                helix_nurbs(h, tolerance)
+            });
+        self.approximations
+            .fit_requests_ahead_with_workers(&walker.requests, workers);
     }
 
     #[cfg(test)]
@@ -4466,6 +4729,28 @@ impl Builder<'_> {
     fn note_unrepresented(&mut self) {
         use std::sync::atomic::{AtomicBool, Ordering};
 
+        fn count_omitted<'a, T>(
+            items: &'a [T],
+            map: &face_emit::ArenaMap<'a, T>,
+            seen: &[AtomicBool],
+            id: impl Fn(&'a T) -> &'a str,
+        ) -> usize {
+            let dense = map.len() == items.len();
+            items
+                .iter()
+                .enumerate()
+                .filter(|(idx, item)| {
+                    let was_seen = if dense {
+                        seen[*idx].load(Ordering::Relaxed)
+                    } else {
+                        map.index_of(id(item))
+                            .is_some_and(|mapped| seen[mapped].load(Ordering::Relaxed))
+                    };
+                    !was_seen
+                })
+                .count()
+        }
+
         let geometry = &self.ir.geometry;
         let seen_shells: Vec<AtomicBool> = (0..self.shells.len())
             .map(|_| AtomicBool::new(false))
@@ -4560,17 +4845,22 @@ impl Builder<'_> {
         };
 
         let workers = cadmpeg_core::parallelism();
-        if workers > 1 && reachable_faces.len() >= 512 {
+        let chunks = (workers > 1 && reachable_faces.len() >= 512).then(|| {
             let chunk_size = reachable_faces.len().div_ceil(workers).max(64);
-            std::thread::scope(|scope| {
-                for chunk in reachable_faces.chunks(chunk_size) {
-                    scope.spawn(move || {
-                        for &face in chunk {
-                            visit_face(face);
-                        }
-                    });
+            reachable_faces.chunks(chunk_size).collect::<Vec<_>>()
+        });
+        if let Some(chunks) = chunks.filter(|chunks| chunks.len() > 1) {
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let work = || loop {
+                let idx = next.fetch_add(1, Ordering::Relaxed);
+                let Some(chunk) = chunks.get(idx) else {
+                    break;
+                };
+                for &face in *chunk {
+                    visit_face(face);
                 }
-            });
+            };
+            cadmpeg_core::parallelism::join_pool(workers.min(chunks.len()) - 1, &work, work);
         } else {
             for &face in &reachable_faces {
                 visit_face(face);
@@ -4587,78 +4877,26 @@ impl Builder<'_> {
                     && !self.omitted_prototype_bodies.contains(&body.id)
             })
             .count();
-        let omitted_shells = self
-            .ir
-            .geometry
-            .shells
-            .iter()
-            .filter(|shell| {
-                tables
-                    .shells
-                    .index_of(shell.id.as_str())
-                    .is_none_or(|idx| !seen_shells[idx].load(Ordering::Relaxed))
-            })
-            .count();
-        let omitted_faces = self
-            .ir
-            .geometry
-            .faces
-            .iter()
-            .filter(|face| {
-                tables
-                    .faces
-                    .index_of(face.id.as_str())
-                    .is_none_or(|idx| !seen_faces[idx].load(Ordering::Relaxed))
-            })
-            .count();
-        let omitted_loops = self
-            .ir
-            .geometry
-            .loops
-            .iter()
-            .filter(|loop_| {
-                tables
-                    .loops
-                    .index_of(loop_.id.as_str())
-                    .is_none_or(|idx| !seen_loops[idx].load(Ordering::Relaxed))
-            })
-            .count();
-        let omitted_coedges = self
-            .ir
-            .geometry
-            .coedges
-            .iter()
-            .filter(|coedge| {
-                tables
-                    .coedges
-                    .index_of(coedge.id.as_str())
-                    .is_none_or(|idx| !seen_coedges[idx].load(Ordering::Relaxed))
-            })
-            .count();
-        let omitted_edges = self
-            .ir
-            .geometry
-            .edges
-            .iter()
-            .filter(|edge| {
-                tables
-                    .edges
-                    .index_of(edge.id.as_str())
-                    .is_none_or(|idx| !seen_edges[idx].load(Ordering::Relaxed))
-            })
-            .count();
-        let omitted_vertices = self
-            .ir
-            .geometry
-            .vertices
-            .iter()
-            .filter(|vertex| {
-                tables
-                    .vertices
-                    .index_of(vertex.id.as_str())
-                    .is_none_or(|idx| !seen_vertices[idx].load(Ordering::Relaxed))
-            })
-            .count();
+        let omitted_shells = count_omitted(&geometry.shells, &tables.shells, &seen_shells, |s| {
+            s.id.as_str()
+        });
+        let omitted_faces = count_omitted(&geometry.faces, &tables.faces, &seen_faces, |f| {
+            f.id.as_str()
+        });
+        let omitted_loops = count_omitted(&geometry.loops, &tables.loops, &seen_loops, |l| {
+            l.id.as_str()
+        });
+        let omitted_coedges =
+            count_omitted(&geometry.coedges, &tables.coedges, &seen_coedges, |c| {
+                c.id.as_str()
+            });
+        let omitted_edges = count_omitted(&geometry.edges, &tables.edges, &seen_edges, |e| {
+            e.id.as_str()
+        });
+        let omitted_vertices =
+            count_omitted(&geometry.vertices, &tables.vertices, &seen_vertices, |v| {
+                v.id.as_str()
+            });
         let omitted_topology = [
             ("body", omitted_bodies),
             ("shell", omitted_shells),
@@ -4808,7 +5046,7 @@ impl Builder<'_> {
                         |edge| {
                             self.edge_refs
                                 .contains_key(edge)
-                                .then(|| edge_curves.get(edge).map(|curve| (*curve).to_owned()))
+                                .then(|| edge_curves.get(edge).copied())
                                 .flatten()
                         },
                     )
@@ -5338,7 +5576,8 @@ impl Builder<'_> {
                 ),
             );
         }
-        let mut bindings_by_appearance = HashMap::<&AppearanceId, Vec<&AppearanceBinding>>::new();
+        let mut bindings_by_appearance =
+            FastMap::<&AppearanceId, Vec<&AppearanceBinding>>::default();
         for binding in &self.ir.model.appearance_bindings {
             bindings_by_appearance
                 .entry(&binding.appearance)

@@ -1750,9 +1750,9 @@ fn crossing_run_matching_preserves_the_exact_arrangement_budget() {
             },
             &std::collections::HashSet::new(),
             &entities,
-            PROFILE_PROGRAM_TOLERANCE,
+            (PROFILE_PROGRAM_TOLERANCE, false),
             &exact,
-            false,
+            ctx,
         )
         .unwrap()
         .is_none());
@@ -1829,5 +1829,94 @@ fn an_exhausted_crossing_match_budget_keeps_a_later_exact_reading() {
         .unwrap();
         assert!(!selected.crossing_runs_assumed());
         assert!(!work.arrangement.exhausted());
+    });
+}
+
+#[test]
+fn nurbs_grazing_tangent_coincident_nurbs_and_tangent_line_arc_sliver_resolve() {
+    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+
+    let id = SketchId::mint("synthetic:test:id#nurbs-tangent").unwrap();
+    let cubic = |name: &str, pts: [(f64, f64); 4]| {
+        SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
+            id.clone(),
+            SketchGeometry::Curve(PlanarCurve::Nurbs(
+                PcurveNurbs::from_lanes(
+                    3,
+                    vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                    pts.into_iter().map(|(u, v)| Point2::new(u, v)).collect(),
+                    None,
+                    false,
+                )
+                .unwrap(),
+            )),
+        )
+    };
+    let circle = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#circle").unwrap(),
+        id.clone(),
+        SketchGeometry::circle(Point2::new(0.0, 6.0), Length::new(8.0).unwrap()).unwrap(),
+    );
+    let left = cubic(
+        "left",
+        [(0.0, 14.0), (-4.0, 14.0), (-8.0, 12.0), (-8.0, 6.0)],
+    );
+    let left_twin = cubic(
+        "left-twin",
+        [(-8.0, 6.0), (-8.0, 12.0), (-4.0, 14.0), (0.0, 14.0)],
+    );
+    let right = cubic("right", [(0.0, 14.0), (4.0, 14.0), (8.0, 12.0), (8.0, 6.0)]);
+    let chord = line_entity(&id, "chord", (-8.0, 6.0), (8.0, 6.0));
+    // Tangent line whose foot sits 1e-10 inside the radius creates a sub-millimetre
+    // chord sliver sharing both nodes with the circle; arrangement must admit it.
+    let tangent_line = line_entity(
+        &id,
+        "tangent-top",
+        (-5.0, 14.0 - 1.0e-10),
+        (5.0, 14.0 - 1.0e-10),
+    );
+
+    let entities = vec![
+        circle.clone(),
+        left.clone(),
+        left_twin.clone(),
+        right.clone(),
+        chord.clone(),
+    ];
+    let sketch = sketch_with_loops(id.clone(), &[]);
+    let work = ProfileGeometryWork::new();
+    crate::test_support::with_decode_context(|ctx| {
+        let faces = super::super::curve_arrangement_faces_with_mode(
+            &sketch,
+            &entities,
+            1.0e-5,
+            &work,
+            ctx,
+            super::super::ArrangementMode::AllCurves,
+        )
+        .unwrap()
+        .expect("tangent and coincident NURBS arrangement should resolve");
+        assert!(faces.len() >= 3);
+        assert!(faces.iter().any(|face| {
+            face.ring.fragments.iter().any(|fragment| {
+                fragment.curve.entity == *left.id() && !fragment.coincident.is_empty()
+            })
+        }));
+
+        let sliver_entities = vec![circle, tangent_line];
+        let sliver_faces = super::super::curve_arrangement_faces_with_mode(
+            &sketch,
+            &sliver_entities,
+            1.0e-5,
+            &ProfileGeometryWork::new(),
+            ctx,
+            super::super::ArrangementMode::AllCurves,
+        )
+        .unwrap();
+        assert!(
+            sliver_faces.is_some(),
+            "tangent line-arc micro-chord must not trigger collinear line rejection"
+        );
     });
 }

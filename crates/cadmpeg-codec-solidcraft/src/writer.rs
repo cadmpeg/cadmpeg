@@ -17,13 +17,13 @@ use cadmpeg_ir::codec::write::{
     WritePath,
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
+use cadmpeg_ir::design::units::UnitSymbol::{Cm, Deg, Ft, In, Mm, Rad, M};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::report::export::{
-    CensusBasis, EntityCensus, FeatureLowering, FeatureOperationKind, LoweringOutcome,
-    LoweringReport,
+    CensusBasis, EntityCensus, FeatureLowering, LoweringOutcome, LoweringReport,
 };
 
 use crate::dialect::FORMAT;
@@ -84,37 +84,23 @@ fn recorded_digest(input: EncodeInput<'_>) -> Result<Sha256Digest, CodecError> {
         })
 }
 
-/// The document text of a unit factor.
-fn symbol_text(symbol: UnitSymbol) -> Option<&'static str> {
-    Some(match symbol {
-        UnitSymbol::Mm => "mm",
-        UnitSymbol::Cm => "cm",
-        UnitSymbol::M => "m",
-        UnitSymbol::In => "in",
-        UnitSymbol::Ft => "ft",
-        UnitSymbol::Rad => "rad",
-        UnitSymbol::Deg => "deg",
-        _ => return None,
-    })
-}
-
-/// The document text of a unit of one factor to the first power.
-fn single_unit(unit: &Unit) -> Option<&'static str> {
-    match unit.0.as_slice() {
-        [factor] if factor.power.get() == 1 => symbol_text(factor.symbol),
-        _ => None,
-    }
+fn single_unit(unit: &Unit) -> Option<UnitSymbol> {
+    let [factor] = unit.0.as_slice() else {
+        return None;
+    };
+    (factor.power.get() == 1 && matches!(factor.symbol, Mm | Cm | M | In | Ft | Rad | Deg))
+        .then_some(factor.symbol)
 }
 
 /// The unit a document parameter declares.
-fn unit_text(parameter: &DesignParameter) -> Option<&'static str> {
+fn parameter_unit(parameter: &DesignParameter) -> Option<UnitSymbol> {
     parameter
         .unit
         .as_ref()
         .and_then(single_unit)
         .or(match parameter.kind.as_ref() {
-            Some(ValueKind::Quantity(Quantity::LENGTH)) => Some("mm"),
-            Some(ValueKind::Quantity(Quantity::ANGLE)) => Some("rad"),
+            Some(ValueKind::Quantity(Quantity::LENGTH)) => Some(UnitSymbol::Mm),
+            Some(ValueKind::Quantity(Quantity::ANGLE)) => Some(UnitSymbol::Rad),
             _ => None,
         })
 }
@@ -148,8 +134,9 @@ fn parameter_text(ir: &CadIr, parameter: &DesignParameter) -> Result<(String, St
                 .map(|name| (other.id.clone(), name.as_str().to_owned()))
         })
         .collect();
-    let text = expr::translate(expression, &names, &names)?;
-    Ok((name, text))
+    let rendered = expr::translate(expression, &names, &names, false)
+        .map_err(|reason| refuse(&format!("has an unsupported expression edit ({reason})")))?;
+    Ok((name, rendered.text))
 }
 
 /// Plan the export the resolved request names.
@@ -232,15 +219,11 @@ fn retained_lowering(ir: &CadIr) -> LoweringReport {
             .iter()
             .map(|feature| {
                 let name = feature.name.as_deref().and_then(NonBlankString::new);
-                FeatureLowering {
-                    source_feature: feature.id.clone(),
-                    source_name: name.clone(),
-                    source_operation: FeatureOperationKind::from_operation(
-                        &feature.definition.operation,
-                    ),
-                    outcome: LoweringOutcome::Editable,
-                    target_features: name.into_iter().collect(),
-                }
+                FeatureLowering::for_feature(
+                    feature,
+                    LoweringOutcome::Editable,
+                    name.into_iter().collect(),
+                )
             })
             .collect(),
         freeze_boundaries: Vec::new(),

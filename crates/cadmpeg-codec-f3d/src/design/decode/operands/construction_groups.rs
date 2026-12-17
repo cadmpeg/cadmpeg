@@ -13,9 +13,6 @@ use crate::design::decode::scopes::extrude::{
 };
 use crate::design::decode::scopes::parameter_scope::payload_prologue;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
-use crate::design::decode::sketch::{
-    indexed_record_header_at, next_indexed_record_offset_with_index, IndexedRecordOffsets,
-};
 use crate::design::decode::text::design_record_id;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::ids::native_stream;
@@ -25,6 +22,9 @@ use crate::layout::{
     indexed_design_record_header as indexed_header,
     legacy_extrude_group_tail_marker as group_tail_marker,
     split_body_compact_group_prefix as split_group,
+};
+use crate::metastream::{
+    indexed_record_header_at, next_indexed_record_offset_with_index, IndexedRecordOffsets,
 };
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::extrude::{
@@ -564,6 +564,15 @@ pub(super) fn parse_construction_operand_group_in_stream(
                             | DesignOperandRole::PROFILE
                             | DesignOperandRole::ROLE_0X12
                     )
+                } else if design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Move) {
+                    role == DesignOperandRole::BODIES_A
+                } else if design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Shell) {
+                    paired_class_tag == "262"
+                        && header.class_tag.as_str() == "291"
+                        && matches!(
+                            role,
+                            DesignOperandRole::BODIES_A | DesignOperandRole::ROLE_0X10
+                        )
                 } else {
                     let ordinal = index_from_u32(scope_reference_ordinal);
                     let matching_role = if scope.is_legacy_class_330_blind_cut() {
@@ -590,9 +599,12 @@ pub(super) fn parse_construction_operand_group_in_stream(
                                 .eq([header.record_index, member])
                         })
                 };
+                // A Move body group keeps the flag block of its ordinary tail.
+                let move_tail =
+                    design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Move);
                 if !(has_independent_tail
                     && repeats_ordinal
-                    && flags == [0, 0]
+                    && (flags == [0, 0] || move_tail)
                     && first_tail_target > header.record_index
                     && offsets.is_some_and(|offsets| {
                         is_following_empty_extrude_record(

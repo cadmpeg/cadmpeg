@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::binding::FastMap;
 use super::face_resolution::{entity_in_brep_source, historical_brep_source};
+use crate::history_records::fast_map::FastMap;
 use crate::history_records::AsmHistory;
 use crate::records::{
     feature::scope::DesignParameterScope, recipes::ConstructionRecipe,

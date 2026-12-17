@@ -6,7 +6,8 @@ use super::{curve, placement, profile_region_member};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
-use crate::ids::{neutral_sketch_curve_id, neutral_sketch_id};
+use crate::ids::neutral_sketch_curve_id;
+use crate::record_ids::neutral_sketch_id;
 use crate::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileOperandDraft, DesignSketchProfileRegion,
     DesignSketchProfileRegionSelection,

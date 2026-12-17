@@ -218,6 +218,7 @@ fn frame_connector(
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     Ok(JointConnector::Frame(Construction::<kinds::Frame> {
         inputs: vec![ConstructionInput {

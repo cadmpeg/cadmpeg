@@ -277,12 +277,12 @@ fn compact_body_state_ids(payload: &[u8], start: usize, end: usize, token: u16) 
 pub(crate) fn compact_edge_reference_list_for_feature(
     payload: &[u8],
     offset: usize,
-    feature_kind: &str,
+    variable_fillet: bool,
 ) -> Option<Vec<Vec<FeatureInputComponentPathEntry>>> {
     if let Some(references) = compact_component_reference_list_at(payload, offset) {
         return Some(references);
     }
-    if !feature_kind.eq_ignore_ascii_case("VarFillet") {
+    if !variable_fillet {
         return None;
     }
     let count = offset
@@ -367,7 +367,7 @@ pub(super) fn compact_edge_selections(
             let references = compact_edge_reference_list_for_feature(
                 &lane.native_payload,
                 offset,
-                &feature.kind,
+                crate::history::project::modify::variable_fillet(feature),
             )
             .unwrap_or_default();
             // Keep the established component projection separate from the
@@ -578,6 +578,12 @@ pub(super) fn compact_surface_selections(
             .and_then(|(next, _, _)| usize::try_from(next.offset).ok())
             .unwrap_or(lane.native_payload.len());
         let candidates = match kind {
+            // A conversion writes its fixed face after its bend objects.
+            _ if feature.input_class.as_deref() == Some(super::conversions::CONVERT_CLASS) => {
+                super::conversions::fixed_face(ctx, histories, lane, feature)?
+                    .into_iter()
+                    .collect()
+            }
             NativeClassKind::Thicken => {
                 let mut candidates = Vec::new();
                 if let (Some(token), Some(scan_end)) = (surface_token, end.checked_sub(105)) {
@@ -2838,7 +2844,7 @@ pub(super) fn variable_fillet_control_references(
     lane: &FeatureInputLane,
     object_end: usize,
 ) -> Option<Vec<VariableFilletControl>> {
-    if !feature.kind.eq_ignore_ascii_case("VarFillet") {
+    if !crate::history::project::modify::variable_fillet(feature) {
         return None;
     }
     let object_start =

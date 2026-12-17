@@ -15,6 +15,7 @@ mod ellipse_regions;
 mod face_frames;
 mod face_sketch;
 mod loft;
+mod mate_limits;
 mod member_isolation;
 mod modify_fillet;
 mod native_constraints;

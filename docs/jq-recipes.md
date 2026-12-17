@@ -16,15 +16,15 @@ Prefer `cadmpeg query` before dropping down to `jq`; see the [CLI README](../cra
 | `query history FILE [--scope ID] [--config ID]` | Lists current states and stored evaluations | `kind` is `current_state` or `evaluation`. |
 | `query assembly FILE [--scope ID] [--config ID] [--bom]` | Lists occurrence paths or a bill of materials | `path` is ` > `-joined in TSV and an array in JSON. |
 | `query dependents FILE --parameter ID \| --feature ID [--scope ID] [--upstream]` | Lists what reads a seed, or what it reads | Resolves expressions, state reads, and overrides; `query graph` walks raw ID fields only. |
-| `query lowering REPORT` | Lists the feature lowering of a `convert` or `edit` report | `--freeze-boundaries` lists the freeze boundaries. |
+| `query lowering REPORT` | Lists feature outcomes from a `convert` or `edit` report | `--freeze-boundaries` shows triggers and severed links. `--json` sets `payload.reported` to `false` if the export has no lowering data. |
 
 Other commands that replace `jq` work:
 
 | Command | Purpose |
 | --- | --- |
-| `cadmpeg edit FILE --set PARAM=VALUE -o OUT` | Changes a parameter, or the active configuration with `--config`, then checks and writes as `convert` does. |
+| `cadmpeg edit FILE --set PARAM=VALUE -o OUT` | Changes a parameter, or the active configuration with `--config`. Check the target's `EDIT` column in `cadmpeg formats`. |
 | `cadmpeg diff A B --design` | Compares resolved parameters and features without entity IDs. |
-| `cadmpeg inspect features FILE` | Lists the bounded native feature scan of a Fusion file. Other formats use `query features`. |
+| `cadmpeg inspect features FILE` | Scans native feature kinds when the reader supports it (currently Fusion only). Use `query features` for the decoded timeline. |
 | `cadmpeg inspect cmp A B` | Compares the members of two ZIP or two CFB files, or raw bytes with `--bytes`. |
 
 Use `jq` for comparisons other than equality and for aggregations that `query group` does not cover.

@@ -424,6 +424,7 @@ fn connector(
             ..Witness::default()
         }),
         resolved: None,
+        resolution: None,
     };
     Some(JointConnector::Entity(Selection {
         at: Anchor::Current,

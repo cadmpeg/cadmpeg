@@ -4,17 +4,19 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-use cadmpeg_ir::design::expr::{Expression, Neutral, Node, UnaryOp};
+use cadmpeg_ir::design::edit::{evaluate, Value};
+use cadmpeg_ir::design::expr::{AddOp, BinaryOp, Constant, MulOp, Node, UnaryOp, WriterExpression};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::design::spreadsheet::Spreadsheet;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 use super::{omitted_fields, unsupported};
 use crate::builder::FcstdDocumentBuilder;
+use crate::design::cell_content::formula;
 use crate::writer::synthesis::value;
 
 #[derive(Clone, Debug)]
@@ -29,7 +31,15 @@ struct Cell {
     row: usize,
     content: String,
     quantity: Quantity,
-    canonical: f64,
+    canonical: FiniteReal,
+}
+
+struct Pending<'a> {
+    row: usize,
+    content: String,
+    quantity: Quantity,
+    node: &'a Node<ParameterRef>,
+    remaining: usize,
 }
 
 fn unit_type(unit: &Unit) -> Result<(f64, Quantity), CodecError> {
@@ -48,33 +58,79 @@ fn unit_type(unit: &Unit) -> Result<(f64, Quantity), CodecError> {
     }
 }
 
-fn literal(node: &Node<ParameterRef>) -> Result<(String, Quantity, f64), CodecError> {
-    let (number, sign) = match node {
+fn local(reference: &ParameterRef) -> Option<&ParameterId> {
+    match reference {
+        ParameterRef {
+            target: RefTarget::Parameter(id),
+            through: None,
+        } => Some(id),
+        _ => None,
+    }
+}
+
+fn render(
+    node: &Node<ParameterRef>,
+    row: &mut dyn FnMut(&ParameterId) -> Result<usize, CodecError>,
+) -> Result<String, CodecError> {
+    Ok(match node {
+        Node::Number { value, unit } => {
+            let (scale, _) = unit_type(unit)?;
+            let number = value.get();
+            match unit.0.first().map(|factor| factor.symbol) {
+                None => number.to_string(),
+                Some(
+                    UnitSymbol::Grad | UnitSymbol::Arcmin | UnitSymbol::Arcsec | UnitSymbol::Rev,
+                ) => {
+                    format!("{} rad", number * scale)
+                }
+                Some(symbol) => format!("{number} {}", symbol.name()),
+            }
+        }
+        Node::Reference(reference) => {
+            let id = local(reference)
+                .ok_or_else(|| unsupported("external or occurrence parameter reference"))?;
+            format!("A{}", row(id)?)
+        }
+        Node::Constant(Constant::Pi) => "pi".into(),
+        Node::Constant(Constant::E) => "e".into(),
         Node::Unary {
             op: UnaryOp::Negate,
             operand,
-        } => (operand.as_ref(), -1.0),
-        _ => (node, 1.0),
-    };
-    let Node::Number { value, unit } = number else {
-        return Err(unsupported(
-            "expected a numeric literal or direct parameter reference",
-        ));
-    };
-    let (scale, quantity) = unit_type(unit)?;
-    let authored = sign * value.get();
-    let canonical = authored * scale;
-    if !canonical.is_finite() {
-        return Err(unsupported("parameter exceeds the numeric range"));
-    }
-    let content = match unit.0.first().map(|factor| factor.symbol) {
-        None => format!("={authored}"),
-        Some(UnitSymbol::Grad | UnitSymbol::Arcmin | UnitSymbol::Arcsec | UnitSymbol::Rev) => {
-            format!("={canonical} rad")
+        } => format!("-({})", render(operand, row)?),
+        Node::Sum { first, rest } => {
+            let mut text = format!("({}", render(first, row)?);
+            for (op, operand) in rest {
+                text.push_str(match op {
+                    AddOp::Add => " + ",
+                    AddOp::Subtract => " - ",
+                });
+                text.push_str(&render(operand, row)?);
+            }
+            text.push(')');
+            text
         }
-        Some(symbol) => format!("={authored} {}", symbol.name()),
-    };
-    Ok((content, quantity, canonical))
+        Node::Product { first, rest } => {
+            let mut text = format!("({}", render(first, row)?);
+            for (op, operand) in rest {
+                text.push_str(match op {
+                    MulOp::Multiply => " * ",
+                    MulOp::Divide => " / ",
+                });
+                text.push_str(&render(operand, row)?);
+            }
+            text.push(')');
+            text
+        }
+        // FreeCAD binds signs before powers and reads a power after a unit as its exponent.
+        Node::Binary {
+            op: BinaryOp::Power,
+            left,
+            right,
+        } => {
+            format!("(({}) ^ ({}))", render(left, row)?, render(right, row)?)
+        }
+        _ => return Err(unsupported("unsupported spreadsheet expression")),
+    })
 }
 
 impl Parameters {
@@ -92,9 +148,11 @@ impl Parameters {
         if by_id.len() != records.len() {
             return Err(unsupported("duplicate parameter id"));
         }
-        let mut cells = BTreeMap::new();
-        let mut links = BTreeMap::new();
-        for (index, (id, parameter)) in by_id.into_iter().enumerate() {
+        let rows: BTreeMap<_, _> = by_id.keys().copied().zip(1..).collect();
+        let mut pending = BTreeMap::new();
+        let mut dependents = BTreeMap::<usize, Vec<&ParameterId>>::new();
+        let mut ready = Vec::new();
+        for (id, parameter) in by_id {
             let refuse = |reason: &str| unsupported(format!("parameter {id}: {reason}"));
             if &parameter.scope != scope || !parameter.native_options.is_empty() {
                 return Err(refuse("foreign scope or unsupported parameter options"));
@@ -113,71 +171,87 @@ impl Parameters {
                 }
             }
             let node = match &parameter.definition {
-                ParameterDefinition::Expression(Expression::Neutral(Neutral(node))) => node,
-                ParameterDefinition::Expression(Expression::Source { .. }) => {
-                    return Err(refuse("untranslated Expression::Source"))
+                ParameterDefinition::Expression(expression) => {
+                    let WriterExpression::Neutral(node) = expression.for_design_writer("fcstd")
+                    else {
+                        return Err(refuse("untranslated Expression::Source"));
+                    };
+                    node
                 }
                 ParameterDefinition::Driven => return Err(refuse("driven parameter")),
                 _ => return Err(refuse("unsupported parameter definition")),
             };
-            let row = index + 1;
-            if let Node::Reference(reference) = node {
-                let ParameterRef {
-                    target: RefTarget::Parameter(target),
-                    through: None,
-                } = reference
-                else {
-                    return Err(refuse("external or occurrence parameter reference"));
-                };
-                links.insert(id, (row, quantity, target));
-            } else {
-                let (content, actual, canonical) =
-                    literal(node).map_err(|error| refuse(&error.to_string()))?;
-                if actual != quantity {
-                    return Err(refuse("literal has the wrong quantity"));
-                }
-                cells.insert(
-                    id.clone(),
-                    Cell {
-                        row,
-                        content,
-                        quantity,
-                        canonical,
-                    },
-                );
+            if node.depth() > formula::MAX_NESTING {
+                return Err(refuse("spreadsheet expression nesting limit"));
+            }
+            let mut remaining = 0;
+            let text = render(node, &mut |target| {
+                let row = *rows.get(target).ok_or_else(|| {
+                    unsupported(format!("unresolved parameter reference to {target}"))
+                })?;
+                dependents.entry(row).or_default().push(id);
+                remaining += 1;
+                Ok(row)
+            })
+            .map_err(|error| refuse(&error.to_string()))?;
+            formula::parse(&text).map_err(|_| refuse("unsupported FreeCAD formula"))?;
+            pending.insert(
+                id,
+                Pending {
+                    row: rows[id],
+                    content: format!("={text}"),
+                    quantity,
+                    node,
+                    remaining,
+                },
+            );
+            if remaining == 0 {
+                ready.push(id);
             }
         }
-        // Walk each chain once. A cached value cannot prove that a reference resolves.
-        while let Some((&start, _)) = links.first_key_value() {
-            let mut chain = Vec::new();
-            let mut next = start;
-            while let Some((row, quantity, target)) = links.remove(next) {
-                chain.push((next, row, quantity));
-                next = target;
-            }
-            let Some(last) = cells.get(next) else {
-                return Err(unsupported(format!(
-                    "parameter {start}: cyclic or unresolved reference to {next}"
-                )));
+        // Only evaluated definitions can supply a dependent's initial value, never input caches.
+        let mut cells = BTreeMap::<ParameterId, Cell>::new();
+        while let Some(id) = ready.pop() {
+            let Some(entry) = pending.remove(id) else {
+                return Err(unsupported(format!("repeated parameter {id}")));
             };
-            let (mut target_row, actual, canonical) = (last.row, last.quantity, last.canonical);
-            for (id, row, quantity) in chain.into_iter().rev() {
-                if quantity != actual {
-                    return Err(unsupported(format!(
-                        "parameter {id}: incompatible reference quantity"
-                    )));
-                }
-                cells.insert(
-                    id.clone(),
-                    Cell {
-                        row,
-                        content: format!("=A{target_row}"),
-                        quantity,
-                        canonical,
-                    },
-                );
-                target_row = row;
+            let result = evaluate(entry.node, &mut |reference| {
+                let cell = cells.get(local(reference)?)?;
+                Some(Value::Number {
+                    value: cell.canonical,
+                    quantity: cell.quantity,
+                })
+            })
+            .map_err(|error| unsupported(format!("parameter {id}: {error}")))?;
+            let Value::Number { value, quantity } = result else {
+                return Err(unsupported(format!("parameter {id}: expected a number")));
+            };
+            if quantity != entry.quantity {
+                return Err(unsupported(format!(
+                    "parameter {id}: incompatible expression quantity"
+                )));
             }
+            cells.insert(
+                id.clone(),
+                Cell {
+                    row: entry.row,
+                    content: entry.content,
+                    quantity,
+                    canonical: value,
+                },
+            );
+            for dependent in dependents.remove(&entry.row).into_iter().flatten() {
+                let Some(next) = pending.get_mut(dependent) else {
+                    return Err(unsupported(format!("repeated parameter {dependent}")));
+                };
+                next.remaining -= 1;
+                if next.remaining == 0 {
+                    ready.push(dependent);
+                }
+            }
+        }
+        if let Some((id, _)) = pending.first_key_value() {
+            return Err(unsupported(format!("parameter {id}: cyclic reference")));
         }
         Ok(Self(cells))
     }
@@ -209,18 +283,22 @@ impl Parameters {
                 mm: value.get(),
                 expression: None,
             }),
-            Dimension::Parameter(id) => {
+            Dimension::Parameter(id) | Dimension::Negated(id) => {
                 let cell = self
                     .0
                     .get(id)
                     .filter(|c| c.quantity == Quantity::LENGTH)
                     .ok_or_else(|| unsupported(format!("unresolved length parameter {id}")))?;
+                let mm = cell.canonical.get();
+                let (mm, sign) = match dimension {
+                    Dimension::Negated(_) => (-mm, "-"),
+                    _ => (mm, ""),
+                };
                 Ok(LengthValue {
-                    mm: cell.canonical,
-                    expression: Some(format!("Parameters.p_{}", cell.row)),
+                    mm,
+                    expression: Some(format!("{sign}Parameters.p_{}", cell.row)),
                 })
             }
-            Dimension::Negated(id) => Err(unsupported(format!("negated parameter reference {id}"))),
         }
     }
 
@@ -260,6 +338,7 @@ impl Parameters {
 mod tests {
     use super::*;
     use cadmpeg_core::text::NonBlankString;
+    use cadmpeg_ir::design::expr::{Expression, Neutral};
     use cadmpeg_ir::design::units::UnitFactor;
     use cadmpeg_ir::scalar::NonNegativeReal;
     use cadmpeg_test_support::design;

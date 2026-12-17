@@ -29,9 +29,10 @@ use cadmpeg_ir::geometry::{
     ProceduralSurface, RecordBounds, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{CurveId, SurfaceId, VertexId};
+use cadmpeg_ir::ids::{CurveId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
@@ -261,6 +262,7 @@ fn cluster_boundary_positions(
     Ok(clusters)
 }
 
+#[cfg(test)]
 fn create_boundary_vertices(
     candidate: &mut ModelDraft,
     stem: &crate::ids::Stem,
@@ -268,6 +270,31 @@ fn create_boundary_vertices(
     source_endpoints: &[BoundaryVertexSourceEndpoint],
     tolerance: cadmpeg_ir::scalar::PositiveReal,
     sequences: &mut super::geometry::SourceSequences,
+    ctx: &DecodeContext<'_>,
+) -> Result<(Vec<VertexId>, Vec<BoundaryVertexDerivation>), BoundaryVertexCreationError> {
+    let mut recorded_points = Vec::new();
+    let result = create_boundary_vertices_recording(
+        candidate,
+        stem,
+        source,
+        source_endpoints,
+        tolerance,
+        &mut recorded_points,
+        ctx,
+    )?;
+    for (point_id, point_stem) in recorded_points {
+        sequences.record_point(&point_id, &point_stem);
+    }
+    Ok(result)
+}
+
+fn create_boundary_vertices_recording(
+    candidate: &mut ModelDraft,
+    stem: &crate::ids::Stem,
+    source: (&str, usize),
+    source_endpoints: &[BoundaryVertexSourceEndpoint],
+    tolerance: cadmpeg_ir::scalar::PositiveReal,
+    recorded_points: &mut Vec<(PointId, crate::ids::Stem)>,
     ctx: &DecodeContext<'_>,
 ) -> Result<(Vec<VertexId>, Vec<BoundaryVertexDerivation>), BoundaryVertexCreationError> {
     let (source_entity, boundary) = source;
@@ -280,7 +307,7 @@ fn create_boundary_vertices(
     for (index, cluster) in clusters.into_iter().enumerate() {
         let point_id = crate::ids::point(&stem.slot(boundary).slot(index));
 
-        sequences.record_point(&point_id, stem);
+        recorded_points.push((point_id.clone(), stem.clone()));
         let vertex_id = crate::ids::vertex(&stem.slot(boundary).slot(index));
         ctx.charge_entities(1, "iges_geometry_trimming")?;
         candidate.geometry_mut().points.push(Point::new(
@@ -2232,6 +2259,1362 @@ fn expand_degraded_boundary_segments(
     expanded
 }
 
+const TRIMMED_PARALLEL_THRESHOLD: usize = 32;
+const TRIMMED_CHUNK: usize = 16;
+
+struct TrimmingReadContext<'a, 'idx, 'entry> {
+    ir: &'a CadIr,
+    entries: &'idx BTreeMap<u32, &'entry DirectoryEntry>,
+    records: &'idx BTreeMap<u32, &'entry ParameterRecord>,
+    global: &'idx ProjectedGlobal,
+    limits: super::geometry::ProjectionLimits,
+    carrier_index: &'idx ModelIndex<'a>,
+    edges_by_curve: &'idx BTreeMap<&'a CurveId, Vec<&'a Edge>>,
+    boundaries: &'idx BTreeMap<u32, BoundaryDefinition>,
+    owner_definition_by_entity: &'idx BTreeMap<u32, u32>,
+    composite_index: &'idx std::sync::OnceLock<CompositeIndex>,
+}
+
+#[derive(Clone, Copy)]
+enum PlanarBudgetCheck<'a> {
+    Live(&'a super::geometry::PlanarPairBudget),
+    Snapshot(usize),
+}
+
+struct TrimmedEntryOutcome<'entry> {
+    losses: Vec<LossNote>,
+    recorded_points: Vec<(PointId, crate::ids::Stem)>,
+    recorded_surface: Option<(SurfaceId, u32)>,
+    ring_points_to_admit: Option<usize>,
+    staged: Option<sewing::StagedTrimmedFace<'entry>>,
+}
+
+fn stage_trimmed_entry<'entry>(
+    entry: &'entry DirectoryEntry,
+    shared_ctx: &TrimmingReadContext<'_, '_, 'entry>,
+    shared_pcurves: &mut SharedPcurves,
+    planar_budget: PlanarBudgetCheck<'_>,
+    ctx: &DecodeContext<'_>,
+) -> Result<TrimmedEntryOutcome<'entry>, CodecError> {
+    let mut losses = Vec::new();
+    let mut recorded_points = Vec::new();
+    let mut recorded_surface = None;
+    let ir = shared_ctx.ir;
+    let entries = shared_ctx.entries;
+    let records = shared_ctx.records;
+    let global = shared_ctx.global;
+    let limits = shared_ctx.limits;
+    let carrier_index = shared_ctx.carrier_index;
+    let edges_by_curve = shared_ctx.edges_by_curve;
+    let boundaries = shared_ctx.boundaries;
+    let owner_definition_by_entity = shared_ctx.owner_definition_by_entity;
+
+    let factor = global.length_factor_mm();
+    let carrier_agreement_tolerance = global.minimum_resolution_mm();
+    let Some(record) = records.get(&entry.sequence).copied() else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("Parameter Data record is missing"),
+        );
+        return Ok(TrimmedEntryOutcome {
+            losses,
+            recorded_points,
+            recorded_surface,
+            ring_points_to_admit: None,
+            staged: None,
+        });
+    };
+    let surface_kind = if entry.entity_type == 144 {
+        BoundarySurfaceKind::Trimmed
+    } else {
+        BoundarySurfaceKind::Bounded
+    };
+    let (
+        surface_sequence,
+        boundary_sequences,
+        has_explicit_outer,
+        explicit_outer_sequence,
+        mut valid,
+    ) = if surface_kind == BoundarySurfaceKind::Trimmed {
+        let Some(surface) = pointer(record, 1) else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("trimmed-surface support pointer is invalid"),
+            );
+            return Ok(TrimmedEntryOutcome {
+                losses,
+                recorded_points,
+                recorded_surface,
+                ring_points_to_admit: None,
+                staged: None,
+            });
+        };
+        let Some(has_explicit_outer) = record.integer(2).and_then(|value| match value {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }) else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("trimmed-surface outer-boundary flag is not 0 or 1"),
+            );
+            return Ok(TrimmedEntryOutcome {
+                losses,
+                recorded_points,
+                recorded_surface,
+                ring_points_to_admit: None,
+                staged: None,
+            });
+        };
+        let Some(inner_count) = record.count(3) else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("trimmed-surface inner-boundary count is invalid"),
+            );
+            return Ok(TrimmedEntryOutcome {
+                losses,
+                recorded_points,
+                recorded_surface,
+                ring_points_to_admit: None,
+                staged: None,
+            });
+        };
+        let mut sequences = Vec::new();
+        // The outer boundary is stated in its own PTO field, so it travels
+        // as its own value and is never recovered from a list position.
+        let mut explicit_outer_sequence = None;
+        if has_explicit_outer {
+            let Some(outer) = pointer(record, 4) else {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Unreadable,
+                    format_args!("trimmed-surface outer-boundary pointer is invalid"),
+                );
+                return Ok(TrimmedEntryOutcome {
+                    losses,
+                    recorded_points,
+                    recorded_surface,
+                    ring_points_to_admit: None,
+                    staged: None,
+                });
+            };
+            if entries
+                .get(&outer)
+                .is_none_or(|target| target.entity_type != 142 || target.form != 0)
+            {
+                super::push_geometry_loss_needing(
+                    &mut losses,
+                    entry,
+                    (!entries.contains_key(&outer)).then_some(outer),
+                    Cause::Unreadable,
+                    format_args!(
+                        "trimmed-surface outer-boundary pointer does not target a Type 142 \
+                     Form 0 entity"
+                    ),
+                );
+                return Ok(TrimmedEntryOutcome {
+                    losses,
+                    recorded_points,
+                    recorded_surface,
+                    ring_points_to_admit: None,
+                    staged: None,
+                });
+            }
+            sequences.push(outer);
+            explicit_outer_sequence = Some(outer);
+        } else if !matches!(
+            record.value(4),
+            None | Some(TokenValue::Omitted | TokenValue::Integer(0))
+        ) {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!(
+                    "trimmed-surface parameter-domain outer-boundary pointer is neither zero \
+                 nor omitted"
+                ),
+            );
+            return Ok(TrimmedEntryOutcome {
+                losses,
+                recorded_points,
+                recorded_surface,
+                ring_points_to_admit: None,
+                staged: None,
+            });
+        }
+        let mut valid = true;
+        for index in 0..inner_count {
+            let Some(sequence) = pointer(record, 5 + index) else {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Unreadable,
+                    format_args!("trimmed-surface inner-boundary pointer is invalid"),
+                );
+                valid = false;
+                break;
+            };
+            if entries
+                .get(&sequence)
+                .is_none_or(|target| target.entity_type != 142 || target.form != 0)
+            {
+                super::push_geometry_loss_needing(
+                    &mut losses,
+                    entry,
+                    (!entries.contains_key(&sequence)).then_some(sequence),
+                    Cause::Unreadable,
+                    format_args!(
+                        "trimmed-surface inner-boundary pointer does not target a Type 142 \
+                     Form 0 entity"
+                    ),
+                );
+                valid = false;
+                break;
+            }
+            sequences.push(sequence);
+        }
+        (
+            surface,
+            sequences,
+            has_explicit_outer,
+            explicit_outer_sequence,
+            valid,
+        )
+    } else {
+        let Some(representation) = record.integer(1).filter(|value| matches!(value, 0 | 1)) else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("bounded-surface representation type is not 0 or 1"),
+            );
+            return Ok(TrimmedEntryOutcome {
+                losses,
+                recorded_points,
+                recorded_surface,
+                ring_points_to_admit: None,
+                staged: None,
+            });
+        };
+        let Some(surface) = pointer(record, 2) else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("bounded-surface support pointer is invalid"),
+            );
+            return Ok(TrimmedEntryOutcome {
+                losses,
+                recorded_points,
+                recorded_surface,
+                ring_points_to_admit: None,
+                staged: None,
+            });
+        };
+        let Some(count) = record.count(3).filter(|count| *count > 0) else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("bounded-surface boundary count is not positive"),
+            );
+            return Ok(TrimmedEntryOutcome {
+                losses,
+                recorded_points,
+                recorded_surface,
+                ring_points_to_admit: None,
+                staged: None,
+            });
+        };
+        let mut sequences = Vec::new();
+        let mut valid = true;
+        for index in 0..count {
+            let Some(sequence) = pointer(record, 4 + index) else {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Unreadable,
+                    format_args!("bounded-surface boundary pointer is invalid"),
+                );
+                valid = false;
+                break;
+            };
+            if entries
+                .get(&sequence)
+                .is_none_or(|target| target.entity_type != 141 || target.form != 0)
+            {
+                super::push_geometry_loss_needing(
+                    &mut losses,
+                    entry,
+                    (!entries.contains_key(&sequence)).then_some(sequence),
+                    Cause::Unreadable,
+                    format_args!(
+                        "bounded-surface boundary pointer does not target a Type 141 Form 0 \
+                     entity"
+                    ),
+                );
+                valid = false;
+                break;
+            }
+            if boundaries.get(&sequence).is_some_and(|boundary| {
+                (representation == 0
+                    && boundary
+                        .segments
+                        .iter()
+                        .all(|segment| segment.pcurves.is_empty()))
+                    || (representation == 1
+                        && boundary
+                            .segments
+                            .iter()
+                            .all(|segment| !segment.pcurves.is_empty()))
+            }) {
+                sequences.push(sequence);
+            } else {
+                super::push_geometry_loss_needing(
+                    &mut losses,
+                    entry,
+                    (!boundaries.contains_key(&sequence)).then_some(sequence),
+                    Cause::Unreadable,
+                    format_args!("bounded-surface representation disagrees with its boundary"),
+                );
+                valid = false;
+                break;
+            }
+        }
+        (surface, sequences, false, None, valid)
+    };
+    if !valid {
+        return Ok(TrimmedEntryOutcome {
+            losses,
+            recorded_points,
+            recorded_surface,
+            ring_points_to_admit: None,
+            staged: None,
+        });
+    }
+    let surface_id = crate::ids::surface(&crate::ids::Stem::directory(surface_sequence));
+    let Some(support_geometry) = carrier_index
+        .surfaces(surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
+        .map(|surface| match &surface.geometry {
+            SurfaceGeometry::Solved(solved) => {
+                Ok::<_, CodecError>(SurfaceGeometry::Solved(solved.clone()))
+            }
+            SurfaceGeometry::Procedural {
+                cache: Some(solved),
+                ..
+            } => Ok::<_, CodecError>(SurfaceGeometry::Solved(solved.clone())),
+            SurfaceGeometry::Procedural {
+                construction,
+                cache: None,
+            } => Ok(SurfaceGeometry::Procedural {
+                construction: construction.clone(),
+                cache: None,
+            }),
+        })
+        .transpose()?
+    else {
+        super::push_geometry_loss_needing(
+            &mut losses,
+            entry,
+            Some(surface_sequence),
+            Cause::Undecoded,
+            format_args!("trimmed-surface support carrier is missing"),
+        );
+        return Ok(TrimmedEntryOutcome {
+            losses,
+            recorded_points,
+            recorded_surface,
+            ring_points_to_admit: None,
+            staged: None,
+        });
+    };
+    let mut candidate = ModelDraft::new();
+    let stem = crate::ids::Stem::directory(entry.sequence);
+    let body_id = crate::ids::body(&stem);
+    let region_id = crate::ids::region(&stem);
+    let shell_id = crate::ids::shell(&stem);
+    let face_id = crate::ids::face(&stem);
+    let mut candidate_boundary_vertex_derivations = Vec::new();
+    let mut face_dependencies = Vec::new();
+    let support_parameter_bounds = surface_parameter_bounds(carrier_index, &surface_id, ctx)?;
+    let support_parameter_intervals = surface_parameter_bound_intervals(
+        support_parameter_bounds,
+        &surface_id,
+        entries,
+        records,
+        global.real_precision(),
+    );
+    let periodic_parameters = periodic_surface_parameters(&support_geometry);
+    let implicit_outer_domain = surface_kind == BoundarySurfaceKind::Trimmed
+        && !has_explicit_outer
+        && !boundary_sequences.is_empty();
+    let mut implicit_boundary_curves = Vec::new();
+    let mut implicit_boundary_pcurves = Vec::new();
+    let mut loop_ids = Vec::new();
+    let mut explicit_outer_loop: Option<cadmpeg_ir::ids::LoopId> = None;
+    let mut linear_boundary_candidates = Vec::new();
+    let mut face_tolerance = 0.0_f64;
+    let mut drafts = Vec::new();
+    for (boundary_index, sequence) in boundary_sequences.iter().copied().enumerate() {
+        let Some(boundary) = boundaries.get(&sequence) else {
+            super::push_geometry_loss_needing(
+                &mut losses,
+                entry,
+                Some(sequence),
+                Cause::Undecoded,
+                format_args!("trimmed-surface boundary definition is missing"),
+            );
+            valid = false;
+            break;
+        };
+        if boundary.surface != surface_sequence {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("boundary definition names a different support surface"),
+            );
+            valid = false;
+            break;
+        }
+        let expanded_segments =
+            expand_degraded_boundary_segments(&boundary.segments, carrier_index, edges_by_curve);
+        for raw_seg in &boundary.segments {
+            if let Some(mc) = raw_seg.model_curve {
+                face_dependencies.push(mc);
+            }
+            face_dependencies.extend(raw_seg.pcurves.iter().copied());
+        }
+        let mut items = Vec::new();
+        for (resolved_index, segment) in expanded_segments.into_iter().enumerate() {
+            if let Some(mc_id) = &segment.model_curve {
+                if let Some(seq) = native_sequence_from_id(mc_id.as_str(), "iges:model:curve#D") {
+                    face_dependencies.push(seq);
+                }
+            }
+            for pc_id in &segment.pcurves {
+                if let Some(seq) = native_sequence_from_id(pc_id.as_str(), "iges:model:curve#D") {
+                    face_dependencies.push(seq);
+                }
+            }
+            let mut pcurves = Some(Vec::new());
+            let mut pcurve_curve_ids = Vec::new();
+            let mut pcurve_refusal = None;
+            let mut missing_pcurve = None;
+            for pcurve_id in &segment.pcurves {
+                let resolved = match shared_pcurves
+                    .geometry
+                    .entry((pcurve_id.clone(), surface_sequence))
+                {
+                    Entry::Occupied(resolved) => resolved.get().clone(),
+                    Entry::Vacant(slot) => {
+                        let index = shared_ctx
+                            .composite_index
+                            .get_or_init(|| CompositeIndex::from_ir(ir));
+                        let resolved = match collect_pcurve_geometries(
+                            carrier_index,
+                            pcurve_id,
+                            &PcurveSupport {
+                                surface_id: &surface_id,
+                                geometry: &support_geometry,
+                                factor,
+                            },
+                            Some(carrier_agreement_tolerance),
+                            ctx,
+                            Some(index),
+                            0,
+                        ) {
+                            Ok(resolved) => Ok(resolved),
+                            Err(error) => Err(error.non_resource()?.to_string()),
+                        };
+                        slot.insert(resolved).clone()
+                    }
+                };
+                match resolved {
+                    Ok(Some(pieces)) => {
+                        if let Some(pcurves) = pcurves.as_mut() {
+                            for (geom_range, child_id) in pieces {
+                                pcurves.push(geom_range);
+                                pcurve_curve_ids.push(child_id);
+                            }
+                        }
+                    }
+                    Ok(None) => {
+                        if carrier_index
+                            .curves(pcurve_id.as_str(), cadmpeg_ir::index::StandardIndex)
+                            .is_none()
+                        {
+                            missing_pcurve =
+                                native_sequence_from_id(pcurve_id.as_str(), "iges:model:curve#D");
+                        }
+                        pcurves = None;
+                        break;
+                    }
+                    Err(error) => {
+                        pcurves = None;
+                        pcurve_refusal = Some(error);
+                        break;
+                    }
+                }
+            }
+            if let Some(error) = pcurve_refusal {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!("boundary parameter curve states no NURBS carrier: {error}"),
+                );
+                valid = false;
+                break;
+            }
+            let mut pcurves = match pcurves {
+                Some(pcurves) => pcurves,
+                None if segment.parameter_curves_authoritative => {
+                    super::push_geometry_loss_needing(
+                        &mut losses,
+                        entry,
+                        missing_pcurve,
+                        Cause::Undecoded,
+                        format_args!("boundary parameter curve has no NURBS carrier"),
+                    );
+                    valid = false;
+                    break;
+                }
+                None => Vec::new(),
+            };
+            let mut pcurve_outside_support = false;
+            let mut pcurve_unchecked = false;
+            for ((geometry, range), pcurve_curve_id) in pcurves.iter().zip(&pcurve_curve_ids) {
+                let bounds = match shared_pcurves
+                    .bounds
+                    .entry((pcurve_curve_id.clone(), surface_sequence))
+                {
+                    Entry::Occupied(bounds) => *bounds.get(),
+                    Entry::Vacant(slot) => {
+                        let bounds = pcurve_declared_interval_bounds(
+                            geometry,
+                            *range,
+                            support_parameter_intervals,
+                            periodic_parameters,
+                            ctx,
+                        )?;
+                        let polygon_within = bounds != PcurveBounds::Within
+                            && source_curve_control_polygon_within_bounds(
+                                carrier_index,
+                                pcurve_curve_id,
+                                &PcurveSupport {
+                                    surface_id: &surface_id,
+                                    geometry: &support_geometry,
+                                    factor,
+                                },
+                                support_parameter_intervals,
+                                (entries, records),
+                                global.real_precision(),
+                                ctx,
+                            )?;
+                        *slot.insert(if polygon_within {
+                            PcurveBounds::Within
+                        } else {
+                            bounds
+                        })
+                    }
+                };
+                if bounds != PcurveBounds::Within {
+                    pcurve_unchecked = bounds == PcurveBounds::Unchecked;
+                    pcurve_outside_support = !pcurve_unchecked;
+                    break;
+                }
+            }
+            if pcurve_unchecked {
+                if segment.parameter_curves_authoritative {
+                    super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!("checking the boundary parameter curve against the support parameter bounds exceeds MAX_BEZIER_BLENDS"),
+                );
+                    valid = false;
+                    break;
+                }
+                super::push_retained_geometry_loss(
+                    &mut losses,
+                    entry,
+                    format_args!(
+                        "checking the alternate boundary parameter curve against the support \
+                     parameter bounds exceeds MAX_BEZIER_BLENDS; model-space curve retained"
+                    ),
+                );
+                pcurves.clear();
+            }
+            if pcurve_outside_support {
+                if segment.parameter_curves_authoritative {
+                    super::push_given_up_loss(
+                        &mut losses,
+                        entry,
+                        IgesLossCode::BoundaryPcurveOutsideSupportDomain,
+                        Cause::Undecoded,
+                        format_args!(
+                            "IGES entity type {} form {}: boundary parameter curve leaves the \
+                         declared support parameter bounds",
+                            entry.entity_type, entry.form
+                        ),
+                    );
+                    valid = false;
+                    break;
+                }
+                super::push_attributed_loss(
+                    &mut losses,
+                    entry,
+                    IgesLossCode::BoundaryPcurveOutsideSupportDomain,
+                    format_args!(
+                        concat!(
+                        "IGES entity type {} form {}: alternate boundary parameter curve ",
+                        "leaves the declared support parameter bounds; model-space curve retained",
+                    ),
+                        entry.entity_type, entry.form,
+                    ),
+                );
+                pcurves.clear();
+            }
+            let (source_edge, start, end, pcurve_direction) = if let Some(model_curve_id) =
+                &segment.model_curve
+            {
+                let synthesized_edge;
+                let selected = if let Some(candidates) = edges_by_curve.get(model_curve_id) {
+                    select_boundary_edge(
+                        candidates,
+                        carrier_index,
+                        BoundaryMatch {
+                            surface_id: &surface_id,
+                            pcurves: &pcurves,
+                            sense: segment.sense,
+                            tolerance: carrier_agreement_tolerance,
+                            parameter_curves_authoritative: segment.parameter_curves_authoritative,
+                        },
+                        ctx,
+                    )
+                } else if let Some((edge, start, end)) = synthesize_bounded_edge_for_curve(
+                    carrier_index,
+                    model_curve_id,
+                    &stem.slot(boundary_index).slot(resolved_index),
+                    ctx,
+                )? {
+                    synthesized_edge = edge;
+                    select_boundary_edge_from_resolved(
+                        vec![(&synthesized_edge, start, end)],
+                        carrier_index,
+                        BoundaryMatch {
+                            surface_id: &surface_id,
+                            pcurves: &pcurves,
+                            sense: segment.sense,
+                            tolerance: carrier_agreement_tolerance,
+                            parameter_curves_authoritative: segment.parameter_curves_authoritative,
+                        },
+                        ctx,
+                    )
+                } else {
+                    super::push_geometry_loss_needing(
+                        &mut losses,
+                        entry,
+                        native_sequence_from_id(model_curve_id.as_str(), "iges:model:curve#D"),
+                        Cause::Undecoded,
+                        format_args!("boundary model curve has no bounded edge"),
+                    );
+                    valid = false;
+                    break;
+                };
+                match selected {
+                    Ok(selected) => selected,
+                    Err(BoundaryEdgeSelectionError::MissingEndpoints) => {
+                        super::push_geometry_loss(
+                            &mut losses,
+                            entry,
+                            Cause::Undecoded,
+                            format_args!("boundary model-curve endpoints are missing"),
+                        );
+                        valid = false;
+                        break;
+                    }
+                    Err(BoundaryEdgeSelectionError::InvalidRange) => {
+                        super::push_geometry_loss(
+                            &mut losses,
+                            entry,
+                            Cause::Undecoded,
+                            format_args!(
+                                "boundary model-curve edge range does not evaluate to its vertices"
+                            ),
+                        );
+                        valid = false;
+                        break;
+                    }
+                    Err(BoundaryEdgeSelectionError::Ambiguous) => {
+                        super::push_geometry_loss(
+                            &mut losses,
+                            entry,
+                            Cause::Undecoded,
+                            format_args!(
+                                "boundary model curve maps to multiple ambiguous edge occurrences"
+                            ),
+                        );
+                        valid = false;
+                        break;
+                    }
+                    Err(BoundaryEdgeSelectionError::PcurveDisagreement) => {
+                        super::push_geometry_loss(
+                            &mut losses,
+                            entry,
+                            Cause::Undecoded,
+                            format_args!(
+                                "curve-on-surface carriers disagree beyond the minimum resolution"
+                            ),
+                        );
+                        valid = false;
+                        break;
+                    }
+                    Err(BoundaryEdgeSelectionError::Resource(error)) => {
+                        return Err(error);
+                    }
+                }
+            } else {
+                let Some((start, end)) = evaluate_pcurve_endpoints(
+                    carrier_index,
+                    &surface_id,
+                    &pcurves,
+                    carrier_agreement_tolerance,
+                    ctx,
+                )?
+                else {
+                    super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!(
+                        "boundary parameter curve endpoints could not be evaluated on support surface"
+                    ),
+                );
+                    valid = false;
+                    break;
+                };
+                (
+                    Edge {
+                        id: crate::ids::edge(&stem.slot(boundary_index).slot(resolved_index)),
+                        carrier: cadmpeg_ir::topology::EdgeCarrier::Free,
+                        ends: None,
+                        tolerance: None,
+                    },
+                    start,
+                    end,
+                    PcurveDirection::Traversal,
+                )
+            };
+            if pcurve_direction == PcurveDirection::Disagrees {
+                super::push_attributed_loss(
+                    &mut losses,
+                    entry,
+                    IgesLossCode::BoundaryPcurveDisagrees,
+                    format_args!(
+                        concat!(
+                            "IGES entity type {} form {}: alternate boundary parameter curve ",
+                            "does not compose its model-space curve; model-space curve retained",
+                        ),
+                        entry.entity_type, entry.form,
+                    ),
+                );
+                pcurves.clear();
+            }
+            items.push(BoundaryItem {
+                model_curve: segment.model_curve,
+                sense: segment.sense,
+                parameter_curves_authoritative: segment.parameter_curves_authoritative,
+                source_edge,
+                start,
+                end,
+                pcurves,
+                pcurve_direction,
+            });
+        }
+        if !valid {
+            break;
+        }
+        if implicit_outer_domain {
+            for item in &items {
+                if let Some(model_curve) = &item.model_curve {
+                    implicit_boundary_curves.push(model_curve.clone());
+                }
+            }
+        }
+        let traversal = |item: &BoundaryItem| {
+            if item.sense == Sense::Forward {
+                (item.start, item.end)
+            } else {
+                (item.end, item.start)
+            }
+        };
+        let tolerance_policy = FaceTolerancePolicy::from_global(
+            global,
+            items
+                .iter()
+                .flat_map(|item| [item.start.get(), item.end.get()]),
+        );
+        let sewing_tolerance = tolerance_policy.topology_sewing;
+        face_tolerance = face_tolerance.max(sewing_tolerance);
+        if items.iter().enumerate().any(|(index, item)| {
+            let (_, end) = traversal(item);
+            let (next_start, _) = traversal(&items[(index + 1) % items.len()]);
+            !close(end.get(), next_start.get(), sewing_tolerance)
+        }) {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Undecoded,
+                format_args!("ordered boundary segments do not form a closed ring"),
+            );
+            valid = false;
+            break;
+        }
+        linear_boundary_candidates.push(linear_boundary_geometry(
+            &items,
+            carrier_index,
+            &support_geometry,
+            carrier_agreement_tolerance,
+            sewing_tolerance,
+            surface_kind,
+            ctx,
+        )?);
+        drafts.push((boundary_index, sequence, items, sewing_tolerance));
+    }
+    if !valid {
+        return Ok(TrimmedEntryOutcome {
+            losses,
+            recorded_points,
+            recorded_surface,
+            ring_points_to_admit: None,
+            staged: None,
+        });
+    }
+    let windings = if surface_kind == BoundarySurfaceKind::Trimmed {
+        winding::trimmed_boundary_windings(
+            drafts.iter().map(|(_, sequence, items, _)| {
+                (items.as_slice(), explicit_outer_sequence == Some(*sequence))
+            }),
+            carrier_index,
+            &support_geometry,
+            support_parameter_bounds.map_or([None, None], |bounds| {
+                [[0, 1], [2, 3]]
+                    .map(|[low, high]| bounds[low].zip(bounds[high]).map(|(low, high)| [low, high]))
+            }),
+            global.minimum_resolution_mm(),
+            ctx,
+        )?
+    } else {
+        vec![winding::BoundaryWinding::Kept; drafts.len()]
+    };
+    for ((boundary_index, sequence, items, sewing_tolerance), winding) in
+        drafts.into_iter().zip(windings)
+    {
+        let reversal = match winding {
+            winding::BoundaryWinding::Kept => Ok(false),
+            winding::BoundaryWinding::Reversed => use_ranges(&items, true).map(|_| true),
+            winding::BoundaryWinding::Unresolved(reason) => Err(reason),
+        };
+        let runs_backward = reversal.unwrap_or_else(|reason| {
+            super::push_attributed_loss(
+                &mut losses,
+                entry,
+                IgesLossCode::BoundaryWindingUnresolved,
+                format_args!(
+                    "IGES Type 144 boundary {boundary_index} keeps its source traversal: {reason}"
+                ),
+            );
+            false
+        });
+        let use_ranges = match use_ranges(&items, runs_backward) {
+            Ok(use_ranges) => use_ranges,
+            Err(reason) => {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!("{reason}"),
+                );
+                valid = false;
+                break;
+            }
+        };
+        let loop_id = crate::ids::r#loop(&stem.slot(boundary_index));
+        let mut coedge_ids = Vec::new();
+        let mut source_endpoints = Vec::new();
+        for (index, item) in items.iter().enumerate() {
+            coedge_ids.push(crate::ids::coedge(&stem.slot(boundary_index).slot(index)));
+            for (endpoint, position) in [
+                (BoundaryEndpoint::Start, item.start),
+                (BoundaryEndpoint::End, item.end),
+            ] {
+                source_endpoints.push(BoundaryVertexSourceEndpoint {
+                    edge: item.source_edge.id.to_string(),
+                    endpoint,
+                    position,
+                });
+            }
+        }
+        let Some(checked_sewing_tolerance) =
+            cadmpeg_ir::scalar::PositiveReal::new(sewing_tolerance)
+        else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Undecoded,
+                format_args!("boundary sewing tolerance is invalid"),
+            );
+            valid = false;
+            break;
+        };
+        if source_endpoints.len() > limits.boundary_cluster_endpoints {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Undecoded,
+                format_args!(
+                    "boundary has {} segment endpoints; endpoint clustering is limited to {}",
+                    source_endpoints.len(),
+                    limits.boundary_cluster_endpoints
+                ),
+            );
+            valid = false;
+            break;
+        }
+        let (vertex_ids, derivations) = match create_boundary_vertices_recording(
+            &mut candidate,
+            &stem,
+            (
+                &format!("iges:entity:directory#{}", entry.sequence),
+                boundary_index,
+            ),
+            &source_endpoints,
+            checked_sewing_tolerance,
+            &mut recorded_points,
+            ctx,
+        ) {
+            Ok(result) => result,
+            Err(BoundaryVertexCreationError::Cluster(
+                BoundaryVertexClusterError::NonTransitive,
+            )) => {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!("boundary endpoint tolerance neighborhoods are non-transitive"),
+                );
+                valid = false;
+                break;
+            }
+            Err(BoundaryVertexCreationError::Resource(error)) => return Err(error),
+        };
+
+        candidate_boundary_vertex_derivations.extend(derivations);
+        for (segment_index, item) in items.into_iter().enumerate() {
+            let uses_run_backward = item.pcurves_run_backward() != runs_backward;
+            let edge_id = crate::ids::edge(&stem.slot(boundary_index).slot(segment_index));
+            let start_vertex = vertex_ids[segment_index * 2].clone();
+            let end_vertex = vertex_ids[segment_index * 2 + 1].clone();
+            let carrier = match cadmpeg_ir::topology::EdgeCarrier::new(
+                item.model_curve,
+                item.source_edge
+                    .param_range()
+                    .map(cadmpeg_ir::units::FiniteVector::get),
+            ) {
+                Ok(carrier) => carrier,
+                Err(error) => {
+                    super::push_geometry_loss(
+                        &mut losses,
+                        entry,
+                        Cause::Undecoded,
+                        format_args!("{error}"),
+                    );
+                    valid = false;
+                    break;
+                }
+            };
+            ctx.charge_entities(1, "iges_geometry_trimming")?;
+            candidate.geometry_mut().edges.push(Edge {
+                id: edge_id.clone(),
+                carrier,
+                ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
+                    start_vertex,
+                    end_vertex,
+                )),
+                tolerance: Some(
+                    cadmpeg_ir::scalar::PositiveLength::from_assigned_positive_real(
+                        checked_sewing_tolerance,
+                    ),
+                ),
+            });
+            if item
+                .pcurves
+                .iter()
+                .any(|(_, range)| cadmpeg_ir::units::FiniteVector::new(*range).is_none())
+            {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!("{}", PcurveMetadata::NON_FINITE_PARAMETER_RANGE),
+                );
+                valid = false;
+                break;
+            }
+            let mut pcurve_uses = Vec::new();
+            for (pcurve_index, ((geometry, parameter_range), use_range)) in item
+                .pcurves
+                .into_iter()
+                .zip(use_ranges[segment_index].iter().copied())
+                .enumerate()
+            {
+                let id = crate::ids::pcurve(
+                    &stem
+                        .slot(boundary_index)
+                        .slot(segment_index)
+                        .slot(pcurve_index),
+                );
+                if implicit_outer_domain {
+                    implicit_boundary_pcurves.push(id.clone());
+                }
+
+                ctx.charge_entities(1, "iges_geometry_trimming")?;
+                candidate.geometry_mut().pcurves.push(Pcurve {
+                    id: id.clone(),
+                    geometry,
+                    metadata: PcurveMetadata::general(
+                        None,
+                        cadmpeg_ir::units::FiniteVector::new(parameter_range),
+                        None,
+                    ),
+                });
+                pcurve_uses.push(PcurveUse {
+                    pcurve: id,
+                    isoparametric: None,
+                    parameter_range: use_range,
+                });
+            }
+            if uses_run_backward {
+                pcurve_uses.reverse();
+            }
+            let coedge_id = coedge_ids[segment_index].clone();
+            ctx.charge_entities(1, "iges_geometry_trimming")?;
+            candidate.geometry_mut().coedges.push(Coedge {
+                id: coedge_id.clone(),
+                owner_loop: loop_id.clone(),
+                edge: edge_id,
+                radial_next: coedge_id,
+                sense: match (item.sense, runs_backward) {
+                    (Sense::Forward, false) | (Sense::Reversed, true) => Sense::Forward,
+                    (Sense::Forward, true) | (Sense::Reversed, false) => Sense::Reversed,
+                },
+                pcurves: pcurve_uses,
+                use_curve: None,
+            });
+        }
+        if runs_backward {
+            coedge_ids.reverse();
+        }
+        let Ok(ring) = cadmpeg_ir::topology::LoopRing::new(coedge_ids, Vec::new()) else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Undecoded,
+                format_args!("boundary loop contains no coedges"),
+            );
+            valid = false;
+            break;
+        };
+        ctx.charge_entities(1, "iges_geometry_trimming")?;
+        candidate.geometry_mut().loops.push(Loop {
+            id: loop_id.clone(),
+            face: face_id.clone(),
+            boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
+        });
+        if explicit_outer_sequence == Some(sequence) {
+            explicit_outer_loop = Some(loop_id.clone());
+        }
+
+        loop_ids.push(loop_id);
+    }
+    if !valid {
+        return Ok(TrimmedEntryOutcome {
+            losses,
+            recorded_points,
+            recorded_surface,
+            ring_points_to_admit: None,
+            staged: None,
+        });
+    }
+    // At most one space has a leading candidate, so this sum counts the
+    // points of the one ring set `linear_boundary_rings` validates.
+    let ring_points =
+        linear_boundary_ring_points(&linear_boundary_candidates, BoundarySpace::Parameter)
+            + linear_boundary_ring_points(&linear_boundary_candidates, BoundarySpace::Model);
+    let admitted = match planar_budget {
+        PlanarBudgetCheck::Live(budget) => budget.admit(ring_points),
+        PlanarBudgetCheck::Snapshot(remaining) => ring_points
+            .checked_mul(ring_points)
+            .is_some_and(|pairs| pairs <= remaining),
+    };
+    if !admitted {
+        super::push_geometry_loss(
+        &mut losses,
+        entry,
+        Cause::Undecoded,
+        format_args!(
+            "validating {ring_points} linear boundary points does not fit the pass's remaining MAX_PLANAR_POINT_PAIRS allowance"
+        ),
+    );
+        return Ok(TrimmedEntryOutcome {
+            losses,
+            recorded_points,
+            recorded_surface,
+            ring_points_to_admit: None,
+            staged: None,
+        });
+    }
+    let linear_rings =
+        match linear_boundary_rings(&linear_boundary_candidates, BoundarySpace::Parameter) {
+            Some(rings) => Some(rings),
+            None => linear_boundary_rings(&linear_boundary_candidates, BoundarySpace::Model),
+        };
+    let linear_relationship = match linear_rings {
+        Some(rings) => linear_boundary_relationship_is_valid(
+            rings.as_deref(),
+            surface_kind,
+            has_explicit_outer,
+            &support_geometry,
+            support_parameter_bounds,
+            periodic_parameters,
+        ),
+        None => None,
+    };
+    if linear_relationship == Some(false) {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Undecoded,
+            format_args!(
+                "{}",
+                if surface_kind == BoundarySurfaceKind::Trimmed {
+                    "trimmed-surface boundary loops are not simple, disjoint, and correctly nested"
+                } else {
+                    "boundary loop is not a simple closed carrier"
+                }
+            ),
+        );
+        return Ok(TrimmedEntryOutcome {
+            losses,
+            recorded_points,
+            recorded_surface,
+            ring_points_to_admit: Some(ring_points),
+            staged: None,
+        });
+    }
+    // A face with no loop lies on the support itself; read its stated
+    // geometry, not the solved copy above, so a procedural support keeps
+    // the domain its construction gives it.
+    let face_support = if implicit_outer_domain || !loop_ids.is_empty() {
+        None
+    } else {
+        carrier_index
+            .surfaces(surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
+            .map(|surface| surface.geometry.clone())
+    };
+    let face_surface_id = if implicit_outer_domain {
+        let derived_surface_id = crate::ids::surface(
+            &crate::ids::Stem::directory(entry.sequence).part(crate::ids::Word::ImplicitOuter),
+        );
+        recorded_surface = Some((derived_surface_id.clone(), entry.sequence));
+        ctx.charge_entities(1, "iges_geometry_trimming")?;
+        candidate.geometry_mut().surfaces.push(Surface {
+            id: derived_surface_id.clone(),
+            geometry: support_geometry,
+            source_object: Some(match source_object(entry) {
+                Ok(source) => source,
+                Err(error) => {
+                    super::push_geometry_loss(
+                        &mut losses,
+                        entry,
+                        Cause::Undecoded,
+                        format_args!("{}", super::non_resource_error(error)?),
+                    );
+                    return Ok(TrimmedEntryOutcome {
+                        losses,
+                        recorded_points,
+                        recorded_surface,
+                        ring_points_to_admit: Some(ring_points),
+                        staged: None,
+                    });
+                }
+            }),
+        });
+        let record_bounds = match support_parameter_bounds
+            .map(RecordBounds::try_new)
+            .transpose()
+        {
+            Ok(record_bounds) => record_bounds,
+            Err(error) => {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!("{error}"),
+                );
+                return Ok(TrimmedEntryOutcome {
+                    losses,
+                    recorded_points,
+                    recorded_surface,
+                    ring_points_to_admit: Some(ring_points),
+                    staged: None,
+                });
+            }
+        };
+
+        ctx.charge_entities(1, "iges_geometry_trimming")?;
+        let _attached = candidate.geometry_mut().add_procedural_surface(
+            &derived_surface_id.clone(),
+            ProceduralSurface::new(
+                crate::ids::procedural_surface(
+                    &crate::ids::Stem::directory(entry.sequence)
+                        .part(crate::ids::Word::ImplicitOuter),
+                ),
+                ProceduralSurfaceDefinition::CurveBounded {
+                    support: surface_id.clone(),
+                    boundaries: implicit_boundary_curves,
+                    boundary_pcurves: implicit_boundary_pcurves,
+                    implicit_outer: true,
+                },
+                record_bounds,
+            ),
+        );
+        derived_surface_id
+    } else {
+        surface_id
+    };
+    let checked_face_tolerance = if face_tolerance > 0.0 {
+        let Some(value) = cadmpeg_ir::scalar::PositiveLength::new(face_tolerance) else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Undecoded,
+                format_args!("face tolerance is invalid"),
+            );
+            return Ok(TrimmedEntryOutcome {
+                losses,
+                recorded_points,
+                recorded_surface,
+                ring_points_to_admit: Some(ring_points),
+                staged: None,
+            });
+        };
+        Some(value)
+    } else {
+        None
+    };
+    let face_loops = match explicit_outer_loop {
+        Some(outer) => {
+            let inner = loop_ids.into_iter().filter(|id| *id != outer).collect();
+            cadmpeg_ir::topology::FaceLoops::classified(outer, inner)
+        }
+        None => {
+            let (face_loops, unbounded) =
+                cadmpeg_ir::topology::FaceLoops::unspecified_on(loop_ids, face_support.as_ref());
+            if let Some(kind) = unbounded {
+                super::push_attributed_loss(
+                &mut losses,
+                entry,
+                IgesLossCode::TopologyFaceBoundaryUnstated,
+                format_args!(
+                    "IGES Type {} states no boundary on a {kind}, which no face covers whole: face {face_id} is stated partial",
+                    entry.entity_type
+                ),
+            );
+            }
+            face_loops
+        }
+    };
+    ctx.charge_entities(1, "iges_geometry_trimming")?;
+    candidate.geometry_mut().faces.push(Face {
+        id: face_id.clone(),
+        shell: shell_id.clone(),
+        surface: face_surface_id,
+        sense: Sense::Forward,
+        loops: face_loops,
+        name: None,
+        color: None,
+        tolerance: checked_face_tolerance,
+    });
+    ctx.charge_entities(1, "iges_geometry_trimming")?;
+    let shell = Shell::new(shell_id.clone(), region_id.clone());
+    candidate.geometry_mut().shells.push(shell);
+    let region_shells = vec![shell_id];
+    ctx.charge_entities(1, "iges_geometry_trimming")?;
+    candidate.geometry_mut().regions.push(Region::new(
+        region_id.clone(),
+        body_id.clone(),
+        region_shells,
+    ));
+    ctx.charge_entities(1, "iges_geometry_trimming")?;
+    candidate.geometry_mut().bodies.push(Body {
+        id: body_id.clone(),
+        kind: BodyKind::Sheet,
+        transform: None,
+        name: None,
+        color: None,
+        visible: None,
+        unstated: None,
+    });
+    candidate.model_mut().finalize();
+
+    Ok(TrimmedEntryOutcome {
+        losses,
+        recorded_points,
+        recorded_surface,
+        ring_points_to_admit: Some(ring_points),
+        staged: Some(sewing::StagedTrimmedFace {
+            entry,
+            draft: candidate,
+            derivations: candidate_boundary_vertex_derivations,
+            dependencies: face_dependencies,
+            owner_group: owner_definition_by_entity.get(&entry.sequence).copied(),
+            body_id,
+            face_id,
+        }),
+    })
+}
+
+fn apply_trimmed_outcome<'entry>(
+    outcome: TrimmedEntryOutcome<'entry>,
+    losses: &mut Vec<LossNote>,
+    sequences: &mut super::geometry::SourceSequences,
+    staged: &mut Vec<sewing::StagedTrimmedFace<'entry>>,
+) {
+    losses.extend(outcome.losses);
+    for (point_id, point_stem) in outcome.recorded_points {
+        sequences.record_point(&point_id, &point_stem);
+    }
+    if let Some((surface_id, seq)) = outcome.recorded_surface {
+        sequences.record_surface(&surface_id, seq);
+    }
+    if let Some(staged_face) = outcome.staged {
+        staged.push(staged_face);
+    }
+}
+
 pub(super) fn project(
     ir: &mut CadIr,
     directory: &[DirectoryEntry],
@@ -2251,7 +3634,7 @@ pub(super) fn project(
 
     let carrier_index = ModelIndex::new_model_only(ir);
 
-    let mut composite_index: Option<CompositeIndex> = None;
+    let composite_index = std::sync::OnceLock::new();
     let mut shared_pcurves = SharedPcurves::default();
     let mut edges_by_curve = BTreeMap::<&CurveId, Vec<&Edge>>::new();
     for edge in &ir.geometry.edges {
@@ -2533,1192 +3916,100 @@ pub(super) fn project(
             decoded.insert(entry.sequence);
         }
     }
-    for entry in directory
+
+    let trimmed_entries: Vec<&DirectoryEntry> = directory
         .iter()
         .filter(|entry| matches!(entry.entity_type, 143 | 144) && entry.form == 0)
+        .collect();
     {
-        let factor = global.length_factor_mm();
-        let carrier_agreement_tolerance = global.minimum_resolution_mm();
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
-            continue;
+        let read_ctx = TrimmingReadContext {
+            ir,
+            entries: &entries,
+            records: &records,
+            global,
+            limits,
+            carrier_index: &carrier_index,
+            edges_by_curve: &edges_by_curve,
+            boundaries: &boundaries,
+            owner_definition_by_entity: &owner_definition_by_entity,
+            composite_index: &composite_index,
         };
-        let surface_kind = if entry.entity_type == 144 {
-            BoundarySurfaceKind::Trimmed
+        let schedule = cadmpeg_core::parallelism::Schedule::default();
+        if trimmed_entries.len() < TRIMMED_PARALLEL_THRESHOLD || schedule.runs_serially() {
+            for entry in trimmed_entries {
+                let outcome = stage_trimmed_entry(
+                    entry,
+                    &read_ctx,
+                    &mut shared_pcurves,
+                    PlanarBudgetCheck::Live(&planar_pairs),
+                    ctx,
+                )?;
+                apply_trimmed_outcome(outcome, &mut losses, sequences, &mut staged);
+            }
         } else {
-            BoundarySurfaceKind::Bounded
-        };
-        let (
-            surface_sequence,
-            boundary_sequences,
-            has_explicit_outer,
-            explicit_outer_sequence,
-            mut valid,
-        ) = if surface_kind == BoundarySurfaceKind::Trimmed {
-            let Some(surface) = pointer(record, 1) else {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Unreadable,
-                    format_args!("trimmed-surface support pointer is invalid"),
-                );
-                continue;
-            };
-            let Some(has_explicit_outer) = record.integer(2).and_then(|value| match value {
-                0 => Some(false),
-                1 => Some(true),
-                _ => None,
-            }) else {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Unreadable,
-                    format_args!("trimmed-surface outer-boundary flag is not 0 or 1"),
-                );
-                continue;
-            };
-            let Some(inner_count) = record.count(3) else {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Unreadable,
-                    format_args!("trimmed-surface inner-boundary count is invalid"),
-                );
-                continue;
-            };
-            let mut sequences = Vec::new();
-            // The outer boundary is stated in its own PTO field, so it travels
-            // as its own value and is never recovered from a list position.
-            let mut explicit_outer_sequence = None;
-            if has_explicit_outer {
-                let Some(outer) = pointer(record, 4) else {
-                    super::push_geometry_loss(
-                        &mut losses,
-                        entry,
-                        Cause::Unreadable,
-                        format_args!("trimmed-surface outer-boundary pointer is invalid"),
-                    );
-                    continue;
-                };
-                if entries
-                    .get(&outer)
-                    .is_none_or(|target| target.entity_type != 142 || target.form != 0)
-                {
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        (!entries.contains_key(&outer)).then_some(outer),
-                        Cause::Unreadable,
-                        format_args!(
-                            "trimmed-surface outer-boundary pointer does not target a Type 142 \
-                             Form 0 entity"
-                        ),
-                    );
-                    continue;
-                }
-                sequences.push(outer);
-                explicit_outer_sequence = Some(outer);
-            } else if !matches!(
-                record.value(4),
-                None | Some(TokenValue::Omitted | TokenValue::Integer(0))
-            ) {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Unreadable,
-                    format_args!(
-                        "trimmed-surface parameter-domain outer-boundary pointer is neither zero \
-                         nor omitted"
-                    ),
-                );
-                continue;
-            }
-            let mut valid = true;
-            for index in 0..inner_count {
-                let Some(sequence) = pointer(record, 5 + index) else {
-                    super::push_geometry_loss(
-                        &mut losses,
-                        entry,
-                        Cause::Unreadable,
-                        format_args!("trimmed-surface inner-boundary pointer is invalid"),
-                    );
-                    valid = false;
-                    break;
-                };
-                if entries
-                    .get(&sequence)
-                    .is_none_or(|target| target.entity_type != 142 || target.form != 0)
-                {
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        (!entries.contains_key(&sequence)).then_some(sequence),
-                        Cause::Unreadable,
-                        format_args!(
-                            "trimmed-surface inner-boundary pointer does not target a Type 142 \
-                             Form 0 entity"
-                        ),
-                    );
-                    valid = false;
-                    break;
-                }
-                sequences.push(sequence);
-            }
-            (
-                surface,
-                sequences,
-                has_explicit_outer,
-                explicit_outer_sequence,
-                valid,
-            )
-        } else {
-            let Some(representation) = record.integer(1).filter(|value| matches!(value, 0 | 1))
-            else {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Unreadable,
-                    format_args!("bounded-surface representation type is not 0 or 1"),
-                );
-                continue;
-            };
-            let Some(surface) = pointer(record, 2) else {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Unreadable,
-                    format_args!("bounded-surface support pointer is invalid"),
-                );
-                continue;
-            };
-            let Some(count) = record.count(3).filter(|count| *count > 0) else {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Unreadable,
-                    format_args!("bounded-surface boundary count is not positive"),
-                );
-                continue;
-            };
-            let mut sequences = Vec::new();
-            let mut valid = true;
-            for index in 0..count {
-                let Some(sequence) = pointer(record, 4 + index) else {
-                    super::push_geometry_loss(
-                        &mut losses,
-                        entry,
-                        Cause::Unreadable,
-                        format_args!("bounded-surface boundary pointer is invalid"),
-                    );
-                    valid = false;
-                    break;
-                };
-                if entries
-                    .get(&sequence)
-                    .is_none_or(|target| target.entity_type != 141 || target.form != 0)
-                {
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        (!entries.contains_key(&sequence)).then_some(sequence),
-                        Cause::Unreadable,
-                        format_args!(
-                            "bounded-surface boundary pointer does not target a Type 141 Form 0 \
-                             entity"
-                        ),
-                    );
-                    valid = false;
-                    break;
-                }
-                if boundaries.get(&sequence).is_some_and(|boundary| {
-                    (representation == 0
-                        && boundary
-                            .segments
-                            .iter()
-                            .all(|segment| segment.pcurves.is_empty()))
-                        || (representation == 1
-                            && boundary
-                                .segments
-                                .iter()
-                                .all(|segment| !segment.pcurves.is_empty()))
-                }) {
-                    sequences.push(sequence);
-                } else {
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        (!boundaries.contains_key(&sequence)).then_some(sequence),
-                        Cause::Unreadable,
-                        format_args!("bounded-surface representation disagrees with its boundary"),
-                    );
-                    valid = false;
-                    break;
-                }
-            }
-            (surface, sequences, false, None, valid)
-        };
-        if !valid {
-            continue;
-        }
-        let surface_id = crate::ids::surface(&crate::ids::Stem::directory(surface_sequence));
-        let Some(support_geometry) = carrier_index
-            .surfaces(surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
-            .map(|surface| match &surface.geometry {
-                SurfaceGeometry::Solved(solved) => {
-                    Ok::<_, CodecError>(SurfaceGeometry::Solved(solved.clone()))
-                }
-                SurfaceGeometry::Procedural {
-                    cache: Some(solved),
-                    ..
-                } => Ok::<_, CodecError>(SurfaceGeometry::Solved(solved.clone())),
-                SurfaceGeometry::Procedural {
-                    construction,
-                    cache: None,
-                } => Ok(SurfaceGeometry::Procedural {
-                    construction: construction.clone(),
-                    cache: None,
-                }),
-            })
-            .transpose()?
-        else {
-            super::push_geometry_loss_needing(
-                &mut losses,
-                entry,
-                Some(surface_sequence),
-                Cause::Undecoded,
-                format_args!("trimmed-surface support carrier is missing"),
-            );
-            continue;
-        };
-        let mut candidate = ModelDraft::new();
-        let stem = crate::ids::Stem::directory(entry.sequence);
-        let body_id = crate::ids::body(&stem);
-        let region_id = crate::ids::region(&stem);
-        let shell_id = crate::ids::shell(&stem);
-        let face_id = crate::ids::face(&stem);
-        let mut candidate_boundary_vertex_derivations = Vec::new();
-        let mut face_dependencies = Vec::new();
-        let support_parameter_bounds = surface_parameter_bounds(&carrier_index, &surface_id, ctx)?;
-        let support_parameter_intervals = surface_parameter_bound_intervals(
-            support_parameter_bounds,
-            &surface_id,
-            &entries,
-            &records,
-            global.real_precision(),
-        );
-        let periodic_parameters = periodic_surface_parameters(&support_geometry);
-        let implicit_outer_domain = surface_kind == BoundarySurfaceKind::Trimmed
-            && !has_explicit_outer
-            && !boundary_sequences.is_empty();
-        let mut implicit_boundary_curves = Vec::new();
-        let mut implicit_boundary_pcurves = Vec::new();
-        let mut loop_ids = Vec::new();
-        let mut explicit_outer_loop: Option<cadmpeg_ir::ids::LoopId> = None;
-        let mut linear_boundary_candidates = Vec::new();
-        let mut face_tolerance = 0.0_f64;
-        let mut drafts = Vec::new();
-        for (boundary_index, sequence) in boundary_sequences.iter().copied().enumerate() {
-            let Some(boundary) = boundaries.get(&sequence) else {
-                super::push_geometry_loss_needing(
-                    &mut losses,
-                    entry,
-                    Some(sequence),
-                    Cause::Undecoded,
-                    format_args!("trimmed-surface boundary definition is missing"),
-                );
-                valid = false;
-                break;
-            };
-            if boundary.surface != surface_sequence {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Unreadable,
-                    format_args!("boundary definition names a different support surface"),
-                );
-                valid = false;
-                break;
-            }
-            let expanded_segments = expand_degraded_boundary_segments(
-                &boundary.segments,
-                &carrier_index,
-                &edges_by_curve,
-            );
-            for raw_seg in &boundary.segments {
-                if let Some(mc) = raw_seg.model_curve {
-                    face_dependencies.push(mc);
-                }
-                face_dependencies.extend(raw_seg.pcurves.iter().copied());
-            }
-            let mut items = Vec::new();
-            for (resolved_index, segment) in expanded_segments.into_iter().enumerate() {
-                if let Some(mc_id) = &segment.model_curve {
-                    if let Some(seq) = native_sequence_from_id(mc_id.as_str(), "iges:model:curve#D")
-                    {
-                        face_dependencies.push(seq);
-                    }
-                }
-                for pc_id in &segment.pcurves {
-                    if let Some(seq) = native_sequence_from_id(pc_id.as_str(), "iges:model:curve#D")
-                    {
-                        face_dependencies.push(seq);
-                    }
-                }
-                let mut pcurves = Some(Vec::new());
-                let mut pcurve_curve_ids = Vec::new();
-                let mut pcurve_refusal = None;
-                let mut missing_pcurve = None;
-                for pcurve_id in &segment.pcurves {
-                    let resolved = match shared_pcurves
-                        .geometry
-                        .entry((pcurve_id.clone(), surface_sequence))
-                    {
-                        Entry::Occupied(resolved) => resolved.get().clone(),
-                        Entry::Vacant(slot) => {
-                            if composite_index.is_none() {
-                                composite_index = Some(CompositeIndex::from_ir(ir));
-                            }
-                            let index = composite_index.as_ref().ok_or_else(|| {
-                                CodecError::Malformed(
-                                    "IGES trimming composite index is absent".into(),
-                                )
-                            })?;
-                            let resolved = match collect_pcurve_geometries(
-                                &carrier_index,
-                                pcurve_id,
-                                &PcurveSupport {
-                                    surface_id: &surface_id,
-                                    geometry: &support_geometry,
-                                    factor,
-                                },
-                                Some(carrier_agreement_tolerance),
-                                ctx,
-                                Some(index),
-                                0,
-                            ) {
-                                Ok(resolved) => Ok(resolved),
-                                Err(error) => Err(error.non_resource()?.to_string()),
-                            };
-                            slot.insert(resolved).clone()
-                        }
-                    };
-                    match resolved {
-                        Ok(Some(pieces)) => {
-                            if let Some(pcurves) = pcurves.as_mut() {
-                                for (geom_range, child_id) in pieces {
-                                    pcurves.push(geom_range);
-                                    pcurve_curve_ids.push(child_id);
-                                }
-                            }
-                        }
-                        Ok(None) => {
-                            if carrier_index
-                                .curves(pcurve_id.as_str(), cadmpeg_ir::index::StandardIndex)
-                                .is_none()
-                            {
-                                missing_pcurve = native_sequence_from_id(
-                                    pcurve_id.as_str(),
-                                    "iges:model:curve#D",
-                                );
-                            }
-                            pcurves = None;
-                            break;
-                        }
-                        Err(error) => {
-                            pcurves = None;
-                            pcurve_refusal = Some(error);
-                            break;
-                        }
-                    }
-                }
-                if let Some(error) = pcurve_refusal {
-                    super::push_geometry_loss(
-                        &mut losses,
-                        entry,
-                        Cause::Undecoded,
-                        format_args!("boundary parameter curve states no NURBS carrier: {error}"),
-                    );
-                    valid = false;
-                    break;
-                }
-                let mut pcurves = match pcurves {
-                    Some(pcurves) => pcurves,
-                    None if segment.parameter_curves_authoritative => {
-                        super::push_geometry_loss_needing(
-                            &mut losses,
-                            entry,
-                            missing_pcurve,
-                            Cause::Undecoded,
-                            format_args!("boundary parameter curve has no NURBS carrier"),
-                        );
-                        valid = false;
-                        break;
-                    }
-                    None => Vec::new(),
-                };
-                let mut pcurve_outside_support = false;
-                let mut pcurve_unchecked = false;
-                for ((geometry, range), pcurve_curve_id) in pcurves.iter().zip(&pcurve_curve_ids) {
-                    let bounds = match shared_pcurves
-                        .bounds
-                        .entry((pcurve_curve_id.clone(), surface_sequence))
-                    {
-                        Entry::Occupied(bounds) => *bounds.get(),
-                        Entry::Vacant(slot) => {
-                            let bounds = pcurve_declared_interval_bounds(
-                                geometry,
-                                *range,
-                                support_parameter_intervals,
-                                periodic_parameters,
-                                ctx,
-                            )?;
-                            let polygon_within = bounds != PcurveBounds::Within
-                                && source_curve_control_polygon_within_bounds(
-                                    &carrier_index,
-                                    pcurve_curve_id,
-                                    &PcurveSupport {
-                                        surface_id: &surface_id,
-                                        geometry: &support_geometry,
-                                        factor,
-                                    },
-                                    support_parameter_intervals,
-                                    (&entries, &records),
-                                    global.real_precision(),
-                                    ctx,
-                                )?;
-                            *slot.insert(if polygon_within {
-                                PcurveBounds::Within
-                            } else {
-                                bounds
-                            })
-                        }
-                    };
-                    if bounds != PcurveBounds::Within {
-                        pcurve_unchecked = bounds == PcurveBounds::Unchecked;
-                        pcurve_outside_support = !pcurve_unchecked;
-                        break;
-                    }
-                }
-                if pcurve_unchecked {
-                    if segment.parameter_curves_authoritative {
-                        super::push_geometry_loss(
-                            &mut losses,
-                            entry,
-                            Cause::Undecoded,
-                            format_args!("checking the boundary parameter curve against the support parameter bounds exceeds MAX_BEZIER_BLENDS"),
-                        );
-                        valid = false;
-                        break;
-                    }
-                    super::push_retained_geometry_loss(
-                        &mut losses,
-                        entry,
-                        format_args!(
-                            "checking the alternate boundary parameter curve against the support \
-                             parameter bounds exceeds MAX_BEZIER_BLENDS; model-space curve retained"
-                        ),
-                    );
-                    pcurves.clear();
-                }
-                if pcurve_outside_support {
-                    if segment.parameter_curves_authoritative {
-                        super::push_given_up_loss(
-                            &mut losses,
-                            entry,
-                            IgesLossCode::BoundaryPcurveOutsideSupportDomain,
-                            Cause::Undecoded,
-                            format_args!(
-                                "IGES entity type {} form {}: boundary parameter curve leaves the \
-                                 declared support parameter bounds",
-                                entry.entity_type, entry.form
-                            ),
-                        );
-                        valid = false;
-                        break;
-                    }
-                    super::push_attributed_loss(
-                        &mut losses,
-                        entry,
-                        IgesLossCode::BoundaryPcurveOutsideSupportDomain,
-                        format_args!(
-                            concat!(
-                                "IGES entity type {} form {}: alternate boundary parameter curve ",
-                                "leaves the declared support parameter bounds; model-space curve retained",
-                            ),
-                            entry.entity_type,
-                            entry.form,
-                        ),
-                    );
-                    pcurves.clear();
-                }
-                let (source_edge, start, end, pcurve_direction) = if let Some(model_curve_id) =
-                    &segment.model_curve
-                {
-                    let synthesized_edge;
-                    let selected = if let Some(candidates) = edges_by_curve.get(model_curve_id) {
-                        select_boundary_edge(
-                            candidates,
-                            &carrier_index,
-                            BoundaryMatch {
-                                surface_id: &surface_id,
-                                pcurves: &pcurves,
-                                sense: segment.sense,
-                                tolerance: carrier_agreement_tolerance,
-                                parameter_curves_authoritative: segment
-                                    .parameter_curves_authoritative,
-                            },
-                            ctx,
-                        )
-                    } else if let Some((edge, start, end)) = synthesize_bounded_edge_for_curve(
-                        &carrier_index,
-                        model_curve_id,
-                        &stem.slot(boundary_index).slot(resolved_index),
-                        ctx,
-                    )? {
-                        synthesized_edge = edge;
-                        select_boundary_edge_from_resolved(
-                            vec![(&synthesized_edge, start, end)],
-                            &carrier_index,
-                            BoundaryMatch {
-                                surface_id: &surface_id,
-                                pcurves: &pcurves,
-                                sense: segment.sense,
-                                tolerance: carrier_agreement_tolerance,
-                                parameter_curves_authoritative: segment
-                                    .parameter_curves_authoritative,
-                            },
-                            ctx,
-                        )
-                    } else {
-                        super::push_geometry_loss_needing(
-                            &mut losses,
-                            entry,
-                            native_sequence_from_id(model_curve_id.as_str(), "iges:model:curve#D"),
-                            Cause::Undecoded,
-                            format_args!("boundary model curve has no bounded edge"),
-                        );
-                        valid = false;
-                        break;
-                    };
-                    match selected {
-                        Ok(selected) => selected,
-                        Err(BoundaryEdgeSelectionError::MissingEndpoints) => {
-                            super::push_geometry_loss(
-                                &mut losses,
+            let chunks: Vec<&[&DirectoryEntry]> = trimmed_entries.chunks(TRIMMED_CHUNK).collect();
+            let snapshot = planar_pairs.remaining();
+            let forks = ctx.fork_each(schedule.workers, &chunks, |fork_ctx, chunk| {
+                let mut local_pcurves = SharedPcurves::default();
+                Some(
+                    chunk
+                        .iter()
+                        .map(|entry| {
+                            stage_trimmed_entry(
                                 entry,
-                                Cause::Undecoded,
-                                format_args!("boundary model-curve endpoints are missing"),
-                            );
-                            valid = false;
-                            break;
-                        }
-                        Err(BoundaryEdgeSelectionError::InvalidRange) => {
-                            super::push_geometry_loss(
-                                    &mut losses,
-                                    entry,
-                                    Cause::Undecoded,
-                                    format_args!(
-                                        "boundary model-curve edge range does not evaluate to its vertices"
-                                    ),
-                                );
-                            valid = false;
-                            break;
-                        }
-                        Err(BoundaryEdgeSelectionError::Ambiguous) => {
-                            super::push_geometry_loss(
-                                    &mut losses,
-                                    entry,
-                                    Cause::Undecoded,
-                                    format_args!(
-                                        "boundary model curve maps to multiple ambiguous edge occurrences"
-                                    ),
-                                );
-                            valid = false;
-                            break;
-                        }
-                        Err(BoundaryEdgeSelectionError::PcurveDisagreement) => {
-                            super::push_geometry_loss(
-                                    &mut losses,
-                                    entry,
-                                    Cause::Undecoded,
-                                    format_args!(
-                                        "curve-on-surface carriers disagree beyond the minimum resolution"
-                                    ),
-                                );
-                            valid = false;
-                            break;
-                        }
-                        Err(BoundaryEdgeSelectionError::Resource(error)) => {
-                            return Err(error);
+                                &read_ctx,
+                                &mut local_pcurves,
+                                PlanarBudgetCheck::Snapshot(snapshot),
+                                fork_ctx,
+                            )
+                        })
+                        .collect::<Result<Vec<_>, CodecError>>(),
+                )
+            });
+            let mut committed_chunks = 0_usize;
+            for forked in forks {
+                let Ok(ref items) = forked.value else {
+                    break;
+                };
+                let mut remaining = planar_pairs.remaining();
+                let mut fits = true;
+                for item in items {
+                    if let Some(points) = item.ring_points_to_admit {
+                        match points.checked_mul(points) {
+                            Some(pairs) if pairs <= remaining => remaining -= pairs,
+                            _ => {
+                                fits = false;
+                                break;
+                            }
                         }
                     }
-                } else {
-                    let Some((start, end)) = evaluate_pcurve_endpoints(
-                        &carrier_index,
-                        &surface_id,
-                        &pcurves,
-                        carrier_agreement_tolerance,
+                }
+                if !fits || !ctx.commit_fork(&forked) {
+                    break;
+                }
+                if let Ok(items) = forked.value {
+                    for item in items {
+                        if let Some(points) = item.ring_points_to_admit {
+                            let _admitted = planar_pairs.admit(points);
+                        }
+                        apply_trimmed_outcome(item, &mut losses, sequences, &mut staged);
+                    }
+                }
+                committed_chunks += 1;
+            }
+            for chunk in &chunks[committed_chunks..] {
+                for entry in *chunk {
+                    let outcome = stage_trimmed_entry(
+                        entry,
+                        &read_ctx,
+                        &mut shared_pcurves,
+                        PlanarBudgetCheck::Live(&planar_pairs),
                         ctx,
-                    )?
-                    else {
-                        super::push_geometry_loss(
-                                &mut losses,
-                                entry,
-                                Cause::Undecoded,
-                                format_args!(
-                                    "boundary parameter curve endpoints could not be evaluated on support surface"
-                                ),
-                            );
-                        valid = false;
-                        break;
-                    };
-                    (
-                        Edge {
-                            id: crate::ids::edge(&stem.slot(boundary_index).slot(resolved_index)),
-                            carrier: cadmpeg_ir::topology::EdgeCarrier::Free,
-                            ends: None,
-                            tolerance: None,
-                        },
-                        start,
-                        end,
-                        PcurveDirection::Traversal,
-                    )
-                };
-                if pcurve_direction == PcurveDirection::Disagrees {
-                    super::push_attributed_loss(
-                        &mut losses,
-                        entry,
-                        IgesLossCode::BoundaryPcurveDisagrees,
-                        format_args!(
-                            concat!(
-                                "IGES entity type {} form {}: alternate boundary parameter curve ",
-                                "does not compose its model-space curve; model-space curve retained",
-                            ),
-                            entry.entity_type,
-                            entry.form,
-                        ),
-                    );
-                    pcurves.clear();
-                }
-                items.push(BoundaryItem {
-                    model_curve: segment.model_curve,
-                    sense: segment.sense,
-                    parameter_curves_authoritative: segment.parameter_curves_authoritative,
-                    source_edge,
-                    start,
-                    end,
-                    pcurves,
-                    pcurve_direction,
-                });
-            }
-            if !valid {
-                break;
-            }
-            if implicit_outer_domain {
-                for item in &items {
-                    if let Some(model_curve) = &item.model_curve {
-                        implicit_boundary_curves.push(model_curve.clone());
-                    }
+                    )?;
+                    apply_trimmed_outcome(outcome, &mut losses, sequences, &mut staged);
                 }
             }
-            let traversal = |item: &BoundaryItem| {
-                if item.sense == Sense::Forward {
-                    (item.start, item.end)
-                } else {
-                    (item.end, item.start)
-                }
-            };
-            let tolerance_policy = FaceTolerancePolicy::from_global(
-                global,
-                items
-                    .iter()
-                    .flat_map(|item| [item.start.get(), item.end.get()]),
-            );
-            let sewing_tolerance = tolerance_policy.topology_sewing;
-            face_tolerance = face_tolerance.max(sewing_tolerance);
-            if items.iter().enumerate().any(|(index, item)| {
-                let (_, end) = traversal(item);
-                let (next_start, _) = traversal(&items[(index + 1) % items.len()]);
-                !close(end.get(), next_start.get(), sewing_tolerance)
-            }) {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!("ordered boundary segments do not form a closed ring"),
-                );
-                valid = false;
-                break;
-            }
-            linear_boundary_candidates.push(linear_boundary_geometry(
-                &items,
-                &carrier_index,
-                &support_geometry,
-                carrier_agreement_tolerance,
-                sewing_tolerance,
-                surface_kind,
-                ctx,
-            )?);
-            drafts.push((boundary_index, sequence, items, sewing_tolerance));
         }
-        if !valid {
-            continue;
-        }
-        let windings = if surface_kind == BoundarySurfaceKind::Trimmed {
-            winding::trimmed_boundary_windings(
-                drafts.iter().map(|(_, sequence, items, _)| {
-                    (items.as_slice(), explicit_outer_sequence == Some(*sequence))
-                }),
-                &carrier_index,
-                &support_geometry,
-                support_parameter_bounds.map_or([None, None], |bounds| {
-                    [[0, 1], [2, 3]].map(|[low, high]| {
-                        bounds[low].zip(bounds[high]).map(|(low, high)| [low, high])
-                    })
-                }),
-                global.minimum_resolution_mm(),
-                ctx,
-            )?
-        } else {
-            vec![winding::BoundaryWinding::Kept; drafts.len()]
-        };
-        for ((boundary_index, sequence, items, sewing_tolerance), winding) in
-            drafts.into_iter().zip(windings)
-        {
-            let reversal = match winding {
-                winding::BoundaryWinding::Kept => Ok(false),
-                winding::BoundaryWinding::Reversed => use_ranges(&items, true).map(|_| true),
-                winding::BoundaryWinding::Unresolved(reason) => Err(reason),
-            };
-            let runs_backward = reversal.unwrap_or_else(|reason| {
-                super::push_attributed_loss(
-                    &mut losses,
-                    entry,
-                    IgesLossCode::BoundaryWindingUnresolved,
-                    format_args!(
-                        "IGES Type 144 boundary {boundary_index} keeps its source traversal: {reason}"
-                    ),
-                );
-                false
-            });
-            let use_ranges = match use_ranges(&items, runs_backward) {
-                Ok(use_ranges) => use_ranges,
-                Err(reason) => {
-                    super::push_geometry_loss(
-                        &mut losses,
-                        entry,
-                        Cause::Undecoded,
-                        format_args!("{reason}"),
-                    );
-                    valid = false;
-                    break;
-                }
-            };
-            let loop_id = crate::ids::r#loop(&stem.slot(boundary_index));
-            let mut coedge_ids = Vec::new();
-            let mut source_endpoints = Vec::new();
-            for (index, item) in items.iter().enumerate() {
-                coedge_ids.push(crate::ids::coedge(&stem.slot(boundary_index).slot(index)));
-                for (endpoint, position) in [
-                    (BoundaryEndpoint::Start, item.start),
-                    (BoundaryEndpoint::End, item.end),
-                ] {
-                    source_endpoints.push(BoundaryVertexSourceEndpoint {
-                        edge: item.source_edge.id.to_string(),
-                        endpoint,
-                        position,
-                    });
-                }
-            }
-            let Some(checked_sewing_tolerance) =
-                cadmpeg_ir::scalar::PositiveReal::new(sewing_tolerance)
-            else {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!("boundary sewing tolerance is invalid"),
-                );
-                valid = false;
-                break;
-            };
-            if source_endpoints.len() > limits.boundary_cluster_endpoints {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!(
-                        "boundary has {} segment endpoints; endpoint clustering is limited to {}",
-                        source_endpoints.len(),
-                        limits.boundary_cluster_endpoints
-                    ),
-                );
-                valid = false;
-                break;
-            }
-            let (vertex_ids, derivations) = match create_boundary_vertices(
-                &mut candidate,
-                &stem,
-                (
-                    &format!("iges:entity:directory#{}", entry.sequence),
-                    boundary_index,
-                ),
-                &source_endpoints,
-                checked_sewing_tolerance,
-                sequences,
-                ctx,
-            ) {
-                Ok(result) => result,
-                Err(BoundaryVertexCreationError::Cluster(
-                    BoundaryVertexClusterError::NonTransitive,
-                )) => {
-                    super::push_geometry_loss(
-                        &mut losses,
-                        entry,
-                        Cause::Undecoded,
-                        format_args!(
-                            "boundary endpoint tolerance neighborhoods are non-transitive"
-                        ),
-                    );
-                    valid = false;
-                    break;
-                }
-                Err(BoundaryVertexCreationError::Resource(error)) => return Err(error),
-            };
-
-            candidate_boundary_vertex_derivations.extend(derivations);
-            for (segment_index, item) in items.into_iter().enumerate() {
-                let uses_run_backward = item.pcurves_run_backward() != runs_backward;
-                let edge_id = crate::ids::edge(&stem.slot(boundary_index).slot(segment_index));
-                let start_vertex = vertex_ids[segment_index * 2].clone();
-                let end_vertex = vertex_ids[segment_index * 2 + 1].clone();
-                let carrier = match cadmpeg_ir::topology::EdgeCarrier::new(
-                    item.model_curve,
-                    item.source_edge
-                        .param_range()
-                        .map(cadmpeg_ir::units::FiniteVector::get),
-                ) {
-                    Ok(carrier) => carrier,
-                    Err(error) => {
-                        super::push_geometry_loss(
-                            &mut losses,
-                            entry,
-                            Cause::Undecoded,
-                            format_args!("{error}"),
-                        );
-                        valid = false;
-                        break;
-                    }
-                };
-                ctx.charge_entities(1, "iges_geometry_trimming")?;
-                candidate.geometry_mut().edges.push(Edge {
-                    id: edge_id.clone(),
-                    carrier,
-                    ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                        start_vertex,
-                        end_vertex,
-                    )),
-                    tolerance: Some(
-                        cadmpeg_ir::scalar::PositiveLength::from_assigned_positive_real(
-                            checked_sewing_tolerance,
-                        ),
-                    ),
-                });
-                if item
-                    .pcurves
-                    .iter()
-                    .any(|(_, range)| cadmpeg_ir::units::FiniteVector::new(*range).is_none())
-                {
-                    super::push_geometry_loss(
-                        &mut losses,
-                        entry,
-                        Cause::Undecoded,
-                        format_args!("{}", PcurveMetadata::NON_FINITE_PARAMETER_RANGE),
-                    );
-                    valid = false;
-                    break;
-                }
-                let mut pcurve_uses = Vec::new();
-                for (pcurve_index, ((geometry, parameter_range), use_range)) in item
-                    .pcurves
-                    .into_iter()
-                    .zip(use_ranges[segment_index].iter().copied())
-                    .enumerate()
-                {
-                    let id = crate::ids::pcurve(
-                        &stem
-                            .slot(boundary_index)
-                            .slot(segment_index)
-                            .slot(pcurve_index),
-                    );
-                    if implicit_outer_domain {
-                        implicit_boundary_pcurves.push(id.clone());
-                    }
-
-                    ctx.charge_entities(1, "iges_geometry_trimming")?;
-                    candidate.geometry_mut().pcurves.push(Pcurve {
-                        id: id.clone(),
-                        geometry,
-                        metadata: PcurveMetadata::general(
-                            None,
-                            cadmpeg_ir::units::FiniteVector::new(parameter_range),
-                            None,
-                        ),
-                    });
-                    pcurve_uses.push(PcurveUse {
-                        pcurve: id,
-                        isoparametric: None,
-                        parameter_range: use_range,
-                    });
-                }
-                if uses_run_backward {
-                    pcurve_uses.reverse();
-                }
-                let coedge_id = coedge_ids[segment_index].clone();
-                ctx.charge_entities(1, "iges_geometry_trimming")?;
-                candidate.geometry_mut().coedges.push(Coedge {
-                    id: coedge_id.clone(),
-                    owner_loop: loop_id.clone(),
-                    edge: edge_id,
-                    radial_next: coedge_id,
-                    sense: match (item.sense, runs_backward) {
-                        (Sense::Forward, false) | (Sense::Reversed, true) => Sense::Forward,
-                        (Sense::Forward, true) | (Sense::Reversed, false) => Sense::Reversed,
-                    },
-                    pcurves: pcurve_uses,
-                    use_curve: None,
-                });
-            }
-            if runs_backward {
-                coedge_ids.reverse();
-            }
-            let Ok(ring) = cadmpeg_ir::topology::LoopRing::new(coedge_ids, Vec::new()) else {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!("boundary loop contains no coedges"),
-                );
-                valid = false;
-                break;
-            };
-            ctx.charge_entities(1, "iges_geometry_trimming")?;
-            candidate.geometry_mut().loops.push(Loop {
-                id: loop_id.clone(),
-                face: face_id.clone(),
-                boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-            });
-            if explicit_outer_sequence == Some(sequence) {
-                explicit_outer_loop = Some(loop_id.clone());
-            }
-
-            loop_ids.push(loop_id);
-        }
-        if !valid {
-            continue;
-        }
-        // At most one space has a leading candidate, so this sum counts the
-        // points of the one ring set `linear_boundary_rings` validates.
-        let ring_points =
-            linear_boundary_ring_points(&linear_boundary_candidates, BoundarySpace::Parameter)
-                + linear_boundary_ring_points(&linear_boundary_candidates, BoundarySpace::Model);
-        if !planar_pairs.admit(ring_points) {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Undecoded,
-                format_args!(
-                    "validating {ring_points} linear boundary points does not fit the pass's remaining MAX_PLANAR_POINT_PAIRS allowance"
-                ),
-            );
-            continue;
-        }
-        let linear_rings =
-            match linear_boundary_rings(&linear_boundary_candidates, BoundarySpace::Parameter) {
-                Some(rings) => Some(rings),
-                None => linear_boundary_rings(&linear_boundary_candidates, BoundarySpace::Model),
-            };
-        let linear_relationship = match linear_rings {
-            Some(rings) => linear_boundary_relationship_is_valid(
-                rings.as_deref(),
-                surface_kind,
-                has_explicit_outer,
-                &support_geometry,
-                support_parameter_bounds,
-                periodic_parameters,
-            ),
-            None => None,
-        };
-        if linear_relationship == Some(false) {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Undecoded,
-                format_args!(
-                    "{}",
-                    if surface_kind == BoundarySurfaceKind::Trimmed {
-                        "trimmed-surface boundary loops are not simple, disjoint, and correctly nested"
-                    } else {
-                        "boundary loop is not a simple closed carrier"
-                    }
-                ),
-            );
-            continue;
-        }
-        // A face with no loop lies on the support itself; read its stated
-        // geometry, not the solved copy above, so a procedural support keeps
-        // the domain its construction gives it.
-        let face_support = if implicit_outer_domain || !loop_ids.is_empty() {
-            None
-        } else {
-            carrier_index
-                .surfaces(surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
-                .map(|surface| surface.geometry.clone())
-        };
-        let face_surface_id = if implicit_outer_domain {
-            let derived_surface_id = crate::ids::surface(
-                &crate::ids::Stem::directory(entry.sequence).part(crate::ids::Word::ImplicitOuter),
-            );
-            sequences.record_surface(&derived_surface_id, entry.sequence);
-            ctx.charge_entities(1, "iges_geometry_trimming")?;
-            candidate.geometry_mut().surfaces.push(Surface {
-                id: derived_surface_id.clone(),
-                geometry: support_geometry,
-                source_object: Some(match source_object(entry) {
-                    Ok(source) => source,
-                    Err(error) => {
-                        super::push_geometry_loss(
-                            &mut losses,
-                            entry,
-                            Cause::Undecoded,
-                            format_args!("{}", super::non_resource_error(error)?),
-                        );
-                        continue;
-                    }
-                }),
-            });
-            let record_bounds = match support_parameter_bounds
-                .map(RecordBounds::try_new)
-                .transpose()
-            {
-                Ok(record_bounds) => record_bounds,
-                Err(error) => {
-                    super::push_geometry_loss(
-                        &mut losses,
-                        entry,
-                        Cause::Undecoded,
-                        format_args!("{error}"),
-                    );
-                    continue;
-                }
-            };
-
-            ctx.charge_entities(1, "iges_geometry_trimming")?;
-            let _attached = candidate.geometry_mut().add_procedural_surface(
-                &derived_surface_id.clone(),
-                ProceduralSurface::new(
-                    crate::ids::procedural_surface(
-                        &crate::ids::Stem::directory(entry.sequence)
-                            .part(crate::ids::Word::ImplicitOuter),
-                    ),
-                    ProceduralSurfaceDefinition::CurveBounded {
-                        support: surface_id.clone(),
-                        boundaries: implicit_boundary_curves,
-                        boundary_pcurves: implicit_boundary_pcurves,
-                        implicit_outer: true,
-                    },
-                    record_bounds,
-                ),
-            );
-            derived_surface_id
-        } else {
-            surface_id
-        };
-        let checked_face_tolerance = if face_tolerance > 0.0 {
-            let Some(value) = cadmpeg_ir::scalar::PositiveLength::new(face_tolerance) else {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!("face tolerance is invalid"),
-                );
-                continue;
-            };
-            Some(value)
-        } else {
-            None
-        };
-        let face_loops = match explicit_outer_loop {
-            Some(outer) => {
-                let inner = loop_ids.into_iter().filter(|id| *id != outer).collect();
-                cadmpeg_ir::topology::FaceLoops::classified(outer, inner)
-            }
-            None => {
-                let (face_loops, unbounded) = cadmpeg_ir::topology::FaceLoops::unspecified_on(
-                    loop_ids,
-                    face_support.as_ref(),
-                );
-                if let Some(kind) = unbounded {
-                    super::push_attributed_loss(
-                        &mut losses,
-                        entry,
-                        IgesLossCode::TopologyFaceBoundaryUnstated,
-                        format_args!(
-                            "IGES Type {} states no boundary on a {kind}, which no face covers whole: face {face_id} is stated partial",
-                            entry.entity_type
-                        ),
-                    );
-                }
-                face_loops
-            }
-        };
-        ctx.charge_entities(1, "iges_geometry_trimming")?;
-        candidate.geometry_mut().faces.push(Face {
-            id: face_id.clone(),
-            shell: shell_id.clone(),
-            surface: face_surface_id,
-            sense: Sense::Forward,
-            loops: face_loops,
-            name: None,
-            color: None,
-            tolerance: checked_face_tolerance,
-        });
-        ctx.charge_entities(1, "iges_geometry_trimming")?;
-        let shell = Shell::new(shell_id.clone(), region_id.clone());
-        candidate.geometry_mut().shells.push(shell);
-        let region_shells = vec![shell_id];
-        ctx.charge_entities(1, "iges_geometry_trimming")?;
-        candidate.geometry_mut().regions.push(Region::new(
-            region_id.clone(),
-            body_id.clone(),
-            region_shells,
-        ));
-        ctx.charge_entities(1, "iges_geometry_trimming")?;
-        candidate.geometry_mut().bodies.push(Body {
-            id: body_id.clone(),
-            kind: BodyKind::Sheet,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
-        candidate.model_mut().finalize();
-
-        staged.push(sewing::StagedTrimmedFace {
-            entry,
-            draft: candidate,
-            derivations: candidate_boundary_vertex_derivations,
-            dependencies: face_dependencies,
-            owner_group: owner_definition_by_entity.get(&entry.sequence).copied(),
-            body_id,
-            face_id,
-        });
     }
     let commit_groups = sewing::build_sewn_groups(staged, &carrier_index, ctx)?;
     drop(carrier_index);

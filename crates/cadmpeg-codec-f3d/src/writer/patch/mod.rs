@@ -83,7 +83,7 @@ pub(crate) fn write_semantic(
         (baseline.ir().geometry.points != target.geometry.points).then(|| target.clone());
     if let Some(target) = &mut projected_target {
         let mut projection_notes = Vec::new();
-        crate::decode::geometry_admission::project_line_endpoints(target, &mut projection_notes)?;
+        crate::geometry_admission::project_line_endpoints(target, &mut projection_notes)?;
         losses.extend(projection_notes.iter().map(|note| note.loss(note.record())));
     }
     let target = projected_target.as_ref().unwrap_or(target);
@@ -806,7 +806,7 @@ pub(crate) fn write_semantic(
             }
         } else {
             if name.ends_with(".protein") && !protein_appearance_edits.is_empty() {
-                let protein = source.scan.protein_source(ctx, &name)?;
+                let protein = crate::materials::protein_source(ctx, &source.scan, &name)?;
                 let (patched_bytes, patched_guids) = crate::materials::patch_protein_source(
                     &protein,
                     &protein_appearance_edits,

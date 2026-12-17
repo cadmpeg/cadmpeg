@@ -222,13 +222,16 @@ pub(super) fn pcurve_block_with_end(
         return None;
     }
     let (knots, n_poles) = toks::take_knot_table(&mut cur, usize::try_from(n_uniq).ok()?, degree)?;
-    let mut points = Vec::new();
-    let mut weighted = Vec::new();
-    if rational {
-        weighted = Vec::new();
+    let mut points = if rational {
+        Vec::new()
     } else {
-        points = Vec::new();
-    }
+        Vec::with_capacity(n_poles)
+    };
+    let mut weighted = if rational {
+        Vec::with_capacity(n_poles)
+    } else {
+        Vec::new()
+    };
     for _ in 0..n_poles {
         let u = cur.take_f64()?;
         let v = cur.take_f64()?;

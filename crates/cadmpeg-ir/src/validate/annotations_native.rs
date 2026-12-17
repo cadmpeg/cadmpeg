@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of borrowed annotations and native product links.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{HashMap, HashSet};
 
 use crate::annotations::{AnnotationKey, AnnotationTarget, ExactnessNote};
 use crate::document::CadIr;
 use crate::index::identities::{BorrowedIdentities, IdentitySet};
+use crate::index::FastBuildHasher;
 use crate::native::view::{NativeEntity, NativeView};
 use crate::report::{
     check::{Check, Finding},
@@ -73,14 +74,14 @@ crate::document::classified_arena_registry!(define_entity_projection);
 /// The records that annotation keys name outside `all_ids`: the records of
 /// the design and process arenas, built when a key first names an entity
 /// outside `all_ids`, and the records of the deltas of the evaluations and
-/// process states that have content, with the structural JSON value of each
+/// process states that have content, with the field-path matches of each
 /// delta record that an exactness key with field overrides names, or `None`
 /// where it could not be serialized.
 struct Unindexed<'ir> {
     ir: &'ir CadIr,
-    records: std::cell::OnceCell<BTreeSet<&'ir str>>,
-    ids: BTreeSet<(&'ir str, &'ir str)>,
-    projected: BTreeMap<(&'ir str, &'ir str), Option<serde_json::Value>>,
+    records: std::cell::OnceCell<HashSet<&'ir str, FastBuildHasher>>,
+    ids: HashMap<&'ir str, HashSet<&'ir str, FastBuildHasher>, FastBuildHasher>,
+    resolved: HashMap<(&'ir str, &'ir str), Option<Vec<bool>>, FastBuildHasher>,
 }
 
 impl<'ir> Unindexed<'ir> {
@@ -94,8 +95,8 @@ impl<'ir> Unindexed<'ir> {
         let mut unindexed = Self {
             ir,
             records: std::cell::OnceCell::new(),
-            ids: BTreeSet::new(),
-            projected: BTreeMap::new(),
+            ids: HashMap::default(),
+            resolved: HashMap::default(),
         };
         if !annotations
             .provenance
@@ -105,30 +106,75 @@ impl<'ir> Unindexed<'ir> {
         {
             return Ok(unindexed);
         }
-        unindexed.ids = crate::annotations::delta_records(ir);
+        unindexed.ids = crate::annotations::delta_records_map(ir);
         let wanted = annotations
             .exactness()
             .iter()
             .filter_map(|(key, note)| match key.target() {
                 AnnotationTarget::Delta { qualifier, record } if !note.fields().is_empty() => {
-                    Some((qualifier, record))
+                    Some(((qualifier, record), note))
                 }
                 _ => None,
             })
-            .collect::<BTreeSet<_>>();
-        for (qualifier, records) in crate::annotations::deltas(ir) {
-            for (record, value) in
-                records.project_records(ctx, |record| wanted.contains(&(qualifier, record)))
-            {
-                let value = match value {
-                    Ok(value) => Some(value),
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(_) => None,
+            .collect::<HashMap<_, _, FastBuildHasher>>();
+        if !wanted.is_empty() {
+            let delta_list: Vec<(&'ir str, &'ir crate::document::Topology)> =
+                crate::annotations::deltas(ir).collect();
+            let project_delta =
+                |c: &DecodeContext<'_>,
+                 qualifier: &'ir str,
+                 records: &'ir crate::document::Topology| {
+                    let mut entries = Vec::new();
+                    records.visit_projected_records(
+                        c,
+                        |record| wanted.contains_key(&(qualifier, record)),
+                        |record, value| {
+                            let matches = match value {
+                                Ok(value) => {
+                                    let note = wanted[&(qualifier, record)];
+                                    Some(
+                                        note.fields()
+                                            .keys()
+                                            .map(|path| field_path_resolves(&value, path.as_str()))
+                                            .collect::<Vec<bool>>(),
+                                    )
+                                }
+                                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                                Err(_) => None,
+                            };
+                            entries.push((record, matches));
+                            Ok(())
+                        },
+                    )?;
+                    Ok::<_, CodecError>(entries)
                 };
-                unindexed
-                    .projected
-                    .entry((qualifier, record))
-                    .or_insert(value);
+            let committed = if delta_list.len() >= 4 {
+                ctx.fork_prefix(
+                    cadmpeg_core::parallelism().min(4),
+                    &delta_list,
+                    |fork_ctx, &(qualifier, records)| {
+                        project_delta(fork_ctx, qualifier, records).ok()
+                    },
+                )
+            } else {
+                Vec::new()
+            };
+            let done = committed.len();
+            for ((qualifier, _), entries) in delta_list.iter().zip(committed) {
+                for (record, matches) in entries {
+                    unindexed
+                        .resolved
+                        .entry((*qualifier, record))
+                        .or_insert(matches);
+                }
+            }
+            for &(qualifier, records) in &delta_list[done..] {
+                for (record, matches) in project_delta(ctx, qualifier, records)? {
+                    unindexed
+                        .resolved
+                        .entry((qualifier, record))
+                        .or_insert(matches);
+                }
             }
         }
         Ok(unindexed)
@@ -142,12 +188,13 @@ impl<'ir> Unindexed<'ir> {
                 all_ids.contains(id)
                     || self
                         .records
-                        .get_or_init(|| crate::annotations::design_and_process_records(self.ir))
+                        .get_or_init(|| crate::annotations::design_and_process_records_set(self.ir))
                         .contains(id)
             }
-            AnnotationTarget::Delta { qualifier, record } => {
-                self.ids.contains(&(qualifier, record))
-            }
+            AnnotationTarget::Delta { qualifier, record } => self
+                .ids
+                .get(qualifier)
+                .is_some_and(|records| records.contains(record)),
         }
     }
 }
@@ -159,10 +206,12 @@ pub(super) fn check_annotations(
     all_ids: &dyn IdentitySet,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
+    let mut has_wanted = false;
     let mut wanted = BorrowedIdentities::build(|add| {
         for (key, note) in annotations.exactness() {
             if let (AnnotationTarget::Entity(id), false) = (key.target(), note.fields().is_empty())
             {
+                has_wanted = true;
                 add(
                     id,
                     Requested {
@@ -173,14 +222,16 @@ pub(super) fn check_annotations(
             }
         }
     });
-    view.for_each(|_, _, records| {
-        for record in records.records() {
-            if let Some(request) = wanted.get_mut(record.id()) {
-                request.candidate.get_or_insert(Candidate::Native(record));
+    if has_wanted {
+        view.for_each(|_, _, records| {
+            for record in records.records() {
+                if let Some(request) = wanted.get_mut(record.id()) {
+                    request.candidate.get_or_insert(Candidate::Native(record));
+                }
             }
-        }
-    });
-    entity_projection(ctx, view.ir, &mut wanted)?;
+        });
+        entity_projection(ctx, view.ir, &mut wanted)?;
+    }
     let mut unindexed = Unindexed::of(ctx, view.ir, annotations)?;
     for key in annotations.provenance.keys() {
         if !unindexed.resolves(key, all_ids) {
@@ -219,17 +270,10 @@ pub(super) fn check_annotations(
                 .get_mut(id)
                 .and_then(|request| request.candidate.take()),
             AnnotationTarget::Delta { qualifier, record } => unindexed
-                .projected
+                .resolved
                 .remove(&(qualifier, record))
                 .flatten()
-                .map(|value| {
-                    Candidate::Model(
-                        note.fields()
-                            .keys()
-                            .map(|path| field_path_resolves(&value, path.as_str()))
-                            .collect(),
-                    )
-                }),
+                .map(Candidate::Model),
         };
         let Some(candidate) = candidate else {
             super::record_finding(

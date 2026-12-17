@@ -189,7 +189,7 @@ fn a_timeline_is_one_ordered_container_of_the_root_scope() {
     let [position] = native.design_parameter_scopes.as_slice() else {
         panic!("one scope")
     };
-    assert_eq!(feature.id, crate::ids::neutral_feature_id(position));
+    assert_eq!(feature.id, crate::record_ids::neutral_feature_id(position));
     assert_eq!(
         feature
             .native_ref

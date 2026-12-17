@@ -338,3 +338,56 @@ fn dangling_transform_reference_reports_a_summary_and_a_tagged_loss() {
         Some("D1")
     );
 }
+
+#[test]
+fn graph_build_parallel_matches_serial() {
+    let mut directory = Vec::with_capacity(600);
+    for i in 0..600_u32 {
+        let seq = i * 2 + 1;
+        let mut entry = if i % 10 == 0 {
+            directory_target(seq, 124)
+        } else {
+            directory_target(seq, 116)
+        };
+        entry.transform = match i % 7 {
+            0 => i64::from(((i / 10) * 10) * 2 + 1),
+            1 if i >= 10 => i64::from((i - 1) * 2 + 1),
+            2 => 2,
+            3 => 9_999_999,
+            4 => 10_000_001,
+            _ => 0,
+        };
+        directory.push(entry);
+    }
+    // Introduce a 2-node transform cycle at entries 0 and 10 (sequences 1 and 21).
+    directory[0].transform = 21;
+    directory[10].transform = 1;
+
+    let parallel_graph = build(&directory);
+    let serial_index = crate::directory::seq_index(directory.iter());
+    let mut serial_graph = BTreeMap::new();
+    for entry in &directory {
+        serial_graph.insert(
+            entry.sequence,
+            super::build_entry_edges(entry, &serial_index),
+        );
+    }
+    for source in cyclic_transform_nodes(&serial_graph) {
+        if let Some(edge) = serial_graph.get_mut(&source).and_then(|edges| {
+            edges
+                .iter_mut()
+                .find(|edge| edge.origin == ReferenceOrigin::Directory(ReferenceKind::Transform))
+        }) {
+            if let Resolution::Resolved(seq) = edge.resolution {
+                edge.resolution = Resolution::Cyclic(seq);
+            }
+        }
+    }
+    assert_eq!(parallel_graph, serial_graph);
+    assert!(parallel_graph[&1]
+        .iter()
+        .any(|edge| matches!(edge.resolution, Resolution::Cyclic(21))));
+    assert!(parallel_graph[&21]
+        .iter()
+        .any(|edge| matches!(edge.resolution, Resolution::Cyclic(1))));
+}
