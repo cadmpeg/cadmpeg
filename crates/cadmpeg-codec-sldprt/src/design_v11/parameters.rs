@@ -82,7 +82,7 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
 use super::tree::Timeline;
 use crate::design_read::parameters::Parameter;
-use crate::history::literals::dimension_display;
+use crate::history::literals::{conic_rho_number, dimension_display};
 use crate::history::parameters::eval::exact_integer_f64;
 use crate::history::parameters::{
     expression_identifier_tokens, native_parameter_is_length, parse_native_parameter_literal,
@@ -1518,6 +1518,26 @@ impl Unvalued {
     }
 }
 
+/// A fillet dimension the operation bound as a real, whose text is the
+/// conic-ratio marker and a number in (0, 1). The marker is otherwise a
+/// radius display, so this reading replaces that length.
+fn conic_ratio(bound: Option<&ValueKind>, text: &str) -> Option<Reading> {
+    if bound != Some(&ValueKind::Quantity(Quantity::REAL)) {
+        return None;
+    }
+    let number = conic_rho_number(text)?;
+    Some(Reading {
+        kind: ValueKind::Quantity(Quantity::REAL),
+        expression: Expression::Neutral(Neutral(number_node(number, None)?)),
+        value: Some(ParameterValue::Number(FiniteReal::new(number)?)),
+        display: None,
+        origin: Origin::Records,
+        assumed: false,
+        decided: false,
+        unvalued: None,
+    })
+}
+
 /// The reading of `entry`. Keywords shows a length rounded to the document's
 /// length precision `places`, the number of decimal places its units table
 /// states (`docs/formats/sldprt.md`). A dimension in `readings.confirmed`
@@ -1590,6 +1610,9 @@ fn read(
         )
     });
     let bound = readings.bound.get(&entry.id);
+    if let Some(reading) = conic_ratio(bound, text) {
+        return reading;
+    }
     let count = bare
         .filter(|_| bound == Some(&ValueKind::Integer))
         .and_then(cadmpeg_core::convert::truncate_f64_to_u32)

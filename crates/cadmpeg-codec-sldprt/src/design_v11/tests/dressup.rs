@@ -5,7 +5,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::{GenerationRole, NameKind, NativeName, NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::dressup::{
-    Along, ChamferSize, FilletSet, FilletSize, RoundSide, StationAt,
+    Along, ChamferSize, ConicShape, FilletProfile, FilletSet, FilletSize, RoundSide, StationAt,
 };
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picked, Picks};
@@ -346,14 +346,22 @@ pub(super) fn named_natively(feature: &Feature, typed: &super::super::typed::Typ
 const FILLET: (&str, &str) = ("Fillet", "Fillet_c");
 const CHAMFER: (&str, &str) = ("Chamfer", "Chamfer_c");
 
-fn fillet_size(feature: &Feature) -> Option<&FilletSize> {
+fn fillet_section(feature: &Feature) -> &cadmpeg_ir::design::ops::dressup::FilletSection {
     let FeatureOperation::Fillet(fillet) = &feature.definition.operation else {
         panic!("expected fillet")
     };
     let [FilletSet::Edges { section, .. }] = fillet.sets.as_slice() else {
         panic!("expected one edge set")
     };
-    section.size.as_ref()
+    section
+}
+
+fn fillet_size(feature: &Feature) -> Option<&FilletSize> {
+    fillet_section(feature).size.as_ref()
+}
+
+fn fillet_profile(feature: &Feature) -> Option<&FilletProfile> {
+    fillet_section(feature).profile.as_ref()
 }
 
 fn chamfer_size(feature: &Feature) -> Option<&ChamferSize> {
@@ -410,13 +418,50 @@ fn a_fillet_whose_edges_are_not_stored_states_an_unread_selection() {
     );
 }
 
-/// A conic fillet lists its rho beside its radius.
+/// A dimension beside the radius, with no conic-ratio marker, stays unread.
 #[test]
 fn a_fillet_with_a_radius_and_other_dimensions_states_the_radius_alone() {
     let dimensions = [("D1", "2mm"), ("D3", "0.5")];
     dressed(FILLET, &dimensions, one_edge, |feature, id, typed| {
         let radius = FilletSize::Radius(Dimension::Parameter(id("D1")));
         assert_eq!(fillet_size(feature), Some(&radius));
+        assert_eq!(fillet_profile(feature), None);
+        assert!(unread(feature, typed).contains("a dimension that no operand holds"));
+    });
+}
+
+/// A fillet dimension whose text is the conic-ratio marker is the section rho.
+#[test]
+fn a_fillet_states_a_conic_ratio_beside_its_radius() {
+    let dimensions = [("D1", "2mm"), ("D3", "&lt;MOD-RHO&gt;0.5")];
+    dressed(FILLET, &dimensions, one_edge, |feature, id, typed| {
+        let radius = FilletSize::Radius(Dimension::Parameter(id("D1")));
+        assert_eq!(fillet_size(feature), Some(&radius));
+        let rho = FilletProfile::Conic(ConicShape::Rho {
+            rho: Some(Dimension::Parameter(id("D3"))),
+        });
+        assert_eq!(fillet_profile(feature), Some(&rho));
+        assert_eq!(
+            typed.bound.get(&id("D1")),
+            Some(&ValueKind::Quantity(Quantity::LENGTH))
+        );
+        assert_eq!(
+            typed.bound.get(&id("D3")),
+            Some(&ValueKind::Quantity(Quantity::REAL))
+        );
+        assert_eq!(feature.unstated, None);
+        assert!(noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_none());
+    });
+}
+
+/// A rho marker whose number is outside (0, 1) is not the conic ratio.
+#[test]
+fn a_fillet_rho_marker_outside_the_open_unit_interval_stays_unread() {
+    let dimensions = [("D1", "2mm"), ("D3", "&lt;MOD-RHO&gt;1.5")];
+    dressed(FILLET, &dimensions, one_edge, |feature, id, typed| {
+        let radius = FilletSize::Radius(Dimension::Parameter(id("D1")));
+        assert_eq!(fillet_size(feature), Some(&radius));
+        assert_eq!(fillet_profile(feature), None);
         assert!(unread(feature, typed).contains("a dimension that no operand holds"));
     });
 }

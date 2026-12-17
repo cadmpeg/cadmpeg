@@ -10,16 +10,16 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{
-    Along, BlendControls, Chamfer, ChamferSet, ChamferSize, Dome, Draft, DraftAngle, DraftSet,
-    Emboss, EmbossEffect, EmbossMapping, Fillet, FilletSection, FilletSet, FilletSize, RoundSide,
-    ShellFeature, StationAt, Stations, ValueStation,
+    Along, BlendControls, Chamfer, ChamferSet, ChamferSize, ConicShape, Dome, Draft, DraftAngle,
+    DraftSet, Emboss, EmbossEffect, EmbossMapping, Fillet, FilletProfile, FilletSection, FilletSet,
+    FilletSize, RoundSide, ShellFeature, StationAt, Stations, ValueStation,
 };
 use cadmpeg_ir::design::options::Thickness;
 use cadmpeg_ir::design::selection::{MemberOrder, OrderedSelection, Selection, SetSelection};
 use cadmpeg_ir::scalar::{Fraction, InteriorAngle, NonNegativeLength, PositiveLength, SlopeAngle};
 
 use super::super::read::selections::{Stored, StoredEdges};
-use super::sizes::{ANGLE, LENGTH};
+use super::sizes::{ANGLE, LENGTH, REAL};
 use super::{picks, Reader};
 use crate::history::project::modify::variable_fillet;
 use crate::resolved_features::drafts::DraftAnchor;
@@ -53,8 +53,9 @@ pub(super) fn fillet(mut reader: Reader<'_>) -> FeatureOperation {
         (Some(stored), _) if !stored.radii.is_empty() => variable_sets(&mut reader, stored),
         (stored, _) => {
             let edges = edges(&mut reader, stored.as_ref());
+            let profile = conic_profile(&mut reader);
             let size = radius(&mut reader);
-            vec![edge_set(edges, size)]
+            vec![edge_set(edges, size, profile)]
         }
     };
     FeatureOperation::Fillet(Box::new(Fillet {
@@ -81,12 +82,16 @@ fn edges<O: MemberOrder>(
         .unwrap_or_else(|| reader.unread_picks("the edges"))
 }
 
-fn edge_set(edges: OrderedSelection, size: Option<FilletSize>) -> FilletSet {
+fn edge_set(
+    edges: OrderedSelection,
+    size: Option<FilletSize>,
+    profile: Option<FilletProfile>,
+) -> FilletSet {
     FilletSet::Edges {
         edges,
         section: FilletSection {
             size,
-            profile: None,
+            profile,
             weight: None,
         },
         spine: None,
@@ -94,14 +99,19 @@ fn edge_set(edges: OrderedSelection, size: Option<FilletSize>) -> FilletSet {
     }
 }
 
-/// The radius of a fillet of one radius: its one dimension, or the first of
-/// several, of which the others are unread.
+/// The radius of a fillet of one radius: its one dimension, or `D1` among
+/// several. A dimension whose text is the conic ratio is not a radius.
 fn radius(reader: &mut Reader<'_>) -> Option<FilletSize> {
     let dimensions = reader.dimensions();
-    let name = match dimensions[..] {
+    let plain = dimensions
+        .iter()
+        .copied()
+        .filter(|name| conic_rho(reader, name).is_none())
+        .collect::<Vec<_>>();
+    let name = match plain[..] {
         [name] => Some(name),
         _ if variable_fillet(reader.record) => None,
-        _ => dimensions.iter().copied().find(|name| *name == "D1"),
+        _ => plain.iter().copied().find(|name| *name == "D1"),
     };
     let radius = name
         .and_then(|name| reader.named_size(name, &LENGTH, PositiveLength::new))
@@ -134,9 +144,28 @@ fn variable_sets(reader: &mut Reader<'_>, stored: &StoredEdges<'_>) -> Vec<Fille
                 chain_start: None,
             })
         });
-        edge_set(edges, size)
+        edge_set(edges, size, None)
     });
     sets.collect()
+}
+
+/// The conic ratio of a fillet of one radius: the dimension whose text is
+/// the radius marker and a number greater than 0 and less than 1.
+fn conic_profile(reader: &mut Reader<'_>) -> Option<FilletProfile> {
+    let name = reader
+        .dimensions()
+        .into_iter()
+        .find(|name| conic_rho(reader, name).is_some())?;
+    let rho = reader.bind(name, &REAL, Fraction::new(conic_rho(reader, name)?));
+    Some(FilletProfile::Conic(ConicShape::Rho { rho }))
+}
+
+fn conic_rho(reader: &Reader<'_>, name: &str) -> Option<f64> {
+    reader
+        .record
+        .parameters
+        .get(name)
+        .and_then(|text| crate::history::literals::conic_rho_number(text))
 }
 
 fn value_station(
