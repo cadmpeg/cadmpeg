@@ -467,6 +467,7 @@ fn consecutive_profiles_share_the_shifted_extent() {
                 function,
                 count,
                 false,
+                None,
                 profile_side,
                 Slot::Dim(0.007),
             ));
@@ -500,6 +501,36 @@ fn consecutive_profiles_share_the_shifted_extent() {
 }
 
 #[test]
+fn an_unread_profile_keeps_the_others_and_the_extent() {
+    for broken in [0, 1] {
+        let result = decode(crate::test_support::multi_profile_extent_document(
+            EXTRUDE,
+            2,
+            false,
+            Some(broken),
+            Slot::Empty,
+            Slot::Dim(0.007),
+        ));
+        let extrude = extrude_of(&result);
+        let Picks::Named(profiles) = &extrude.profile.picks else {
+            panic!("expected profiles");
+        };
+        assert_eq!(profiles.as_slice().len(), 1);
+        let Some(Span::Between { end, .. }) = &extrude.span else {
+            panic!("expected finite span");
+        };
+        assert!((mm(end) - 7.0).abs() < EPS_VALUE);
+        assert_eq!(
+            result.ir().design.features[0].unstated,
+            Some(cadmpeg_ir::topology::Unstated::Members)
+        );
+        assert!(codes(&result)
+            .iter()
+            .any(|code| code == "feature.extent-unread"));
+    }
+}
+
+#[test]
 fn duplicate_profile_or_missing_shifted_depth_stays_unresolved() {
     for function in [EXTRUDE, CUTOUT] {
         for (duplicate, depth) in [(true, Slot::Dim(0.007)), (false, Slot::Empty)] {
@@ -507,6 +538,7 @@ fn duplicate_profile_or_missing_shifted_depth_stays_unresolved() {
                 function,
                 2,
                 duplicate,
+                None,
                 Slot::Empty,
                 depth,
             ));

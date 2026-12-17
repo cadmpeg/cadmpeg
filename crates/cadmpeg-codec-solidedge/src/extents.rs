@@ -319,12 +319,16 @@ fn extrude(
     end: usize,
     cut: bool,
     profiles: &[SketchId],
+    stored: usize,
 ) -> Result<FeatureOperation, String> {
-    let shift = (profiles.len() - 1) * crate::sketches::LOFT_SECTION_STRIDE;
+    let shift = stored
+        .checked_sub(1)
+        .and_then(|count| count.checked_mul(crate::sketches::LOFT_SECTION_STRIDE))
+        .ok_or("the parameter offset overflows")?;
     let end = end
         .checked_add(shift)
         .ok_or("the parameter offset overflows")?;
-    if profiles.len() > 1 && slot(object, end, multi_profile_slots::PROFILE_SIDE)? != 0 {
+    if stored > 1 && slot(object, end, multi_profile_slots::PROFILE_SIDE)? != 0 {
         double_slot(
             cluster,
             types,
@@ -709,16 +713,30 @@ pub(crate) fn project(
             continue;
         };
         let id = feature_id(entry.object);
+        let mut unread = 0_usize;
         let read = match shape {
             Shape::Extrude { cut } => (|| {
                 let profiles = crate::sketches::extrusion_profiles(cluster, types, &object, end)?;
                 let sketches = profiles
                     .iter()
-                    .map(|profile| {
-                        crate::sketches::stated_sketch(ir, &id, *profile, "extrusion profile")
+                    .filter_map(|profile| {
+                        crate::sketches::stated_sketch(ir, &id, *profile, "extrusion").ok()
                     })
-                    .collect::<Result<Vec<_>, _>>()?;
-                let operation = extrude(cluster, types, &object, end, cut, &sketches)?;
+                    .collect::<Vec<_>>();
+                if sketches.is_empty() {
+                    return Err("no profile of the extrusion is a stated sketch".to_owned());
+                }
+                let operation =
+                    extrude(cluster, types, &object, end, cut, &sketches, profiles.len())?;
+                unread = profiles.len() - sketches.len();
+                if unread > 0 {
+                    losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                        "feature object {:#x}: {unread} of {} profiles do not read; the feature \
+                         states the others and leaves its members unstated",
+                        entry.object,
+                        profiles.len()
+                    )));
+                }
                 let (key_point, both) = match &operation {
                     FeatureOperation::Extrude(extrude) => match &extrude.span {
                         Some(Span::Between { end, .. }) => {
@@ -760,6 +778,9 @@ pub(crate) fn project(
             Ok(operation) => {
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
                     feature.definition.operation = operation;
+                    if unread > 0 {
+                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                    }
                 }
             }
             Err(reason) => losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
