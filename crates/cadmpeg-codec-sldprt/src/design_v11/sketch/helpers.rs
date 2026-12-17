@@ -42,9 +42,10 @@ pub(in crate::design_v11) struct BuiltLine {
 
 /// The state `0` curves of a sketch that repeat a state `1` curve record of
 /// the sketch that is no helper: the same geometry, end records, center
-/// record and construction flag. A curve that `keep` admits stays, as does
-/// a curve that a relation names other than a relation without a value that
-/// names the two curves. Those relations leave `constraints`.
+/// record and construction flag. A curve without end records, a full
+/// circle, repeats by its center record. A curve that `keep` admits stays,
+/// as does a curve that a relation names other than a relation without a
+/// value that names the two curves. Those relations leave `constraints`.
 pub(super) fn repeats(
     entities: &[&sketches::SketchEntity],
     outside_profile: &HashSet<SketchEntityId>,
@@ -57,7 +58,7 @@ pub(super) fn repeats(
         let id = dropped.id();
         if !outside_profile.contains(id)
             || keep(id)
-            || dropped.endpoint_refs.is_empty()
+            || (dropped.endpoint_refs.is_empty() && dropped.center_ref.is_none())
             || matches!(dropped.geometry.definition(), Geometry::Point { .. })
         {
             continue;
@@ -805,6 +806,50 @@ mod tests {
         assert_eq!(repeated[0].kept, entity_id("state-1"));
         kept.helper = Some(Helper::Stated);
         assert!(repeats(&[&dropped, &kept], &outside, |_| false, &mut Vec::new()).is_empty());
+    }
+
+    fn circle(key: &str, center: [f64; 2], radius: f64) -> read::SketchEntity {
+        let geometry = SketchGeometry::try_from(Geometry::Circle {
+            center: Point2::new(center[0], center[1]),
+            radius: Length::new(radius).unwrap(),
+        })
+        .unwrap();
+        read::SketchEntity::new(entity_id(key), sketch(), geometry)
+    }
+
+    /// A state `0` full circle, which has no end records, repeats a state
+    /// `1` full circle of the same center record and geometry; a circle of
+    /// another center record or radius, or one with no center record, does
+    /// not.
+    #[test]
+    fn a_state_zero_full_circle_repeats_by_its_center_record() {
+        let center = "synthetic:test:point#1".to_owned();
+        let mut dropped = circle("state-0", [5.0, 5.0], 10.0);
+        dropped.native_ref = Some("synthetic:test:record#1".to_owned());
+        dropped.center_ref = Some(center.clone());
+        let mut kept = circle("state-1", [5.0, 5.0], 10.0);
+        kept.native_ref = Some("synthetic:test:record#2".to_owned());
+        kept.center_ref = Some(center.clone());
+        let outside = std::collections::HashSet::from([entity_id("state-0")]);
+        let repeated = repeats(&[&dropped, &kept], &outside, |_| false, &mut Vec::new());
+        assert_eq!(repeated.len(), 1);
+        assert_eq!(repeated[0].kept, entity_id("state-1"));
+        assert_eq!(repeated[0].dropped, entity_id("state-0"));
+
+        let mut other_center = kept.clone();
+        other_center.center_ref = Some("synthetic:test:point#2".to_owned());
+        let mut other_radius = circle("state-1", [5.0, 5.0], 12.0);
+        other_radius.native_ref.clone_from(&kept.native_ref);
+        other_radius.center_ref = Some(center);
+        for kept in [&other_center, &other_radius] {
+            assert!(repeats(&[&dropped, kept], &outside, |_| false, &mut Vec::new()).is_empty());
+        }
+        let mut unanchored = dropped.clone();
+        unanchored.center_ref = None;
+        let mut unanchored_kept = kept.clone();
+        unanchored_kept.center_ref = None;
+        let entities = [&unanchored, &unanchored_kept];
+        assert!(repeats(&entities, &outside, |_| false, &mut Vec::new()).is_empty());
     }
 
     /// A helper point record that holds a role on a curve that stays stays
