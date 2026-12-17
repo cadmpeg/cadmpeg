@@ -2,6 +2,7 @@
 //! A `.brp` member that `Document.xml` names and the archive lacks is one
 //! loss; the shapes that are present still decode.
 
+use std::fmt::Write;
 use std::io::{Cursor, Read};
 
 use cadmpeg_core::decode::DecodeDepth;
@@ -16,10 +17,14 @@ fn document(files: &[(&str, &str)]) -> String {
     let mut declarations = String::new();
     let mut data = String::new();
     for (name, file) in files {
-        declarations.push_str(&format!(r#"<Object type="Part::Feature" name="{name}"/>"#));
-        data.push_str(&format!(
+        let _ = write!(
+            declarations,
+            r#"<Object type="Part::Feature" name="{name}"/>"#
+        );
+        let _ = write!(
+            data,
             r#"<Object name="{name}"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="{file}"/></Property></Properties></Object>"#
-        ));
+        );
     }
     let count = files.len();
     format!(
