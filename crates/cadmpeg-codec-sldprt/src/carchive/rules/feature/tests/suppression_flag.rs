@@ -127,3 +127,12 @@ fn eight_bytes_after_the_inputs_of_a_hole_block_from_12000_give_no_flag_of_the_b
         vec![(INNER, inner)]
     );
 }
+
+#[test]
+fn eight_zero_bytes_and_a_count_after_an_input_written_in_place_give_no_flag_of_the_block() {
+    let (bytes, inner, _) = outer_feature(&[0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0]);
+    assert_eq!(
+        walked_fields(&bytes, FOLDER, BEFORE_HOLE_INPUT_WORD),
+        vec![(INNER, inner)]
+    );
+}
