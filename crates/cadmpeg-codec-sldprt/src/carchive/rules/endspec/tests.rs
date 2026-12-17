@@ -3,7 +3,7 @@
 
 use super::endspec;
 use crate::carchive::reader::{Reader, Stop};
-use crate::test_support::carchive::declaration;
+use crate::test_support::carchive::{declaration, face_support_9000};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -53,15 +53,19 @@ fn a_through_end_without_a_display_object_writes_two_bytes() {
     assert_eq!(read_endspec(&bytes, 9000), (Ok(()), end));
 }
 
-/// An up-to-surface end with no face reference, then the short tail with `trailing` zero bytes
-/// after its flag word `flag`, then a `moFromEndSpec_c` declaration; returns the bytes and the
-/// offset of the declaration.
-fn surface_end(flag: u32, trailing: usize) -> (Vec<u8>, usize) {
+/// An up-to-surface end with `faces` face references (back-references with their support), then
+/// the short tail with `trailing` zero bytes after its flag word `flag`, then a `moFromEndSpec_c`
+/// declaration; returns the bytes and the offset of the declaration.
+fn surface_end(faces: u16, flag: u32, trailing: usize) -> (Vec<u8>, usize) {
     let mut bytes = head(4);
     bytes.extend([0, 0, 0, 0, 1]);
-    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend(faces.to_le_bytes());
+    for _ in 0..faces {
+        bytes.extend(5_u16.to_le_bytes());
+        bytes.extend(face_support_9000());
+    }
     bytes.extend(0xa0_u32.to_le_bytes());
-    bytes.extend(0x2b2b_2b2b_u32.to_le_bytes());
+    bytes.extend(0x2b_u32.to_le_bytes());
     bytes.extend([1, 0, 0]);
     bytes.extend(0.0438_f64.to_le_bytes());
     bytes.extend([0; 48]);
@@ -75,20 +79,33 @@ fn surface_end(flag: u32, trailing: usize) -> (Vec<u8>, usize) {
 
 #[test]
 fn a_9000_up_to_surface_end_reads_its_short_tail_to_the_from_end_specification() {
-    for flag in [0, 1] {
-        let (bytes, end) = surface_end(flag, 4);
-        assert_eq!(read_endspec(&bytes, 9000), (Ok(()), end), "flag {flag}");
+    for faces in [0, 1, 2] {
+        for flag in [0, 1] {
+            let (bytes, end) = surface_end(faces, flag, 4);
+            assert_eq!(
+                read_endspec(&bytes, 9000),
+                (Ok(()), end),
+                "{faces} faces, flag {flag}"
+            );
+        }
     }
 }
 
 #[test]
-fn a_short_tail_needs_its_version_flag_and_four_zero_bytes() {
-    for (version, flag, trailing) in [(10000, 1, 4), (9000, 2, 4), (9000, 1, 3), (9000, 1, 8)] {
-        let (bytes, _) = surface_end(flag, trailing);
-        let (result, _) = read_endspec(&bytes, version);
+fn a_9000_short_tail_with_another_flag_or_zero_run_is_refused() {
+    for (flag, trailing) in [(2, 4), (1, 3), (1, 5), (1, 8)] {
+        let (bytes, _) = surface_end(1, flag, trailing);
+        let (result, _) = read_endspec(&bytes, 9000);
         assert!(
             matches!(result, Err(Stop::Bad(_))),
-            "{version} {flag} {trailing}: {result:?}"
+            "{flag} {trailing}: {result:?}"
         );
     }
+}
+
+#[test]
+fn a_later_up_to_surface_end_does_not_take_the_short_tail() {
+    let (bytes, end) = surface_end(0, 1, 4);
+    let (_, at) = read_endspec(&bytes, 10000);
+    assert_ne!(at, end);
 }

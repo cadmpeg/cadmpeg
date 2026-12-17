@@ -101,15 +101,6 @@ fn sketch_favourite(r: &Reader<'_>) -> bool {
     before_named_string(r) && r.open.iter().any(|(class, _)| &**class == "sgSketch")
 }
 
-/// Whether a zero flag word, 36 zero bytes, a u32 and a drafted extrusion block (its lead and an
-/// object in its pointer slot) follow at the reader.
-fn drafted_block_follows(r: &Reader<'_>) -> bool {
-    let block = r.p + drafted_lead::BLOCK_LEAD;
-    r.zeros(r.p, drafted_lead::WORD)
-        && r.eq(block, &drafted_lead::BLOCK_LEAD_VALUE)
-        && objat(r, block + extrusion_block::POINTER_SLOT)
-}
-
 /// `moFavoriteHandle_c`.
 pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     if let Some(handle) = short_favhandle(r)? {
@@ -196,9 +187,15 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
             return Ok(list(s));
         }
     }
-    if version == EXTRUSION_OVERLAP_VERSION && drafted_block_follows(r) {
-        // A zero flag word, 36 zero bytes and a u32 before a drafted extrusion block.
-        r.skip(drafted_lead::BLOCK_LEAD);
+    let block = r.p + drafted_lead::BLOCK_LEAD;
+    if version == EXTRUSION_OVERLAP_VERSION
+        && r.zeros(r.p, drafted_lead::WORD)
+        && r.eq(block, &drafted_lead::BLOCK_LEAD_VALUE)
+        && objat(r, block + extrusion_block::POINTER_SLOT)
+    {
+        // A zero flag word, 36 zero bytes and a u32 before a drafted extrusion block whose
+        // pointer slot holds an object.
+        r.p = block;
         return Ok(list(s));
     }
     if fill_rings_at(r, r.p) {

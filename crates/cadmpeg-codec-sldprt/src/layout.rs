@@ -16,8 +16,6 @@ pub(crate) mod hole_wizard_data_header {
     pub(crate) const ZERO: usize = 4;
     /// Stated value of `zero` (`u16`). Spec §Extrusion feature objects.
     pub(crate) const ZERO_VALUE: u16 = 0x0000;
-    /// Offset of `depth` (`f64`, little-endian). Spec §Extrusion feature objects.
-    pub(crate) const DEPTH: usize = 6;
     /// Offset of `one` (`u32`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const ONE: usize = 14;
     /// Stated value of `one` (`u32`). Spec §Extrusion feature objects.
@@ -50,6 +48,8 @@ pub(crate) mod hole_wizard_second_data_form {
     pub(crate) const SEPARATOR: usize = 32;
     /// Stated value of `separator` (`u32`). Spec §Extrusion feature objects.
     pub(crate) const SEPARATOR_VALUE: u32 = 0x0000_0000;
+    /// Offset of `first_identifier` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FIRST_IDENTIFIER: usize = 36;
     /// Offset of `depth` (`f64`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const DEPTH: usize = 44;
     /// Stated value of `depth` (`f64`). Spec §Extrusion feature objects.
@@ -5731,6 +5731,20 @@ pub(crate) mod extrusion_drafted_second_slot_tail {
     pub(crate) const LEN: usize = 28;
     /// Offset of `flag` (`u32`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const FLAG: usize = 20;
+    /// Stated value of `flag` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const FLAG_VALUE: u32 = 0x0000_0001;
     /// Offset of `trailing_zeros` (`bytes[4]`). Spec §Extrusion feature objects.
     pub(crate) const TRAILING_ZEROS: usize = 24;
+}
+
+/// Byte offsets for the `hole_wizard_face_form_lead` record.
+///
+/// Spec §Extrusion feature objects. Record length 4 B.
+///
+/// ```text
+/// The u32 before the face reference of a Hole Wizard data record's face form.
+/// ```
+pub(crate) mod hole_wizard_face_form_lead {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 4;
 }

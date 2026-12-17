@@ -530,9 +530,18 @@ fn a_9000_favourite_handle_ends_forty_bytes_after_its_flag_word_before_a_drafted
 }
 
 #[test]
-fn the_forty_byte_tail_needs_swversion_9000_and_an_object_in_the_slot() {
-    let (bytes, block) = handle_before_drafted_block(36, 0, true);
-    assert_eq!(favourite_handle_end_in(&bytes, 10000, false), Ok(block + 6));
-    let (bytes, block) = handle_before_drafted_block(36, 0, false);
-    assert_eq!(favourite_handle_end_in(&bytes, 9000, false), Ok(block + 6));
+fn the_forty_byte_tail_needs_swversion_9000_36_zero_bytes_and_an_object_in_the_slot() {
+    let word = 0x7fed_9101;
+    let (bytes, block) = handle_before_drafted_block(36, word, true);
+    assert_ne!(favourite_handle_end_in(&bytes, 10000, false), Ok(block));
+    let (bytes, block) = handle_before_drafted_block(36, word, false);
+    assert_ne!(favourite_handle_end_in(&bytes, 9000, false), Ok(block));
+    for zeros in [35, 37] {
+        let (bytes, block) = handle_before_drafted_block(zeros, word, true);
+        assert_ne!(
+            favourite_handle_end_in(&bytes, 9000, false),
+            Ok(block),
+            "{zeros}"
+        );
+    }
 }

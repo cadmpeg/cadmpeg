@@ -16,6 +16,25 @@ pub(crate) fn declaration(name: &str) -> Vec<u8> {
     bytes
 }
 
+/// The in-context support of a face reference in a file of `swVersion` 9000: the u16 gap, the
+/// two-sentinel face form of the handle block, twelve zero bytes, the face's box and a count of no
+/// bodies.
+pub(crate) fn face_support_9000() -> Vec<u8> {
+    let mut bytes = vec![0, 0];
+    bytes.extend([0; 4]);
+    bytes.extend(0x65_u32.to_le_bytes());
+    bytes.extend([0; 12]);
+    bytes.extend([0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
+    bytes.extend([0; 4]);
+    bytes.extend(9000_u32.to_le_bytes());
+    bytes.extend([0; 12]);
+    for value in [-1.0_f64, 1.0, 1.0, -1.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(0_u32.to_le_bytes());
+    bytes
+}
+
 fn tag(index: u16) -> [u8; 2] {
     (0x8000 | index).to_le_bytes()
 }

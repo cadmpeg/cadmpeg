@@ -2,6 +2,7 @@
 //! face (its face reference block).
 
 use super::super::reader::{bad, Reader, Res, V};
+use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
     f64s, flag_run_end, is76, isblob, isclass, isver, list, objat, two_handle_at, ver_or, FFFEFF,
     M12345, SURFACE_BODY_HANDLE_REACH, TWO_HANDLE_RUN,
@@ -352,9 +353,31 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
                 sketch::support(r, 1)?;
             }
         }
-        if ver_or(r, 0) == SURFACE_TAIL_SHORT_VERSION && surface_tail_short_at(r)? {
+        let at = r.p;
+        if ver_or(r, 0) == EXTRUSION_OVERLAP_VERSION
+            && r.eq(
+                at + surface_tail_short::LEAD,
+                &surface_tail_short::LEAD_VALUE,
+            )
+        {
             // The target's two identifiers and the 67-byte remainder of the extrusion's block,
             // up to the from-end specification.
+            let tail = r
+                .pf64(at + surface_tail_short::SURFACE_OFFSET)
+                .is_ok_and(f64::is_finite)
+                && r.zeros(
+                    at + surface_tail_short::ZEROS,
+                    surface_tail_short::FLAG - surface_tail_short::ZEROS,
+                )
+                && matches!(r.pu32(at + surface_tail_short::FLAG), Ok(0 | 1))
+                && r.zeros(
+                    at + surface_tail_short::TRAILING_ZEROS,
+                    surface_tail_short::LEN - surface_tail_short::TRAILING_ZEROS,
+                )
+                && isclass(r, at + surface_tail_short::LEN, &["moFromEndSpec_c"])?;
+            if !tail {
+                return Err(bad(format!("up-to-surface short tail at +{at}")));
+            }
             r.skip(surface_tail_short::LEN);
             return Ok(list(vec![V::from("up-to-surface"), V::from(n)]));
         }
@@ -436,32 +459,6 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
 
 /// The bytes of a point: three f64.
 const POINT_BYTES: usize = 24;
-
-/// The `swVersion` whose up-to-surface end writes [`surface_tail_short`] after its faces.
-const SURFACE_TAIL_SHORT_VERSION: u32 = 9000;
-
-/// Whether an up-to-surface end's short tail stands at the reader: two little-endian u32
-/// identifiers, `01 00 00`, an f64, 48 zero bytes, u32 `0` or `1` and four zero bytes, then a
-/// `moFromEndSpec_c` object.
-fn surface_tail_short_at(r: &Reader<'_>) -> Res<bool> {
-    let at = r.p;
-    Ok(r.eq(
-        at + surface_tail_short::LEAD,
-        &surface_tail_short::LEAD_VALUE,
-    ) && r
-        .pf64(at + surface_tail_short::SURFACE_OFFSET)
-        .is_ok_and(f64::is_finite)
-        && r.zeros(
-            at + surface_tail_short::ZEROS,
-            surface_tail_short::FLAG - surface_tail_short::ZEROS,
-        )
-        && matches!(r.pu32(at + surface_tail_short::FLAG), Ok(0 | 1))
-        && r.zeros(
-            at + surface_tail_short::TRAILING_ZEROS,
-            surface_tail_short::LEN - surface_tail_short::TRAILING_ZEROS,
-        )
-        && isclass(r, at + surface_tail_short::LEN, &["moFromEndSpec_c"])?)
-}
 
 /// The most zero bytes an up-to-surface end writes in place of its tail.
 const UP_TO_SURFACE_ZEROS: usize = 64;

@@ -26,8 +26,11 @@ const SHORT_BLOCK_LEAD: usize = 4;
 /// older files, then none.
 const SHORT_BLOCK_LEADS: [usize; 2] = [SHORT_BLOCK_LEAD, 0];
 
+/// The first `swVersion` whose drafted block can end with the compact tail.
+const COMPACT_TAIL_SINCE: u32 = 10000;
+
 pub(super) fn drafted_tail_len(reader: &Reader<'_>) -> Res<Option<usize>> {
-    if ver_or(reader, 99999) == 10000
+    if ver_or(reader, 99999) >= COMPACT_TAIL_SINCE
         && reader.zeros(
             reader.p + compact_drafted_tail::LEADING_ZEROS,
             compact_drafted_tail::FLAG,
@@ -83,27 +86,23 @@ pub(super) fn drafted_block(reader: &mut Reader<'_>) -> Res<()> {
 pub(crate) const EXTRUSION_OVERLAP_VERSION: u32 = 9000;
 
 /// The length of a drafted block's bytes after a second display object, which stands in the two
-/// bytes after the pointer slot, when a `moFromEndSpec_c` object follows them: the compact tail, or
-/// in files of `swVersion` 9000 its form with four trailing zero bytes.
+/// bytes after the pointer slot, in a file of `swVersion` 9000: twenty zero bytes, u32 `1` and four
+/// zero bytes before a `moFromEndSpec_c` object. Later files end the block with the compact tail.
 pub(super) fn second_slot_tail_len(reader: &Reader<'_>) -> Res<Option<usize>> {
-    let (flag, trailing, len) = if ver_or(reader, 99999) == EXTRUSION_OVERLAP_VERSION {
-        (
-            second_slot_tail::FLAG,
-            second_slot_tail::TRAILING_ZEROS,
-            second_slot_tail::LEN,
+    Ok((ver_or(reader, 99999) == EXTRUSION_OVERLAP_VERSION
+        && reader.zeros(reader.p, second_slot_tail::FLAG)
+        && reader.pu32(reader.p + second_slot_tail::FLAG).ok()
+            == Some(second_slot_tail::FLAG_VALUE)
+        && reader.zeros(
+            reader.p + second_slot_tail::TRAILING_ZEROS,
+            second_slot_tail::LEN - second_slot_tail::TRAILING_ZEROS,
         )
-    } else {
-        (
-            compact_drafted_tail::FLAG,
-            compact_drafted_tail::TRAILING_ZEROS,
-            compact_drafted_tail::LEN,
-        )
-    };
-    Ok((reader.zeros(reader.p, flag)
-        && reader.pu32(reader.p + flag).ok() == Some(compact_drafted_tail::FLAG_VALUE)
-        && reader.zeros(reader.p + trailing, len - trailing)
-        && isclass(reader, reader.p + len, &["moFromEndSpec_c"])?)
-    .then_some(len))
+        && isclass(
+            reader,
+            reader.p + second_slot_tail::LEN,
+            &["moFromEndSpec_c"],
+        )?)
+    .then_some(second_slot_tail::LEN))
 }
 
 pub(super) fn face_block_start(reader: &Reader<'_>) -> Res<Option<usize>> {

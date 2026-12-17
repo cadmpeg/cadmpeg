@@ -20821,3 +20821,20 @@ offset = 24
 type = "bytes[4]"
 source = "spec"
 anchor = "20 zero bytes, a little-endian u32 flag `1`, and four zero bytes"
+
+[[record]]
+name = "hole_wizard_face_form_lead"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "the face form follows the mark record in place of the data header"
+size = 4
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/hole_data.rs"
+note = "The u32 before the face reference of a Hole Wizard data record's face form."
+
+[[record.field]]
+name = "flag"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "a little-endian u32 (`0` or `1`), a `moSingleFaceRef_w` object and its in-context support"

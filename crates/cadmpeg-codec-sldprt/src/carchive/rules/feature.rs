@@ -7735,9 +7735,7 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
         reader.p = at;
     }
     reader.ptr(Some(PMARK))?;
-    if hole_data::face_form_at(reader)? {
-        hole_data::read_face_form(reader)?;
-    } else {
+    if !hole_data::read_face_form(reader)? {
         hole_data::read_header(reader)?;
     }
     reader.cstring()?;

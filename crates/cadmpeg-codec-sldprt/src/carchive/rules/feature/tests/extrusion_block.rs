@@ -173,10 +173,10 @@ fn a_compact_drafted_tail_requires_its_version_and_start_specification() {
     bytes.extend(1_u32.to_le_bytes());
     bytes.extend([0; 8]);
     bytes.extend(declaration("moFromEndSpec_c"));
-    assert_eq!(tail_len(&bytes, 10000), Ok(Some(32)));
-    for version in [9000, 11000, 16000] {
-        assert_eq!(tail_len(&bytes, version), Ok(None));
+    for version in [10000, 11000, 16000, 19000] {
+        assert_eq!(tail_len(&bytes, version), Ok(Some(32)), "{version}");
     }
+    assert_eq!(tail_len(&bytes, 9000), Ok(None));
     for at in [0, 20, 24] {
         let mut invalid = bytes.clone();
         invalid[at] = 2;
@@ -204,31 +204,32 @@ fn second_slot_tail(trailing: usize, flag: u32, next: &str) -> Vec<u8> {
 }
 
 #[test]
-fn a_tail_after_a_second_display_object_is_the_compact_tail_or_its_9000_form() {
-    let from_end = "moFromEndSpec_c";
+fn a_9000_tail_after_a_second_display_object_has_four_trailing_zero_bytes() {
     assert_eq!(
-        slot_tail_len(&second_slot_tail(4, 1, from_end), 9000),
+        slot_tail_len(&second_slot_tail(4, 1, "moFromEndSpec_c"), 9000),
         Ok(Some(28))
     );
-    for version in [10000, 15000, 19000] {
-        assert_eq!(
-            slot_tail_len(&second_slot_tail(8, 1, from_end), version),
-            Ok(Some(32))
-        );
-    }
 }
 
 #[test]
-fn a_second_slot_tail_needs_its_length_flag_and_start_specification() {
+fn a_second_slot_tail_needs_swversion_9000_its_flag_and_start_specification() {
     let from_end = "moFromEndSpec_c";
-    assert_eq!(
-        slot_tail_len(&second_slot_tail(8, 1, from_end), 9000),
-        Ok(None)
-    );
-    assert_eq!(
-        slot_tail_len(&second_slot_tail(4, 1, from_end), 15000),
-        Ok(None)
-    );
+    for trailing in [3, 5, 8] {
+        assert_eq!(
+            slot_tail_len(&second_slot_tail(trailing, 1, from_end), 9000),
+            Ok(None),
+            "{trailing}"
+        );
+    }
+    for version in [10000, 15000, 19000] {
+        for trailing in [4, 8] {
+            assert_eq!(
+                slot_tail_len(&second_slot_tail(trailing, 1, from_end), version),
+                Ok(None),
+                "{version} {trailing}"
+            );
+        }
+    }
     assert_eq!(
         slot_tail_len(&second_slot_tail(4, 0, from_end), 9000),
         Ok(None)
@@ -238,6 +239,6 @@ fn a_second_slot_tail_needs_its_length_flag_and_start_specification() {
         Ok(None)
     );
     let mut one_slot = vec![0; 2];
-    one_slot.extend(second_slot_tail(8, 1, from_end));
-    assert_eq!(slot_tail_len(&one_slot, 15000), Ok(None));
+    one_slot.extend(second_slot_tail(4, 1, from_end));
+    assert_eq!(slot_tail_len(&one_slot, 9000), Ok(None));
 }

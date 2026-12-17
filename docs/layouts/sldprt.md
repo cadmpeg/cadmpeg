@@ -6288,6 +6288,19 @@ Parsed by:
 | 20 | 4 | `flag` | `u32` | little | spec | 20 zero bytes, a little-endian u32 flag `1`, and four zero bytes · value `1` |
 | 24 | 4 | `trailing_zeros` | `bytes[4]` | little | spec | 20 zero bytes, a little-endian u32 flag `1`, and four zero bytes |
 
+## `hole_wizard_face_form_lead`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 4 B
+
+The u32 before the face reference of a Hole Wizard data record's face form.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/hole_data.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `flag` | `u32` | little | spec | a little-endian u32 (`0` or `1`), a `moSingleFaceRef_w` object and its in-context support |
+
 ## Not tabulated
 
 | Area | Spec | Reason |
