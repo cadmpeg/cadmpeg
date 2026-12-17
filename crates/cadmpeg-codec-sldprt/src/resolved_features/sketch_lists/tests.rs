@@ -1218,6 +1218,99 @@ fn a_spline_ends_where_de_boor_evaluates_its_domain_ends() {
     assert!((start[0] - 0.5).abs() <= EPS_TEST && (start[1] - 1.0).abs() <= EPS_TEST);
 }
 
+/// De Boor's algorithm divides by the length of a knot interval; knots out
+/// of order give an empty interval there and no point, as does a pole that
+/// is not finite.
+#[test]
+fn a_spline_point_needs_ordered_knots_and_finite_poles() {
+    let poles = [[0.0, 0.0], [1.0, 2.0], [3.0, 2.0], [4.0, 0.0]];
+    assert_eq!(
+        spline_end(2, &[0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0], &poles, false),
+        None
+    );
+    let infinite = [[0.0, 0.0], [f64::INFINITY, 2.0], [3.0, 2.0], [4.0, 0.0]];
+    let knots = [0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0];
+    assert_eq!(spline_end(2, &knots, &infinite, false), None);
+    assert_eq!(spline_point(2, &knots, &infinite, 0.25), None);
+}
+
+/// `docs/formats/sldprt.md` §2.3: the spline passes through each fit point.
+/// The quadratic Bézier curve of [`spline_sample`] (control points (0, 0),
+/// (0.01, 0.02) and (0.02, 0) m) is (0.02 t, 0.04 t (1 - t)) m: de Boor's
+/// algorithm gives its apex (0.01, 0.01) at t = 0.5 and (0.006, 0.0084) at
+/// t = 0.3. A middle fit point record at the latter reads; one 2 mm above
+/// the apex lies 2 mm from the curve, the apex being its closest point, and
+/// the record gives no curve.
+#[test]
+fn a_spline_whose_interior_fit_point_lies_off_the_curve_conflicts() {
+    let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    let poles = [[0.0, 0.0], [0.01, 0.02], [0.02, 0.0]];
+    let apex = spline_point(2, &knots, &poles, 0.5).expect("the apex evaluates");
+    assert!((apex[0] - 0.01).abs() <= EPS_TEST && (apex[1] - 0.01).abs() <= EPS_TEST);
+    let off = span_distance(2, &knots, &poles, 2, [0.01, 0.012]).expect("the span evaluates");
+    assert!((off - 0.002).abs() <= EPS_TEST);
+    assert_eq!(
+        passes_near(2, &knots, &poles, [0.01, 0.012], 0.002 + EPS_TEST),
+        Some(true)
+    );
+    assert_eq!(
+        passes_near(2, &knots, &poles, [0.01, 0.012], EPS_SPLINE_END_M),
+        Some(false)
+    );
+
+    let (mut payload, points, record) = spline_sample(&knots, 0);
+    let [u, v] = [points[1] + 64 + 2, points[1] + 64 + 2 + 8];
+    payload[u..u + 8].copy_from_slice(&0.006f64.to_le_bytes());
+    payload[v..v + 8].copy_from_slice(&0.0084f64.to_le_bytes());
+    assert!(matches!(
+        read(&payload, record, &millimetres),
+        Some(Ok(ListedEntity { .. }))
+    ));
+    payload[u..u + 8].copy_from_slice(&0.01f64.to_le_bytes());
+    payload[v..v + 8].copy_from_slice(&0.012f64.to_le_bytes());
+    assert!(spline_conflict(&payload, record).contains("passes off a fit point"));
+}
+
+/// `docs/formats/sldprt.md` §2.3: a record of curve type `1` whose u16 `0`
+/// and u16 `0xffff` precede a `cptsSplineList_c` is a spline. With the knot
+/// and control point fields of curve type `2` after its list it reads as
+/// that curve; with the zero run in their place it gives no curve, and the
+/// record charges as an unread spline. Curve type `1` with another class
+/// after its u16 `0xffff` states no spline.
+#[test]
+fn a_curve_type_one_record_with_a_spline_list_is_a_spline() {
+    let (mut payload, points, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 0);
+    let fields = record + CURRENT_FIELDS;
+    payload[fields + SENSE..fields + SENSE + 4].copy_from_slice(&1i32.to_le_bytes());
+    payload[fields + SPLINE_LIST_MARK..fields + SPLINE_LIST_MARK + 2]
+        .copy_from_slice(&TYPE_ONE_SPLINE_MARK.to_le_bytes());
+    let entity = read(&payload, record, &millimetres)
+        .expect("listed record")
+        .expect("the type-1 spline reads");
+    assert_eq!(entity.endpoints, Some([points[0], points[2]]));
+    assert!(matches!(
+        entity.geometry.definition(),
+        SketchGeometryDefinition::Nurbs { .. }
+    ));
+
+    let nine = record + FIRST_FIT_INDEX - 2 + 3 * 12 + 8 + 16 + 8;
+    assert_eq!(payload[nine], 9);
+    payload[nine] = 0;
+    assert!(spline_conflict(&payload, record).contains("u32 9"));
+    let lists = SketchRecordLists::new(&payload);
+    assert!(matches!(
+        unchecked_record_conflict(&payload, &lists, record),
+        Some(ChordConflict::SplineUnread(_))
+    ));
+
+    let name = fields + SPLINE_POINT_LIST + 6;
+    payload[name..name + 16].copy_from_slice(b"moOtherObject_c_");
+    assert_eq!(
+        read(&payload, record, &millimetres),
+        Some(Err(ChordConflict::Ellipse))
+    );
+}
+
 fn helper(payload: &[u8], offset: usize) -> Option<Helper> {
     helper_record(payload, &SketchRecordLists::new(payload), offset, None)
 }

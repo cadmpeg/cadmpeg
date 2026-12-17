@@ -2,10 +2,15 @@
 
 use super::component_paths::{component_feature_precedes, is_profile_feature_object};
 use super::scalars::FeatureObjectNames;
-use super::selections::{component_child_prefix_at, component_profile_record_at};
+use super::selections::{
+    component_child_prefix_at, component_profile_placed_record_at, component_profile_record_at,
+};
 use super::sweeps::read::{class_body, wire_contact_end};
 use crate::classification::{native_object_class, NativeClassKind};
-use crate::layout::{loft_section_tail as tail, sweep_component_suffix as suffix};
+use crate::layout::{
+    component_profile_source_placements as placement, loft_section_short_tail as short_tail,
+    loft_section_tail as tail, sweep_component_suffix as suffix,
+};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
 use cadmpeg_core::decode::View;
 use std::collections::HashSet;
@@ -21,24 +26,44 @@ struct Operands {
     sections: Vec<u32>,
     /// The guide-curve count, or why the guide curves do not read.
     guides: Result<usize, &'static str>,
+    /// Whether a section reads through the short source placement or the
+    /// short section tail.
+    short_form: bool,
 }
 
 /// A `moGeneralCurveRef_w` that holds a `moCompProfile_c`: the referenced
-/// source ID and the offset after the operand.
-fn section_at(payload: &[u8], offset: usize) -> Option<(u32, usize)> {
+/// source ID, the offset after the operand, and whether the operand reads
+/// through the short source placement or the short section tail.
+fn section_at(payload: &[u8], offset: usize) -> Option<(u32, usize, bool)> {
     let child = class_body(payload, offset, "moGeneralCurveRef_w")?;
     let prefix = class_body(payload, child, "moCompProfile_c")?;
-    let (source, record_end) = component_profile_record_at(payload, prefix)?;
-    let suffix_start = record_end.checked_add(tail::LEN)?;
+    let (source, record_end, at) = component_profile_placed_record_at(payload, prefix)?;
+    let (suffix_start, short_tail) = section_tail_end(payload, record_end)?;
     let end = suffix_start.checked_add(suffix::LEN)?;
-    let frame = payload.get(record_end..suffix_start)?;
     let closing = payload.get(suffix_start..end)?;
-    (frame[tail::ZEROS..tail::UNIT] == tail::ZEROS_VALUE
-        && View::f64_le_at(frame, tail::UNIT)? == 1.0
-        && frame[tail::BODY_FLAG] == tail::BODY_FLAG_VALUE
-        && closing[suffix::SENTINEL..suffix::ZEROS] == suffix::SENTINEL_VALUE
+    (closing[suffix::SENTINEL..suffix::ZEROS] == suffix::SENTINEL_VALUE
         && closing[suffix::ZEROS..] == suffix::ZEROS_VALUE)
-        .then_some((source, end))
+        .then_some((source, end, short_tail || at == placement::SHORT_SOURCE))
+}
+
+/// The end of the loft section tail at `start`, and whether the tail is the
+/// short one.
+fn section_tail_end(payload: &[u8], start: usize) -> Option<(usize, bool)> {
+    let long = || {
+        let frame = payload.get(start..start.checked_add(tail::LEN)?)?;
+        (frame[tail::ZEROS..tail::UNIT] == tail::ZEROS_VALUE
+            && View::f64_le_at(frame, tail::UNIT)? == 1.0
+            && frame[tail::BODY_FLAG] == tail::BODY_FLAG_VALUE)
+            .then_some((start + tail::LEN, false))
+    };
+    let short = || {
+        let frame = payload.get(start..start.checked_add(short_tail::LEN)?)?;
+        (frame[short_tail::ZEROS..short_tail::UNIT] == short_tail::ZEROS_VALUE
+            && View::f64_le_at(frame, short_tail::UNIT)? == 1.0
+            && frame[short_tail::BODY_FLAG] == short_tail::BODY_FLAG_VALUE)
+            .then_some((start + short_tail::LEN, true))
+    };
+    long().or_else(short)
 }
 
 /// A guide curve: a `moWireContact_c` followed by a `moGeneralCurveRef_w`
@@ -131,15 +156,18 @@ fn operands_at(
         return None;
     }
     let mut sections = Vec::new();
+    let mut short_form = false;
     let mut cursor = first;
     for _ in 0..count {
-        let (source, next) = section_at(payload, cursor)?;
+        let (source, next, short) = section_at(payload, cursor)?;
         sections.push(source);
+        short_form |= short;
         cursor = next;
     }
     Some(Operands {
         sections,
         guides: guide_count(payload, cursor).ok_or("its guide-curve records are unreadable"),
+        short_form,
     })
 }
 
@@ -233,6 +261,7 @@ fn consensus(
     Ok(Operands {
         sections: first.sections,
         guides,
+        short_form: votes.iter().flatten().any(|reading| reading.short_form),
     })
 }
 
@@ -275,6 +304,9 @@ pub(crate) struct LoftOperands {
     pub(crate) sections: Result<Vec<Result<String, String>>, String>,
     /// The guide-curve count, or why the guide curves do not read.
     pub(crate) guides: Result<usize, &'static str>,
+    /// Whether a section reads through the short source placement or the
+    /// short section tail.
+    pub(crate) short_form: bool,
 }
 
 /// The operands of the loft `record` that every lane that holds it stores.
@@ -293,6 +325,7 @@ pub(crate) fn operands(
             return Some(LoftOperands {
                 sections: Err(reason.to_owned()),
                 guides: Err(reason),
+                short_form: false,
             })
         }
     };
@@ -304,6 +337,7 @@ pub(crate) fn operands(
     Some(LoftOperands {
         sections: Ok(sections),
         guides: operands.guides,
+        short_form: operands.short_form,
     })
 }
 

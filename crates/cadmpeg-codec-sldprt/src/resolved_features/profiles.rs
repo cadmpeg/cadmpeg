@@ -47,7 +47,8 @@ use super::relation_loci::same_dimension_length;
 use super::scalars::FeatureObjectNames;
 use super::sketch_lists::{
     construction_record, external_record, helper_record, listed_entity, off_chord_arc,
-    unchecked_record_conflict, ChordConflict, FramedCurve, ListedEntity, SketchRecordLists,
+    point_coordinates, unchecked_record_conflict, ChordConflict, FramedCurve, ListedEntity,
+    SketchRecordLists,
 };
 use super::sketch_projection::is_profile_stream_sketch;
 use super::stream_readings::{
@@ -81,6 +82,7 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::AnnotationBuilder;
+use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::convert::f64_from_i64;
@@ -1383,6 +1385,11 @@ pub(crate) struct HeldMarkerGeometry {
     /// The conflict of each marker's `sgSketch` curve record with a line
     /// that a later reading gives the marker, by marker reference.
     unchecked: HashMap<String, ChordConflict>,
+    /// The spline that each marker's `sgSketch` spline record gives in the
+    /// coordinates of a marker sketch, with its start and end there, by
+    /// marker reference: it replaces a line that a later reading gives the
+    /// marker between those two points.
+    splines: HashMap<String, (HeldListedEntity, [Point2; 2])>,
     unresolved_reasons: HashMap<String, &'static str>,
     /// The lines an earlier finalize pass examined.
     finalized: HashSet<SketchEntityId>,
@@ -1438,10 +1445,14 @@ pub(crate) struct Finalized {
 /// Adds the held arc handles, gives every marker entity that no recovery
 /// pass resolved its held `sgSketch` record geometry and construction mark
 /// where it has them, and otherwise the marker role as its native kind with
-/// one loss per entity, charges one loss for each line whose curve record
-/// states another form, and one for each marker that only its record admits
-/// and whose record gives no entity. A spline record that gives no curve is
-/// charged once, by [`super::sketch_lists::report_unread_splines`].
+/// one loss per entity, gives a line whose marker's spline record reads the
+/// spline where the line joins the spline's endpoint point records, run in
+/// the line's direction so that the profile loops built on the line still
+/// close, charges
+/// one loss for each other line whose curve record states another form, and
+/// one for each marker that only its record admits and whose record gives no
+/// entity. A spline record that gives no curve is charged once, by
+/// [`super::sketch_lists::report_unread_splines`].
 pub(crate) fn finalize_unread_marker_entities(
     sketch_entities: &mut Vec<SketchEntity>,
     held: HeldMarkerGeometry,
@@ -1453,6 +1464,7 @@ pub(crate) fn finalize_unread_marker_entities(
         mut listed,
         chord_conflicts,
         unchecked,
+        splines,
         unresolved_reasons,
         finalized,
         unread_admitted,
@@ -1517,22 +1529,56 @@ pub(crate) fn finalize_unread_marker_entities(
         entity.geometry =
             SketchGeometry::native(cadmpeg_core::nonblank_literal!("sldprt:{role}-handle"));
     }
-    for entity in sketch_entities.iter() {
+    for entity in sketch_entities.iter_mut() {
         if let Some((geometry, loss)) = index_basis_assumptions.remove(entity.id()) {
             if geometry == entity.geometry {
                 losses.push(loss);
             }
         }
-        if !matches!(
-            entity.geometry.definition(),
-            SketchGeometryDefinition::Line { .. }
-        ) || finalized.contains(entity.id())
-        {
-            continue;
-        }
-        let Some(marker) = entity.native_ref.as_deref() else {
+        let SketchGeometryDefinition::Line { start, end } = *entity.geometry.definition() else {
             continue;
         };
+        if finalized.contains(entity.id()) {
+            continue;
+        }
+        let Some(marker) = entity.native_ref.clone() else {
+            continue;
+        };
+        if let Some((spline, ends)) = splines.get(&marker) {
+            let near = |left: Point2, right: Point2| {
+                (left.u - right.u).hypot(left.v - right.v) <= LINEAR_RESOLUTION_MM
+            };
+            let (start, end) = (start.get(), end.get());
+            let along = near(start, ends[0]) && near(end, ends[1]);
+            let against = near(start, ends[1]) && near(end, ends[0]);
+            let geometry = match spline.record.geometry.definition() {
+                SketchGeometryDefinition::Nurbs { curve } if against && !along => {
+                    let mut curve = curve.clone();
+                    curve.reverse_parameterization();
+                    Some(SketchGeometry::nurbs(curve))
+                }
+                _ => along.then(|| spline.record.geometry.clone()),
+            };
+            if let Some(geometry) = geometry {
+                entity.geometry = geometry;
+                if let Some(construction) = spline.record.construction {
+                    entity.construction = construction;
+                    entity.read_construction(construction);
+                }
+                if entity.endpoint_refs.is_empty() {
+                    entity.endpoint_refs.clone_from(&spline.endpoint_refs);
+                    if !along {
+                        entity.endpoint_refs.reverse();
+                    }
+                }
+                entity.center_ref = None;
+                if spline.record.outside_profile {
+                    outside_profile.insert(entity.id().clone());
+                }
+                continue;
+            }
+        }
+        let marker = marker.as_str();
         let Some(conflict) = chord_conflicts
             .get(&(entity.sketch.clone(), marker.to_owned()))
             .or_else(|| unchecked.get(marker))
@@ -1952,6 +1998,52 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 }
             }
         }
+        for marker in &lane.sketch_entities {
+            if held_geometry.unchecked.get(marker.id()) != Some(&ChordConflict::Unchecked) {
+                continue;
+            }
+            let project = |position| project_marker_point(&MarkerTransform::identity(), position);
+            let Some((spline, ends)) = index_from_u64(marker.offset()).and_then(|offset| {
+                let spline = listed_entity(
+                    &lane.native_payload,
+                    record_lists,
+                    offset,
+                    &|_| true,
+                    &project,
+                )?
+                .ok()
+                .filter(|read| {
+                    matches!(
+                        read.geometry.definition(),
+                        SketchGeometryDefinition::Nurbs { .. }
+                    )
+                })?;
+                let [start, end] = spline
+                    .endpoints?
+                    .map(|at| point_coordinates(&lane.native_payload, at).and_then(project));
+                Some((spline, [start?, end?]))
+            }) else {
+                continue;
+            };
+            let marker_ids = lane_marker_ids.get_or_init(|| {
+                lane.sketch_entities
+                    .iter()
+                    .map(|marker| (marker.offset(), marker.id()))
+                    .collect::<HashMap<_, _>>()
+            });
+            let held = HeldListedEntity::new(
+                spline,
+                |offset| {
+                    marker_ids
+                        .get(&u64_from_index(offset))
+                        .map(|id| (*id).to_owned())
+                },
+                Vec::new(),
+            );
+            held_geometry
+                .splines
+                .insert(marker.id().to_owned(), (held, ends));
+        }
         let owned_names;
         let names = if let Some(cached) = cached {
             cached.names()
@@ -2126,7 +2218,38 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 }
                 markers.push(marker);
             }
-            if markers.is_empty() {
+            // A feature object whose markers in this lane give no entity
+            // keeps the curves that its unmarked records read, unless another
+            // feature's markers stand in its range or its markers are in
+            // another lane.
+            let foreign_marker = marker_offsets
+                .within(u64_from_index(start), u64_from_index(end))
+                .iter()
+                .any(|&offset| {
+                    offset != u64_from_index(start) && !object_marker_ids.contains_key(&offset)
+                });
+            let records_alone = markers.is_empty()
+                && bound_sketch.is_none()
+                && !block_definition
+                && !foreign_marker
+                && (!object_markers.is_empty()
+                    || !marker_owners.contains(native_feature.id.as_str()))
+                && record_lists
+                    .curves_in(start..end)
+                    .filter(|&offset| !marker_offsets.contains(u64_from_index(offset)))
+                    .any(|offset| {
+                        matches!(
+                            listed_entity(
+                                &lane.native_payload,
+                                record_lists,
+                                offset,
+                                &owns,
+                                &|[u, v]: [f64; 2]| Some(Point2::new(u, v)),
+                            ),
+                            Some(Ok(_))
+                        )
+                    });
+            if markers.is_empty() && !records_alone {
                 if bound_sketch.is_none() && !block_definition {
                     losses.extend(unread_curve_records_loss(
                         &UnreadRecords {
