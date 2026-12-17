@@ -4752,6 +4752,7 @@ Parsed by:
 Spec §2 · layout: byte offsets · size: 33 B
 
 Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/lofts.rs`
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/sweeps/read.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |

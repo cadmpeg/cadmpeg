@@ -344,8 +344,8 @@ pub(super) struct LoftLosses {
     order: Vec<(FeatureId, usize)>,
     /// The lofts that keep no guide curves, and why.
     guides: Vec<(FeatureId, String)>,
-    /// The lofts whose sections or guides read through a short source
-    /// placement or a short section tail.
+    /// The lofts whose sections or guides read through an unconfirmed
+    /// component-source form.
     short_forms: Vec<FeatureId>,
     /// The lofts that name a guide sketch from a component-profile source.
     guide_profiles: Vec<FeatureId>,
@@ -367,7 +367,7 @@ impl LoftLosses {
         });
         let short_forms = self.short_forms.iter().map(|feature| {
             SldprtLossCode::FeatureComponentSourceFormAssumed.note(format!(
-                "{feature} reads a section or a guide through a short component source placement or a short section tail."
+                "{feature} reads a section or a guide through a short component source placement, a short section tail, or a header-word source placement with the component-reference tail."
             ))
         });
         let guide_profiles = self.guide_profiles.iter().map(|feature| {

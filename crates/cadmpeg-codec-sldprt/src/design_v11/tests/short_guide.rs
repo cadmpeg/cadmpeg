@@ -27,7 +27,7 @@ fn a_long_section_loft_with_a_short_profile_guide_states_both_assumed_forms() {
             assert_eq!(
                 form.message,
                 format!(
-                    "{feature} reads a section or a guide through a short component source placement or a short section tail.",
+                    "{feature} reads a section or a guide through a short component source placement, a short section tail, or a header-word source placement with the component-reference tail.",
                     feature = feature.id
                 )
             );

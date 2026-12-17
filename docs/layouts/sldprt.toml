@@ -16886,7 +16886,7 @@ section = "2"
 anchor = "A component-reference tail follows its complete component source record"
 size = 33
 endianness = "little"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/sweeps/read.rs"
+parsed_by = ["crates/cadmpeg-codec-sldprt/src/resolved_features/lofts.rs", "crates/cadmpeg-codec-sldprt/src/resolved_features/sweeps/read.rs"]
 
 [[record.field]]
 name = "leading_zeros"
