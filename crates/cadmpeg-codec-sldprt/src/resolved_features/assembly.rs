@@ -165,7 +165,25 @@ pub(crate) fn lanes(
                 body
             }));
             sheet_allowances.extend(allowances);
-            let scales = super::scale_tail::lane_scales(tails.scales, &lane, losses);
+            let mut scales = super::scale_tail::lane_scales(tails.scales, &lane, losses);
+            if let Some(config_name) = configuration_name(section) {
+                if let Some(config) = scan.sections().find_map(|other| {
+                    other
+                        .name()
+                        .filter(|name| name.replace('\\', "/").eq_ignore_ascii_case(&config_name))
+                        .map(|_| other.payload())
+                }) {
+                    if config.windows(9).any(|window| window == b"moScale_c") {
+                        let classes = super::names::class_declarations(config, &lane.id)?;
+                        let names = super::names::object_names(ctx, config, &lane.id)?;
+                        let have: std::collections::BTreeSet<String> =
+                            scales.iter().map(|(name, _)| name.clone()).collect();
+                        scales.extend(super::scale_tail::interval_scales(
+                            config, &classes, &names, &have, losses,
+                        ));
+                    }
+                }
+            }
             super::scale_tail::store_scales(scales, histories);
             for cabinet in tails.cabinets {
                 let mut features = histories
@@ -218,6 +236,10 @@ pub(crate) fn lanes(
             if !patterns.is_empty() {
                 walked_patterns.insert(lane.id.clone(), patterns);
             }
+        }
+        if !has_explicit_lanes {
+            let scales = super::scale_tail::lane_scales(Vec::new(), &lane, losses);
+            super::scale_tail::store_scales(scales, histories);
         }
         super::parameter_classes::recover_lane_real_cells(&mut lane);
         result.push(lane);
