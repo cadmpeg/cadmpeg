@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sheet-metal edge flange (`moEdgeFlange_c`) as its object stream
-//! states it: the bend child it owns, the form words of its bend block, and
-//! the pick points of its one edge record (`docs/formats/sldprt.md` §2, sheet
-//! metal).
+//! states it: the bend children its window names, the form words of its bend
+//! block, and the pick points of its one edge record
+//! (`docs/formats/sldprt.md` §2, sheet metal).
 
 use std::collections::HashMap;
 use std::f64::consts::PI;
@@ -99,8 +99,15 @@ pub(crate) struct EdgeFlange {
     pub(crate) feature: String,
     /// The object identifier of the edge flange.
     pub(crate) source: Option<u32>,
-    /// The history record of its one `moOneBend_c` child.
+    /// The history record of its one `moOneBend_c` child, when every lane's
+    /// window holds that one child. Several children, or lanes that do not
+    /// agree, leave this empty; the reader does not project that flange.
     pub(crate) bend: Option<String>,
+    /// Every `moOneBend_c` that every lane's window names, in the stream
+    /// order of the first lane that holds the flange.
+    pub(crate) bends: Vec<String>,
+    /// The lanes that hold the flange name different bend children.
+    pub(crate) children_disagree: bool,
     /// The form words of its bend block.
     pub(crate) form: Option<Form>,
     /// The pick points of its one edge record.
@@ -110,13 +117,16 @@ pub(crate) struct EdgeFlange {
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Reading {
     bend: Option<String>,
+    bends: Vec<String>,
+    children_disagree: bool,
     form: Option<Form>,
     picks: Option<Picks>,
 }
 
 /// The edge flanges of `histories`, with what each lane of `lanes` that holds
-/// the object states. A fact that the lanes holding the object do not agree
-/// on, or that no lane states, is `None`.
+/// the object states. The bend, the bend block and the pick points are `None`
+/// where those lanes do not agree, or where no lane states them. The bend
+/// children are the ones every such lane names.
 pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> Vec<EdgeFlange> {
     let mut flanges = Vec::new();
     for history in histories {
@@ -142,6 +152,8 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
                 feature: feature.id.clone(),
                 source,
                 bend: reading.bend,
+                bends: reading.bends,
+                children_disagree: reading.children_disagree,
                 form: reading.form,
                 picks: reading.picks,
             });
@@ -150,7 +162,9 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
     flanges
 }
 
-/// The reading of the lanes that hold the object `source`, where they agree.
+/// The reading of the lanes that hold the object `source`. The bend, the bend
+/// block and the pick points stay where those lanes agree. The bend children
+/// are the ones every such lane names, in the stream order of the first lane.
 fn agreed(
     lanes: &[FeatureInputLane],
     source: u32,
@@ -160,9 +174,32 @@ fn agreed(
         .iter()
         .filter_map(|lane| lane_reading(lane, source, by_source))
         .collect::<Vec<_>>();
-    match readings.split_first() {
-        Some((first, rest)) if rest.iter().all(|other| other == first) => first.clone(),
-        _ => Reading::default(),
+    let Some((first, rest)) = readings.split_first() else {
+        return Reading::default();
+    };
+    let same_block = rest.iter().all(|other| {
+        other.bend == first.bend && other.form == first.form && other.picks == first.picks
+    });
+    let (bend, form, picks) = if same_block {
+        (first.bend.clone(), first.form, first.picks)
+    } else {
+        (None, None, None)
+    };
+    let bends = first
+        .bends
+        .iter()
+        .filter(|child| {
+            rest.iter()
+                .all(|other| other.bends.iter().any(|named| named == *child))
+        })
+        .cloned()
+        .collect();
+    Reading {
+        bend,
+        bends,
+        children_disagree: rest.iter().any(|other| other.bends != first.bends),
+        form,
+        picks,
     }
 }
 
@@ -212,6 +249,8 @@ fn lane_reading(
     };
     Some(Reading {
         bend,
+        bends,
+        children_disagree: false,
         form: form(window),
         picks: picks(lane, begin, window),
     })

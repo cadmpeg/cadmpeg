@@ -553,9 +553,10 @@ fn edge_pick(
     Some(picked)
 }
 
-/// The flange-length parameter `D7` of the one bend child of each edge flange
-/// of `flanges`. It is a length; the same class makes the bends of a hem and
-/// of a conversion, whose `D7` is not read.
+/// The flange-length parameter `D7` of each bend child in the object window
+/// of each edge flange of `flanges`. It is a length. A hem's bend and a
+/// conversion's bend are the same class and stand outside that window, so
+/// their `D7` is not read.
 pub(super) fn bend_lengths(
     flanges: &[EdgeFlange],
     timeline: &super::tree::Timeline,
@@ -563,9 +564,46 @@ pub(super) fn bend_lengths(
 ) -> Vec<ParameterId> {
     flanges
         .iter()
-        .filter_map(|flange| timeline.features_by_record.get(flange.bend.as_deref()?))
+        .flat_map(|flange| flange.bends.iter())
+        .filter_map(|bend| timeline.features_by_record.get(bend.as_str()))
         .filter_map(|bend| entries.owned(bend, "D7").cloned())
         .collect()
+}
+
+/// The note naming each edge flange whose lanes name different bend children.
+/// The `D7` of a child that every lane names stays a length.
+pub(super) fn child_list_note(flanges: &[EdgeFlange], features: &[Feature]) -> Option<LossNote> {
+    let named = flanges
+        .iter()
+        .filter(|flange| flange.children_disagree)
+        .filter_map(|flange| {
+            features.iter().find(|feature| {
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(flange.feature.as_str())
+            })
+        })
+        .map(|feature| feature.id.clone())
+        .collect::<Vec<_>>();
+    if named.is_empty() {
+        return None;
+    }
+    let shown = named
+        .iter()
+        .take(NAMED_INSTANCES_PER_NOTE)
+        .map(FeatureId::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let more = match named.len().checked_sub(NAMED_INSTANCES_PER_NOTE) {
+        Some(rest) if rest > 0 => format!(", and {rest} more"),
+        _ => String::new(),
+    };
+    Some(SldprtLossCode::DesignOperandUnread.note(format!(
+        "operands of features that the decoder does not read: bend children of an edge flange \
+         whose lanes name different children: {shown}{more}"
+    )))
 }
 
 /// The note naming the edge flanges that stay native, with why.
