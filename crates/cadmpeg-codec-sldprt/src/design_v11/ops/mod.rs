@@ -148,9 +148,9 @@ impl Out {
             let features = self.chamfer_record_edges.iter();
             notes.push(
                 SldprtLossCode::FeatureChamferRecordEdgesAssumed.note(format!(
-                    "{} chamfers in compound-file lanes hold one edge vector outside their mark \
-                 records, which repeats a reference of the records; the edge references of \
-                 the records are taken as the chamfered edges: {}",
+                    "{} chamfers hold one edge vector outside their mark records, which \
+                 repeats a reference of the records; the edge references of the records \
+                 are taken as the chamfered edges: {}",
                     self.chamfer_record_edges.len(),
                     listed(features.map(|feature| feature.as_str().to_owned()))
                 )),

@@ -203,18 +203,17 @@ impl Read<'_> {
     }
 
     /// The edges that the chamfer `record` stores, and whether they are the
-    /// edge references of its mark records by [`chamfer_record_edges`], which
-    /// the decoder applies in compound-file lanes.
+    /// edge references of its mark records by [`chamfer_record_edges`], where
+    /// a vector names its edge by its hops and its path.
     pub(in crate::design_v11) fn chamfer_edges(
         &self,
         record: &records::Feature,
     ) -> Option<(StoredEdges<'_>, bool)> {
         let (lane, owned) = self.owned_edges(record)?;
-        let record_edges = if crate::archive::compound_opening(lane.native_payload.as_slice()) {
-            chamfer_record_edges(&owned)
-        } else {
-            None
+        let edge = |vector: &FeatureInputEdgeSelection| {
+            (self.hops(&vector.id), compact_edge_path_value(vector))
         };
+        let record_edges = chamfer_record_edges(&owned, edge);
         let assumed = record_edges.is_some();
         let operands = record_edges.unwrap_or_else(|| operand_selections(&owned));
         Some((self.stored_edges(record, lane, operands), assumed))
