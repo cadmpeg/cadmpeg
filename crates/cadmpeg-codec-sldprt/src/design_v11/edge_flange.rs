@@ -553,6 +553,21 @@ fn edge_pick(
     Some(picked)
 }
 
+/// The flange-length parameter `D7` of the one bend child of each edge flange
+/// of `flanges`. It is a length; the same class makes the bends of a hem and
+/// of a conversion, whose `D7` is not read.
+pub(super) fn bend_lengths(
+    flanges: &[EdgeFlange],
+    timeline: &super::tree::Timeline,
+    entries: &Entries<'_>,
+) -> Vec<ParameterId> {
+    flanges
+        .iter()
+        .filter_map(|flange| timeline.features_by_record.get(flange.bend.as_deref()?))
+        .filter_map(|bend| entries.owned(bend, "D7").cloned())
+        .collect()
+}
+
 /// The note naming the edge flanges that stay native, with why.
 pub(super) fn note(unprojected: &[(FeatureId, &'static str)]) -> Option<LossNote> {
     if unprojected.is_empty() {
