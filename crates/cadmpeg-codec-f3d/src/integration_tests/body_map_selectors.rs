@@ -87,12 +87,12 @@ fn selectors_that_name_a_keyed_body_twice_read_as_the_blob_ordinals() {
 
 #[test]
 fn selectors_that_neither_reading_maps_one_to_one_stay_refused() {
-    let refused = crate::test_support::archive_session::decode(
+    let Err(refused) = crate::test_support::archive_session::decode(
         &mut Cursor::new(archive(&[1, 5, 9], &[(0, 350), (1, 351), (7, 352)])),
         &DecodeOptions::default(),
-    )
-    .err()
-    .expect("a body selected twice under both readings is refused");
+    ) else {
+        panic!("a body selected twice under both readings is refused");
+    };
     assert!(
         refused.to_string().contains("is selected by both"),
         "{refused}"

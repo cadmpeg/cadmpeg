@@ -433,6 +433,45 @@ pub(crate) fn resolve_map_selector<'a>(
     Ok(matched)
 }
 
+/// The ids of the history-only Design body bindings whose blob's body maps in
+/// their Design stream read their selectors as ordinals.
+pub(crate) fn ordinal_history_only_bindings(
+    bindings: &[crate::records::bodies::DesignBodyBinding],
+    body_keys: &[BodyNativeKey],
+) -> Result<HashSet<String>, CodecError> {
+    let mut selectors = BTreeMap::<(&str, &str), BTreeSet<u64>>::new();
+    for binding in bindings {
+        selectors
+            .entry((binding.stream(), binding.blob_name()))
+            .or_default()
+            .insert(binding.asm_body_key);
+    }
+    let mut decided = HashMap::new();
+    let mut ordinal = HashSet::new();
+    for binding in bindings.iter().filter(|binding| binding.history_only) {
+        let map = (binding.stream(), binding.blob_name());
+        let reads_ordinals = if let Some(reads_ordinals) = decided.get(&map) {
+            *reads_ordinals
+        } else {
+            let keys = body_keys.iter().filter(|key| {
+                crate::ids::same_native_occurrence(key.source_namespace.as_str(), binding.id())
+                    && key.source_brep.as_deref() == Some(binding.blob_name())
+            });
+            let reads_ordinals = match body_map_reads_ordinals(keys, &selectors[&map]) {
+                Ok(reads_ordinals) => reads_ordinals,
+                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                Err(_) => false,
+            };
+            decided.insert(map, reads_ordinals);
+            reads_ordinals
+        };
+        if reads_ordinals {
+            ordinal.insert(binding.id().clone());
+        }
+    }
+    Ok(ordinal)
+}
+
 /// Resolve one Design body selector within one BREP blob. Exact native keys
 /// take precedence; an absent key falls back to the zero-based body ordinal.
 pub(crate) fn resolve_body_selector<'a>(

@@ -66,6 +66,7 @@ pub(crate) fn bind_source_outputs(
     scope_histories: &HashMap<String, String>,
     primary_brep: Option<&str>,
     body_keys: &[cadmpeg_asm::brep::records::BodyNativeKey],
+    ordinal_bindings: &std::collections::HashSet<String>,
 ) -> Result<SourceOutputs, cadmpeg_core::CodecError> {
     let placements = feature_placements(producers, histories, scope_histories);
     let feature_sources = producers
@@ -296,7 +297,7 @@ pub(crate) fn bind_source_outputs(
                     if !binding.history_only {
                         return None;
                     }
-                    let selected = crate::brep::resolve_body_selector(
+                    let selected = crate::brep::resolve_map_selector(
                         body_keys.iter().filter(|key| {
                             crate::ids::same_native_occurrence(
                                 key.source_namespace.as_str(),
@@ -304,6 +305,7 @@ pub(crate) fn bind_source_outputs(
                             ) && key.source_brep.as_deref() == Some(binding.blob_name())
                         }),
                         binding.asm_body_key,
+                        ordinal_bindings.contains(binding.id()),
                     )
                     .ok()??;
                     let slot = super::body_closures::stable_ref(selected.as_str())?;

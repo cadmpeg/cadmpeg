@@ -124,6 +124,7 @@ pub(crate) fn bind_feature_outputs(
         scope_histories,
         primary_brep,
         &[],
+        &Default::default(),
     )?;
     for feature in features.iter_mut() {
         let Some(producer) = producers.iter().find(|producer| producer.id == feature.id) else {
