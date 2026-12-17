@@ -405,7 +405,11 @@ A protrusion or cutout stores a run of profile identifiers. The first is
 72 bytes after the end of its function name; each later identifier is 20
 bytes after the preceding identifier. The run ends at the first entry that
 does not name a `CLSID_JProfile` object. Each profile has its own frame and
-member list (§5.1). A repeated profile identifier is invalid.
+member list (§5.1). A repeated profile identifier is invalid. The decoder
+leaves out a profile that does not read and keeps the others with the extent
+offsets of the full run (§6). It marks the feature members unstated and charges
+`feature.extent-unread`. A run without a profile that reads leaves the feature
+unresolved.
 
 A feature with function `JMLoftedProtrusionFunction` stores the identifiers
 of its section profiles in loft order. The first is the `u32` 72 bytes after
