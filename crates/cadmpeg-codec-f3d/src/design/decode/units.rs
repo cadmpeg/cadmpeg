@@ -250,8 +250,9 @@ fn decode_modeling_length_unit_with_offsets(
 enum ActiveSystem {
     /// A preset system, with its fixed `ModelingLength` name.
     Preset(&'static str),
-    /// The `Custom` system.
-    Custom,
+    /// The `Custom` system, with the `modelingLengthName` of its
+    /// `ModelingLength` entry where that entry is readable.
+    Custom(Option<&'static str>),
     /// No readable `AssetSettings` record references a known system.
     Unread,
 }
@@ -272,6 +273,23 @@ fn active_system(
         }
         _ => active_system_at(bytes, offsets, 0),
     }
+}
+
+/// The `modelingLengthName` of the `ModelingLength` entry of the `Custom`
+/// unit-system record at `system_at`. The system record and its entry records
+/// store ten zero bytes after their indexed header.
+fn custom_length_unit(
+    bytes: &[u8],
+    offsets: &IndexedRecordOffsets,
+    system_at: usize,
+) -> Option<&'static str> {
+    let (_, entries) = unit_system(bytes, system_at.checked_add(HEADER_LEN + 10)?)?;
+    entries.iter().find_map(|entry| {
+        offsets.offsets(*entry).iter().find_map(|entry_at| {
+            let (property, value) = unit_entry(bytes, entry_at.checked_add(HEADER_LEN + 10)?)?;
+            (property == MODELING_LENGTH_PROPERTY).then_some(value)
+        })
+    })
 }
 
 fn active_system_at(bytes: &[u8], offsets: &IndexedRecordOffsets, record: u32) -> ActiveSystem {
@@ -319,7 +337,7 @@ fn active_system_at(bytes: &[u8], offsets: &IndexedRecordOffsets, record: u32) -
                 "MMKS" => ActiveSystem::Preset("meter"),
                 "InchImperial" => ActiveSystem::Preset("inch"),
                 "Imperial" => ActiveSystem::Preset("foot"),
-                CUSTOM_SYSTEM => ActiveSystem::Custom,
+                CUSTOM_SYSTEM => ActiveSystem::Custom(custom_length_unit(bytes, offsets, *system_at)),
                 _ => ActiveSystem::Unread,
             };
         }
@@ -371,13 +389,13 @@ fn stream_length_unit(
     registration: AssetSettingsRegistration,
 ) -> Option<LengthUnitRead> {
     let custom_assumed = match active_system(bytes, offsets, registration) {
-        ActiveSystem::Preset(unit) => {
+        ActiveSystem::Preset(unit) | ActiveSystem::Custom(Some(unit)) => {
             return Some(LengthUnitRead {
                 unit: unit.to_owned(),
                 custom_assumed: false,
             })
         }
-        ActiveSystem::Custom => false,
+        ActiveSystem::Custom(None) => false,
         ActiveSystem::Unread => true,
     };
     decode_modeling_length_unit_with_offsets(bytes, offsets, collection_counts(bytes)).map(|unit| {
@@ -623,6 +641,60 @@ pub(crate) mod tests {
         assert_eq!(
             unit_read(&bytes, AssetSettingsRegistration::Record(4)),
             Some(read("millimeter", true))
+        );
+    }
+
+    /// `settings_stream` whose referenced `Custom` system record 30 stores
+    /// ten zero bytes after its header and its nineteen entries, the
+    /// `ModelingLength` entry naming `referenced`.
+    fn referenced_custom_stream(collection: &str, referenced: &str) -> Vec<u8> {
+        let (mut out, _) = settings_stream(collection, 4, CUSTOM_SYSTEM);
+        let entry_base = 40;
+        out.extend_from_slice(&[0u8; 4]);
+        out.extend_from_slice(&UNIT_ENTRY_COUNT.to_le_bytes());
+        for offset in 0..ENTRIES.len() {
+            reference(&mut out, entry_base + u32::try_from(offset).unwrap());
+        }
+        for (offset, entry) in ENTRIES.iter().enumerate() {
+            header(&mut out, entry_base + u32::try_from(offset).unwrap());
+            out.extend_from_slice(&[0u8; 10]);
+            lp_ascii(&mut out, entry);
+            lp_ascii(&mut out, &format!("{entry} label"));
+            out.push(1);
+            lp_ascii(&mut out, &format!("{}Name", lower_camel(entry)));
+            lp_ascii(&mut out, ENTRY_NAMESPACE);
+            out.extend_from_slice(&[0u8; 4]);
+            lp_utf16(
+                &mut out,
+                if *entry == "ModelingLength" {
+                    referenced
+                } else {
+                    "unit"
+                },
+            );
+        }
+        out
+    }
+
+    #[test]
+    fn a_referenced_custom_system_states_its_own_unit() {
+        let bytes = referenced_custom_stream("millimeter", "inch");
+        assert_eq!(
+            unit_read(&bytes, AssetSettingsRegistration::Record(4)),
+            Some(read("inch", false))
+        );
+        assert_eq!(
+            unit_read(&bytes, AssetSettingsRegistration::Unregistered),
+            Some(read("millimeter", true))
+        );
+    }
+
+    #[test]
+    fn a_referenced_custom_system_without_a_readable_entry_keeps_the_collection_unit() {
+        let bytes = referenced_custom_stream("millimeter", "yard");
+        assert_eq!(
+            unit_read(&bytes, AssetSettingsRegistration::Record(4)),
+            Some(read("millimeter", false))
         );
     }
 
