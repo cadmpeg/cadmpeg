@@ -444,7 +444,8 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
         definition
     };
     // The diameter dimension stores the radius 3: a stored radius of 3 agrees,
-    // and a stored radius of 5 refutes the binding.
+    // and a stored radius of 5 disagrees. Either way the diameter keeps its
+    // selected dimension parameter; the disagreement is reported as a loss.
     for (radius, refuted) in [(3.0, false), (5.0, true)] {
         let mut losses = Vec::new();
         let kind = with_service_context(|ctx| {
@@ -459,21 +460,21 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
         .remove(0)
         .0
         .kind;
+        let SectionRelationKind::Diameter { parameter, .. } = kind else {
+            panic!("diameter constraint")
+        };
+        assert_eq!(
+            parameter,
+            ParameterId::mint("creo:featdefs:parameter#917:42".to_string())
+                .expect("identity grammar")
+        );
         if refuted {
-            assert!(matches!(
-                kind,
-                SectionRelationKind::Native {
-                    parameter: None,
-                    ..
-                }
-            ));
             assert_eq!(losses.len(), 1);
             assert_eq!(
                 losses[0].code,
                 crate::loss::CreoLossCode::SectionDimensionBindingContradiction.kind()
             );
         } else {
-            assert!(matches!(kind, SectionRelationKind::Diameter { .. }));
             assert!(losses.is_empty());
         }
     }

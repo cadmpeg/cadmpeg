@@ -1925,8 +1925,7 @@ pub(in super::super) fn section_dimension_constraints_with_losses(
                         })
                     },
                 );
-                let contradicts = radius_contradicts || distance_contradicts;
-                let typed = if contradicts { None } else { typed };
+                let typed = if distance_contradicts { None } else { typed };
                 let mut constraint_definition = match typed {
                     Some(typed) => typed,
                     None => capture_constraint_refusal(
@@ -1936,7 +1935,7 @@ pub(in super::super) fn section_dimension_constraints_with_losses(
                         ),
                     )??,
                 };
-                if contradicts {
+                if distance_contradicts {
                     if let SectionRelationKind::Native { parameter, .. } =
                         &mut constraint_definition
                     {
@@ -1944,11 +1943,13 @@ pub(in super::super) fn section_dimension_constraints_with_losses(
                     }
                     losses.push(
                         crate::loss::CreoLossCode::SectionDimensionBindingContradiction.note(
-                            if radius_contradicts {
-                                "Section radius parameter disagrees with the stored radius of its arc; relation retains native operands without the parameter."
-                            } else {
-                                "Section distance parameter disagrees with solved operand distance; relation retains native operands without the parameter."
-                            },
+                            "Section distance parameter disagrees with solved operand distance; relation retains native operands without the parameter.",
+                        ),
+                    );
+                } else if radius_contradicts {
+                    losses.push(
+                        crate::loss::CreoLossCode::SectionDimensionBindingContradiction.note(
+                            "Section radius parameter disagrees with the stored radius of its arc; the radial constraint keeps its selected dimension parameter.",
                         ),
                     );
                 }

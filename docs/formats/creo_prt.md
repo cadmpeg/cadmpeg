@@ -4068,11 +4068,11 @@ dimension produces a diameter constraint whose parameter is twice its stored
 radius. An incomplete selector, incomplete dimension or relation table, or
 ambiguous arc identity remains a native relation.
 
-The `radius` field of an arc is a radius key. A type-five or type-six relation
-selects its dimension by that key. When the `var_arr` radius with that key, or a
-type-14 relation on it, states a different radius than the selected dimension
-stores, the relation remains native without a parameter and reports
-`section.dimension-binding-contradiction`.
+The `radius` field of an arc is a radius key. When the `var_arr` radius with
+that key, or a type-14 relation on it, states a different radius than the
+selected dimension stores, the radial constraint keeps the selected dimension
+parameter and reports `section.dimension-binding-contradiction`. The field that
+names the dimension of a type-five or type-six relation is open (SP-11).
 
 A type-14 relation with `a=[radius_id,0,0,0]`, `b=[0,0,0,0]`,
 `c=[15,0,0,0]`, and sign `1` binds the selected dimension value to the
