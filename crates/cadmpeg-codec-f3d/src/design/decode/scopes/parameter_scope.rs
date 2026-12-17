@@ -3424,7 +3424,8 @@ fn plain_scope_tail(
         (bytes.get(at) == Some(&0) && at.checked_add(1)? == paired_at).then_some(closing)
     };
     // The 78-byte form stores `01` before the no-result and rolled-back
-    // flags; the 77-byte form omits it and has no extra references.
+    // flags; the 77-byte form omits it and has no extra references, except in
+    // the short closing form of an `Assemble` scope.
     let long_form = (bytes.get(cursor) == Some(&1) && flag(cursor + 1) && flag(cursor + 2))
         .then(|| close(cursor + flags))
         .flatten();
