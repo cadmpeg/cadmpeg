@@ -186,7 +186,7 @@ fn definition_incomplete(
 
 /// Restate the `feature.definition-incomplete` note in `losses` after pick
 /// resolution left `unread` as the set of incomplete features.
-pub(crate) fn restate_definition_incomplete(
+pub(super) fn restate_definition_incomplete(
     records: &Records,
     design: &Design,
     unread: &BTreeSet<FeatureId>,
