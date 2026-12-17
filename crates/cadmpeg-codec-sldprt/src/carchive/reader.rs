@@ -142,13 +142,17 @@ pub(crate) struct ScaleTail {
     pub(crate) scale: Scale,
 }
 
-/// The factors of a `moScale_c` object and the point it scales about.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The factors of a `moScale_c` object, the point it scales about, and the
+/// identities of the bodies it scales when the reader kept them.
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Scale {
     /// The factors along the x, y, and z axes.
     pub(crate) factors: [f64; 3],
     /// The point the factors scale about.
     pub(crate) center: ScaleCenter,
+    /// The identities of the scaled bodies, in read order. `None` where the
+    /// body list states no identity.
+    pub(crate) bodies: Option<Vec<u32>>,
 }
 
 /// The point a `moScale_c` object scales about, by its center word

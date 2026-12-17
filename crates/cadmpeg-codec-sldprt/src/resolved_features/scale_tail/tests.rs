@@ -57,7 +57,20 @@ fn read(bytes: &[u8]) -> Option<Scale> {
 }
 
 fn scaled(factors: [f64; 3], center: ScaleCenter) -> Scale {
-    Scale { factors, center }
+    Scale {
+        factors,
+        center,
+        bodies: None,
+    }
+}
+
+/// A scale whose body list is read from references that repeat one tag pair.
+fn scaled_bodies(factors: [f64; 3], center: ScaleCenter, bodies: &[u32]) -> Scale {
+    Scale {
+        factors,
+        center,
+        bodies: Some(bodies.to_vec()),
+    }
 }
 
 #[test]
@@ -316,6 +329,23 @@ impl Interval {
         self.payload.extend_from_slice(&0x8002u16.to_le_bytes());
     }
 
+    /// Nineteen-byte identity head. The class tags need not be the scale record's tags.
+    fn identity_head(&mut self, body_tag: u16, child_tag: u16, id: u32) {
+        self.tag(body_tag);
+        self.tag(child_tag);
+        self.payload.extend_from_slice(&2u32.to_le_bytes());
+        self.payload.extend_from_slice(&[0, 0, 0]);
+        self.payload.extend_from_slice(&id.to_le_bytes());
+        self.payload.extend_from_slice(&id.to_le_bytes());
+    }
+
+    /// One scale-body reference: the head, 28 zero bytes, and sixteen `ff` bytes.
+    fn body_reference(&mut self, body_tag: u16, child_tag: u16, id: u32) {
+        self.identity_head(body_tag, child_tag, id);
+        self.payload.extend(vec![0u8; 28]);
+        self.payload.extend(vec![0xffu8; 16]);
+    }
+
     fn lane(self) -> crate::records::FeatureInputLane {
         let mut lane = crate::test_support::hops::EdgeLane::new().lane();
         lane.native_payload = self.payload.into();
@@ -350,6 +380,12 @@ fn read_losses(interval: Interval) -> (Vec<(String, Scale)>, Vec<LossNote>) {
 fn unread(name: &str) -> LossNote {
     SldprtLossCode::FeatureScaleBodiesUnread.note(format!(
         "Scale name \"{name}\" body list is unread; factors and center are not stored."
+    ))
+}
+
+fn assumed(name: &str) -> LossNote {
+    SldprtLossCode::FeatureScaleBodiesAssumed.note(format!(
+        "Scale name \"{name}\" body list is read from references that repeat one class-tag pair; factors, center and body identities are stored."
     ))
 }
 
@@ -618,4 +654,172 @@ fn walked_factors_win_over_an_unread_body_list() {
         vec![("Scale1".to_owned(), scaled([3.0; 3], ScaleCenter::Origin))]
     );
     assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn a_tagged_reference_whose_identity_occurs_earlier_gives_the_factors() {
+    let mut interval = laid_out();
+    interval.identity_head(0x802d, 0x802b, 103);
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [2.0; 3], 0, 1);
+    interval.body_reference(0x8272, 0x802b, 103);
+    interval.fillet("Round1");
+    let (scales, losses) = read_losses(interval);
+    assert_eq!(
+        scales,
+        vec![(
+            "Scale1".to_owned(),
+            scaled_bodies([2.0; 3], ScaleCenter::Centroid, &[103])
+        )]
+    );
+    assert_eq!(losses, vec![assumed("Scale1")]);
+}
+
+#[test]
+fn a_tagged_reference_without_an_earlier_identity_charges_a_loss() {
+    let mut interval = laid_out();
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [2.0; 3], 0, 1);
+    interval.body_reference(0x8272, 0x802b, 103);
+    interval.fillet("Round1");
+    let (scales, losses) = read_losses(interval);
+    assert!(scales.is_empty());
+    assert_eq!(losses, vec![unread("Scale1")]);
+}
+
+#[test]
+fn two_tagged_references_match_a_body_count_of_two() {
+    let mut interval = laid_out();
+    interval.identity_head(0x802d, 0x802b, 101);
+    interval.identity_head(0x8045, 0x802b, 102);
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [3.0; 3], 0, 2);
+    interval.body_reference(0x830e, 0x8083, 101);
+    interval
+        .payload
+        .extend_from_slice(&[0x11, 0x22, 0x33, 0x44]);
+    interval.body_reference(0x830e, 0x8083, 102);
+    interval.fillet("Round1");
+    let (scales, losses) = read_losses(interval);
+    assert_eq!(
+        scales,
+        vec![(
+            "Scale1".to_owned(),
+            scaled_bodies([3.0; 3], ScaleCenter::Centroid, &[101, 102])
+        )]
+    );
+    assert_eq!(losses, vec![assumed("Scale1")]);
+}
+
+#[test]
+fn an_extra_tagged_reference_charges_a_loss() {
+    let mut interval = laid_out();
+    interval.identity_head(0x802d, 0x802b, 101);
+    interval.identity_head(0x802d, 0x802b, 102);
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [3.0; 3], 0, 1);
+    interval.body_reference(0x830e, 0x8083, 101);
+    interval.body_reference(0x830e, 0x8083, 102);
+    interval.fillet("Round1");
+    let (scales, losses) = read_losses(interval);
+    assert!(scales.is_empty());
+    assert_eq!(losses, vec![unread("Scale1")]);
+}
+
+#[test]
+fn a_body_count_of_two_with_one_earlier_identity_charges_a_loss() {
+    let mut interval = laid_out();
+    interval.identity_head(0x802d, 0x802b, 101);
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [3.0; 3], 0, 2);
+    interval.body_reference(0x830e, 0x8083, 101);
+    interval.body_reference(0x830e, 0x8083, 102);
+    interval.fillet("Round1");
+    let (scales, losses) = read_losses(interval);
+    assert!(scales.is_empty());
+    assert_eq!(losses, vec![unread("Scale1")]);
+}
+
+#[test]
+fn two_tagged_references_with_one_identity_charge_a_loss() {
+    let mut interval = laid_out();
+    interval.identity_head(0x802d, 0x802b, 103);
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [3.0; 3], 0, 2);
+    interval.body_reference(0x830e, 0x8083, 103);
+    interval
+        .payload
+        .extend_from_slice(&[0x11, 0x22, 0x33, 0x44]);
+    interval.body_reference(0x830e, 0x8083, 103);
+    interval.fillet("Round1");
+    let (scales, losses) = read_losses(interval);
+    assert!(scales.is_empty());
+    assert_eq!(losses, vec![unread("Scale1")]);
+}
+
+#[test]
+fn an_identity_head_after_the_tail_charges_a_loss() {
+    let mut interval = laid_out();
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [2.0; 3], 0, 1);
+    interval.body_reference(0x8272, 0x802b, 103);
+    interval.identity_head(0x802d, 0x802b, 103);
+    interval.fillet("Round1");
+    let (scales, losses) = read_losses(interval);
+    assert!(scales.is_empty());
+    assert_eq!(losses, vec![unread("Scale1")]);
+}
+
+#[test]
+fn an_identity_of_all_ones_charges_a_loss() {
+    let mut interval = laid_out();
+    interval.identity_head(0x802d, 0x802b, u32::MAX);
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [2.0; 3], 0, 1);
+    interval.body_reference(0x8272, 0x802b, u32::MAX);
+    interval.fillet("Round1");
+    let (scales, losses) = read_losses(interval);
+    assert!(scales.is_empty());
+    assert_eq!(losses, vec![unread("Scale1")]);
+}
+
+#[test]
+fn stored_body_identities_are_written_to_the_history_feature() {
+    use crate::test_support::datums::{history, plane_record};
+    let mut interval = laid_out();
+    interval.identity_head(0x802d, 0x802b, 101);
+    interval.identity_head(0x8045, 0x802b, 102);
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [3.0; 3], 0, 2);
+    interval.body_reference(0x830e, 0x8083, 101);
+    interval
+        .payload
+        .extend_from_slice(&[0x11, 0x22, 0x33, 0x44]);
+    interval.body_reference(0x830e, 0x8083, 102);
+    interval.fillet("Round1");
+    let mut scale = plane_record("Scale1", 1, 0, None);
+    scale.input_class = Some("moScale_c".into());
+    let mut histories = vec![history(vec![scale])];
+    let mut losses = Vec::new();
+    super::store_scales(
+        lane_scales(Vec::new(), &interval.lane(), &mut losses),
+        &mut histories,
+    );
+    assert_eq!(losses, vec![assumed("Scale1")]);
+    assert_eq!(
+        histories[0].features[0]
+            .properties
+            .get("ScaleBodyIds")
+            .map(String::as_str),
+        Some("101,102")
+    );
 }

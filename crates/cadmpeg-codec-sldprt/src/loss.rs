@@ -320,6 +320,9 @@ pub(crate) enum SldprtLossCode {
     FeatureDetailCabinetTailUnresolved,
     /// A scale tail states a body list the interval reader leaves unread.
     FeatureScaleBodiesUnread,
+    /// The interval reader reads a scale body list from references that repeat
+    /// one class-tag pair.
+    FeatureScaleBodiesAssumed,
     /// Multiple walked scale objects carry the same name.
     FeatureScaleNameDuplicate,
     FeatureArchiveLayoutAssumed,
@@ -471,7 +474,8 @@ pub(crate) enum SldprtLossCode {
     TessellationDisplayWithoutGeometry,
     /// No body record links up with the faces; a body hierarchy was derived.
     TopologyBodyHierarchyDerived,
-    /// A face keeps the loops before a missing loop or a loop another face owns.
+    /// A face keeps the loops before a loop that is missing, names no face, or
+    /// another face owns.
     TopologyLoopChainCut,
     /// Current typed ownership nodes are absent from the decoded topology.
     TopologyOwnershipWithheld,
@@ -832,6 +836,9 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeProfileUnresolved,
     /// Operands that a feature picks by a native name alone.
     DesignOperandNative,
+    /// A fillet that names no `D1` among its dimensions states its radius in
+    /// its one dimension that is not the conic ratio.
+    DesignFilletRadiusFromRemaining,
     /// Hole starts read from the sole surface selection of the placement sketch.
     DesignHoleStartAssumed,
     /// A hole start that a stored face list names on more than one face. Of
@@ -855,6 +862,10 @@ pub(crate) enum SldprtLossCode {
     /// Pattern seeds named by the copy identities of their faces. The roster
     /// can lack seeds and can name features that are not seeds.
     DesignPatternSeedsFromCopies,
+    /// Pattern seeds named by the hops that the copy faces wrap, where a copy
+    /// face names a producer that no single earlier history record carries:
+    /// the roster omits that entry.
+    DesignPatternSeedsPartlyNamed,
     /// Circular patterns whose stored copies contradict the axis that their
     /// objects state: the axis keeps its reference and no value.
     DesignPatternAxisContradicted,
@@ -1086,6 +1097,7 @@ impl SldprtLossCode {
             Self::FeatureBoundingBoxBodyListNative => "feature.bounding-box-body-list-native",
             Self::FeatureArchiveLayoutAssumed => "feature.archive-layout-assumed",
             Self::FeatureScaleBodiesUnread => "feature.scale-bodies-unread",
+            Self::FeatureScaleBodiesAssumed => "feature.scale-bodies-assumed",
             Self::FeatureScaleNameDuplicate => "feature.scale-name-duplicate",
             Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
@@ -1312,12 +1324,14 @@ impl SldprtLossCode {
             Self::DesignOperandUnread => "design.operand-unread",
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
+            Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignHoleStartLeastFace => "design.hole-start-least-face",
             Self::DesignHoleStartCurrentFace => "design.hole-start-current-face",
             Self::DesignHolePositionsWitnessed => "design.hole-positions-witnessed",
             Self::DesignHolePointTypeAssumed => "design.hole-point-type-assumed",
             Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
+            Self::DesignPatternSeedsPartlyNamed => "design.pattern-seeds-partly-named",
             Self::DesignPatternAxisContradicted => "design.pattern-axis-contradicted",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
@@ -1496,6 +1510,7 @@ impl SldprtLossCode {
             | Self::FeatureBoundingBoxBodyListNative
             | Self::FeatureArchiveLayoutAssumed
             | Self::FeatureScaleBodiesUnread
+            | Self::FeatureScaleBodiesAssumed
             | Self::FeatureScaleNameDuplicate
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
@@ -1636,12 +1651,14 @@ impl SldprtLossCode {
             | Self::DesignOperandUnread
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
+            | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
             | Self::DesignHoleStartCurrentFace
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
+            | Self::DesignPatternSeedsPartlyNamed
             | Self::DesignPatternAxisContradicted
             | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
@@ -1830,12 +1847,14 @@ impl SldprtLossCode {
             | Self::DesignOperandUnread
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
+            | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
             | Self::DesignHoleStartCurrentFace
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
+            | Self::DesignPatternSeedsPartlyNamed
             | Self::DesignPatternAxisContradicted
             | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
@@ -2010,6 +2029,7 @@ impl SldprtLossCode {
             | Self::FeatureBoundingBoxBodyListNative
             | Self::FeatureArchiveLayoutAssumed
             | Self::FeatureScaleBodiesUnread
+            | Self::FeatureScaleBodiesAssumed
             | Self::FeatureScaleNameDuplicate
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
@@ -2318,6 +2338,7 @@ mod tests {
                 "feature.bounding-box-body-list-native",
                 "feature.detail-cabinet-tail-unresolved",
                 "feature.scale-bodies-unread",
+                "feature.scale-bodies-assumed",
                 "feature.scale-name-duplicate",
                 "feature.archive-layout-assumed",
                 "feature.blend-edge-generator-unstated",
@@ -2506,12 +2527,14 @@ mod tests {
                 "design.operand-unread",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
+                "design.fillet-radius-from-remaining",
                 "design.hole-start-assumed",
                 "design.hole-start-least-face",
                 "design.hole-start-current-face",
                 "design.hole-positions-witnessed",
                 "design.hole-point-type-assumed",
                 "design.pattern-seeds-from-copies",
+                "design.pattern-seeds-partly-named",
                 "design.pattern-axis-contradicted",
                 "design.scale-center-assumed",
                 "design.extrude-sketch-empty",

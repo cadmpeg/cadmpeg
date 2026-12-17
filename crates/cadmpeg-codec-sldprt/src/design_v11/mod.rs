@@ -588,6 +588,7 @@ pub(crate) fn project(
         return Ok(Projection::default());
     }
     readings.bound = typed.bound;
+    readings.conic_ratio = typed.conic_ratio;
     for length in edge_flange::bend_lengths(&edge_flanges, &timeline, &entries) {
         readings
             .bound

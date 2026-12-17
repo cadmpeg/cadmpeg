@@ -339,6 +339,7 @@ fn project_read_with_loss(
             length_unit: Some(UnitSymbol::Mm),
             length_places: None,
             bound: std::mem::take(&mut typed.bound),
+            conic_ratio: std::mem::take(&mut typed.conic_ratio),
             measured: std::mem::take(&mut typed.measured),
             driven: std::mem::take(&mut typed.references),
             manager: std::collections::HashMap::new(),
