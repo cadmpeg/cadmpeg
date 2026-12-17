@@ -796,11 +796,11 @@ fn linear_feature_pattern_directions_and_refusals() {
         let op = review::design_operation(result.ir(), "Corner round");
         if let Some(reason) = reason {
             assert_eq!(op["kind"], "unresolved");
-            assert!(result
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.message.contains(reason)));
+            assert!(result.report().losses.iter().any(|loss| {
+                loss.message.contains(reason)
+                    && (reason != "directionOne"
+                        || loss.code.to_string() == "onshape/history.design-operation-unresolved")
+            }));
         } else {
             assert_eq!(op["kind"], "pattern", "{:?}", result.report().losses);
             assert_eq!(op["value"]["seeds"]["kind"], "features");
