@@ -1201,4 +1201,3 @@ pub(crate) use partitions::{
     uncarried_swept_ring_partition,
 };
 use partitions::{integer, node, pointer, real};
-use partitions::{integer, node, pointer, real};
