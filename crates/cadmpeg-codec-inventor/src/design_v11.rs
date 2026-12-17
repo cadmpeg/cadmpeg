@@ -31,6 +31,7 @@ pub(crate) mod evaluations;
 pub(crate) mod feature_options;
 mod loft;
 pub(crate) mod omissions;
+pub(crate) mod outputs;
 mod operations;
 mod parameters;
 pub(crate) mod sheet_metal;
