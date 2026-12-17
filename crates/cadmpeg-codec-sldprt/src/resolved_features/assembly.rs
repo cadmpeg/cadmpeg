@@ -86,7 +86,6 @@ pub(crate) fn lanes(
     annotations: &mut Annotations,
     losses: &mut Vec<LossNote>,
     histories: &mut [crate::records::FeatureHistory],
-    part_bodies: usize,
 ) -> Result<AssembledLanes, cadmpeg_core::CodecError> {
     let has_explicit_lanes = scan.sections().any(|source| {
         source
@@ -129,8 +128,7 @@ pub(crate) fn lanes(
                 body
             }));
             sheet_allowances.extend(allowances);
-            let mut scales =
-                super::scale_tail::lane_scales(tails.scales, &lane, part_bodies, losses);
+            let mut scales = super::scale_tail::lane_scales(tails.scales, &lane, losses);
             if let Some(config_name) = configuration_name(section) {
                 if let Some(config) = scan.sections().find_map(|other| {
                     other
@@ -141,17 +139,11 @@ pub(crate) fn lanes(
                     if config.windows(9).any(|window| window == b"moScale_c") {
                         let classes = super::names::class_declarations(config, &lane.id)?;
                         let names = super::names::object_names(ctx, config, &lane.id)?;
-                        for (name, scale) in super::scale_tail::interval_scales(
-                            config,
-                            &classes,
-                            &names,
-                            part_bodies,
-                        ) {
-                            if scales.iter().any(|(stored, _)| stored == &name) {
-                                continue;
-                            }
-                            scales.push((name, scale));
-                        }
+                        let have: std::collections::BTreeSet<String> =
+                            scales.iter().map(|(name, _)| name.clone()).collect();
+                        scales.extend(super::scale_tail::interval_scales(
+                            config, &classes, &names, &have, losses,
+                        ));
                     }
                 }
             }
@@ -214,7 +206,7 @@ pub(crate) fn lanes(
             }
         }
         if !has_explicit_lanes {
-            let scales = super::scale_tail::lane_scales(Vec::new(), &lane, part_bodies, losses);
+            let scales = super::scale_tail::lane_scales(Vec::new(), &lane, losses);
             super::scale_tail::store_scales(scales, histories);
         }
         super::parameter_classes::recover_lane_real_cells(&mut lane);

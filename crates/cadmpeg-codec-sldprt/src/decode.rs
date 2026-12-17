@@ -2840,7 +2840,6 @@ fn build_ir(
         native_annotations,
         &mut pmi_losses,
         &mut histories,
-        brep.bodies.len(),
     )?;
     let stored_marks = if part && modeling {
         crate::rollback::stored_marks(ctx, scan, &lanes, !solid)?

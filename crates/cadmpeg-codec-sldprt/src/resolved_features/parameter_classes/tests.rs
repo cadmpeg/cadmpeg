@@ -169,7 +169,6 @@ fn continued_lane(config: &[u8], stream: &Stream) -> (FeatureInputLane, Option<C
         &mut cadmpeg_ir::annotations::Annotations::default(),
         &mut Vec::new(),
         &mut [],
-        0,
     )
     .unwrap();
     assert_eq!(lanes.len(), 1);

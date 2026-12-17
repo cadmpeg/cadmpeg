@@ -1,6 +1,8 @@
 use super::{final_scale, lane_scales};
 use crate::carchive::reader::{Scale, ScaleCenter, ScaleTail};
+use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputClass, FeatureInputName};
+use cadmpeg_ir::report::loss::LossNote;
 
 fn class(name: &str, offset: u64) -> FeatureInputClass {
     FeatureInputClass {
@@ -130,7 +132,7 @@ fn lane(bytes: Vec<u8>) -> crate::records::FeatureInputLane {
 fn a_lane_takes_the_walked_factors_before_the_factors_at_the_stream_end() {
     let lane = lane(stream([0.5, 2.0, 0.5], &[]));
     assert_eq!(
-        lane_scales(Vec::new(), &lane, 0, &mut Vec::new()),
+        lane_scales(Vec::new(), &lane, &mut Vec::new()),
         vec![(
             "Scale1".to_owned(),
             scaled([0.5, 2.0, 0.5], ScaleCenter::Centroid)
@@ -141,7 +143,7 @@ fn a_lane_takes_the_walked_factors_before_the_factors_at_the_stream_end() {
         scale: scaled([3.0; 3], ScaleCenter::Origin),
     };
     assert_eq!(
-        lane_scales(vec![walked], &lane, 0, &mut Vec::new()),
+        lane_scales(vec![walked], &lane, &mut Vec::new()),
         vec![("Scale1".to_owned(), scaled([3.0; 3], ScaleCenter::Origin))]
     );
 }
@@ -150,10 +152,7 @@ fn a_lane_takes_the_walked_factors_before_the_factors_at_the_stream_end() {
 fn a_lane_without_a_scale_at_its_end_gives_no_factors() {
     let mut lane = lane(stream([0.5, 2.0, 0.5], &[]));
     lane.classes[1] = class("moExtrusion_c", 10);
-    assert_eq!(
-        lane_scales(Vec::new(), &lane, 0, &mut Vec::new()),
-        Vec::new()
-    );
+    assert_eq!(lane_scales(Vec::new(), &lane, &mut Vec::new()), Vec::new());
 }
 
 #[test]
@@ -167,11 +166,11 @@ fn duplicate_walked_names_drop_factors_without_tail_recovery() {
             })
             .collect();
         let mut losses = Vec::new();
-        assert!(lane_scales(walked, &lane, 0, &mut losses).is_empty());
+        assert!(lane_scales(walked, &lane, &mut losses).is_empty());
         assert_eq!(losses.len(), 1);
         assert_eq!(
             losses[0],
-            crate::loss::SldprtLossCode::FeatureScaleNameDuplicate.note(format!(
+            SldprtLossCode::FeatureScaleNameDuplicate.note(format!(
                 "Scale name \"Scale1\" occurs on {count} walked scale objects; factors and center are unread."
             ))
         );
@@ -195,7 +194,7 @@ fn scale_factors_require_one_history_feature_of_the_name() {
             scale: scaled([3.0; 3], ScaleCenter::Origin),
         }];
         let mut losses = Vec::new();
-        super::store_scales(lane_scales(walked, &lane, 0, &mut losses), &mut histories);
+        super::store_scales(lane_scales(walked, &lane, &mut losses), &mut histories);
         assert!(losses.is_empty());
         for feature in &histories[0].features {
             assert_eq!(
@@ -211,6 +210,11 @@ fn scale_factors_require_one_history_feature_of_the_name() {
 }
 
 const MARKER: &[u8] = &[0xff, 0xff, 0x01, 0x00];
+const NAME_TOKEN: u16 = 0x8087;
+const SCALE_TAG: u16 = 0x8011;
+const MARK_TAG: u16 = 0x8022;
+const FILLET_TAG: u16 = 0x8044;
+const BODY_TAG: u16 = 0x8033;
 
 struct Interval {
     payload: Vec<u8>,
@@ -227,6 +231,11 @@ impl Interval {
         }
     }
 
+    /// One class declaration. A configuration declares each class once.
+    fn declare(&mut self, class_name: &str) {
+        self.class(class_name, None);
+    }
+
     fn class(&mut self, class_name: &str, feature: Option<&str>) {
         let at = self.payload.len();
         self.payload.extend_from_slice(MARKER);
@@ -238,8 +247,16 @@ impl Interval {
         let Some(feature) = feature else {
             return;
         };
+        self.named(feature);
+    }
+
+    fn tag(&mut self, token: u16) {
+        self.payload.extend_from_slice(&token.to_le_bytes());
+    }
+
+    fn named(&mut self, feature: &str) {
         let marker = self.payload.len();
-        self.payload.extend_from_slice(&0x8087u16.to_le_bytes());
+        self.payload.extend_from_slice(&NAME_TOKEN.to_le_bytes());
         self.payload.extend_from_slice(&[0xff, 0xfe, 0xff]);
         let units = u8::try_from(feature.encode_utf16().count()).unwrap();
         self.payload.push(units);
@@ -250,6 +267,25 @@ impl Interval {
             .push(name(feature, u64::try_from(marker).unwrap()));
     }
 
+    fn scale_decl(&mut self, feature: &str) {
+        self.declare("moScale_c");
+        self.named(feature);
+    }
+
+    fn scale_tag(&mut self, feature: &str) {
+        self.tag(SCALE_TAG);
+        self.named(feature);
+    }
+
+    fn mark(&mut self) {
+        self.tag(MARK_TAG);
+    }
+
+    fn fillet(&mut self, feature: &str) {
+        self.tag(FILLET_TAG);
+        self.named(feature);
+    }
+
     fn tail(&mut self, lead: u32, factors: [f64; 3], center: u32, bodies: u16) {
         self.payload.extend_from_slice(&lead.to_le_bytes());
         for factor in factors {
@@ -258,6 +294,21 @@ impl Interval {
         self.payload.extend_from_slice(&center.to_le_bytes());
         self.payload.extend_from_slice(&0u16.to_le_bytes());
         self.payload.extend_from_slice(&bodies.to_le_bytes());
+    }
+
+    fn identifier_list(&mut self, identifiers: &[u32], gap: usize) {
+        self.payload
+            .extend_from_slice(&u32::try_from(identifiers.len()).unwrap().to_le_bytes());
+        for identifier in identifiers {
+            self.payload.extend_from_slice(&identifier.to_le_bytes());
+        }
+        self.payload.extend_from_slice(&u32::MAX.to_le_bytes());
+        self.payload.extend(vec![0u8; gap]);
+    }
+
+    fn tagged_body(&mut self, identifiers: &[u32], gap: usize) {
+        self.tag(BODY_TAG);
+        self.identifier_list(identifiers, gap);
     }
 
     fn tokens(&mut self) {
@@ -274,20 +325,147 @@ impl Interval {
     }
 }
 
-fn read_interval(interval: Interval, part_bodies: usize) -> Vec<(String, Scale)> {
-    lane_scales(Vec::new(), &interval.lane(), part_bodies, &mut Vec::new())
+/// The classes a configuration declares once, before any scale object.
+fn laid_out() -> Interval {
+    let mut interval = Interval::new();
+    interval.declare("moNodeName_c");
+    interval.declare("moPMarkRecord_c");
+    interval.declare("Fillet_c");
+    interval.declare("moCompSolidBody_c");
+    interval
+}
+
+fn read_interval(interval: Interval) -> Vec<(String, Scale)> {
+    let (scales, losses) = read_losses(interval);
+    assert!(losses.is_empty(), "{losses:?}");
+    scales
+}
+
+fn read_losses(interval: Interval) -> (Vec<(String, Scale)>, Vec<LossNote>) {
+    let mut losses = Vec::new();
+    let scales = lane_scales(Vec::new(), &interval.lane(), &mut losses);
+    (scales, losses)
+}
+
+fn unread(name: &str) -> LossNote {
+    SldprtLossCode::FeatureScaleBodiesUnread.note(format!(
+        "Scale name \"{name}\" body list is unread; factors and center are not stored."
+    ))
 }
 
 #[test]
-fn a_scale_before_the_next_feature_gives_its_factors() {
-    let mut interval = Interval::new();
-    interval.class("moScale_c", Some("Scale1"));
-    interval.payload.extend_from_slice(&[0; 40]);
+fn a_zero_body_identifier_list_before_the_next_object_gives_its_factors() {
+    let mut interval = laid_out();
+    interval.scale_decl("Scale1");
+    interval.mark();
     interval.tail(1, [2.5; 3], 0, 0);
-    interval.class("Fillet_c", Some("Round1"));
+    interval.identifier_list(&[100_001, 100_002], 8);
+    interval.fillet("Round1");
     assert_eq!(
-        read_interval(interval, 0),
+        read_interval(interval),
         vec![("Scale1".to_owned(), scaled([2.5; 3], ScaleCenter::Centroid))]
+    );
+}
+
+#[test]
+fn a_scale_that_ends_at_its_body_count_gives_its_factors() {
+    let mut interval = laid_out();
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [2.5; 3], 0, 0);
+    assert_eq!(
+        read_interval(interval),
+        vec![("Scale1".to_owned(), scaled([2.5; 3], ScaleCenter::Centroid))]
+    );
+}
+
+#[test]
+fn an_empty_identifier_list_at_the_stream_end_gives_its_factors() {
+    let mut interval = laid_out();
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [0.5; 3], 0, 0);
+    interval.payload.extend_from_slice(&0u32.to_le_bytes());
+    assert_eq!(
+        read_interval(interval),
+        vec![("Scale1".to_owned(), scaled([0.5; 3], ScaleCenter::Centroid))]
+    );
+}
+
+#[test]
+fn a_class_tag_without_a_scale_declaration_is_not_a_scale() {
+    let mut interval = Interval::new();
+    interval.declare("moNodeName_c");
+    interval.declare("Fillet_c");
+    interval.tag(SCALE_TAG);
+    interval.named("Round1");
+    interval.mark();
+    interval.tail(1, [2.5; 3], 0, 0);
+    assert!(read_interval(interval).is_empty());
+}
+
+#[test]
+fn an_unequal_factor_tag_is_not_a_second_scale() {
+    let mut interval = laid_out();
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [2.5; 3], 0, 0);
+    interval.scale_tag("Scale2");
+    interval.mark();
+    interval.tail(1, [2.0, 3.0, 4.0], 0, 0);
+    assert_eq!(
+        read_interval(interval),
+        vec![("Scale1".to_owned(), scaled([2.5; 3], ScaleCenter::Centroid))]
+    );
+}
+
+#[test]
+fn a_tiny_uniform_tag_is_not_a_second_scale() {
+    let mut interval = laid_out();
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [2.5; 3], 0, 0);
+    interval.scale_tag("Scale2");
+    interval.mark();
+    interval.tail(1, [1e-8; 3], 0, 0);
+    assert_eq!(
+        read_interval(interval),
+        vec![("Scale1".to_owned(), scaled([2.5; 3], ScaleCenter::Centroid))]
+    );
+}
+
+#[test]
+fn a_second_scale_is_a_class_tag() {
+    let mut interval = laid_out();
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [2.5; 3], 0, 0);
+    interval.identifier_list(&[100_001], 8);
+    interval.scale_tag("Scale2");
+    interval.mark();
+    interval.tail(1, [4.0; 3], 1, 0);
+    interval.identifier_list(&[7], 12);
+    assert_eq!(
+        read_interval(interval),
+        vec![
+            ("Scale1".to_owned(), scaled([2.5; 3], ScaleCenter::Centroid)),
+            ("Scale2".to_owned(), scaled([4.0; 3], ScaleCenter::Origin)),
+        ]
+    );
+}
+
+#[test]
+fn tagged_bodies_give_the_scale_factors() {
+    let mut interval = laid_out();
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [5.0; 3], 0, 2);
+    interval.tagged_body(&[11], 8);
+    interval.tagged_body(&[22, 33], 8);
+    interval.fillet("Round1");
+    assert_eq!(
+        read_interval(interval),
+        vec![("Scale1".to_owned(), scaled([5.0; 3], ScaleCenter::Centroid))]
     );
 }
 
@@ -300,97 +478,144 @@ fn a_child_class_does_not_end_the_scale_interval() {
     interval.tail(1, [5.0; 3], 1, 0);
     interval.class("Fillet_c", Some("Round1"));
     assert_eq!(
-        read_interval(interval, 0),
+        read_interval(interval),
         vec![("Scale1".to_owned(), scaled([5.0; 3], ScaleCenter::Origin))]
     );
 }
 
 #[test]
 fn an_in_place_body_class_matches_the_body_count() {
-    let mut interval = Interval::new();
-    interval.class("moScale_c", Some("Scale1"));
+    let mut interval = laid_out();
+    interval.scale_decl("Scale1");
+    interval.mark();
     interval.tail(1, [5.0; 3], 0, 1);
-    interval.class("moCompSolidBody_c", None);
+    interval.declare("moCompSurfaceBody_c");
+    interval.fillet("Round1");
     assert_eq!(
-        read_interval(interval, 0),
+        read_interval(interval),
         vec![("Scale1".to_owned(), scaled([5.0; 3], ScaleCenter::Centroid))]
     );
 }
 
 #[test]
-fn an_unreadable_body_list_is_kept_only_within_the_part_body_count() {
-    let build = |bodies: u16| {
-        let mut interval = Interval::new();
-        interval.class("moScale_c", Some("Scale1"));
-        interval.tail(1, [1.0; 3], 0, bodies);
-        interval.tokens();
-        interval.payload.extend_from_slice(&[0; 16]);
-        interval.class("Fillet_c", Some("Round1"));
-        interval
-    };
-    assert_eq!(
-        read_interval(build(2), 2),
-        vec![("Scale1".to_owned(), scaled([1.0; 3], ScaleCenter::Centroid))]
-    );
-    assert!(read_interval(build(2), 1).is_empty());
-    assert!(read_interval(build(24), 2).is_empty());
-    assert_eq!(
-        read_interval(build(24), 24),
-        vec![("Scale1".to_owned(), scaled([1.0; 3], ScaleCenter::Centroid))]
-    );
+fn an_unreadable_body_list_charges_a_loss_and_stores_nothing() {
+    let mut interval = laid_out();
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [1.0; 3], 0, 2);
+    interval.tokens();
+    interval.payload.extend_from_slice(&[0; 16]);
+    interval.fillet("Round1");
+    let (scales, losses) = read_losses(interval);
+    assert!(scales.is_empty());
+    assert_eq!(losses, vec![unread("Scale1")]);
 }
 
 #[test]
-fn two_tails_in_one_interval_give_no_factors() {
-    let mut interval = Interval::new();
-    interval.class("moScale_c", Some("Scale1"));
-    interval.tail(1, [16.5; 3], 0, 1);
-    interval.tokens();
-    interval.payload.extend_from_slice(&[0; 8]);
+fn a_short_gap_after_a_zero_body_count_charges_a_loss() {
+    let mut interval = laid_out();
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [1.0; 3], 0, 0);
+    interval.payload.extend_from_slice(&[1, 0, 0, 0]);
+    interval.fillet("Round1");
+    let (scales, losses) = read_losses(interval);
+    assert!(scales.is_empty());
+    assert_eq!(losses, vec![unread("Scale1")]);
+}
+
+#[test]
+fn two_accepted_tails_in_one_interval_give_no_factors() {
+    let mut interval = laid_out();
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [16.5; 3], 0, 2);
+    interval.declare("moCompSurfaceBody_c");
     interval.tail(1, [0.33; 3], 0, 1);
-    interval.tokens();
-    interval.payload.extend_from_slice(&[0; 8]);
-    assert!(read_interval(interval, 4).is_empty());
+    interval.declare("moCompAtomBody_c");
+    interval.fillet("Round1");
+    let (scales, losses) = read_losses(interval);
+    assert!(scales.is_empty());
+    assert!(losses.is_empty(), "{losses:?}");
 }
 
 #[test]
 fn a_subnormal_factor_is_not_a_scale_tail() {
-    let mut interval = Interval::new();
-    interval.class("moScale_c", Some("Scale1"));
+    let mut interval = laid_out();
+    interval.scale_decl("Scale1");
+    interval.mark();
     interval.tail(1, [f64::from_bits(1); 3], 0, 0);
-    interval.class("Fillet_c", Some("Round1"));
-    assert!(read_interval(interval, 1).is_empty());
+    interval.fillet("Round1");
+    assert!(read_interval(interval).is_empty());
 }
 
 #[test]
 fn a_lead_word_of_zero_loses_to_a_lead_word_of_one() {
-    let mut interval = Interval::new();
-    interval.class("moScale_c", Some("Scale1"));
+    let mut interval = laid_out();
+    interval.scale_decl("Scale1");
+    interval.mark();
     interval.tail(0, [3.0; 3], 0, 1);
-    interval.tokens();
-    interval.payload.extend_from_slice(&[0; 8]);
+    interval.declare("moCompSurfaceBody_c");
+    interval.declare("moExtrusion_c");
     interval.tail(1, [4.0; 3], 0, 1);
-    interval.tokens();
-    interval.payload.extend_from_slice(&[0; 8]);
-    interval.class("Fillet_c", Some("Round1"));
+    interval.declare("moCompAtomBody_c");
     assert_eq!(
-        read_interval(interval, 2),
+        read_interval(interval),
         vec![("Scale1".to_owned(), scaled([4.0; 3], ScaleCenter::Centroid))]
     );
 }
 
 #[test]
-fn walked_factors_win_over_the_interval() {
-    let mut interval = Interval::new();
-    interval.class("moScale_c", Some("Scale1"));
-    interval.tail(1, [2.5; 3], 0, 0);
+fn a_lead_word_of_one_with_an_unread_list_does_not_keep_a_lead_word_of_zero() {
+    let mut interval = laid_out();
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(0, [3.0; 3], 0, 1);
+    interval.declare("moCompSurfaceBody_c");
+    interval.tail(1, [4.0; 3], 0, 1);
+    interval.tokens();
+    interval.payload.extend_from_slice(&[0; 8]);
+    let (scales, losses) = read_losses(interval);
+    assert!(scales.is_empty());
+    assert_eq!(losses, vec![unread("Scale1")]);
+}
+
+#[test]
+fn an_unread_body_list_blocks_the_factors_at_the_stream_end() {
+    let mut interval = laid_out();
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [9.0; 3], 0, 1);
+    interval.tokens();
+    for factor in [2.0f64; 3] {
+        interval.payload.extend_from_slice(&factor.to_le_bytes());
+    }
+    interval.payload.extend_from_slice(&0u32.to_le_bytes());
+    interval.payload.extend_from_slice(&0u16.to_le_bytes());
+    interval.payload.extend_from_slice(&0u16.to_le_bytes());
+    interval.payload.extend_from_slice(&0u32.to_le_bytes());
+    let (scales, losses) = read_losses(interval);
+    assert!(scales.is_empty());
+    assert_eq!(losses, vec![unread("Scale1")]);
+}
+
+#[test]
+fn walked_factors_win_over_an_unread_body_list() {
+    let mut interval = laid_out();
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [2.5; 3], 0, 1);
+    interval.tokens();
+    interval.payload.extend_from_slice(&[0; 8]);
     let lane = interval.lane();
     let walked = vec![ScaleTail {
         name: Some("Scale1".into()),
         scale: scaled([3.0; 3], ScaleCenter::Origin),
     }];
+    let mut losses = Vec::new();
     assert_eq!(
-        lane_scales(walked, &lane, 1, &mut Vec::new()),
+        lane_scales(walked, &lane, &mut losses),
         vec![("Scale1".to_owned(), scaled([3.0; 3], ScaleCenter::Origin))]
     );
+    assert!(losses.is_empty(), "{losses:?}");
 }

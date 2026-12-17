@@ -134,7 +134,7 @@ fn lanes_of(bytes: &[u8]) -> (Vec<crate::records::FeatureInputLane>, Vec<LossNot
     let mut annotations = Annotations::default();
     let mut losses = Vec::new();
     let (lanes, _, _, _, _, _, _, _) =
-        super::lanes(&ctx, &scan, &mut annotations, &mut losses, &mut [], 0)
+        super::lanes(&ctx, &scan, &mut annotations, &mut losses, &mut [])
             .expect("lane assembly succeeds");
     (lanes, losses)
 }
