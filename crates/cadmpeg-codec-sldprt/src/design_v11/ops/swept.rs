@@ -367,7 +367,7 @@ impl LoftLosses {
         });
         let short_forms = self.short_forms.iter().map(|feature| {
             SldprtLossCode::FeatureComponentSourceFormAssumed.note(format!(
-                "{feature} reads a section or a guide through a short component source placement, a short section tail, or a header-word source placement with the component-reference tail."
+                "{feature} reads a section or a guide through a component source record at child prefix +41, a section tail or a guide tail of eight zero bytes, the component-reference tail, or the header-word source placement."
             ))
         });
         let guide_profiles = self.guide_profiles.iter().map(|feature| {

@@ -8,9 +8,9 @@ use super::selections::{
 use super::sweeps::read::{class_body, wire_contact_end};
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::layout::{
-    component_profile_source_placements as placement, loft_section_short_tail as short_tail,
+    component_profile_source_placements as placement,
+    loft_section_reference_tail as reference_tail, loft_section_short_tail as short_tail,
     loft_section_tail as tail, sweep_component_suffix as suffix,
-    sweep_component_tail as reference_tail,
 };
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
 use cadmpeg_core::decode::View;
@@ -31,9 +31,8 @@ struct Operands {
     /// Whether a section or a guide reads through a component-source form no
     /// stored surface confirms.
     short_form: bool,
-    /// Whether a section uses the header-word source placement and the
-    /// component-reference tail.
-    reference_form: bool,
+    /// Whether every section uses the header-word source placement.
+    all_reference: bool,
 }
 
 /// Which loft section tail follows a component source record.
@@ -64,9 +63,6 @@ fn profile_source(payload: &[u8], prefix: usize) -> Option<(u32, usize, bool, bo
 fn closed_profile(payload: &[u8], prefix: usize) -> Option<(u32, usize, bool, bool)> {
     let (source, record_end, placement_assumed, header_word) = profile_source(payload, prefix)?;
     let (suffix_start, tail) = section_tail_end(payload, record_end)?;
-    if header_word != (tail == SectionTail::Reference) {
-        return None;
-    }
     let end = suffix_start.checked_add(suffix::LEN)?;
     let closing = payload.get(suffix_start..end)?;
     (closing[suffix::SENTINEL..suffix::ZEROS] == suffix::SENTINEL_VALUE
@@ -114,7 +110,7 @@ fn section_tail_end(payload: &[u8], start: usize) -> Option<(usize, SectionTail)
             && frame[reference_tail::SECOND_ZEROS..reference_tail::UNIT]
                 == reference_tail::SECOND_ZEROS_VALUE
             && View::f64_le_at(frame, reference_tail::UNIT)? == 1.0
-            && frame[reference_tail::BODY_FLAG] == 0)
+            && frame[reference_tail::BODY_FLAG] == reference_tail::BODY_FLAG_VALUE)
             .then_some((start + reference_tail::LEN, SectionTail::Reference))
     };
     long().or_else(short).or_else(reference)
@@ -239,13 +235,13 @@ fn operands_at(
     }
     let mut sections = Vec::new();
     let mut short_form = false;
-    let mut reference_form = false;
+    let mut reference_sections = 0;
     let mut cursor = first;
     for _ in 0..count {
         let (source, next, short, reference) = section_at(payload, cursor)?;
         sections.push(source);
         short_form |= short;
-        reference_form |= reference;
+        reference_sections += usize::from(reference);
         cursor = next;
     }
     let (guides, guide_short) = guide_count(payload, cursor).map_or(
@@ -256,7 +252,7 @@ fn operands_at(
         sections,
         guides,
         short_form: short_form || guide_short,
-        reference_form,
+        all_reference: reference_sections == usize::from(count),
     })
 }
 
@@ -351,7 +347,7 @@ fn consensus(
         sections: first.sections,
         guides,
         short_form: votes.iter().flatten().any(|reading| reading.short_form),
-        reference_form: votes.iter().flatten().any(|reading| reading.reference_form),
+        all_reference: votes.iter().flatten().all(|reading| reading.all_reference),
     })
 }
 
@@ -408,6 +404,19 @@ pub(crate) struct LoftOperands {
     pub(crate) short_form: bool,
 }
 
+/// Why a surface loft keeps its sections unread: its section list holds a
+/// section that does not use the header-word source placement.
+const SURFACE_SECTION_FORM: &str = "its sections do not use the header-word source placement";
+
+/// Loft operands whose sections and guides stay unread for `reason`.
+fn unread(reason: &'static str) -> LoftOperands {
+    LoftOperands {
+        sections: Err(reason.to_owned()),
+        guides: Err(reason),
+        short_form: false,
+    }
+}
+
 /// The operands of the loft `record` that every lane that holds it stores.
 pub(crate) fn operands(
     record: &Feature,
@@ -421,17 +430,10 @@ pub(crate) fn operands(
     let operands = match consensus(record, histories, lanes) {
         Ok(operands) => operands,
         Err(Unread::Absent) => return None,
-        Err(Unread::Reason(_)) if surface => return None,
-        Err(Unread::Reason(reason)) => {
-            return Some(LoftOperands {
-                sections: Err(reason.to_owned()),
-                guides: Err(reason),
-                short_form: false,
-            })
-        }
+        Err(Unread::Reason(reason)) => return Some(unread(reason)),
     };
-    if surface && !operands.reference_form {
-        return None;
+    if surface && !operands.all_reference {
+        return Some(unread(SURFACE_SECTION_FORM));
     }
     let sections = operands
         .sections
