@@ -1128,6 +1128,7 @@ pub(crate) fn project(
                     .map(|value| value * MM_PER_METRE)
                     .fold(document_linear, f64::max);
                 let mut refused = None;
+                let mut refused_isoline = false;
                 if construction.kind() == kind::INTERSECTION {
                     if let Some(candidate) = &projected {
                         if !crate::intersection::reaches_vertices(
@@ -1149,7 +1150,12 @@ pub(crate) fn project(
                             intersection_ends,
                             intersection_tolerance,
                         )? {
-                            projected = None;
+                            if refused.is_none() {
+                                refused_isoline = true;
+                                refused = projected.take();
+                            } else {
+                                projected = None;
+                            }
                         }
                     }
                     interior_isoline = projected.is_some();
@@ -1224,23 +1230,16 @@ pub(crate) fn project(
                         Err(crate::chart::ChartError::Refusal(error)) => return Err(error),
                     }
                 } else if source.kind() == kind::INTERSECTION {
-                    if !crate::intersection::frame_from_chart(&nodes, source) {
-                        losses.push(SolidEdgeLossCode::IntersectionFrameFromSupportsAssumed.note(
-                            "ordered oriented support normals set the curve direction because its chart is unresolved",
+                    charge_intersection_assumptions(&nodes, source, interior_isoline, losses);
+                }
+                if projected.is_none() && refused.is_some() && source.kind() == kind::INTERSECTION {
+                    interior_isoline = refused_isoline;
+                    if refused_isoline {
+                        losses.push(SolidEdgeLossCode::IntersectionNurbsIsolineAssumed.note(
+                            "the unique NURBS isoline contained in the support plane and containing both chart witnesses supplies the intersection branch",
                         ));
                     }
-                    if crate::intersection::planar_nurbs_support(&nodes, source) {
-                        losses.push(SolidEdgeLossCode::IntersectionPlanarSupportAssumed.note(
-                            "coplanar NURBS poles define a plane for the intersection carrier",
-                        ));
-                    } else if !interior_isoline
-                        && crate::intersection::support_kinds(&nodes, source)
-                            .contains(&kind::B_SURFACE)
-                    {
-                        losses.push(SolidEdgeLossCode::IntersectionNurbsBoundaryAssumed.note(
-                            "the unique clamped NURBS boundary contained in the support plane supplies the intersection branch",
-                        ));
-                    }
+                    charge_intersection_assumptions(&nodes, source, interior_isoline, losses);
                 }
                 let geometry = projected.or(refused).unwrap_or_else(|| {
                     losses.push(SolidEdgeLossCode::CurveUnsupported.note(format!(
@@ -1853,6 +1852,32 @@ fn polyline_endpoint_parameter(
     (runs == 1)
         .then_some(nearest?)
         .map(|(parameter, _)| parameter)
+}
+
+/// Charges the losses of an intersection carrier read from its supports alone.
+fn charge_intersection_assumptions(
+    nodes: &Nodes<'_>,
+    source: Node<'_>,
+    interior_isoline: bool,
+    losses: &mut Vec<LossNote>,
+) {
+    if !crate::intersection::frame_from_chart(nodes, source) {
+        losses.push(SolidEdgeLossCode::IntersectionFrameFromSupportsAssumed.note(
+            "ordered oriented support normals set the curve direction because its chart is unresolved",
+        ));
+    }
+    if crate::intersection::planar_nurbs_support(nodes, source) {
+        losses.push(
+            SolidEdgeLossCode::IntersectionPlanarSupportAssumed
+                .note("coplanar NURBS poles define a plane for the intersection carrier"),
+        );
+    } else if !interior_isoline
+        && crate::intersection::support_kinds(nodes, source).contains(&kind::B_SURFACE)
+    {
+        losses.push(SolidEdgeLossCode::IntersectionNurbsBoundaryAssumed.note(
+            "the unique clamped NURBS boundary contained in the support plane supplies the intersection branch",
+        ));
+    }
 }
 
 /// Whether a curve sampled through a construction support joins the vertices of
