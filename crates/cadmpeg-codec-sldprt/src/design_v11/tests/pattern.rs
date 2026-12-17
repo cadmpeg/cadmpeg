@@ -1259,3 +1259,364 @@ fn copies_about_another_line_leave_the_axis_its_reference_and_no_value() {
     );
     assert!(super::noted(&notes, SldprtLossCode::DesignPatternAxisContradicted).is_some());
 }
+
+/// The stored list of copy `instance` of the seed face under hop `52`.
+fn hop_copy(instance: u32) -> Vec<u32> {
+    vec![52, 30, 200, 0, instance, 74, 8, 100, 0, 1]
+}
+
+/// A temporary axis through `origin` metres along `direction`.
+fn temporary_axis(origin: [f64; 3], direction: [f64; 3]) -> Vec<u8> {
+    use crate::layout::temporary_axis_reference_nine_scalar as axis;
+    let mut payload = vec![0; 360];
+    payload[..4].copy_from_slice(&axis::CLASS_MARKER_VALUE);
+    payload[4..6].copy_from_slice(&axis::NAME_LENGTH_VALUE.to_le_bytes());
+    payload[6..21].copy_from_slice(&axis::NAME_VALUE);
+    payload[223..231].copy_from_slice(&axis::HANDLES_VALUE);
+    for (index, value) in [
+        0.09,
+        -0.08,
+        0.07,
+        origin[0],
+        origin[1],
+        origin[2],
+        direction[0],
+        direction[1],
+        direction[2],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let offset = axis::AXIS_FRAME + index * 8;
+        payload[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    payload[318..324].copy_from_slice(&[255, 254, 255, 0, 4, 0]);
+    payload
+}
+
+/// One triangular face on a plane of constant x, chained in its shell.
+#[derive(Clone, Copy)]
+struct ChainedFace {
+    base: u16,
+    next: u16,
+    previous: u16,
+    surface: u16,
+    attributes: u16,
+    x: f64,
+}
+
+/// Add `face` to `shell`.
+fn face_on_plane(
+    nodes: &mut cadmpeg_parasolid::test_support::xt_nodes::XtNodes,
+    shell: u16,
+    face: ChainedFace,
+) {
+    let ChainedFace {
+        base,
+        next,
+        previous,
+        surface,
+        attributes,
+        x,
+    } = face;
+    nodes
+        .face(
+            base,
+            shell,
+            base + 10,
+            surface,
+            true,
+            (next, previous),
+            attributes,
+        )
+        .loop_(base + 10, base + 20, base, 1);
+    for index in 0..3u16 {
+        nodes.fin(
+            base + 20 + index,
+            base + 10,
+            base + 20 + (index + 1) % 3,
+            base + 20 + (index + 2) % 3,
+            base + 40 + index,
+            1,
+            base + 30 + index,
+            true,
+        );
+    }
+    for index in 0..3u16 {
+        nodes
+            .edge(base + 30 + index, base + 20 + index, base + 60 + index)
+            .vertex(base + 40 + index, base + 20 + index, base + 50 + index);
+    }
+    nodes
+        .point(base + 50, [x, 0.0, 0.0])
+        .point(base + 51, [x, 1.0, 0.0])
+        .point(base + 52, [x, 0.0, 1.0])
+        .line(base + 60, [x, 0.0, 0.0], [0.0, 1.0, 0.0])
+        .line(
+            base + 61,
+            [x, 1.0, 0.0],
+            [
+                0.0,
+                -std::f64::consts::FRAC_1_SQRT_2,
+                std::f64::consts::FRAC_1_SQRT_2,
+            ],
+        )
+        .line(base + 62, [x, 0.0, 1.0], [0.0, 0.0, -1.0]);
+}
+
+/// The active partition: two bodies, each one plane 10 mm from the axis
+/// through (0, 5, 0) along z, in its own shell. The seed list is native;
+/// the copy list is longer than a native list.
+fn current_partition() -> Vec<u8> {
+    use crate::test_support::parasolid::{int_list_attribute, triangle_sheet, Triangle};
+    let mut nodes = triangle_sheet(&[
+        Triangle::at(10, [0.010, 0.0, 0.0])
+            .on_surface(200)
+            .with_attributes(1103),
+        Triangle::at(410, [0.0, 0.015, 0.0])
+            .on_surface(400)
+            .with_attributes(1203),
+    ]);
+    nodes
+        .plane(200, [0.010, 0.005, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+        .plane(400, [0.0, 0.015, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]);
+    int_list_attribute(
+        &mut nodes,
+        "FACE_ID_2001",
+        &[9, 9, 1, 1],
+        1100,
+        10,
+        &[74, 8, 100, 0, 1],
+    );
+    int_list_attribute(
+        &mut nodes,
+        "FACE_ID_2001",
+        &[9, 9, 1, 1],
+        1200,
+        410,
+        &hop_copy(1),
+    );
+    nodes.stream_body()
+}
+
+/// A body that is not current: two planes in one shell, 20 mm and 40 mm
+/// from the same axis, each with a longer copy list of one seed.
+fn stored_partition() -> Vec<u8> {
+    use crate::test_support::parasolid::int_list_attribute;
+    let mut nodes = cadmpeg_parasolid::test_support::xt_nodes::XtNodes::new();
+    nodes
+        .body(900, 3, 901, 902)
+        .region(902, 900, 901, (1, 1), b'S')
+        .shell(901, 900, 902, 10);
+    face_on_plane(
+        &mut nodes,
+        901,
+        ChainedFace {
+            base: 10,
+            next: 210,
+            previous: 1,
+            surface: 200,
+            attributes: 1103,
+            x: 0.020,
+        },
+    );
+    face_on_plane(
+        &mut nodes,
+        901,
+        ChainedFace {
+            base: 210,
+            next: 1,
+            previous: 10,
+            surface: 400,
+            attributes: 1203,
+            x: 0.040,
+        },
+    );
+    nodes
+        .plane(200, [0.020, 0.005, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+        .plane(400, [0.040, 0.005, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    int_list_attribute(
+        &mut nodes,
+        "FACE_ID_2001",
+        &[9, 9, 1, 1],
+        1100,
+        10,
+        &hop_copy(2),
+    );
+    int_list_attribute(
+        &mut nodes,
+        "FACE_ID_2001",
+        &[9, 9, 1, 1],
+        1200,
+        210,
+        &hop_copy(3),
+    );
+    nodes.stream_body()
+}
+
+fn partition_block(kind: u32, index: usize, body: &[u8]) -> Vec<u8> {
+    use crate::test_support::container::make_block;
+    use crate::test_support::parasolid::{parasolid_with_body, BODY_SCHEMA, PARTITION_DESCRIPTION};
+    make_block(
+        kind,
+        &format!("Contents/Config-{index}-Partition"),
+        &parasolid_with_body(PARTITION_DESCRIPTION, BODY_SCHEMA, body),
+    )
+}
+
+/// Distance of a plane from the axis through (0, 5, 0) along z, and whether
+/// its normal is perpendicular to that axis.
+fn plane_rows(
+    faces: &[cadmpeg_ir::topology::Face],
+    surfaces: &[cadmpeg_ir::geometry::Surface],
+    also: &[cadmpeg_ir::geometry::Surface],
+) -> Vec<(f64, cadmpeg_ir::ids::ShellId)> {
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    faces
+        .iter()
+        .map(|face| {
+            let surface = surfaces
+                .iter()
+                .chain(also)
+                .find(|surface| surface.id == face.surface);
+            let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane))) =
+                surface.map(|surface| &surface.geometry)
+            else {
+                panic!("face {} is not a plane", face.id);
+            };
+            let normal = *plane.frame().axis().as_raw();
+            let axis = Point3::new(0.0, 5.0, 0.0);
+            let distance = axis.vector_from(plane.origin().get()).dot(normal).abs();
+            assert!(
+                normal.z.abs() <= 1e-6 && normal.cross(Vector3::new(0.0, 0.0, 1.0)).norm() > 0.5,
+                "normal {normal:?} is parallel to the axis"
+            );
+            (distance, face.shell.clone())
+        })
+        .collect()
+}
+
+fn close(got: f64, want: f64) -> bool {
+    (got - want).abs() <= 1e-4
+}
+
+#[test]
+fn copies_of_the_current_bodies_keep_the_axis_when_another_bodys_list_does_not() {
+    use cadmpeg_ir::attributes::AttributeTarget;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    use crate::test_support::container::{make_block, native_envelope_fixture, outer_header};
+    use crate::test_support::history::resolved_feature_classes_with_ids;
+
+    let mut source = outer_header();
+    source.extend(partition_block(0x20, 0, &stored_partition()));
+    source.extend(partition_block(0x21, 1, &current_partition()));
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords Name="Bracket">
+    <Configuration Name="First" SourceIndex="0"/>
+    <Configuration Name="Second" SourceIndex="1"/>
+    <Feature Name="CirPattern1" Type="CirPattern" id="30"><Dimension Name="D1">2</Dimension><Dimension Name="D3">360deg</Dimension></Feature>
+</Keywords>"#,
+    ));
+    source.extend(make_block(
+        0x44,
+        "Contents/Config-0-ResolvedFeatures",
+        &resolved_feature_classes_with_ids(&[]),
+    ));
+    let mut lane = resolved_feature_classes_with_ids(&[("moCirPattern_c", "CirPattern1", 30)]);
+    lane.extend(temporary_axis([0.0, 0.005, 0.0], [0.0, 0.0, 1.0]));
+    source.extend(make_block(
+        0x45,
+        "Contents/Config-1-ResolvedFeatures",
+        &lane,
+    ));
+    source.extend(make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<swSolidWorks><swModel swConfigurationName="Second"/></swSolidWorks>"#,
+    ));
+    let decoded = crate::SldprtCodec
+        .decode(
+            &mut std::io::Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .expect("the part decodes");
+    let ir = decoded.ir();
+    assert_eq!(ir.geometry.bodies.len(), 2, "the active configuration");
+    let mut current = plane_rows(&ir.geometry.faces, &ir.geometry.surfaces, &[]);
+    assert_eq!(current.len(), 2);
+    assert_ne!(
+        current[0].1, current[1].1,
+        "the current copies share no shell"
+    );
+    current.sort_by(|left, right| left.0.total_cmp(&right.0));
+    assert!(
+        close(current[0].0, 10.0) && close(current[1].0, 10.0),
+        "{current:?}"
+    );
+    let [evaluation] = ir.design.evaluations.as_slice() else {
+        panic!("one stored configuration: {:#?}", ir.design.evaluations);
+    };
+    let stored = &evaluation
+        .content
+        .as_ref()
+        .expect("the stored configuration has records")
+        .delta
+        .records;
+    assert_eq!(stored.bodies.len(), 1);
+    let mut other = plane_rows(&stored.faces, &stored.surfaces, &ir.geometry.surfaces);
+    assert_eq!(other.len(), 2);
+    assert_eq!(
+        other[0].1, other[1].1,
+        "the other body's copies share a shell"
+    );
+    other.sort_by(|left, right| left.0.total_cmp(&right.0));
+    assert!(
+        close(other[0].0, 20.0) && close(other[1].0, 40.0),
+        "{other:?}"
+    );
+    let stored_faces = stored
+        .faces
+        .iter()
+        .map(|face| &face.id)
+        .collect::<std::collections::HashSet<_>>();
+    assert!(
+        ir.model.attributes.iter().any(|attribute| {
+            let on_stored_face = matches!(
+                &attribute.target.entity,
+                AttributeTarget::Face(face) if stored_faces.contains(face)
+            );
+            attribute.name.starts_with("FACE_ID_2001.")
+                && attribute.values.len() > 7
+                && on_stored_face
+        }),
+        "the other body keeps a longer face list"
+    );
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("CirPattern1"))
+        .expect("the circular pattern");
+    let FeatureOperation::Pattern(pattern) = &feature.definition.operation else {
+        panic!("pattern");
+    };
+    let PatternLayout::Circular(layout) = &pattern.layout else {
+        panic!("the layout is circular");
+    };
+    let axis = layout
+        .axis
+        .resolved
+        .as_ref()
+        .expect("the axis keeps its value");
+    assert_eq!(axis.origin, point(0.0, 5.0, 0.0));
+    assert_eq!(*axis.direction.as_raw(), Vector3::new(0.0, 0.0, 1.0));
+    assert!(stored_axis_point(pattern).is_none());
+    assert!(super::noted(
+        &decoded.report().losses,
+        SldprtLossCode::DesignPatternAxisContradicted
+    )
+    .is_none());
+}

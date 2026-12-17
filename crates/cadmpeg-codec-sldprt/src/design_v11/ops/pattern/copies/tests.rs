@@ -185,3 +185,24 @@ fn a_seed_face_of_another_shell_does_not_join_the_copies() {
     solid.face_in(1, hole(40.0, 3.0), SEED.to_vec());
     assert!(!solid.contradict([2.0, 3.0, 0.0]));
 }
+
+/// A seed 10 mm from the axis through (2, 3) and its one hop-`124` copy
+/// 20 mm from that axis.
+fn seed_and_one_copy() -> Solid {
+    let mut solid = Solid::default();
+    solid.face(hole(12.0, 3.0), SEED.to_vec());
+    solid.face(hole(22.0, 3.0), copy(124, 1));
+    solid
+}
+
+#[test]
+fn a_seed_and_its_one_copy_whose_distances_disagree_contradict_the_axis() {
+    assert!(seed_and_one_copy().contradict([2.0, 3.0, 0.0]));
+}
+
+#[test]
+fn a_single_copy_with_its_seed_absent_does_not_test_the_axis() {
+    let mut solid = Solid::default();
+    solid.face(hole(22.0, 3.0), copy(124, 1));
+    assert!(!solid.contradict([2.0, 3.0, 0.0]));
+}
