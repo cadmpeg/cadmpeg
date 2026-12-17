@@ -363,8 +363,26 @@ fn circular_spatial_path_reads_curves_and_radius() {
 #[test]
 fn planar_path_reads_its_curves() {
     let mut input = input(false, false);
-    apply(&mut input);
+    let losses = apply(&mut input);
     assert_eq!(input.entities.len(), 3);
+    assert!(!charged(
+        &losses,
+        SldprtLossCode::FeatureSweepPathOrientationAssumed
+    ));
+}
+
+#[test]
+fn a_reversed_arc_orders_the_path_and_states_the_assumption() {
+    let mut input = input(false, false);
+    let offset = usize::try_from(input.lane.sketch_entities[2].offset()).unwrap();
+    input.lane.native_payload[offset + 80..offset + 84].copy_from_slice(&(-1i32).to_le_bytes());
+    let losses = apply(&mut input);
+    assert_eq!(input.entities.len(), 3);
+    assert!(charged(
+        &losses,
+        SldprtLossCode::FeatureSweepPathOrientationAssumed
+    ));
+    assert!(!charged(&losses, SldprtLossCode::FeatureSweepPathRetained));
 }
 
 #[test]
@@ -605,7 +623,10 @@ fn an_unframed_spatial_trailer_line_charges_the_roster_assumption() {
 #[test]
 fn a_represented_path_curve_keeps_its_model_identity() {
     let mut input = input(false, false);
-    let first = paths::planar(&input.lane, "source").unwrap().remove(0);
+    let first = paths::planar(&input.lane, "source")
+        .unwrap()
+        .curves
+        .remove(0);
     let id = SketchEntityId::mint("test:model:sketch-entity#represented").unwrap();
     input.entities.push(
         SketchEntity::new(id.clone(), input.sketches[0].id.clone(), first.geometry)

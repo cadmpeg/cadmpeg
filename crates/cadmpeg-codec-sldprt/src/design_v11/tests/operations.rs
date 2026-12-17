@@ -1521,11 +1521,48 @@ fn sketch_sections(loft: &cadmpeg_ir::design::ops::swept::Loft) -> usize {
 }
 
 #[test]
+fn a_profile_guide_names_its_sketch_and_states_the_assumed_form() {
+    loft_of(
+        |sketch, _| LoftOperands {
+            sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
+            guides: Ok(vec![Some(Ok(sketch.to_owned())), None]),
+            short_form: false,
+        },
+        |loft, feature, typed| {
+            assert_eq!(loft.guides.len(), 2);
+            assert!(matches!(
+                &loft.guides[0].path.picks,
+                Picks::Named(picks)
+                    if matches!(picks.as_slice(), [pick] if matches!(pick.target, PickTarget::Sketch(_)))
+            ));
+            assert!(is_unread(&loft.guides[1].path));
+            let note = noted(
+                &typed.operations,
+                SldprtLossCode::FeatureLoftGuideProfileAssumed,
+            )
+            .expect("the profile guide is named");
+            assert_eq!(
+                note.message,
+                format!(
+                    "{feature} names a loft guide from a component profile source.",
+                    feature = feature.id
+                )
+            );
+            assert!(noted(
+                &typed.operations,
+                SldprtLossCode::FeatureLoftGuidesUnresolved
+            )
+            .is_none());
+        },
+    );
+}
+
+#[test]
 fn a_loft_picks_the_sketches_its_lanes_name_and_counts_its_guides() {
     loft_of(
         |sketch, _| LoftOperands {
             sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
-            guides: Ok(2),
+            guides: Ok(vec![None, None]),
             short_form: false,
         },
         |loft, feature, typed| {
@@ -1552,7 +1589,7 @@ fn a_loft_read_through_a_short_form_states_the_assumed_form() {
     loft_of(
         |sketch, _| LoftOperands {
             sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
-            guides: Ok(0),
+            guides: Ok(vec![]),
             short_form: true,
         },
         |loft, feature, typed| {
@@ -1572,7 +1609,7 @@ fn a_loft_of_three_sections_states_their_assumed_order() {
     loft_of(
         |sketch, _| LoftOperands {
             sections: Ok(vec![Ok(sketch.to_owned()); 3]),
-            guides: Ok(0),
+            guides: Ok(vec![]),
             short_form: false,
         },
         |loft, feature, typed| {
@@ -1660,7 +1697,7 @@ fn a_section_that_names_no_sketch_stays_unread_beside_the_others() {
                 *expected.borrow_mut() = reason;
                 LoftOperands {
                     sections: Ok(vec![Ok(sketch.to_owned()), record]),
-                    guides: Ok(1),
+                    guides: Ok(vec![None]),
                     short_form: false,
                 }
             },
