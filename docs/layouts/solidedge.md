@@ -511,7 +511,7 @@ Unstated regions:
 Spec §8.2 · layout: byte offsets · size: 61 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
+- `crates/cadmpeg-codec-solidedge/src/reference_planes.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -1137,6 +1137,27 @@ Parsed by:
 Unstated regions:
 
 - `0..156` (156 B): Other feature fields.
+
+## `reference_plane_construction`
+
+Spec §8.2 · layout: byte offsets · size: 526 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/reference_planes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 438 | 4 | `kind` | `u32` | little | spec | The referenced scalar is the construction selector. |
+| 466 | 4 | `first_parent` | `u32` | little | spec | Object identifiers at offsets 466, 494 |
+| 494 | 4 | `second_parent` | `u32` | little | spec | Object identifiers at offsets 466, 494 |
+| 522 | 4 | `third_parent` | `u32` | little | spec | and 522 select construction parents. |
+
+Unstated regions:
+
+- `0..438` (438 B): Resolved plane and other object data.
+- `442..466` (24 B): Other construction fields.
+- `470..494` (24 B): Other construction fields.
+- `498..522` (24 B): Other construction fields.
 
 ## Not tabulated
 
