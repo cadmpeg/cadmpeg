@@ -1291,6 +1291,29 @@ fn project_hole_with_witnessed<'a>(
     persistent_faces: &'a [crate::brep::attrib::NativeIdentity<cadmpeg_ir::ids::FaceId>],
     witnessed: crate::design_v11::Witnessed<'_>,
 ) -> (super::super::tree::Timeline, super::super::typed::Typed<'a>) {
+    project_hole_on_planes(
+        ir,
+        histories,
+        lane,
+        persistent_faces,
+        witnessed,
+        std::collections::HashMap::new(),
+    )
+}
+
+/// [`project_hole_with_witnessed`] where the lane's plane table is
+/// `plane_frames`.
+fn project_hole_on_planes<'a>(
+    ir: &cadmpeg_ir::document::CadIr,
+    histories: &[crate::records::FeatureHistory],
+    lane: crate::records::FeatureInputLane,
+    persistent_faces: &'a [crate::brep::attrib::NativeIdentity<cadmpeg_ir::ids::FaceId>],
+    witnessed: crate::design_v11::Witnessed<'_>,
+    plane_frames: std::collections::HashMap<
+        u32,
+        crate::resolved_features::curves::SketchPlaneFrame,
+    >,
+) -> (super::super::tree::Timeline, super::super::typed::Typed<'a>) {
     let lanes = [lane];
     let persistent = crate::design_v11::Persistent {
         faces: persistent_faces,
@@ -1351,6 +1374,9 @@ fn project_hole_with_witnessed<'a>(
     ) {
         objects.hole_positions.insert(hole_rec.id.clone(), pos_rec);
     }
+    objects
+        .plane_frames
+        .insert(lanes[0].id.clone(), plane_frames);
     let hops = super::super::read::selections::Hops::read(
         &lanes,
         histories,
@@ -1542,6 +1568,91 @@ fn hole_start_resolves_explicit_datum_plane_without_face_reference() {
         &picks.as_slice()[0].target,
         PickTarget::Datum { feature, part: None } if feature.as_str().ends_with(":0")
     ));
+}
+
+/// A padded declared `moCompRefPlane_c` record of the principal plane that
+/// `selector` names, after the class name and the feature number `before`.
+fn padded_plane_record(before: u32, selector: u16) -> Vec<u8> {
+    let mut bytes = b"moCompRefPlane_c".to_vec();
+    bytes.extend([0; 8]);
+    bytes.extend(before.to_le_bytes());
+    bytes.extend(0x4f96_6817_u32.to_le_bytes());
+    bytes.extend([0; 6]);
+    bytes.extend(selector.to_le_bytes());
+    bytes.extend([0; 27]);
+    bytes.extend(1.0f64.to_le_bytes());
+    bytes.extend([
+        0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xf9, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
+        0x68,
+    ]);
+    bytes.extend([0; 4]);
+    bytes
+}
+
+#[test]
+fn hole_start_resolves_a_padded_principal_plane_record_through_the_plane_table() {
+    use crate::classification::PrincipalPlane;
+    use crate::resolved_features::curves::SketchPlaneFrame;
+
+    let keywords = r#"<Keywords Name="Part">
+        <Feature Name="Front" Type="RefPlane" id="2"/>
+        <Sketch Name="Sketch1" Type="ProfileFeature" id="10"/>
+        <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="10"/>
+    </Keywords>"#;
+    let classes = &[
+        ("moRefPlane_c", "Front", 2),
+        ("moProfileFeature_c", "Sketch1", 10),
+        ("moHoleWzd_c", "Hole1", 11),
+    ];
+    let (ir, native) = hole_case_setup(keywords, classes);
+    let mut lane = EdgeLane::new().lane();
+    lane.configuration = Some("0".into());
+    let mut payload = vec![0; 120];
+    payload.extend(padded_plane_record(2, 3));
+    payload.resize(512, 0);
+    lane.native_payload = payload.into();
+    lane.names = vec![
+        hole_name_record(&lane.id, 0, 100, "Sketch1", 10),
+        hole_name_record(&lane.id, 1, 300, "Hole1", 11),
+    ];
+    let exact = crate::resolved_features::profiles::ExactProfiles::default();
+    let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
+    let witnessed = crate::design_v11::Witnessed {
+        patterns: &patterns,
+        exact_profiles: &exact,
+    };
+    let hole_start = |plane_frames| {
+        let (timeline, _) = project_hole_on_planes(
+            &ir,
+            &native.feature_histories,
+            lane.clone(),
+            &[],
+            witnessed,
+            plane_frames,
+        );
+        let feature = timeline_feature(&timeline, "Hole1");
+        let FeatureOperation::Hole(hole) = &feature.definition.operation else {
+            panic!("hole");
+        };
+        hole.start.clone()
+    };
+    let table = std::collections::HashMap::from([
+        (2, SketchPlaneFrame::principal(PrincipalPlane::Front)),
+        (3, SketchPlaneFrame::principal(PrincipalPlane::Top)),
+        (4, SketchPlaneFrame::principal(PrincipalPlane::Right)),
+    ]);
+    let Some(start) = hole_start(table) else {
+        panic!("expected start datum");
+    };
+    let Picks::Named(picks) = &start.picks else {
+        panic!("named pick");
+    };
+    assert_eq!(picks.as_slice().len(), 1);
+    assert!(matches!(
+        &picks.as_slice()[0].target,
+        PickTarget::Datum { feature, part: None } if feature.as_str().ends_with(":0")
+    ));
+    assert!(hole_start(std::collections::HashMap::new()).is_none());
 }
 
 #[test]

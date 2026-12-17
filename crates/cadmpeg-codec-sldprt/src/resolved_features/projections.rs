@@ -952,12 +952,12 @@ pub(crate) fn operand_selections<'a>(
 
 /// The edge references of the `moPMarkRecord_c` records of a chamfer whose
 /// edge list holds no edge vectors: its one vector outside the records is the
-/// edge of its end block, which repeats one of the references of the records,
-/// and these name two or more edges by `edge` (`sldprt.md` §2.3). `None` for
-/// selections of another form.
-pub(crate) fn chamfer_record_edges<'a, E: PartialEq>(
+/// edge of its end block, which repeats the path of one of the references of
+/// the records, and these name two or more edges by their `hops` and their
+/// path (`sldprt.md` §2.3). `None` for selections of another form.
+pub(crate) fn chamfer_record_edges<'a, H: PartialEq>(
     selections: &[&'a FeatureInputEdgeSelection],
-    edge: impl Fn(&FeatureInputEdgeSelection) -> E,
+    hops: impl Fn(&FeatureInputEdgeSelection) -> H,
 ) -> Option<Vec<&'a FeatureInputEdgeSelection>> {
     let (records, outside): (Vec<_>, Vec<_>) = selections
         .iter()
@@ -969,6 +969,7 @@ pub(crate) fn chamfer_record_edges<'a, E: PartialEq>(
     let path = super::component_paths::compact_edge_path_value;
     let end = path(end);
     let repeats = records.iter().any(|record| path(record) == end);
+    let edge = |selection: &FeatureInputEdgeSelection| (hops(selection), path(selection));
     let first = edge(first);
     let several = records.iter().any(|record| edge(record) != first);
     (repeats && several).then_some(records)
