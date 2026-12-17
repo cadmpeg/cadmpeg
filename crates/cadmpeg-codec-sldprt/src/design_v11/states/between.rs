@@ -4,9 +4,11 @@
 //! Feature records name persistent PMARK IDs. The linked main line supplies
 //! their regeneration order and the deltas to replay from the partition.
 
+mod hole_start;
 mod join;
 mod name_order;
 mod resolved;
+
 #[cfg(test)]
 mod tests;
 
@@ -27,10 +29,13 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::{NameEntry, TopoName};
+use cadmpeg_ir::design::ops::sketch::{Planar, Sketch, SketchEntity};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::geometry::Surface;
 use cadmpeg_ir::ids::{BodyId, FaceId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::Face;
 use cadmpeg_parasolid::deltas::replay::{
     Delta, MainLine, Replay, ReplayError, TransmitError, Written,
 };
@@ -76,6 +81,16 @@ pub(in crate::design_v11) struct Between {
     /// Generated-identity blend edge picks whose geometry is unavailable in
     /// the resolved input state, by feature.
     pub(in crate::design_v11) blend_unavailable: Vec<BlendUnavailable>,
+    /// Hole starts whose input state carries the start list on several faces
+    /// of one plane. The later pass keeps a start only when that plane is
+    /// the placement sketch's plane.
+    pub(in crate::design_v11) hole_plane_starts: Vec<HolePlaneStart>,
+}
+
+pub(in crate::design_v11) struct HolePlaneStart {
+    feature: FeatureId,
+    faces: Vec<FaceId>,
+    at: Evaluated,
 }
 
 pub(in crate::design_v11) struct Resolved {
@@ -91,6 +106,9 @@ pub(in crate::design_v11) struct BlendUnavailable {
     at: Evaluated,
     pub(in crate::design_v11) reasons: Vec<&'static str>,
 }
+
+/// Operations, blend edges, and hole starts read from one stored state.
+type ResolvedFromState = (Vec<Resolved>, Vec<BlendUnavailable>, Vec<HolePlaneStart>);
 
 impl Between {
     /// Keep the resolved picks that read a state of the configuration `active`
@@ -108,6 +126,8 @@ impl Between {
             .retain(|resolved| !elsewhere.contains(&resolved.at));
         self.blend_unavailable
             .retain(|entry| !elsewhere.contains(&entry.at));
+        self.hole_plane_starts
+            .retain(|entry| !elsewhere.contains(&entry.at));
         let mut annotations = AnnotationBuilder::resume(std::mem::take(&mut self.annotations));
         for resolved in &self.resolved {
             for field in &resolved.derived {
@@ -116,6 +136,25 @@ impl Between {
         }
         self.annotations = annotations.build();
     }
+}
+
+/// Name a hole start from the input-state faces the current body still holds.
+pub(in crate::design_v11) fn apply_plane_starts(
+    features: &mut [Feature],
+    starts: &[HolePlaneStart],
+    sketches: &[Sketch],
+    entities: &[SketchEntity<Planar>],
+    faces: &[Face],
+    surfaces: &[Surface],
+) -> Vec<LossNote> {
+    let carriers = starts
+        .iter()
+        .map(|start| hole_start::PlaneCarriers {
+            feature: &start.feature,
+            faces: &start.faces,
+        })
+        .collect::<Vec<_>>();
+    hole_start::apply_plane_starts(features, &carriers, sketches, entities, faces, surfaces)
 }
 
 /// Emit a named loss when any fillet or chamfer edge selected by generated
@@ -867,10 +906,11 @@ impl Reader<'_, '_> {
             };
 
             if let Some(chain) = &chain {
-                let (resolved, unavailable) =
+                let (resolved, unavailable, plane_starts) =
                     self.resolve_state(end, &feature, chain.state(), &identities)?;
                 output.between.resolved.extend(resolved);
                 output.between.blend_unavailable.extend(unavailable);
+                output.between.hole_plane_starts.extend(plane_starts);
             }
             let mut held = HashSet::new();
             topology_ids(&content.delta.records, |record| {
@@ -924,20 +964,44 @@ impl Reader<'_, '_> {
         feature: &FeatureId,
         state: &HeldState,
         identities: &[NativeIdentity<FaceId>],
-    ) -> Result<(Vec<Resolved>, Vec<BlendUnavailable>), CodecError> {
+    ) -> Result<ResolvedFromState, CodecError> {
         if end.status != EvaluationStatus::Current || matches!(end.base, StateBase::Evaluation(_)) {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok((Vec::new(), Vec::new(), Vec::new()));
         }
         let Some(index) = self.features.iter().position(|held| &held.id == feature) else {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok((Vec::new(), Vec::new(), Vec::new()));
         };
         let mut found = Vec::new();
         let mut unavailable = Vec::new();
+        let mut plane_starts = Vec::new();
         let at = Evaluated::State(Position::After(Member::Feature(feature.clone())));
         for next in self.features.iter().skip(index).skip(1) {
             let resolution =
                 resolved::resolve_operation(&next.definition.operation, state, identities)
                     .map_err(CodecError::ResourceLimit)?;
+            let recorded = {
+                let operation = resolution
+                    .resolved
+                    .as_ref()
+                    .map_or(&next.definition.operation, |(operation, _)| operation);
+                if let FeatureOperation::Hole(hole) = operation {
+                    hole_start::plane_start_faces(
+                        hole,
+                        identities,
+                        &state.records.faces,
+                        &state.records.surfaces,
+                    )
+                } else {
+                    None
+                }
+            };
+            if let Some(faces) = recorded {
+                plane_starts.push(HolePlaneStart {
+                    feature: next.id.clone(),
+                    faces,
+                    at: at.clone(),
+                });
+            }
             if let Some((operation, derived)) = resolution.resolved {
                 found.push(Resolved {
                     feature: next.id.clone(),
@@ -957,7 +1021,7 @@ impl Reader<'_, '_> {
                 break;
             }
         }
-        Ok((found, unavailable))
+        Ok((found, unavailable, plane_starts))
     }
 }
 

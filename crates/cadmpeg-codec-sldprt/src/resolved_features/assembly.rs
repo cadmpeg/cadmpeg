@@ -34,8 +34,9 @@ pub(crate) type AssembledLanes = (
 );
 
 /// A lane's walked mark records, its `Config-N` class map, its walked
-/// feature patterns, its imported base bodies, its sheet allowances, and its
-/// detail cabinet tails.
+/// feature patterns, its imported base bodies, its sheet allowances, its
+/// detail cabinet tails, and the tag of a chamfer the walk stopped in after
+/// a short-form fillet end, when it did.
 type ArchiveReadings = (
     Vec<crate::carchive::reader::MarkOwner>,
     Option<ConfigurationMap>,
@@ -43,6 +44,7 @@ type ArchiveReadings = (
     Vec<crate::carchive::reader::BaseBody>,
     Vec<(String, [u8; 5])>,
     ArchiveTails,
+    Option<usize>,
 );
 
 /// The detail cabinet tails and the scale factors a lane's archive walk read.
@@ -59,6 +61,41 @@ pub(crate) fn is_supplemental_config_lane(lane: &FeatureInputLane) -> bool {
 /// The stream extents of the `moPMarkRecord_c` records the archive walk of
 /// each lane read, by lane id: each record's body start and end.
 pub(crate) type MarkSpans = HashMap<String, Vec<(u64, u64)>>;
+
+/// Extents of the mark records that decide which edge vectors are operands.
+/// `stopped_in` is the chamfer open at a stop that follows a short-form fillet
+/// end. That chamfer's records stay rollback marks and its edge vectors stay
+/// operands. `None` keeps every record, including a record with no holder.
+fn edge_mark_spans(
+    marks: &[crate::carchive::reader::MarkOwner],
+    stopped_in: Option<usize>,
+) -> Vec<(u64, u64)> {
+    marks
+        .iter()
+        .filter(|mark| stopped_in.is_none_or(|at| mark.holder != Some(at)))
+        .filter_map(|mark| Some((u64::try_from(mark.at).ok()?, u64::try_from(mark.end).ok()?)))
+        .collect()
+}
+
+/// The loss for a chamfer whose mark span `stopped_in` drops. The note names
+/// that chamfer. A stop that drops no span charges no loss.
+fn stopped_chamfer_operand_loss(
+    marks: &[crate::carchive::reader::MarkOwner],
+    stopped_in: Option<usize>,
+) -> Option<LossNote> {
+    let at = stopped_in?;
+    let mut omitted = marks.iter().filter(|mark| mark.holder == Some(at));
+    let first = omitted.next()?;
+    let name = std::iter::once(first)
+        .chain(omitted)
+        .find_map(|mark| mark.owner.clone())
+        .unwrap_or_else(|| "Chamfer_c".to_string());
+    Some(
+        SldprtLossCode::FeatureChamferStoppedOperandsKept.note(format!(
+        "chamfer {name}: its edge vectors were kept as operands because the walk stopped inside it"
+    )),
+    )
+}
 
 /// Mark the compact edge-selection vectors of `lanes` that lie inside a
 /// `moPMarkRecord_c`: they are the record's edge references, not operands of
@@ -113,7 +150,7 @@ pub(crate) fn lanes(
         }
         let mut lane = feature_input_lane(ctx, source, section, "resolved-features", annotations)?;
         if has_explicit_lanes {
-            let (marks, configuration, patterns, bodies, allowances, tails) =
+            let (marks, configuration, patterns, bodies, allowances, tails, stopped_in) =
                 type_scalars_from_archive(
                     ctx,
                     scan,
@@ -128,7 +165,25 @@ pub(crate) fn lanes(
                 body
             }));
             sheet_allowances.extend(allowances);
-            let scales = super::scale_tail::lane_scales(tails.scales, &lane, losses);
+            let mut scales = super::scale_tail::lane_scales(tails.scales, &lane, losses);
+            if let Some(config_name) = configuration_name(section) {
+                if let Some(config) = scan.sections().find_map(|other| {
+                    other
+                        .name()
+                        .filter(|name| name.replace('\\', "/").eq_ignore_ascii_case(&config_name))
+                        .map(|_| other.payload())
+                }) {
+                    if config.windows(9).any(|window| window == b"moScale_c") {
+                        let classes = super::names::class_declarations(config, &lane.id)?;
+                        let names = super::names::object_names(ctx, config, &lane.id)?;
+                        let have: std::collections::BTreeSet<String> =
+                            scales.iter().map(|(name, _)| name.clone()).collect();
+                        scales.extend(super::scale_tail::interval_scales(
+                            config, &classes, &names, &have, losses,
+                        ));
+                    }
+                }
+            }
             super::scale_tail::store_scales(scales, histories);
             for cabinet in tails.cabinets {
                 let mut features = histories
@@ -168,15 +223,10 @@ pub(crate) fn lanes(
                     "the detail cabinet tail values remain native; the u16 word is read as a link before the next object"
                 ));
             }
-            mark_spans.insert(
-                lane.id.clone(),
-                marks
-                    .iter()
-                    .filter_map(|mark| {
-                        Some((u64::try_from(mark.at).ok()?, u64::try_from(mark.end).ok()?))
-                    })
-                    .collect(),
-            );
+            if let Some(note) = stopped_chamfer_operand_loss(&marks, stopped_in) {
+                losses.push(note);
+            }
+            mark_spans.insert(lane.id.clone(), edge_mark_spans(&marks, stopped_in));
             if let Some(name) = configuration_name(section) {
                 mark_owners.insert(name.to_ascii_lowercase(), marks);
             }
@@ -186,6 +236,10 @@ pub(crate) fn lanes(
             if !patterns.is_empty() {
                 walked_patterns.insert(lane.id.clone(), patterns);
             }
+        }
+        if !has_explicit_lanes {
+            let scales = super::scale_tail::lane_scales(Vec::new(), &lane, losses);
+            super::scale_tail::store_scales(scales, histories);
         }
         super::parameter_classes::recover_lane_real_cells(&mut lane);
         result.push(lane);
@@ -227,6 +281,7 @@ fn type_scalars_from_archive(
             Vec::new(),
             Vec::new(),
             ArchiveTails::default(),
+            None,
         ));
     };
     let Some(config) = scan.sections().find_map(|other| {
@@ -242,6 +297,7 @@ fn type_scalars_from_archive(
             Vec::new(),
             Vec::new(),
             ArchiveTails::default(),
+            None,
         ));
     };
     let version =
@@ -270,6 +326,7 @@ fn type_scalars_from_archive(
                         Vec::new(),
                         Vec::new(),
                         ArchiveTails::default(),
+                        None,
                     ));
                 }
                 None => {
@@ -280,6 +337,7 @@ fn type_scalars_from_archive(
                         Vec::new(),
                         Vec::new(),
                         ArchiveTails::default(),
+                        None,
                     ))
                 }
             }
@@ -305,6 +363,7 @@ fn type_scalars_from_archive(
                     Vec::new(),
                     Vec::new(),
                     ArchiveTails::default(),
+                    None,
                 ));
             };
             (
@@ -324,6 +383,7 @@ fn type_scalars_from_archive(
             Vec::new(),
             Vec::new(),
             ArchiveTails::default(),
+            None,
         ));
     };
     let walked = match compound {
@@ -375,6 +435,7 @@ fn type_scalars_from_archive(
             Vec::new(),
             Vec::new(),
             ArchiveTails::default(),
+            None,
         ));
     };
     if compound.is_some() && !confirmed && ended(&walk) {
@@ -418,6 +479,7 @@ fn type_scalars_from_archive(
         .insert(lane.id.clone(), std::mem::take(&mut walk.profile_inputs));
     exact.insert_flag_fields(&lane.id, std::mem::take(&mut walk.block_flags));
     let marks = std::mem::take(&mut walk.marks);
+    let stopped_in = walk.stopped_in;
     let patterns = std::mem::take(&mut walk.pattern_seeds);
     exact.insert_planes(&lane.id, std::mem::take(&mut walk.sketch_planes));
     exact
@@ -442,13 +504,29 @@ fn type_scalars_from_archive(
             "the archive walk of {config_name} stopped before the end of the stream, so its \
              scalars keep no parameter class: it stopped in {section} on {stopped}"
         )));
-        return Ok((marks, configuration, patterns, bodies, allowances, tails));
+        return Ok((
+            marks,
+            configuration,
+            patterns,
+            bodies,
+            allowances,
+            tails,
+            stopped_in,
+        ));
     }
     let classes = scalar_archive_classes(&walk);
     for scalar in &mut lane.scalars {
         scalar.archive_class = classes.get(&scalar.offset).copied();
     }
-    Ok((marks, configuration, patterns, bodies, allowances, tails))
+    Ok((
+        marks,
+        configuration,
+        patterns,
+        bodies,
+        allowances,
+        tails,
+        stopped_in,
+    ))
 }
 
 /// Drop the `moPMarkRecord_c` records of a stopped walk whose holding object was still open at

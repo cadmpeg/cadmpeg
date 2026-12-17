@@ -1980,6 +1980,7 @@ pub(crate) mod restated;
 mod revolve;
 mod rollback;
 mod scene_lights;
+mod short_guide;
 mod sketch_kinds;
 mod sketch_text;
 pub(crate) mod state_zero;
