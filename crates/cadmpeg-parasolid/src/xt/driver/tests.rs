@@ -608,14 +608,18 @@ fn blend_boundaries_extract_both_exact_rational_cache_rows() {
             decoded.ir.geometry.curves[1].geometry.solved(),
             Some(&cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(curve))
         );
-        assert!(decoded.losses.primary.is_empty());
+        assert!(
+            matches!(decoded.losses.primary.as_slice(), [XtLoss::PrimaryFamilyUnread {
+            kind: 141, untransferred_links, ..
+        }] if untransferred_links.is_empty())
+        );
         assert_eq!(decoded.stats.counts.nurbs_curves, 1);
         let report = cadmpeg_ir::validate::validate_neutral(&decoded.ir).unwrap();
         assert!(!report.findings.iter().any(|finding| {
             finding.rule.as_str() == "carriers_parameterization.orphan-carrier"
                 && matches!(
                     finding.entity.as_deref(),
-                    Some("xt:s0:blend-bound-curve#3" | "xt:s0:consumer#1")
+                    Some("xt:s0:curve#unknown-3" | "xt:s0:consumer#1")
                 )
         }));
     }
@@ -649,7 +653,7 @@ fn blend_boundary_without_solved_cache_keeps_owner_loss() {
     let mut decoded = blend_boundary_decode(geometry, 0);
     add_blend_boundary_consumer(&mut decoded);
     with_decode_context(|ctx| super::complete_blend_boundaries(ctx, &mut decoded)).unwrap();
-    assert_eq!(decoded.ir.geometry.curves.len(), 1);
+    assert_eq!(decoded.ir.geometry.curves.len(), 2);
     assert_eq!(decoded.stats.counts.nurbs_curves, 0);
     assert_eq!(decoded.losses.primary.len(), 1);
     assert_eq!(decoded.losses.primary[0].to_string(), loss.to_string());
@@ -693,7 +697,7 @@ fn blend_boundary_decode(
         blend_boundaries: super::BlendBoundaries(vec![super::PendingBlendBoundary {
             stream: 0,
             surface: Some(surface),
-            curve: CurveId::mint("xt:s0:blend-bound-curve#3").unwrap(),
+            curve: CurveId::mint("xt:s0:curve#unknown-3").unwrap(),
             boundary,
             source: cadmpeg_ir::annotations::StreamHandle::new(cadmpeg_ir::stream_name!(
                 "test:boundary"
@@ -719,18 +723,50 @@ fn add_blend_boundary_consumer(decoded: &mut super::XtDecode) {
         tolerance: None,
     });
     decoded.ir.geometry.curves.push(Curve {
-        id: consumer,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
-            segments: vec![CompositeCurveSegment {
-                curve: CurveId::mint("xt:s0:blend-bound-curve#3").unwrap(),
-                same_sense: true,
-                transition: CompositeCurveTransition::Discontinuous,
-            }]
-            .try_into()
-            .unwrap(),
-            self_intersect: None,
-        }),
+        id: CurveId::mint("xt:s0:curve#unknown-3").unwrap(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
         parameter_range: None,
         source_object: None,
     });
+    decoded.ir.geometry.curves.insert(
+        0,
+        Curve {
+            id: consumer,
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+                segments: vec![CompositeCurveSegment {
+                    curve: CurveId::mint("xt:s0:curve#unknown-3").unwrap(),
+                    same_sense: true,
+                    transition: CompositeCurveTransition::Discontinuous,
+                }]
+                .try_into()
+                .unwrap(),
+                self_intersect: None,
+            }),
+            parameter_range: None,
+            source_object: None,
+        },
+    );
+}
+
+#[test]
+fn boundary_completion_keeps_unanalyzed_owner_family_loss() {
+    let mut decoded = blend_boundary_decode(
+        cadmpeg_ir::geometry::SurfaceGeometry::Procedural {
+            construction: cadmpeg_ir::ids::ProceduralSurfaceId::mint("xt:s0:blend#4").unwrap(),
+            cache: None,
+        },
+        0,
+    );
+    decoded.losses.primary.push(XtLoss::PrimaryFamilyUnread {
+        stream: 1,
+        kind: 141,
+        count: 1,
+        untransferred_links: Vec::new(),
+    });
+    with_decode_context(|ctx| super::complete_blend_boundaries(ctx, &mut decoded)).unwrap();
+    assert!(
+        matches!(decoded.losses.primary.as_slice(), [_, XtLoss::PrimaryFamilyUnread {
+        stream: 1, kind: 141, count: 1, untransferred_links,
+    }] if untransferred_links.is_empty())
+    );
 }

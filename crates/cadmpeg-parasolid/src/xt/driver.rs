@@ -1083,7 +1083,14 @@ fn decode_stream(
     )?;
     if let Some(primary) = parsed.primary(pass.si) {
         collect_blend_boundaries(state, pass, &carriers, primary)?;
-        let missing = untransferred_owner_links(primary, |id| carriers.has_carrier(id));
+        let boundaries: BTreeSet<_> = primary
+            .nodes()
+            .filter(|node| node.kind() == 59)
+            .map(|node| node.index())
+            .collect();
+        let missing = untransferred_owner_links(primary, |id| {
+            carriers.has_carrier(id) && !boundaries.contains(&id)
+        });
         for fact in primary_facts.iter_mut() {
             if let XtLoss::PrimaryFamilyUnread {
                 stream,
@@ -1098,17 +1105,6 @@ fn decode_stream(
             }
         }
     }
-    primary_facts.retain(|fact| {
-        !matches!(
-            fact,
-            XtLoss::PrimaryFamilyUnread {
-                stream,
-                kind: 141,
-                untransferred_links,
-                ..
-            } if *stream == pass.si && untransferred_links.is_empty()
-        )
-    });
     retain_stream_record(state, pass, first_surface, first_curve)?;
     // A lane the stream's later passes completed copies to a
     // parameterization-equivalent side.
@@ -1208,9 +1204,6 @@ fn collect_blend_boundaries(
         }
     }
     for bound in primary.nodes().filter(|node| node.kind() == 59) {
-        if carriers.has_carrier(bound.index()) {
-            continue;
-        }
         let links = owner_links.get(&bound.index()).copied().unwrap_or_default();
         let surface = bound
             .pointer("blend")
@@ -1222,9 +1215,10 @@ fn collect_blend_boundaries(
             })
             .and_then(|xmt| carriers.surfaces_by_xmt.get(&xmt))
             .cloned();
-        let curve = pass
-            .scope
-            .id_from_display_kind("blend-bound-curve", bound.index())?;
+        let curve = pass.scope.id_from_display_kind(
+            host.profiles.identity.kind(XtIdentityKind::UnresolvedCurve),
+            format_args!("unknown-{}", bound.index()),
+        )?;
         let retained_stream = pass.container_scope.id_from_display_kind(
             host.profiles.identity.kind(XtIdentityKind::RetainedStream),
             pass.ordinal,
@@ -1268,10 +1262,26 @@ pub fn complete_blend_boundaries(
         .iter()
         .map(|surface| (&surface.id, &surface.geometry))
         .collect();
+    let mut curves: BTreeMap<_, _> = decode
+        .ir
+        .geometry
+        .curves
+        .iter_mut()
+        .map(|curve| (curve.id.clone(), curve))
+        .collect();
     let mut transferred = BTreeMap::<usize, [usize; 2]>::new();
     let mut annotations = AnnotationBuilder::resume(std::mem::take(&mut decode.annotations));
     for bound in std::mem::take(&mut decode.blend_boundaries).0 {
         if !consumers.contains(bound.curve.as_str()) {
+            continue;
+        }
+        let Some(carrier) = curves.get_mut(&bound.curve) else {
+            continue;
+        };
+        if !matches!(
+            carrier.geometry.solved(),
+            Some(SolvedCurveGeometry::Unknown { .. })
+        ) {
             continue;
         }
         let geometry = bound
@@ -1297,12 +1307,7 @@ pub fn complete_blend_boundaries(
                 record.links_mut().push(bound.curve.as_str().to_owned());
             }
         }
-        decode.ir.geometry.curves.push(Curve {
-            id: bound.curve,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
-            parameter_range: None,
-            source_object: None,
-        });
+        carrier.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry));
         decode.stats.counts.nurbs_curves += 1;
         let counts = transferred.entry(bound.stream).or_default();
         for (count, links) in counts.iter_mut().zip(bound.links) {
@@ -1328,16 +1333,6 @@ pub fn complete_blend_boundaries(
         }
     }
     decode.annotations = annotations.build();
-    decode.losses.primary.retain(|fact| {
-        !matches!(
-            fact,
-            XtLoss::PrimaryFamilyUnread {
-                kind: 141,
-                untransferred_links,
-                ..
-            } if untransferred_links.is_empty()
-        )
-    });
     Ok(())
 }
 
