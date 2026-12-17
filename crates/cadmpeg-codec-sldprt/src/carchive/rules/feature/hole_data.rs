@@ -82,10 +82,40 @@ pub(super) fn read_catalog_tail(reader: &mut Reader<'_>) -> Res<[u8; CATALOG_CEL
 /// The bytes that end a record after its f64: little-endian u32 `1` and eight zero bytes.
 const RECORD_END: [u8; 12] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
-/// Reads the end of a record after its f64: [`RECORD_END`], then zero bytes up to the next
-/// declared or class-tagged object or the end of the stream.
+/// The most bytes of `0` and `1` that end a record where it writes no [`RECORD_END`] word.
+const RECORD_END_LEAD: usize = 64;
+
+/// The start of the next object when only bytes of `0` and `1` stand between it and the reader,
+/// within [`RECORD_END_LEAD`] bytes.
+fn record_end_object(reader: &Reader<'_>) -> Option<usize> {
+    let end = reader.p.checked_add(RECORD_END_LEAD)?.min(reader.len());
+    (reader.p + 1..end).find(|&at| {
+        super::objat(reader, at)
+            && reader
+                .slice(reader.p, at - reader.p)
+                .iter()
+                .all(|&b| b <= 1)
+    })
+}
+
+/// Reads the end of a record after its f64: [`RECORD_END`], or, where the record writes no u32 `1`,
+/// bytes of `0` and `1`, then zero bytes up to the next declared or class-tagged object or the end
+/// of the stream.
 pub(super) fn read_record_end(reader: &mut Reader<'_>) -> Res<()> {
-    reader.expect_bytes(&RECORD_END, "hole record end")?;
+    if reader.eq(reader.p, &RECORD_END) {
+        reader.skip(RECORD_END.len());
+    } else if reader.pu32(reader.p).is_ok_and(|word| word == 1) {
+        return Err(bad(format!("hole record end at +{}", reader.p)));
+    } else if let Some(at) = record_end_object(reader) {
+        reader.layout_assumptions.push(format!(
+            "hole record at {}: assume the bytes of 0 and 1 before the next object end it",
+            reader.p
+        ));
+        reader.p = at;
+        return Ok(());
+    } else {
+        return Err(bad(format!("hole record end at +{}", reader.p)));
+    }
     while reader.p < reader.len() && !super::objat(reader, reader.p) {
         if reader.byte(reader.p)? != 0 {
             return Err(bad("hole suffix"));
