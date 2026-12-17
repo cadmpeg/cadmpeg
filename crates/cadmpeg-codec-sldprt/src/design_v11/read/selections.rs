@@ -335,20 +335,11 @@ impl Read<'_> {
         &self,
         position: &records::Feature,
     ) -> Option<HoleStartCandidate> {
-        let lane = self.lane(|lane| {
-            crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names)
-                .of(position)
-                .is_some()
-        })?;
-        let names = crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names);
-        let name = names.of(position)?;
-        let start = usize::try_from(name.offset).ok()?;
-        let starts =
-            crate::resolved_features::scalars::FeatureObjectStarts::new(self.histories, &names);
-        let end = starts.end(name.offset, lane.native_payload.len());
+        let (lane, start, end) = self.placement_sketch_span(position)?;
         let exact = self.objects.witnessed.exact_profiles;
-        // A stop inside this object has not finished its face references, so
-        // they must not hide the plane-face marker.
+        // A stop inside this object has not finished its face references.
+        // The walked face below still supplies the start when its hop names
+        // a stored face; otherwise the caller yields to the plane-face marker.
         let stopped_inside = exact
             .walk_stop(&lane.id)
             .is_some_and(|stop| (start..end).contains(&stop.at));
@@ -390,23 +381,66 @@ impl Read<'_> {
             }
         }
 
-        let is_3d_sketch = position.input_class.as_deref() == Some("mo3DProfileFeature_c")
-            || position.xml_tag == "3DSketch";
         let walked_in_range = exact
             .face_refs(&lane.id)
             .iter()
             .filter(|fr| fr.start >= start && fr.end <= end)
             .collect::<Vec<_>>();
-        if !stopped_inside && !walked_in_range.is_empty() {
-            if let Some(candidate) = unique_walked_face_candidate(self.histories, &walked_in_range)
+        if !walked_in_range.is_empty() {
+            if let Some(HoleStartCandidate::Face { hops, owner, .. }) =
+                unique_walked_face_candidate(self.histories, &walked_in_range)
             {
-                return Some(candidate);
+                return Some(HoleStartCandidate::Face {
+                    hops,
+                    owner,
+                    stopped_inside,
+                });
             }
         }
+        self.plane_face_marker_start(position, lane, start, end)
+    }
+
+    /// The plane-face marker, or the datum plane, after a walked face of the
+    /// placement sketch has been set aside. A 3D sketch has neither.
+    pub(in crate::design_v11) fn hole_start_plane_marker(
+        &self,
+        position: &records::Feature,
+    ) -> Option<HoleStartCandidate> {
+        let (lane, start, end) = self.placement_sketch_span(position)?;
+        self.plane_face_marker_start(position, lane, start, end)
+    }
+
+    fn placement_sketch_span(
+        &self,
+        position: &records::Feature,
+    ) -> Option<(&FeatureInputLane, usize, usize)> {
+        let lane = self.lane(|lane| {
+            crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names)
+                .of(position)
+                .is_some()
+        })?;
+        let names = crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names);
+        let name = names.of(position)?;
+        let start = usize::try_from(name.offset).ok()?;
+        let starts =
+            crate::resolved_features::scalars::FeatureObjectStarts::new(self.histories, &names);
+        let end = starts.end(name.offset, lane.native_payload.len());
+        Some((lane, start, end))
+    }
+
+    fn plane_face_marker_start(
+        &self,
+        position: &records::Feature,
+        lane: &FeatureInputLane,
+        start: usize,
+        end: usize,
+    ) -> Option<HoleStartCandidate> {
+        let is_3d_sketch = position.input_class.as_deref() == Some("mo3DProfileFeature_c")
+            || position.xml_tag == "3DSketch";
         if is_3d_sketch {
             return None;
         }
-
+        let exact = self.objects.witnessed.exact_profiles;
         let markers = post_stop_plane_face_markers(lane, start, end, exact.known_tags(&lane.id));
         if !markers.is_empty() {
             let [marker] = markers.as_slice() else {
@@ -422,6 +456,7 @@ impl Read<'_> {
             return Some(HoleStartCandidate::Face {
                 hops: vec![first],
                 owner,
+                stopped_inside: false,
             });
         }
         let no_planes = HashMap::new();
@@ -445,6 +480,8 @@ pub(in crate::design_v11) enum HoleStartCandidate {
     Face {
         hops: Vec<Vec<u32>>,
         owner: Option<String>,
+        /// The archive walk stopped inside the placement sketch.
+        stopped_inside: bool,
     },
     Datum(String),
 }
@@ -479,6 +516,7 @@ fn unique_walked_face_candidate(
     Some(HoleStartCandidate::Face {
         hops: vec![list],
         owner,
+        stopped_inside: false,
     })
 }
 
