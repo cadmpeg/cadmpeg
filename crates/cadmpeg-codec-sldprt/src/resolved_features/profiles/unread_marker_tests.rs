@@ -814,10 +814,10 @@ fn a_line_of_state_zero_is_read_and_joins_no_profile() {
 }
 
 /// A packed selector-5 line inside a closed profile is not a loop member.
-/// Where the projection emits it, a solid extrude leaves it out and charges
+/// `state_at_52` is the u32 at marker +52. Where the projection emits the
+/// line, a solid extrude leaves it out and charges
 /// `design.sketch-helper-left-out`.
-#[test]
-fn a_packed_selector_five_line_is_absent_from_a_closed_extrude() {
+fn assert_packed_selector_five_line_is_absent(state_at_52: u32) {
     let (mut payload, points, lines) =
         framed_line_sketch(&SQUARE, &[(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)]);
     let packed = u64::try_from(payload.len()).unwrap();
@@ -830,6 +830,7 @@ fn a_packed_selector_five_line_is_absent_from_a_closed_extrude() {
     payload[at + 40..at + 48].copy_from_slice(&1.0f64.to_le_bytes());
     payload[at + 48..at + 50].copy_from_slice(&0u16.to_le_bytes());
     payload[at + 50..at + 52].copy_from_slice(&2u16.to_le_bytes());
+    payload[at + 52..at + 56].copy_from_slice(&state_at_52.to_le_bytes());
     payload[at + 56..at + 64].copy_from_slice(&(-1.0f64).to_le_bytes());
     payload[at + 66..at + 68].copy_from_slice(&1u16.to_le_bytes());
     payload[at + 72..at + 76].copy_from_slice(&3u32.to_le_bytes());
@@ -875,6 +876,20 @@ fn a_packed_selector_five_line_is_absent_from_a_closed_extrude() {
     assert_eq!(picks, sides);
     let note = note.expect("a projected helper leaves the extrude");
     assert_eq!(note.code, SldprtLossCode::DesignSketchHelperLeftOut.kind());
+}
+
+/// Selector-5 with u32 `0` at marker +52 stays out of the closed profile.
+#[test]
+fn a_packed_selector_five_line_is_absent_from_a_closed_extrude() {
+    assert_packed_selector_five_line_is_absent(0);
+}
+
+/// The same selector-5 helper with u32 `1` at marker +52 is still not a
+/// profile member. A solid extrude leaves it out and charges
+/// `design.sketch-helper-left-out`.
+#[test]
+fn a_packed_selector_five_line_of_profile_state_is_absent_from_a_closed_extrude() {
+    assert_packed_selector_five_line_is_absent(1);
 }
 
 /// A marker that the marker layouts skip, here one whose u32 at +17 holds a
