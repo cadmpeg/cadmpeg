@@ -6,9 +6,8 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::{test_support, SolidEdgeCodec};
 
-use super::{assert_geometry_valid, charged, decode_partition};
+use super::{assert_geometry_valid, charged, decode_partition, EPS_RING_VERTEX_MM};
 
-const EPS_RING_VERTEX_MM: f64 = 1.0e-9;
 const EPS_ISOLINE_POLE_MM: f64 = 1.0e-9;
 
 /// A fin names an edge node that the partition does not hold. The loop is
