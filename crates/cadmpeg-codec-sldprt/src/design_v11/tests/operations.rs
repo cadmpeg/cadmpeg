@@ -1755,7 +1755,10 @@ fn scaled_about(
     let unread = noted(&typed.operations, SldprtLossCode::DesignOperandUnread)
         .map(|note| note.message.clone())
         .unwrap_or_default();
-    (step.clone(), unread)
+    let assumed = noted(&typed.operations, SldprtLossCode::DesignScaleCenterAssumed)
+        .map(|note| note.message.clone())
+        .unwrap_or_default();
+    (step.clone(), format!("{unread}\n{assumed}"))
 }
 
 fn literal(value: f64) -> Dimension<cadmpeg_ir::scalar::NonZeroReal> {
@@ -1793,13 +1796,18 @@ fn three_different_scale_factors_are_one_factor_per_axis_in_an_unread_frame() {
 }
 
 #[test]
-fn a_stored_scale_center_is_the_centroid_or_the_model_origin() {
+fn a_stored_scale_center_is_read_as_the_centroid_or_the_origin_and_assumed() {
     let (step, unread) = scaled_about(Some("2,2,2"), Some("Centroid"));
     let TransformStep::Scale { center, .. } = step else {
         panic!("expected a scale")
     };
     assert_eq!(center, Some(Locus::Centroid));
-    assert!(!unread.contains("center"), "{unread}");
+    assert!(!unread.contains("the center of a scale"), "{unread}");
+    assert!(
+        unread.contains("store center word 0, which is read as the centroid of the scaled bodies"),
+        "{unread}"
+    );
+    assert!(!unread.contains("model origin"), "{unread}");
     let (step, unread) = scaled_about(Some("2,2,2"), Some("Origin"));
     let TransformStep::Scale {
         center: Some(Locus::Point(point)),
@@ -1824,7 +1832,11 @@ fn a_stored_scale_center_is_the_centroid_or_the_model_origin() {
             container: None,
         }
     ));
-    assert!(!unread.contains("center"), "{unread}");
+    assert!(!unread.contains("the center of a scale"), "{unread}");
+    assert!(
+        unread.contains("store center word 1, which is read as the model origin"),
+        "{unread}"
+    );
     let (step, unread) = scaled_about(Some("2,2,2"), Some("Other"));
     assert!(matches!(step, TransformStep::Scale { center: None, .. }));
     assert!(unread.contains("the center of a scale"), "{unread}");

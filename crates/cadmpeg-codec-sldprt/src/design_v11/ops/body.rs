@@ -362,8 +362,10 @@ pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
     let stored = reader.body_selection().cloned();
     let step = if classify(reader.record) == Some(FeatureClass::Scale) {
         let center = scale_center(reader.record);
-        if center.is_none() {
-            reader.unread("the center of a scale");
+        match &center {
+            None => reader.unread("the center of a scale"),
+            Some(Locus::Centroid) => reader.out.centroid_centers.push(reader.feature.id.clone()),
+            Some(Locus::Point(_)) => reader.out.origin_centers.push(reader.feature.id.clone()),
         }
         let factors = scale_factors(reader.record);
         match &factors {

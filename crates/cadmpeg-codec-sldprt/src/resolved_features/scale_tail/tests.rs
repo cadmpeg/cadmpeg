@@ -169,7 +169,7 @@ fn duplicate_walked_names_drop_factors_without_tail_recovery() {
         assert_eq!(
             losses[0],
             crate::loss::SldprtLossCode::FeatureScaleNameDuplicate.note(format!(
-                "Scale name \"Scale1\" occurs on {count} walked scale objects; factors are unread."
+                "Scale name \"Scale1\" occurs on {count} walked scale objects; factors and center are unread."
             ))
         );
     }

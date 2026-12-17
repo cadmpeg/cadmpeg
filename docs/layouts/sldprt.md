@@ -2536,7 +2536,7 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `lead_word` | `u32` | little | spec | then its scale tail: a little-endian u32 (`0` or `1`) |
 | 4 | 24 | `factors` | `f64[3]` | little | spec | three little-endian f64 scale factors |
-| 28 | 4 | `center` | `u32` | little | spec | `0` scales about the centroid of the scaled bodies, `1` about the model origin. |
+| 28 | 4 | `center` | `u32` | little | spec | `0` is read as the centroid of the scaled bodies and `1` as the model origin. Both readings are assumed. |
 | 32 | 2 | `zero` | `u16` | little | spec | a little-endian u32 center word, u16 `0` · value `0` |
 | 34 | 2 | `body_count` | `u16` | little | spec | a little-endian u16 count *b* of scaled bodies |
 

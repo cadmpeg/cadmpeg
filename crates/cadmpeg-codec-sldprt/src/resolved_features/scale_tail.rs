@@ -87,7 +87,7 @@ pub(crate) fn lane_scales(
             scales.push((name.clone(), *scale));
         } else {
             losses.push(SldprtLossCode::FeatureScaleNameDuplicate.note(format!(
-                "Scale name {name:?} occurs on {count} walked scale objects; factors are unread."
+                "Scale name {name:?} occurs on {count} walked scale objects; factors and center are unread."
             )));
         }
     }

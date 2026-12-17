@@ -9953,7 +9953,7 @@ offset = 28
 type = "u32"
 source = "spec"
 anchor = "a little-endian u32 center word"
-note = "`0` scales about the centroid of the scaled bodies, `1` about the model origin."
+note = "`0` is read as the centroid of the scaled bodies and `1` as the model origin. Both readings are assumed."
 
 [[record.field]]
 name = "zero"
