@@ -3604,6 +3604,7 @@ fn scale_tail(r: &mut Reader<'_>, name: Option<&str>) -> Res<Vec<V>> {
             scale: crate::carchive::reader::Scale {
                 factors: [x, y, z],
                 center,
+                bodies: None,
             },
         });
     }

@@ -504,6 +504,7 @@ fn a_full_turn_about_a_centreline_picks_it_and_binds_its_angle() {
             length_unit: Some(UnitSymbol::Mm),
             length_places: None,
             bound: typed.bound,
+            conic_ratio: std::collections::HashSet::new(),
             measured: typed.measured,
             driven: typed.references,
             manager: std::collections::HashMap::new(),

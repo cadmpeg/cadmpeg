@@ -10042,6 +10042,73 @@ source = "spec"
 anchor = "a little-endian u16 count *b* of scaled bodies"
 
 [[record]]
+name = "scale_body_reference"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/scale_tail.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "A reference is a class tag, a second class tag"
+size = 63
+endianness = "little"
+note = "One scaled-body reference. The first starts at the body count. Later references of the same tag pair sit later in the interval."
+
+[[record.field]]
+name = "body_tag"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "A reference is a class tag"
+
+[[record.field]]
+name = "child_tag"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "a second class tag"
+
+[[record.field]]
+name = "form"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "u32 `2`"
+value = 2
+
+[[record.field]]
+name = "flags"
+offset = 8
+type = "bytes[3]"
+source = "spec"
+anchor = "three zero bytes"
+value = [0, 0, 0]
+
+[[record.field]]
+name = "identity"
+offset = 11
+type = "u32"
+source = "spec"
+anchor = "a nonzero u32 identity"
+
+[[record.field]]
+name = "identity_copy"
+offset = 15
+type = "u32"
+source = "spec"
+anchor = "the same identity again"
+
+[[record.gap]]
+offset = 19
+size = 28
+note = "Zero bytes."
+
+[[record.field]]
+name = "sentinel"
+offset = 47
+type = "bytes[16]"
+source = "spec"
+anchor = "sixteen `ff` bytes"
+value = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
+
+[[record]]
 
 name = "weldment_feature_own_bytes"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
@@ -17120,6 +17187,54 @@ offset = 16
 type = "u8"
 source = "spec"
 anchor = "a body flag byte `0`"
+value = 0
+
+[[record]]
+name = "loft_section_reference_tail"
+kind = "byte"
+section = "2"
+anchor = "The component-reference tail follows that source record, with body flag `0`"
+size = 33
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/lofts.rs"
+
+[[record.field]]
+name = "leading_zeros"
+offset = 0
+type = "bytes[12]"
+source = "spec"
+anchor = "a leading zero block of twelve bytes"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "reference_sentinel"
+offset = 12
+type = "bytes[4]"
+source = "spec"
+anchor = "a reference sentinel of four `ff` bytes"
+value = [255, 255, 255, 255]
+
+[[record.field]]
+name = "second_zeros"
+offset = 16
+type = "bytes[8]"
+source = "spec"
+anchor = "a second zero block of eight bytes"
+value = [0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "unit"
+offset = 24
+type = "f64"
+source = "spec"
+anchor = "a unit f64 `1`"
+
+[[record.field]]
+name = "body_flag"
+offset = 32
+type = "u8"
+source = "spec"
+anchor = "with body flag `0`"
 value = 0
 
 [[record]]

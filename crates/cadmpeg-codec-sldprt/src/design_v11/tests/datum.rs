@@ -399,6 +399,7 @@ fn a_decoded_reference_plane_and_axis_are_typed_datums() {
             length_unit: Some(cadmpeg_ir::design::units::UnitSymbol::Mm),
             length_places: None,
             bound: typed.bound,
+            conic_ratio: std::collections::HashSet::new(),
             measured: typed.measured,
             driven: typed.references,
             manager: std::collections::HashMap::new(),

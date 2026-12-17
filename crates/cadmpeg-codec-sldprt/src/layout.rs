@@ -2397,6 +2397,41 @@ pub(crate) mod scale_tail {
     pub(crate) const BODY_COUNT: usize = 34;
 }
 
+/// Byte offsets for the `scale_body_reference` record.
+///
+/// Spec §Extrusion feature objects. Record length 63 B.
+///
+/// ```text
+/// One scaled-body reference. The first starts at the body count. Later references of the same tag pair sit later in the interval.
+/// ```
+pub(crate) mod scale_body_reference {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 63;
+    /// Offset of `body_tag` (`u16`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const BODY_TAG: usize = 0;
+    /// Offset of `child_tag` (`u16`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const CHILD_TAG: usize = 2;
+    /// Offset of `form` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FORM: usize = 4;
+    /// Stated value of `form` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const FORM_VALUE: u32 = 0x0000_0002;
+    /// Offset of `flags` (`bytes[3]`). Spec §Extrusion feature objects.
+    pub(crate) const FLAGS: usize = 8;
+    /// Stated value of `flags` (`bytes[3]`). Spec §Extrusion feature objects.
+    pub(crate) const FLAGS_VALUE: [u8; 3] = [0x00, 0x00, 0x00];
+    /// Offset of `identity` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const IDENTITY: usize = 11;
+    /// Offset of `identity_copy` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const IDENTITY_COPY: usize = 15;
+    /// Offset of `sentinel` (`bytes[16]`). Spec §Extrusion feature objects.
+    pub(crate) const SENTINEL: usize = 47;
+    /// Stated value of `sentinel` (`bytes[16]`). Spec §Extrusion feature objects.
+    pub(crate) const SENTINEL_VALUE: [u8; 16] = [
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff,
+    ];
+}
+
 /// Byte offsets for the `weldment_feature_own_bytes` record.
 ///
 /// Spec §2.3. Record length 8 B.
@@ -4591,6 +4626,34 @@ pub(crate) mod loft_section_short_tail {
     pub(crate) const UNIT: usize = 8;
     /// Offset of `body_flag` (`u8`). Spec §2.
     pub(crate) const BODY_FLAG: usize = 16;
+    /// Stated value of `body_flag` (`u8`). Spec §2.
+    pub(crate) const BODY_FLAG_VALUE: u8 = 0;
+}
+
+/// Byte offsets for the `loft_section_reference_tail` record.
+///
+/// Spec §2. Record length 33 B.
+pub(crate) mod loft_section_reference_tail {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 33;
+    /// Offset of `leading_zeros` (`bytes[12]`). Spec §2.
+    pub(crate) const LEADING_ZEROS: usize = 0;
+    /// Stated value of `leading_zeros` (`bytes[12]`). Spec §2.
+    pub(crate) const LEADING_ZEROS_VALUE: [u8; 12] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    /// Offset of `reference_sentinel` (`bytes[4]`). Spec §2.
+    pub(crate) const REFERENCE_SENTINEL: usize = 12;
+    /// Stated value of `reference_sentinel` (`bytes[4]`). Spec §2.
+    pub(crate) const REFERENCE_SENTINEL_VALUE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
+    /// Offset of `second_zeros` (`bytes[8]`). Spec §2.
+    pub(crate) const SECOND_ZEROS: usize = 16;
+    /// Stated value of `second_zeros` (`bytes[8]`). Spec §2.
+    pub(crate) const SECOND_ZEROS_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `unit` (`f64`, little-endian). Spec §2.
+    pub(crate) const UNIT: usize = 24;
+    /// Offset of `body_flag` (`u8`). Spec §2.
+    pub(crate) const BODY_FLAG: usize = 32;
     /// Stated value of `body_flag` (`u8`). Spec §2.
     pub(crate) const BODY_FLAG_VALUE: u8 = 0;
 }

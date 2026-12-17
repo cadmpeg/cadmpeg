@@ -110,6 +110,7 @@ pub(super) fn parameters_with_records(
             length_unit: Some(cadmpeg_ir::design::units::UnitSymbol::Mm),
             length_places: places,
             bound: std::collections::HashMap::new(),
+            conic_ratio: std::collections::HashSet::new(),
             measured: std::collections::HashMap::new(),
             driven: std::collections::HashSet::new(),
             manager,

@@ -21,6 +21,7 @@ mod face_sense;
 mod feature_degradation;
 mod geometry_report;
 mod lane_indexes;
+mod loop_chain;
 mod lost_faces;
 mod merges;
 mod metadata_fallback;

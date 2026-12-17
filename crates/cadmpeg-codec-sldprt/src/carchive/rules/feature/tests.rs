@@ -242,6 +242,7 @@ fn a_scale_tail_records_its_three_factors_under_the_feature_name() {
             scale: crate::carchive::reader::Scale {
                 factors: [2.0, 0.5, 25.4],
                 center: crate::carchive::reader::ScaleCenter::Centroid,
+                bodies: None,
             },
         }]
     );
