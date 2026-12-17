@@ -145,8 +145,25 @@ fn placed(payload: &[u8], body: usize) -> Option<(usize, usize)> {
 /// stores no class name for its contact.
 fn stored_contact(payload: &[u8], start: usize, end: usize) -> Option<(usize, usize)> {
     let last = end.checked_sub(wire::LEN)?;
+    let marker = wire::SENTINEL_VALUE.to_le_bytes();
+    let region_end = last
+        .checked_add(wire::SENTINEL)?
+        .checked_add(marker.len())?;
+    let region = payload.get(start..region_end)?;
     let mut found = None;
-    for body in start..=last {
+    let mut from = 0;
+    while let Some(offset) = region
+        .get(from..)
+        .and_then(|rest| rest.windows(marker.len()).position(|bytes| bytes == marker))
+    {
+        let body = start
+            .checked_add(from)?
+            .checked_add(offset)?
+            .checked_sub(wire::SENTINEL)?;
+        from = from.checked_add(offset)?.checked_add(1)?;
+        if body < start || body > last {
+            continue;
+        }
         let Some(placement) = placed(payload, body) else {
             continue;
         };
