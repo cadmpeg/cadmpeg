@@ -1944,31 +1944,37 @@ pub(in super::super) fn section_dimension_constraints_with_losses(
                     && matches!(relation.sign, 0 | 1 | 0xf6)
                 {
                     if let Some((dimension, parameter)) = dimension.as_ref() {
-                        if let Some(item_id) = single_dimension_reference(dimension) {
-                            typed = dimension.value.resolved().and_then(|value| {
-                                reference_distance_constraint(
-                                    definition,
-                                    sketch,
-                                    item_id,
-                                    value,
-                                    parameter.clone(),
-                                    &resolved_coordinates,
-                                )
-                            });
+                        let linear = dimension.unit()
+                            == crate::feature::definitions::DimensionUnit::Millimeters;
+                        let value = dimension.value.resolved().filter(|_| linear);
+                        let item_id = single_dimension_reference(dimension);
+                        if let Some((value, item_id)) = value.zip(item_id) {
                             let mut referenced_relation = relation.clone();
                             referenced_relation.operand_vectors = None;
-                            contradicts = typed.as_ref().is_none_or(|typed| {
-                                dimension.value.resolved().is_none_or(|value| {
-                                    linear_constraint_contradicts(
-                                        typed,
-                                        definition,
-                                        sketch,
-                                        &referenced_relation,
-                                        &resolved_coordinates,
-                                        value,
-                                    )
-                                })
-                            });
+                            // Only a reference binding that passes every check replaces
+                            // the operand reading. A failed join or a disagreement leaves
+                            // the relation as the operand reading stated it.
+                            if let Some(candidate) = reference_distance_constraint(
+                                definition,
+                                sketch,
+                                item_id,
+                                value,
+                                parameter.clone(),
+                                &resolved_coordinates,
+                            )
+                            .filter(|candidate| {
+                                !linear_constraint_contradicts(
+                                    candidate,
+                                    definition,
+                                    sketch,
+                                    &referenced_relation,
+                                    &resolved_coordinates,
+                                    value,
+                                )
+                            }) {
+                                typed = Some(candidate);
+                                contradicts = false;
+                            }
                         }
                     }
                 }
@@ -2164,8 +2170,21 @@ mod tests {
             (10, [Some(0.0), Some(0.0)]),
             (11, [Some(3.0), Some(4.0)]),
         ]);
-        for (value, item, expected) in [(5.0, 7, true), (8.0, 7, false), (5.0, 9, false)] {
-            let definition = reference_fixture(value, item);
+        // (value, item, dimension type, resolved, reference binds)
+        for (value, item, dimension_type, resolved, expected) in [
+            (5.0, 7, 1, true, true),
+            (8.0, 7, 1, true, false),
+            (5.0, 9, 1, true, false),
+            (5.0, 7, 0x0a, true, false),
+            (5.0, 7, 0x20, true, false),
+            (5.0, 7, 1, false, false),
+        ] {
+            let mut definition = reference_fixture(value, item);
+            let dimension = &mut definition.dimensions.as_mut().expect("dimensions").rows[0];
+            dimension.dimension_type = dimension_type;
+            if !resolved {
+                dimension.value = crate::feature::definitions::DimensionValue::Undefined;
+            }
             let dimension = &definition.dimensions.as_ref().expect("dimensions").rows[0];
             assert_eq!(super::single_dimension_reference(dimension), Some(item));
             let constraint = super::reference_distance_constraint(
@@ -2176,7 +2195,9 @@ mod tests {
                 parameter.clone(),
                 &coordinates,
             );
-            assert_eq!(constraint.is_some(), expected);
+            if dimension_type == 1 && resolved {
+                assert_eq!(constraint.is_some(), expected);
+            }
             let arena = cadmpeg_core::decode::DecodeArena::new();
             let policy = cadmpeg_core::decode::DecodePolicy::default();
             let (ctx, _) =
@@ -2191,17 +2212,16 @@ mod tests {
             )
             .expect("constraints");
             assert_eq!(rows.len(), 1);
-            assert_eq!(
-                matches!(rows[0].0.kind, SectionRelationKind::Native { .. }),
-                !expected
-            );
-            assert_eq!(losses.len(), usize::from(!expected));
-            if let Some(loss) = losses.first() {
-                assert_eq!(
-                    loss.code,
-                    crate::loss::CreoLossCode::SectionDimensionBindingContradiction.kind()
-                );
+            // A reference that does not bind leaves the untyped relation as it was:
+            // native, with its parameter, and without a contradiction loss.
+            match &rows[0].0.kind {
+                SectionRelationKind::Native { parameter, .. } => {
+                    assert!(!expected);
+                    assert!(parameter.is_some());
+                }
+                _ => assert!(expected),
             }
+            assert!(losses.is_empty());
 
             if let Some(SectionRelationKind::DistanceLoci { first, second, .. }) = constraint {
                 assert_eq!(
