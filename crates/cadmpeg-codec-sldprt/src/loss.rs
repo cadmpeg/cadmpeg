@@ -237,6 +237,11 @@ pub(crate) enum SldprtLossCode {
     /// selector has bit 0 set (open item EV-27), its form does not read, or a
     /// point record it indexes gives no point of the sketch.
     SketchCurveRecordUnread,
+    /// A sketch that an extrude or a revolve picks holds no entity: no curve
+    /// record of the sketch object gives a curve or a point of the sketch, so
+    /// the curves the pick takes are unread. The note names the sketch and the
+    /// picking feature.
+    SketchRecordsUnread,
     /// Native sketch relation has no projected neutral constraint.
     SketchRelationUnprojected,
     /// Native sketch relation is claimed by multiple neutral objects.
@@ -1049,6 +1054,7 @@ impl SldprtLossCode {
             Self::SketchListedCurveRelationDropped => "sketch.listed-curve-relation-dropped",
             Self::SketchSplineRecordUnread => "sketch.spline-record-unread",
             Self::SketchCurveRecordUnread => "sketch.curve-record-unread",
+            Self::SketchRecordsUnread => "sketch.records-unread",
             Self::SketchHandleUnresolved => "sketch.handle-unresolved",
             Self::SketchPlacementUnread => "sketch.placement-unread",
             Self::SketchLineDegenerate => "sketch.line-degenerate",
@@ -1479,6 +1485,7 @@ impl SldprtLossCode {
             | Self::SketchListedCurveRelationDropped
             | Self::SketchSplineRecordUnread
             | Self::SketchCurveRecordUnread
+            | Self::SketchRecordsUnread
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchRelationMultiplyProjected
@@ -1997,6 +2004,7 @@ impl SldprtLossCode {
             | Self::SketchListedCurveRelationDropped
             | Self::SketchSplineRecordUnread
             | Self::SketchCurveRecordUnread
+            | Self::SketchRecordsUnread
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchDimensionRepeated
@@ -2302,6 +2310,7 @@ mod tests {
                 "sketch.listed-curve-relation-dropped",
                 "sketch.spline-record-unread",
                 "sketch.curve-record-unread",
+                "sketch.records-unread",
                 "sketch.relation-unprojected",
                 "sketch.relation-multiply-projected",
                 "sketch.dimension-class-unknown",
