@@ -155,6 +155,30 @@ fn a_list_that_two_faces_carry_names_neither() {
     assert_eq!(one(&dome(&[3]), &state), None);
 }
 
+/// A face merged from the faces of two lists carries both, end to end, and
+/// either names it.
+#[test]
+fn a_merged_face_is_the_record_that_carries_either_of_its_lists() {
+    let mut state = cube(&FACES);
+    let front = state
+        .names
+        .iter_mut()
+        .find(|(entity, _)| matches!(entity, EntityRef::Face(face) if face.as_str().ends_with("#front")))
+        .unwrap()
+        .1;
+    front.native = Some(native(&[list(3), list(7)].concat()));
+    for local in [3, 7] {
+        assert_eq!(
+            one(&dome(&[local]), &state),
+            Some(("face front".to_owned(), Vec::new()))
+        );
+    }
+    assert_eq!(
+        one(&chamfer(&[7, 2, 4, 6]), &state).map(|(edge, _)| edge).as_deref(),
+        Some("edge 4")
+    );
+}
+
 /// Edge 4 of the cube lies between its front and its top.
 #[test]
 fn an_edge_is_the_one_between_the_two_faces_its_lists_name() {

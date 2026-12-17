@@ -537,3 +537,47 @@ fn attribute_nodes_give_face_identities_and_definition_names() {
     let records = sequence(&payload).unwrap();
     assert!(Records::from_nodes(&records).is_none());
 }
+
+/// One `FACE_ID_2001` family and an instance of each of `payloads` on the
+/// face `face_attr`.
+fn stream_of_lists(payloads: &[&[u32]], face_attr: u16) -> Vec<u8> {
+    let mut out = Vec::new();
+    append_definition(&mut out, FACE_ID, 15, 16);
+    for (index, payload) in payloads.iter().enumerate() {
+        let step = u16::try_from(index).expect("few lists") * 4;
+        let (list_node, instance) = (300 + step, 301 + step);
+        out.extend([0x00, 0x52]);
+        out.extend(
+            u32::try_from(payload.len())
+                .expect("payload length fits u32")
+                .to_be_bytes(),
+        );
+        out.extend(list_node.to_be_bytes());
+        for value in payload.iter() {
+            out.extend(value.to_be_bytes());
+        }
+        out.extend([0x00, 0x51]);
+        out.extend(4_u32.to_be_bytes());
+        out.extend(instance.to_be_bytes());
+        out.extend(0_u16.to_be_bytes());
+        out.extend((instance + 1).to_be_bytes());
+        out.extend(16_u16.to_be_bytes());
+        out.extend(face_attr.to_be_bytes());
+        for value in [1_u16, 1, 1, 1, 1, 1, list_node, 1] {
+            out.extend(value.to_be_bytes());
+        }
+    }
+    out
+}
+
+#[test]
+fn a_merged_face_keeps_each_distinct_list_end_to_end() {
+    let side: &[u32] = &[74, 66, 0x6a1a_bf5e, 0, 43];
+    let other: &[u32] = &[74, 66, 0x6a1a_bf5e, 0, 33];
+    let payloads = scan_face_payloads(&stream_of_lists(&[side, other, side], 13));
+    assert_eq!(payloads, vec![(13, [other, side].concat())]);
+    assert!(super::is_merged_face(&payloads[0].1));
+    let single = scan_face_payloads(&stream_of_lists(&[side, side], 13));
+    assert_eq!(single, vec![(13, side.to_vec())]);
+    assert!(!super::is_merged_face(&single[0].1));
+}
