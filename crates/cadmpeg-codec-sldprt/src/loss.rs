@@ -834,13 +834,16 @@ pub(crate) enum SldprtLossCode {
     DesignOperandNative,
     /// Hole starts read from the sole surface selection of the placement sketch.
     DesignHoleStartAssumed,
-    /// Several faces of a hole's input state carry its start list on the
-    /// placement sketch's plane. The face of least identity among the faces
-    /// the body still holds supplies the start.
+    /// A hole start that a stored face list names on more than one face. Of
+    /// the faces that carry the list the face of least identity supplies the
+    /// start: the faces of the input state the current body still holds on the
+    /// placement sketch's plane, or else the faces of one body of the current
+    /// geometry that no feature after the hole made.
     DesignHoleStartLeastFace,
-    /// A hole's input state holds no face that carries its start list on the
-    /// placement sketch's plane. The faces of the current body that carry the
-    /// list supply the start.
+    /// A hole start whose list the input state names on no face of the
+    /// placement sketch's plane. The faces of one body of the current geometry
+    /// that carry the list on that plane supply the start, and no feature
+    /// after the hole made one of them.
     DesignHoleStartCurrentFace,
     /// Hole positions at which the stored solid shows no face of the hole.
     /// Every point of the position sketch stays a position.

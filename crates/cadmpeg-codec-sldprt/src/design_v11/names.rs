@@ -41,6 +41,7 @@ use cadmpeg_ir::design::names::{
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, FaceId};
+use cadmpeg_ir::topology::Face;
 
 use crate::brep::attrib::NativeIdentity;
 use crate::records::FeatureHistory;
@@ -165,6 +166,22 @@ impl<'a> Names<'a> {
     /// face.
     pub(super) fn identities(&self) -> &'a [NativeIdentity<FaceId>] {
         self.identities
+    }
+
+    /// The timeline feature that made each of `faces`, when one did: the
+    /// producer of the first stored list of the face.
+    pub(super) fn makers<'f>(&'f self, faces: &'f [Face]) -> HashMap<&'f FaceId, &'f FeatureId> {
+        faces
+            .iter()
+            .filter_map(|face| {
+                let lists = self.faces.get(face.id.as_str())?;
+                let producer: u32 = *lists.first()?.get(1)?;
+                match self.producers.get(&producer)? {
+                    Producer::Feature(feature) => Some((&face.id, feature)),
+                    Producer::Node | Producer::Ambiguous => None,
+                }
+            })
+            .collect()
     }
 
     /// The stored lists of the faces of the part that wrap the list of
