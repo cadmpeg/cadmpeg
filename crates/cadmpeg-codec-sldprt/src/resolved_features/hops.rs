@@ -425,6 +425,15 @@ impl<'a> Vectors<'a> {
             }
         }
         votes.retain(|_, names| !names.is_empty());
+        let mut takers = HashMap::<&'static str, usize>::new();
+        for names in votes.values() {
+            if let [name] = names.iter().collect::<Vec<_>>().as_slice() {
+                *takers.entry(**name).or_default() += 1;
+            }
+        }
+        // One class takes one cell: tags that each join only the same class
+        // contradict one another, and the declarations pair them instead.
+        votes.retain(|_, names| names.len() != 1 || names.iter().all(|name| takers[name] == 1));
         votes
     }
 
