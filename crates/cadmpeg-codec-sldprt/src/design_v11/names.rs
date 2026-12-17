@@ -176,10 +176,7 @@ impl<'a> Names<'a> {
             .filter_map(|face| {
                 let lists = self.faces.get(face.id.as_str())?;
                 let producer: u32 = *lists.first()?.get(1)?;
-                match self.producers.get(&producer)? {
-                    Producer::Feature(feature) => Some((&face.id, feature)),
-                    Producer::Node | Producer::Ambiguous => None,
-                }
+                Some((&face.id, self.producer_feature(producer)?))
             })
             .collect()
     }
