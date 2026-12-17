@@ -1112,8 +1112,52 @@ pub(crate) fn project(
                         ));
                     }
                 }
+                let intersection_ends = endpoints.and_then(|ends| {
+                    Some([
+                        vertex_position(&nodes, ends[0])?,
+                        vertex_position(&nodes, ends[1])?,
+                    ])
+                });
+                let intersection_tolerance = endpoints
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|id| nodes.get(&id))
+                    .chain(std::iter::once(&node))
+                    .filter_map(|node| node.real("tolerance"))
+                    .filter(|value| value.is_finite() && *value > 0.0)
+                    .map(|value| value * MM_PER_METRE)
+                    .fold(document_linear, f64::max);
+                let mut refused = None;
+                let mut refused_isoline = false;
+                if construction.kind() == kind::INTERSECTION {
+                    if let Some(candidate) = &projected {
+                        if !crate::intersection::reaches_vertices(
+                            ctx,
+                            candidate,
+                            intersection_ends,
+                            intersection_tolerance,
+                        )? {
+                            refused = projected.take();
+                        }
+                    }
+                }
                 if projected.is_none() && construction.kind() == kind::INTERSECTION {
                     projected = crate::intersection::nurbs_isoline(ctx, &nodes, construction)?;
+                    if let Some(candidate) = &projected {
+                        if !crate::intersection::reaches_vertices(
+                            ctx,
+                            candidate,
+                            intersection_ends,
+                            intersection_tolerance,
+                        )? {
+                            if refused.is_none() {
+                                refused_isoline = true;
+                                refused = projected.take();
+                            } else {
+                                projected = None;
+                            }
+                        }
+                    }
                     interior_isoline = projected.is_some();
                     if interior_isoline {
                         losses.push(SolidEdgeLossCode::IntersectionNurbsIsolineAssumed.note(
@@ -1186,25 +1230,18 @@ pub(crate) fn project(
                         Err(crate::chart::ChartError::Refusal(error)) => return Err(error),
                     }
                 } else if source.kind() == kind::INTERSECTION {
-                    if !crate::intersection::frame_from_chart(&nodes, source) {
-                        losses.push(SolidEdgeLossCode::IntersectionFrameFromSupportsAssumed.note(
-                            "ordered oriented support normals set the curve direction because its chart is unresolved",
-                        ));
-                    }
-                    if crate::intersection::planar_nurbs_support(&nodes, source) {
-                        losses.push(SolidEdgeLossCode::IntersectionPlanarSupportAssumed.note(
-                            "coplanar NURBS poles define a plane for the intersection carrier",
-                        ));
-                    } else if !interior_isoline
-                        && crate::intersection::support_kinds(&nodes, source)
-                            .contains(&kind::B_SURFACE)
-                    {
-                        losses.push(SolidEdgeLossCode::IntersectionNurbsBoundaryAssumed.note(
-                            "the unique clamped NURBS boundary contained in the support plane supplies the intersection branch",
-                        ));
-                    }
+                    charge_intersection_assumptions(&nodes, source, interior_isoline, losses);
                 }
-                let geometry = projected.unwrap_or_else(|| {
+                if projected.is_none() && refused.is_some() && source.kind() == kind::INTERSECTION {
+                    interior_isoline = refused_isoline;
+                    if refused_isoline {
+                        losses.push(SolidEdgeLossCode::IntersectionNurbsIsolineAssumed.note(
+                            "the unique NURBS isoline contained in the support plane and containing both chart witnesses supplies the intersection branch",
+                        ));
+                    }
+                    charge_intersection_assumptions(&nodes, source, interior_isoline, losses);
+                }
+                let geometry = projected.or(refused).unwrap_or_else(|| {
                     losses.push(SolidEdgeLossCode::CurveUnsupported.note(format!(
                         "curve node type {} has an unsupported carrier with support types {:?}: {reason}",
                         source.kind(), crate::intersection::support_kinds(&nodes, construction),
@@ -1846,6 +1883,32 @@ fn polyline_endpoint_parameter(
         .map(|(parameter, _)| parameter)
 }
 
+/// Charges the losses of an intersection carrier read from its supports alone.
+fn charge_intersection_assumptions(
+    nodes: &Nodes<'_>,
+    source: Node<'_>,
+    interior_isoline: bool,
+    losses: &mut Vec<LossNote>,
+) {
+    if !crate::intersection::frame_from_chart(nodes, source) {
+        losses.push(SolidEdgeLossCode::IntersectionFrameFromSupportsAssumed.note(
+            "ordered oriented support normals set the curve direction because its chart is unresolved",
+        ));
+    }
+    if crate::intersection::planar_nurbs_support(nodes, source) {
+        losses.push(
+            SolidEdgeLossCode::IntersectionPlanarSupportAssumed
+                .note("coplanar NURBS poles define a plane for the intersection carrier"),
+        );
+    } else if !interior_isoline
+        && crate::intersection::support_kinds(nodes, source).contains(&kind::B_SURFACE)
+    {
+        losses.push(SolidEdgeLossCode::IntersectionNurbsBoundaryAssumed.note(
+            "the unique clamped NURBS boundary contained in the support plane supplies the intersection branch",
+        ));
+    }
+}
+
 /// Whether a curve sampled through a construction support joins the vertices of
 /// its edge, in either direction. A curve sampled through a solved support is
 /// left to [`trim_edges`].
@@ -2215,6 +2278,59 @@ mod tests {
             carrier: EdgeCarrier::Curve(curve_id(0, 1)),
             ends: Some(EdgeEnds::new(vertex_id(0, 1), vertex_id(0, 2))),
             tolerance: PositiveLength::new(0.02),
+        });
+        let mut losses = Vec::new();
+        trim_edges(&ctx, &mut ir, &BTreeMap::new(), 1e-6, &mut losses).expect("trim");
+        assert_eq!(losses.len(), 1);
+        assert!(ir.geometry.edges[0].param_range().is_none());
+        ctx.finish_session().expect("session");
+    }
+
+    #[test]
+    fn rejected_short_section_keeps_the_trim_loss() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[0; 4], &arena, &policy).expect("context");
+        let mut ir = CadIr::empty();
+        let positions = [Point3::new(-1.0, 2.0, 0.0), Point3::new(2.0, 2.0, 0.0)];
+        for (id, position) in (1..=2).zip(positions) {
+            ir.geometry.points.push(Point::new(
+                point_id(0, id),
+                FinitePoint3::new(position).expect("point"),
+                None,
+            ));
+            ir.geometry.vertices.push(Vertex {
+                id: vertex_id(0, id),
+                point: point_id(0, id),
+                tolerance: None,
+            });
+        }
+        let curve = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            (0..4)
+                .map(|i| Point3::new(f64::from(i) / 3.0, 0.0, 0.0))
+                .collect(),
+            None,
+            false,
+        )
+        .expect("section");
+        let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
+        assert!(
+            !crate::intersection::reaches_vertices(&ctx, &geometry, Some(positions), 1e-6)
+                .expect("admission")
+        );
+        ir.geometry.curves.push(Curve {
+            id: curve_id(0, 1),
+            geometry,
+            parameter_range: None,
+            source_object: None,
+        });
+        ir.geometry.edges.push(Edge {
+            id: edge_id(0, 1),
+            carrier: EdgeCarrier::Curve(curve_id(0, 1)),
+            ends: Some(EdgeEnds::new(vertex_id(0, 1), vertex_id(0, 2))),
+            tolerance: None,
         });
         let mut losses = Vec::new();
         trim_edges(&ctx, &mut ir, &BTreeMap::new(), 1e-6, &mut losses).expect("trim");

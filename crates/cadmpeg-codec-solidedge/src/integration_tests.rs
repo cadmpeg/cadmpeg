@@ -11,6 +11,7 @@ use crate::{test_support, SolidEdgeCodec};
 
 const EPS_SPHERE_RADIUS_MM: f64 = 1.0e-12;
 const EPS_RESOLUTION_MM: f64 = 1.0e-15;
+const EPS_RING_VERTEX_MM: f64 = 1.0e-9;
 /// The Parasolid modeller default linear precision (`parasolid.md` §4).
 const MODELLER_DEFAULT_LINEAR_MM: f64 = 1.0e-5;
 /// The Parasolid modeller angular precision (`parasolid.md` §4).

@@ -6,9 +6,9 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::{test_support, SolidEdgeCodec};
 
-use super::{assert_geometry_valid, charged, decode_partition};
+use super::{assert_geometry_valid, charged, decode_partition, EPS_RING_VERTEX_MM};
 
-const EPS_RING_VERTEX_MM: f64 = 1.0e-9;
+const EPS_ISOLINE_POLE_MM: f64 = 1.0e-9;
 
 /// A fin names an edge node that the partition does not hold. The loop is
 /// unreadable in a partition whose node framing ends at its terminator, and
@@ -159,6 +159,81 @@ fn a_support_that_only_a_solved_intersection_names_leaves_the_body_stated() {
         1
     );
     assert_geometry_valid(ir);
+}
+
+fn loss_count(
+    result: &cadmpeg_ir::codec::DecodeResult,
+    code: crate::loss::SolidEdgeLossCode,
+) -> usize {
+    let code = code.note("").code;
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .count()
+}
+
+/// The intersection of a plane and a NURBS surface has an isoline in the plane
+/// through both chart witnesses, and its chart does not project. The isoline
+/// does not reach the edge vertex, so it stays as the fallback carrier and
+/// charges the isoline loss. The chart gives the curve direction, and the NURBS
+/// poles are not coplanar, so no other assumption loss applies. With the plane
+/// moved off the isoline the edge has no carrier.
+#[test]
+fn a_support_isoline_that_misses_the_vertices_is_the_fallback_carrier() {
+    use crate::loss::SolidEdgeLossCode as Code;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+
+    let result = decode_partition(test_support::nurbs_isoline_intersection_partition(true));
+    let ir = result.ir();
+    assert!(ir.geometry.curves.iter().all(|curve| !matches!(
+        curve.geometry,
+        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
+    )));
+    let nurbs: Vec<_> = ir
+        .geometry
+        .curves
+        .iter()
+        .filter_map(|curve| match &curve.geometry {
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) => Some(curve),
+            _ => None,
+        })
+        .collect();
+    let [carrier] = nurbs.as_slice() else {
+        panic!("one NURBS carrier: {:?}", ir.geometry.curves);
+    };
+    let expected = [[1.0, 0.0, 0.0], [1.0, 1.0, 1.5], [1.0, 2.0, 0.0]];
+    let poles = carrier.control_points();
+    assert_eq!(poles.len(), expected.len());
+    for (pole, [x, y, z]) in poles.iter().zip(expected) {
+        let pole = pole.get();
+        assert!(pole.distance(cadmpeg_ir::math::Point3::new(x, y, z)) < EPS_ISOLINE_POLE_MM);
+    }
+    assert_eq!(
+        loss_count(&result, Code::IntersectionNurbsIsolineAssumed),
+        1
+    );
+    for absent in [
+        Code::IntersectionFrameFromSupportsAssumed,
+        Code::IntersectionPlanarSupportAssumed,
+        Code::IntersectionNurbsBoundaryAssumed,
+        Code::CurveUnsupported,
+    ] {
+        assert_eq!(loss_count(&result, absent), 0);
+    }
+
+    let result = decode_partition(test_support::nurbs_isoline_intersection_partition(false));
+    assert_eq!(
+        loss_count(&result, Code::IntersectionNurbsIsolineAssumed),
+        0
+    );
+    assert_eq!(loss_count(&result, Code::CurveUnsupported), 1);
+    assert_eq!(result.ir().geometry.curves.len(), 1);
+    assert!(result.ir().geometry.curves.iter().all(|curve| matches!(
+        curve.geometry,
+        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
+    )));
 }
 
 /// A vertexless edge with no carrier is given up with its node's span in the
