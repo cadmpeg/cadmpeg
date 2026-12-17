@@ -1,5 +1,5 @@
-use super::read_object;
 use crate::carchive::rules::feature::feature;
+use crate::test_support::carchive::read_object;
 use crate::test_support::carchive::{inline_declaration, named_feature_object, AFTER_NAMED_OBJECT};
 
 /// The object identifier of the outer feature.

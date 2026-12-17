@@ -48,6 +48,8 @@ pub(crate) mod hole_wizard_second_data_form {
     pub(crate) const SEPARATOR: usize = 32;
     /// Stated value of `separator` (`u32`). Spec §Extrusion feature objects.
     pub(crate) const SEPARATOR_VALUE: u32 = 0x0000_0000;
+    /// Offset of `first_identifier` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FIRST_IDENTIFIER: usize = 36;
     /// Offset of `depth` (`f64`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const DEPTH: usize = 44;
     /// Stated value of `depth` (`f64`). Spec §Extrusion feature objects.
@@ -4564,6 +4566,8 @@ pub(crate) mod sketch_dimension_parameter_trailer {
     pub(crate) const OPERAND_COUNT: usize = 24;
     /// Offset of `word` (`u32`, little-endian). Spec §Sketch objects.
     pub(crate) const WORD: usize = 26;
+    /// Offset of `placement` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const PLACEMENT: usize = 30;
 }
 
 /// Byte offsets for the `sketch_dimension_parameter_trailer_before_10000` record.
@@ -4578,6 +4582,8 @@ pub(crate) mod sketch_dimension_parameter_trailer_before_10000 {
     pub(crate) const OPERAND_COUNT: usize = 22;
     /// Offset of `word` (`u32`, little-endian). Spec §Sketch objects.
     pub(crate) const WORD: usize = 24;
+    /// Offset of `placement` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const PLACEMENT: usize = 30;
 }
 
 /// Byte offsets for the `mate_list_compact_header` record.
@@ -5659,4 +5665,86 @@ pub(crate) mod face_support_two_sentinel_narrow {
     pub(crate) const RESERVED: usize = 28;
     /// Offset of `version` (`u32`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const VERSION: usize = 32;
+}
+
+/// Byte offsets for the `up_to_surface_short_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 75 B.
+///
+/// ```text
+/// The bytes a swVersion 9000 up-to-surface end writes after its face references, before its moFromEndSpec_c object.
+/// ```
+pub(crate) mod up_to_surface_short_tail {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 75;
+    /// Offset of `lead` (`bytes[3]`). Spec §Extrusion feature objects.
+    pub(crate) const LEAD: usize = 8;
+    /// Stated value of `lead` (`bytes[3]`). Spec §Extrusion feature objects.
+    pub(crate) const LEAD_VALUE: [u8; 3] = [0x01, 0x00, 0x00];
+    /// Offset of `surface_offset` (`f64`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const SURFACE_OFFSET: usize = 11;
+    /// Offset of `zeros` (`bytes[48]`). Spec §Extrusion feature objects.
+    pub(crate) const ZEROS: usize = 19;
+    /// Offset of `flag` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FLAG: usize = 67;
+    /// Offset of `trailing_zeros` (`bytes[4]`). Spec §Extrusion feature objects.
+    pub(crate) const TRAILING_ZEROS: usize = 71;
+}
+
+/// Byte offsets for the `favourite_drafted_block_lead` record.
+///
+/// Spec §Dimension display objects. Record length 52 B.
+///
+/// ```text
+/// The tail of a swVersion 9000 favourite handle before a drafted extrusion block, with the block's first eight bytes.
+/// ```
+pub(crate) mod favourite_drafted_block_lead {
+    /// Offset of `word` (`u32`, little-endian). Spec §Dimension display objects.
+    pub(crate) const WORD: usize = 40;
+    /// Offset of `block_lead` (`bytes[8]`). Spec §Dimension display objects.
+    pub(crate) const BLOCK_LEAD: usize = 44;
+    /// Stated value of `block_lead` (`bytes[8]`). Spec §Dimension display objects.
+    pub(crate) const BLOCK_LEAD_VALUE: [u8; 8] = [0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00];
+}
+
+/// Byte offsets for the `hole_instance_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 52 B.
+///
+/// ```text
+/// The bytes after a Hole Wizard data record's instance table, before its CString.
+/// ```
+pub(crate) mod hole_instance_tail {
+    /// Offset of `flag` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FLAG: usize = 48;
+}
+
+/// Byte offsets for the `extrusion_drafted_second_slot_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 28 B.
+///
+/// ```text
+/// The bytes of a swVersion 9000 drafted block after a second display object, before its moFromEndSpec_c object.
+/// ```
+pub(crate) mod extrusion_drafted_second_slot_tail {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 28;
+    /// Offset of `flag` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FLAG: usize = 20;
+    /// Stated value of `flag` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const FLAG_VALUE: u32 = 0x0000_0001;
+    /// Offset of `trailing_zeros` (`bytes[4]`). Spec §Extrusion feature objects.
+    pub(crate) const TRAILING_ZEROS: usize = 24;
+}
+
+/// Byte offsets for the `hole_wizard_face_form_lead` record.
+///
+/// Spec §Extrusion feature objects. Record length 4 B.
+///
+/// ```text
+/// The u32 before the face reference of a Hole Wizard data record's face form.
+/// ```
+pub(crate) mod hole_wizard_face_form_lead {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 4;
 }
