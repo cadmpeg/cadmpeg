@@ -4974,10 +4974,14 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
         let two = r.eq(p + 20, &M12345[..8]) && r.zeros(p + 28, 4);
         // The version u32 of the block: zero, or a handle block version.
         let version_word = r.zeros(p + 32, 4) || handle_version(r, p + 32);
-        if (two && version_word && r.zeros(p + 36, 18) && r.eq(p + 54, &[0xff, 0xfe, 0xff]))
-            || named_words_block(r, p)
-        {
-            r.skip(54);
+        let named =
+            if two && version_word && r.zeros(p + 36, 18) && r.eq(p + 54, &[0xff, 0xfe, 0xff]) {
+                Some(54)
+            } else {
+                named_words_block(r, p).then(|| named_block_len(r))
+            };
+        if let Some(len) = named {
+            r.skip(len);
             return Ok(V::List(vec![V::None, V::Str(r.cstring()?)]));
         }
         if two && handle_version(r, p + 32) && r.zeros(p + 36, 8) && curve_range_at(r, p + 44) {

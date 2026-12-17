@@ -295,6 +295,49 @@ fn read_tail(bytes: &[u8]) -> Result<(Option<String>, usize), Stop> {
     Ok((name, reader.p))
 }
 
+/// A handle tail whose named block holds two u32 in place of its two i32 `-12345`, `version` and
+/// `zeros` zero bytes before the name `e`.
+fn worded_handle_tail(version: u32, zeros: usize) -> Vec<u8> {
+    let mut bytes = vec![0; 28];
+    bytes.extend_from_slice(&[1, 0, 0, 0, 2, 0, 0, 0]);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&version.to_le_bytes());
+    bytes.resize(bytes.len() + zeros, 0);
+    bytes.extend(cstring("e"));
+    bytes
+}
+
+/// [`read_tail`] in a file of `swVersion` `file_version`.
+fn read_tail_at(bytes: &[u8], file_version: u32) -> Result<(Option<String>, usize), Stop> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(file_version));
+    let tail = cseh_tail(&mut reader, false)?;
+    let V::List(items) = tail else {
+        panic!("a list");
+    };
+    let name = items.get(1).and_then(V::as_str).map(str::to_owned);
+    Ok((name, reader.p))
+}
+
+#[test]
+fn a_worded_handle_tail_below_9000_reads_ten_zero_bytes_before_its_name() {
+    for file_version in [5000, 7000, 8000] {
+        let bytes = worded_handle_tail(4400, 10);
+        assert_eq!(
+            read_tail_at(&bytes, file_version),
+            Ok((Some("e".to_owned()), bytes.len())),
+            "{file_version}"
+        );
+    }
+    let bytes = worded_handle_tail(9000, 18);
+    assert_eq!(
+        read_tail_at(&bytes, 9000),
+        Ok((Some("e".to_owned()), bytes.len()))
+    );
+}
+
 #[test]
 fn a_handle_tail_with_a_string_holds_a_version_from_4400() {
     for version in [4400, 5000, 6000, 7000, 9000, 17000] {
