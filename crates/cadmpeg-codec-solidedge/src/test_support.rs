@@ -1718,7 +1718,7 @@ pub(crate) fn wire_members_partition(broken_chain: bool) -> Vec<u8> {
     real(&mut bytes, 0.0);
     pointers(
         &mut bytes,
-        &[5, if broken_chain { 99 } else { 1 }, 1, 7, 1, 1, 2],
+        &[5, 1, if broken_chain { 99 } else { 1 }, 7, 1, 1, 2],
     );
     for (fin, vertex, other, sense) in [(5, 9, 6, b'+'), (6, 8, 5, b'-')] {
         node(&mut bytes, 17, fin);
