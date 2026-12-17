@@ -190,3 +190,55 @@ fn a_result_of_several_bodies_stays_unstated() {
     );
     assert_eq!(generated(&ir, &body), None);
 }
+
+#[test]
+fn a_history_state_without_the_named_body_drops_its_name() {
+    use cadmpeg_ir::design::evaluation::{
+        Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    };
+    use cadmpeg_ir::design::ids::EvaluationId;
+    use cadmpeg_ir::design::refs::{Evaluated, RecordRef};
+
+    let (mut ir, body) = part(Boolean::NewBody, join());
+    let scope = ir.design.scopes[0].definition.clone();
+    let at = ir.design.scopes[0].current[0].at.clone();
+    let removing = |id: &str, removed: Vec<RecordRef>| Evaluation {
+        id: EvaluationId::mint(id).expect("id"),
+        scope: scope.clone(),
+        configuration: None,
+        of: Evaluated::State(at.clone()),
+        status: EvaluationStatus::Current,
+        content: Some(StateContent {
+            base: StateBase::Current(at.clone()),
+            delta: StateDelta {
+                removed,
+                ..StateDelta::default()
+            },
+        }),
+        native_ref: None,
+    };
+    ir.design.evaluations.push(removing(
+        "inventor:design:evaluation#0",
+        vec![RecordRef::Body(body.clone())],
+    ));
+    ir.design
+        .evaluations
+        .push(removing("inventor:design:evaluation#1", Vec::new()));
+    project(
+        &mut ir,
+        &[result("first", "w1")],
+        &wrappers(&[("w1", &body)]),
+    );
+    assert!(generated(&ir, &body).is_some());
+    let entity = EntityRef::Body(body);
+    let names = |index: usize| {
+        &ir.design.evaluations[index]
+            .content
+            .as_ref()
+            .expect("content")
+            .delta
+            .names
+    };
+    assert_eq!(names(0).get(&entity), Some(&None));
+    assert!(names(1).get(&entity).is_none());
+}
