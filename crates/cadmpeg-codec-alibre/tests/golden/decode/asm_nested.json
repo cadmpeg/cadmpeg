@@ -5231,19 +5231,52 @@
         "inclusions": [
           {
             "guid": "5D0E9423-DD53-4DC1-A153-05891E5704BF",
-            "id": "alibre:m1@model:inclusion#5D0E9423-DD53-4DC1-A153-05891E5704BF"
+            "id": "alibre:m1@model:inclusion#5D0E9423-DD53-4DC1-A153-05891E5704BF",
+            "members": [
+              {
+                "guid": "2ED3443E-1FED-4E76-9A5F-EDE315570D05",
+                "record": 100,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "615DEADA-B1A9-4459-9ACB-07C2D227EEEC",
-            "id": "alibre:m1@model:inclusion#615DEADA-B1A9-4459-9ACB-07C2D227EEEC"
+            "id": "alibre:m1@model:inclusion#615DEADA-B1A9-4459-9ACB-07C2D227EEEC",
+            "members": [
+              {
+                "guid": "D0FB3E3D-4A76-4BC2-9D12-7FBAF31D6E26",
+                "record": 101,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "00466848-BF40-4288-8BE7-C5A5DF66FC11",
-            "id": "alibre:model:inclusion#00466848-BF40-4288-8BE7-C5A5DF66FC11"
+            "id": "alibre:model:inclusion#00466848-BF40-4288-8BE7-C5A5DF66FC11",
+            "members": [
+              {
+                "guid": "7A059098-3FA2-44C2-83E9-3C913997D321",
+                "record": 101,
+                "target": "2ED3443E-1FED-4E76-9A5F-EDE315570D05"
+              },
+              {
+                "guid": "8B47C122-B7D9-441D-8F4C-0363B2485E8F",
+                "record": 102,
+                "target": "D0FB3E3D-4A76-4BC2-9D12-7FBAF31D6E26"
+              }
+            ]
           },
           {
             "guid": "4E2F0B49-450E-4691-A6AB-5B410E3B43B9",
-            "id": "alibre:model:inclusion#4E2F0B49-450E-4691-A6AB-5B410E3B43B9"
+            "id": "alibre:model:inclusion#4E2F0B49-450E-4691-A6AB-5B410E3B43B9",
+            "members": [
+              {
+                "guid": "950CA7AE-9B7E-4047-BCC3-C95B9400E889",
+                "record": 100,
+                "target": null
+              }
+            ]
           }
         ],
         "mesh_surface_sentinels": [],
@@ -5328,18 +5361,6 @@
           }
         },
         "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS, GLOBAL_PARAMETER_DATA_CACHE; the component references of CONSTITUENTS repeat those of STEP_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.member-guid-unmapped",
-            "kind": "object_records_untransferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "2 inclusion(s) list 3 member(s) that state 5 GUID(s) (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of a subassembly); the occurrence carries the GUID of its inclusion only",
         "severity": "warning"
       },
       {
@@ -5448,18 +5469,6 @@
           }
         },
         "message": "component asm_two: streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS, GLOBAL_PARAMETER_DATA_CACHE; the component references of CONSTITUENTS repeat those of STEP_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.member-guid-unmapped",
-            "kind": "object_records_untransferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component asm_two: 2 inclusion(s) list 2 member(s) that state 2 GUID(s) (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of a subassembly); the occurrence carries the GUID of its inclusion only",
         "severity": "warning"
       },
       {
@@ -6922,7 +6931,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "4ce68dad712d8f1dcd28bca6cf7066270a0c4845c88eac1b8a6daf3ee19d3467",
+    "content_digest": "2e5f0aa49677cbfafde1eb0fc6eecc8339ed90ab034efe04816d3845564d4f06",
     "decode_digest": "e71d533bcaf22eefc813ae6348b0723263450dcd4e595a14abbc7f90f244cbcc",
     "file_digests": {},
     "retained_records": {},

@@ -108,6 +108,10 @@ struct Mating {
     second: (usize, String),
     /// The distance in centimetres, or the angle in radians.
     value: f64,
+    /// The logical at attribute 3: the aligned sense.
+    aligned: bool,
+    /// The logical at attribute 5, which is true in a concentric mate.
+    odd_logical: Option<bool>,
 }
 
 impl Mating {
@@ -118,7 +122,18 @@ impl Mating {
             first: (first.0, first.1.to_owned()),
             second: (second.0, second.1.to_owned()),
             value: 0.0,
+            aligned: matches!(entity, "CONCENTRICMATEOPERATION" | "ANGLEMATEOPERATION"),
+            odd_logical: None,
         }
+    }
+}
+
+/// The logical at attribute 5 of a synthetic mate.
+fn odd(state: Option<bool>, usual: bool) -> &'static str {
+    if state.unwrap_or(usual) {
+        ".T."
+    } else {
+        ".F."
     }
 }
 
@@ -340,36 +355,47 @@ impl Synth {
             }
             let (a, b) = (proxies[0], proxies[1]);
             let operation = id();
+            let aligned = if mate.aligned { ".T." } else { ".F." };
             match mate.entity {
                 "COINCIDENTMATEOPERATION" => writeln!(
                     out,
-                    "#{operation}=COINCIDENTMATEOPERATION((),#{a},(#{b}),.F.,.T.,.F.,.F.,1,.F.);"
+                    "#{operation}=COINCIDENTMATEOPERATION((),#{a},(#{b}),{aligned},.T.,{},.F.,1,.F.);",
+                    odd(mate.odd_logical, false)
                 )
                 .unwrap(),
                 "CONCENTRICMATEOPERATION" => writeln!(
                     out,
-                    "#{operation}=CONCENTRICMATEOPERATION((),#{a},(#{b}),.T.,.T.,.T.,.F.,4,.T.);"
+                    "#{operation}=CONCENTRICMATEOPERATION((),#{a},(#{b}),{aligned},.T.,{},.F.,4,.T.);",
+                    odd(mate.odd_logical, true)
                 )
                 .unwrap(),
                 "DISTANCEMATEOPERATION" => {
                     let parameter = id();
+                    let second = id();
                     writeln!(
                         out,
                         "#{parameter}=DOUBLEPARAMETER('Mate','',$,'',0,0,'',$,.F.,.F.,.F.,{:?},0);\n\
-                         #{operation}=DISTANCEMATEOPERATION((),#{a},(#{b}),.F.,.T.,.F.,.F.,2,.F.,#{parameter},.F.,2,$);",
-                        mate.value
+                         #{second}=DOUBLEPARAMETER('D2','',$,'',0,0,'',$,.F.,.F.,.F.,0.,0);\n\
+                         #{operation}=DISTANCEMATEOPERATION((),#{a},(#{b}),{aligned},.T.,{},.F.,2,.F.,#{parameter},.F.,2,#{second});",
+                        mate.value,
+                        odd(mate.odd_logical, false)
                     )
                     .unwrap();
                 }
                 "ANGLEMATEOPERATION" => {
                     let parameter = id();
                     let angle = id();
+                    let direction = id();
+                    let vector = id();
                     writeln!(
                         out,
                         "#{angle}=ANGLEUV({:?});\n\
                          #{parameter}=ANGLEPARAMETER('Angle','',$,'',0,1,'',$,.F.,.F.,.F.,#{angle},0);\n\
-                         #{operation}=ANGLEMATEOPERATION((),#{a},(#{b}),.T.,.T.,.F.,.F.,8,.F.,#{parameter},$,2,$);",
-                        mate.value
+                         #{direction}=DIRECTION($,(1.,0.,0.));\n\
+                         #{vector}=VECTOR($,#{direction},1.);\n\
+                         #{operation}=ANGLEMATEOPERATION((),#{a},(#{b}),{aligned},.T.,{},.F.,8,.F.,#{parameter},#{vector},2,$);",
+                        mate.value,
+                        odd(mate.odd_logical, false)
                     )
                     .unwrap();
                 }
@@ -940,11 +966,14 @@ fn the_occurrence_carries_the_guid_of_its_inclusion() {
 }
 
 #[test]
-fn a_member_guid_is_reported_once_for_all_inclusions() {
-    let synth = Synth::new(vec![
+fn a_member_guid_without_an_inclusion_guid_is_reported_once() {
+    let mut synth = Synth::new(vec![
         Inc::new("a/asm_box", BOX_GUID),
         Inc::new("a/asm_box", BOX_GUID),
     ]);
+    for inclusion in &mut synth.inclusions {
+        inclusion.occurrence_guid = false;
+    }
     let result = decode_synth(&synth, &Beside::parts());
     let losses = losses_of(&result, AlibreLossCode::AssemblyMemberGuidUnmapped);
     assert_eq!(losses.len(), 1, "{losses:?}");
@@ -959,7 +988,10 @@ fn a_member_guid_is_reported_once_for_all_inclusions() {
 fn a_nested_member_counts_both_of_its_guids() {
     let mut nested = Inc::new("a/asm_box", BOX_GUID);
     nested.nested = Some(false);
-    let synth = Synth::new(vec![nested, Inc::new("a/asm_box", BOX_GUID)]);
+    let mut synth = Synth::new(vec![nested, Inc::new("a/asm_box", BOX_GUID)]);
+    for inclusion in &mut synth.inclusions {
+        inclusion.occurrence_guid = false;
+    }
     let result = decode_synth(&synth, &Beside::parts());
     let losses = losses_of(&result, AlibreLossCode::AssemblyMemberGuidUnmapped);
     assert_eq!(losses.len(), 1, "{losses:?}");
@@ -1064,6 +1096,7 @@ fn constraints_on_datums_state_joints_and_the_others_are_reported() {
     let distance = |value: f64, second: &str| {
         let mut mate = Mating::new("DISTANCEMATEOPERATION", (0, plane.as_str()), (1, second));
         mate.value = value;
+        mate.aligned = true;
         mate
     };
     let mut angle = Mating::new(
@@ -1177,6 +1210,73 @@ fn constraints_on_datums_state_joints_and_the_others_are_reported() {
     assert!(losses[0].contains("(angle 0.5 rad)"), "{}", losses[0]);
     assert_eq!(
         count_loss(&result, AlibreLossCode::AssemblyConstraintFieldUnmapped),
+        0
+    );
+}
+
+#[test]
+fn a_mate_that_states_another_sense_than_the_placements_hold_states_no_joint() {
+    use crate::assembly::DatumKind;
+    let plane = box_datum(DatumKind::Plane, [0.0, 0.0, 1.0]);
+    let synth_with = |mate: Mating| {
+        let mut synth = Synth::new(vec![
+            Inc::new("a/asm_box", BOX_GUID),
+            Inc::new("a/asm_box", BOX_GUID),
+        ]);
+        synth.mates = vec![mate];
+        decode_synth(&synth, &Beside::parts())
+    };
+    // The planes coincide with the same normal, so the aligned sense holds.
+    let mut mate = Mating::new(
+        "COINCIDENTMATEOPERATION",
+        (0, plane.as_str()),
+        (1, plane.as_str()),
+    );
+    mate.aligned = true;
+    let result = synth_with(mate.clone());
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyConstraintUnresolved),
+        0
+    );
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyConstraintFieldUnmapped),
+        0
+    );
+    mate.aligned = false;
+    let result = synth_with(mate.clone());
+    let losses = losses_of(&result, AlibreLossCode::AssemblyConstraintUnresolved);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(
+        losses[0].contains("hold the plane normals Aligned, and attribute 3 states Opposed"),
+        "{}",
+        losses[0]
+    );
+    // A logical that the class states otherwise is reported and retained.
+    mate.aligned = true;
+    mate.odd_logical = Some(true);
+    let result = synth_with(mate);
+    let losses = losses_of(&result, AlibreLossCode::AssemblyConstraintFieldUnmapped);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(
+        losses[0].starts_with("1 of 1 constraint(s) state fields that differ")
+            && losses[0].contains("attribute 5 is T"),
+        "{}",
+        losses[0]
+    );
+}
+
+#[test]
+fn an_available_invalid_member_is_undecoded_not_unavailable() {
+    let synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
+    let files = Beside::with(vec![("asm_box.AD_PRT".to_owned(), vec![0; 512])]);
+    let result = decode_synth(&synth, &files);
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyMemberUnavailable),
+        0
+    );
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyMemberUndecoded),
         1
     );
+    assert_eq!(files.asked.borrow().len(), 1);
 }
