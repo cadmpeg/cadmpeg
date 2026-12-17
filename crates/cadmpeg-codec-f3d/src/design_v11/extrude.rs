@@ -1190,15 +1190,18 @@ pub(super) fn resolve_symmetric_measures(
     marks: &mut Vec<super::exactness::Mark>,
     losses: &mut Vec<LossNote>,
 ) {
+    use std::collections::{HashMap, HashSet};
+
     use cadmpeg_core::decode::ResourceLimits;
+    use cadmpeg_ir::design::container::Container;
     use cadmpeg_ir::design::edit::SymmetricStartPolicy;
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::shared::Span;
     use cadmpeg_ir::design::refs::Member;
+    use cadmpeg_ir::index::FastBuildHasher;
     use cadmpeg_ir::Exactness;
 
     let limits = ResourceLimits::desktop();
-    let mut updates = Vec::new();
     let empty_start_features: std::collections::BTreeSet<_> = records
         .design_parameter_scopes
         .iter()
@@ -1206,7 +1209,36 @@ pub(super) fn resolve_symmetric_measures(
         .map(crate::record_ids::neutral_feature_id)
         .collect();
 
-    for feature in &ir.design.features {
+    let mut container_by_id: HashMap<&str, &Container, FastBuildHasher> =
+        HashMap::with_capacity_and_hasher(ir.design.containers.len(), FastBuildHasher::default());
+    for container in &ir.design.containers {
+        container_by_id
+            .entry(container.id().as_str())
+            .or_insert(container);
+    }
+
+    let mut feature_scope_map: HashMap<
+        &str,
+        &cadmpeg_ir::design::scope::DesignScope,
+        FastBuildHasher,
+    > = HashMap::default();
+    for scope in &ir.design.scopes {
+        for container_id in &scope.roots {
+            if let Some(Container::Ordered { members, .. }) =
+                container_by_id.get(container_id.as_str()).copied()
+            {
+                for member in members {
+                    if let Member::Feature(fid) = member {
+                        feature_scope_map.entry(fid.as_str()).or_insert(scope);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut candidates = Vec::new();
+    let mut requests = Vec::new();
+    for (feature_idx, feature) in ir.design.features.iter().enumerate() {
         let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
             continue;
         };
@@ -1218,18 +1250,7 @@ pub(super) fn resolve_symmetric_measures(
         else {
             continue;
         };
-        let feature_scope = ir.design.scopes.iter().find(|scope| {
-            scope.roots.iter().any(|container_id| {
-                ir.design.containers.iter().any(|container| {
-                    container.id() == container_id
-                        && matches!(
-                            container,
-                            cadmpeg_ir::design::container::Container::Ordered { members, .. }
-                                if members.contains(&Member::Feature(feature.id.clone()))
-                        )
-                })
-            })
-        });
+        let feature_scope = feature_scope_map.get(feature.id.as_str()).copied();
         let in_projected_root = match (projected_scope, feature_scope) {
             (Some(root), Some(scope)) => &scope.definition == root,
             _ => false,
@@ -1240,13 +1261,19 @@ pub(super) fn resolve_symmetric_measures(
         } else {
             SymmetricStartPolicy::RequireStoredState
         };
-        if let Some(measured) = ir.resolve_symmetric_extrude_measure_with_policy(
-            &feature.id,
-            scope_cfg,
-            &limits,
-            start_policy,
-        ) {
-            updates.push((feature.id.clone(), measured));
+        candidates.push((feature_idx, feature.id.clone()));
+        requests.push((&feature.id, scope_cfg, start_policy));
+    }
+
+    if requests.is_empty() {
+        return;
+    }
+
+    let resolved = ir.resolve_symmetric_extrude_measures_with_policy(&requests, &limits);
+    let mut updates = Vec::new();
+    for ((feature_idx, fid), measured) in candidates.into_iter().zip(resolved) {
+        if let Some(measured) = measured {
+            updates.push((feature_idx, fid, measured));
         }
     }
 
@@ -1255,14 +1282,14 @@ pub(super) fn resolve_symmetric_measures(
     }
 
     let unstated_code = F3dLossCode::FeatureExtrudeSymmetricMeasureUnstated.kind();
-    let cleared: std::collections::HashSet<String> = updates
+    let cleared: HashSet<String, FastBuildHasher> = updates
         .iter()
-        .map(|(fid, _)| unstated_measure_message(fid))
+        .map(|(_, fid, _)| unstated_measure_message(fid))
         .collect();
     losses.retain(|loss| !(loss.code == unstated_code && cleared.contains(&loss.message)));
 
-    for (fid, measured) in updates {
-        if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == fid) {
+    for (feature_idx, fid, measured) in updates {
+        if let Some(feature) = ir.design.features.get_mut(feature_idx) {
             if let FeatureOperation::Extrude(extrude) = &mut feature.definition.operation {
                 if let Some(Span::Symmetric { measure, .. }) = &mut extrude.span {
                     *measure = Some(measured);

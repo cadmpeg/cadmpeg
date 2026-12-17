@@ -389,13 +389,44 @@ profile items.
 
 A `CLSID_JMPart` feature with function `JMProtrusionFunction`,
 `JMCutoutFunction`, `JMRevolvedProtrusionFunction`,
-`JMMultiSweepProtrusionFunction`, `JMLoftedProtrusionFunction` or
-`JMBaseTabFunction` stores the identifier of its profile as the `u32` 72
-bytes after the end of its function name (§4.2). A feature with function
+`JMMultiSweepProtrusionFunction` or `JMBaseTabFunction` stores the identifier
+of its profile as the `u32` 72 bytes after the end of its function name
+(§4.2). For
+`JMMultiSweepProtrusionFunction` that profile is the sweep path, and the
+`u32` 104 bytes after the end of the function name is the identifier of the
+section profile. A feature with function
 `JMHoleFunction`, `JMFlangeFunction` or `JMFastPatternFunction` stores it 68
 bytes after the end of its function name. The identifier names a
 `CLSID_JProfile` object, or a `CLSID_JPatternProfile` object for a pattern
 profile. At most one feature names a profile.
+
+A feature with function `JMLoftedProtrusionFunction` stores the identifiers
+of its section profiles in loft order. The first is the `u32` 72 bytes after
+the end of its function name. Each later one is 20 bytes after the one
+before it, and each entry is a `u32` identifier followed by 16 bytes. The
+list ends at the first entry whose identifier does not name a
+`CLSID_JProfile` object. Each section lies on the frame of its profile
+(§5.1), and its curves are in that frame (§5.2).
+
+The section count `n` is the `u32` 64 bytes after the end of the function
+name. The `u32` `0x80000010` is 60 bytes after that end, and the `u32`
+`0x80000000` is 68 bytes after it. After the section list a loft stores 12
+bytes of reference words and the identifier of a `CLSID_JMVertexMap` object at
+84 + 20·`n` bytes after the end of the function name.
+
+The guide count `g` is the `u32` 440 + 20·`n` bytes after the end of the
+function name. The `u32` `0x80000010` is 4 bytes before it and the `u32`
+`0x80000000` is 4 bytes after it. The identifiers of the guide curves follow
+in the same entry form as the sections: the first is 8 bytes after the count,
+and each later one is 20 bytes after the one before it. Each names a
+`CLSID_JProfile` object. A loft with no guide curve stores `0`. A guide
+profile lies on its own frame (§5.1), and its curves are in that frame
+(§5.2).
+
+Two `Double Value Object` identifiers are 140 + 20·`n` and 224 + 20·`n` bytes
+after the end of the function name. Both store `44` for an open loft and both
+store `47` for a closed loft. A closed loft has one periodic face through the
+sections.
 
 ## 6. Feature extents
 
@@ -457,7 +488,7 @@ object offset 12 is `3`. The three `f64` at offset 13 are a point on the
 axis in model space, and the three `f64` at offset 37 are the unit axis
 direction. The sweep angle is a `Double Value Object` or a `CLSID_JDim`.
 
-## 7. Holes, rounds and chamfers
+## 7. Holes, rounds, chamfers and thin walls
 
 ### 7.1 Dimension values
 
@@ -498,6 +529,32 @@ A `CLSID_JMHolePropData` object stores:
 | 28 | `f64` counterbore depth |
 | 36 | `f64` countersink angle, in degrees |
 | 72 | `f64` hole depth |
+| 92 | `f64` thread depth, in millimetres |
+| 1053 | `f64` thread minor diameter, in millimetres |
+| 1061 | `f64` thread major diameter, in millimetres |
+| 1069 | `u32` thread designation length `k`, in UTF-16 code units |
+| 1073 | `k` UTF-16LE code units: the thread designation |
+
+A hole of type `3` can store a counterbore diameter and depth at offsets 20
+and 28, together with the thread depth at offset 92.
+
+A hole of type `3` is threaded with the stored thread. A hole of another
+type can keep thread values from an earlier type; they do not apply. The
+thread depth at offset 92 is stored for every hole type. It does not change
+the solid. The field that stores the thread depth method is not known
+(DR-1027). The decoder states the depth as a blind thread length and reports
+`feature.thread-depth-assumed`.
+
+A hole of type `0` can store a counterbore diameter and depth at offsets 20
+and 28. They do not apply, and the hole removes a bore only.
+
+A hole of type `2` removes a bore of the diameter at offset 12 and a
+counterbore of the diameter at offset 20. The depth of the counterbore is the
+dimension of slot 124, or the `f64` at offset 28 when the slot is `0`. Both
+start at the profile plane. The depth of the hole is measured from the
+profile plane and includes the counterbore depth. A tapped hole with no
+selected thread has the type of its hole shape, `2` with a counterbore and `0`
+without one, and it stores `-1` at offsets 1053 and 1061.
 
 ### 7.3 Rounds
 
@@ -520,7 +577,7 @@ radius slot of the set holds `0`. The vertex proxies follow: `m` consecutive
 `CLSID_JMTopologyProxy` identifiers, 20 bytes apart, start 168 bytes after the
 name. The `m` radii follow: `m` `CLSID_JDim` identifiers, 20 bytes apart, start
 12 bytes after the last vertex proxy. Vertex `j` and radius `j` form one
-station. A vertex proxy (§7.5) holds an end point of the edge of the set. The
+station. A vertex proxy (§7.6) holds an end point of the edge of the set. The
 station is at the start of the edge when the vertex is the start point of the
 edge, and at its end when the vertex is the end point. The stored vertex
 order does not follow the direction of the edge.
@@ -538,15 +595,30 @@ object identifiers after the end of its function name:
 | 156 | the first setback, a `CLSID_JDim` |
 | 184 | the second setback or the angle, a `CLSID_JDim`, or `0` |
 
-Chamfer type `41` has one setback on both faces. Type `43` has two setbacks.
-Type `42` has a setback and an angle.
+Chamfer type `41` has one setback on both faces. Type `43` has two setbacks;
+the first setback is on the reference face. Type `42` has a setback on the
+reference face and an angle from it.
 
 In a chamfer of type `43`, the reference slot selects the planar face on which
 the first setback is measured. The second setback is measured on the other face
 at the edge. The slot selects the same face when the two setbacks exchange
 values.
 
-### 7.5 Topology proxies
+### 7.5 Thin walls
+
+A `CLSID_JMPart` feature with function `JMThinwallAssocFunctionNew` stores
+these object identifiers after the end of its function name:
+
+| Bytes after the name | Object |
+| ---: | --- |
+| 68 | the thin-wall type, a `Double Value Object` |
+| 96 | the wall thickness, a `CLSID_JDim` |
+| 124 | the `CLSID_JMTopologyProxy` of the open faces |
+
+Type `4` hollows the body inward by the thickness, with the open faces
+removed.
+
+### 7.6 Topology proxies
 
 A `CLSID_JMTopologyProxy` object holds the geometry of the entity it selects,
 in the part frame and in metres. The geometry class identifier is the first
@@ -570,11 +642,10 @@ The arc starts at `t` = `0` and ends at the end angle.
 The end point of a straight edge is the start point plus the length times the
 direction. The unit normal of a planar face points out of the material.
 
-### 7.6 Thin walls
-
-A `CLSID_JMPart` feature with function `JMThinwallAssocFunctionNew` stores a
-`CLSID_JMTopologyProxy` of its open faces after the end of its function name.
-DR-1021 records the position of the proxy and the faces after the first.
+A proxy of 559 bytes that selects a straight edge holds the geometry class
+identifier at object offset 104, so that its geometry record starts at offset
+120 and the edge start point, the unit direction and the length are at object
+offsets 121, 145 and 177.
 
 ## 8. Patterns and mirrors
 
@@ -614,7 +685,8 @@ direction, and the second count and spacing along the second direction.
 A circular pattern references one `CLSID_JArc2d` object. Its centre is on
 the pattern axis, which is normal to the profile plane. The first count is
 the number of instances, and the angle between instances is the
-`f64` at `E` + 34.
+`f64` at `E` + 34. The instances follow the seed counter-clockwise about
+the profile normal `A` (§5.1).
 
 All values are in profile coordinates, metres and radians.
 
@@ -627,7 +699,7 @@ stores:
 | ---: | --- |
 | 92 | `u32` seed count `c` |
 | 96 | `c` `u32` seed feature identifiers |
-| 329 | for `c` = 1, `u32` identifier of the mirror plane |
+| 325 + 4·`c` | `u32` identifier of the mirror plane |
 
 The mirror plane is a `ReferencePlaneObject`, the plane about which the seed
 is mirrored. Its object stores three `f64` at offset 13, a point on the plane,
@@ -728,7 +800,8 @@ entry stores:
 An occurrence that the references collection (§9.1) lists and the stream
 does not list is suppressed. Its `CLSID_JAsmReference` object and the
 references collection are the same as for an active occurrence. A hidden
-occurrence keeps its entry.
+occurrence keeps its entry. The entry also holds a `u32` at offset 4,
+`u32` `0x80000027` at offset 12, and a `u32` sequence number at offset 16.
 
 ### 9.5 Relation list
 
@@ -924,6 +997,25 @@ Occurrence references name `CLSID_JAsmReference` objects. Pick identifiers
 name `CLSID_JMembassy` objects.
 The `u32` at offset 40 holds the relation state. A change of only the
 suppression state changes bytes 0, 1 and 3 of this word.
+
+### 9.12 Occurrence visibility
+
+The stream `IOT/Default` of an assembly states which occurrences are hidden.
+It has `108 + 12 m` bytes, where `m` is the number of hidden occurrences. The
+first 104 bytes are a header that states no visibility. The `u32` `m` is at
+offset 104. `m` records of 12 bytes follow, from offset 108:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `u32` `0x40000002` |
+| 4 | `u32` `0` |
+| 8 | `u32` identifier of a hidden `CLSID_JAsmReference` object (§9.2) |
+
+An occurrence is hidden if and only if a record names its object. The records
+are in the order of the occurrence list (§9.1). An assembly with no hidden
+occurrence has `m` `0`. Hiding an occurrence leaves its
+`CLSID_JAsmReference` object, `JAsmRefAttr`, `JSitesList` and `PSMroots`
+unchanged. The stream `JVisibleData` states no visibility.
 
 ## 10. Kernel stream map
 
@@ -1178,8 +1270,7 @@ Its drawing classes include `JSheets Object`, `JSheet Object`, `SheetView`,
 
 A `JSheet Object` stores sheet data. Its object references include drawing
 content: background wrappers, drawing views, lines, text boxes, and balloons.
-The drawing view class is `CLSID_JDrawingView3d`. Sheet objects also represent
-backgrounds, the 2D model, and view sections.
+Sheet objects also represent backgrounds, the 2D model, and view sections.
 
 The sheet dimension pair stores height followed by width as little-endian
 `f64` values in metres. The pair occupies 16 bytes. Relative to the start of
@@ -1247,3 +1338,127 @@ a sheet reference at offset 8, a zero word at offset 12, a word with value
 little-endian `u32`.
 
 The fixed prefix is in [the layout table](../layouts/solidedge.md#sheet_collection_prefix).
+
+### 14.4 Drawing views
+
+The drawing view class is `CLSID_JDrawingView3d`.
+A working sheet owns each view that its initial object-reference list names.
+Exactly one working sheet list names each owned view. Repeated references
+in one list name one owner. The view position uses that sheet's coordinate
+frame. The decoder charges `drawing.view-owner-unread` when no working
+sheet list or more than one working sheet list names the view; the note
+states which condition applies.
+
+The unshifted view prefix stores identity diagonal values at body offsets
+50, 82 and 114. These values select the most likely unshifted reading;
+the shifted prefixes use counted UTF-16LE strings.
+The unshifted view body stores little-endian `f64` sheet x and y positions
+in metres at body offsets 122 and 130. The scale factor at body offset 146
+is drawing size divided by model size. The later numeric fields at body
+offsets 267, 275 and 283 have unresolved meanings and can differ from the
+position and scale fields.
+These offsets exclude the eight-byte PSM frame. Sheet positions use the
+sheet coordinate frame. The scale factor is dimensionless.
+
+The view header stores a kind byte at body offset 1 and a related kind
+word at offset 9. Ordinary and auxiliary views use kind 1 or 2 and word 0.
+Detail views use kind 5 and word 7; section views use kind 4 and word 6.
+The byte at offset 29 varies with the view and does not select the shift.
+A little-endian u32 at offset 30 counts label bytes, including the UTF-16LE
+terminator. The label starts at offset 34. Its byte count is 0 for the
+unshifted prefix. The label is a counted UTF-16LE string. A second u32 follows
+the label and counts the scale-text bytes, including the terminator.
+Both byte counts are even. The scale text is a counted UTF-16LE string.
+The numeric base follows the scale text and four unresolved bytes.
+It is at 42 plus the label byte count plus the scale-text byte count.
+Relative to this base, the identity diagonal is at 0, 32 and 64, sheet x
+and y are at 72 and 80, and scale is at 96. The identity diagonal confirms
+the assumed numeric reading. The unshifted form has a scale-text byte count
+of 8. The kind fields describe the view kind independently of string lengths.
+
+The shifted numeric fields have the same units as the unshifted fields.
+The prefix body length does not select the label or the numeric offsets.
+
+The unshifted view stores its sheet rotation as a little-endian `f64` at
+body offset 365, in radians. Positive angles turn counterclockwise.
+This angle belongs to the sheet placement;
+it does not give the model-axis frame. The decoder reads the angle when
+the numeric base is at body offset 50. It leaves rotation absent for other
+prefixes, truncated angle fields and non-finite angles, and charges
+`drawing.view-rotation-unread` when the numeric prefix is readable.
+The principal-view code and the model-axis frame remain unresolved.
+The projection-angle control has no established field.
+Model document text occurs in `CLSID_JModelOccurrence`. A text match does
+not establish a persistent view-to-model reference. The decoder keeps
+`drawing.view-model-unread` until the reference chain is established.
+
+### 14.5 Drawing dimensions
+
+`CLSID_JDim` stores a little-endian u16 type selector at body offset 0.
+Selectors 257, 258, 259 and 261 select linear, radius, angular and diameter
+values. Aligned distances use the linear selector. The radius body has a
+four-byte shorter prefix.
+
+The dimension numeric base is 156 plus 38 times the u32 reference count
+at body offset 136. Subtract four from both fixed offsets for radius.
+The measured f64 is at the numeric base. Lengths use metres; angles use
+radians. The secondary f64 is at base plus 89 for linear and angular
+records, and base plus 65 for radius and diameter records. Linear secondary
+values store the display length; radius secondary values store the radius;
+diameter secondary values store the radius. Angular secondary semantics
+remain unresolved. The decoder retains the secondary value in source units.
+The measured value supplies the PMI nominal with
+`drawing.dimension-assumed`. This assumption also marks unread targets and
+presentation fields. A unique sheet reference-list owner supplies a drawing
+placement with absent position and rotation. This sheet attachment does not
+select an owning view. Missing or multiple owners
+charge `drawing.dimension-owner-unread`. Unread fields charge
+`drawing.dimension-unread`.
+
+### 14.6. View curve tables
+
+The view curve table stores a counted sequence of variable-size records in
+`CLSID_ViewTable`. The layout tables define the count and record fields.
+The prefix stores three model-box half-extents in model axes, then two
+three-component vectors in model axes: direction from the model toward the
+viewer and view X direction. Each vector has unit length and the vectors
+are orthogonal. The decoder accepts length error and absolute dot product
+up to 1e-9. It transfers both vectors to the drawing view. An absent,
+truncated or invalid block charges `drawing.view-direction-unread` and
+`drawing.view-x-direction-unread`.
+A line record has kind `0x67`, start coordinates, unit direction, an auxiliary
+scalar, length, one flag byte and a model identifier. Its end is start plus
+direction times length. The line has a fixed length. A secondary counted
+sequence follows the primary sequence. Each secondary entry has a curve
+record and two selector bytes. These bytes can resemble extra line scalars
+when the count and entry boundaries are ignored. Secondary line flag 2
+selects hidden geometry. The model identifier can name a face for a silhouette.
+
+Kind `0x73` stores an ellipse: centre, major radius, major-axis rotation in
+radians, minor/major ratio and flags. Ratio 1 selects a circle. Form 0 or 1
+selects a complete curve. Form 6 stores a segment count, one display byte per
+segment, the internal parameter boundaries, and a model identifier. Parameters
+start at zero and end at one turn. Display byte zero selects a drawn segment.
+Kind `0x74` stores the same conic fields, a flag, start and end parameters,
+a flag and a model identifier. Increasing parameters select counterclockwise
+travel. The intermediate parameter selects the circular arc sweep.
+
+Kind `0x7f` stores a pole count, pairs of pole coordinates, an auxiliary word,
+a knot count and expanded double knots. The tail stores an auxiliary double,
+flags, order, polynomial selector, closed selector and model identifier.
+Degree is order minus one. Polynomial selector 1 selects unweighted poles.
+Other weight forms remain unread. The closed selector selects the periodic
+NURBS admission route with an assumption loss.
+Coordinates and lengths use view-local metres before placement and scale.
+IR drawing curves use millimetres.
+
+A class-qualified direct reference from a drawing view can select a curve
+table. If that reference is absent and document counts match, the decoder
+pairs tables and drawing views in object-index order. This route charges
+`drawing.curve-owner-assumed`. A decoded view direction or X direction must
+equal the corresponding table vector before curves attach. Unequal counts
+or vectors leave the curves unattached and charge `drawing.curve-owner-unread`.
+The decoder charges an ownership assumption for the direct route. An unknown
+kind ends the readable sequence because its record length is unresolved.
+The remaining declared entries are counted as skipped. Auxiliary fields and selector semantics charge an assumption loss. Model edge identifiers have no IR drawing curve
+identity field and produce a separate loss.
