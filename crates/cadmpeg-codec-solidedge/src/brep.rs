@@ -1767,18 +1767,26 @@ fn trim_edges(
             }
             [start.min(end), start.max(end)]
         });
-        if range.is_none() {
-            losses.push(
-                SolidEdgeLossCode::EdgeTrimUnresolved
-                    .note("edge endpoints could not be inverted on the carrier"),
-            );
-        }
-        carriers.push(
-            EdgeCarrier::new(Some(curve.clone()), range).unwrap_or_else(|_| {
-                // A closed or zero-length edge on a nonperiodic carrier has
-                // equal parameters at both ends; the carrier stays unbounded.
+        let range = match range {
+            None => {
+                losses.push(
+                    SolidEdgeLossCode::EdgeTrimUnresolved
+                        .note("edge endpoints could not be inverted on the carrier"),
+                );
+                None
+            }
+            Some([start, end]) if start >= end => {
                 losses.push(SolidEdgeLossCode::EdgeTrimUnresolved.note(
                     "edge endpoints give an empty parameter range on the carrier; the edge keeps the whole carrier",
+                ));
+                None
+            }
+            Some(range) => Some(range),
+        };
+        carriers.push(
+            EdgeCarrier::new(Some(curve.clone()), range).unwrap_or_else(|_| {
+                losses.push(SolidEdgeLossCode::EdgeTrimUnresolved.note(
+                    "edge endpoints give no admissible parameter range on the carrier; the edge keeps the whole carrier",
                 ));
                 EdgeCarrier::Curve(curve.clone())
             }),
@@ -1869,8 +1877,15 @@ mod tests {
         });
         let mut losses = Vec::new();
         trim_edges(&ctx, &mut ir, &BTreeMap::new(), 1.0e-6, &mut losses).expect("trim");
-        assert_eq!(ir.geometry.edges[0].carrier.curve(), Some(&curve_id(0, 1)));
-        assert!(losses.is_empty());
+        assert_eq!(
+            ir.geometry.edges[0].carrier,
+            EdgeCarrier::Curve(curve_id(0, 1))
+        );
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            SolidEdgeLossCode::EdgeTrimUnresolved.note("").code
+        );
         ctx.finish_session().expect("session");
     }
 
