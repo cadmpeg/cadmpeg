@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::standalone_profiles::{
-    standalone_profile_document, standalone_profile_with_consumer, standalone_profile_with_function,
+    standalone_base_tab, standalone_profile_document, standalone_profile_with_consumer,
+    standalone_profile_with_function,
 };
 use crate::SolidEdgeCodec;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -191,4 +192,42 @@ fn a_base_tab_on_a_navigator_profile_names_the_profile() {
         other => panic!("expected an untyped base tab, found {other:?}"),
     };
     assert!(options.keys().any(|key| key.as_str().ends_with(":profile")));
+}
+
+#[test]
+fn a_base_tab_with_its_slots_on_a_navigator_profile_reads_as_a_wall() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::sheet_metal::{NormalSide, SheetMetalKind};
+    let result = SolidEdgeCodec
+        .decode(
+            &mut Cursor::new(standalone_base_tab(7, 8, 0.002, 2.0)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let design = &result.ir().design;
+    assert_eq!(design.sketches.len(), 1);
+    let tab = design
+        .features
+        .iter()
+        .find(|feature| feature.id == crate::features::feature_id(10))
+        .unwrap();
+    let FeatureOperation::SheetMetal(sheet) = &tab.definition.operation else {
+        panic!(
+            "expected a sheet-metal wall, found {:?}",
+            tab.definition.operation
+        );
+    };
+    let SheetMetalKind::Wall {
+        thickness, side, ..
+    } = &sheet.kind
+    else {
+        panic!("expected a wall, found {:?}", sheet.kind);
+    };
+    assert!(thickness.is_some());
+    assert_eq!(*side, Some(NormalSide::Along));
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "sheet-metal.base-tab-unread"));
 }
