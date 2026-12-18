@@ -306,6 +306,20 @@ impl DimensionCircle {
         };
         format!("{} ({reading}; {outcome})", self.entity.as_str())
     }
+
+    /// Whether the design leaves out a value of its own here: the circle
+    /// states a curve that no stored curve of its sketch states, or one that
+    /// more than one stored curve states, or its dimension does not name the
+    /// curve it was read on.
+    pub(super) fn charged(&self) -> bool {
+        !matches!(
+            (&self.reading, &self.outcome),
+            (
+                Reading::Repeats(Candidate { among: 1, .. }),
+                Outcome::Redirected(_)
+            )
+        )
+    }
 }
 
 /// What the projection reads besides the sketch records.

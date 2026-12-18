@@ -689,10 +689,15 @@ pub(super) fn state_construction(entities: &[SketchEntityId]) -> Option<LossNote
 }
 
 /// One note naming each circle built from a dimension record that the
-/// design leaves out or states construction, with what its sketch and the
-/// solid say of it and, for a circle left out on a stored curve, the
-/// dimensions that name that curve (open item DI-83).
+/// design leaves out or states construction, and that states a curve of its
+/// own, with what its sketch and the solid say of it and, for a circle left
+/// out on a stored curve, the dimensions that name that curve (open item
+/// DI-83).
 fn dimension_circles(circles: &[DimensionCircle]) -> Option<LossNote> {
+    let circles = circles
+        .iter()
+        .filter(|circle| circle.charged())
+        .collect::<Vec<_>>();
     if circles.is_empty() {
         return None;
     }
@@ -700,7 +705,7 @@ fn dimension_circles(circles: &[DimensionCircle]) -> Option<LossNote> {
         "{} sketch circles the decoder built from a dimension record are left out of the \
          design or construction (DI-83): {}",
         circles.len(),
-        listed(circles.iter().map(DimensionCircle::text)),
+        listed(circles.into_iter().map(DimensionCircle::text)),
     )))
 }
 
