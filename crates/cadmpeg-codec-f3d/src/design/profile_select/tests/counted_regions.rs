@@ -73,6 +73,7 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
+        origin: None,
         profiles: vec![
             vec![SketchEntityUse {
                 entity: first_entity.clone(),
@@ -407,6 +408,7 @@ fn base_flange_profile_bounded_by_intersecting_lines_resolves_to_sketch_region()
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     };
@@ -535,6 +537,7 @@ fn sheet_metal_full_circle_hole_cut_across_zero_resolves() {
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     };
@@ -605,6 +608,7 @@ fn unresolved_base_flange_profile_emits_region_unresolved_loss() {
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     };
@@ -683,6 +687,7 @@ fn sweep_sketch_profile_selection_binds_trimmed_region() {
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     };

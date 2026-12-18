@@ -254,6 +254,7 @@ impl Source {
                 mode: None,
                 resolved_in: std::collections::BTreeMap::new(),
             })),
+            origin: None,
             solve: SketchSolve {
                 state: None,
                 status: EvaluationStatus::Current,

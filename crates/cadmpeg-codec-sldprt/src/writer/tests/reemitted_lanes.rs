@@ -51,6 +51,7 @@ fn a_reemitted_lane_keeps_a_reclassified_markers_code() {
         &lane,
         &[],
         &[],
+        &[],
         &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::units::Tolerances::default().linear,
     )
@@ -86,6 +87,7 @@ fn a_reemitted_lane_keeps_unchanged_coordinates_in_their_layout() {
         &lane,
         &[],
         &[],
+        &[],
         &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::units::Tolerances::default().linear,
     )
@@ -98,6 +100,7 @@ fn a_reemitted_lane_keeps_unchanged_coordinates_in_their_layout() {
         cadmpeg_ir::units::FiniteVector::new([coordinates[0] + 0.001, coordinates[1]]);
     let error = crate::writer::resolved_feature_payload(
         &edited,
+        &[],
         &[],
         &[],
         &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -159,4 +162,64 @@ fn a_config_objects_lane_is_written_to_its_own_member() {
         .write_to(&mut written)
         .unwrap();
     assert_eq!(lanes(&written).1, expected);
+}
+
+/// A re-emitted config-objects lane keeps the owner that decode gives its
+/// detached run where a `ResolvedFeatures` lane represents the other sketch.
+#[test]
+fn a_reemitted_lane_keeps_a_detached_run_owner_beside_a_represented_sketch() {
+    const MAIN: &str = "sldprt:feature-input:resolved-features#1";
+    let sketch = |id: &str, source: u32, ordinal: u32, name: &str| crate::records::Feature {
+        id: id.into(),
+        parent: "history".into(),
+        xml_tag: "Sketch".into(),
+        tree_parent: None,
+        source_id: crate::records::FeatureSource::from_value(source),
+        ordinal,
+        name: name.into(),
+        kind: "ProfileFeature".into(),
+        input_class: Some("moProfileFeature_c".into()),
+        suppressed: false,
+        parameters: std::collections::BTreeMap::new(),
+        dimension_properties: std::collections::BTreeMap::new(),
+        properties: std::collections::BTreeMap::new(),
+        text: None,
+        content: Vec::new(),
+    };
+    let histories = [crate::records::FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: std::collections::BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![
+            sketch("drawn", 3, 0, "Sketch2"),
+            sketch("detached", 4, 1, "Sketch3"),
+        ],
+    }];
+    let mut main = lane(1);
+    main.id = MAIN.into();
+    main.names = vec![crate::records::FeatureInputName {
+        id: "name".into(),
+        parent: MAIN.into(),
+        ordinal: 0,
+        offset: 20,
+        object_id: None,
+        value: "Sketch2".into(),
+    }];
+    main.sketch_entities[0].coordinates_m = cadmpeg_ir::units::FiniteVector::new([0.01, 0.02]);
+    let mut config = lane(4364);
+    config.sketch_entities[0].feature_ref = Some("detached".into());
+
+    let written = crate::writer::resolved_feature_payload(
+        &config,
+        &histories,
+        std::slice::from_ref(&main),
+        &[],
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::units::Tolerances::default().linear,
+    )
+    .unwrap();
+
+    assert_eq!(written, config.native_payload.to_vec());
 }
