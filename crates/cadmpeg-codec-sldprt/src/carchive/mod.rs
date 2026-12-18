@@ -60,6 +60,9 @@ pub(crate) struct Walk {
     /// The `moPMarkRecord_c` objects read, each with the named object that
     /// holds it.
     pub(crate) marks: Vec<reader::MarkOwner>,
+    /// Whether the walk moved over bytes it did not read, so an object inside
+    /// those bytes has no record of its own.
+    pub(crate) jumped: bool,
     pub(crate) native_body_lists: Vec<reader::V>,
     pub(crate) cabinet_tails: Vec<reader::CabinetTail>,
     /// The offset of the suppression flag of each feature block read whose
@@ -386,6 +389,7 @@ fn read<'b>(
         parameters: r.parameters,
         base_bodies: r.base_bodies,
         marks: r.marks,
+        jumped: r.jumped,
         native_body_lists: r.native_body_lists,
         cabinet_tails: r.cabinet_tails,
         block_flags: r.block_flags,

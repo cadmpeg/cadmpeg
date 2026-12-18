@@ -429,7 +429,7 @@ fn pe_surface_fields() -> Vec<F> {
 }
 
 #[test]
-fn the_link_and_counter_families_report_no_fact() {
+fn the_families_that_name_nodes_and_hold_no_value_report_no_fact() {
     let (bytes, _) = crate::test_support::parasolid::sequence::sequence_of(&[
         (70, 20, list_fields()),
         (74, 21, pointer_list_block_fields()),
@@ -443,7 +443,7 @@ fn the_link_and_counter_families_report_no_fact() {
 }
 
 #[test]
-fn a_model_content_family_reports_its_fact_among_the_link_families() {
+fn a_model_content_family_reports_its_fact_among_the_reference_families() {
     let (bytes, _) = crate::test_support::parasolid::sequence::sequence_of(&[
         (74, 21, pointer_list_block_fields()),
         (120, 22, pe_surface_fields()),
