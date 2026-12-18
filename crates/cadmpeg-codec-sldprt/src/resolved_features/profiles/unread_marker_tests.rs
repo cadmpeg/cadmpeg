@@ -954,8 +954,11 @@ fn a_skipped_marker_whose_record_then_gives_no_entity_is_named() {
     assert!(loss.message.contains("no point or curve"));
 }
 
+/// `docs/formats/sldprt.md` §2.3: the entity list confirms that a curve record
+/// on locus `05 00 01 00` places its ends and centre by point-record position,
+/// so the projection of such a record charges nothing.
 #[test]
-fn geometry_locus_arc_projection_charges_no_point_record_index_basis() {
+fn geometry_locus_arc_projection_charges_nothing() {
     for end in [1u16, 2] {
         let (mut payload, points, arc) = sensed_arc_sketch();
         let offset = usize::try_from(arc).unwrap();
@@ -992,15 +995,7 @@ fn geometry_locus_arc_projection_charges_no_point_record_index_basis() {
             (1, SketchGeometryDefinition::Circle { .. })
                 | (2, SketchGeometryDefinition::Arc { .. })
         ));
-        assert_eq!(
-            losses
-                .iter()
-                .filter(
-                    |loss| loss.code == SldprtLossCode::SketchPointRecordIndexBasisAssumed.kind()
-                )
-                .count(),
-            0
-        );
+        assert!(losses.is_empty(), "{losses:?}");
     }
 }
 

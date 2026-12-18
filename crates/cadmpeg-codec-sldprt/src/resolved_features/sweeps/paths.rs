@@ -1,7 +1,6 @@
 use super::super::sketch_lists::{
-    curve_form, external_record, identifier_trailer_line, off_chord_arc,
-    point_record_index_basis_loss, record_role, record_selector, spatial_coordinates_at, CurveForm,
-    ListedRecord, SketchRecordLists,
+    curve_form, external_record, identifier_trailer_line, off_chord_arc, record_role,
+    record_selector, spatial_coordinates_at, CurveForm, ListedRecord, SketchRecordLists,
 };
 use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::design_read::spatial_sketches::SpatialSketchGeometry;
@@ -18,9 +17,6 @@ const MAX_SWEEP_PATH_CURVES: usize = 1024;
 /// A reading of a path curve record that the format does not establish.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Assumption {
-    /// A curve record of a framed `sgSketch` object on locus `05 00 01 00`,
-    /// read by zero-based point-record position (open item EV-27).
-    IndexBasis,
     /// An unframed spatial line with an identifier trailer, read by one-based
     /// position in the primary-point roster.
     Roster,
@@ -303,11 +299,13 @@ pub(super) fn spatial(
                 spatial_coordinates_at(payload, sketch.point(index)?)?,
             )
         };
-        let assumed = match sketch {
-            Some(_) => point_record_index_basis_loss(payload, offset)
-                .is_some()
-                .then_some(Assumption::IndexBasis),
-            None => identifier_trailer_line(payload, offset).then_some(Assumption::Roster),
+        // The endpoint indices of a curve record of a curve list are
+        // point-record positions in a spatial sketch as in a planar one
+        // (`docs/formats/sldprt.md` §2.3), so this branch states no assumption.
+        let assumed = if sketch.is_some() {
+            None
+        } else {
+            identifier_trailer_line(payload, offset).then_some(Assumption::Roster)
         };
         let start = coordinate(start)?;
         let end = coordinate(end)?;

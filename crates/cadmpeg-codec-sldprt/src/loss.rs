@@ -211,9 +211,6 @@ pub(crate) enum SldprtLossCode {
     /// feature-input reference names, the only frame of its legacy
     /// configuration lane, or the Front lane fallback frame (SF-01).
     SketchPlaneBindingAssumed,
-    /// A geometry-locus curve of a spatial sweep path uses zero-based
-    /// point-record indices that no entity list confirms.
-    SketchPointRecordIndexBasisAssumed,
     /// A sketch handle takes the arc of its `sgSketch` curve record although
     /// the arc, placed in the sketch, ends off its endpoint point records.
     SketchArcRecordOffChord,
@@ -245,9 +242,9 @@ pub(crate) enum SldprtLossCode {
     /// picking feature.
     SketchRecordsUnread,
     /// A curve record of a sketch's profile heads a word that no reader reads
-    /// (`18 00`, `19 00` or `1b 00`): the curve it states joins no sketch
-    /// curve (open item EV-16). The note names the lane, the words and the
-    /// record offsets.
+    /// (`18 00`, `19 00` or `1b 00`): no curve list holds the record, so it is
+    /// no helper either, and the curve it states joins no sketch curve (open
+    /// item EV-16). The note names the lane, the words and the record offsets.
     SketchRecordHeadUnread,
     /// Native sketch relation has no projected neutral constraint.
     SketchRelationUnprojected,
@@ -1126,7 +1123,6 @@ impl SldprtLossCode {
             Self::SketchPointCoordinatesSubnormal => "sketch.point-coordinates-subnormal",
             Self::SketchRelationPointPlaceUnsettled => "sketch.relation-point-place-unsettled",
             Self::SketchPlaneBindingAssumed => "sketch.plane-binding-assumed",
-            Self::SketchPointRecordIndexBasisAssumed => "sketch.point-record-index-basis-assumed",
             Self::SketchArcRecordOffChord => "sketch.arc-record-off-chord",
             Self::SketchRelationUnprojected => "sketch.relation-unprojected",
             Self::SketchRelationMultiplyProjected => "sketch.relation-multiply-projected",
@@ -1549,7 +1545,6 @@ impl SldprtLossCode {
             | Self::SketchTextDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
-            | Self::SketchPointRecordIndexBasisAssumed
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchProfileRejected
@@ -2088,7 +2083,6 @@ impl SldprtLossCode {
             | Self::SketchTextDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
-            | Self::SketchPointRecordIndexBasisAssumed
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchProfileRejected
@@ -2401,7 +2395,6 @@ mod tests {
                 "sketch.point-coordinates-subnormal",
                 "sketch.relation-point-place-unsettled",
                 "sketch.plane-binding-assumed",
-                "sketch.point-record-index-basis-assumed",
                 "sketch.arc-record-off-chord",
                 "sketch.profile-rejected",
                 "sketch.profile-crossing-kept",

@@ -494,12 +494,6 @@ pub(crate) fn sweeps<'map>(
         result.insert(record.id.clone(), path);
         for assumption in assumed {
             losses.push(match assumption {
-                paths::Assumption::IndexBasis => {
-                    SldprtLossCode::SketchPointRecordIndexBasisAssumed.note(format!(
-                        "{} reads path curve records on locus 05 00 01 00 by assumed zero-based point-record positions in their sgSketch.",
-                        node.id
-                    ))
-                }
                 paths::Assumption::Roster => {
                     SldprtLossCode::FeatureSweepPathRosterAssumed.note(format!(
                         "{} reads path-line endpoints as positions in its sketch point roster.",

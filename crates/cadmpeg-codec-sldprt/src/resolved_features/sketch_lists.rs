@@ -981,30 +981,6 @@ pub(super) fn unresolved_handle_reason(
     }
 }
 
-/// Whether the record at `offset` has locus `05 00 01 00`.
-fn object_index_locus(payload: &[u8], offset: usize) -> bool {
-    let locus = RecordHead::at(payload, offset).locus;
-    offset.checked_add(locus).is_some_and(|at| {
-        at.checked_add(OBJECT_INDEX_LOCUS.len())
-            .and_then(|end| payload.get(at..end))
-            == Some(&OBJECT_INDEX_LOCUS)
-    })
-}
-
-/// The loss of a curve record on locus `05 00 01 00` that [`curve_form`]
-/// reads, for a reader that takes its indices as zero-based point-record
-/// positions. The entity list of a planar sketch confirms that reading, which
-/// charges nothing there (`docs/formats/sldprt.md` §2.3); the spatial path of
-/// a sweep states no such list, so its reader charges this loss.
-pub(super) fn point_record_index_basis_loss(payload: &[u8], offset: usize) -> Option<LossNote> {
-    curve_form(payload, offset)?;
-    object_index_locus(payload, offset).then(|| {
-        SldprtLossCode::SketchPointRecordIndexBasisAssumed.note(format!(
-            "curve record at {offset}: locus 05 00 01 00 uses assumed zero-based point-record positions in its sgSketch for endpoint and centre indices",
-        ))
-    })
-}
-
 /// Whether the record at `offset` is a current-layout line that [`curve_form`]
 /// reads and that has an identifier trailer: u32 `1` at +84, or u32 `0` at
 /// +84 and an identity other than `0` and null at +88 (§2.3).
