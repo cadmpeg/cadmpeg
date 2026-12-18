@@ -2,6 +2,7 @@
 
 use super::super::{common_travel, depth_dimension_travel};
 use crate::layout::extrusion_depth_dimension_travel as dimension;
+use crate::layout::extrusion_depth_dimension_travel_extra_zero as extra;
 
 const VALUE: usize = 4;
 const DOWN: [f64; 3] = [0.0, 0.0, -1.0];
@@ -74,14 +75,22 @@ fn lanes_that_store_a_travel_must_agree() {
     assert_eq!(common_travel(&[None, None]), None);
 }
 
-/// Seventeen zero bytes can stand before the points, each later field one
-/// byte later.
+/// Seventeen zero bytes can stand before the points; the record layout
+/// `extrusion_depth_dimension_travel_extra_zero` gives the later fields.
 #[test]
 fn a_depth_dimension_can_write_one_more_zero_before_its_points() {
-    let mut payload = stored([0.01, 0.01, 0.005], UP);
-    payload.insert(VALUE + dimension::ZERO_BEFORE_POINTS, 0);
-    assert_eq!(depth_dimension_travel(&payload, VALUE), Some(UP));
-    // Two more zero bytes are not this form.
-    payload.insert(VALUE + dimension::ZERO_BEFORE_POINTS, 0);
+    let mut payload = Vec::new();
+    payload.resize(VALUE, 0xaa);
+    payload.resize(VALUE + extra::DIRECTION + 3 * size_of::<f64>(), 0);
+    put(&mut payload, extra::VALUE, &[0.005]);
+    payload[VALUE + extra::OBJECT_ID] = 0x27;
+    put(&mut payload, extra::START_POINT, &[0.01, 0.01, 0.0]);
+    put(&mut payload, extra::END_POINT, &[0.01, 0.01, -0.005]);
+    let marker = VALUE + extra::DIRECTION_MARKER;
+    payload[marker..marker + 2].copy_from_slice(&1_u16.to_le_bytes());
+    put(&mut payload, extra::DIRECTION, &DOWN);
+    assert_eq!(depth_dimension_travel(&payload, VALUE), Some(DOWN));
+    // Eighteen zero bytes before the points are not a stated layout.
+    payload.insert(VALUE + extra::ZERO_BEFORE_POINTS, 0);
     assert_eq!(depth_dimension_travel(&payload, VALUE), None);
 }

@@ -665,23 +665,63 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
 /// at `value`: the direction from its start point to its end point. An edit
 /// of the value leaves the points of the earlier value.
 pub(super) fn depth_dimension_travel(payload: &[u8], value: usize) -> Option<[f64; 3]> {
-    [0, 1]
-        .into_iter()
-        .find_map(|shift| shifted_depth_dimension_travel(payload, value, shift))
+    [DEPTH_DIMENSION_TRAVEL, DEPTH_DIMENSION_TRAVEL_EXTRA_ZERO]
+        .iter()
+        .find_map(|layout| layout_depth_dimension_travel(payload, value, layout))
 }
 
-/// [`depth_dimension_travel`] where the zero run before the points is `shift`
-/// bytes longer, and every field after it `shift` bytes later.
-fn shifted_depth_dimension_travel(payload: &[u8], value: usize, shift: usize) -> Option<[f64; 3]> {
+/// The field offsets of one layout of an extrusion depth dimension.
+struct DepthDimensionTravelLayout {
+    value: usize,
+    trailer_zero_prefix: usize,
+    object_id: usize,
+    zero_before_points: usize,
+    start_point: usize,
+    end_point: usize,
+    zero_after_points: usize,
+    direction_marker: usize,
+    direction_marker_value: u16,
+    direction: usize,
+}
+
+const DEPTH_DIMENSION_TRAVEL: DepthDimensionTravelLayout = {
     use crate::layout::extrusion_depth_dimension_travel as dimension;
-    let at = |field: usize| {
-        let field = if field > dimension::ZERO_BEFORE_POINTS {
-            field.checked_add(shift)?
-        } else {
-            field
-        };
-        value.checked_add(field)
-    };
+    DepthDimensionTravelLayout {
+        value: dimension::VALUE,
+        trailer_zero_prefix: dimension::TRAILER_ZERO_PREFIX,
+        object_id: dimension::OBJECT_ID,
+        zero_before_points: dimension::ZERO_BEFORE_POINTS,
+        start_point: dimension::START_POINT,
+        end_point: dimension::END_POINT,
+        zero_after_points: dimension::ZERO_AFTER_POINTS,
+        direction_marker: dimension::DIRECTION_MARKER,
+        direction_marker_value: dimension::DIRECTION_MARKER_VALUE,
+        direction: dimension::DIRECTION,
+    }
+};
+
+const DEPTH_DIMENSION_TRAVEL_EXTRA_ZERO: DepthDimensionTravelLayout = {
+    use crate::layout::extrusion_depth_dimension_travel_extra_zero as dimension;
+    DepthDimensionTravelLayout {
+        value: dimension::VALUE,
+        trailer_zero_prefix: dimension::TRAILER_ZERO_PREFIX,
+        object_id: dimension::OBJECT_ID,
+        zero_before_points: dimension::ZERO_BEFORE_POINTS,
+        start_point: dimension::START_POINT,
+        end_point: dimension::END_POINT,
+        zero_after_points: dimension::ZERO_AFTER_POINTS,
+        direction_marker: dimension::DIRECTION_MARKER,
+        direction_marker_value: dimension::DIRECTION_MARKER_VALUE,
+        direction: dimension::DIRECTION,
+    }
+};
+
+fn layout_depth_dimension_travel(
+    payload: &[u8],
+    value: usize,
+    layout: &DepthDimensionTravelLayout,
+) -> Option<[f64; 3]> {
+    let at = |field: usize| value.checked_add(field);
     let zero = |start: usize, end: usize| {
         let bytes = at(start)
             .zip(at(end))
@@ -697,18 +737,18 @@ fn shifted_depth_dimension_travel(payload: &[u8], value: usize, shift: usize) ->
         }
         Some(out)
     };
-    View::f64_le_at(payload, at(dimension::VALUE)?).filter(|depth| depth.is_finite())?;
-    let framed = zero(dimension::TRAILER_ZERO_PREFIX, dimension::OBJECT_ID)
-        && zero(dimension::ZERO_BEFORE_POINTS, dimension::START_POINT)
-        && zero(dimension::ZERO_AFTER_POINTS, dimension::DIRECTION_MARKER)
-        && View::u16_le_at(payload, at(dimension::DIRECTION_MARKER)?)
-            == Some(dimension::DIRECTION_MARKER_VALUE);
+    View::f64_le_at(payload, at(layout.value)?).filter(|depth| depth.is_finite())?;
+    let framed = zero(layout.trailer_zero_prefix, layout.object_id)
+        && zero(layout.zero_before_points, layout.start_point)
+        && zero(layout.zero_after_points, layout.direction_marker)
+        && View::u16_le_at(payload, at(layout.direction_marker)?)
+            == Some(layout.direction_marker_value);
     if !framed {
         return None;
     }
-    let start = triple(dimension::START_POINT)?;
-    let end = triple(dimension::END_POINT)?;
-    let direction = triple(dimension::DIRECTION)?;
+    let start = triple(layout.start_point)?;
+    let end = triple(layout.end_point)?;
+    let direction = triple(layout.direction)?;
     let span = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
     let length = dot(span, span).sqrt();
     let unit = (dot(direction, direction).sqrt() - 1.0).abs() <= EPS_DEPTH_DIMENSION_TRAVEL;
