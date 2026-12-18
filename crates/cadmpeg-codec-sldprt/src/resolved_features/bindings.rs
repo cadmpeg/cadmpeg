@@ -55,8 +55,21 @@ pub(crate) fn bind_scalar_operands(
     lanes: &mut [FeatureInputLane],
     linear: PositiveLength,
 ) -> Result<Vec<LossNote>, cadmpeg_core::CodecError> {
+    bind_scalar_operands_beside(ctx, histories, lanes, &[], linear)
+}
+
+/// [`bind_scalar_operands`] of `lanes`, where the sketches that the lanes
+/// `beside` represent are represented too.
+pub(crate) fn bind_scalar_operands_beside(
+    ctx: &DecodeContext<'_>,
+    histories: &[crate::records::FeatureHistory],
+    lanes: &mut [FeatureInputLane],
+    beside: &[FeatureInputLane],
+    linear: PositiveLength,
+) -> Result<Vec<LossNote>, cadmpeg_core::CodecError> {
     let mut notes = Vec::new();
-    let represented_sketches = represented_sketch_features(histories, lanes);
+    let mut represented_sketches = represented_sketch_features(histories, lanes);
+    represented_sketches.extend(represented_sketch_features(histories, beside));
     let metadata_ids = history_metadata_ids(histories);
     let features_by_id = crate::records::HistoryFeatures::new(histories);
     for lane in lanes {
@@ -345,14 +358,21 @@ pub(super) fn bind_detached_legacy_sketch_objects(
         })
         .map(crate::records::SketchInputEntity::offset)
         .collect::<Vec<_>>();
-    let Some(&first) = markers.first() else {
-        return Ok(());
-    };
-    let mut starts = ctx.alloc_filled(1, first, "collect SLDPRT detached sketch starts")?;
-    for pair in markers.windows(2) {
-        if pair[1] >= pair[0] && pair[1] - pair[0] >= OBJECT_GAP {
-            starts.push(pair[1]);
+    let runs = |markers: &[u64]| -> Result<Vec<u64>, cadmpeg_core::CodecError> {
+        let Some(&first) = markers.first() else {
+            return Ok(Vec::new());
+        };
+        let mut starts = ctx.alloc_filled(1, first, "collect SLDPRT detached sketch starts")?;
+        for pair in markers.windows(2) {
+            if pair[1] >= pair[0] && pair[1] - pair[0] >= OBJECT_GAP {
+                starts.push(pair[1]);
+            }
         }
+        Ok(starts)
+    };
+    let mut starts = runs(&markers)?;
+    if starts.is_empty() {
+        return Ok(());
     }
 
     let mut owners = histories
@@ -372,6 +392,26 @@ pub(super) fn bind_detached_legacy_sketch_objects(
         .filter_map(|feature| Some((feature.source_value()?, feature)))
         .collect::<Vec<_>>();
     owners.sort_unstable_by_key(|(left, _)| *left);
+    let mut limit = limit;
+    if starts.len() != owners.len() {
+        // The runs after the first dimension handle are sketch objects too
+        // where, with them, the runs and the owners pair.
+        let all = lane
+            .sketch_entities
+            .iter()
+            .filter(|entity| {
+                relation_bindings
+                    .iter()
+                    .all(|(start, end, _)| entity.offset() < *start || entity.offset() >= *end)
+            })
+            .map(crate::records::SketchInputEntity::offset)
+            .collect::<Vec<_>>();
+        let unlimited = runs(&all)?;
+        if unlimited.len() == owners.len() {
+            starts = unlimited;
+            limit = u64_from_index(lane.native_payload.len());
+        }
+    }
     if starts.len() != owners.len() {
         return Ok(());
     }

@@ -3141,10 +3141,11 @@ fn build_ir(
     crate::resolved_features::assembly::tag_mark_references(&mut lanes, &mark_spans);
     // `bind_unresolved_detached_sketch_objects` binds these lanes again and
     // reports their loss notes.
-    crate::resolved_features::bindings::bind_scalar_operands(
+    crate::resolved_features::bindings::bind_scalar_operands_beside(
         ctx,
         &histories,
         &mut supplemental_config_lanes,
+        &lanes,
         linear,
     )?;
     let native_annotations = if ctx.wants_native("sldprt") {

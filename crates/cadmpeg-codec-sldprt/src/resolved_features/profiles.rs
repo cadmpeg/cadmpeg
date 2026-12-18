@@ -1863,7 +1863,14 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             ) else {
                 continue;
             };
-            let support = if block_definition {
+            // A sketch in the configuration objects takes the one frame that
+            // the objects of its feature in the other lanes state.
+            let main_lane_support = is_supplemental_config_lane(lane)
+                .then(|| feature_frames.get(native_feature.id.as_str()).copied())
+                .flatten();
+            let support = if let Some(support) = main_lane_support {
+                Some(support)
+            } else if block_definition {
                 super::holes::reference_support_frame_with_cache(
                     cached,
                     &lane.native_payload,
