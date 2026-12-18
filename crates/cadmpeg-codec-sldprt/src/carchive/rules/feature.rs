@@ -342,8 +342,9 @@ enum CutItemLead {
 
 /// Reads the lead and the property list of a cut-list item and leaves the reader at the item's
 /// component. For each property the list writes three `CString` values (name, type name,
-/// expression), an eight-byte word, a `CString` value and three u32 words. [`CutItemLead::Absent`]
-/// where the bytes are not such a lead or no component follows its last property.
+/// expression), an eight-byte word, a `CString` value and three u32 words. It tries both lead forms
+/// from one position, which costs no retained bytes. [`CutItemLead::Absent`] where the bytes are not
+/// such a lead or no component follows its last property.
 fn cut_item_properties(r: &mut Reader<'_>) -> Res<CutItemLead> {
     let start = r.p;
     for (short, form) in [(false, CutItemLead::Counted), (true, CutItemLead::LastWord)] {
@@ -402,15 +403,16 @@ fn cut_item_property_count(r: &Reader<'_>, short: bool) -> Res<Option<(usize, u3
 }
 
 /// Reads `properties` properties of a cut-list item from the offset `words` of its count, and
-/// reports whether the item's component follows them.
+/// reports whether the item's component follows them. The probe compares the framing of two lead
+/// forms, so it keeps no property text and retains no bytes.
 fn cut_item_property_values(r: &mut Reader<'_>, words: usize, properties: u32) -> Res<bool> {
     r.p = words + U32_LEN;
     for _ in 0..properties {
         for _ in 0..CUT_PROPERTY_LEADING_STRINGS {
-            r.cstring()?;
+            r.skip_cstring()?;
         }
         r.u64()?;
-        r.cstring()?;
+        r.skip_cstring()?;
         for _ in 0..CUT_PROPERTY_TRAILING_WORDS {
             r.u32()?;
         }

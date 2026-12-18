@@ -1401,19 +1401,7 @@ impl<'b> Reader<'b> {
     /// `r.cstring()`: an MFC `CString` (`ff fe ff`, a u8 or `ff` and a u16
     /// length, UTF-16LE).
     pub(crate) fn cstring(&mut self) -> Res<String> {
-        if !self.eq(self.p, &[0xff, 0xfe, 0xff]) {
-            return Err(match self.last_class() {
-                Some(class) => bad(format!("no CString at {} in {class}", self.p)),
-                None => bad(format!("no CString at {}", self.p)),
-            });
-        }
-        self.p += 3;
-        let mut n = usize::from(self.u8()?);
-        if n == 0xff {
-            n = usize::from(self.u16()?);
-        }
-        let start = self.p;
-        let end = start.checked_add(2 * n).ok_or(Stop::End(start))?;
+        let (start, end) = self.cstring_text()?;
         let bytes = self.b.get(start..end).ok_or(Stop::End(start))?;
         let mut units = Vec::new();
         let mut at = 0;
@@ -1427,6 +1415,36 @@ impl<'b> Reader<'b> {
             .retain_bytes(u64_from_index(value.len()), "retain SLDPRT archive CString")
             .map_err(stopped)?;
         Ok(value)
+    }
+
+    /// `r.skip_cstring()`: the position after an MFC `CString` at the reader's
+    /// position, whose text the caller does not keep. It retains no bytes.
+    pub(crate) fn skip_cstring(&mut self) -> Res<()> {
+        let (start, end) = self.cstring_text()?;
+        if end > self.len() {
+            return Err(Stop::End(start));
+        }
+        self.p = end;
+        Ok(())
+    }
+
+    /// The bounds of the UTF-16LE text of the MFC `CString` at the reader's
+    /// position. It reads the marker and the length.
+    fn cstring_text(&mut self) -> Res<(usize, usize)> {
+        if !self.eq(self.p, &[0xff, 0xfe, 0xff]) {
+            return Err(match self.last_class() {
+                Some(class) => bad(format!("no CString at {} in {class}", self.p)),
+                None => bad(format!("no CString at {}", self.p)),
+            });
+        }
+        self.p += 3;
+        let mut n = usize::from(self.u8()?);
+        if n == 0xff {
+            n = usize::from(self.u16()?);
+        }
+        let start = self.p;
+        let end = start.checked_add(2 * n).ok_or(Stop::End(start))?;
+        Ok((start, end))
     }
 
     /// A `CObject*`. An object's body is read by its class's
