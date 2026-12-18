@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ops::swept::{
     Helix, HelixLaw, HelixShape, HelixStart, HelixTaper, SpineLimits,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, Hand, NativeOptions, SheetOutput, SolidOutput, Solidify, Thickness,
+    BodyForm, Boolean, Hand, NativeOptions, PathRef, SheetOutput, SolidOutput, Solidify, Thickness,
 };
 use cadmpeg_ir::math::{portable::Portable, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
@@ -116,9 +116,7 @@ pub(super) fn knit(mut reader: Reader<'_>) -> FeatureOperation {
 
 pub(super) fn patch(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("the conditions of a patch at its boundary");
-    let stored = reader.context.read.edges(reader.record);
-    let curve = stored
-        .and_then(|stored| reader.edges(&stored.edges, &stored.native))
+    let curve = edge_boundary(&mut reader)
         .unwrap_or_else(|| reader.unread_picks("the boundary of a patch"));
     FeatureOperation::Patch(Box::new(Patch {
         bounds: PatchBounds::Loops {
@@ -138,13 +136,12 @@ pub(super) fn patch(mut reader: Reader<'_>) -> FeatureOperation {
 }
 
 /// A planar surface: the plane through its boundary, a new sheet body. The
-/// faces its record names order their features before it.
+/// faces its record names order their features before it. Its boundary is the
+/// edge selections of its interval, else the two defining component paths that
+/// the interval stores, which no stored result tests.
 pub(super) fn planar(mut reader: Reader<'_>) -> FeatureOperation {
     super::native_parents(reader.context, reader.feature, reader.record);
-    let stored = reader.context.read.faces(reader.record);
-    let curve = (stored.len() == 2)
-        .then(|| reader.faces(&stored))
-        .flatten()
+    let curve = planar_boundary(&mut reader)
         .unwrap_or_else(|| reader.unread_picks("the boundary of a planar surface"));
     FeatureOperation::Patch(Box::new(Patch {
         bounds: PatchBounds::Loops {
@@ -164,6 +161,31 @@ pub(super) fn planar(mut reader: Reader<'_>) -> FeatureOperation {
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
+}
+
+/// The boundary that the edge selections of `reader`'s record state.
+fn edge_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
+    reader
+        .context
+        .read
+        .edges(reader.record)
+        .and_then(|stored| reader.edges(&stored.edges, &stored.native))
+}
+
+/// The boundary of a planar surface: the edge selections its record states,
+/// else the two defining component paths of its interval, which the decoder
+/// charges because no stored result tests that pair.
+fn planar_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
+    if let Some(boundary) = edge_boundary(reader) {
+        return Some(boundary);
+    }
+    let stored = reader.context.read.faces(reader.record);
+    if stored.len() != 2 {
+        return None;
+    }
+    let boundary = reader.faces(&stored)?;
+    reader.out.planar_boundaries.push(reader.feature.id.clone());
+    Some(boundary)
 }
 
 pub(super) fn curve(mut reader: Reader<'_>) -> FeatureOperation {

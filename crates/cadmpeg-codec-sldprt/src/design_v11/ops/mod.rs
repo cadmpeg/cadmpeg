@@ -62,6 +62,8 @@ pub(super) struct Out {
     /// The holes whose position sketch holds point records of type 8, which
     /// are read as no positions.
     hole_point_types: Vec<FeatureId>,
+    /// The patterns whose seeds the hops of their copy faces name.
+    face_named_seeds: Vec<FeatureId>,
     /// The linear and mirror patterns whose seeds no copy face names, so the
     /// copy identities name them.
     copied_seeds: Vec<FeatureId>,
@@ -77,6 +79,9 @@ pub(super) struct Out {
     origin_centers: Vec<FeatureId>,
     /// The fields whose value no record of their feature stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
+    /// The planar surfaces whose boundary the two defining component paths of
+    /// their interval supply.
+    planar_boundaries: Vec<FeatureId>,
 }
 
 impl Out {
@@ -127,6 +132,15 @@ impl Out {
                 )),
             );
         }
+        for feature in &self.face_named_seeds {
+            notes.push(
+                SldprtLossCode::DesignPatternSeedsFromCopyFaces.note(format!(
+                    "{feature}: no seed list and no seed of the record names the seeds, so the \
+                 producers of the copy faces name them; a copy face can name a feature that is \
+                 not a seed (DI-41)"
+                )),
+            );
+        }
         for feature in &self.copied_seeds {
             notes.push(SldprtLossCode::DesignPatternSeedsFromCopies.note(format!(
                 "{feature}: no copy face names a seed, so the copy identities name the seeds; \
@@ -145,6 +159,15 @@ impl Out {
                  objects of the circular pattern state; the axis keeps its reference, and the \
                  stored point and direction stay native options"
             )));
+        }
+        for feature in &self.planar_boundaries {
+            notes.push(
+                SldprtLossCode::DesignPlanarBoundaryDefiningPaths.note(format!(
+                    "{feature}: the interval stores no edge selection, so its two defining \
+                     component paths supply the boundary of the planar surface; no stored result \
+                     tests that pair"
+                )),
+            );
         }
         if !self.centroid_centers.is_empty() {
             let features = self.centroid_centers.iter();

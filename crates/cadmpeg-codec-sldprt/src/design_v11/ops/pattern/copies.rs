@@ -22,7 +22,13 @@ pub(super) const COPY_HOPS: [(u32, usize); 2] = [(52, 1), (124, 2)];
 
 /// The words of a hop before its own words: the code, the producer, the
 /// stamp and a zero word.
-const HOP_HEAD: usize = 4;
+pub(super) const HOP_HEAD: usize = 4;
+
+/// The word of a hop head that names the feature that made the face.
+pub(super) const HOP_PRODUCER: usize = 1;
+
+/// The word of a hop head that is zero.
+pub(super) const HOP_ZERO: usize = 3;
 
 /// How far a line may turn from the axis and still count as parallel to it.
 const EPS_PARALLEL_SINE: f64 = 1e-6;
@@ -122,7 +128,8 @@ fn copied(values: &[u32], source: u32) -> Option<&[u32]> {
         .iter()
         .find(|(code, _)| values.first() == Some(code))?;
     let (head, seed) = values.split_at_checked(HOP_HEAD + own)?;
-    (head[1] == source && head[3] == 0 && head[HOP_HEAD] > 0 && !seed.is_empty()).then_some(seed)
+    (head[HOP_PRODUCER] == source && head[HOP_ZERO] == 0 && head[HOP_HEAD] > 0 && !seed.is_empty())
+        .then_some(seed)
 }
 
 /// The distance of `surface` from the line through `point` along the unit
