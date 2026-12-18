@@ -907,17 +907,20 @@ impl Reader<'_, '_> {
             if let Some(chain) = &chain {
                 let (resolved, unavailable) = self.resolve_state(end, &feature, chain.state())?;
                 if end.status == EvaluationStatus::Current {
-                    let regions = self
-                        .caps
-                        .zip(self.features.iter().find(|held| held.id == feature));
-                    if let Some(picks) =
-                        regions.and_then(|(caps, held)| caps.regions(held, chain.state()))
-                    {
-                        output.between.regions.push(Regions {
-                            feature: feature.clone(),
-                            picks,
-                            at: Evaluated::State(Position::After(Member::Feature(feature.clone()))),
-                        });
+                    let held = self.features.iter().find(|held| held.id == feature);
+                    if let Some((caps, held)) = self.caps.zip(held) {
+                        if let Some(picks) = caps
+                            .regions(held, chain.state())
+                            .map_err(CodecError::ResourceLimit)?
+                        {
+                            output.between.regions.push(Regions {
+                                feature: feature.clone(),
+                                picks,
+                                at: Evaluated::State(Position::After(Member::Feature(
+                                    feature.clone(),
+                                ))),
+                            });
+                        }
                     }
                 }
                 output.between.resolved.extend(resolved);

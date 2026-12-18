@@ -3710,6 +3710,14 @@ values. Every other code is a role whose meaning is not known,
 `Other("sldprt:<code>")`. A face can carry several `FACE_ID_2001` lists where
 faces merged, and the pieces of a split face carry equal lists.
 
+The caps of an extrusion carry the end-face roles (`moEndFaceSurfIdRep_c` 40 or
+`moEndFace3IntSurfIdRep_c` 81) with the extrusion's identifier and end `0` or `1`
+as their first own value. In the state stored after the extrusion, the edges of
+a cap lie, along the extrusion's direction, over the sketch curves that bound the
+regions it extrudes, in a plane parallel to the sketch's; where the sketch's
+curves bound other regions too, the decoder picks the regions that the caps
+bound.
+
 A single-face component selection that supplies only the source and local
 identity selects a face only when that pair has one distinct current target.
 Document, configuration, and mirror-plane selections use this rule. Earlier
