@@ -841,30 +841,6 @@ impl HoistedFoot {
         surface: &cadmpeg_ir::geometry::SurfaceGeometry,
         point: cadmpeg_ir::math::Point3,
     ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
-        #[cfg(target_arch = "x86_64")]
-        if std::arch::is_x86_feature_detected!("fma") {
-            // SAFETY: `is_x86_feature_detected!("fma")` verified hardware FMA support.
-            return unsafe { self.foot_fma(surface, point) };
-        }
-        self.foot_inner(surface, point)
-    }
-
-    #[cfg(target_arch = "x86_64")]
-    #[target_feature(enable = "fma")]
-    unsafe fn foot_fma(
-        &self,
-        surface: &cadmpeg_ir::geometry::SurfaceGeometry,
-        point: cadmpeg_ir::math::Point3,
-    ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
-        self.foot_inner(surface, point)
-    }
-
-    #[inline(always)]
-    fn foot_inner(
-        &self,
-        surface: &cadmpeg_ir::geometry::SurfaceGeometry,
-        point: cadmpeg_ir::math::Point3,
-    ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
         use cadmpeg_ir::math::portable::Portable;
         use cadmpeg_ir::math::{Point3, Vector3};
         #[inline]

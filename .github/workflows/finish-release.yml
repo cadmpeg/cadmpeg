@@ -1,0 +1,95 @@
+# Sees the newest release through to the end, so that a release started with
+# Cut release needs nobody to watch it.
+#
+# scripts/finish_release.py looks at the newest release tag and its Release
+# run (release.yml), and does what moves it forward:
+#
+#   - Re-runs the failed jobs of a run that failed or was cancelled, whatever
+#     the error: lost runners, artifact-storage errors and GitHub or crates.io
+#     outages all pass with time. Every job in release.yml is safe to run
+#     again. Retries wait 2 minutes, then 10, then an hour, up to attempt 30.
+#   - Force-cancels a run that stalled (a job whose runner is gone, a job far
+#     past its usual time, or a run left open after its jobs finished), so
+#     that the next pass re-runs it.
+#   - From the third failed attempt, keeps an issue labelled release-failure
+#     open that says what failed, assigned to the SCHEDULE_ALERT_ASSIGNEE
+#     repository variable. It closes itself when the release finishes;
+#     closing it by hand stops the retries.
+#
+# A Release run that completes triggers a pass at once. The hourly pass
+# catches what no completion event reports: a stalled run, and a retry that
+# was not yet due when its run completed.
+#
+# To stop a release for good, close its issue or delete its tag. Only the
+# newest release tag is followed.
+name: Finish release
+
+on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+  # A change to the release machinery runs a dry run: it reads GitHub and
+  # prints what it would do, and changes nothing.
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/finish-release.yml
+      - scripts/finish_release.py
+      - scripts/cut_release.py
+
+# Passes run one at a time. Every pass reads the current state, so a pass
+# that waits in the queue loses nothing.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('finish-release-dry-run-{0}', github.ref) || 'finish-release' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  finish:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Move the newest release forward
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSIGNEE: ${{ vars.SCHEDULE_ALERT_ASSIGNEE }}
+        run: python3 scripts/finish_release.py --repo "$GITHUB_REPOSITORY"
+
+  # The pull request's own code runs here, so this job can only read: a
+  # mistake in that code fails the check instead of touching a live release.
+  dry-run:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      issues: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Show what a pass would do
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/finish_release.py --repo "$GITHUB_REPOSITORY" --dry-run
