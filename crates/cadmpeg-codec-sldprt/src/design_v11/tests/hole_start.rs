@@ -375,13 +375,20 @@ fn frame_at(offset: f64) -> crate::design_read::sketches::SketchPlacement {
     .unwrap()
 }
 
+/// A walked plane face that holds the placement of the sketch supplies the
+/// start, and the decoder charges no loss for it (`sldprt.md` §2).
 #[test]
 fn hole_start_resolves_walked_plane_face_without_datum_fallback() {
     use cadmpeg_ir::design::names::{NameKind, TopoName};
 
     let (ir, native) = hole_case_setup(HOLE_KEYWORDS, HOLE_CLASSES);
     let faces = walked_face_identities(&ir);
-    let (timeline, _) = walked_hole(&ir, &native, &faces, frame_at(0.0), &[]);
+    let (timeline, typed) = walked_hole(&ir, &native, &faces, frame_at(0.0), &[]);
+    assert!(noted(
+        &typed.operations,
+        crate::loss::SldprtLossCode::DesignHoleStartAssumed
+    )
+    .is_none());
     let Some(start) = &hole1(&timeline).start else {
         panic!("expected start face");
     };
@@ -426,7 +433,12 @@ fn hole_start_keeps_a_walked_cylinder_face_that_holds_the_placement() {
         &crate::test_support::parasolid::closed_cylinder_body(),
     );
     let faces = walked_face_identities(&ir);
-    let (timeline, _) = walked_hole(&ir, &native, &faces, frame_at(0.0), &[[1000.0, 0.0]]);
+    let (timeline, typed) = walked_hole(&ir, &native, &faces, frame_at(0.0), &[[1000.0, 0.0]]);
+    assert!(noted(
+        &typed.operations,
+        crate::loss::SldprtLossCode::DesignHoleStartAssumed
+    )
+    .is_none());
     assert!(hole1(&timeline).start.is_some());
 }
 
@@ -456,13 +468,18 @@ fn hole_start_keeps_a_walked_face_where_the_frame_is_unread() {
         &crate::test_support::parasolid::closed_cylinder_body(),
     );
     let faces = walked_face_identities(&ir);
-    let (timeline, _) = walked_hole(
+    let (timeline, typed) = walked_hole(
         &ir,
         &native,
         &faces,
         crate::design_read::sketches::SketchPlacement::Unresolved {},
         &[[500.0, 0.0]],
     );
+    assert!(noted(
+        &typed.operations,
+        crate::loss::SldprtLossCode::DesignHoleStartAssumed
+    )
+    .is_some());
     assert!(hole1(&timeline).start.is_some());
 }
 
@@ -505,12 +522,18 @@ fn hole_start_resolves_explicit_datum_plane_without_face_reference() {
         patterns: &patterns,
         exact_profiles: &exact,
     };
-    let (timeline, _) =
+    let (timeline, typed) =
         project_hole_with_witnessed(&ir, &native.feature_histories, lane, &[], witnessed);
     let feature = timeline_feature(&timeline, "Hole1");
     let FeatureOperation::Hole(hole) = &feature.definition.operation else {
         panic!("hole");
     };
+    let note = noted(
+        &typed.operations,
+        crate::loss::SldprtLossCode::DesignHoleStartAssumed,
+    )
+    .expect("the datum plane is charged");
+    assert!(note.message.contains(feature.id.as_str()));
     let Some(start) = &hole.start else {
         panic!("expected start datum");
     };

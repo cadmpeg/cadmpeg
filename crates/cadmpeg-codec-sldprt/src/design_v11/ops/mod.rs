@@ -55,7 +55,13 @@ pub(super) struct Out {
     unread: Vec<(FeatureId, &'static str)>,
     /// The features that pick what the decoder does not resolve.
     native: Vec<FeatureId>,
-    hole_starts: Vec<FeatureId>,
+    /// The holes whose start face a face reference of the placement sketch
+    /// names, where the decoder cannot measure that face against the
+    /// placement.
+    unmeasured_hole_starts: Vec<FeatureId>,
+    /// The holes whose start face the datum plane that the placement sketch
+    /// names supplies.
+    datum_hole_starts: Vec<FeatureId>,
     /// The holes whose start face the plane of the placement sketch supplies.
     plane_starts: Vec<FeatureId>,
     /// The holes whose start face the one face of the stored body that holds
@@ -104,9 +110,17 @@ impl Out {
         notes.extend(self.extrudes.notes());
         notes.extend(self.revolves.notes());
         notes.extend(self.lofts.notes());
-        for feature in &self.hole_starts {
+        for feature in &self.unmeasured_hole_starts {
             notes.push(SldprtLossCode::DesignHoleStartAssumed.note(format!(
-                "{feature}: the sole placement-sketch surface selection supplies the hole start face"
+                "{feature}: the decoder cannot measure the face that a face reference of the \
+                 placement sketch names against the placement, so that face supplies the hole \
+                 start face"
+            )));
+        }
+        for feature in &self.datum_hole_starts {
+            notes.push(SldprtLossCode::DesignHoleStartAssumed.note(format!(
+                "{feature}: the datum plane that the placement sketch names supplies the hole \
+                 start face"
             )));
         }
         for feature in &self.plane_starts {

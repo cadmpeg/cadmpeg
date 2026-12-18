@@ -891,7 +891,12 @@ pub(crate) enum SldprtLossCode {
     /// A fillet that names no `D1` among its dimensions states its radius in
     /// its one dimension that is not the conic ratio.
     DesignFilletRadiusFromRemaining,
-    /// Hole starts read from the sole surface selection of the placement sketch.
+    /// Hole starts that no stored result confirms as the start face: the datum
+    /// plane that the placement sketch names, and a face reference of that
+    /// sketch that the decoder cannot measure against the placement. A face
+    /// that the decoder measures against the placement, and the face that the
+    /// single surface selection of the sketch names, state no loss
+    /// (`sldprt.md` §2).
     DesignHoleStartAssumed,
     /// A hole start that a stored face list names on more than one face. Of
     /// the faces that carry the list the face of least identity supplies the

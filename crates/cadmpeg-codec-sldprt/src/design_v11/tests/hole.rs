@@ -16,7 +16,7 @@ use cadmpeg_ir::scalar::PositiveLength;
 use super::dressup::{dressed, named_natively, unread};
 use super::hole_start::{hole_case_setup, hole_name_record, project_hole_with_witnessed};
 use super::{
-    objects, part_with_history, timeline_feature, typed_timeline, typed_timeline_of,
+    noted, objects, part_with_history, timeline_feature, typed_timeline, typed_timeline_of,
     typed_timeline_with_read,
 };
 use crate::records::{
@@ -1546,6 +1546,11 @@ fn a_hole_uses_only_one_face_of_its_position_sketch() {
             let Picks::Named(picks) = &start.picks else {
                 panic!("start face")
             };
+            assert!(noted(
+                &typed.operations,
+                crate::loss::SldprtLossCode::DesignHoleStartAssumed
+            )
+            .is_none());
             assert_eq!(picks.as_slice().len(), 1);
             assert!(matches!(
                 picks.as_slice()[0].target,
