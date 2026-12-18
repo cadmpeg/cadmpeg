@@ -56,6 +56,8 @@ pub(super) struct Out {
     /// The features that pick what the decoder does not resolve.
     native: Vec<FeatureId>,
     hole_starts: Vec<FeatureId>,
+    /// The holes whose start face the plane of the placement sketch supplies.
+    plane_starts: Vec<FeatureId>,
     /// The holes whose own faces in the stored solid pass through some but
     /// not all of their position-sketch points.
     hole_positions: Vec<FeatureId>,
@@ -102,6 +104,13 @@ impl Out {
         for feature in &self.hole_starts {
             notes.push(SldprtLossCode::DesignHoleStartAssumed.note(format!(
                 "{feature}: the sole placement-sketch surface selection supplies the hole start face"
+            )));
+        }
+        for feature in &self.plane_starts {
+            notes.push(SldprtLossCode::DesignHoleStartPlaneFace.note(format!(
+                "{feature}: the placement sketch states no surface selection and no walked face, so \
+                 the one face of the stored body on the plane of that sketch, which no feature \
+                 after the hole made, supplies the start"
             )));
         }
         for feature in &self.hole_positions {

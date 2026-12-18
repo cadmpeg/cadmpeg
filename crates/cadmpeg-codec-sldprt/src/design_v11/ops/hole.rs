@@ -649,6 +649,80 @@ fn placement_points(context: &Context<'_>, sketch: &SketchId, frame: Frame) -> V
         .collect()
 }
 
+/// Whether the plane of `surface` is the plane of the sketch frame `frame`: the
+/// normals are parallel, either way, and the origin of the frame lies on it.
+fn on_sketch_plane(surface: &cadmpeg_ir::geometry::Surface, frame: Frame) -> bool {
+    if off_plane(surface, frame) {
+        return false;
+    }
+    let (origin, _, _) = frame;
+    let at = [origin.x, origin.y, origin.z];
+    surface
+        .geometry
+        .solved()
+        .and_then(|geometry| surface_distance(geometry, at))
+        .is_some_and(|distance| distance <= LINEAR_RESOLUTION_MM)
+}
+
+/// The stored `FACE_ID_2001` list of `face`, which names it as a pick.
+fn face_list(context: &Context<'_>, face: &cadmpeg_ir::ids::FaceId) -> Option<Vec<u32>> {
+    let names = context.names;
+    names
+        .identities()
+        .iter()
+        .chain(names.wrapped())
+        .find(|identity| &identity.target == face)
+        .map(|identity| identity.values.clone())
+}
+
+/// A hole start from the plane of the placement sketch of `position`: the one
+/// face of the stored body that lies on that plane, named by a stored list
+/// whose producer precedes the hole. A placement sketch states no surface
+/// selection and no walked face on some saves, and the operation record holds
+/// no reference to its start face; the stored body then shows the face the hole
+/// begins on. The decoder tests no bore, so the reading is stated under the
+/// untested-input clause of Rule H1 (`cadir-v11.md` §3.1) and charges
+/// `design.hole-start-plane-face`. The start names that face as resolved: the
+/// face it read is the entity the pick stands for.
+fn plane_start(
+    reader: &mut Reader<'_>,
+    position: &records::Feature,
+) -> Option<cadmpeg_ir::design::selection::SetSelection> {
+    use crate::design_v11::read::selections::Stored;
+
+    let context = reader.context;
+    let sketch = reader.sketch_of(&position.id)?;
+    let frame = context.stored.get(&sketch)?.frame?;
+    let mut on_plane = context.faces.iter().filter(|face| {
+        context
+            .surfaces
+            .iter()
+            .find(|surface| surface.id == face.surface)
+            .is_some_and(|surface| on_sketch_plane(surface, frame))
+    });
+    let face = on_plane.next()?;
+    if on_plane.next().is_some() {
+        return None;
+    }
+    let hops = [face_list(context, &face.id)?];
+    let stored = Stored {
+        hops: &hops,
+        path: String::new(),
+        owner: None,
+        producers: &[],
+    };
+    let mut start = reader.faces(std::iter::once(&stored))?;
+    let Picks::Named(members) = &mut start.picks else {
+        return None;
+    };
+    let mut picks = members.as_slice().to_vec();
+    picks.first_mut()?.resolved = Some(vec![cadmpeg_ir::design::refs::EntityRef::Face(
+        face.id.clone(),
+    )]);
+    *members = Members::new(picks).ok()?;
+    Some(start)
+}
+
 pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     let [position, profile] = reader.hole_sketches(reader.record);
     let context = reader.context;
@@ -896,14 +970,24 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
                 // plane-face marker can still name one.
                 _ => None,
             };
-            let start = sketch_hole_start(
-                &mut reader,
-                position,
-                context.read.hole_start_on_sketch(position)?,
-                rejected.as_deref(),
-            )?;
+            let start = context
+                .read
+                .hole_start_on_sketch(position)
+                .and_then(|candidate| {
+                    sketch_hole_start(&mut reader, position, candidate, rejected.as_deref())
+                });
+            let start = match start {
+                Some(start) => {
+                    reader.out.hole_starts.push(reader.feature.id.clone());
+                    start
+                }
+                None => {
+                    let start = plane_start(&mut reader, position)?;
+                    reader.out.plane_starts.push(reader.feature.id.clone());
+                    start
+                }
+            };
             reader.inferred("definition.operation.value.start");
-            reader.out.hole_starts.push(reader.feature.id.clone());
             Some(start)
         });
     if start.is_none() {

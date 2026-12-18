@@ -5,7 +5,7 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
 use super::dressup::unread;
-use super::timeline_feature;
+use super::{noted, timeline_feature};
 use crate::test_support::hops::EdgeLane;
 
 pub(super) fn hole_case_setup(
@@ -755,4 +755,124 @@ fn hole_start_keeps_a_named_face_when_the_walk_stops_inside_the_sketch() {
         start_face_list(&timeline),
         FACE_REF_IDENTITY.map(i64::from).to_vec()
     );
+}
+
+/// [`walked_hole`] whose placement sketch carries no plane pointer and no
+/// walked face reference: its lane names the two features and nothing else.
+fn plane_hole<'a>(
+    ir: &cadmpeg_ir::document::CadIr,
+    native: &'a crate::native::SldprtNative,
+    persistent_faces: &'a [crate::brep::attrib::NativeIdentity<cadmpeg_ir::ids::FaceId>],
+    placement: crate::design_read::sketches::SketchPlacement,
+    points: &[[f64; 2]],
+) -> (super::super::tree::Timeline, super::super::typed::Typed<'a>) {
+    let mut lane = EdgeLane::new().lane();
+    lane.configuration = Some("0".into());
+    lane.native_payload = vec![0; 512].into();
+    lane.names = vec![
+        hole_name_record(&lane.id, 0, 100, "Sketch1", 10),
+        hole_name_record(&lane.id, 1, 300, "Hole1", 11),
+    ];
+    let exact = crate::resolved_features::profiles::ExactProfiles::default();
+    let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
+    let witnessed = crate::design_v11::Witnessed {
+        patterns: &patterns,
+        exact_profiles: &exact,
+    };
+    project_hole(
+        ir,
+        &native.feature_histories,
+        lane,
+        persistent_faces,
+        witnessed,
+        std::collections::HashMap::new(),
+        placement,
+        points,
+    )
+}
+
+/// A placement sketch that states no surface selection and no walked face
+/// leaves the start to the plane of that sketch: the one face of the stored
+/// body on it supplies the start, and the decoder charges the reading.
+#[test]
+fn hole_start_names_the_one_face_on_the_placement_plane() {
+    use cadmpeg_ir::design::names::{NameKind, NativeNameValue, TopoName};
+    use cadmpeg_ir::design::refs::EntityRef;
+
+    let (ir, native) = hole_case_setup(HOLE_KEYWORDS, HOLE_CLASSES);
+    let faces = walked_face_identities(&ir);
+    let (timeline, typed) = plane_hole(&ir, &native, &faces, frame_at(0.0), &[[0.0, 0.0]]);
+    let feature = timeline_feature(&timeline, "Hole1");
+    let Picks::Named(picks) = &hole1(&timeline)
+        .start
+        .as_ref()
+        .expect("the plane face supplies the start")
+        .picks
+    else {
+        panic!("named pick")
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("one pick")
+    };
+    assert!(matches!(
+        &pick.target,
+        PickTarget::Entity(TopoName::Generated {
+            kind: NameKind::Face,
+            ..
+        })
+    ));
+    let Some(native_name) = &pick.native else {
+        panic!("the face's stored list names the pick")
+    };
+    let NativeNameValue::Integers(values) = &native_name.value else {
+        panic!("integer hop")
+    };
+    assert_eq!(
+        values,
+        &faces[0]
+            .values
+            .iter()
+            .copied()
+            .map(i64::from)
+            .collect::<Vec<_>>()
+    );
+    let face = EntityRef::Face(ir.geometry.faces[0].id.clone());
+    assert_eq!(pick.resolved.as_deref(), Some(std::slice::from_ref(&face)));
+    let note = noted(
+        &typed.operations,
+        crate::loss::SldprtLossCode::DesignHoleStartPlaneFace,
+    )
+    .expect("the plane face is charged");
+    assert!(note.message.contains(feature.id.as_str()));
+}
+
+/// Two faces of the stored body lie on the plane of the placement sketch, and
+/// the decoder names neither.
+#[test]
+fn hole_start_keeps_no_face_where_two_lie_on_the_placement_plane() {
+    use crate::test_support::parasolid::{triangle_sheet, Triangle};
+
+    let body = triangle_sheet(&[
+        Triangle::at(10, [0.0, 0.0, 0.0]),
+        Triangle::at(120, [0.0, 0.0, 0.0]),
+    ])
+    .stream_body();
+    let (ir, native) = hole_case_setup_on_body(HOLE_KEYWORDS, HOLE_CLASSES, &body);
+    let faces = walked_face_identities(&ir);
+    let (timeline, typed) = plane_hole(&ir, &native, &faces, frame_at(0.0), &[[0.0, 0.0]]);
+    let feature = timeline_feature(&timeline, "Hole1");
+    assert!(hole1(&timeline).start.is_none());
+    assert!(unread(feature, &typed).contains("the start face of a hole"));
+}
+
+/// The one face of the stored body lies at another offset, which is no plane of
+/// the placement sketch.
+#[test]
+fn hole_start_keeps_no_face_off_the_placement_plane() {
+    let (ir, native) = hole_case_setup(HOLE_KEYWORDS, HOLE_CLASSES);
+    let faces = walked_face_identities(&ir);
+    let (timeline, typed) = plane_hole(&ir, &native, &faces, frame_at(25.0), &[[0.0, 0.0]]);
+    let feature = timeline_feature(&timeline, "Hole1");
+    assert!(hole1(&timeline).start.is_none());
+    assert!(unread(feature, &typed).contains("the start face of a hole"));
 }
