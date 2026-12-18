@@ -48,7 +48,7 @@ use super::scalars::FeatureObjectNames;
 use super::sketch_lists::{
     construction_record, external_record, helper_record, listed_entity, off_chord_arc,
     point_coordinates, unchecked_record_conflict, ChordConflict, FramedCurve, ListedEntity,
-    SketchRecordLists,
+    SketchRecordLists, CURVE_RECORD_NOT_LISTED,
 };
 use super::sketch_projection::is_profile_stream_sketch;
 use super::stream_readings::{
@@ -1517,6 +1517,12 @@ pub(crate) fn finalize_unread_marker_entities(
             .native_ref
             .as_deref()
             .unwrap_or("without a native reference");
+        if unresolved_reasons.get(marker).copied() == Some(CURVE_RECORD_NOT_LISTED) {
+            entity.helper = Some(crate::design_read::sketches::Helper::Unlisted);
+            entity.geometry =
+                SketchGeometry::native(cadmpeg_core::nonblank_literal!("sldprt:{role}-handle"));
+            continue;
+        }
         losses.push(code.note(match code {
             SldprtLossCode::SketchLineDegenerate => format!(
                 "sketch {} entity {}: the two read endpoints of {role} handle {marker} coincide; the entity keeps its marker role",

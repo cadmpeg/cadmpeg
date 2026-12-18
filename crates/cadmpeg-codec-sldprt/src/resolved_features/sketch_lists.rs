@@ -936,6 +936,10 @@ pub(super) fn curve_form(payload: &[u8], offset: usize) -> Option<CurveForm> {
     (sense & LINE_TYPE_MASK == 0 && start != end).then_some(CurveForm::Line { start, end })
 }
 
+/// Why a curve handle states no curve: the record its slot selects is not in
+/// its sketch's curve list.
+pub(super) const CURVE_RECORD_NOT_LISTED: &str = "sketch-curve-record-not-listed";
+
 pub(super) fn unresolved_handle_reason(
     payload: &[u8],
     lists: &SketchRecordLists,
@@ -943,7 +947,7 @@ pub(super) fn unresolved_handle_reason(
     classes: Option<&HashMap<u16, String>>,
 ) -> &'static str {
     let Some(ListedRecord::Curve { sketch, .. }) = lists.record(offset) else {
-        return "sketch-curve-record-not-listed";
+        return CURVE_RECORD_NOT_LISTED;
     };
     if !external_record(payload, offset)
         && record_selector(payload, offset)

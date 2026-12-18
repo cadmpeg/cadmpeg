@@ -237,6 +237,12 @@ pub(crate) enum Helper {
     /// point remains, and the decoder charges `design.hole-point-type-assumed`
     /// (open item EV-253).
     SelectorZero,
+    /// A curve handle whose slot selects a record that its sketch's curve list
+    /// does not hold. The handle states no curve of the sketch: no layout of
+    /// the sketch gives it curve geometry, and the entity list of the
+    /// application holds no curve for it. A relation, a profile loop, a
+    /// feature or a name keeps it.
+    Unlisted,
 }
 
 impl Helper {
