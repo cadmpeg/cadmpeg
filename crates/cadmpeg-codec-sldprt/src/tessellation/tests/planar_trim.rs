@@ -79,6 +79,46 @@ fn boundary_relation_excludes_every_coincident_candidate() {
 }
 
 #[test]
+fn a_stored_face_tolerance_extends_no_boundary() {
+    let mut ir = super::model_with_body();
+    let first = super::add_square_face(&mut ir, "first", -4.);
+    let second = super::add_square_face(&mut ir, "second", 2.);
+    super::set_shell_faces(&mut ir, &[first, second.clone()]);
+    ir.geometry
+        .faces
+        .iter_mut()
+        .find(|face| face.id == second)
+        .expect("the second test face exists")
+        .tolerance =
+        Some(cadmpeg_ir::scalar::PositiveLength::new(4.0).expect("a positive stated tolerance"));
+    ir.model.tessellations.push(
+        cadmpeg_ir::tessellation::Tessellation::new(
+            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#coarse")
+                .unwrap(),
+            cadmpeg_ir::tessellation::TessellationMesh::List {
+                vertices: vec![
+                    Point3::new(6., -0.5, 0.),
+                    Point3::new(7., -0.5, 0.),
+                    Point3::new(6., 0.5, 0.),
+                ],
+                triangles: vec![[0, 1, 2]],
+            },
+            Vec::new(),
+        )
+        .unwrap(),
+    );
+    assert!(super::super::assign_unique_surface_owners(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &mut ir,
+        &std::collections::HashSet::default(),
+        &mut Vec::new()
+    )
+    .unwrap()
+    .is_empty());
+    assert!(ir.model.tessellations[0].of.faces().is_empty());
+}
+
+#[test]
 fn owner_work_cap_leaves_tables_unassigned_and_names_the_bound() {
     let mesh = |name: &str| {
         cadmpeg_ir::tessellation::Tessellation::new(
