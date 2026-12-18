@@ -1750,6 +1750,10 @@ fn scoped_reference_support_frame(
                 PlaneBinding::TopReference
             } else if route == SourceRoute::Profile {
                 PlaneBinding::Stored
+            } else if route == SourceRoute::Lane {
+                PlaneBinding::LaneDefault {
+                    own_records: plane_index.holds_plane_record(start, end),
+                }
             } else {
                 PlaneBinding::Borrowed {
                     own_records: plane_index.holds_plane_record(start, end),
