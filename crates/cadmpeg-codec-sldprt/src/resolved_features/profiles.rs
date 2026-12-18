@@ -1897,7 +1897,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     .and_then(|source| plane_frames.get(&source))
                     .map(|plane| SupportFrame {
                         frame: plane.as_tuple(),
-                        binding: PlaneBinding::Borrowed { own_records: false },
+                        binding: PlaneBinding::Stored,
                     })
                     .or(support),
                 support => support,

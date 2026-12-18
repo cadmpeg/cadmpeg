@@ -681,7 +681,8 @@ impl PlaneBindings {
                 "{} take the plane that the plane reference of the preceding feature object or \
                  the lane's default reference names, and neither their own object nor a plane \
                  object that the plane pointer of their sketch names holds a plane record the \
-                 decoder reads ({borrowed})",
+                 decoder reads, and the preceding feature object is not a reference plane whose \
+                 frame the decoder reads ({borrowed})",
                 borrowed.count(),
             ));
         }

@@ -192,7 +192,7 @@ fn a_sketch_without_a_plane_record_after_a_plane_object_lies_on_that_plane() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("marker profile fixture fits service policy");
-    project_marker_backed_sketches(
+    let bindings = project_marker_backed_sketches(
         &ctx,
         &mut features,
         &mut sketches,
@@ -215,6 +215,10 @@ fn a_sketch_without_a_plane_record_after_a_plane_object_lies_on_that_plane() {
     let (origin, normal, _) = sketch.resolved_placement().expect("the sketch is placed");
     assert_eq!(origin.get(), Point3::new(0.0, 0.0, 24.6));
     assert_eq!(normal.get(), Vector3::new(0.0, 0.0, 1.0));
+    assert!(
+        bindings.note(&sketches).is_none(),
+        "the plane object's read frame is a stored binding, not an assumed one"
+    );
 }
 
 #[test]
