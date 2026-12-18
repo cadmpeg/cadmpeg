@@ -631,7 +631,7 @@ fn parse_header_form(
     let (expression, expression_end) = parameter_text!(payload, expression_at, 1..=256);
     let expression_trailer = payload.get(expression_end..)?;
     let wide_flags = (shift == WIDE_DISCRIMINATED_SHIFT
-        && family_discriminator.is_some_and(|value| matches!(value.code(), 0 | 4 | 5 | 6)))
+        && family_discriminator.is_some_and(|value| matches!(value.code(), 0 | 2 | 4 | 5 | 6)))
     .then(|| wide_expression_trailer_flags(expression_trailer))
     .flatten()
     .filter(|wide| wide.document == owner_record_index.is_none());

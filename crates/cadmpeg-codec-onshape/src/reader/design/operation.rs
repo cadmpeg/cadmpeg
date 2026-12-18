@@ -362,7 +362,19 @@ fn read<'a>(
                     })
                     .map_err(|refusal| unresolved(source, refusal));
             }
-            Some("hole") => Some(dressup::hole(source, context)),
+            Some("hole") => {
+                return dressup::hole(source, context)
+                    .map(|(operation, defaulted)| {
+                        (
+                            operation,
+                            defaulted.then_some((
+                                OnshapeLossCode::HoleDefaultAssumed,
+                                dressup::HOLE_DEFAULTS,
+                            )),
+                        )
+                    })
+                    .map_err(|refusal| unresolved(source, refusal));
+            }
             Some("helix") => Some(helix::standalone(source, context)),
             Some("sweep") => Some(sweep(source, context)),
             Some("loft") => Some(loft(source, context)),

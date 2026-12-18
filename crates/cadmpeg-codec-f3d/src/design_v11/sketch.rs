@@ -911,6 +911,7 @@ fn restate(
             mode: None,
             resolved_in: BTreeMap::new(),
         })),
+        origin: record.origin,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,

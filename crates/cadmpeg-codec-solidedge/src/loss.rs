@@ -22,9 +22,14 @@ pub(crate) enum SolidEdgeLossCode {
     DrawingCurveOwnerUnread,
     DrawingCurveOwnerAssumed,
 
+    DrawingMemberListUnread,
     DrawingDimensionUnread,
     DrawingDimensionAssumed,
     DrawingDimensionOwnerUnread,
+    DrawingDimensionViewUnread,
+    DrawingDimensionTargetUnread,
+    DrawingDimensionTargetAssumed,
+    DrawingDimensionTextOffsetAssumed,
     DrawingViewFormUnread,
     DrawingViewPrefixAssumed,
     DrawingViewDirectionUnread,
@@ -143,6 +148,26 @@ impl SolidEdgeLossCode {
             Self::DrawingDimensionOwnerUnread => (
                 "drawing.dimension-owner-unread",
                 LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DrawingDimensionViewUnread => (
+                "drawing.dimension-view-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DrawingMemberListUnread => (
+                "drawing.member-list-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DrawingDimensionTargetUnread => (
+                "drawing.dimension-target-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DrawingDimensionTargetAssumed => (
+                "drawing.dimension-target-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingDimensionTextOffsetAssumed => (
+                "drawing.dimension-text-offset-assumed",
+                LossTaxonomy::DecodeDiagnostic,
             ),
             Self::DrawingSheetFramingAssumed => (
                 "drawing.sheet-framing-assumed",
