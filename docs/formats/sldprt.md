@@ -1948,6 +1948,8 @@ When the face-list candidate sets admit no order-preserving assignment of hop ta
 
 A configuration declares each class at most once across its `Contents/Config-N` and `Contents/Config-N-ResolvedFeatures` streams; a class one configuration declares in `Config-N` another can declare in `ResolvedFeatures`. The class of an object fixes its body layout (§2.2).
 
+Map indices rise in read order: a class declaration takes an index for its class and the next index for the object it opens, and a class tag takes one index for the object it opens (§2.2). Every index below the count that a read position has reached names a class or the object of a class, and a class tag names a class that the stream declares before the object it opens. A word with bit 15 set whose index is at or above that count, or is the index of an object already written, names no class: it is data that the layout of the enclosing body carried the read position into. That position holds no object start, and a body carries no length (§2.2), so a walk that reads such a word stops there and reports the word.
+
 An object of a named class opens its body with its name object: a `moNodeName_c` object, written as that class's declaration on its first use in the stream and as its tag after, whose body is a Unicode `CString` holding the name. A named class's body bytes after the name object belong to the class. The name object's tag, string marker and length byte are the same for every named class whose names have the same length, so they do not identify the class.
 
 After the name string, a named object's body holds a named-object header, at offsets from the end of the name string:
