@@ -45,8 +45,11 @@
 //! no class, read in metres or radians, where that real shows the display
 //! and every scalar under the name that shows the display, of that class or
 //! of no class, stores one number; an angle display without decimals shows
-//! its number exactly. The `design.parameter-class-unread` note names it
-//! where no scalar that shows the display states that class. A
+//! its number exactly. That real states the class where it shows the display
+//! in one reading only: as metres in the part's length unit, as radians in
+//! degrees, or as itself. The `design.parameter-class-unread` note names it
+//! where no scalar that shows the display states that class and the real
+//! shows the display in more than one reading. A
 //! dimension whose kind no record states keeps the number its bound scalar
 //! stores, as a `Native` kind holds it (§5.12). The
 //! `design.parameter-value-unread` note names each dimension whose text is a
@@ -55,10 +58,14 @@
 //! A dimension that the history does not name and that the decoder read from
 //! another record (a `ResolvedFeatures` scalar, a PMI dimension, a Move Face
 //! translation) is a parameter of its feature under the decoder's id, its
-//! literal the stored value (§5.12). A parameter of a feature-tree node
-//! outside the timeline (the annotations node, a detail folder) has no owner
-//! that §5.12 types; the `design.parameter-owner-outside-timeline` note names
-//! it. Interim reading until the specification types that owner.
+//! literal the stored value (§5.12). A feature-tree node outside the timeline
+//! (the annotations node, a detail folder) states a parameter for each
+//! dimension its own record lists and for each dimension the decoder read
+//! from another record. Its other parameter keys are the fields of its own
+//! record (`docs/formats/sldprt.md` §2), which state no parameter, and its
+//! native record keeps their values. A dimension that the node itself lists
+//! has no owner that §5.12 types: the
+//! `design.parameter-owner-outside-timeline` note names it.
 
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroI8;
@@ -345,11 +352,13 @@ impl<'a> Decoded<'a> {
     /// the display states one number (see [`same_parameter`]). A scalar
     /// counts where its record states the kind's class, or where its record
     /// states none and its archive class is that class or unread. An angle
-    /// display without decimals shows its number exactly. The flag is set
-    /// where no counted scalar that shows the display states the kind's class
-    /// in its record or its archive class. `None` for another kind, where a
-    /// scalar's classes are contested, or where no one number shows the
-    /// display.
+    /// display without decimals shows its number exactly. That real states
+    /// the class where it shows the display in one reading only (see
+    /// [`sole_reading`]). The flag is set where no counted scalar that shows
+    /// the display states the kind's class in its record or its archive class,
+    /// and no counted scalar's real shows the display in one reading only.
+    /// `None` for another kind, where a scalar's classes are contested, or
+    /// where no one number shows the display.
     fn unclassed(
         &self,
         feature: &str,
@@ -379,6 +388,7 @@ impl<'a> Decoded<'a> {
         let mut shown = Vec::new();
         let mut unread = true;
         for scalar in self.named.get(&(feature, name))? {
+            let mut sole = false;
             let (stated, classed) = match scalar.stated {
                 Some(Statement::Contested) => return None,
                 Some(Statement::Parameter(stated) | Statement::Assumed(stated)) => {
@@ -388,6 +398,7 @@ impl<'a> Decoded<'a> {
                     let Some(value) = scalar.value else {
                         continue;
                     };
+                    sole = sole_reading(value, display, unit, places);
                     (reading(value), scalar.class == Some(class))
                 }
                 None => continue,
@@ -395,7 +406,7 @@ impl<'a> Decoded<'a> {
             if stated.class() != class || agrees(stated, display, unit, places) != Some(true) {
                 continue;
             }
-            unread &= !classed;
+            unread &= !(classed || sole);
             shown.push(stated);
         }
         let (first, rest) = shown.split_first()?;
@@ -654,6 +665,23 @@ fn agrees(
     Some(display.shows(shown))
 }
 
+/// Whether the real `value` of a scalar whose record states no parameter
+/// class shows the display `display` in exactly one class reading: as metres
+/// in the part's length unit `unit` at its length precision `places`, as
+/// radians in degrees, or as itself. That one reading states the class of
+/// the scalar's cell.
+fn sole_reading(value: f64, display: Shown, unit: Option<UnitSymbol>, places: Option<u32>) -> bool {
+    [
+        StatedParameter::Length(value),
+        StatedParameter::Angle(value),
+        StatedParameter::Scaler(value),
+    ]
+    .into_iter()
+    .filter(|stated| agrees(*stated, display, unit, places) == Some(true))
+    .count()
+        == 1
+}
+
 /// The kind and canonical value of the parameter `stated`.
 fn typed(stated: StatedParameter) -> Option<(ValueKind, ParameterValue)> {
     let number = |quantity, value: f64| {
@@ -841,8 +869,9 @@ pub(super) struct Entries<'a> {
     configuration_only: HashSet<ParameterId>,
 }
 
-/// A decoder's parameter of a feature outside the timeline that is no
-/// equations folder.
+/// The decoder's parameter of a dimension of a feature outside the timeline
+/// that is no equations folder: one the node's record lists, or one the
+/// decoder read from another record.
 struct Outside {
     id: ParameterId,
     /// The feature lies under a tree node that is no member.
@@ -1200,8 +1229,8 @@ impl<'a> Entries<'a> {
             losses.push(SldprtLossCode::DesignParameterClassUnread.note(format!(
                 "{} parameters take as their value the real of the scalar under their \
                  dimension's name that shows their display, read in metres or radians: no \
-                 record states a parameter class of that scalar that the decoder reads: \
-                 {class_unread}",
+                 record states a parameter class of that scalar that the decoder reads, and \
+                 that real shows the display in more than one class reading: {class_unread}",
                 class_unread.count()
             )));
         }
@@ -1279,10 +1308,25 @@ fn entries<'a>(
             {
                 Some(grouped) => Some(grouped),
                 None => {
+                    let listed = feature
+                        .unwrap_or(enriched)
+                        .content
+                        .iter()
+                        .filter_map(|content| match content {
+                            FeatureContent::Dimension(name) => Some(name.as_str()),
+                            _ => None,
+                        })
+                        .collect::<HashSet<_>>();
                     for (ordinal, name) in
                         projected_parameter_names(enriched).into_iter().enumerate()
                     {
-                        if enriched.parameters.contains_key(name.as_str()) {
+                        // A key the node's record does not list as a dimension is one of its own
+                        // fields, which state no parameter (`docs/formats/sldprt.md` §2).
+                        let dimension = listed.contains(name.as_str())
+                            || feature.is_none_or(|feature| {
+                                !feature.parameters.contains_key(name.as_str())
+                            });
+                        if dimension && enriched.parameters.contains_key(name.as_str()) {
                             outside.push(Outside {
                                 id: neutral_parameter_id(enriched, ordinal)?,
                                 beneath: under.contains(enriched.id.as_str()),
@@ -1456,8 +1500,8 @@ enum Origin {
     /// The literal and value are a display's rounded number.
     Rounded,
     /// The value is the real of a scalar whose record states no parameter
-    /// class the decoder reads, which shows the display (see
-    /// [`Decoded::unclassed`]).
+    /// class the decoder reads, which shows the display in more than one
+    /// class reading (see [`Decoded::unclassed`]).
     ClassUnread,
 }
 
@@ -2478,3 +2522,6 @@ impl Aliases {
         self.global.get(name)?.as_ref()
     }
 }
+
+#[cfg(test)]
+mod tests;
