@@ -508,3 +508,85 @@ fn a_region_query_that_omits_a_boundary_edge_closes_along_the_curve_its_vertices
     assert_eq!(entities, ["a_right", "a_top", "b_bottom", "b_left"]);
     review::validate(result);
 }
+
+fn plain_picks(response: &mut Value, ids: &[&str], faces: &[&Value]) {
+    let template = selected(response).clone();
+    let queries: Vec<Value> = ids
+        .iter()
+        .zip(faces)
+        .map(|(id, face)| {
+            let mut query = template.clone();
+            query["btType"] = json!("BTMIndividualQuery-138");
+            query["deterministicIds"] = json!([id]);
+            super::projection::replace_query_plain(&mut query, face);
+            query
+        })
+        .collect();
+    response["features"][1]["parameters"][2]["queries"] = Value::Array(queries);
+}
+
+#[test]
+fn plain_picks_of_one_sketch_select_the_regions_the_compressed_pick_selects() {
+    let compressed = changed(|response| {
+        let faces = overlap_faces(response, 0.004);
+        let query = selected(response);
+        query["deterministicIds"] = json!(["first", "second"]);
+        replace_query(query, &json!({"queryType":"UNION","subqueries":faces}));
+    });
+    let plain = changed(|response| {
+        let [first, second] = overlap_faces(response, 0.004);
+        plain_picks(response, &["first", "second"], &[&first, &second]);
+    });
+    let (compressed, plain) = (review::decode(&compressed), review::decode(&plain));
+    assert_region_picks(&plain, &[4, 6]);
+    let profile = |result: &DecodeResult| {
+        review::design_operation(result.ir(), "raised-plate")["value"]["profile"].clone()
+    };
+    assert_eq!(profile(&plain), profile(&compressed));
+    review::validate(plain);
+}
+
+#[test]
+fn plain_picks_that_share_an_id_agree_or_refuse() {
+    let same = changed(|response| {
+        let [first, _] = overlap_faces(response, 0.004);
+        plain_picks(response, &["first", "first"], &[&first, &first]);
+    });
+    let same = review::decode(&same);
+    assert_region_picks(&same, &[4]);
+    review::validate(same);
+
+    let conflicting = changed(|response| {
+        let [first, second] = overlap_faces(response, 0.004);
+        plain_picks(response, &["first", "first"], &[&first, &second]);
+    });
+    let result = review::decode(&conflicting);
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code.to_string() == "onshape/history.not-supported"
+                && loss
+                    .message
+                    .contains("repeats a deterministic id with conflicting boundaries")
+        }),
+        "{:?}",
+        result.report().losses
+    );
+    review::validate(result);
+}
+
+#[test]
+fn plain_picks_of_one_region_under_two_ids_refuse() {
+    let bytes = changed(|response| {
+        let [first, _] = overlap_faces(response, 0.004);
+        plain_picks(response, &["first", "second"], &[&first, &first]);
+    });
+    let result = review::decode(&bytes);
+    assert!(
+        result.report().losses.iter().any(|loss| loss
+            .message
+            .contains("different sketch-region ids describe the same boundary")),
+        "{:?}",
+        result.report().losses
+    );
+    review::validate(result);
+}

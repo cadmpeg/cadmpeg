@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 use super::expression::Dimension;
@@ -173,13 +175,14 @@ fn decode_profile(feature: &Value, key: &str, inputs: &topology::Inputs<'_>) -> 
     if query.iter().any(|q| {
         q.get("queryString")
             .and_then(Value::as_str)
-            .is_some_and(|s| s.contains("qCompressed("))
+            .is_some_and(super::query::is_expression)
     }) {
         return Ok(super::regions::profile(query, inputs)?);
     }
     let [query] = query else {
         return Err("multiple profile queries are not supported yet".into());
     };
+    let query = &region_query(query);
     if query
         .get("deterministicIds")
         .and_then(Value::as_array)
@@ -241,6 +244,49 @@ fn single_region_subset(query: &Value, inputs: &topology::Inputs<'_>) -> Reading
         return Err("the sketch-region subset is unresolved".into());
     }
     Ok(Profile::Sketch(sketch))
+}
+
+/// A plain `BTMIndividualQuery-138` whose string is `qSketchRegion(id + "<sketch>", <flag>)` as the
+/// `BTMIndividualSketchRegionQuery-140` that states the same sketch and flag.
+fn region_query(query: &Value) -> Cow<'_, Value> {
+    let parsed = (query.get("btType").and_then(Value::as_str) == Some("BTMIndividualQuery-138"))
+        .then(|| query.get("queryString").and_then(Value::as_str))
+        .flatten()
+        .and_then(sketch_region_string);
+    let Some((sketch, filter_inner_loops)) = parsed else {
+        return Cow::Borrowed(query);
+    };
+    let mut region = query.clone();
+    region["btType"] = Value::from("BTMIndividualSketchRegionQuery-140");
+    region["featureId"] = Value::from(sketch);
+    region["filterInnerLoops"] = Value::from(filter_inner_loops);
+    Cow::Owned(region)
+}
+
+/// The sketch feature id and the flag of `query = qSketchRegion(id + "<sketch>", <flag>);`.
+fn sketch_region_string(string: &str) -> Option<(String, bool)> {
+    let rest = string.trim().strip_prefix("query")?.trim_start();
+    let rest = rest.strip_prefix('=')?.trim_start();
+    let rest = rest.strip_prefix("qSketchRegion")?.trim_start();
+    let rest = rest.strip_prefix('(')?.trim_start();
+    let rest = rest.strip_prefix("id")?.trim_start();
+    let rest = rest.strip_prefix('+')?.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let (sketch, rest) = rest.split_once('"')?;
+    if sketch.is_empty() || sketch.contains('\\') {
+        return None;
+    }
+    let rest = rest.trim_start().strip_prefix(',')?.trim_start();
+    let (flag, rest) = if let Some(rest) = rest.strip_prefix("true") {
+        (true, rest)
+    } else {
+        (false, rest.strip_prefix("false")?)
+    };
+    let rest = rest.trim_start().strip_prefix(')')?.trim_start();
+    rest.trim_start_matches(';')
+        .trim()
+        .is_empty()
+        .then(|| (sketch.to_owned(), flag))
 }
 
 /// A sketch-region query whose query string selects every region of its sketch. Its
