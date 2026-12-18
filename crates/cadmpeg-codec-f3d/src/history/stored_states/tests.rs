@@ -1504,3 +1504,46 @@ fn a_tail_that_changes_more_than_attributes_is_no_attribute_state_of_the_item() 
     ];
     assert!(!kept_bodies_attribute(&item, &face, named));
 }
+
+/// The answer of [`super::attribute_state`] for `state` and `tail` of the
+/// history `bytes`.
+fn attribute_state_of(bytes: &[u8], state: i64, tail: i64) -> Result<bool, String> {
+    crate::test_support::with_decode_context(|ctx| {
+        super::attribute_state(ctx, &blob(bytes), state, tail).expect("no ceiling")
+    })
+}
+
+#[test]
+fn a_head_that_changes_edges_is_no_attribute_state() {
+    let bytes = CHANGES.history_smbh();
+    let states = super::state_ids(&blob(&bytes)).expect("state headers");
+    let mut ids = states.keys().rev();
+    let (head, before) = (*ids.next().unwrap(), *ids.next().unwrap());
+    assert_eq!(attribute_state_of(&bytes, before, head), Ok(false));
+}
+
+#[test]
+fn a_tail_that_is_not_the_head_does_not_read() {
+    let bytes = CHANGES.history_smbh();
+    let states = super::state_ids(&blob(&bytes)).expect("state headers");
+    let mut ids = states.keys().rev();
+    let (_, tail, before) = (
+        *ids.next().unwrap(),
+        *ids.next().unwrap(),
+        *ids.next().unwrap(),
+    );
+    assert!(attribute_state_of(&bytes, before, tail).is_err());
+}
+
+#[test]
+fn an_item_state_that_the_history_does_not_store_does_not_read() {
+    let bytes = CHANGES.history_smbh();
+    let states = super::state_ids(&blob(&bytes)).expect("state headers");
+    let head = *states.keys().next_back().unwrap();
+    assert!(attribute_state_of(&bytes, head + 100, head).is_err());
+}
+
+#[test]
+fn a_history_that_does_not_decode_does_not_read() {
+    assert!(attribute_state_of(b"no history", 4, 5).is_err());
+}

@@ -100,7 +100,7 @@ fn an_attribute_tail_charges_no_assumed_tail() {
 /// Whether the one state after state 4 of the history of states 2 to
 /// `head` is the attribute state of `operation`, where the stored state
 /// gives `attribute` for state 4 and that state.
-fn tail_of(operation: Option<&FeatureOperation>, head: i64, attribute: bool) -> bool {
+fn tail_of(operation: &FeatureOperation, head: i64, attribute: bool) -> bool {
     let mut asked = false;
     let decided = attribute_tail(
         operation,
@@ -120,13 +120,13 @@ fn tail_of(operation: Option<&FeatureOperation>, head: i64, attribute: bool) -> 
 #[test]
 fn the_attribute_state_of_a_kept_body_is_the_tail_of_its_pattern() {
     for layout in [LINEAR, CIRCULAR, MIRROR] {
-        assert!(tail_of(Some(&pattern(layout)), 5, true), "{layout}");
+        assert!(tail_of(&pattern(layout), 5, true), "{layout}");
     }
 }
 
 #[test]
 fn a_tail_that_the_stored_state_does_not_read_as_an_attribute_state_is_no_attribute_state() {
-    assert!(!tail_of(Some(&pattern(MIRROR)), 5, false));
+    assert!(!tail_of(&pattern(MIRROR), 5, false));
 }
 
 #[test]
@@ -134,16 +134,15 @@ fn a_tail_after_another_item_is_no_attribute_state() {
     let split = operation(
         r#"{"kind": "native", "value": {"kind": "f3d:Split", "native_options": {}, "source_settings": {}}}"#,
     );
-    assert!(!tail_of(Some(&split), 5, true));
+    assert!(!tail_of(&split, 5, true));
     assert!(!tail_of(
-        Some(&pattern(r#"{"kind": "native", "value": "f3d:pattern"}"#)),
+        &pattern(r#"{"kind": "native", "value": "f3d:pattern"}"#),
         5,
         true
     ));
-    assert!(!tail_of(None, 5, true));
 }
 
 #[test]
 fn two_tails_after_a_pattern_are_no_attribute_state() {
-    assert!(!tail_of(Some(&pattern(MIRROR)), 6, true));
+    assert!(!tail_of(&pattern(MIRROR), 6, true));
 }

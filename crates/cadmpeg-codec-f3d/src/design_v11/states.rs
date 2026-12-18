@@ -1202,18 +1202,19 @@ fn one_later(states: &BTreeMap<i64, String>, state: i64) -> Option<i64> {
 
 /// Whether the one state of `states` after `state`, the state of the last
 /// item of a history whose operation is `operation`, is the attribute state
-/// of that item (§3.1 **States of a document.**): `operation` is a linear,
+/// of that item (§3.1, "A linear, circular, or mirror pattern of bodies"):
+/// `operation` is a linear,
 /// circular or mirror pattern of bodies, `states` holds exactly one state
 /// after `state`, and `attribute` says, for `state` and that later state,
 /// whether the boards of the later state change attributes of bodies only,
 /// each a body that the boards of `state` do not insert.
 fn attribute_tail(
-    operation: Option<&FeatureOperation>,
+    operation: &FeatureOperation,
     states: &BTreeMap<i64, String>,
     state: i64,
     attribute: impl FnOnce(i64, i64) -> Result<bool, CodecError>,
 ) -> Result<bool, CodecError> {
-    if !operation.is_some_and(body_pattern) {
+    if !body_pattern(operation) {
         return Ok(false);
     }
     let Some(tail) = one_later(states, state) else {
@@ -1714,13 +1715,16 @@ impl<'r> Reader<'r, '_> {
                 flags.push(false);
                 continue;
             };
-            let operation = self
+            let definition = self
                 .ir
                 .feature_definition_in(feature, configuration)
-                .ok()
-                .map(|definition| &definition.operation);
+                .map_err(|error| {
+                    CodecError::malformed(format_args!(
+                        "F3D feature {feature} has no definition: {error}"
+                    ))
+                })?;
             flags.push(attribute_tail(
-                operation,
+                &definition.operation,
                 &history.states,
                 state,
                 |state, tail| {
