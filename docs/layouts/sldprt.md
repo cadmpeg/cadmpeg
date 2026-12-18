@@ -2543,6 +2543,20 @@ Unstated regions:
 
 - `0..30` (30 B): The handle block's fields before its `-12345` words.
 
+## `box_plane_value_tail`
+
+Spec §Sketch objects · layout: byte offsets · size: 89 B
+
+The bytes a box-form plane writes after the f64 `1` of its frame. No field of the plane states how many values follow, so a decoder that reads the record asserts the count.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 88 | `values` | `f64[11]` | little | spec | eleven f64 values |
+| 88 | 1 | `zero` | `u8` | little | spec | a zero byte before the next object · value `0` |
+
 ## `sketch_dimension_tail_before_8000`
 
 Spec §Sketch objects · layout: byte offsets · size: 10 B
