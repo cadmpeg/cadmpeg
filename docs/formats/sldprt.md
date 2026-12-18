@@ -4569,14 +4569,15 @@ The CAM member names are `ThirdPty/GSSLMachineWorks` and
 
 A CAM member is a class archive. Each class declaration begins with the 6-byte
 declaration prefix: a u16 tag of `0xffff`, a u16 schema, and a u16 name length
-in bytes. The class name follows in ASCII and holds letters, digits, and underscores. The
-schema word is below `0x100`, so a mask word pair that a record body holds is no
-declaration. The schema belongs to the class and to the save that wrote it, so
-the class name selects a record and the schema states only the form the class
-is stored in. A declaration body ends where the
-next declaration begins, and a member declares each class once. Where a member
-declares a class twice, the decoder reads the first declaration and charges
-`cam.class-anchor-assumed`, because the other objects of that class are unread.
+in bytes. The class name follows in ASCII, holds one or more bytes, and holds
+only letters, digits, and underscores. A schema word of `0xffff` is a mask word
+pair, so a record body that holds one holds no declaration. The schema belongs
+to the class and to the save that wrote it, so the class name selects a record
+and the schema states only the form the class is stored in. A declaration body
+ends where the next declaration begins, and a member declares each class once.
+Where a member declares a class twice, the decoder reads the first declaration
+and charges `cam.class-anchor-assumed`, because the other objects of that class
+are unread.
 
 `GSSLCAMWorksPDM` holds a product version and a build stamp and no CAM record.
 Both remain native with `cam.member-unsupported`.
