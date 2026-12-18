@@ -10,13 +10,12 @@ use cadmpeg_core::CodecError;
 
 use super::{
     dimension_companion_keys, dimension_geometry_indices, dimension_parameter_index,
-    sketch_entity_indices, CompanionBounds, DimensionDecodeInputs,
+    sketch_entity_indices, CompanionBounds, DimensionDecodeInputs, NullLocus,
     DIMENSION_PRESENTATION_V3_PAIR_TYPE_GUID, DIMENSION_PRESENTATION_V3_TYPE_GUID,
 };
 use crate::bytes::{lp_ascii_filtered_view, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::design::decode::meta::{
-    asset_settings_registration, decode_types, stream_types_by_class_tag, stream_types_by_entity,
-    AssetSettingsRegistration, ASSET_SETTINGS_TYPE_GUID,
+    decode_types, stream_types_by_class_tag, stream_types_by_entity, ASSET_SETTINGS_TYPE_GUID,
 };
 use crate::design::decode::parameters::PARAMETER_OWNER_TYPE_GUID;
 use crate::design::decode::sketch::SKETCH_CONTAINER_TYPE_GUID;
@@ -57,7 +56,7 @@ struct StreamContext<'a> {
     record_types: HashMap<u64, (&'a str, u32)>,
     /// Type GUID of each class tag.
     class_types: HashMap<u32, &'a str>,
-    asset_settings: AssetSettingsRegistration,
+    null_locus: NullLocus,
     geometry_indices: &'a HashSet<u32>,
     sketch_entities: &'a HashSet<u32>,
     /// Companion record of each owner whose parameter is a dimension.
@@ -95,9 +94,7 @@ impl StreamContext<'_> {
     fn is_null_locus(&self, bytes: &[u8], at: usize) -> bool {
         typed_local_reference(bytes, at).is_some_and(|(target, type_guid)| {
             type_guid.eq_ignore_ascii_case(ASSET_SETTINGS_TYPE_GUID)
-                && (target == 0
-                    || (self.asset_settings == AssetSettingsRegistration::Record(target)
-                        && !self.geometry_indices.contains(&target)))
+                && self.null_locus.names(target, self.geometry_indices)
         })
     }
 
@@ -154,7 +151,7 @@ pub(crate) fn decode_typed_dimension_frames(
                 .into_iter()
                 .map(|(class_tag, design_type)| (class_tag, design_type.type_guid.as_str()))
                 .collect(),
-            asset_settings: asset_settings_registration(scan, &entry.name),
+            null_locus: NullLocus::of_stream(scan, &entry.name),
             geometry_indices: geometry.get(stream).unwrap_or(&no_indices),
             sketch_entities: entities.get(stream).unwrap_or(&no_indices),
             governed_owners: HashMap::new(),
