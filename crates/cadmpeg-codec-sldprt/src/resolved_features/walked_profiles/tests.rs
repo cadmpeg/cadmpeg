@@ -124,3 +124,132 @@ fn walked_revolve_profile_requires_one_named_sketch_and_lane_agreement() {
     bind(&mut rejected, &[lane, other], &conflicting);
     assert!(!rejected[0].features[1].properties.contains_key("Profile"));
 }
+
+#[test]
+fn an_extrusion_takes_the_profile_feature_its_block_holds() {
+    for (class, binds) in [
+        ("moExtrusion_c", true),
+        ("moICE_c", true),
+        ("moCut_c", true),
+        ("moHelix_c", false),
+    ] {
+        let mut sketch = feature(20);
+        sketch.input_class = Some("moProfileFeature_c".into());
+        let mut owner = feature(30);
+        owner.input_class = Some(class.into());
+        let history = FeatureHistory {
+            id: "history".into(),
+            part_name: None,
+            properties: BTreeMap::new(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features: vec![sketch, owner],
+        };
+        let names = history
+            .features
+            .iter()
+            .enumerate()
+            .map(|(i, f)| FeatureInputName {
+                id: format!("name-{i}"),
+                parent: "lane".into(),
+                ordinal: u32::try_from(i).unwrap(),
+                offset: u64::try_from(i * 100).unwrap(),
+                value: f.name.clone(),
+                object_id: ObjectId::from_value(f.source_value().unwrap()),
+            })
+            .collect();
+        let lane = FeatureInputLane {
+            id: "lane".into(),
+            configuration: None,
+            native_payload: Vec::new().into(),
+            classes: Vec::new(),
+            names,
+            scalars: Vec::new(),
+            relation_bindings: Vec::new(),
+            relation_instances: Vec::new(),
+            body_selections: Vec::new(),
+            edge_selections: Vec::new(),
+            surface_selections: Vec::new(),
+            generated_surface_identities: Vec::new(),
+            references: Vec::new(),
+            sketch_entities: Vec::new(),
+        };
+        let mut histories = [history];
+        let inputs = HashMap::from([(
+            "lane".into(),
+            vec![("Feature30".into(), "Feature20".into())],
+        )]);
+        bind(&mut histories, std::slice::from_ref(&lane), &inputs);
+        assert_eq!(
+            histories[0].features[1]
+                .properties
+                .get("Profile")
+                .map(String::as_str),
+            binds.then_some("20"),
+            "{class}"
+        );
+    }
+}
+
+#[test]
+fn an_extrusion_takes_its_block_profile_across_intervening_features() {
+    let mut sketch = feature(20);
+    sketch.input_class = Some("moProfileFeature_c".into());
+    let mut plane = feature(25);
+    plane.input_class = Some("moRefPlane_c".into());
+    let mut other = feature(27);
+    other.input_class = Some("moProfileFeature_c".into());
+    let mut extrusion = feature(30);
+    extrusion.input_class = Some("moExtrusion_c".into());
+    let history = FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![sketch, plane, other, extrusion],
+    };
+    let names = history
+        .features
+        .iter()
+        .enumerate()
+        .map(|(i, f)| FeatureInputName {
+            id: format!("name-{i}"),
+            parent: "lane".into(),
+            ordinal: u32::try_from(i).unwrap(),
+            offset: u64::try_from(i * 100).unwrap(),
+            value: f.name.clone(),
+            object_id: ObjectId::from_value(f.source_value().unwrap()),
+        })
+        .collect();
+    let lane = FeatureInputLane {
+        id: "lane".into(),
+        configuration: None,
+        native_payload: Vec::new().into(),
+        classes: Vec::new(),
+        names,
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    };
+    let mut histories = [history];
+    let inputs = HashMap::from([(
+        "lane".into(),
+        vec![("Feature30".into(), "Feature20".into())],
+    )]);
+    bind(&mut histories, std::slice::from_ref(&lane), &inputs);
+    assert_eq!(
+        histories[0].features[3]
+            .properties
+            .get("Profile")
+            .map(String::as_str),
+        Some("20")
+    );
+    assert!(!histories[0].features[2].properties.contains_key("Profile"));
+}

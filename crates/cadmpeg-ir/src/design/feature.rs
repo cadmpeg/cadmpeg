@@ -24,7 +24,8 @@ use super::ops::body::{
 };
 use super::ops::datum::Datum;
 use super::ops::dressup::{
-    Chamfer, Decal, Dome, Draft, Emboss, Fillet, Hole, Offset, ShellFeature, Thicken, Thread,
+    Chamfer, Decal, Dome, Draft, Emboss, EmbossEffect, Fillet, Hole, Offset, OffsetResult,
+    ShellFeature, Thicken, Thread,
 };
 use super::ops::shared::Joint;
 use super::ops::sheet_metal::SheetMetal;
@@ -33,7 +34,7 @@ use super::ops::surface::{
     UnsewFaces,
 };
 use super::ops::swept::{Extrude, HelicalSweep, Loft, Primitive, Revolve, Rib, Sweep};
-use super::options::NativeOptions;
+use super::options::{Boolean, NativeOptions};
 use super::selection::{DefinitionRef, SetSelection};
 use crate::design::ids::FeatureId;
 use crate::design::ids::SpreadsheetId;
@@ -682,3 +683,68 @@ cadmpeg_core::named_optional_field!(deserialize_state<T>, T, "state");
 cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");
 cadmpeg_core::named_optional_field!(deserialize_transform<T>, T, "transform");
 cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");
+
+/// The `Boolean` field of an operation's result.
+pub(crate) enum BooleanField<'a> {
+    /// The operation's result has no `Boolean`.
+    Absent,
+    /// The operation leaves its `Boolean` unstated.
+    Unstated,
+    /// The stated `Boolean`.
+    Stated(&'a Boolean),
+}
+
+impl<'a> From<Option<&'a Boolean>> for BooleanField<'a> {
+    fn from(boolean: Option<&'a Boolean>) -> Self {
+        boolean.map_or(Self::Unstated, Self::Stated)
+    }
+}
+
+/// The `Boolean` field of `operation`'s result.
+pub(crate) fn boolean_field(operation: &FeatureOperation) -> BooleanField<'_> {
+    match operation {
+        FeatureOperation::Extrude(op) => op.output.boolean.as_ref().into(),
+        FeatureOperation::Revolve(op) => op.output.boolean.as_ref().into(),
+        FeatureOperation::Sweep(op) => op.output.boolean.as_ref().into(),
+        FeatureOperation::HelicalSweep(op) => op.output.boolean.as_ref().into(),
+        FeatureOperation::Primitive(op) => op.output.boolean.as_ref().into(),
+        FeatureOperation::Loft(op) => op.output.boolean.as_ref().into(),
+        FeatureOperation::ImplicitSweep(op) => op.output.boolean.as_ref().into(),
+        FeatureOperation::Rib(op) => op.boolean.as_ref().into(),
+        FeatureOperation::Thicken(op) => op.boolean.as_ref().into(),
+        FeatureOperation::BoundaryFill(op) => op.boolean.as_ref().into(),
+        FeatureOperation::Patch(op) => op.output.boolean.as_ref().into(),
+        FeatureOperation::Knit(op) => op.output.boolean.as_ref().into(),
+        FeatureOperation::Extend(op) => op
+            .output
+            .as_ref()
+            .and_then(|output| output.boolean.as_ref())
+            .into(),
+        FeatureOperation::Offset(op) => match &op.result {
+            OffsetResult::Copy(output) => output.boolean.as_ref().into(),
+            OffsetResult::Move {} => BooleanField::Absent,
+        },
+        _ => BooleanField::Absent,
+    }
+}
+
+/// Whether `operation` builds a tool body that it combines with the state
+/// it enters (§5.4): one that states `Boolean::Apply`, a `Hole`, or an
+/// `Emboss` whose effect is not `Scribe`. `None` where the operation is
+/// `Unresolved` or `Native`, or states no Boolean or effect.
+pub fn builds_tool_body(operation: &FeatureOperation) -> Option<bool> {
+    match operation {
+        FeatureOperation::Unresolved { .. } | FeatureOperation::Native { .. } => None,
+        FeatureOperation::Hole(_) => Some(true),
+        FeatureOperation::Emboss(op) => match op.effect {
+            EmbossEffect::Emboss { .. } | EmbossEffect::Engrave { .. } => Some(true),
+            EmbossEffect::Scribe => Some(false),
+            EmbossEffect::Native(_) => None,
+        },
+        _ => match boolean_field(operation) {
+            BooleanField::Absent => Some(false),
+            BooleanField::Unstated => None,
+            BooleanField::Stated(boolean) => Some(matches!(boolean, Boolean::Apply { .. })),
+        },
+    }
+}

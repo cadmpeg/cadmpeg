@@ -1319,6 +1319,35 @@ fn fixture_fin(stream: &[u8]) -> usize {
 }
 
 #[test]
+fn a_missing_next_loop_leaves_the_chain_unresolved_and_the_prefix_readable() {
+    let stream = topology_partition_stream();
+    let graph = Graph::parse(&stream, &FixtureLayout);
+    let rings = graph
+        .face_loop_rings(4)
+        .expect("the fixture chain resolves");
+    let mut cut = stream;
+    let loop_ = cut
+        .windows(4)
+        .position(|window| window == [0, 15, 0, 5])
+        .expect("loop record");
+    put_ref(&mut cut, loop_ + 14, 99);
+    let graph = Graph::parse(&cut, &FixtureLayout);
+    assert_eq!(
+        graph.face_loop_rings(4),
+        Err(FaceLoopFailure::InvalidLoopChain { loop_xmt: 99 })
+    );
+    assert_eq!(
+        graph.face_loop_rings_before(
+            4,
+            99,
+            &std::collections::BTreeSet::new(),
+            UnpairedFinLink::Refused
+        ),
+        Ok(rings)
+    );
+}
+
+#[test]
 fn an_isolated_fin_closes_its_loop_ring() {
     let mut stream = topology_partition_stream();
     let fin = fixture_fin(&stream);

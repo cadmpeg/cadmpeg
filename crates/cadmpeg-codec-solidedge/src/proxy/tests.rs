@@ -54,6 +54,12 @@ fn a_proxy_without_a_geometry_class_identifier_is_not_an_edge() {
 }
 
 #[test]
+fn a_proxy_that_ends_inside_its_edge_record_is_not_an_edge() {
+    let bytes = proxy(559, [0.010, 0.020, 0.030], [0.0, 1.0, 0.0], 0.040);
+    assert_eq!(edge_line(&bytes[..177]), None);
+}
+
+#[test]
 fn a_vertex_proxy_reads_its_point_in_millimetres() {
     let mut bytes = vec![0_u8; 40];
     bytes[6..16].copy_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02]);
@@ -77,4 +83,34 @@ fn a_direction_that_is_not_a_unit_vector_is_not_an_edge() {
 fn a_zero_length_is_not_an_edge() {
     let bytes = proxy(559, [0.0; 3], [1.0, 0.0, 0.0], 0.0);
     assert_eq!(edge_line(&bytes), None::<EdgeLine>);
+}
+
+/// A proxy of `len` bytes whose geometry record starts at `len` - 439.
+fn tailed_proxy(len: usize, start: [f64; 3], direction: [f64; 3], length: f64) -> Vec<u8> {
+    let tail = [0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02];
+    let mut bytes = vec![0_u8; len];
+    let base = len - 438;
+    bytes[base - 11..base - 1].copy_from_slice(&tail);
+    bytes[base - 1] = 3;
+    let mut put = |at: usize, values: &[f64]| {
+        for (index, value) in values.iter().enumerate() {
+            let start = at + index * 8;
+            bytes[start..start + 8].copy_from_slice(&value.to_le_bytes());
+        }
+    };
+    put(base, &start);
+    put(base + 24, &direction);
+    put(base + 56, &[length]);
+    bytes
+}
+
+#[test]
+fn proxies_of_563_and_575_bytes_read_by_their_geometry_record() {
+    for len in [563, 575] {
+        let bytes = tailed_proxy(len, [0.010, 0.020, 0.030], [-1.0, 0.0, 0.0], 0.040);
+        let line = edge_line(&bytes).unwrap();
+        assert!((line.start.y - 20.0).abs() <= EPS_MM);
+        assert!((line.direction.x + 1.0).abs() <= EPS_MM);
+        assert!((line.length - 40.0).abs() <= EPS_MM);
+    }
 }
