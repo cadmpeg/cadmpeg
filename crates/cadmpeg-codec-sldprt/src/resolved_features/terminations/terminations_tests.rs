@@ -1960,6 +1960,7 @@ fn sweep_section_enrichment_retains_the_general_curve_carrier() {
 mod combine_projection;
 mod depth_dimension_travel;
 mod end_spec_reversal;
+mod held_profile;
 mod route_limits;
 mod surface_sweep_projection;
 mod sweep_operands;
