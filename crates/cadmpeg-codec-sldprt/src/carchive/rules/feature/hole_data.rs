@@ -4,12 +4,19 @@
 use crate::carchive::reader::{bad, Reader, Res};
 use crate::layout::{
     hole_instance_tail as instance_tail, hole_wizard_catalog_tail as tail,
-    hole_wizard_data_header as header, hole_wizard_face_form_lead as face_lead,
-    hole_wizard_second_data_form as second,
+    hole_wizard_catalog_tail_short as short_tail, hole_wizard_data_header as header,
+    hole_wizard_face_form_lead as face_lead, hole_wizard_second_data_form as second,
 };
 
-const CATALOG_CELL_OFFSET: usize = tail::SENTINEL + std::mem::size_of::<u32>();
+const CATALOG_CELL_OFFSET: usize = short_tail::LEN;
 const CATALOG_CELL_LEN: usize = tail::LEN - CATALOG_CELL_OFFSET;
+
+/// The layout assumption a catalogue prefix that ends at its sentinel records.
+pub(super) const SHORT_PREFIX_ASSUMED: &str =
+    "hole catalogue: assume the eight native bytes are absent where no CString follows the sentinel";
+
+/// The `swVersion` below which a catalogue prefix can end at its sentinel.
+const SHORT_PREFIX_BELOW: u32 = 10000;
 
 /// Reads the face form of a data record in place of the data header, when a little-endian u32
 /// `0` or `1` and a `moSingleFaceRef_w` object stand at the reader: the u32, the face reference and
@@ -63,6 +70,31 @@ pub(super) fn read_catalog_words(reader: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
+/// Steps past a catalogue prefix that ends at its sentinel, in a file below [`SHORT_PREFIX_BELOW`]:
+/// the eight native bytes are absent when a declared or class-tagged object, or the end of the
+/// stream, follows the sentinel and a Unicode `CString` does not stand eight bytes after it. The
+/// form is decided from the bytes of the object that follows the sentinel, so the reader reports
+/// it as a layout assumption ([`SHORT_PREFIX_ASSUMED`]). Returns whether the short prefix stood at
+/// the reader.
+pub(super) fn take_short_catalog_prefix(reader: &mut Reader<'_>) -> bool {
+    let version = super::ver_or(reader, 0);
+    let at = reader.p;
+    let ends = version != 0
+        && version < SHORT_PREFIX_BELOW
+        && reader.pu32(at + short_tail::FIRST_ONE) == Ok(short_tail::FIRST_ONE_VALUE)
+        && reader.pu32(at + short_tail::SECOND_ONE) == Ok(short_tail::SECOND_ONE_VALUE)
+        && reader.pu32(at + short_tail::SENTINEL) == Ok(short_tail::SENTINEL_VALUE)
+        && (at + short_tail::LEN == reader.len() || super::objat(reader, at + short_tail::LEN))
+        && !reader.eq(at + tail::LEN, &[0xff, 0xfe, 0xff]);
+    if ends {
+        reader
+            .layout_assumptions
+            .push(SHORT_PREFIX_ASSUMED.to_owned());
+        reader.skip(short_tail::LEN);
+    }
+    ends
+}
+
 pub(super) fn read_catalog_tail(reader: &mut Reader<'_>) -> Res<[u8; CATALOG_CELL_LEN]> {
     let start = reader.p;
     if reader.pu32(start + tail::FIRST_ONE)? != tail::FIRST_ONE_VALUE
@@ -82,6 +114,18 @@ pub(super) fn read_catalog_tail(reader: &mut Reader<'_>) -> Res<[u8; CATALOG_CEL
 /// The bytes that end a record after its f64: little-endian u32 `1` and eight zero bytes.
 const RECORD_END: [u8; 12] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
+/// Reads the zero bytes that end a Hole Wizard record, up to the next declared or class-tagged
+/// object or the end of the stream.
+pub(super) fn read_zero_suffix(reader: &mut Reader<'_>, what: &str) -> Res<()> {
+    while reader.p < reader.len() && !super::objat(reader, reader.p) {
+        if reader.byte(reader.p)? != 0 {
+            return Err(bad(what));
+        }
+        reader.skip(1);
+    }
+    Ok(())
+}
+
 /// The most bytes of `0` and `1` that end a record where it writes no [`RECORD_END`] word.
 const RECORD_END_LEAD: usize = 64;
 
@@ -99,8 +143,7 @@ fn record_end_object(reader: &Reader<'_>) -> Option<usize> {
 }
 
 /// Reads the end of a record after its f64: [`RECORD_END`], or, where the record writes no u32 `1`,
-/// bytes of `0` and `1`, then zero bytes up to the next declared or class-tagged object or the end
-/// of the stream.
+/// bytes of `0` and `1`, then its zero-byte suffix.
 pub(super) fn read_record_end(reader: &mut Reader<'_>) -> Res<()> {
     if reader.eq(reader.p, &RECORD_END) {
         reader.skip(RECORD_END.len());
@@ -116,13 +159,7 @@ pub(super) fn read_record_end(reader: &mut Reader<'_>) -> Res<()> {
     } else {
         return Err(bad(format!("hole record end at +{}", reader.p)));
     }
-    while reader.p < reader.len() && !super::objat(reader, reader.p) {
-        if reader.byte(reader.p)? != 0 {
-            return Err(bad("hole suffix"));
-        }
-        reader.skip(1);
-    }
-    Ok(())
+    read_zero_suffix(reader, "hole suffix")
 }
 
 #[cfg(test)]

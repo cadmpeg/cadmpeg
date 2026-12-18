@@ -6594,6 +6594,16 @@ fn planetrailer(reader: &mut Reader<'_>, short: bool) -> Res<()> {
                 return Ok(());
             }
         }
+        if closing_back_reference_ends_stream(reader) {
+            reader.layout_assumptions.push(
+                "plane trailer: assume the closing back-reference ends the stream".to_owned(),
+            );
+            reader.ptr(None)?;
+            if reader.zeros(reader.p, 4) && reader.p + 4 == reader.len() {
+                reader.skip(4);
+            }
+            return Ok(());
+        }
     }
     if !nok && count + mask != 0 && objat(reader, reader.p) {
         return Ok(());
@@ -6608,6 +6618,15 @@ fn planetrailer(reader: &mut Reader<'_>, short: bool) -> Res<()> {
         return Ok(());
     }
     reader.expect_zeros(if nok { 2 } else { 4 }, "plane trailer zero")
+}
+
+/// Whether the closing back-reference of a plane trailer whose hop lists are empty ends the
+/// stream: it is the last two bytes, or the four zero bytes a stream can write after its last
+/// object follow it (open item EV-24). The caller reports the reading as a layout assumption.
+fn closing_back_reference_ends_stream(r: &Reader<'_>) -> bool {
+    r.pu16(r.p)
+        .is_ok_and(|w| w != 0 && w & 0x8000 == 0 && w != 0x7fff)
+        && (r.p + 2 == r.len() || (r.zeros(r.p + 2, 4) && r.p + 6 == r.len()))
 }
 
 /// `moSketchRegion_c` (`region`).

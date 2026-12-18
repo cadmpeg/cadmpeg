@@ -66,6 +66,21 @@ Parsed by:
 | 8 | 4 | `sentinel` | `u32` | little | spec | u32 `0xffffffff` · value `4294967295` |
 | 12 | 8 | `native_cell` | `bytes[8]` | n/a | spec | eight native bytes |
 
+## `hole_wizard_catalog_tail_short`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 12 B
+
+The same prefix where the eight native bytes are absent, below `swVersion` 10000. The next object or the end of the stream follows it at once.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/hole_data.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `first_one` | `u32` | little | spec | little-endian u32 `1`, u32 `1` · value `1` |
+| 4 | 4 | `second_one` | `u32` | little | spec | little-endian u32 `1`, u32 `1` · value `1` |
+| 8 | 4 | `sentinel` | `u32` | little | spec | u32 `0xffffffff` · value `4294967295` |
+
 ## `feature_input_shifted_scalar_trailer`
 
 Spec §2 · layout: byte offsets · size: 35 B

@@ -177,6 +177,40 @@ anchor = "eight native bytes"
 endianness = "n/a"
 
 [[record]]
+name = "hole_wizard_catalog_tail_short"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/hole_data.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "little-endian u32 `1`, u32 `1` and u32 `0xffffffff`"
+size = 12
+endianness = "little"
+note = "The same prefix where the eight native bytes are absent, below `swVersion` 10000. The next object or the end of the stream follows it at once."
+
+[[record.field]]
+name = "first_one"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "little-endian u32 `1`, u32 `1`"
+value = 1
+
+[[record.field]]
+name = "second_one"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "little-endian u32 `1`, u32 `1`"
+value = 1
+
+[[record.field]]
+name = "sentinel"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "u32 `0xffffffff`"
+value = 4294967295
+
+[[record]]
 name = "feature_input_shifted_scalar_trailer"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/relation_records.rs"
 kind = "byte"
