@@ -2847,11 +2847,17 @@ fn constraint_reference_plane_frame(
         | "moConstraintPerpPlnTanOneCylinderRefplaneData_c"
         | "moFixedRefPlnData_c" => {
             let frame = payload.get(body..body + fixed_plane::LEN)?;
-            if class_name == "moFixedRefPlnData_c" {
-                fixed_reference_plane_frame(frame)
-                    .or_else(|| repeated_normal_reference_plane_frame(frame))
-            } else {
-                fixed_reference_plane_frame(frame)
+            match class_name {
+                "moFixedRefPlnData_c" => fixed_reference_plane_frame(frame)
+                    .or_else(|| repeated_normal_reference_plane_frame(frame)),
+                "moConstraintCoincLineParallelPlaneRefplaneData_c" => {
+                    fixed_reference_plane_frame(frame).or_else(|| {
+                        minimal_reference_plane_frame(
+                            payload.get(body..body + MINIMAL_REFERENCE_PLANE_FRAME_LEN)?,
+                        )
+                    })
+                }
+                _ => fixed_reference_plane_frame(frame),
             }
         }
         "moDefaultRefPlnData_c" | "moConstraintPrllPlnTanOneCylinderRefplaneData_c" => {
