@@ -391,7 +391,6 @@ fn a_placeholder_with_held_record_geometry_charges_the_losses_held_with_it() {
                 center: Some(64),
                 construction: Some(false),
                 outside_profile: false,
-                index_basis_loss: None,
             },
             |offset| (offset == 64).then(|| "stored-center".to_owned()),
             vec![SldprtLossCode::SketchArcRecordOffChord.note("off chord")],
@@ -433,7 +432,6 @@ fn a_placeholder_with_held_record_geometry_takes_it_without_a_loss() {
                 center: None,
                 construction: Some(true),
                 outside_profile: false,
-                index_basis_loss: None,
             },
             |_| None,
             Vec::new(),
@@ -472,7 +470,6 @@ fn a_placeholder_with_held_state_zero_record_geometry_is_outside_the_profile() {
                 center: None,
                 construction: Some(false),
                 outside_profile: true,
-                index_basis_loss: None,
             },
             |_| None,
             Vec::new(),
@@ -958,7 +955,7 @@ fn a_skipped_marker_whose_record_then_gives_no_entity_is_named() {
 }
 
 #[test]
-fn geometry_locus_arc_projection_reports_its_point_record_index_basis() {
+fn geometry_locus_arc_projection_charges_no_point_record_index_basis() {
     for end in [1u16, 2] {
         let (mut payload, points, arc) = sensed_arc_sketch();
         let offset = usize::try_from(arc).unwrap();
@@ -1002,7 +999,7 @@ fn geometry_locus_arc_projection_reports_its_point_record_index_basis() {
                     |loss| loss.code == SldprtLossCode::SketchPointRecordIndexBasisAssumed.kind()
                 )
                 .count(),
-            1
+            0
         );
     }
 }
@@ -1292,7 +1289,6 @@ fn a_spline_record_that_reads_replaces_the_line_between_its_ends() {
             center: None,
             construction: Some(false),
             outside_profile: false,
-            index_basis_loss: None,
         };
         let spline =
             HeldListedEntity::new(record, |offset| Some(format!("point-{offset}")), Vec::new());

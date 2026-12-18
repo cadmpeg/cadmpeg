@@ -976,7 +976,6 @@ fn a_marker_reading_with_a_held_arc_handle_repeats_the_other_lanes_reading() {
                 center: None,
                 construction: Some(false),
                 outside_profile: false,
-                index_basis_loss: None,
             },
             |_| None,
             Vec::new(),

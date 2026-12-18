@@ -1411,11 +1411,6 @@ pub(crate) struct HeldMarkerGeometry {
     /// Each feature's marker sketch that stays unbound beside the stream
     /// circle bound to the feature.
     unbound_readings: Vec<UnboundMarkerReading>,
-    /// The `sketch.point-record-index-basis-assumed` loss of each entity
-    /// that takes the geometry of a curve record on locus `05 00 01 00`,
-    /// with that geometry: the entity charges it when it keeps the geometry.
-    index_basis_assumptions:
-        HashMap<SketchEntityId, (SketchGeometry, cadmpeg_ir::report::loss::LossNote)>,
     /// The entities of the kept marker sketches read from a curve record of
     /// state `0`.
     outside_profile: HashSet<SketchEntityId>,
@@ -1479,7 +1474,6 @@ pub(crate) fn finalize_unread_marker_entities(
         finalized,
         unread_admitted,
         unbound_readings,
-        mut index_basis_assumptions,
         mut outside_profile,
     } = held;
     sketch_entities.extend(handles);
@@ -1540,11 +1534,6 @@ pub(crate) fn finalize_unread_marker_entities(
             SketchGeometry::native(cadmpeg_core::nonblank_literal!("sldprt:{role}-handle"));
     }
     for entity in sketch_entities.iter_mut() {
-        if let Some((geometry, loss)) = index_basis_assumptions.remove(entity.id()) {
-            if geometry == entity.geometry {
-                losses.push(loss);
-            }
-        }
         let SketchGeometryDefinition::Line { start, end } = *entity.geometry.definition() else {
             continue;
         };
@@ -2406,7 +2395,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             let mut held = Vec::new();
             let mut chord_conflicts = Vec::new();
             let mut listed_elsewhere = Vec::new();
-            let mut index_basis_assumptions = Vec::new();
             let mut listed_entities = HashMap::new();
             let mut outside_profile = HashSet::new();
             let mut unread_admitted = Vec::new();
@@ -3128,7 +3116,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                     Some(bit),
                                 )
                             });
-                            let mut charges = Vec::from_iter(read.index_basis_loss.clone());
+                            let mut charges = Vec::new();
                             if off_chord {
                                 charges.push(
                                     crate::loss::SldprtLossCode::SketchArcRecordOffChord.note(format!(
@@ -3252,13 +3240,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                 .and_then(|exact| exact.known_tags(&lane.id)),
                         )
                     });
-                    if let Some(loss) = listed
-                        .as_ref()
-                        .and_then(|listed| listed.index_basis_loss.clone())
-                    {
-                        index_basis_assumptions
-                            .push((entity.id().clone(), (entity.geometry.clone(), loss)));
-                    }
                     if let Some(listed) = &listed {
                         if listed.outside_profile {
                             outside_profile.insert(entity.id().clone());
@@ -3332,10 +3313,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     .with_center_ref(center_ref);
                 if listed.outside_profile {
                     outside_profile.insert(entity.id().clone());
-                }
-                if let Some(loss) = listed.index_basis_loss {
-                    index_basis_assumptions
-                        .push((entity.id().clone(), (entity.geometry.clone(), loss)));
                 }
                 listed_entities.insert(
                     entity.id().clone(),
@@ -3730,9 +3707,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     .into_iter()
                     .map(|(marker, read)| ((sketch_id.clone(), marker), read)),
             );
-            held_geometry
-                .index_basis_assumptions
-                .extend(index_basis_assumptions);
             held_geometry.chord_conflicts.extend(
                 chord_conflicts
                     .into_iter()

@@ -605,11 +605,11 @@ fn an_identifier_trailer_path_line_reads_its_point_record_positions() {
     }
 }
 
-/// Open item EV-27: what the indices of a curve record on locus
-/// `05 00 01 00` select is not established, so a planar path that reads
-/// them by point-record position states that reading.
+/// `docs/formats/sldprt.md` §2.3: the entity list of a planar sketch confirms
+/// that the indices of a curve record on locus `05 00 01 00` are point-record
+/// positions, so a planar path that reads them so charges nothing.
 #[test]
-fn a_planar_path_arc_on_the_geometry_locus_charges_the_index_basis_assumption() {
+fn a_planar_path_arc_on_the_geometry_locus_charges_nothing() {
     let mut input = input(false, false);
     set(
         &mut input,
@@ -619,7 +619,7 @@ fn a_planar_path_arc_on_the_geometry_locus_charges_the_index_basis_assumption() 
     );
     let losses = apply(&mut input);
     assert_eq!(input.entities.len(), 3);
-    assert!(charged(
+    assert!(!charged(
         &losses,
         SldprtLossCode::SketchPointRecordIndexBasisAssumed
     ));

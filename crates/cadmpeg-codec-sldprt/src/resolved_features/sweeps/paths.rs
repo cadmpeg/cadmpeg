@@ -197,10 +197,7 @@ pub(super) fn planar(
             &|[u, v]| Some(Point2::new(u * 1000.0, v * 1000.0)),
             classes,
         )?;
-        let assumed = entity
-            .index_basis_loss
-            .is_some()
-            .then_some(Assumption::IndexBasis);
+        let assumed = None;
         let geometry = entity.geometry;
         if matches!(geometry.definition(), SketchGeometryDefinition::Line { start, end } if start == end)
         {
