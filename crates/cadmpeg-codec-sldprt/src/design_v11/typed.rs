@@ -688,11 +688,12 @@ pub(super) fn state_construction(entities: &[SketchEntityId]) -> Option<LossNote
     )
 }
 
-/// One note naming each circle built from a dimension record that the
-/// design leaves out or states construction, and that states a curve of its
-/// own, with what its sketch and the solid say of it and, for a circle left
-/// out on a stored curve, the dimensions that name that curve (open item
-/// DI-83).
+/// One note naming each circle built from a dimension record whose value the
+/// design does not keep, with what its sketch and the solid say of it and, for
+/// a circle left out on a stored curve, the dimensions that name that curve
+/// (open item DI-83). The design keeps the value of a circle that exactly one
+/// stored circle or arc of its sketch states, where every relation naming the
+/// circle names that curve instead.
 fn dimension_circles(circles: &[DimensionCircle]) -> Option<LossNote> {
     let circles = circles
         .iter()
@@ -702,8 +703,8 @@ fn dimension_circles(circles: &[DimensionCircle]) -> Option<LossNote> {
         return None;
     }
     Some(SldprtLossCode::DesignSketchDimensionCircle.note(format!(
-        "{} sketch circles the decoder built from a dimension record are left out of the \
-         design or construction (DI-83): {}",
+        "{} sketch circles the decoder built from a dimension record state a value that the \
+         design does not keep (DI-83): {}",
         circles.len(),
         listed(circles.into_iter().map(DimensionCircle::text)),
     )))

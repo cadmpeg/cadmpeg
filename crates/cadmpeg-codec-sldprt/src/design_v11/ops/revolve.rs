@@ -92,8 +92,9 @@ impl Losses {
         let derived = axis_lines(
             SldprtLossCode::DesignRevolveAxisDerived,
             "state, as their axis, a line of their profile sketch that lies on the axis the \
-             decoder derived from the sketch's origin, the profile's points or the solid's \
-             surfaces; the sketch's markers mark no construction line as the axis",
+             decoder derived from the sketch's origin, a principal axis of the sketch, the \
+             profile's points or the solid's surfaces; the sketch's markers mark no construction \
+             line as the axis",
             &self.derived,
         );
         let differs = profile_differs(
@@ -351,12 +352,13 @@ impl<'a> Reader<'a> {
     /// `Coincident` pick of the line of `sketch` that lies on it. The pick is
     /// the line that `line` names by its position among the line records of
     /// `sketch` where that line lies on the axis. Otherwise it is the one line
-    /// whose ends are the ends of the segment `line` states, else a
+    /// whose ends are the ends of the segment `line` states, else the line
+    /// whose ends are the ends of the chord `derived_chord`, else a
     /// construction line before a profile line. A derived axis is stated only
     /// where such a line lies on it, and no axis is stated outside the plane
-    /// of `sketch`. A derived axis whose chord `derived_chord` states is the
-    /// axis of the sketch's selected construction line, and a pick of that
-    /// line states no assumption.
+    /// of `sketch`. A chord states the axis of the construction line that the
+    /// sketch's markers mark as selected, so a derived axis that comes with a
+    /// chord `derived_chord` charges no assumption.
     fn axis(
         &mut self,
         axis: Option<&AxisValue>,
@@ -384,7 +386,8 @@ impl<'a> Reader<'a> {
         let mut spanning = lines.iter().filter(|&on| spans(on));
         let first_spanning = spanning.next();
         let sole_spanning = first_spanning.filter(|_| spanning.next().is_none());
-        let picked = read.or(first_spanning).or(lines.first());
+        let chord = derived_chord.and_then(|chord| lines.iter().find(|on| on.spans(chord)));
+        let picked = read.or(first_spanning).or(chord).or(lines.first());
         let pick = (
             self.feature.id.clone(),
             self.feature.name.clone(),
@@ -398,11 +401,7 @@ impl<'a> Reader<'a> {
             (Some(_), _, _) => Some(&mut revolves.off_segment),
             (None, Some(_), Some(_)) => Some(&mut revolves.disagrees),
             (None, None, Some(_)) if sole_spanning.is_some() => None,
-            (None, None, Some(picked))
-                if derived_chord.is_some_and(|chord| picked.spans(chord)) =>
-            {
-                None
-            }
+            (None, None, Some(_)) if derived_chord.is_some() => None,
             (None, None, Some(_)) if stored => Some(&mut revolves.inferred),
             (None, None, Some(_)) => Some(&mut revolves.derived),
         };
