@@ -12,7 +12,8 @@ use crate::layout::file_moniker;
 use crate::test_support::{
     assembly_document, assembly_document_unprefixed, assembly_document_with_structure,
     assembly_document_with_table, assembly_document_with_visibility, break_stream, link_stream,
-    mirror_document, structure_stream, visibility_stream, MirrorSpec, OccurrenceSpec, SiteSpec,
+    mirror_document, structure_entry, structure_items, structure_node, structure_stream,
+    visibility_stream, MirrorSpec, OccurrenceSpec, SiteSpec,
 };
 use crate::SolidEdgeCodec;
 
@@ -330,6 +331,50 @@ fn structure_list_states_shown_hidden_and_suppressed() {
 }
 
 #[test]
+fn structure_list_reads_nodes_and_property_lists() {
+    // Occurrence 20 is a node of a subassembly with an entry that carries a
+    // property list and a nested node; occurrence 22 is an entry that carries one.
+    let node = structure_node(
+        20,
+        None,
+        &[
+            structure_entry(SHOWN, 7, Some(7)),
+            structure_node(9, Some(3), &[structure_entry(SHOWN, 7, Some(2))]),
+        ],
+    );
+    let stream = structure_items(&[node, structure_entry(HIDDEN, 22, Some(5))]);
+    let result = pair(Some(stream));
+    let [first, second] = occurrences(&result) else {
+        panic!("two occurrences")
+    };
+    // A node states no flags, so it states no display state.
+    assert_eq!((first.suppressed, first.visible), (Some(false), None));
+    assert_eq!(
+        (second.suppressed, second.visible),
+        (Some(false), Some(false))
+    );
+    assert_eq!(count(&result, "assembly.visibility-unread"), 0);
+}
+
+#[test]
+fn structure_list_with_a_truncated_node_states_nothing() {
+    let node = structure_node(20, None, &[structure_entry(SHOWN, 7, Some(7))]);
+    let mut stream = structure_items(&[node, structure_entry(SHOWN, 22, None)]);
+    stream.truncate(stream.len() - 30);
+    let result = pair(Some(stream));
+    for occurrence in occurrences(&result) {
+        assert_eq!(occurrence.suppressed, None);
+    }
+    assert_eq!(count(&result, "assembly.visibility-unread"), 1);
+    // A member count the stream cannot hold is not read.
+    let mut huge = structure_items(&[structure_node(20, None, &[])]);
+    let at = huge.len() - 4;
+    huge[at..].copy_from_slice(&u32::MAX.to_le_bytes());
+    let result = pair(Some(huge));
+    assert_eq!(count(&result, "assembly.visibility-unread"), 1);
+}
+
+#[test]
 fn structure_list_of_the_wrong_length_states_nothing() {
     let mut stream = structure_stream(&[(SHOWN, 20), (SHOWN, 22)]);
     stream.pop();
@@ -507,6 +552,29 @@ fn a_path_count_past_the_stream_reads_no_path() {
     bytes[base + file_moniker_extension::SIZE..][..4].copy_from_slice(&(count + 6).to_le_bytes());
     bytes[base + file_moniker_extension::PATH_BYTES..][..4].copy_from_slice(&count.to_le_bytes());
     assert!(super::unicode_path(&bytes, 0).is_none());
+}
+
+#[test]
+fn mirrored_occurrences_keep_proper_placements_about_each_axis() {
+    let rotations = [
+        [-0.6, 0.8, 0.0, 0.8, 0.6, 0.0, 0.0, 0.0, -1.0],
+        [0.6, -0.8, 0.0, -0.8, -0.6, 0.0, 0.0, 0.0, -1.0],
+        [0.6, 0.8, 0.0, -0.8, 0.6, 0.0, 0.0, 0.0, 1.0],
+    ];
+    let expected = [[-4.2, 11.6, 4.0], [4.2, -11.6, 4.0], [4.2, 11.6, -4.0]];
+    for (axis, rotation) in rotations.into_iter().enumerate() {
+        let result = single(|spec| {
+            spec.rotation = rotation;
+            spec.translation = [0.004, 0.008, 0.009];
+            spec.translation[axis] = -spec.translation[axis];
+        });
+        let [occurrence] = occurrences(&result) else {
+            panic!("one occurrence")
+        };
+        assert!(near(place(occurrence, [3.0, 2.0, 5.0]), expected[axis]));
+        assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
+        assert_eq!(path(&result, occurrence), Some(ABSOLUTE));
+    }
 }
 
 #[test]
