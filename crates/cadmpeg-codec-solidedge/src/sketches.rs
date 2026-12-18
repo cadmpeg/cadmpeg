@@ -63,6 +63,7 @@ pub(crate) const PROFILE_AFTER_NAME_SHORT: usize = hole_slots::PROFILE;
 pub(crate) struct SweepProfiles {
     pub(crate) traces: Vec<u32>,
     pub(crate) sections: Vec<u32>,
+    pub(crate) end: usize,
 }
 
 /// The entries of the list whose header starts at `at`, and the offset after
@@ -95,8 +96,12 @@ fn sweep_list(bytes: &[u8], at: usize) -> Option<(Vec<u32>, usize)> {
 pub(crate) fn sweep_profiles(object: &Object<'_>, end: usize) -> Option<SweepProfiles> {
     let header = end.checked_add(sweep_profile_lists::FIRST_HEADER)?;
     let (traces, next) = sweep_list(object.bytes, header)?;
-    let (sections, _) = sweep_list(object.bytes, next)?;
-    Some(SweepProfiles { traces, sections })
+    let (sections, end) = sweep_list(object.bytes, next)?;
+    Some(SweepProfiles {
+        traces,
+        sections,
+        end,
+    })
 }
 
 /// The function of a swept protrusion, whose profiles are two lists (§5.3).
