@@ -494,6 +494,8 @@ pub(crate) struct Reader<'b> {
     /// The `moPMarkRecord_c` objects read, in stream order.
     pub(crate) marks: Vec<MarkOwner>,
     pub(crate) native_body_lists: Vec<V>,
+    /// The body identifiers each `moHoleWzd_c` cuts, by its object id.
+    pub(crate) hole_scopes: Vec<(u32, Vec<u32>)>,
     pub(crate) cabinet_tails: Vec<CabinetTail>,
     pub(crate) scale_tails: Vec<ScaleTail>,
     /// `(vertex_count, face_count)` of walked `moMacroFeature_c` mesh parts.
@@ -621,6 +623,7 @@ pub(crate) struct Snapshot {
     names: HashMap<usize, String>,
     marks: Vec<MarkOwner>,
     native_body_lists: Vec<V>,
+    hole_scopes: usize,
     cabinet_tails: usize,
     scale_tails: usize,
     macro_meshes: usize,
@@ -671,6 +674,7 @@ impl<'b> Reader<'b> {
             names: HashMap::new(),
             marks: Vec::new(),
             native_body_lists: Vec::new(),
+            hole_scopes: Vec::new(),
             cabinet_tails: Vec::new(),
             scale_tails: Vec::new(),
             macro_meshes: Vec::new(),
@@ -734,6 +738,7 @@ impl<'b> Reader<'b> {
             names: self.names.clone(),
             marks: self.marks.clone(),
             native_body_lists: self.native_body_lists.clone(),
+            hole_scopes: self.hole_scopes.len(),
             cabinet_tails: self.cabinet_tails.len(),
             scale_tails: self.scale_tails.len(),
             macro_meshes: self.macro_meshes.len(),
@@ -773,6 +778,7 @@ impl<'b> Reader<'b> {
         self.names = snapshot.names;
         self.marks = snapshot.marks;
         self.native_body_lists = snapshot.native_body_lists;
+        self.hole_scopes.truncate(snapshot.hole_scopes);
         let counter = snapshot.counter;
         self.positions.retain(|index, _| *index < counter);
         self.profile_inputs = snapshot.profile_inputs;

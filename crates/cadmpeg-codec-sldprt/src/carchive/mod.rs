@@ -59,6 +59,8 @@ pub(crate) struct Walk {
     /// holds it.
     pub(crate) marks: Vec<reader::MarkOwner>,
     pub(crate) native_body_lists: Vec<reader::V>,
+    /// The body identifiers each hole wizard cuts, by its object id.
+    pub(crate) hole_scopes: Vec<(u32, Vec<u32>)>,
     pub(crate) cabinet_tails: Vec<reader::CabinetTail>,
     /// The scale factors of the `moScale_c` objects read.
     pub(crate) scale_tails: Vec<reader::ScaleTail>,
@@ -278,6 +280,7 @@ fn read<'b>(
         base_bodies: r.base_bodies,
         marks: r.marks,
         native_body_lists: r.native_body_lists,
+        hole_scopes: r.hole_scopes,
         cabinet_tails: r.cabinet_tails,
         scale_tails: r.scale_tails,
         macro_meshes: r.macro_meshes,
