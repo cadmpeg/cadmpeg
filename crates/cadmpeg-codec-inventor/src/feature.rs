@@ -6561,8 +6561,8 @@ pub(crate) mod tests {
         assert_eq!(parsed.state, 2908);
         assert_eq!(parsed.properties.references().len(), 1);
 
-        // Other content records store one stamp in version 23, two from 25,
-        // and a fillet edge set adds a fifth reference from version 23.
+        // Other content records store one stamp in versions 23 and 24, two from
+        // 25, and a fillet edge set adds a fifth reference from version 23.
         let edge_set = |version: u8, stamps: &[i32], option: u32| {
             let mut bytes = content_at(18, version, stamps);
             for reference in [

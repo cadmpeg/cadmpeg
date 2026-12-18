@@ -23,6 +23,8 @@ fn pair_header(bytes: &mut Vec<u8>, metadata: [u32; 2]) {
 fn paired_point(version: u8) -> (Vec<u8>, [usize; 4]) {
     let stamps = if version >= 25 {
         &[-1, 2500][..]
+    } else if version >= 23 {
+        &[-1][..]
     } else {
         &[][..]
     };
@@ -56,7 +58,7 @@ fn paired_point(version: u8) -> (Vec<u8>, [usize; 4]) {
 
 #[test]
 fn paired_point_tail_has_two_scalars_and_two_operands() {
-    for version in [25, 28, 29, 30, 31] {
+    for version in [24, 25, 28, 29, 30, 31] {
         let (bytes, [tail_start, ..]) = paired_point(version);
         assert_eq!(bytes.len() - tail_start, 76);
         let point = parse(&bytes, |_, source| {
@@ -211,6 +213,76 @@ fn legacy_state_two_keeps_the_ordinary_association_list() {
 }
 
 #[test]
+fn a_state_zero_point_carries_the_link_list_from_segment_major_version_24() {
+    for version in [24, 25, 28, 31] {
+        let stamps = if version >= 25 {
+            &[-1, 2500][..]
+        } else {
+            &[-1][..]
+        };
+        let mut bytes = content_at(3, version, stamps);
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        for coordinate in [0.0f64, 0.0] {
+            bytes.extend_from_slice(&coordinate.to_le_bytes());
+        }
+        for _ in 0..2 {
+            bytes.extend_from_slice(&0x3000_0002u32.to_le_bytes());
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+        }
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        for reference in [0x8000_0008u32, 0x8000_0009] {
+            bytes.extend_from_slice(&0x3000_0002u32.to_le_bytes());
+            bytes.extend_from_slice(&1u32.to_le_bytes());
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            bytes.extend_from_slice(&reference.to_le_bytes());
+        }
+        let point = parse(&bytes, |_, source| {
+            parse_entity(SketchEntityTag::Point, source, version).expect("linked point")
+        });
+        let PmDcSketchEntityKind::Point {
+            tail:
+                PointTail::Present {
+                    state: 0,
+                    associations,
+                    links,
+                },
+            ..
+        } = point.kind
+        else {
+            panic!("linked point tail")
+        };
+        assert_eq!(
+            associations.references(),
+            [PmDcReference::from_packed(0x8000_0008)]
+        );
+        assert_eq!(
+            links.expect("link list").references(),
+            [PmDcReference::from_packed(0x8000_0009)]
+        );
+    }
+    let mut older = content_at(3, 23, &[-1]);
+    older.extend_from_slice(&0u32.to_le_bytes());
+    older.extend_from_slice(&3u32.to_le_bytes());
+    for coordinate in [0.0f64, 0.0] {
+        older.extend_from_slice(&coordinate.to_le_bytes());
+    }
+    for _ in 0..2 {
+        older.extend_from_slice(&0x3000_0002u32.to_le_bytes());
+        older.extend_from_slice(&0u32.to_le_bytes());
+    }
+    for reference in [0x8000_0008u32, 0x8000_0009] {
+        older.extend_from_slice(&0x3000_0002u32.to_le_bytes());
+        older.extend_from_slice(&1u32.to_le_bytes());
+        older.extend_from_slice(&0u32.to_le_bytes());
+        older.extend_from_slice(&0u32.to_le_bytes());
+        older.extend_from_slice(&reference.to_le_bytes());
+    }
+    assert!(parse_entity(SketchEntityTag::Point, View::over_retained(&older), 23).is_err());
+}
+
+#[test]
 fn paired_point_tail_requires_complete_finite_exact_lists() {
     let (bytes, [tail, scalar_header, operand_header, auxiliary]) = paired_point(25);
     for length in tail + 1..bytes.len() {
@@ -291,7 +363,7 @@ fn point_entity_deserialization_checks_versioned_tail_forms() {
     });
     let paired = json::to_value(&point).expect("point wire");
     let list = cadmpeg_core::json!({"marker": 2, "metadata": null, "references": []});
-    for version in [19, 22, 23, 25, 28, 31] {
+    for version in [19, 22, 23, 24, 25, 28, 31] {
         for state in [0, 1, 2, 3] {
             for links in [false, true] {
                 let mut wire = paired.clone();
@@ -303,7 +375,7 @@ fn point_entity_deserialization_checks_versioned_tail_forms() {
                 if links {
                     kind.insert("links".into(), list.clone());
                 }
-                let valid = links == (version >= 25) && (state != 2 || version < 25);
+                let valid = links == (version >= 24) && (state != 2 || version < 24);
                 assert_eq!(
                     json::from_value::<PmDcSketchEntityPayload>(wire).is_ok(),
                     valid,
@@ -315,7 +387,7 @@ fn point_entity_deserialization_checks_versioned_tail_forms() {
         wire["save_version_major"] = version.into();
         assert_eq!(
             json::from_value::<PmDcSketchEntityPayload>(wire).is_ok(),
-            version >= 25
+            version >= 24
         );
         let mut absent = point.clone();
         absent.save_version_major = version;

@@ -592,14 +592,14 @@ cadmpeg_core::named_optional_field!(deserialize_point_paired, PointPairedAssocia
 pub(crate) enum PointTail {
     /// The record ends after the center-of list.
     Absent,
-    /// A state and a type-2 association list; from segment major version 25,
+    /// A state and a type-2 association list; from segment major version 24,
     /// also a type-2 link list.
     Present {
         state: u32,
         associations: PmDcReferenceList,
         links: Option<PmDcReferenceList>,
     },
-    /// The state-2 form of segment major version 25 and later.
+    /// The state-2 form of segment major version 24 and later.
     Paired(PointPairedAssociation),
 }
 
