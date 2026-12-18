@@ -92,7 +92,8 @@ impl Losses {
             notes.push(
                 SldprtLossCode::DesignExtrudeReversalTravelDiffers.note(format!(
                     "{} extrudes store a first-direction travel that states the side opposite to \
-                 their reversal flag; the decoder states the stored travel: {}",
+                 their reversal flag; the travel outranks the flag and the solid outranks the \
+                 travel: {}",
                     self.travel_flag_differs.len(),
                     listed(
                         self.travel_flag_differs
@@ -324,9 +325,11 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         && sided
         && matches!(op, Some(BooleanOp::Cut))
         && matches!(&span, Span::Between { .. });
-    // The stored travel of the first direction outranks the reversal flag, so
-    // the two can state opposite sides. The decoder states the travel and
-    // charges the disagreement.
+    // The stored travel of the first direction outranks the reversal flag and
+    // the solid outranks the travel, so a record can state one side through
+    // its travel and the other through its flag. The disagreement is charged
+    // wherever the record states both, as the side that reaches the design is
+    // then another witness's.
     if let (Some(travel_side), Some(reversed)) = (stored, spec.and_then(|spec| spec.reversed)) {
         let inward = sketch
             .as_ref()

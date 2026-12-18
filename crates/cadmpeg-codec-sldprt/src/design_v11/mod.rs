@@ -174,12 +174,12 @@ fn sketch_helper_left_out_note(left: &sketch::LeftOut) -> Option<LossNote> {
         return None;
     }
     Some(SldprtLossCode::DesignSketchHelperLeftOut.note(format!(
-        "{} helper records leave the design with the value they state: a text record, a line, \
-         arc or circle record of selector 1, 5, 8 or 13, a point record of type 2, 6, 8 or 19, \
-         or a point record of selector 0 and point type 0. No profile loop, feature or name and \
-         no relation with a value names them, and no relation without a value names one of \
-         them together with an entity that stays. The {} relations without a value that name \
-         only records that left leave with them: {}",
+        "{} helper records leave the design with the value they state: a text record, a point \
+         record whose selector has bit 0 set, a line, arc or circle record of selector 1, 5, 8 \
+         or 13, a point record of type 2, 6, 8 or 19, or a point record of selector 0 and point \
+         type 0. No profile loop, feature or name and no relation with a value names them, and \
+         no relation without a value names one of them together with an entity that stays. The \
+         {} relations without a value that name only records that left leave with them: {}",
         lost.len(),
         left.relations.len(),
         typed::listed(lost.iter().map(|id| id.as_str().to_owned())),
