@@ -129,6 +129,7 @@ fn walked_hole<'a>(
         witnessed,
         std::collections::HashMap::new(),
         Position::Planar { placement, points },
+        "Sketch1",
     )
 }
 
@@ -147,6 +148,29 @@ pub(super) fn project_hole_with_witnessed<'a>(
         witnessed,
         std::collections::HashMap::new(),
         Position::Unstated,
+        "Sketch1",
+    )
+}
+
+/// [`project_hole_with_witnessed`] whose position-sketch reference names the
+/// sketch `named`.
+pub(super) fn project_hole_positioned<'a>(
+    ir: &cadmpeg_ir::document::CadIr,
+    histories: &[crate::records::FeatureHistory],
+    lane: crate::records::FeatureInputLane,
+    persistent_faces: &'a [crate::brep::attrib::NativeIdentity<cadmpeg_ir::ids::FaceId>],
+    witnessed: crate::design_v11::Witnessed<'_>,
+    named: &str,
+) -> (super::super::tree::Timeline, super::super::typed::Typed<'a>) {
+    project_hole(
+        ir,
+        histories,
+        lane,
+        persistent_faces,
+        witnessed,
+        std::collections::HashMap::new(),
+        Position::Bare,
+        named,
     )
 }
 
@@ -162,12 +186,15 @@ enum Position<'p> {
     /// A 3D sketch that states the points `points`, in model space, and no
     /// placement plane.
     Spatial { points: &'p [[f64; 3]] },
+    /// A sketch that states no point and no placement.
+    Bare,
     /// A sketch that states no point.
     Unstated,
 }
 
-/// [`project_hole_with_witnessed`] whose lane's plane table is `plane_frames`
-/// and whose placement sketch `Sketch1` is `position`.
+/// [`project_hole_with_witnessed`] whose lane's plane table is `plane_frames`,
+/// whose placement sketch `Sketch1` is `position`, and whose position-sketch
+/// reference names the sketch `named`.
 #[allow(clippy::too_many_arguments)]
 fn project_hole<'a>(
     ir: &cadmpeg_ir::document::CadIr,
@@ -180,9 +207,11 @@ fn project_hole<'a>(
         crate::resolved_features::curves::SketchPlaneFrame,
     >,
     position: Position<'_>,
+    named: &str,
 ) -> (super::super::tree::Timeline, super::super::typed::Typed<'a>) {
     use crate::design_read::sketches::{
-        Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchProfiles,
+        Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
+        SketchProfiles,
     };
     use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::math::Point2;
@@ -190,13 +219,14 @@ fn project_hole<'a>(
     let mut lane = lane;
     let mut spatial_id = None;
     let mut spatial_points: &[[f64; 3]] = &[];
-    let mut planar = None;
+    let mut planar: Option<(SketchPlacement, &[[f64; 2]])> = None;
     match position {
         Position::Spatial { points } => {
             spatial_points = points;
             spatial_id = Some(spatial_position_sketch(&mut lane, histories, points));
         }
         Position::Planar { placement, points } => planar = Some((placement, points)),
+        Position::Bare => planar = Some((SketchPlacement::Unresolved {}, &[])),
         Position::Unstated => {}
     }
     let lanes = [lane];
@@ -288,7 +318,7 @@ fn project_hole<'a>(
     .unwrap();
     if let (Some(hole_rec), Some(pos_rec)) = (
         histories[0].features.iter().find(|f| f.name == "Hole1"),
-        histories[0].features.iter().find(|f| f.name == "Sketch1"),
+        histories[0].features.iter().find(|f| f.name == named),
     ) {
         objects.hole_positions.insert(hole_rec.id.clone(), pos_rec);
     }
@@ -625,6 +655,7 @@ fn hole_start_resolves_a_padded_principal_plane_record_through_the_plane_table()
             witnessed,
             plane_frames,
             Position::Unstated,
+            "Sketch1",
         );
         let feature = timeline_feature(&timeline, "Hole1");
         let FeatureOperation::Hole(hole) = &feature.definition.operation else {
@@ -873,6 +904,7 @@ fn plane_hole<'a>(
         witnessed,
         std::collections::HashMap::new(),
         Position::Planar { placement, points },
+        "Sketch1",
     )
 }
 
@@ -1091,6 +1123,7 @@ fn point_hole<'a>(
         witnessed,
         std::collections::HashMap::new(),
         Position::Spatial { points },
+        "Sketch1",
     )
 }
 

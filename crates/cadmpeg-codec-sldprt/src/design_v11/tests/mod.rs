@@ -1972,6 +1972,7 @@ mod dimension_curves;
 mod dressup;
 mod extrude;
 mod hole;
+mod hole_sketches;
 mod hole_start;
 mod hole_witness;
 mod native_values;
