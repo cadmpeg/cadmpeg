@@ -158,17 +158,19 @@ fn pitch_end(bytes: &[u8]) -> usize {
 #[test]
 fn a_thread_pitch_and_u32_one_can_close_the_record() {
     for lead in [0, 4, 8] {
-        let mut bytes = vec![0; lead];
-        bytes.extend_from_slice(&0.001_25_f64.to_le_bytes());
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 8]);
-        assert_eq!(pitch_end(&bytes), lead + 12, "{lead}");
+        for word in [0_u32, 1] {
+            let mut bytes = vec![0; lead];
+            bytes.extend_from_slice(&0.001_25_f64.to_le_bytes());
+            bytes.extend_from_slice(&word.to_le_bytes());
+            bytes.extend_from_slice(&[0; 8]);
+            assert_eq!(pitch_end(&bytes), lead + 12, "{lead} {word}");
+        }
     }
-    // No pitch: a value of a metre or more, or no u32 `1` after it.
+    // No pitch: a value of a metre or more, or another word after it.
     let mut long = 1.5_f64.to_le_bytes().to_vec();
     long.extend_from_slice(&1_u32.to_le_bytes());
     assert_eq!(pitch_end(&long), 0);
-    let mut unflagged = 0.001_25_f64.to_le_bytes().to_vec();
-    unflagged.extend_from_slice(&[0; 4]);
-    assert_eq!(pitch_end(&unflagged), 0);
+    let mut other = 0.001_25_f64.to_le_bytes().to_vec();
+    other.extend_from_slice(&2_u32.to_le_bytes());
+    assert_eq!(pitch_end(&other), 0);
 }

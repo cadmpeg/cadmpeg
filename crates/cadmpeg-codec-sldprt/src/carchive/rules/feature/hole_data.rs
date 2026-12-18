@@ -98,14 +98,14 @@ pub(super) fn read_instances(reader: &mut Reader<'_>) -> Res<Vec<V>> {
 }
 
 /// Skips the thread pitch that can close a Hole Wizard record: up to eight
-/// zero bytes, the pitch in metres and u32 `1`.
+/// zero bytes, the pitch in metres and a u32 `0` or `1`.
 pub(super) fn skip_pitch(reader: &mut Reader<'_>) -> Res<()> {
     if let Some(lead) = (0..=PITCH_LEAD).step_by(4).find(|&lead| {
         reader.zeros(reader.p, lead)
             && reader
                 .pf64(reader.p + lead)
                 .is_ok_and(|value| value > 0.0 && value < PITCH_MAX_M)
-            && reader.pu32(reader.p + lead + 8).is_ok_and(|word| word == 1)
+            && reader.pu32(reader.p + lead + 8).is_ok_and(|word| word <= 1)
     }) {
         reader.skip(lead);
         reader.f64()?;
