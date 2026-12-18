@@ -948,3 +948,54 @@ fn an_opaque_point_holds_its_roster_position() {
         "point-record-coordinates-unread"
     );
 }
+
+/// A spline record: the record head up to its f64 `-1` at +72, u32 `2` at
+/// +80, `gap` bytes of its control-point list object from +86, and its knot
+/// block for a cubic with `poles` (in metres).
+fn spline_record(gap: usize, poles: &[[f64; 3]]) -> Vec<u8> {
+    let mut bytes = vec![0; 72];
+    bytes.extend_from_slice(&(-1.0_f64).to_le_bytes());
+    bytes.extend_from_slice(&2_u32.to_le_bytes());
+    bytes.resize(86 + gap, 7);
+    let knots: Vec<f64> = [vec![0.0; 4], vec![1.0; 4]].concat();
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&u32::try_from(knots.len()).unwrap().to_le_bytes());
+    for knot in &knots {
+        bytes.extend_from_slice(&knot.to_le_bytes());
+    }
+    bytes.extend_from_slice(&u32::try_from(poles.len()).unwrap().to_le_bytes());
+    for pole in poles {
+        for value in pole {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    bytes
+}
+
+#[test]
+fn a_spline_record_reads_its_knots_and_poles_as_a_planar_curve() {
+    use crate::design_read::sketches::SketchGeometryDefinition;
+
+    let poles = [
+        [0.001, 0.002, 0.0],
+        [0.002, 0.004, 0.0],
+        [0.003, 0.004, 0.0],
+        [0.004, 0.002, 0.0],
+    ];
+    let project = |[u, v]: [f64; 2]| Some(Point2::new(u * 1000.0, v * 1000.0));
+    for gap in [0, 120] {
+        let bytes = spline_record(gap, &poles);
+        let geometry = super::spline_curve(&bytes, 0, &project).expect("the spline reads");
+        let SketchGeometryDefinition::Nurbs { curve } = geometry.definition() else {
+            panic!("a NURBS curve");
+        };
+        assert_eq!(curve.degree(), 3, "{gap}");
+    }
+    // A pole off the sketch plane, or a record without its kind word, reads no spline.
+    let mut lifted = poles;
+    lifted[1][2] = 0.001;
+    assert!(super::spline_curve(&spline_record(0, &lifted), 0, &project).is_none());
+    let mut kindless = spline_record(0, &poles);
+    kindless[80] = 3;
+    assert!(super::spline_curve(&kindless, 0, &project).is_none());
+}
