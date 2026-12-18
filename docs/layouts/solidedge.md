@@ -546,6 +546,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 14 | 1 | `role` | `u8` | little | spec | \| 14 \| `u8` pattern role: `0x20` for the seed of an assembly pattern, `0x40` for a copy of one, `0` otherwise \| |
 | 16 | 4 | `state` | `u32` | little | spec | \| 16 \| `u32` state word: `2` for a grounded occurrence, `4` for an occurrence that is not grounded \| |
 | 113 | 4 | `site` | `u32` | little | spec | \| 113 \| `u32` identifier of the `CLSID_JSite` or `JSite` object of the referenced document \| |
 | 125 | 72 | `rotation` | `f64[9]` | little | spec | \| 125 \| nine `f64`: the rotation `R`, row-major \| |
@@ -554,7 +555,8 @@ Parsed by:
 
 Unstated regions:
 
-- `0..16` (16 B): §9.2 states no field before the state word.
+- `0..14` (14 B): §9.2 states no field before the pattern role.
+- `15..16` (1 B): §9.2 states no field between the pattern role and the state word.
 - `20..113` (93 B): §9.2 states no other field between the state word and the site identifier.
 - `117..125` (8 B): §9.2 states no field between the site identifier and the rotation.
 
@@ -588,7 +590,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 16 | 4 | `count` | `u32` | little | spec | A 20-byte header holds a `u32` entry count `n` at offset 16. |
+| 16 | 4 | `count` | `u32` | little | spec | A 20-byte header holds a `u32` item count `n` at offset 16. |
 
 Unstated regions:
 
@@ -604,12 +606,12 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `flags` | `u32` | little | spec | \| 0 \| `u32` flags: `0x40000001` for a shown occurrence; bit `0x2` is set for a hidden occurrence \| |
+| 4 | 4 | `detail` | `u32` | little | spec | \| 4 \| `u32` detail; bit `0x10000` is set where a property list follows the entry \| |
 | 8 | 4 | `object` | `u32` | little | spec | \| 8 \| `u32` identifier of the `CLSID_JAsmReference` object (§9.2) \| |
 
 Unstated regions:
 
-- `4..8` (4 B): §9.4 states no field between the flags and the occurrence identifier.
-- `12..20` (8 B): §9.4 states no field after the occurrence identifier.
+- `12..20` (8 B): The word at offset 12 and the word at offset 16 do not affect the occurrence.
 
 ## `file_moniker`
 
@@ -1210,6 +1212,98 @@ Unstated regions:
 
 - `0..50` (50 B): View prefix.
 - `58..365` (307 B): Numeric prefix and unresolved view fields.
+
+## `occurrence_structure_node`
+
+Spec §9.4 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `marker` | `u32` | little | spec | \| 0 \| `u32` `0x80000000` \| · value `2147483648` |
+| 4 | 4 | `detail` | `u32` | little | spec | \| 4 \| `u32` detail; bit `0x10000` is set where a property list follows the head \| |
+| 8 | 4 | `object` | `u32` | little | spec | \| 8 \| `u32` identifier of the `CLSID_JAsmReference` object (§9.2) \| |
+
+## `occurrence_structure_property`
+
+Spec §9.4 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `key` | `u32` | little | spec | `p` pairs of two `u32` |
+| 4 | 4 | `zero` | `u32` | little | spec | The second value of a pair is `0`. · value `0` |
+
+## `asm_pattern`
+
+Spec §9.14 · layout: byte offsets · size: 24 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 16 | 4 | `seed` | `u32` | little | spec | \| 16 \| `u32` identifier of the seed `CLSID_JAsmReference` object \| |
+| 20 | 4 | `layout` | `u32` | little | spec | \| 20 \| `u32` identifier of the `CLSID_JPattern2d` object of the layout sketch \| |
+
+Unstated regions:
+
+- `0..16` (16 B): §9.14 states no field before the seed.
+
+## `asm_pattern_occurrence`
+
+Spec §9.14 · layout: byte offsets · size: 40 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 12 | 4 | `second_index` | `u32` | little | spec | \| 12 \| `u32` index of the copy along the second run \| |
+| 16 | 4 | `first_index` | `u32` | little | spec | \| 16 \| `u32` index of the copy along the first run; for a circular pattern, the index of the copy \| |
+| 24 | 4 | `seed` | `u32` | little | spec | \| 24 \| `u32` identifier of the seed `CLSID_JAsmReference` object \| |
+| 36 | 4 | `reference` | `u32` | little | spec | \| 36 \| `u32` identifier of the `CLSID_JAsmReference` object of the copy \| |
+
+Unstated regions:
+
+- `0..12` (12 B): §9.14 states no field before the second index.
+- `20..24` (4 B): §9.14 states no field between the first index and the seed.
+- `28..36` (8 B): §9.14 states no field between the seed and the copy.
+
+## `assembly_copy_header`
+
+Spec §9.16 · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 12 | 4 | `name_units` | `u32` | little | spec | \| 12 \| `u32` name code-unit count `n` \| |
+
+Unstated regions:
+
+- `0..12` (12 B): Object frame and four bytes.
+
+## `assembly_copy_links`
+
+Spec §9.16 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 4 | `reference` | `u32` | little | spec | The `u32` at `T` + 4 names a |
+| 8 | 4 | `plane` | `u32` | little | spec | For a mirror copy, the `u32` at `T` + 8 |
+
+Unstated regions:
+
+- `0..4` (4 B): Word before the reference link.
 
 ## `drawing_dimension_header`
 
@@ -1862,6 +1956,80 @@ Unstated regions:
 - `156..180` (24 B): Other feature fields.
 - `184..244` (60 B): Other feature fields.
 - `248..272` (24 B): Other feature fields.
+
+## `family_member_header`
+
+Spec §9.13 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/family.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `tag` | `bytes[4]` | little | spec | starts with the bytes `51 51 51 00` |
+| 4 | 4 | `member` | `u32` | little | spec | the `u32` member identifier |
+
+## `family_excluded_entry`
+
+Spec §9.13 · layout: byte offsets · size: 4 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/family.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `occurrence` | `u32` | little | spec | each a `u32` object identifier |
+
+## `family_replacement_entry`
+
+Spec §9.13 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/family.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `occurrence` | `u32` | little | spec | A replacement entry starts with an occurrence identifier |
+| 4 | 4 | `first_word` | `u32` | little | spec | \| `r` replacement entries, each three `u32` words \| 12 `r` \| |
+| 8 | 4 | `second_word` | `u32` | little | spec | \| `r` replacement entries, each three `u32` words \| 12 `r` \| |
+
+## `family_replacement_tail`
+
+Spec §9.13 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/family.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `first_zero` | `u32` | little | spec | \| two `u32` zero words \| 8 \| · value `0` |
+| 4 | 4 | `second_zero` | `u32` | little | spec | \| two `u32` zero words \| 8 \| · value `0` |
+
+## `family_block`
+
+Spec §9.13 · layout: byte offsets · size: 24 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/family.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `opening` | `u32` | little | spec | two blocks, each a `u32` `1`, a 16-byte class identifier and a `u32` `0` · value `1` |
+| 4 | 16 | `class_guid` | `bytes[16]` | little | spec | two blocks, each a `u32` `1`, a 16-byte class identifier and a `u32` `0` |
+| 20 | 4 | `closing` | `u32` | little | spec | two blocks, each a `u32` `1`, a 16-byte class identifier and a `u32` `0` · value `0` |
+
+## `family_occurrence_entry`
+
+Spec §9.13 · layout: byte offsets · size: 111 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/family.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `occurrence` | `u32` | little | spec | An entry of the second list is the `u32` identifier |
+| 4 | 104 | `placement` | `f64[13]` | little | spec | the 13 `f64` words of the placement |
+| 108 | 3 | `trailing` | `bytes[3]` | little | spec | and 3 bytes |
 
 ## Not tabulated
 
