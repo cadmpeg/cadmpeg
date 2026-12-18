@@ -4552,9 +4552,11 @@ The CAM member names are `ThirdPty/GSSLMachineWorks` and
 
 A CAM member is a class archive. Each class declaration begins with the 6-byte
 declaration prefix: a u16 tag of `0xffff`, a u16 schema, and a u16 name length
-in bytes. The class name follows in ASCII. The schema belongs to the class and
-to the save that wrote it, so the class name selects a record and the schema
-states only the form the class is stored in. A declaration body ends where the
+in bytes. The class name follows in ASCII and holds letters, digits, and underscores. The
+schema word is below `0x100`, so a mask word pair that a record body holds is no
+declaration. The schema belongs to the class and to the save that wrote it, so
+the class name selects a record and the schema states only the form the class
+is stored in. A declaration body ends where the
 next declaration begins, and a member declares each class once. Where a member
 declares a class twice, the decoder reads the first declaration and charges
 `cam.class-anchor-assumed`, because the other objects of that class are unread.
@@ -4569,7 +4571,9 @@ six values and no other bytes: a declaration whose body holds another length
 states no workpiece box.
 
 `CToolCribStruct` starts with a u32 identity, and a counted name follows that
-prefix. The name uses the archive string length encoding.
+prefix. The name uses the archive string length encoding. A declared crib whose
+identity or name does not read keeps `cam.crib-native`, which then names what
+stayed native.
 
 `MWWorkpieceOffset` starts with an archive reference word followed by six
 little-endian f64 face offsets in metres. The first four values are side-face
@@ -4620,7 +4624,8 @@ class remain unread. The crib identity and name remain native with loss
 three little-endian f64 values. The partial reader keeps finite positive values
 in `cam.tools-native`. It reads the first class-declared prefix. Field roles,
 repeated instances, and station links remain unresolved; the prefix does not
-create a typed tool.
+create a typed tool. A declared mill record whose prefix and continuation do
+not read keeps `cam.tools-native`, which then names what stayed native.
 
 The mill prefix continues with a u32 selector, a counted `CString`, two u32
 selectors, one f64 scalar, a counted `CString`, and three f64 scalars. The
