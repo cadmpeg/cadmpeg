@@ -54,11 +54,13 @@
 
 ### DR-1259. Navigator final state word
 
-**Question.** How does the final word encode saved feature state?
+**Question.** How does the final word encode saved feature state, and what does
+the optional 32-byte tail store?
 
 **Known.** The final word follows the counted navigator entry pairs. The proposed reading uses a baseline of non-folder item count plus one, adds following items for suppression, subtracts recompute failures, and retains increments after unsuppression. Its relation to rollback and repeated saves needs confirmation.
 
-**Need.** Save a document with one feature suppressed, move the rollback position, then save each without an edit. Compare the final words before and after unsuppression, repeated suppression, SaveAs and save in place.
+**Need.** Establish the fields of the optional tail with controlled saves.
+Save a document with one feature suppressed, move the rollback position, then save each without an edit. Compare the final words before and after unsuppression, repeated suppression, SaveAs and save in place.
 
 ### DR-1258. Type declaration relation word
 
@@ -175,6 +177,14 @@ with each sheet active. Compare all changed bytes and resolve candidate
 references to sheet rank and tab position. Compare the collection header
 across view-section counts. Change each sheet property separately to assign
 the opaque prefix and name-extension fields.
+
+### DR-1055. Bend relief length and shape
+
+**Question.** Which dimension of a bend relief does the relief length (§15.1) set, and where is the relief shape stored?
+
+**Known.** The relief width and relief length variables hold the values set as the document defaults. A document with no flange has no bend relief to measure.
+
+**Need.** A flange with a bend relief at two relief lengths, and a copy with each relief shape.
 
 ### DR-1260. Drawing view frame and document reference
 

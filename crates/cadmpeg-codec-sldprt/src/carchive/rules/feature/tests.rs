@@ -2,20 +2,21 @@
 
 use super::axis::axistail;
 use super::dimension::{display_object_at, next_display_object};
+use super::extrusion_block::{block_after_zero_word, drafted_block_behind, short_block_behind};
 use super::{
-    at_cut_list_tail, bend_displays_at, bend_later_tail, bend_trailer_end, block_after_zero_word,
-    cutlist, declared_class_start, drafted_block_behind, feature, histitem, is_turn_block,
-    long_head_zeros, named_object_has_id, named_object_start, named_object_within, nonefolder,
-    scale_tail, scaled_bodies, sheet_metal_flags, short_block_behind, solidfolder,
-    turn_block_after_zeros, weldment, zero12, BASE_FLANGE_TAILS, M12345,
+    at_cut_list_tail, bend_displays_at, bend_later_tail, bend_trailer_end, cutlist,
+    declared_class_start, feature, histitem, is_turn_block, long_head_zeros, named_object_has_id,
+    named_object_start, named_object_within, nonefolder, scale_tail, scaled_bodies,
+    sheet_metal_flags, solidfolder, turn_block_after_zeros, weldment, zero12, BASE_FLANGE_TAILS,
+    M12345,
 };
 use crate::carchive::reader::{Reader, Stop, V};
 use crate::carchive::rules::endspec::fromendspec;
 use crate::carchive::rules::favhandle::favhandle;
 use crate::test_support::carchive::{
-    chooser_with_unheld_reference, counted_profile_chains, inline_declaration, name_body,
-    named_feature_object, put_empty_cstring, put_f64s, put_u32, reader_over, revolve_mark,
-    AFTER_NAMED_OBJECT, NODE_NAME,
+    chooser_with_unheld_reference, counted_profile_chains, flange_display, inline_declaration,
+    name_body, named_feature_object, put_empty_cstring, put_f64s, put_u32, read_object,
+    reader_over, revolve_mark, with_display_reader, AFTER_NAMED_OBJECT, NODE_NAME,
 };
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
@@ -238,36 +239,71 @@ fn a_scale_tail_records_its_three_factors_under_the_feature_name() {
         reader.scale_tails,
         vec![crate::carchive::reader::ScaleTail {
             name: Some("Scale1".into()),
-            factors: [2.0, 0.5, 25.4],
+            scale: crate::carchive::reader::Scale {
+                factors: [2.0, 0.5, 25.4],
+                center: crate::carchive::reader::ScaleCenter::Centroid,
+                bodies: None,
+            },
         }]
     );
 }
 
-#[test]
-fn a_scale_tail_of_two_bodies_reads_flag_word_one() {
+/// The bytes of a scale after its mark record: center word `center` and
+/// `bodies` scaled bodies, each with an empty identifier list.
+fn scale_tail_of_bodies(center: u32, bodies: u16) -> Vec<u8> {
     let mut bytes = 1u32.to_le_bytes().to_vec();
     for factor in [2.5_f64; 3] {
         bytes.extend(factor.to_le_bytes());
     }
-    bytes.extend(1u32.to_le_bytes());
+    bytes.extend(center.to_le_bytes());
     bytes.extend(0u16.to_le_bytes());
-    bytes.extend(2u16.to_le_bytes());
-    for body in 0..2 {
+    bytes.extend(bodies.to_le_bytes());
+    for body in 0..bodies {
         bytes.extend([0, 0]);
         bytes.extend(0u32.to_le_bytes());
         bytes.extend([0xff; 4]);
-        if body == 0 {
+        if body + 1 < bodies {
             bytes.extend([0; 8]);
         }
     }
     bytes.extend([0; 12]);
+    bytes
+}
+
+#[test]
+fn the_center_of_a_scale_tail_follows_its_center_word_not_its_body_count() {
+    use crate::carchive::reader::ScaleCenter;
+    for (center, bodies, expected) in [
+        (1, 1, ScaleCenter::Origin),
+        (1, 2, ScaleCenter::Origin),
+        (0, 1, ScaleCenter::Centroid),
+        (0, 2, ScaleCenter::Centroid),
+    ] {
+        let bytes = scale_tail_of_bodies(center, bodies);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        let read = scale_tail(&mut reader, Some("Scale1")).expect("tail");
+        assert_eq!(read, vec![V::from(2.5); 3]);
+        assert_eq!(reader.p, bytes.len(), "{center} {bodies}");
+        assert_eq!(
+            reader.scale_tails[0].scale.center, expected,
+            "{center} {bodies}"
+        );
+    }
+}
+
+#[test]
+fn a_scale_tail_with_another_center_word_records_nothing() {
+    let mut bytes = scale_tail_bytes([2.0; 3]);
+    bytes[4 + 24] = 2;
     let arena = DecodeArena::new();
     let (ctx, _root) =
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    let read = scale_tail(&mut reader, Some("Scale1")).expect("tail");
-    assert_eq!(read, vec![V::from(2.5); 3]);
-    assert_eq!(reader.p, bytes.len());
+    assert!(scale_tail(&mut reader, Some("Scale1")).is_err());
+    assert!(reader.scale_tails.is_empty());
 }
 
 #[test]
@@ -925,23 +961,6 @@ fn a_named_object_without_a_header_string_selects_a_64_byte_tail_before_a_name_o
     }
 }
 
-/// Reads the object at the start of `bytes` with `read` as a file of
-/// `version`, with `moNodeName_c` at class index 1; returns the result and
-/// the offset the read ended at.
-fn read_object(
-    bytes: &[u8],
-    version: Option<u32>,
-    read: impl FnOnce(&mut Reader<'_>) -> Result<V, Stop>,
-) -> (Result<V, Stop>, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let known = HashMap::from([(1, Arc::<str>::from("moNodeName_c"))]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, version);
-    let result = read(&mut reader);
-    (result, reader.p)
-}
-
 /// A `moHistoryFeatItemData_c` body: u16 `0`, four u32, the `CString` when
 /// `string`, and a null feature pointer.
 fn history_item(string: bool) -> Vec<u8> {
@@ -1572,39 +1591,6 @@ fn the_next_named_object_after_a_bend_skips_parameter_objects() {
     );
 }
 
-/// The class map with `moNodeName_c` at index 4 and a display class at index 6.
-fn display_known() -> HashMap<u32, Arc<str>> {
-    HashMap::from([
-        (4, Arc::from("moNodeName_c")),
-        (6, Arc::from("moDisplayRadialDim_c")),
-    ])
-}
-
-/// Runs `read` on a reader over `bytes` that holds a display class, at the depth of a display object inside a bend.
-fn with_display_reader<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, display_known(), 0, None);
-    reader.depth = 2;
-    read(&mut reader)
-}
-
-/// A display object of the flange: its class tag, the lead (sixteen zero bytes and the marks), the rest of the 151
-/// bytes before the identifier count, a count of `0`, 261 bytes, an empty `CString`, 132 bytes and two null pointers.
-fn flange_display() -> Vec<u8> {
-    let mut bytes = vec![0x06, 0x80];
-    let mut head = vec![0_u8; 151];
-    head[16..25].copy_from_slice(&[0xff, 0xff, 0, 0, 3, 0xff, 0xff, 0xff, 0xff]);
-    bytes.extend(head);
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend([0; 261]);
-    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
-    bytes.extend([0; 132]);
-    bytes.extend([0; 4]);
-    bytes
-}
-
 #[test]
 fn a_display_object_has_a_lead_of_zero_bytes_and_marks_after_its_class() {
     let display = flange_display();
@@ -1851,8 +1837,6 @@ mod cut_list;
 mod detail_cabinet;
 mod dimension;
 mod end_point_handle;
-mod extrusion_block;
-mod favourite_handle;
 mod favourite_view;
 mod flat_pattern;
 mod folder_own_bytes;
@@ -1867,9 +1851,12 @@ mod sheet_metal;
 mod shell;
 mod spatial_dimension_handle;
 mod spatial_profile;
+mod suppression_flag;
 
 mod bounding_box_bodies;
 mod header_forms;
+mod hole_data;
+mod mark_record;
 mod profile_instance;
 
 /// A `moDetailFolder_c` with an empty block whose 64-byte tail is followed by `tail`, then a
@@ -1912,6 +1899,7 @@ fn a_detail_folder_with_another_u16_before_the_object_is_refused() {
     assert!(read_detail_folder(&bytes).is_err());
 }
 
+mod block_tail;
 mod pattern;
 
 fn extrusion_block(lead: [u8; 4]) -> Vec<u8> {

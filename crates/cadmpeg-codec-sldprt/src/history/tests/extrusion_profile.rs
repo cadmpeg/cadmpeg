@@ -241,6 +241,7 @@ fn decode_does_not_globalize_configuration_local_extrusion_termination() {
             &ctx,
             &native.feature_histories,
             std::slice::from_ref(lane),
+            &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
         )
         .unwrap();
         let end = ends
@@ -559,7 +560,7 @@ fn explicit_extrusion_end_conditions_are_stated() {
             (_, Span::Between { end, .. }) => match (condition, &**end) {
                 ("Blind", Limit::Amount(_))
                 | ("ThroughAll", Limit::ThroughAll)
-                | ("ThroughNext", Limit::Native(_))
+                | ("ThroughNext", Limit::Next)
                 | ("ToVertex", Limit::ToPoint(_))
                 | ("Unrecognized", Limit::Unread) => {}
                 ("ToFace" | "OffsetFromFace", Limit::ToGeometry { target, .. }) if matches!(&target.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick] if matches!(pick.target, PickTarget::Native { .. }))) =>
@@ -781,7 +782,13 @@ fn decode_projects_feature_input_extrusion_operations() {
             &[(true, 8), (true, 4)][..],
         ),
         (
-            1,
+            34,
+            cadmpeg_ir::design::options::BooleanOp::Join,
+            "moExtrusion_c",
+            &[(true, 8), (true, 4)][..],
+        ),
+        (
+            11,
             cadmpeg_ir::design::options::BooleanOp::Cut,
             "moICE_c",
             &[(true, 8), (true, 4)][..],
@@ -838,8 +845,10 @@ fn decode_projects_feature_input_extrusion_operations() {
         }
     }
 
-    for code in [4, 11, 20] {
+    for code in [1, 6, 21] {
+        let expected = (code == 1).then_some(cadmpeg_ir::design::options::BooleanOp::Cut);
         let mut source = sldprt_with_body(&triangle_body());
+        add_solidworks_version(&mut source, 17_000);
         source.extend(make_block(
             0x42,
             "swXmlContents/KeyWords",
@@ -853,19 +862,36 @@ fn decode_projects_feature_input_extrusion_operations() {
         let decoded = SldprtCodec
             .decode(&mut Cursor::new(source), &DecodeOptions::default())
             .unwrap();
-        assert_input_operation(decoded.ir(), None, &format!("code {code}"));
-        if code == 11 {
-            assert!(decoded
+        assert_input_operation(decoded.ir(), expected.clone(), &format!("code {code}"));
+        let charged = if expected.is_some() {
+            crate::loss::SldprtLossCode::DesignExtrudeOperationAssumed
+        } else {
+            crate::loss::SldprtLossCode::DesignOperandUnread
+        };
+        assert!(
+            decoded
                 .report()
                 .losses
                 .iter()
-                .any(|loss| loss.code == crate::loss::SldprtLossCode::DesignOperandUnread.kind()));
-        }
+                .any(|loss| loss.code == charged.kind()),
+            "code {code}"
+        );
     }
 
-    for (kind, expected) in [
-        ("BossExtrude", cadmpeg_ir::design::options::BooleanOp::Join),
-        ("CutExtrude", cadmpeg_ir::design::options::BooleanOp::Cut),
+    // The Keywords type token outranks form code 6, which states no
+    // operation, and form code 1, whose subtraction is only its likely reading.
+    for (code, kind, expected) in [
+        (
+            6,
+            "BossExtrude",
+            cadmpeg_ir::design::options::BooleanOp::Join,
+        ),
+        (6, "CutExtrude", cadmpeg_ir::design::options::BooleanOp::Cut),
+        (
+            1,
+            "BossExtrude",
+            cadmpeg_ir::design::options::BooleanOp::Join,
+        ),
     ] {
         let mut source = sldprt_with_body(&triangle_body());
         add_solidworks_version(&mut source, 17_000);
@@ -880,12 +906,18 @@ fn decode_projects_feature_input_extrusion_operations() {
         source.extend(make_block(
             0x45,
             "Contents/Config-0-ResolvedFeatures",
-            &operation_payload(11, 8, "Extrude1", "moICE_c", true, 8),
+            &operation_payload(code, 8, "Extrude1", "moICE_c", true, 8),
         ));
         let decoded = SldprtCodec
             .decode(&mut Cursor::new(source), &DecodeOptions::default())
             .unwrap();
-        assert_input_operation(decoded.ir(), Some(expected), kind);
+        let case = format!("code {code}, {kind}");
+        assert_input_operation(decoded.ir(), Some(expected), &case);
+        assert!(
+            !decoded.report().losses.iter().any(|loss| loss.code
+                == crate::loss::SldprtLossCode::DesignExtrudeOperationAssumed.kind()),
+            "{case}"
+        );
     }
 
     for (family, operation, expected) in [

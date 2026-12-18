@@ -776,7 +776,7 @@ pub(crate) fn relmgr(r: &mut Reader<'_>) -> Res<V> {
                 && r.pf64(at + UNIT_VALUE_AT).is_ok_and(|v| {
                     v == 0.0 || (UNIT_VALUE_MIN..=UNIT_VALUE_MAX).contains(&v.abs())
                 }))
-                || class.ends_with("Parameter_c")
+                || (class.ends_with("Parameter_c") && parameter_header_at(r, at + 2))
         });
         if declared || unit {
             let saved = r.snapshot();
@@ -797,6 +797,35 @@ pub(crate) fn relmgr(r: &mut Reader<'_>) -> Res<V> {
         stored_part_tail(r)?;
     }
     Ok(V::from(objects))
+}
+
+/// Whether a parameter object's scalar header starts at `body`: six zero
+/// bytes and the bytes `00 40`, then the null object identifier `ff ff ff ff`.
+/// A `moNodeName_c` object written in place can come before the header; if
+/// not, zero or two zero bytes come before it.
+fn parameter_header_at(r: &Reader<'_>, body: usize) -> bool {
+    let header_at =
+        |at: usize| r.zeros(at, 6) && r.eq(at + 6, &[0, 0x40]) && r.eq(at + 8, &[0xff; 4]);
+    match in_place_name_end(r, body) {
+        Some(end) => header_at(end),
+        None => [0, 2].into_iter().any(|lead| header_at(body + lead)),
+    }
+}
+
+/// The end of a `moNodeName_c` object written in place at `at`: its class
+/// tag or class declaration, then its `CString`.
+fn in_place_name_end(r: &Reader<'_>, at: usize) -> Option<usize> {
+    let name = if r
+        .tagged_class_at(at)
+        .is_some_and(|class| &**class == "moNodeName_c")
+    {
+        at + if r.pu16(at).ok()? == 0x7fff { 6 } else { 2 }
+    } else if r.pu16(at).ok()? == u16::MAX && declared_class(r, at) == Some("moNodeName_c") {
+        at + 6 + "moNodeName_c".len()
+    } else {
+        return None;
+    };
+    cstring_end(r, name).ok().flatten()
 }
 
 /// The most zero bytes after a stored form-tool part before its configuration name.
@@ -1346,6 +1375,8 @@ const FAVORITE_ITEMS: u16 = 4096;
 
 /// `moFavoriteFolder_c`: the folder, then u32 `0` and u32 `1`, or u32 `1`
 /// alone before an object, or nothing when the next object starts at once.
+/// A compound-file part's folder writes a u16 count, zero included, and that
+/// many item objects.
 pub(crate) fn favfolder(r: &mut Reader<'_>, _c: &str) -> Res<V> {
     let n = feature(r, "moFavoriteFolder_c")?;
     if objat(r, r.p) {
@@ -1356,7 +1387,10 @@ pub(crate) fn favfolder(r: &mut Reader<'_>, _c: &str) -> Res<V> {
         return Ok(n);
     }
     let k = r.pu16(r.p)?;
-    if (1..=FAVORITE_ITEMS).contains(&k) && objat(r, r.p + 2) {
+    let fewest = u16::from(
+        super::feature::ver_or(r, 99999) >= super::feature::FIRST_BLOCK_CONTAINER_VERSION,
+    );
+    if (fewest..=FAVORITE_ITEMS).contains(&k) && objat(r, r.p + 2) {
         // A u16 count and that many item objects, as in a history folder.
         r.skip(2);
         for _ in 0..k {

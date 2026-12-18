@@ -6,6 +6,7 @@ use std::sync::Arc;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::super::super::reader::{Reader, Res, V};
+use crate::test_support::carchive::{inline_declaration, parameter_prefix, real_parameter_body};
 
 const LENGTH_UNITS: &str = "moLengthUserUnits_c";
 
@@ -189,4 +190,72 @@ fn an_extended_visual_block_can_end_after_its_five_strings_and_four_bytes() {
     let mut longer = bytes[..end].to_vec();
     longer.extend([0xff, 0xfe, 0xff, 0]);
     assert_eq!(short(&longer), 0);
+}
+
+#[test]
+fn a_parameter_object_in_the_settings_opens_with_its_scalar_header() {
+    let header = [
+        &[0_u8; 6][..],
+        &[0, 0x40],
+        &[0xff; 4],
+        &[0; 4],
+        &[0xff, 0xfe, 0xff, 0],
+    ]
+    .concat();
+    let held = |body: &[u8]| {
+        let mut bytes = vec![0x34, 0x80];
+        bytes.extend_from_slice(body);
+        run(&bytes, 18_000, HashMap::new(), |r| {
+            r.p = usize::from(super::parameter_header_at(r, 2));
+            Ok(V::None)
+        })
+        .1
+    };
+    assert_eq!(held(&header), 1);
+    assert_eq!(held(&[&[0, 0][..], &header].concat()), 1);
+    // A run of f32 values whose bytes hold the class tag.
+    let floats = [
+        0xb7, 0x39, 0x6f, 0x12, 0x03, 0x3a, 0x34, 0x80, 0x37, 0x3a, 0x6f, 0x12, 0x83, 0x3a,
+    ];
+    assert_eq!(held(&floats), 0);
+}
+
+#[test]
+fn a_parameter_object_in_the_settings_can_write_its_name_object_in_place() {
+    let known = HashMap::from([(4, Arc::<str>::from("moNodeName_c"))]);
+    let held = |body: &[u8]| {
+        let mut bytes = vec![0x34, 0x80];
+        bytes.extend_from_slice(body);
+        run(&bytes, 18_000, known.clone(), |r| {
+            r.p = usize::from(super::parameter_header_at(r, 2));
+            Ok(V::None)
+        })
+        .1
+    };
+    assert_eq!(held(&parameter_prefix()), 1);
+    let declared = [
+        inline_declaration("moNodeName_c"),
+        parameter_prefix()[2..].to_vec(),
+    ]
+    .concat();
+    assert_eq!(held(&declared), 1);
+    let mut broken = parameter_prefix();
+    broken[13] = 0x41;
+    assert_eq!(held(&broken), 0);
+}
+
+#[test]
+fn the_relation_manager_reads_a_parameter_with_its_name_object_in_place() {
+    let known = HashMap::from([
+        (4, Arc::<str>::from("moNodeName_c")),
+        (7, Arc::<str>::from("moLengthParameter_c")),
+    ]);
+    let mut bytes = vec![0, 0, 0, 0, 0x07, 0x80];
+    bytes.extend(real_parameter_body(0.025_f64.to_le_bytes()));
+    let env = bytes.len();
+    bytes.extend(b"\xff\xff\x01\x00\x0d\x00moEnvFolder_c");
+    let (ok, end, counter) = run(&bytes, 17_000, known, super::relmgr);
+    assert!(ok);
+    assert_eq!(end, env);
+    assert_eq!(counter, 22);
 }
