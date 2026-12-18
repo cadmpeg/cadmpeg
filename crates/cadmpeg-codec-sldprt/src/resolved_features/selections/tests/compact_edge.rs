@@ -228,8 +228,8 @@ fn component_source_after_ff_run_does_not_pin_the_version_word() {
     assert_eq!(component_profile_source_at(&short_only, prefix), None);
 }
 
-/// A sweep cross-section prefix of the feature-identifier form: eight zero
-/// bytes at prefix +10, a schema word at prefix +18, zero bytes at prefix +22
+/// A sweep cross-section prefix of the feature-identifier form: seven zero
+/// bytes at prefix +10, a nonzero word at prefix +17, zero bytes at prefix +21
 /// through prefix +44, and a complete source record at prefix +45 whose
 /// reference word is `identifier`.
 fn identified_section(identifier: u32) -> (Vec<u8>, usize) {
@@ -237,7 +237,7 @@ fn identified_section(identifier: u32) -> (Vec<u8>, usize) {
     let prefix = 24;
     payload[prefix..prefix + 2].copy_from_slice(&0x80f7u16.to_le_bytes());
     payload[prefix + 2] = 0x02;
-    payload[prefix + 18..prefix + 22].copy_from_slice(&10018u32.to_le_bytes());
+    payload[prefix + 17..prefix + 21].copy_from_slice(&10018u32.to_le_bytes());
     let source = prefix + 45;
     payload[source..source + 4].copy_from_slice(&166u32.to_le_bytes());
     payload[source + 4..source + 8].copy_from_slice(&0x52f8_dda9u32.to_le_bytes());
@@ -274,16 +274,15 @@ fn sweep_section_source_keeps_the_stated_reference_words() {
     }
 }
 
-/// The feature-identifier form is the zero block, the schema word, the zero
+/// The feature-identifier form is the zero block, a nonzero word, the zero
 /// run, and a complete record: each of them is required.
 #[test]
 fn sweep_section_source_requires_the_feature_identifier_form() {
     let (payload, prefix) = identified_section(0x1f);
     for (at, bytes) in [
         (prefix + 10, vec![1u8]),
-        (prefix + 18, 10001u32.to_le_bytes().to_vec()),
-        (prefix + 18, 10029u32.to_le_bytes().to_vec()),
-        (prefix + 22, vec![1u8]),
+        (prefix + 17, 0u32.to_le_bytes().to_vec()),
+        (prefix + 21, vec![1u8]),
         (prefix + 44, vec![1u8]),
         (prefix + 45 + 4, 0u32.to_le_bytes().to_vec()),
         (prefix + 45 + 40, 1u32.to_le_bytes().to_vec()),

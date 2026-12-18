@@ -9,11 +9,12 @@ use super::is_class_token;
 use super::parameters::value_only_scalar_offset;
 use super::scalars::FeatureObjectNames;
 use super::selections::{
-    compact_general_curve_ref_at, compact_heterogeneous_component_path, compact_mixed_component_at,
-    compact_mixed_component_path, compact_profile_general_curve_ref_at,
+    compact_child_prefix_at, compact_general_curve_ref_at, compact_heterogeneous_component_path,
+    compact_mixed_component_at, compact_mixed_component_path, compact_profile_general_curve_ref_at,
     component_profile_source_at, component_reference_curve_path_at,
-    declared_general_curve_profile_prefix, is_component_vector_selector,
-    is_component_vector_selector_for_role, sweep_section_source_at, COMPACT_EDGE_VECTOR_MARKER,
+    declared_general_curve_profile_prefix, identified_section_prefix_at,
+    is_component_vector_selector, is_component_vector_selector_for_role, sweep_section_source_at,
+    COMPACT_EDGE_VECTOR_MARKER,
 };
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::layout::extrusion_end_spec_header as end_spec;
@@ -1179,6 +1180,25 @@ pub(crate) fn enrich_history_sweep_profiles(
                 .filter(|offset| (start..end).contains(offset))
                 .min()
                 .unwrap_or(end);
+            let mut stated = Vec::new();
+            for class in &lane.classes {
+                if class.name != "moGeneralCurveRef_w"
+                    || class.offset < u64_from_index(start)
+                    || class.offset >= u64_from_index(end)
+                {
+                    continue;
+                }
+                let Ok(offset) = usize::try_from(class.offset) else {
+                    continue;
+                };
+                let prefix =
+                    declared_general_curve_profile_prefix(&lane.native_payload[..end], offset);
+                stated.push((offset, prefix));
+            }
+            let declared = stated
+                .iter()
+                .filter_map(|(_, prefix)| *prefix)
+                .collect::<Vec<_>>();
             let mut profile_offset = None;
             let mut ambiguous_offset = false;
             let mut source = None;
@@ -1197,23 +1217,11 @@ pub(crate) fn enrich_history_sweep_profiles(
                     source = Some(value);
                 }
             };
-            for class in &lane.classes {
-                if class.name != "moGeneralCurveRef_w"
-                    || class.offset < u64_from_index(start)
-                    || class.offset >= u64_from_index(end)
-                {
-                    continue;
-                }
-                let Ok(offset) = usize::try_from(class.offset) else {
-                    continue;
-                };
+            for (offset, prefix) in stated {
                 observe_offset(offset);
-                let stated =
-                    declared_general_curve_profile_prefix(&lane.native_payload[..end], offset)
-                        .and_then(|prefix| {
-                            sweep_section_source_at(&lane.native_payload[..end], prefix)
-                        });
-                if let Some((value, identifier)) = stated {
+                if let Some((value, identifier)) = prefix
+                    .and_then(|prefix| sweep_section_source_at(&lane.native_payload[..end], prefix))
+                {
                     observe_source(value);
                     if identifier {
                         identified.insert(feature_id.clone());
@@ -1234,6 +1242,31 @@ pub(crate) fn enrich_history_sweep_profiles(
                             if identifier {
                                 identified.insert(feature_id.clone());
                             }
+                        }
+                    }
+                }
+            }
+            let section_end = super::sweeps::read::first_wire_contact_body(
+                &lane.native_payload[..end],
+                start,
+                end,
+            )
+            .unwrap_or(end)
+            .min(end);
+            for offset in start..section_end {
+                if compact_child_prefix_at(&lane.native_payload[..end], offset)
+                    || declared.contains(&offset)
+                {
+                    continue;
+                }
+                if identified_section_prefix_at(&lane.native_payload[..end], offset) {
+                    observe_offset(offset);
+                    if let Some((value, identifier)) =
+                        sweep_section_source_at(&lane.native_payload[..end], offset)
+                    {
+                        observe_source(value);
+                        if identifier {
+                            identified.insert(feature_id.clone());
                         }
                     }
                 }

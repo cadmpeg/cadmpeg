@@ -4760,18 +4760,18 @@ pub(crate) mod sweep_component_profile_extended_prefix {
 pub(crate) mod sweep_section_source_prefix {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 45;
-    /// Offset of `zero_block` (`bytes[8]`). Spec §2.
+    /// Offset of `zero_block` (`bytes[7]`). Spec §2.
     pub(crate) const ZERO_BLOCK: usize = 10;
-    /// Stated value of `zero_block` (`bytes[8]`). Spec §2.
-    pub(crate) const ZERO_BLOCK_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Stated value of `zero_block` (`bytes[7]`). Spec §2.
+    pub(crate) const ZERO_BLOCK_VALUE: [u8; 7] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     /// Offset of `schema_word` (`u32`, little-endian). Spec §2.
-    pub(crate) const SCHEMA_WORD: usize = 18;
-    /// Offset of `zero_run` (`bytes[23]`). Spec §2.
-    pub(crate) const ZERO_RUN: usize = 22;
-    /// Stated value of `zero_run` (`bytes[23]`). Spec §2.
-    pub(crate) const ZERO_RUN_VALUE: [u8; 23] = [
+    pub(crate) const SCHEMA_WORD: usize = 17;
+    /// Offset of `zero_run` (`bytes[24]`). Spec §2.
+    pub(crate) const ZERO_RUN: usize = 21;
+    /// Stated value of `zero_run` (`bytes[24]`). Spec §2.
+    pub(crate) const ZERO_RUN_VALUE: [u8; 24] = [
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     ];
 }
 

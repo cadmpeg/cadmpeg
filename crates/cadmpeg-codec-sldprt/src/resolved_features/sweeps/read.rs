@@ -109,6 +109,47 @@ pub(in crate::resolved_features) fn wire_contact_end(payload: &[u8], body: usize
     body.checked_add(wire::LEN)
 }
 
+/// The first `moWireContact_c` body in `start..end`.
+///
+/// The cross-section reference lies before this body and the path reference
+/// after it.
+pub(in crate::resolved_features) fn first_wire_contact_body(
+    payload: &[u8],
+    start: usize,
+    end: usize,
+) -> Option<usize> {
+    let last = end.checked_sub(wire::LEN)?;
+    let marker = wire::SENTINEL_VALUE.to_le_bytes();
+    let region_end = last
+        .checked_add(wire::SENTINEL)?
+        .checked_add(marker.len())?
+        .min(payload.len());
+    let region = payload.get(start..region_end)?;
+    let mut from = 0;
+    while let Some(offset) = region
+        .get(from..)
+        .and_then(|rest| rest.windows(marker.len()).position(|bytes| bytes == marker))
+    {
+        let Some(hit) = from.checked_add(offset) else {
+            break;
+        };
+        let Some(next) = hit.checked_add(1) else {
+            break;
+        };
+        from = next;
+        let body = hit
+            .checked_sub(wire::SENTINEL)
+            .and_then(|body| start.checked_add(body));
+        let Some(body) = body else {
+            continue;
+        };
+        if body <= last && wire_contact_end(payload, body).is_some() {
+            return Some(body);
+        }
+    }
+    None
+}
+
 /// What an object's bytes state about its sweep path.
 #[derive(Debug, Clone)]
 pub(super) enum Read {

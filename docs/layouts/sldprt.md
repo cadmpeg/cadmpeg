@@ -5020,9 +5020,9 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 2 | `class_token` | `u16` | little | spec | a lane-local non-sentinel high-bit u16 class token |
 | 2 | 8 | `child_kind` | `bytes[8]` | little | spec | byte `02`, and seven zero bytes · value `[2, 0, 0, 0, 0, 0, 0, 0]` |
-| 10 | 8 | `zero_block` | `bytes[8]` | little | spec | eight zero bytes at prefix +10 · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
-| 18 | 4 | `schema_word` | `u32` | little | spec | a u32 schema word of `10002` to `10028` at prefix +18 |
-| 22 | 23 | `zero_run` | `bytes[23]` | little | spec | zero bytes from prefix +22 through prefix +44 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 10 | 7 | `zero_block` | `bytes[7]` | little | spec | seven zero bytes at prefix +10 · value `[0, 0, 0, 0, 0, 0, 0]` |
+| 17 | 4 | `schema_word` | `u32` | little | spec | a nonzero u32 word at prefix +17 |
+| 21 | 24 | `zero_run` | `bytes[24]` | little | spec | zero bytes from prefix +21 through prefix +44 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 
 ## `profile_line_side_words`
 

@@ -17650,7 +17650,7 @@ anchor = "a u32 header word before the complete component source record"
 name = "sweep_section_source_prefix"
 kind = "byte"
 section = "2"
-anchor = "A sweep cross-section's child prefix can instead store eight zero bytes"
+anchor = "A sweep cross-section's child prefix can instead store seven zero bytes"
 size = 45
 endianness = "little"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs"
@@ -17673,26 +17673,26 @@ value = [2, 0, 0, 0, 0, 0, 0, 0]
 [[record.field]]
 name = "zero_block"
 offset = 10
-type = "bytes[8]"
+type = "bytes[7]"
 source = "spec"
-anchor = "eight zero bytes at prefix +10"
-value = [0, 0, 0, 0, 0, 0, 0, 0]
+anchor = "seven zero bytes at prefix +10"
+value = [0, 0, 0, 0, 0, 0, 0]
 
 [[record.field]]
 name = "schema_word"
-offset = 18
+offset = 17
 type = "u32"
 source = "spec"
-anchor = "a u32 schema word of `10002` to `10028` at prefix +18"
+anchor = "a nonzero u32 word at prefix +17"
 
 [[record.field]]
 name = "zero_run"
-offset = 22
-type = "bytes[23]"
+offset = 21
+type = "bytes[24]"
 source = "spec"
-anchor = "zero bytes from prefix +22 through prefix +44"
+anchor = "zero bytes from prefix +21 through prefix +44"
 value = [
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ]
 
 [[record]]
