@@ -600,7 +600,7 @@ fn empty_combined_profile_side_keeps_the_stored_depth() {
 }
 
 #[test]
-fn combined_profile_side_requires_a_double_object_when_present() {
+fn combined_profile_side_that_is_not_a_double_object_keeps_the_extrusion() {
     for side in [
         Slot::Dim(1.0),
         Slot::Axis {
@@ -617,8 +617,67 @@ fn combined_profile_side_requires_a_double_object_when_present() {
         ));
         assert!(matches!(
             result.ir().design.features[0].definition.operation,
-            FeatureOperation::Unresolved { .. }
+            FeatureOperation::Extrude(_)
         ));
+        assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
         assert!(!codes(&result).contains(&"feature.profile-side-assumed".to_owned()));
     }
+}
+
+#[test]
+fn an_unread_profile_side_keeps_profiles_and_depth() {
+    for function in [EXTRUDE, CUTOUT] {
+        for count in [2, 4] {
+            let result = decode(crate::test_support::multi_profile_extent_document(
+                function,
+                count,
+                false,
+                None,
+                Slot::Dim(0.002),
+                Slot::Dim(0.007),
+            ));
+            assert!(design_errors(&result).is_empty());
+            let extrude = extrude_of(&result);
+            let Picks::Named(profiles) = &extrude.profile.picks else {
+                panic!("expected profiles");
+            };
+            assert_eq!(profiles.as_slice().len(), count);
+            let Some(Span::Between { end, .. }) = &extrude.span else {
+                panic!("expected finite span");
+            };
+            assert!((mm(end) - 7.0).abs() < EPS_VALUE);
+            assert_eq!(
+                result.ir().design.features[0].unstated,
+                Some(cadmpeg_ir::topology::Unstated::Members)
+            );
+            assert!(codes(&result)
+                .iter()
+                .any(|code| code == "feature.extent-unread"));
+        }
+    }
+}
+
+#[test]
+fn an_extrusion_without_a_readable_profile_marks_members() {
+    let result = decode(crate::test_support::multi_profile_extent_document(
+        EXTRUDE,
+        1,
+        false,
+        Some(0),
+        Slot::Empty,
+        Slot::Dim(0.007),
+    ));
+    assert!(design_errors(&result).is_empty());
+    let feature = &result.ir().design.features[0];
+    assert!(matches!(
+        feature.definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert_eq!(
+        feature.unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert!(codes(&result)
+        .iter()
+        .any(|code| code == "feature.extent-unread"));
 }

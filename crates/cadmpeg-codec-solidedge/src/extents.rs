@@ -251,7 +251,7 @@ fn extrude(
     cut: bool,
     profiles: &[SketchId],
     stored: usize,
-) -> Result<FeatureOperation, String> {
+) -> Result<(FeatureOperation, bool), String> {
     let shift = stored
         .checked_sub(1)
         .and_then(|count| count.checked_mul(crate::sketches::LOFT_SECTION_STRIDE))
@@ -259,16 +259,20 @@ fn extrude(
     let end = end
         .checked_add(shift)
         .ok_or("the parameter offset overflows")?;
-    if stored > 1 && slot(object, end, multi_profile_slots::PROFILE_SIDE)? != 0 {
-        double_slot(
-            cluster,
-            types,
-            object,
-            end,
-            multi_profile_slots::PROFILE_SIDE,
-            "profile side",
-        )?;
-    }
+    let profile_side_unread = (|| -> Result<(), String> {
+        if stored > 1 && slot(object, end, multi_profile_slots::PROFILE_SIDE)? != 0 {
+            double_slot(
+                cluster,
+                types,
+                object,
+                end,
+                multi_profile_slots::PROFILE_SIDE,
+                "profile side",
+            )?;
+        }
+        Ok(())
+    })()
+    .is_err();
     let kind = double_slot(cluster, types, object, end, KIND_AFTER_NAME, "extent kind")?;
     if is(kind, KIND_FROM_TO) {
         return Err(
@@ -318,22 +322,25 @@ fn extrude(
     } else {
         return Err(format!("the extent kind {kind} is not 13, 14 or 16"));
     };
-    Ok(FeatureOperation::Extrude(Box::new(Extrude {
-        profile: profiles_selection(profiles)?,
-        loops: None,
-        direction: Some(ExtrudeDirection::ProfileNormal {
-            reversed: Some(Dimension::Literal(against)),
-        }),
-        origin: Some(ExtrudeOrigin::ProfilePlane),
-        span: Some(span),
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: output(cut),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    })))
+    Ok((
+        FeatureOperation::Extrude(Box::new(Extrude {
+            profile: profiles_selection(profiles)?,
+            loops: None,
+            direction: Some(ExtrudeDirection::ProfileNormal {
+                reversed: Some(Dimension::Literal(against)),
+            }),
+            origin: Some(ExtrudeOrigin::ProfilePlane),
+            span: Some(span),
+            draft: None,
+            fit: None,
+            outside: None,
+            sheet_cut: None,
+            output: output(cut),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        })),
+        profile_side_unread,
+    ))
 }
 
 /// Three consecutive `f64` of an axis object, in metres.
@@ -652,8 +659,14 @@ pub(crate) fn project(
                 if sketches.is_empty() {
                     return Err("no profile of the extrusion is a stated sketch".to_owned());
                 }
-                let operation =
+                let (operation, profile_side_unread) =
                     extrude(cluster, types, &object, end, cut, &sketches, profiles.len())?;
+                if profile_side_unread {
+                    losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                        "feature object {:#x}: the profile side does not read; the feature keeps its profiles and extent and leaves its members unstated",
+                        entry.object
+                    )));
+                }
                 unread = profiles.len() - sketches.len();
                 if unread > 0 {
                     losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
@@ -679,6 +692,7 @@ pub(crate) fn project(
                         format!("feature object {:#x}: consecutive profiles are assumed to form one combined region set", entry.object)
                     ));
                 }
+                unread += usize::from(profile_side_unread);
                 Ok(operation)
             })(),
             Shape::Revolve => {
@@ -697,11 +711,16 @@ pub(crate) fn project(
                     }
                 }
             }
-            Err(reason) => losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                "the extent of feature object {:#x} ({function}) does not read: {reason}; the \
-                 feature stays unresolved",
-                entry.object
-            ))),
+            Err(reason) => {
+                if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                    feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                }
+                losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                    "the extent of feature object {:#x} ({function}) does not read: {reason}; the \
+                     feature stays unresolved",
+                    entry.object
+                )));
+            }
         }
     }
 }

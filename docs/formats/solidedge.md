@@ -487,7 +487,9 @@ names no object in the first feature of a document. The profile side does
 not change the extent, the side or the geometry of the feature.
 For a feature with several profiles, a null profile-side reference is read
 as no profile-side selection with `feature.profile-side-assumed`. A nonzero
-reference must name a readable `Double Value Object`.
+reference must name a readable `Double Value Object`. If it does not read,
+the decoder keeps the profiles and extent, marks the feature members
+unstated and charges `feature.extent-unread`.
 
 For an exact full turn, either rotation direction sweeps the same points.
 When a profile has points on both sides of the axis, the decoder assumes
