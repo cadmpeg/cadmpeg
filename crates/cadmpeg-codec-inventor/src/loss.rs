@@ -387,6 +387,12 @@ pub(crate) enum InventorLossCode {
     AssemblyOccurrenceNameBlockUnattributed,
     /// Extended level-of-detail table fields have no neutral interpretation.
     AssemblyLodTableUnattributed,
+    /// An occurrence is read as suppressed from the occurrence state record's
+    /// suppression bit, which no stored state of the document confirms.
+    AssemblySuppressionAssumed,
+    /// An occurrence identity record names no `UFRxDoc` occurrence: its count,
+    /// placement, and hidden state stay in the native records.
+    AssemblyOccurrenceWithoutBlock,
     /// The document was read with a grammar its own declarations do not select.
     SourceDialectUnverified,
     /// The active kernel carrier used an unverified Spatial ACIS grammar band.
@@ -700,6 +706,8 @@ impl InventorLossCode {
             Self::AssemblyOccurrenceNameBlockUnattributed => {
                 "assembly.occurrence-name-block-unattributed"
             }
+            Self::AssemblySuppressionAssumed => "assembly.suppression-assumed",
+            Self::AssemblyOccurrenceWithoutBlock => "assembly.occurrence-without-block",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
@@ -945,9 +953,10 @@ impl InventorLossCode {
             | Self::AppearanceDiffuseSlotAssumed
             | Self::AppearanceAdditionalStyleNative
             | Self::AppearanceFaceOverrideUnresolved => LossTaxonomy::MaterialNotTransferred,
-            Self::AssemblyComponentExternal | Self::AssemblyVisibilityNestedNative => {
-                LossTaxonomy::AssemblyComponentsExternal
-            }
+            Self::AssemblyComponentExternal
+            | Self::AssemblyVisibilityNestedNative
+            | Self::AssemblyOccurrenceWithoutBlock => LossTaxonomy::AssemblyComponentsExternal,
+            Self::AssemblySuppressionAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::AssemblyPlacementNotTransferred => LossTaxonomy::AssemblyPlacementsNotTransferred,
             Self::SourceDialectUnverified | Self::KernelDialectUnverified => {
                 LossTaxonomy::SourceDialectUnverified
@@ -1176,6 +1185,8 @@ mod tests {
                 "assembly.occurrence-record-unread",
                 "assembly.occurrence-name-block-unattributed",
                 "assembly.lod-table-unattributed",
+                "assembly.suppression-assumed",
+                "assembly.occurrence-without-block",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",

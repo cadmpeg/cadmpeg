@@ -610,6 +610,12 @@ pub(crate) struct DesignViewVisibilityOffRecord {
     pub(crate) segment_token: String,
     pub(crate) record_ordinal: u32,
     pub(crate) occurrence_path: Vec<u32>,
+    /// The state byte after the path: 0 hides the occurrence, 1 shows it.
+    pub(crate) value: u8,
+    /// The bytes after the key list of the occurrence-path node that the
+    /// record selects.
+    pub(crate) path_tail_len: u64,
+    pub(crate) path_tail_sha256: cadmpeg_ir::hash::digest::Sha256Digest,
     pub(crate) suffix_len: u64,
     pub(crate) suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest,
 }
@@ -628,6 +634,11 @@ impl DesignViewVisibilityOffRecord {
             segment_token: state.segment_token.clone(),
             record_ordinal: state.record_ordinal,
             occurrence_path: state.occurrence_path.clone(),
+            value: state.value,
+            path_tail_len: cadmpeg_core::decode::u64_from_index(state.path_tail.window().len()),
+            path_tail_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(
+                state.path_tail.window(),
+            ),
             suffix_len: cadmpeg_core::decode::u64_from_index(state.suffix.window().len()),
             suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(state.suffix.window()),
         })

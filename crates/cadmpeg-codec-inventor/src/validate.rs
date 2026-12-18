@@ -2605,10 +2605,7 @@ fn validate_assembly(
             Some(issue.id()),
         ));
     }
-    let active_design_view = data
-        .ufrx
-        .representation()
-        .map(|representation| representation.active_design_view.as_str());
+    let active_design_view = data.ufrx.active_design_view();
     let record_ordinals = crate::rse::RecordReferenceTargets::from_records(
         data.records
             .iter()
