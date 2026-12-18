@@ -941,6 +941,18 @@ option `2`, and side extents `[1, 0]`.
 
 **Need.** One model saved to the cloud and exported, and the same model exported unsaved, on one Fusion build.
 
+### DR-1282. Body-map selectors read as ordinals
+
+**Question.** When does Fusion write a Design body map whose selectors are body ordinals in a blob whose body records carry nonnegative ASM body keys?
+
+**Known.** `f3d.md` §3.1 gives the body-map pair `(u64 body_selector, u64 entity_suffix)` and the key-first selector reading. A body map of `n` pairs can store the selectors `0` to `n - 1` in pair order for a blob of `n` body records, where some selectors equal the key of another body record. The key-first reading then names one body record by two selectors; the ordinal reading names each body record once. No file under `corpus/` stores such a map. The decoder decides the reading once for each blob, from the blob's body records that are not sketch regions, before it keeps only the bodies that the maps select. When the selectors of every Design body map that names the blob are exactly the ordinals of those body records, and the key-first reading of the selectors that are not history-only resolves each of them and names one body record twice, the decoder reads every selector of those maps as a zero-based ordinal. It records the reading on each body binding and on the state head of the blob, and reports `geometry.body-map-selectors-ordinal-assumed` once for the blob. Body records that carry no key do not change the rule. The encoder refuses a body-key edit in such a blob.
+
+**Need.** A save in which a body-map selector equals the ASM body key of a body record other than the one at that ordinal, with the Fusion version and the edit that wrote the map.
+
+**Conflict.** None.
+
+**Note.** Without the ordinal reading, the decoder refuses a blob whose kept selectors name one body record twice.
+
 ### DR-308. Canvas flag byte before the second boundary
 
 **Question.** What does the flag byte before the second boundary segment of a Canvas geometry record select, and does a zero value change the image placement or display?
@@ -2141,7 +2153,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** A modeled Thread can store side flag `0` and class `6H` while its decoded final minor cylinder has radius `2.117` mm and a forward declared normal. The measurement of that face has an undetermined loop normal because its procedural boundary curves lack a derivative evaluator. The declared normal and the internal-side reading require reconciliation.
 
-**Note.** `feature.thread-detail-native` records native retention of side controls, hand outside the extended prefix, flank angle, and the exact groove profile. A scope whose marker combination no admitted form accepts stays an unresolved Thread operation, and `feature.thread-construction-unresolved` names the refused stage.
+**Note.** `feature.thread-detail-native` records that a Thread scope outside the extended prefix states neither its side nor its hand. The designation, class, profile name, pitch, diameters, and modeled flag enter the thread specification, and the flank angle enters the `f3d:flank_angle` native option; the scope stores no further groove table. A scope whose marker combination no admitted form accepts stays an unresolved Thread operation, and `feature.thread-construction-unresolved` names the refused stage.
 
 ### DR-152. Mirror selection run with role 0x10
 

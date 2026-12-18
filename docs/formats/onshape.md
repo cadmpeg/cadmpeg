@@ -550,8 +550,13 @@ A `UP_TO_NEXT` extrude with a nonempty `booleanScope` list has no settled target
 
 A present `booleanScope` or `scope` parameter has a `queries` array. A nonempty
 scope list identifies target bodies at the consuming rollback. An empty
-list retains the implicit scope. `endStyle` selects the bore termination.
-`isTappedThrough` selects thread termination: `true` uses the bore depth;
+list retains the implicit scope. A scope that names several bodies is typed when
+every deterministic id is distinct and names a body of the bodydetails state at
+the feature's rollback index. The decoder projects the bodies as
+`targets.selected` picks and the producing features as dependencies. A scope
+that is empty, repeats an id, or names an id absent from that state refuses the
+feature to the history loss `onshape/history.not-supported`. `endStyle` selects
+the bore termination. `isTappedThrough` selects thread termination: `true` uses the bore depth;
 `false` uses the finite `tappedDepth` quantity.
 
 The `standardTappedOrClearance` value is a lookup path. Its `standard`,
