@@ -166,6 +166,33 @@ fn the_name_token_is_the_quoted_string_with_lead_word_one() {
 }
 
 #[test]
+fn an_extended_visual_block_can_end_after_its_five_strings_and_four_bytes() {
+    let mut bytes = Vec::new();
+    for _ in 0..4 {
+        bytes.extend([0xff, 0xfe, 0xff, 0]);
+    }
+    bytes.extend([0xff, 0xfe, 0xff, 5]);
+    bytes.extend("metal".encode_utf16().flat_map(u16::to_le_bytes));
+    bytes.extend(1.0_f32.to_le_bytes());
+    let end = bytes.len();
+    bytes.extend([0xff, 0xff, 1, 0, 14, 0]);
+    bytes.extend(b"moUnitsTable_c");
+    let short = |bytes: &[u8]| {
+        run(bytes, 18_000, HashMap::new(), |r| {
+            let end = super::short_visual_tail_end(r, 0)?;
+            r.p = end.unwrap_or(0);
+            Ok(V::None)
+        })
+        .1
+    };
+    assert_eq!(short(&bytes), end);
+    // Without an object after the four bytes the longer block continues.
+    let mut longer = bytes[..end].to_vec();
+    longer.extend([0xff, 0xfe, 0xff, 0]);
+    assert_eq!(short(&longer), 0);
+}
+
+#[test]
 fn a_parameter_object_in_the_settings_opens_with_its_scalar_header() {
     let header = [
         &[0_u8; 6][..],
