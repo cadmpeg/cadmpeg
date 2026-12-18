@@ -14,9 +14,10 @@ use cadmpeg_ir::design::options::{
     Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
 };
 use cadmpeg_ir::design::selection::SetSelection;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::super::profile_check::Unchecked;
 use super::super::swept::suppressed;
@@ -567,7 +568,7 @@ impl Reader<'_> {
                     "sldprt:ThroughNext"
                 )))
             }
-            Some(Termination::ToVertex { reference }) => self.vertex(reference),
+            Some(Termination::ToVertex { reference, point_m }) => self.vertex(reference, *point_m),
             Some(Termination::Face {
                 condition,
                 reference,
@@ -649,7 +650,7 @@ impl Reader<'_> {
                 .properties
                 .get("Vertex")
                 .cloned()
-                .and_then(|reference| self.vertex(&reference)),
+                .and_then(|reference| self.vertex(&reference, None)),
             "ToFace" | "OffsetFromFace" => {
                 if condition == "OffsetFromFace" {
                     if let Some(offset) = self.depth(0).or_else(|| self.sole_depth()) {
@@ -751,9 +752,13 @@ impl Reader<'_> {
     }
 
     /// The vertex whose reference in the lanes is `reference`.
-    fn vertex(&mut self, reference: &str) -> Option<Limit<Length>> {
+    fn vertex(&mut self, reference: &str, point_m: Option<[f64; 3]>) -> Option<Limit<Length>> {
         let picks = named(std::iter::once(text(reference, None)))?;
-        Some(Limit::ToPoint(coincident(self.selection(picks))))
+        let mut point = coincident(self.selection(picks));
+        point.resolved = point_m.and_then(|[x, y, z]| {
+            FinitePoint3::new(Point3::new(x * 1000.0, y * 1000.0, z * 1000.0))
+        });
+        Some(Limit::ToPoint(point))
     }
 
     /// The face that the surface selection `selection` holds, whose reference
