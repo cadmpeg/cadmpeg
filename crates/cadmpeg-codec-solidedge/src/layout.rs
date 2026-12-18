@@ -1116,6 +1116,44 @@ pub(crate) mod between_planes_slots {
     pub(crate) const END_PLANE: usize = 296;
 }
 
+/// Byte offsets for the `sweep_profile_lists` record.
+///
+/// Spec §5.3. Record length 64 B.
+pub(crate) mod sweep_profile_lists {
+    /// Offset of `first_header` (`u32`, little-endian). Spec §5.3.
+    pub(crate) const FIRST_HEADER: usize = 60;
+}
+
+/// Byte offsets for the `sweep_list_header` record.
+///
+/// Spec §5.3. Record length 12 B.
+pub(crate) mod sweep_list_header {
+    /// Record length in bytes. Spec §5.3.
+    pub(crate) const LEN: usize = 12;
+    /// Offset of `count` (`u32`, little-endian). Spec §5.3.
+    pub(crate) const COUNT: usize = 4;
+}
+
+/// Byte offsets for the `sweep_list_entry` record.
+///
+/// Spec §5.3. Record length 20 B.
+pub(crate) mod sweep_list_entry {
+    /// Record length in bytes. Spec §5.3.
+    pub(crate) const LEN: usize = 20;
+    /// Offset of `profile` (`u32`, little-endian). Spec §5.3.
+    pub(crate) const PROFILE: usize = 0;
+}
+
+/// Byte offsets for the `sweep_scale` record.
+///
+/// Spec §5.3. Record length 632 B.
+pub(crate) mod sweep_scale {
+    /// Offset of `start` (`u32`, little-endian). Spec §5.3.
+    pub(crate) const START: usize = 600;
+    /// Offset of `end` (`u32`, little-endian). Spec §5.3.
+    pub(crate) const END: usize = 628;
+}
+
 /// Byte offsets for the `variable_table_header` record.
 ///
 /// Spec §15.1. Record length 8 B.
