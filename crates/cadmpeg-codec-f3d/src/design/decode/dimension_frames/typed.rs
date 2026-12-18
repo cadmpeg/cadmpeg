@@ -334,8 +334,7 @@ fn parse_typed_dimension_frame(
     let owner_at = members_at
         .checked_sub(4)?
         .checked_sub(TYPED_LOCAL_REFERENCE_LEN)?;
-    if owner_at < annotation_byte_offset
-        || bytes.get(paired_byte_offset - 1) != Some(&0)
+    if bytes.get(paired_byte_offset - 1) != Some(&0)
         || View::u32_le_at(bytes, members_at - 4).and_then(|stored| usize::try_from(stored).ok())
             != Some(member_count)
     {

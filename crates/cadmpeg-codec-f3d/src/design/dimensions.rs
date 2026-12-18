@@ -168,8 +168,6 @@ pub(crate) fn container_only_dimension_companions<'a>(
                     Some((native_stream(&pair.id)?, pair.companion_record_index))
                 }),
             )
-            // A typed-reference frame sits in the payload of the companion of
-            // another dimension, and that companion keeps its own payload.
             .chain(
                 annotation_frames
                     .iter()
