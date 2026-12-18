@@ -1410,6 +1410,51 @@ Parsed by:
 | 13 | 1 | `flag3` | `u8` | little | spec | The view curve table |
 | 14 | 4 | `edge` | `u32` | little | spec | The view curve table |
 
+## `variable_table_header`
+
+Spec §15.1 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `count` | `u32` | little | spec | It starts with a `u32` record count `n` and a `u32` |
+| 4 | 4 | `version` | `u32` | little | spec | version `1`. `n` records of 24 bytes follow: · value `1` |
+
+## `variable_record`
+
+Spec §15.1 · layout: byte offsets · size: 24 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `key` | `u32` | little | spec | \| 0 \| `u32` key \| |
+| 4 | 4 | `index` | `u32` | little | spec | \| 4 \| `u32` index \| |
+| 8 | 4 | `object` | `u32` | little | spec | \| 8 \| `u32` identifier of the cluster-0 `Double Value Object` that holds the variable \| |
+| 12 | 2 | `unit` | `u16` | little | spec | \| 12 \| `u16` unit type: `1` length in metres, `16` density, `58` unitless \| |
+| 14 | 2 | `reserved` | `u16` | little | spec | \| 14 \| `u16` zero \| · value `0` |
+| 16 | 8 | `value` | `f64` | little | spec | \| 16 \| `f64` value, equal to the value of the referenced object \| |
+
+## `base_tab_slots`
+
+Spec §15.2 · layout: byte offsets · size: 104 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 100 | 4 | `thickness` | `u32` | little | spec | variable object (§15.1) 100 bytes after the end of its function name |
+
+Unstated regions:
+
+- `0..100` (100 B): Other feature fields.
+
 ## Not tabulated
 
 | Area | Spec | Reason |

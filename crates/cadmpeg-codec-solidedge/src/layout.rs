@@ -1066,3 +1066,51 @@ pub(crate) mod drawing_spline_tail {
     /// Offset of `closed` (`u8`). Spec §14.6.
     pub(crate) const CLOSED: usize = 12;
 }
+
+/// Byte offsets for the `variable_table_header` record.
+///
+/// Spec §15.1. Record length 8 B.
+pub(crate) mod variable_table_header {
+    /// Record length in bytes. Spec §15.1.
+    pub(crate) const LEN: usize = 8;
+    /// Offset of `count` (`u32`, little-endian). Spec §15.1.
+    pub(crate) const COUNT: usize = 0;
+    /// Offset of `version` (`u32`, little-endian). Spec §15.1.
+    pub(crate) const VERSION: usize = 4;
+    /// Stated value of `version` (`u32`). Spec §15.1.
+    pub(crate) const VERSION_VALUE: u32 = 0x0000_0001;
+}
+
+/// Byte offsets for the `variable_record` record.
+///
+/// Spec §15.1. Record length 24 B.
+pub(crate) mod variable_record {
+    /// Record length in bytes. Spec §15.1.
+    pub(crate) const LEN: usize = 24;
+    /// Offset of `key` (`u32`, little-endian). Spec §15.1.
+    pub(crate) const KEY: usize = 0;
+    /// Offset of `index` (`u32`, little-endian). Spec §15.1.
+    pub(crate) const INDEX: usize = 4;
+    /// Offset of `object` (`u32`, little-endian). Spec §15.1.
+    pub(crate) const OBJECT: usize = 8;
+    /// Offset of `unit` (`u16`, little-endian). Spec §15.1.
+    pub(crate) const UNIT: usize = 12;
+    /// Offset of `reserved` (`u16`, little-endian). Spec §15.1.
+    pub(crate) const RESERVED: usize = 14;
+    /// Stated value of `reserved` (`u16`). Spec §15.1.
+    pub(crate) const RESERVED_VALUE: u16 = 0x0000;
+    /// Offset of `value` (`f64`, little-endian). Spec §15.1.
+    pub(crate) const VALUE: usize = 16;
+}
+
+/// Byte offsets for the `base_tab_slots` record.
+///
+/// Spec §15.2. Record length 104 B.
+///
+/// ```text
+/// Offsets are relative to the end of the function name.
+/// ```
+pub(crate) mod base_tab_slots {
+    /// Offset of `thickness` (`u32`, little-endian). Spec §15.2.
+    pub(crate) const THICKNESS: usize = 100;
+}
