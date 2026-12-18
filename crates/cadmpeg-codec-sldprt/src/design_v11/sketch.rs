@@ -84,7 +84,8 @@ mod text;
 
 use curves::{ends, frame, planar_curve};
 pub(super) use helpers::{
-    leave_out, name_hole_positions, selector_zero_position_note, BuiltLine, Helpers, Repeated,
+    leave_out, name_hole_positions, selector_zero_position_note, BuiltLine, Helpers, LeftOut,
+    Repeated,
 };
 use points::Points;
 use records::{first, only, Records};
@@ -2085,9 +2086,8 @@ pub(crate) fn solid_extrude_leaves_unprofiled_helpers(
         }],
         ..cadmpeg_ir::document::Design::default()
     };
-    let (left_out, relations) = leave_out(&mut design, &helpers);
-    let note =
-        (!left_out.is_empty()).then(|| super::sketch_helper_left_out_note(&left_out, &relations));
+    let left_out = leave_out(&mut design, &helpers);
+    let note = super::sketch_helper_left_out_note(&left_out);
     let remaining = design
         .sketch_entities
         .iter()

@@ -161,24 +161,45 @@ pub(crate) struct Projection {
     pub(crate) shared_point_relations: Vec<cadmpeg_ir::design::ids::SketchConstraintId>,
 }
 
-/// The loss for helper records that [`sketch::leave_out`] removes.
-fn sketch_helper_left_out_note(
-    left_out: &[SketchEntityId],
-    relations: &[SketchConstraintId],
-) -> LossNote {
-    SldprtLossCode::DesignSketchHelperLeftOut.note(format!(
-        "{} sketch points, curves and text records that state a helper (a text's record, \
-         a point record with selector bit 0 set, a line, arc or circle record of selector \
-         1, 5 or 13, a point record of type 2, 6, 8 or 19, or a point record of selector 0 \
-         and point type 0), or that the decoder derived on such a record, leave the design. \
-         A point record of selector 0 and point type 0 leaves even where a curve that stays \
-         ends or centres on it. Every other helper leaves as no profile loop, feature or \
-         name and no relation with a value names it and no curve that stays ends or centres \
-         on it, with the {} native relations without a value that name only them: {}",
-        left_out.len(),
-        relations.len(),
-        typed::listed(left_out.iter().map(|id| id.as_str().to_owned())),
-    ))
+/// The loss for helper records that [`sketch::leave_out`] removes with the
+/// value they state. A helper point record of [`sketch::LeftOut::folded`] is
+/// no such loss: a curve that stays states its place.
+fn sketch_helper_left_out_note(left: &sketch::LeftOut) -> Option<LossNote> {
+    let lost = left
+        .records
+        .iter()
+        .filter(|id| !left.folded.contains(id))
+        .collect::<Vec<_>>();
+    if lost.is_empty() {
+        return None;
+    }
+    Some(SldprtLossCode::DesignSketchHelperLeftOut.note(format!(
+        "{} helper records leave the design with the value they state: a text record, a line, \
+         arc or circle record of selector 1, 5 or 13, a point record of type 2, 6, 8 or 19, or \
+         a point record of selector 0 and point type 0. No profile loop, feature or name and \
+         no relation with a value names them, and no relation without a value names one of \
+         them together with an entity that stays. The {} relations without a value that name \
+         only records that left leave with them: {}",
+        lost.len(),
+        left.relations.len(),
+        typed::listed(lost.iter().map(|id| id.as_str().to_owned())),
+    )))
+}
+
+/// The loss for helper point records that stay points of the sketch
+/// ([`sketch::LeftOut::stated`]): the stored list holds no point for them.
+fn sketch_helper_point_stated_note(stated: &[SketchEntityId]) -> Option<LossNote> {
+    if stated.is_empty() {
+        return None;
+    }
+    Some(SldprtLossCode::DesignSketchHelperPointStated.note(format!(
+        "{} helper point records stay points of their sketch, which holds no separate sketch \
+         point for them: a relation with a value or another part of the design names them, a \
+         relation without a value names them together with an entity that stays, or a feature \
+         that picks their sketch as a whole keeps their point type: {}",
+        stated.len(),
+        typed::listed(stated.iter().map(|id| id.as_str().to_owned())),
+    )))
 }
 
 /// Build the design of a part document and its root definition. Each configuration that is
@@ -977,8 +998,9 @@ pub(crate) fn project(
         .filter(|entity| sketches.helpers.selector_zero.contains(&entity.id))
         .map(|entity| (entity.id.clone(), entity.sketch.clone()))
         .collect::<HashMap<SketchEntityId, SketchId>>();
-    let (left_out, relations) = sketch::leave_out(&mut design, &sketches.helpers);
+    let left_out = sketch::leave_out(&mut design, &sketches.helpers);
     let lost_sketches = left_out
+        .records
         .iter()
         .filter_map(|id| selector_zero_sketches.get(id).cloned())
         .collect::<HashSet<_>>();
@@ -994,13 +1016,41 @@ pub(crate) fn project(
     for feature in &named_holes.assumed {
         losses.push(sketch::selector_zero_position_note(feature));
     }
-    if !left_out.is_empty() {
-        losses.push(sketch_helper_left_out_note(&left_out, &relations));
+    if let Some(note) = sketch_helper_left_out_note(&left_out) {
+        losses.push(note);
+    }
+    if let Some(note) = sketch_helper_point_stated_note(&left_out.stated) {
+        losses.push(note);
     }
     let gone = left_out
+        .records
         .iter()
         .map(SketchEntityId::as_str)
-        .chain(relations.iter().map(SketchConstraintId::as_str))
+        .chain(left_out.relations.iter().map(SketchConstraintId::as_str))
+        .chain(
+            sketches
+                .repeated
+                .iter()
+                .flat_map(|repeat| [repeat.dropped.as_str()]),
+        )
+        .chain(
+            sketches
+                .repeated
+                .iter()
+                .flat_map(|repeat| repeat.tied.iter().map(SketchConstraintId::as_str)),
+        )
+        .chain(
+            sketches
+                .built_lines
+                .iter()
+                .flat_map(|built| [built.dropped.as_str()]),
+        )
+        .chain(
+            sketches
+                .built_lines
+                .iter()
+                .flat_map(|built| built.moved.iter().map(SketchConstraintId::as_str)),
+        )
         .collect::<HashSet<_>>();
     losses.retain(|note| !(note_names_entity(note) && typed::names_any(&note.message, &gone)));
     losses.extend(typed::state_construction(
