@@ -458,6 +458,9 @@ fn a_body_thickness_other_than_the_templates_keeps_the_base_flange_native() {
     assert!(messages[0].contains("DR-1261"), "{}", messages[0]);
 }
 
+/// The fixture states no profile sketch for the flange, so the flange stays
+/// native either way: the equal thickness is not what stops it
+/// (`sldprt.md` §2, sheet metal, open item DR-1261).
 #[test]
 fn a_body_thickness_equal_to_the_templates_does_not_mark_the_flange() {
     let decoded = super::decode(sheet_part(0.0013, 0.0013));
@@ -468,15 +471,12 @@ fn a_body_thickness_equal_to_the_templates_does_not_mark_the_flange() {
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Flange"))
         .expect("the base flange is a design feature");
+    assert!(matches!(
+        flange.definition.operation,
+        FeatureOperation::Native { .. }
+    ));
     let messages = wall_messages(&decoded);
-    assert!(messages.iter().all(|message| !message.contains("DR-1261")));
-    let attempted = messages
-        .iter()
-        .any(|message| message.contains(flange.id.as_str()));
-    assert!(
-        matches!(flange.definition.operation, FeatureOperation::SheetMetal(_))
-            || (matches!(flange.definition.operation, FeatureOperation::Native { .. })
-                && attempted),
-        "an equal thickness attempts the wall for a reason other than DR-1261: {messages:?}"
-    );
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].contains(flange.id.as_str()), "{}", messages[0]);
+    assert!(!messages[0].contains("DR-1261"), "{}", messages[0]);
 }
