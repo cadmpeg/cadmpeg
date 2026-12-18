@@ -1667,6 +1667,7 @@ When display segments are unread and the base curve record is readable,
 the decoder retains that geometry and record boundary. This fallback charges
 `drawing.curve-segments-unread`.
 
+
 ## 15. Sheet metal
 
 ### 15.1 Variable table
