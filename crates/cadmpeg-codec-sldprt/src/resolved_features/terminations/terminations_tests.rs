@@ -1590,72 +1590,6 @@ fn compact_extrusion_to_vertex_requires_one_reference_in_the_feature_interval() 
 }
 
 #[test]
-fn compact_extrusion_to_vertex_reads_a_sketch_point_by_its_stored_vertex() {
-    let path_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &path_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("component path test context");
-
-    // A point reference whose class token repeats before its body, with no
-    // component path (a sketch point), and the vertex after its handle
-    // block: three i32 -12345, u32 0, an identifier, twelve zero bytes,
-    // i32 -1 and three f64 metres.
-    let vertex = [0.108_25, 0.0, -0.02];
-    let mut payload = vec![0; 30];
-    payload[..2].copy_from_slice(&[0x0c, 0x8e]);
-    payload[4] = 1;
-    payload[18] = 3;
-    payload.extend_from_slice(&[0x4f, 0x81, 0xbd, 0x80, 0x2d, 0x80, 2, 0, 0, 0, 0]);
-    payload.extend_from_slice(&[0; 40]);
-    let handle = payload.len();
-    payload.extend_from_slice(&(-12345i32).to_le_bytes().repeat(3));
-    payload.extend_from_slice(&[0, 0, 0, 0, 0x50, 0x46, 0, 0]);
-    payload.extend_from_slice(&[0; 12]);
-    payload.extend_from_slice(&[0xff; 4]);
-    for value in vertex {
-        payload.extend_from_slice(&f64::to_le_bytes(value));
-    }
-    payload.extend_from_slice(&[0; 16]);
-    let (found, kind, point) =
-        compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
-            .expect("parse the compact extrusion termination at a vertex")
-            .expect("a point reference with its stored vertex");
-    assert_eq!(found, 30);
-    assert_eq!(kind, CompactPointReferenceKind::Point);
-    assert_eq!(point, Some(vertex));
-
-    // Without the i32 -1 the vertex follows the twelve zero bytes.
-    let mut without = payload.clone();
-    without.drain(handle + 32..handle + 36);
-    let (_, _, point) = compact_extrusion_to_vertex_at(&path_ctx, &without, 0, without.len())
-        .expect("parse the compact extrusion termination at a vertex")
-        .expect("a point reference with its stored vertex");
-    assert_eq!(point, Some(vertex));
-
-    // A second handle block leaves the vertex unknown, and with no path the
-    // reference is not read.
-    let mut twice = payload.clone();
-    twice.extend_from_slice(&(-12345i32).to_le_bytes().repeat(3));
-    assert_eq!(
-        compact_extrusion_to_vertex_at(&path_ctx, &twice, 0, twice.len())
-            .expect("parse the compact extrusion termination at a vertex"),
-        None
-    );
-
-    // A non-finite vertex is not a vertex.
-    let mut infinite = payload.clone();
-    infinite[handle + 36..handle + 44].copy_from_slice(&f64::INFINITY.to_le_bytes());
-    assert_eq!(
-        compact_extrusion_to_vertex_at(&path_ctx, &infinite, 0, infinite.len())
-            .expect("parse the compact extrusion termination at a vertex"),
-        None
-    );
-}
-
-#[test]
 fn compact_extrusion_offset_from_face_requires_the_late_face_reference() {
     let path_arena = cadmpeg_core::decode::DecodeArena::new();
     let (path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
@@ -2027,6 +1961,7 @@ mod combine_projection;
 mod depth_dimension_travel;
 mod end_spec_reversal;
 mod route_limits;
+mod sketch_point_vertex;
 mod surface_sweep_projection;
 mod sweep_operands;
 mod through_next;

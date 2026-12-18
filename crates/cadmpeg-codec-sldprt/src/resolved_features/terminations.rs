@@ -14,6 +14,7 @@ use super::selections::{
     declared_general_curve_profile_prefix, is_component_vector_selector,
     is_component_vector_selector_for_role, COMPACT_EDGE_VECTOR_MARKER,
 };
+use crate::carchive::rules::endspec::{up_to_vertex_handle_tail, POINT_BYTES};
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::layout::extrusion_end_spec_header as end_spec;
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
@@ -1843,40 +1844,60 @@ pub(super) type CompactVertexEnd = (usize, CompactPointReferenceKind, Option<[f6
 
 /// The vertex that an up-to-vertex end spec stores between `start` and
 /// `end`: after the one handle block there (three i32 `-12345`), u32 `0`, a
-/// u32 identifier, twelve zero bytes and an optional i32 `-1`, three finite
-/// f64, in metres.
+/// u32 identifier, and the tail that [`up_to_vertex_handle_tail`] reads,
+/// three finite f64, in metres. The copies of the vertex that the tail
+/// compares end at the block's lead (an optional u16 `0`, u32 `1`, u32 `0`):
+/// that is the last such lead before the block's object pointer. When the
+/// ten-byte reading of a twelve-byte tail also equals a copy, the tail is
+/// ambiguous and the vertex is not read.
 fn stored_vertex(payload: &[u8], start: usize, end: usize) -> Option<[f64; 3]> {
     const HANDLE: [u8; 12] = [
         0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
     ];
+    const LEAD: [u8; 8] = [1, 0, 0, 0, 0, 0, 0, 0];
     let window = payload.get(start..end)?;
     let mut handles = memchr::memmem::find_iter(window, &HANDLE).map(|at| start + at);
     let handle = handles.next()?;
     if handles.next().is_some() {
         return None;
     }
-    let zeros = |at: usize, len: usize| {
-        payload
-            .get(at..at + len)
-            .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
-    };
-    if !(zeros(handle + 12, 4) && zeros(handle + 20, 12)) {
+    if payload.get(handle + 12..handle + 16) != Some(&[0; 4]) {
         return None;
     }
-    let point_at = if payload.get(handle + 32..handle + 36) == Some(&[0xff; 4]) {
-        handle + 36
-    } else {
-        handle + 32
-    };
-    if point_at + 24 > end {
+    let pointer_end = handle.checked_sub(14).filter(|at| *at >= start);
+    let lead = pointer_end
+        .and_then(|at| memchr::memmem::rfind(payload.get(start..at.checked_sub(2)?)?, &LEAD))
+        .map(|at| start + at);
+    let copy_before = |at: usize| payload.get(at.checked_sub(POINT_BYTES)?..at);
+    let copies: Vec<&[u8]> = lead
+        .into_iter()
+        .flat_map(|lead| {
+            let zero_lead = lead
+                .checked_sub(2)
+                .filter(|at| payload.get(*at..lead) == Some(&[0, 0]));
+            [copy_before(lead), zero_lead.and_then(copy_before)]
+        })
+        .flatten()
+        .collect();
+    let tail = payload.get(handle + 20..end)?;
+    let tail_len = up_to_vertex_handle_tail(tail, &copies)?;
+    if tail_len == 12
+        && tail
+            .get(10..10 + POINT_BYTES)
+            .is_some_and(|point| copies.contains(&point))
+    {
+        return None;
+    }
+    let point_at = handle + 20 + tail_len;
+    if point_at + POINT_BYTES > end {
         return None;
     }
     let mut point = [0.0; 3];
     for (index, value) in point.iter_mut().enumerate() {
-        let bytes = payload.get(point_at + 8 * index..point_at + 8 * index + 8)?;
-        *value = f64::from_le_bytes(bytes.try_into().ok()?);
+        *value =
+            View::f64_le_at(payload, point_at + 8 * index).filter(|value| value.is_finite())?;
     }
-    point.iter().all(|value| value.is_finite()).then_some(point)
+    Some(point)
 }
 
 pub(super) fn compact_extrusion_offset_from_face_at(

@@ -329,7 +329,7 @@ fn each_termination_states_its_limit() {
     let (_, Limit::ToPoint(point)) = ends(&boss) else {
         panic!("an extrude up to a point: {:?}", boss.extrude.span);
     };
-    let at = point.resolved.map(|at| at.get());
+    let at = point.resolved.map(cadmpeg_ir::units::FinitePoint3::get);
     assert_eq!(
         at.map(|at| (at.x, at.y, at.z)),
         Some((500.0, -250.0, 125.0))
