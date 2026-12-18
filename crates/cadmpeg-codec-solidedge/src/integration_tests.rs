@@ -1565,6 +1565,8 @@ fn empty_display_stream_reports_unread_state() {
     ));
 }
 
+mod torus_sheet;
+
 #[test]
 fn geometry_depth_decode_states_no_design_records() {
     use cadmpeg_core::decode::DecodeDepth;
