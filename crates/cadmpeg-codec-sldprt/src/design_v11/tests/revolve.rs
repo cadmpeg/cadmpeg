@@ -979,24 +979,25 @@ fn a_profile_sketch_that_holds_no_profile_curve_is_picked_and_named() {
 }
 
 #[test]
-fn a_derived_axis_on_a_line_of_the_sketch_states_that_line_with_a_warning() {
+fn a_derived_axis_on_the_selected_construction_line_states_that_line_and_its_chord() {
     let part = part(FULL, &with_centreline(), vec![derived(about_y())]);
     let revolve = read(&part, "Revolve1");
     assert_eq!(axis_pick(&revolve), (Some(entity("axis")), None));
     assert!(part
         .note(SldprtLossCode::DesignRevolveAxisLineInferred)
         .is_none());
-    let note = part
+    assert!(part
         .note(SldprtLossCode::DesignRevolveAxisDerived)
-        .expect("the derived axis is named");
-    assert_eq!(note.severity, Severity::Warning);
-    assert!(
-        note.message.contains(part.feature("Revolve1"))
-            && note.message.contains(&entity("axis"))
-            && note.message.contains("no record stores the axis"),
-        "{}",
-        note.message
-    );
+        .is_none());
+    let resolved = revolve
+        .axis
+        .unwrap()
+        .resolved
+        .expect("the chord is the axis");
+    let origin = resolved.origin.get();
+    let direction = *resolved.direction.as_raw();
+    assert_eq!((origin.x, origin.z), (0.0, 0.0));
+    assert!(direction.x == 0.0 && direction.z == 0.0 && direction.y.abs() == 1.0);
 }
 
 #[test]

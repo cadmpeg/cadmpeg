@@ -306,8 +306,9 @@ pub(crate) fn project(
             })
             .collect::<Vec<_>>();
         losses.push(SldprtLossCode::DesignFolderDropped.note(format!(
-            "{} feature folders have no readable run of timeline members and are kept only in native history: {}",
-            folders.len(), folders.join(", ")
+            "{} feature folders hold no timeline member and are kept only in native history: {}",
+            folders.len(),
+            folders.join(", ")
         )));
     }
     timeline.grouped =

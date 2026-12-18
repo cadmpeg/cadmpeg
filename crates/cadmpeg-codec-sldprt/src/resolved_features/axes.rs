@@ -1418,18 +1418,40 @@ pub(crate) struct PlacedProfile<'a> {
     pub(crate) frame: Frame,
 }
 
+/// Where the axis of a profile sketch comes from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum AxisSource {
+    /// The chord of the one construction line of the sketch that its markers
+    /// mark as selected, whose ends the sketch stores, in millimetres.
+    SelectedChord([cadmpeg_ir::units::FinitePoint3; 2]),
+    /// The sketch's origin together with an unreferenced point of its profile,
+    /// a principal axis of the sketch, or the surfaces that the solid shares:
+    /// no record states the chord.
+    Derived,
+}
+
 /// The axis that the records of `profile` in `lanes` give, or that `surfaces`
-/// share, where every lane that gives one gives the same.
+/// share, where every lane that gives one gives the same, and where it comes
+/// from.
 pub(crate) fn profile_axis<'a>(
     lanes: impl IntoIterator<Item = &'a FeatureInputLane>,
     profile: &PlacedProfile<'_>,
     surfaces: &[Surface],
-) -> Option<AxisValue> {
+) -> Option<(AxisValue, AxisSource)> {
     let mut candidates = lanes
         .into_iter()
         .filter_map(|lane| profile_roster_construction_axis(lane, profile, surfaces));
-    let axis = candidates.next()?;
-    candidates.all(|other| other == axis).then_some(axis)
+    let (axis, first_source) = candidates.next()?;
+    let mut source = first_source;
+    for (other, other_source) in candidates {
+        if other != axis {
+            return None;
+        }
+        if other_source != first_source {
+            source = AxisSource::Derived;
+        }
+    }
+    Some((axis, source))
 }
 
 /// Whether the axis through `point` along `direction` lies in the plane through `origin` with
@@ -1458,7 +1480,7 @@ fn profile_roster_construction_axis(
     lane: &FeatureInputLane,
     profile: &PlacedProfile<'_>,
     surfaces: &[Surface],
-) -> Option<AxisValue> {
+) -> Option<(AxisValue, AxisSource)> {
     const QUANTUM: f64 = 1e-8;
     const NATIVE_TO_IR: f64 = 1000.0;
     let (origin, normal, u_axis) = profile.frame;
@@ -1494,6 +1516,7 @@ fn profile_roster_construction_axis(
             break;
         }
     }
+    let selected_chord = matches!((first_axis, second_axis), (Some(_), None));
     let native_endpoints = match (first_axis, second_axis) {
         (Some(endpoints), None) => {
             let (Some(start), Some(end)) = (endpoints[0].coordinates_m, endpoints[1].coordinates_m)
@@ -1523,7 +1546,8 @@ fn profile_roster_construction_axis(
     };
     let transform = frame_marker_transform(profile.sketch, profile.frame, QUANTUM)?;
     let Some([native_start, native_end]) = native_endpoints else {
-        return profile_generated_surface_axis(lane, profile, &markers, &transform, surfaces);
+        return profile_generated_surface_axis(lane, profile, &markers, &transform, surfaces)
+            .map(|axis| (axis, AxisSource::Derived));
     };
     let project = |point: [f64; 2]| {
         let point = transform.apply(quantize(
@@ -1553,13 +1577,19 @@ fn profile_roster_construction_axis(
     if !length.is_finite() || length <= EPS_AXES_PROFILE_ROSTER_CONSTRUCTION_AXIS_E9 {
         return None;
     }
-    let (Some(origin), Some(direction)) = (
+    let (Some(origin), Some(chord_end), Some(direction)) = (
         cadmpeg_ir::units::FinitePoint3::new(start),
+        cadmpeg_ir::units::FinitePoint3::new(end),
         UnitVector3::normalized_by_square_sum_division(delta),
     ) else {
         return None;
     };
-    Some(AxisValue { origin, direction })
+    let source = if selected_chord {
+        AxisSource::SelectedChord([origin, chord_end])
+    } else {
+        AxisSource::Derived
+    };
+    Some((AxisValue { origin, direction }, source))
 }
 
 fn profile_generated_surface_axis(
