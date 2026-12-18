@@ -4869,7 +4869,7 @@ Parsed by:
 | 0 | 12 | `leading_zeros` | `bytes[12]` | little | spec | a leading zero block of twelve bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 12 | 4 | `reference_sentinel` | `bytes[4]` | little | spec | a reference sentinel of four `ff` bytes · value `[255, 255, 255, 255]` |
 | 16 | 8 | `second_zeros` | `bytes[8]` | little | spec | a second zero block of eight bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
-| 24 | 8 | `unit` | `f64` | little | spec | a unit f64 `1` |
+| 24 | 8 | `unit` | `f64` | little | spec | a unit f64 `1` · value `1.0` |
 | 32 | 1 | `body_flag` | `u8` | little | spec | a body flag byte |
 
 ## `sweep_component_suffix`
@@ -4895,7 +4895,7 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 20 | `zeros` | `bytes[20]` | little | spec | a zero block of twenty bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
-| 20 | 8 | `unit` | `f64` | little | spec | a unit f64 `1` |
+| 20 | 8 | `unit` | `f64` | little | spec | a unit f64 `1` · value `1.0` |
 | 28 | 1 | `body_flag` | `u8` | little | spec | a body flag byte `0` · value `0` |
 
 ## `loft_section_short_tail`
@@ -4908,7 +4908,7 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 8 | `zeros` | `bytes[8]` | little | spec | a zero block of eight bytes in place of the twenty · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
-| 8 | 8 | `unit` | `f64` | little | spec | a unit f64 `1` |
+| 8 | 8 | `unit` | `f64` | little | spec | a unit f64 `1` · value `1.0` |
 | 16 | 1 | `body_flag` | `u8` | little | spec | a body flag byte `0` · value `0` |
 
 ## `loft_section_reference_tail`
@@ -4923,7 +4923,7 @@ Parsed by:
 | 0 | 12 | `leading_zeros` | `bytes[12]` | little | spec | a leading zero block of twelve bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 12 | 4 | `reference_sentinel` | `bytes[4]` | little | spec | a reference sentinel of four `ff` bytes · value `[255, 255, 255, 255]` |
 | 16 | 8 | `second_zeros` | `bytes[8]` | little | spec | a second zero block of eight bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
-| 24 | 8 | `unit` | `f64` | little | spec | a unit f64 `1` |
+| 24 | 8 | `unit` | `f64` | little | spec | a unit f64 `1` · value `1.0` |
 | 32 | 1 | `body_flag` | `u8` | little | spec | with body flag `0` · value `0` |
 
 ## `component_profile_source_placements`

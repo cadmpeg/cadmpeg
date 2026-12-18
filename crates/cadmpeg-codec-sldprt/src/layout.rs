@@ -4586,6 +4586,8 @@ pub(crate) mod sweep_component_tail {
     pub(crate) const SECOND_ZEROS_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     /// Offset of `unit` (`f64`, little-endian). Spec §2.
     pub(crate) const UNIT: usize = 24;
+    /// Stated value of `unit` (`f64`). Spec §2.
+    pub(crate) const UNIT_VALUE: f64 = 1.0;
     /// Offset of `body_flag` (`u8`). Spec §2.
     pub(crate) const BODY_FLAG: usize = 32;
 }
@@ -4621,6 +4623,8 @@ pub(crate) mod loft_section_tail {
     ];
     /// Offset of `unit` (`f64`, little-endian). Spec §2.
     pub(crate) const UNIT: usize = 20;
+    /// Stated value of `unit` (`f64`). Spec §2.
+    pub(crate) const UNIT_VALUE: f64 = 1.0;
     /// Offset of `body_flag` (`u8`). Spec §2.
     pub(crate) const BODY_FLAG: usize = 28;
     /// Stated value of `body_flag` (`u8`). Spec §2.
@@ -4639,6 +4643,8 @@ pub(crate) mod loft_section_short_tail {
     pub(crate) const ZEROS_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     /// Offset of `unit` (`f64`, little-endian). Spec §2.
     pub(crate) const UNIT: usize = 8;
+    /// Stated value of `unit` (`f64`). Spec §2.
+    pub(crate) const UNIT_VALUE: f64 = 1.0;
     /// Offset of `body_flag` (`u8`). Spec §2.
     pub(crate) const BODY_FLAG: usize = 16;
     /// Stated value of `body_flag` (`u8`). Spec §2.
@@ -4667,6 +4673,8 @@ pub(crate) mod loft_section_reference_tail {
     pub(crate) const SECOND_ZEROS_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     /// Offset of `unit` (`f64`, little-endian). Spec §2.
     pub(crate) const UNIT: usize = 24;
+    /// Stated value of `unit` (`f64`). Spec §2.
+    pub(crate) const UNIT_VALUE: f64 = 1.0;
     /// Offset of `body_flag` (`u8`). Spec §2.
     pub(crate) const BODY_FLAG: usize = 32;
     /// Stated value of `body_flag` (`u8`). Spec §2.
@@ -4760,6 +4768,12 @@ pub(crate) mod sweep_component_profile_extended_prefix {
 pub(crate) mod sweep_section_source_prefix {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 45;
+    /// Offset of `class_token` (`u16`, little-endian). Spec §2.
+    pub(crate) const CLASS_TOKEN: usize = 0;
+    /// Offset of `child_kind` (`bytes[8]`). Spec §2.
+    pub(crate) const CHILD_KIND: usize = 2;
+    /// Stated value of `child_kind` (`bytes[8]`). Spec §2.
+    pub(crate) const CHILD_KIND_VALUE: [u8; 8] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     /// Offset of `zero_block` (`bytes[7]`). Spec §2.
     pub(crate) const ZERO_BLOCK: usize = 10;
     /// Stated value of `zero_block` (`bytes[7]`). Spec §2.

@@ -3620,13 +3620,22 @@ pub(super) fn sweep_section_source_at(payload: &[u8], prefix: usize) -> Option<(
     identified_section_source(payload, prefix).map(|source| (source, true))
 }
 
+/// Whether the child prefix at `prefix` holds a lane-local class token and the
+/// child kind byte of a sweep cross-section prefix.
+fn section_child_prefix_at(payload: &[u8], prefix: usize) -> bool {
+    let kind = prefix + section::CHILD_KIND;
+    View::u16_le_at(payload, prefix + section::CLASS_TOKEN).is_some_and(is_class_token)
+        && payload.get(kind..kind + section::CHILD_KIND_VALUE.len())
+            == Some(section::CHILD_KIND_VALUE.as_slice())
+}
+
 /// The source ID of a sweep cross-section whose child prefix at `prefix`
 /// stores the zero block and schema word of the feature-identifier form, and
 /// whose source record at prefix +45 holds a feature identifier in its
 /// reference word (open item DI-127).
 fn identified_section_source(payload: &[u8], prefix: usize) -> Option<u32> {
     let frame = payload.get(prefix..prefix.checked_add(section::LEN)?)?;
-    if !component_child_prefix_at(payload, prefix)
+    if !section_child_prefix_at(payload, prefix)
         || frame[section::ZERO_BLOCK..section::SCHEMA_WORD] != section::ZERO_BLOCK_VALUE
         || frame[section::ZERO_RUN..] != section::ZERO_RUN_VALUE
         || View::u32_le_at(frame, section::SCHEMA_WORD)? == 0

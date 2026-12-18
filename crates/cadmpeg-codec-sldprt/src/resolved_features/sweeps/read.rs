@@ -40,7 +40,7 @@ fn component_end(payload: &[u8], source_end: usize) -> Option<usize> {
     if frame[tail::LEADING_ZEROS..tail::REFERENCE_SENTINEL] != tail::LEADING_ZEROS_VALUE
         || frame[tail::REFERENCE_SENTINEL..tail::SECOND_ZEROS] != tail::REFERENCE_SENTINEL_VALUE
         || frame[tail::SECOND_ZEROS..tail::UNIT] != tail::SECOND_ZEROS_VALUE
-        || View::f64_le_at(frame, tail::UNIT)? != 1.0
+        || View::f64_le_at(frame, tail::UNIT)? != tail::UNIT_VALUE
     {
         return None;
     }
