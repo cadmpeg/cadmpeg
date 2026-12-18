@@ -192,6 +192,29 @@ fn a_face_reference_reads_the_guid_that_follows_its_trailer() {
     }
 }
 
+/// Whether the reference at the start of `bytes` leaves the walk reporting bytes it did not
+/// read.
+fn jumped(bytes: &[u8], ver: Option<u32>) -> bool {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, ver);
+    reader.ptr(None).expect("the reference reads");
+    reader.jumped
+}
+
+#[test]
+fn a_face_reference_that_reads_zeros_before_its_guid_passes_over_no_byte() {
+    for lead in [2, 4, 8] {
+        let mut tail = vec![0; lead];
+        tail.extend_from_slice(&cstring(GUID));
+        assert!(
+            !jumped(&face_reference_tail(&tail), Some(7000)),
+            "lead {lead}"
+        );
+    }
+}
+
 #[test]
 fn a_face_reference_reads_the_guid_that_follows_its_version_and_zero_word() {
     for (gap, lead) in [(2_usize, 0_usize), (4, 2), (6, 4)] {

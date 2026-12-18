@@ -319,8 +319,9 @@ fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
             .step_by(2)
             .find(|&z| r.zeros(r.p, z) && guid_at(r, r.p + z))
         {
-            let at = r.p + z;
-            r.jump(at)?;
+            // The lead bytes are zero, so no object stands in them and the walk passes over
+            // nothing.
+            r.skip(z);
             guid = V::from(r.cstring()?);
         }
     }
