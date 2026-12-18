@@ -193,11 +193,10 @@ pub(crate) struct Member {
     pub(crate) id: u32,
     /// The member's own hidden flag.
     pub(crate) hidden: bool,
-    /// The GUID of the member (attribute 5), which no occurrence carries.
+    /// The GUID of the member (attribute 5).
     pub(crate) guid: Option<String>,
     /// The GUID of the member of the subassembly that this member names
-    /// (attribute 6), or `None` for a member of the inclusion itself. No
-    /// occurrence carries it.
+    /// (attribute 6), or `None` for a member of the inclusion itself.
     pub(crate) target: Option<String>,
 }
 
@@ -312,7 +311,7 @@ pub(crate) struct Constraint {
     /// The operands of the list at attribute 2 of the operation.
     pub(crate) others: Vec<Target>,
     /// The logicals at attributes 3 to 6 and 8 of the operation, which the
-    /// joint does not carry.
+    /// joint retains as native options.
     pub(crate) flags: [bool; 5],
     /// The integer at attribute 7 when it is not the one the entity name
     /// states.
@@ -931,5 +930,101 @@ mod tests {
     #[test]
     fn the_known_entity_names_are_sorted_for_the_search() {
         assert!(KNOWN_ENTITIES.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    fn mate_fixture(entity: &str, operands: usize) -> super::Part21 {
+        use super::{Instance, Value};
+        let mut part = super::Part21::default();
+        let records = [
+            (
+                1,
+                "DESIGNMATING",
+                vec![Value::Str("mate".into()), Value::Ref(2)],
+            ),
+            (
+                2,
+                entity,
+                vec![
+                    Value::List(vec![]),
+                    Value::Ref(3),
+                    Value::List(vec![Value::Ref(3); operands]),
+                    Value::Enum("F".into()),
+                    Value::Enum("T".into()),
+                    Value::Enum("F".into()),
+                    Value::Enum("F".into()),
+                    Value::Int(1),
+                    Value::Enum("F".into()),
+                ],
+            ),
+            (
+                3,
+                "OPERATIONTARGETPROXY",
+                vec![Value::Ref(4), Value::Ref(5)],
+            ),
+            (4, "DESIGNMEMBER", vec![]),
+            (5, "TOPOLOGYSIGNATURE", vec![Value::Str("datum".into())]),
+        ];
+        for (id, name, args) in records {
+            part.instances.insert(
+                id,
+                Instance {
+                    id,
+                    name: name.into(),
+                    args,
+                    parts: vec![],
+                },
+            );
+        }
+        part
+    }
+
+    #[test]
+    fn known_mates_read_operand_lists_and_trailing_nulls() {
+        for operands in [0, 1, 2] {
+            for trailing in [0, 1, 2] {
+                let mut part = mate_fixture("COINCIDENTMATEOPERATION", operands);
+                part.instances
+                    .get_mut(&2)
+                    .unwrap()
+                    .args
+                    .extend(std::iter::repeat_n(super::Value::Null, trailing));
+                let mate = super::constraint(&part, 1).unwrap();
+                assert_eq!(mate.others.len(), operands);
+                assert!(mate.odd_code.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_mates_stay_unread_with_nulls_or_trailing_attributes() {
+        for operands in [0, 1, 2] {
+            for trailing in [0, 1, 2] {
+                let mut part = mate_fixture("TANGENTMATEOPERATION", operands);
+                part.instances
+                    .get_mut(&2)
+                    .unwrap()
+                    .args
+                    .extend(std::iter::repeat_n(super::Value::Null, trailing));
+                let error = super::constraint(&part, 1).unwrap_err();
+                assert!(error.contains("TANGENTMATEOPERATION"));
+                assert!(KNOWN_ENTITIES
+                    .binary_search(&"TANGENTMATEOPERATION")
+                    .is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn known_mates_refuse_null_operands_and_non_reference_lists() {
+        for value in [
+            super::Value::Null,
+            super::Value::List(vec![super::Value::Null]),
+        ] {
+            let mut part = mate_fixture("COINCIDENTMATEOPERATION", 1);
+            part.instances.get_mut(&2).unwrap().args[2] = value;
+            assert!(super::constraint(&part, 1)
+                .unwrap_err()
+                .contains("list of operands"));
+        }
     }
 }

@@ -153,6 +153,21 @@ fn template_lengths<'a>(
     lengths
 }
 
+/// The template's thickness parameter: `Thickness`, else `Dicke`. A
+/// `Dicke` parameter beside `Thickness` is returned second, as unused.
+fn thickness_parameter<'a>(
+    entries: &'a Entries<'_>,
+    owner: &FeatureId,
+) -> (Option<&'a ParameterId>, Option<&'a ParameterId>) {
+    match (
+        entries.owned(owner, "Thickness"),
+        entries.owned(owner, "Dicke"),
+    ) {
+        (Some(id), unused) => (Some(id), unused),
+        (None, localized) => (localized, None),
+    }
+}
+
 pub(super) fn rules(
     histories: &[FeatureHistory],
     timeline: &Timeline,
@@ -174,9 +189,14 @@ pub(super) fn rules(
         })
         .filter_map(|feature| {
             let owner = timeline.features_by_record.get(&feature.id)?;
-            let thickness = sheet_thickness_name(feature)
-                .and_then(|name| entries.owned(owner, name))
-                .cloned();
+            let (thickness, unused) = thickness_parameter(entries, owner);
+            let thickness = thickness.cloned();
+            if let Some(unused) = unused {
+                losses.push(SldprtLossCode::DesignSheetThicknessNameConflict.note(format!(
+                    "{}: the template states both Thickness and Dicke; Thickness is bound and the Dicke parameter {} is not",
+                    feature.id, unused
+                )));
+            }
             let radius = entries.owned(owner, "D1").cloned();
             if thickness.is_none() && radius.is_none() {
                 return None;

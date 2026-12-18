@@ -279,12 +279,12 @@ fn compact_body_state_ids(payload: &[u8], start: usize, end: usize, token: u16) 
 pub(crate) fn compact_edge_reference_list_for_feature(
     payload: &[u8],
     offset: usize,
-    feature_kind: &str,
+    variable_fillet: bool,
 ) -> Option<Vec<Vec<FeatureInputComponentPathEntry>>> {
     if let Some(references) = compact_component_reference_list_at(payload, offset) {
         return Some(references);
     }
-    if !feature_kind.eq_ignore_ascii_case("VarFillet") {
+    if !variable_fillet {
         return None;
     }
     let count = offset
@@ -370,7 +370,7 @@ pub(super) fn compact_edge_selections(
             let references = compact_edge_reference_list_for_feature(
                 &lane.native_payload,
                 offset,
-                &feature.kind,
+                crate::history::project::modify::variable_fillet(feature),
             )
             .unwrap_or_default();
             if bounds_a_consumer_face(&references, consumer_source) {
@@ -654,7 +654,7 @@ pub(super) fn compact_surface_selections(
                                 offset,
                                 end,
                             )? {
-                                Some((marker, _)) => Some(marker),
+                                Some((marker, _, _)) => Some(marker),
                                 None => compact_extrusion_offset_from_face_at(
                                     ctx,
                                     &lane.native_payload,
@@ -881,7 +881,7 @@ fn compact_extrusion_endpoint_selector_for_marker(
     marker: usize,
 ) -> Result<Option<u32>, CodecError> {
     for body in start..end {
-        let Some((candidate, kind)) = compact_extrusion_to_vertex_at(ctx, payload, body, end)?
+        let Some((candidate, kind, _)) = compact_extrusion_to_vertex_at(ctx, payload, body, end)?
         else {
             continue;
         };
@@ -2880,7 +2880,7 @@ pub(super) fn variable_fillet_control_references(
     lane: &FeatureInputLane,
     object_end: usize,
 ) -> Option<Vec<VariableFilletControl>> {
-    if !feature.kind.eq_ignore_ascii_case("VarFillet") {
+    if !crate::history::project::modify::variable_fillet(feature) {
         return None;
     }
     let object_start =

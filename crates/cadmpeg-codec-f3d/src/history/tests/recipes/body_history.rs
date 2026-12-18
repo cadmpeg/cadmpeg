@@ -603,3 +603,17 @@ fn a_body_recipe_whose_face_clauses_name_no_face_of_a_body_selects_its_design_li
         None
     );
 }
+
+#[test]
+fn design_link_does_not_override_unanimous_preceding_body_clauses() {
+    assert_eq!(
+        design_linked_topology_case(
+            "312",
+            7,
+            &[(7, 5), (8, 7)],
+            &[&["f3d:brep:entity#70"]],
+            |_| {}
+        ),
+        Some(7)
+    );
+}

@@ -2,9 +2,9 @@
 
 use super::super::CLASS_MARKER;
 use super::{
-    chamfer_identity_tail_losses, configuration_name, edge_mark_spans, fillet_zero_block_losses,
-    keep_settled_marks, legacy_feature_input_section, scalar_archive_classes,
-    stopped_chamfer_operand_loss,
+    chamfer_identity_tail_losses, configuration_name, edge_mark_spans, empty_unfinished_marks,
+    fillet_zero_block_losses, keep_settled_marks, legacy_feature_input_section,
+    scalar_archive_classes, stopped_chamfer_operand_loss,
 };
 use crate::carchive::reader::{MarkOwner, ParameterRecord, V};
 use crate::carchive::{Status, Walk};
@@ -84,6 +84,7 @@ fn walk_of(parameters: Vec<ParameterRecord>, marks: Vec<MarkOwner>) -> Walk {
         marks,
         jumped: false,
         native_body_lists: Vec::new(),
+        hole_scopes: Vec::new(),
         cabinet_tails: Vec::new(),
         block_flags: Vec::new(),
         scale_tails: Vec::new(),
@@ -494,4 +495,88 @@ fn a_stopped_chamfer_whose_span_is_dropped_names_itself_in_the_operand_loss() {
         note.message,
         "chamfer Chamfer_c: its edge vectors were kept as operands because the walk stopped inside it"
     );
+}
+
+#[test]
+fn a_macro_part_depth_stop_charges_the_archive_walk_loss() {
+    use crate::test_support::carchive::{
+        config_object_stream_declaring, macro_feature_depth_stream,
+    };
+    use crate::test_support::container::{make_block, outer_header};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
+
+    let mut bytes = outer_header();
+    bytes.extend(make_block(
+        0x20,
+        "Contents/Config-0",
+        &config_object_stream_declaring("moMacroFeature_c"),
+    ));
+    bytes.extend(make_block(
+        0x21,
+        "Contents/Config-0-ResolvedFeatures",
+        &macro_feature_depth_stream(),
+    ));
+    let scan = scan(&bytes);
+    let policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_recursion_depth: 2,
+            ..ResourceLimits::desktop()
+        },
+    };
+    let arena = DecodeArena::new();
+    let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let mut annotations = Annotations::default();
+    let mut losses = Vec::new();
+    super::lanes(&ctx, &scan, &mut annotations, &mut losses, &mut []).unwrap();
+    assert!(losses.iter().any(|note| {
+        note.code == SldprtLossCode::FeatureInputArchiveWalkStopped.kind()
+            && note.message.contains("nesting limit")
+    }));
+    assert!(ctx.resource_refusal().is_none());
+}
+
+#[test]
+fn an_unconfirmed_map_keeps_a_walk_that_stopped_at_the_nesting_limit() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
+    let bytes = crate::test_support::carchive::macro_feature_depth_stream();
+    let policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_recursion_depth: 1,
+            ..ResourceLimits::desktop()
+        },
+    };
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let known = std::collections::BTreeMap::from([
+        (4, "moNodeName_c".into()),
+        (7, "moMacroFeature_c".into()),
+    ]);
+    let walk = crate::carchive::walk_configuration(&ctx, &known, &bytes, Some(17000), &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        walk.status,
+        Status::Stop(crate::carchive::reader::Stop::DepthLimit)
+    );
+    assert!(super::keep_archive_walk(false, &walk.status));
+    assert!(walk.stop_description().unwrap().contains("nesting limit"));
+    assert!(!super::keep_archive_walk(
+        false,
+        &Status::Stop(crate::carchive::reader::Stop::End(0))
+    ));
+}
+
+#[test]
+fn a_mark_record_in_the_object_a_walk_stopped_in_spans_nothing() {
+    let mark = |at: usize, end: usize| crate::carchive::reader::MarkOwner {
+        at,
+        end,
+        owner: Some("Chamfer1".to_owned()),
+        holder: None,
+    };
+    let mut marks = vec![mark(100, 160), mark(300, 900)];
+    empty_unfinished_marks(&mut marks, 250);
+    assert_eq!((marks[0].at, marks[0].end), (100, 160));
+    assert_eq!((marks[1].at, marks[1].end), (300, 300));
+    assert_eq!(marks[1].owner.as_deref(), Some("Chamfer1"));
 }

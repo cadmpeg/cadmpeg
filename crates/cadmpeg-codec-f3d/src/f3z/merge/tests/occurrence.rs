@@ -2,6 +2,7 @@
 
 mod partial_operands;
 mod repeated_owners;
+mod rescope;
 
 use crate::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_core::serde_erase::json;

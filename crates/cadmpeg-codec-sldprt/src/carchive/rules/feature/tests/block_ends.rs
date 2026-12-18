@@ -369,3 +369,11 @@ fn a_cosmetic_thread_keeps_the_u16_zero_before_an_object_other_than_an_edge() {
         object - 2
     );
 }
+
+#[test]
+fn the_children_of_a_hole_wizard_block_end_at_its_block_tail() {
+    assert_eq!(
+        crate::carchive::rules::feature::block_owner("moHoleWzd_c").as_deref(),
+        Some("moHoleWzd_c")
+    );
+}

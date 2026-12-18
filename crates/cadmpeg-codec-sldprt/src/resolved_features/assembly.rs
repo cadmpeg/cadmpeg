@@ -466,7 +466,7 @@ fn type_scalars_from_archive(
     };
     let reached_end = |walk: &crate::carchive::Walk| walk.status == crate::carchive::Status::End;
     let kept = |walk: &crate::carchive::Walk| match compound {
-        None => confirmed || reached_end(walk),
+        None => keep_archive_walk(confirmed, &walk.status),
         Some(CompoundBasis::Reconciled { tag_at }) => reached_end(walk) || walk.stop_at > tag_at,
         Some(_) => reached_end(walk),
     };
@@ -557,6 +557,7 @@ fn type_scalars_from_archive(
     exact
         .texts
         .insert(lane.id.clone(), std::mem::take(&mut walk.texts));
+    exact.insert_hole_scopes(&lane.id, std::mem::take(&mut walk.hole_scopes));
     exact.insert_face_details(
         &lane.id,
         std::mem::take(&mut walk.face_refs),
@@ -572,6 +573,10 @@ fn type_scalars_from_archive(
         scalar.archive_object_id = object_ids.get(&scalar.offset).copied();
     }
     if let Some(stopped) = walk.stop_description() {
+        let mut marks = marks;
+        if let Some(site) = walk.stop_site.as_ref() {
+            empty_unfinished_marks(&mut marks, site.at);
+        }
         losses.push(SldprtLossCode::FeatureInputArchiveWalkStopped.note(format!(
             "the archive walk of {config_name} stopped before the end of the stream, so its \
              scalars keep no parameter class: it stopped in {section} on {stopped}"
@@ -718,6 +723,15 @@ fn version_unstated(section: &str, compound: bool) -> LossNote {
         "the file states no swVersion that selects the object layouts of {section}, so its \
          archive walk did not run and its scalars keep no class from the walk{tokens}"
     ))
+}
+
+/// Empty the extents of the mark records read at or after `stopped_at`, the
+/// object a walk stopped in: the walk did not finish that object, so its mark
+/// records state no edge references.
+fn empty_unfinished_marks(marks: &mut [crate::carchive::reader::MarkOwner], stopped_at: usize) {
+    for mark in marks.iter_mut().filter(|mark| mark.at >= stopped_at) {
+        mark.end = mark.at;
+    }
 }
 
 /// The `Config-N` name a `Config-N-ResolvedFeatures` section belongs to.
@@ -891,3 +905,8 @@ fn legacy_sketch_object_stream(payload: &[u8]) -> Result<bool, cadmpeg_core::Cod
 
 #[cfg(test)]
 mod assembly_tests;
+
+fn keep_archive_walk(confirmed: bool, status: &crate::carchive::Status) -> bool {
+    use crate::carchive::{reader::Stop, Status};
+    confirmed || matches!(status, Status::End | Status::Stop(Stop::DepthLimit))
+}

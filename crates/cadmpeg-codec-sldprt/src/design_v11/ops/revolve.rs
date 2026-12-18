@@ -14,6 +14,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{Boolean, NativeOptions, SolidOutput};
 use cadmpeg_ir::design::selection::PickTarget;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
@@ -189,8 +190,15 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
         .map(|(axis, end)| [from_origin(axis.origin), from_origin(end)]);
     let profile = reader.profile_record();
     let sketch = reader.profile_sketch();
+    // An axis that the profile's records give and that no line of the
+    // sketch lies on yields to the one surface axis of the solid that does.
     let derived = match (&stored, profile, &sketch) {
-        (None, Some(profile), Some(sketch)) => reader.derived_axis(profile, sketch),
+        (None, Some(profile), Some(sketch)) => reader
+            .derived_axis(profile, sketch)
+            .filter(|(axis, _)| {
+                on_axis(axis, sketch, context).is_some_and(|lines| !lines.is_empty())
+            })
+            .or_else(|| surface_axis(sketch, context).map(|axis| (axis, None))),
         _ => None,
     };
     let (derived_axis, derived_chord) = match derived {
@@ -595,6 +603,76 @@ fn stored_record(entity: &SketchEntity<Planar>) -> Option<(&str, u64)> {
     Some((lane, offset.parse().ok()?))
 }
 
+/// The one axis of a cylinder, cone or torus of the solid that lies in the
+/// plane of `sketch`, on a line of its profile, with every point of its
+/// profile on one side of it.
+fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
+    let (origin, normal, u_axis) = context.stored.get(sketch)?.frame?;
+    let frame = Frame {
+        origin: Vector3::new(origin.x, origin.y, origin.z),
+        u: u_axis.get().unit(),
+        normal: normal.get().unit(),
+    };
+    let profile = context
+        .entities
+        .iter()
+        .filter(|entity| &entity.sketch == sketch && entity.construction != Some(true))
+        .collect::<Vec<_>>();
+    let mut found: Option<AxisValue> = None;
+    for (point, unit) in context.surfaces.iter().filter_map(revolution_axis) {
+        let direction = *unit.as_raw();
+        if axis_in_plane(point, direction, origin, normal) != Some(true) {
+            continue;
+        }
+        let line = Line {
+            origin: Vector3::new(point.x, point.y, point.z),
+            direction,
+        };
+        if found.as_ref().is_some_and(|axis| {
+            let along = axis.direction.as_raw().cross(direction).norm();
+            along <= EPS_REVOLVE_ANGLE_RAD
+                && line.distance(Vector3::new(axis.origin.x, axis.origin.y, axis.origin.z))
+                    <= LINEAR_RESOLUTION_MM
+        }) {
+            continue;
+        }
+        let on_line = profile
+            .iter()
+            .any(|entity| frame.along(entity, &line).is_some());
+        if !on_line || !frame.one_side(&profile, &line)? {
+            continue;
+        }
+        if found.is_some() {
+            return None;
+        }
+        found = Some(AxisValue {
+            origin: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                point.x, point.y, point.z,
+            ))?,
+            direction: unit,
+        });
+    }
+    found
+}
+
+/// The axis of a surface of revolution: a point on it and its direction.
+fn revolution_axis(
+    surface: &Surface,
+) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::units::UnitVector3)> {
+    match &surface.geometry {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
+            Some((cylinder.origin().get(), *cylinder.frame().axis()))
+        }
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
+            Some((cone.origin().get(), *cone.frame().axis()))
+        }
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
+            Some((torus.center().get(), *torus.frame().axis()))
+        }
+        _ => None,
+    }
+}
+
 /// A sketch's plane in model space.
 struct Frame {
     origin: Vector3,
@@ -639,5 +717,70 @@ impl Frame {
             && line.distance(start) <= LINEAR_RESOLUTION_MM
             && line.distance(end) <= LINEAR_RESOLUTION_MM)
             .then_some([start, end])
+    }
+
+    /// Whether every curve of `entities` lies on one side of `line` or on it;
+    /// a circle or arc counts with its whole circle, and a point entity bounds
+    /// nothing. `None` where an entity is a curve this does not bound or the
+    /// frame is degenerate.
+    fn one_side(&self, entities: &[&SketchEntity<Planar>], line: &Line) -> Option<bool> {
+        let (u, normal) = (self.u?, self.normal?);
+        let v = normal.cross(u);
+        let place = |point: cadmpeg_ir::units::FinitePoint2| {
+            let point = point.get();
+            self.origin + u.scale(point.u) + v.scale(point.v)
+        };
+        let side = |point: Vector3| line.direction.cross(point - line.origin).dot(normal);
+        let (mut positive, mut negative) = (false, false);
+        let mut note = |value: f64| {
+            positive |= value > LINEAR_RESOLUTION_MM;
+            negative |= value < -LINEAR_RESOLUTION_MM;
+        };
+        for entity in entities {
+            let curve = match &entity.definition {
+                EntityDefinition::Free(curve) => curve,
+                EntityDefinition::Defined { solved, .. } => solved.as_ref()?,
+            };
+            match curve {
+                PlanarCurve::Point(_) => {}
+                PlanarCurve::Line { start, end } => {
+                    note(side(place(*start)));
+                    note(side(place(*end)));
+                }
+                PlanarCurve::Circle { center, radius }
+                | PlanarCurve::Arc { center, radius, .. } => {
+                    let center = side(place(*center));
+                    note(center + radius.get());
+                    note(center - radius.get());
+                }
+                _ => return None,
+            }
+        }
+        Some(!(positive && negative))
+    }
+
+    /// Whether the sketch line `entity` lies on `line`, both its ends within
+    /// the linear resolution of it, and runs along its direction; `None` where
+    /// it is no line or does not lie on it.
+    fn along(&self, entity: &SketchEntity<Planar>, line: &Line) -> Option<bool> {
+        let curve = match &entity.definition {
+            EntityDefinition::Free(curve) => curve,
+            EntityDefinition::Defined { solved, .. } => solved.as_ref()?,
+        };
+        let PlanarCurve::Line { start, end } = curve else {
+            return None;
+        };
+        let (u, normal) = (self.u?, self.normal?);
+        let v = normal.cross(u);
+        let place = |point: cadmpeg_ir::units::FinitePoint2| {
+            let point = point.get();
+            self.origin + u.scale(point.u) + v.scale(point.v)
+        };
+        let (start, end) = (place(*start), place(*end));
+        let run = end - start;
+        (run.norm() > LINEAR_RESOLUTION_MM
+            && line.distance(start) <= LINEAR_RESOLUTION_MM
+            && line.distance(end) <= LINEAR_RESOLUTION_MM)
+            .then(|| run.dot(line.direction) > 0.0)
     }
 }

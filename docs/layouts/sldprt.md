@@ -4842,6 +4842,27 @@ Parsed by:
 | 0 | 4 | `zero_word` | `u32` | little | spec | a zero u32 at run +0 · value `0` |
 | 4 | 4 | `version` | `u32` | little | spec | a nonzero u32 schema version at run +4 |
 
+## `extrusion_depth_dimension_travel_extra_zero`
+
+Spec §2 · layout: byte offsets · size: 130 B
+
+The extrusion_depth_dimension_travel record with seventeen zero bytes before the points. Offsets from the f64 value of an extrusion depth dimension.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/terminations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `value` | `f64` | little | spec | Offsets count from the f64 value |
+| 8 | 3 | `trailer_zero_prefix` | `bytes[3]` | little | spec | The value is followed by three zero bytes |
+| 11 | 4 | `object_id` | `u32` | little | spec | the scalar object identifier at +11 |
+| 15 | 17 | `zero_before_points` | `bytes[17]` | little | spec | Some parts write seventeen zero bytes at +15 |
+| 32 | 24 | `start_point` | `f64[3]` | little | spec | the start point is then at +32 |
+| 56 | 24 | `end_point` | `f64[3]` | little | spec | the end point at +56 |
+| 80 | 24 | `zero_after_points` | `bytes[24]` | little | spec | the twenty-four zero bytes at +80 |
+| 104 | 2 | `direction_marker` | `u16` | little | spec | the u16 `1` at +104 · value `1` |
+| 106 | 24 | `direction` | `f64[3]` | little | spec | the direction at +106 |
+
 ## `pmark_record_head`
 
 Spec §3.4 · layout: byte offsets · size: 12 B

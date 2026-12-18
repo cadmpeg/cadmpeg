@@ -183,7 +183,7 @@ fn idle_workers_end_and_calls_start_them_again() {
     };
     assert_eq!(runs(&pool), 3);
     std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(super::lock(&pool.shared.queue).live, 0);
+    assert_eq!(pool.live_workers(), 0);
     assert_eq!(runs(&pool), 3);
 }
 
@@ -202,9 +202,6 @@ fn nested_join_starts_workers_for_all_pending_offers() {
             warmup.wait();
         },
     );
-    while super::lock(&pool.shared.queue).idle < 2 {
-        std::thread::yield_now();
-    }
     let arrived = Mutex::new(0usize);
     let ready = std::sync::Condvar::new();
     let rendezvous = || {
@@ -234,9 +231,6 @@ fn bounded_wakeups_and_saturated_nested_joins_finish_without_hang() {
             warmup.wait();
         },
     );
-    while super::lock(&pool.shared.queue).idle < 4 {
-        std::thread::yield_now();
-    }
     let single = Barrier::new(2);
     pool.join(
         1,
@@ -247,7 +241,7 @@ fn bounded_wakeups_and_saturated_nested_joins_finish_without_hang() {
             single.wait();
         },
     );
-    assert_eq!(super::lock(&pool.shared.queue).live, 4);
+    assert_eq!(pool.live_workers(), 4);
 
     let runs = AtomicUsize::new(0);
     for _ in 0..50 {
@@ -260,5 +254,42 @@ fn bounded_wakeups_and_saturated_nested_joins_finish_without_hang() {
         pool.join(6, &outer, outer);
     }
     assert!(runs.into_inner() >= 50);
-    assert!(super::lock(&pool.shared.queue).live <= 4);
+    assert!(pool.live_workers() <= 4);
+}
+
+#[test]
+fn worker_pool_idle_cleanup_runs_and_warm_core_bounded() {
+    static CLEANUPS: AtomicUsize = AtomicUsize::new(0);
+    fn bump() {
+        CLEANUPS.fetch_add(1, Ordering::Relaxed);
+    }
+    super::super::register_worker_idle_cleanup(bump);
+    super::super::register_worker_idle_cleanup(bump);
+
+    let before = CLEANUPS.load(Ordering::Relaxed);
+    let pool = WorkerPool::new(8, Duration::from_millis(20));
+    let barrier = Barrier::new(9);
+    pool.join(
+        8,
+        &|| {
+            barrier.wait();
+        },
+        || {
+            barrier.wait();
+        },
+    );
+    let deadline = std::time::Instant::now() + Duration::from_millis(200);
+    while CLEANUPS.load(Ordering::Relaxed) == before && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Wait briefly past stage-1 idle exit (20 ms) so excess workers drop.
+    std::thread::sleep(Duration::from_millis(30));
+    assert!(CLEANUPS.load(Ordering::Relaxed) > before);
+    assert!(pool.live_workers() <= super::WARM_CORE_WORKERS);
+
+    let exit_deadline = std::time::Instant::now() + Duration::from_millis(500);
+    while pool.live_workers() > 0 && std::time::Instant::now() < exit_deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(pool.live_workers(), 0);
 }

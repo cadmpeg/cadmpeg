@@ -215,6 +215,11 @@ pub(crate) enum SldprtLossCode {
     /// feature-input reference names, the only frame of its legacy
     /// configuration lane, or the Front lane fallback frame (SF-01).
     SketchPlaneBindingAssumed,
+    /// A sketch that reuses another sketch's contours through a contour
+    /// chooser the decoder does not read takes every contour of that sketch.
+    SketchReuseContoursAssumed,
+    /// A geometry-locus curve uses assumed zero-based sketch point-record indices.
+    SketchPointRecordIndexBasisAssumed,
     /// A sketch handle takes the arc of its `sgSketch` curve record although
     /// the arc, placed in the sketch, ends off its endpoint point records.
     SketchArcRecordOffChord,
@@ -293,6 +298,7 @@ pub(crate) enum SldprtLossCode {
     FeatureNetBlendInputsUnresolved,
     /// A classless native feature has no resolved tree role.
     FeatureClasslessRoleUnresolved,
+    FeatureSceneRoleAssumed,
     SplitBodyOperandsUnread,
     SplitBodyHeadUnread,
     SplitBodyHeadInferred,
@@ -436,6 +442,10 @@ pub(crate) enum SldprtLossCode {
     /// record states alone: no solid that the decoder tests holds or contradicts that
     /// travel.
     FeatureExtrudeReversalAssumed,
+    /// An `moICE_c` extrusion that writes form code `11` in every lane and
+    /// states its Boolean operation by no type token or trailer is read as a
+    /// cut.
+    FeatureExtrudeCutAssumed,
     /// An offset reference plane keeps the side its `D1` sign gives: `D1` is a
     /// magnitude, and neither a stored frame of the object nor the point and
     /// normal of its plane-data object states the side.
@@ -777,6 +787,11 @@ pub(crate) enum SldprtLossCode {
     DesignSheetWallFirstFlagUnread,
     /// A sheet-metal edge flange stays native.
     DesignSheetFlangeUnread,
+    /// A neutral flange retains unread relief settings in its native record.
+    DesignSheetFlangeReliefUnread,
+    /// A sheet-metal template states both `Thickness` and `Dicke`; the
+    /// decoder binds `Thickness` and leaves `Dicke` unbound.
+    DesignSheetThicknessNameConflict,
     /// A Convert to Sheet Metal stays native, or holds operands the decoder
     /// does not read.
     DesignSheetConvertUnread,
@@ -1169,6 +1184,8 @@ impl SldprtLossCode {
             Self::SketchPointCoordinatesSubnormal => "sketch.point-coordinates-subnormal",
             Self::SketchRelationPointPlaceUnsettled => "sketch.relation-point-place-unsettled",
             Self::SketchPlaneBindingAssumed => "sketch.plane-binding-assumed",
+            Self::SketchReuseContoursAssumed => "sketch.reuse-contours-assumed",
+            Self::SketchPointRecordIndexBasisAssumed => "sketch.point-record-index-basis-assumed",
             Self::SketchArcRecordOffChord => "sketch.arc-record-off-chord",
             Self::SketchRelationUnprojected => "sketch.relation-unprojected",
             Self::SketchRelationMultiplyProjected => "sketch.relation-multiply-projected",
@@ -1193,6 +1210,7 @@ impl SldprtLossCode {
                 "feature.imported-surface-native-retained"
             }
             Self::FeatureNetBlendInputsUnresolved => "feature.net-blend-inputs-unresolved",
+            Self::FeatureSceneRoleAssumed => "feature.scene-role-assumed",
             Self::FeatureClasslessRoleUnresolved => "feature.classless-role-unresolved",
             Self::SplitBodyOperandsUnread => "feature.split-body-operands-unread",
             Self::SplitBodyHeadUnread => "feature.split-body-head-unread",
@@ -1244,6 +1262,7 @@ impl SldprtLossCode {
             Self::FeatureLoftGuideProfileAssumed => "feature.loft-guide-profile-assumed",
             Self::FeatureExtrudeReversalContradicted => "feature.extrude-reversal-contradicted",
             Self::FeatureExtrudeReversalAssumed => "feature.extrude-reversal-assumed",
+            Self::FeatureExtrudeCutAssumed => "feature.extrude-cut-assumed",
             Self::FeatureOffsetPlaneSideAssumed => "feature.offset-plane-side-assumed",
             Self::FeaturePlaneDataMatrixFormAssumed => "feature.plane-data-matrix-form-assumed",
             Self::FeatureOffsetPlaneFrameConflict => "feature.offset-plane-frame-conflict",
@@ -1407,6 +1426,8 @@ impl SldprtLossCode {
             Self::DesignSheetWallUnread => "design.sheet-wall-unread",
             Self::DesignSheetWallFirstFlagUnread => "design.sheet-wall-first-flag-unread",
             Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
+            Self::DesignSheetFlangeReliefUnread => "design.sheet-flange-relief-unread",
+            Self::DesignSheetThicknessNameConflict => "design.sheet-thickness-name-conflict",
             Self::DesignSheetConvertUnread => "design.sheet-convert-unread",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
@@ -1598,6 +1619,8 @@ impl SldprtLossCode {
             | Self::SketchRelationPointPlaceUnsettled
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
+            | Self::SketchReuseContoursAssumed
+            | Self::SketchPointRecordIndexBasisAssumed
             | Self::SketchProfileRejected
             | Self::SketchProfileCrossingKept
             | Self::SketchBitmapOwnershipAssumed
@@ -1626,6 +1649,7 @@ impl SldprtLossCode {
             | Self::FeatureCoincidentNativeRetained
             | Self::FeatureImportedSurfaceNativeRetained
             | Self::FeatureNetBlendInputsUnresolved
+            | Self::FeatureSceneRoleAssumed
             | Self::FeatureClasslessRoleUnresolved
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
@@ -1673,6 +1697,7 @@ impl SldprtLossCode {
             | Self::FeatureLoftGuideProfileAssumed
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
+            | Self::FeatureExtrudeCutAssumed
             | Self::FeatureOffsetPlaneSideAssumed
             | Self::FeaturePlaneDataMatrixFormAssumed
             | Self::FeatureOffsetPlaneFrameConflict
@@ -1844,6 +1869,8 @@ impl SldprtLossCode {
             | Self::DesignSheetWallUnread
             | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
+            | Self::DesignSheetFlangeReliefUnread
+            | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
@@ -1969,6 +1996,8 @@ impl SldprtLossCode {
             | Self::DesignSheetWallUnread
             | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
+            | Self::DesignSheetFlangeReliefUnread
+            | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
             | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
@@ -2140,6 +2169,8 @@ impl SldprtLossCode {
             | Self::SketchRelationPointPlaceUnsettled
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
+            | Self::SketchReuseContoursAssumed
+            | Self::SketchPointRecordIndexBasisAssumed
             | Self::SketchProfileRejected
             | Self::SketchProfileCrossingKept
             | Self::SketchBitmapOwnershipAssumed
@@ -2169,6 +2200,7 @@ impl SldprtLossCode {
             | Self::FeatureCoincidentNativeRetained
             | Self::FeatureImportedSurfaceNativeRetained
             | Self::FeatureNetBlendInputsUnresolved
+            | Self::FeatureSceneRoleAssumed
             | Self::FeatureClasslessRoleUnresolved
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
@@ -2216,6 +2248,7 @@ impl SldprtLossCode {
             | Self::FeatureLoftGuideProfileAssumed
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
+            | Self::FeatureExtrudeCutAssumed
             | Self::FeatureOffsetPlaneSideAssumed
             | Self::FeaturePlaneDataMatrixFormAssumed
             | Self::FeatureOffsetPlaneFrameConflict
@@ -2452,6 +2485,8 @@ mod tests {
                 "sketch.point-coordinates-subnormal",
                 "sketch.relation-point-place-unsettled",
                 "sketch.plane-binding-assumed",
+                "sketch.reuse-contours-assumed",
+                "sketch.point-record-index-basis-assumed",
                 "sketch.arc-record-off-chord",
                 "sketch.profile-rejected",
                 "sketch.profile-crossing-kept",
@@ -2483,6 +2518,7 @@ mod tests {
                 "feature.wrap-inputs-unread",
                 "feature.net-blend-inputs-unresolved",
                 "feature.classless-role-unresolved",
+                "feature.scene-role-assumed",
                 "feature.split-body-operands-unread",
                 "feature.split-body-head-unread",
                 "feature.split-body-head-inferred",
@@ -2529,6 +2565,7 @@ mod tests {
                 "feature.loft-guide-profile-assumed",
                 "feature.extrude-reversal-contradicted",
                 "feature.extrude-reversal-assumed",
+                "feature.extrude-cut-assumed",
                 "feature.offset-plane-side-assumed",
                 "feature.plane-data-matrix-form-assumed",
                 "feature.offset-plane-frame-conflict",
@@ -2660,6 +2697,8 @@ mod tests {
                 "design.sheet-wall-unread",
                 "design.sheet-wall-first-flag-unread",
                 "design.sheet-flange-unread",
+                "design.sheet-flange-relief-unread",
+                "design.sheet-thickness-name-conflict",
                 "design.sheet-convert-unread",
                 "design.flat-pattern-folder-split",
                 "design.datum-unresolved",

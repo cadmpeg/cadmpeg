@@ -64,6 +64,9 @@ pub(super) struct Losses {
     /// The extrudes that start on their profile plane with no start object
     /// in their lane object.
     start_assumed: Vec<FeatureId>,
+    /// The `moICE_c` extrudes read as cuts though no token, trailer, or form
+    /// code states their operation.
+    cut_assumed: Vec<FeatureId>,
 }
 
 impl Losses {
@@ -160,6 +163,15 @@ impl Losses {
                  feature-input object states: {}",
                 self.start_assumed.len(),
                 listed(self.start_assumed.iter().map(|id| id.as_str().to_owned())),
+            )));
+        }
+        if !self.cut_assumed.is_empty() {
+            notes.push(SldprtLossCode::FeatureExtrudeCutAssumed.note(format!(
+                "{} moICE_c extrusion(s) write form code 11 in every lane and state their \
+                 Boolean operation by no type token or trailer: {}. Assumed: they subtract, \
+                 as most moICE_c form codes that state an operation do.",
+                self.cut_assumed.len(),
+                listed(self.cut_assumed.iter().map(|id| id.as_str().to_owned())),
             )));
         }
         notes.extend(profile_differs(
@@ -261,6 +273,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         Some(SourceBoolean::Apply(op)) => Some(op),
         _ => None,
     };
+    let stated = lane_op.is_some() || explicit.is_some();
     let op = if new_body {
         None
     } else {
@@ -274,6 +287,13 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     {
         let feature = reader.feature.id.clone();
         reader.out.extrudes.operation_assumed.push(feature);
+    }
+    if !stated && op == Some(BooleanOp::Cut) && objects.form_11_cuts.contains(&record.id) {
+        reader
+            .out
+            .extrudes
+            .cut_assumed
+            .push(reader.feature.id.clone());
     }
     let sheet = record.input_class.as_deref().map(native_object_class)
         == Some(NativeClassKind::SurfaceExtrusion);

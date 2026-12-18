@@ -31,7 +31,7 @@ pub(crate) fn favblock(reader: &Reader<'_>, pos: usize) -> Option<usize> {
 }
 
 /// The most bytes after a favourite handle's zero flag word before the next object.
-const FAV_FLAG_BYTES: usize = 3;
+const FAV_FLAG_BYTES: usize = 4;
 /// The zero bytes after a pre-12000 favourite handle's bit-7 string when its sketch's settings
 /// follow.
 const FAV_OLD_SKETCH_TAIL: usize = 12;
@@ -68,6 +68,27 @@ const FAV_OLD_DISPLAY_ZEROS: usize = 36;
 
 /// The flag bit of a favourite handle's word that announces the handle's view block.
 const FAV_VIEW_BLOCK: u32 = 0x1_0000;
+
+/// The first `swVersion` whose favourite handle writes four zero bytes before a flag word with
+/// bit 7 set.
+const FAV_LED_FLAG_VERSION: u32 = 20000;
+/// The bytes of a favourite handle's flag word, and of the zero bytes that can lead it.
+const FAV_FLAG_WORD: usize = 4;
+/// The bytes between a flag word with bit 7 set and the lead of the string it announces.
+const FAV_FLAGGED_TAIL: usize = 50;
+
+/// Whether four zero bytes stand before a flag word that has bit 7 set, told by the string that
+/// the flag announces.
+fn led_string_flag(r: &Reader<'_>) -> bool {
+    let word = r.p + FAV_FLAG_WORD;
+    ver_or(r, 0) >= FAV_LED_FLAG_VERSION
+        && r.zeros(r.p, FAV_FLAG_WORD)
+        && r.pu32(word).is_ok_and(|flag| flag & 0x80 != 0)
+        && r.eq(
+            word + FAV_FLAG_WORD + FAV_FLAGGED_TAIL + FAV_STRING_LEAD,
+            &FFFEFF,
+        )
+}
 
 /// The distance from the end of a favourite handle's flag word to a display object that follows it directly, when the
 /// handle's view block is not written.
@@ -202,6 +223,9 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         // A fill pattern's ring block follows the last dimension's handle at
         // once.
         return Ok(list(s));
+    }
+    if led_string_flag(r) {
+        r.skip(FAV_FLAG_WORD);
     }
     let fl = r.u32()?;
     if let Some(name) = (r.p + FAV_ZERO_NAME_LEAD..r.p + FAV_ZERO_NAME_REACH).find(|&q| {

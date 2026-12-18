@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixed headers in a Hole Wizard catalogue record.
 
-use crate::carchive::reader::{bad, Reader, Res};
+use crate::carchive::reader::{bad, Reader, Res, V};
 use crate::layout::{
     hole_instance_tail as instance_tail, hole_wizard_catalog_tail as tail,
     hole_wizard_catalog_tail_short as short_tail, hole_wizard_data_header as header,
@@ -43,14 +43,27 @@ pub(super) fn read_face_form(reader: &mut Reader<'_>) -> Res<bool> {
     Ok(true)
 }
 
-/// Checks the data header and steps past it; the design reader reads its
-/// fields (§2).
-pub(super) fn read_header(reader: &mut Reader<'_>) -> Res<()> {
-    if reader.pu32(reader.p + header::ONE)? != header::ONE_VALUE {
-        return Err(bad(format!("hole data header at +{}", reader.p)));
+/// A data header: the bytes before its f64, and the f64.
+#[derive(Debug, PartialEq)]
+pub(super) struct Header {
+    pub(super) native: [u8; header::DEPTH],
+    pub(super) depth: f64,
+}
+
+/// Reads the data header and steps past it (§2). Its leading f64 is the
+/// diameter.
+pub(super) fn read_header(reader: &mut Reader<'_>) -> Res<Header> {
+    let start = reader.p;
+    if reader.pu32(start + header::ONE)? != header::ONE_VALUE {
+        return Err(bad(format!("hole data header at +{start}")));
+    }
+    let depth = reader.pf64(start + header::DEPTH)?;
+    let mut native = [0; header::DEPTH];
+    for (index, byte) in native.iter_mut().enumerate() {
+        *byte = reader.byte(start + index)?;
     }
     reader.skip(header::LEN);
-    Ok(())
+    Ok(Header { native, depth })
 }
 
 /// The layout assumption a flag word among the zero bytes after the instance table.
@@ -120,8 +133,10 @@ pub(super) fn take_short_catalog_prefix(reader: &mut Reader<'_>) -> bool {
 
 pub(super) fn read_catalog_tail(reader: &mut Reader<'_>) -> Res<[u8; CATALOG_CELL_LEN]> {
     let start = reader.p;
-    if reader.pu32(start + tail::FIRST_ONE)? != tail::FIRST_ONE_VALUE
-        || reader.pu32(start + tail::SECOND_ONE)? != tail::SECOND_ONE_VALUE
+    let first = reader.pu32(start + tail::FIRST_ONE)?;
+    let second = reader.pu32(start + tail::SECOND_ONE)?;
+    if !(first == 0 || first == tail::FIRST_ONE_VALUE)
+        || !(second == 0 || second == tail::SECOND_ONE_VALUE)
         || reader.pu32(start + tail::SENTINEL)? != tail::SENTINEL_VALUE
     {
         return Err(bad(format!("hole catalogue tail at +{start}")));
@@ -172,16 +187,31 @@ pub(super) fn read_zero_suffix(reader: &mut Reader<'_>, what: &str) -> Res<()> {
 /// The most bytes of `0` and `1` that end a record where it writes no [`RECORD_END`] word.
 const RECORD_END_LEAD: usize = 64;
 
-/// The start of the next object when only bytes of `0` and `1` stand between it and the reader,
-/// within [`RECORD_END_LEAD`] bytes.
+/// The start of the next object when bytes of `0` and `1` end the record before it, within
+/// [`RECORD_END_LEAD`] bytes.
 fn record_end_object(reader: &Reader<'_>) -> Option<usize> {
     let end = reader.p.checked_add(RECORD_END_LEAD)?.min(reader.len());
-    (reader.p + 1..end).find(|&at| {
-        super::objat(reader, at)
+    (reader.p + 1..end).find(|&at| super::objat(reader, at) && record_end_lead(reader, at))
+}
+
+/// Whether the bytes from the reader to `at` hold bytes of `0` and `1`, with at most one thread
+/// pitch among them.
+fn record_end_lead(reader: &Reader<'_>, at: usize) -> bool {
+    let flags = |from: usize, to: usize| {
+        from <= to && reader.slice(from, to - from).iter().all(|&byte| byte <= 1)
+    };
+    if flags(reader.p, at) {
+        return true;
+    }
+    (0..=PITCH_LEAD).step_by(4).any(|lead| {
+        let pitch = reader.p + lead;
+        pitch + 12 <= at
+            && flags(reader.p, pitch)
+            && flags(pitch + 12, at)
             && reader
-                .slice(reader.p, at - reader.p)
-                .iter()
-                .all(|&b| b <= 1)
+                .pf64(pitch)
+                .is_ok_and(|value| value > 0.0 && value < PITCH_MAX_M)
+            && reader.pu32(pitch + 8).is_ok_and(|word| word <= 1)
     })
 }
 
@@ -202,6 +232,7 @@ pub(super) fn read_record_end(reader: &mut Reader<'_>) -> Res<()> {
     } else {
         return Err(bad(format!("hole record end at +{}", reader.p)));
     }
+    skip_pitch(reader)?;
     read_zero_suffix(reader, "hole suffix")
 }
 
@@ -230,5 +261,105 @@ pub(super) fn read_close(reader: &mut Reader<'_>) -> Res<()> {
     read_record_end(reader)
 }
 
+/// The words that open a Hole Wizard's instance list: `0`, or `2` for the
+/// flagged list.
+const LIST_WORDS: [u32; 2] = [0, LIST_FLAGGED];
+/// The word of the flagged instance list.
+const LIST_FLAGGED: u32 = 2;
+/// The most instances a Hole Wizard lists.
+const LIST_MAX: u32 = 4096;
+/// The u32 `1` that the flagged instance list holds in its tail's first flag word.
+const LIST_FLAG_ONE: [u8; 4] = [1, 0, 0, 0];
+/// The most zero bytes before a Hole Wizard's thread pitch.
+const PITCH_LEAD: usize = 8;
+/// A thread pitch is less than this many metres.
+const PITCH_MAX_M: f64 = 1.0;
+
+/// A Hole Wizard's instance list: a u32 word (`0`, or `2` for the flagged
+/// list), a u32 count, that many u32 keys each with an f64, and the
+/// bytes of [`instance_tail`] after them. Only the flagged list holds u32 `1`
+/// in the first flag word of those bytes.
+pub(super) fn read_instances(reader: &mut Reader<'_>) -> Res<Vec<V>> {
+    let listed = reader.u32()?;
+    if !LIST_WORDS.contains(&listed) {
+        return Err(bad(format!("hole list word {listed}")));
+    }
+    let count = reader.u32()?;
+    if count > LIST_MAX {
+        return Err(bad("hole instance count"));
+    }
+    let mut instances = Vec::new();
+    for _ in 0..count {
+        let key = reader.u32()?;
+        let value = reader.f64()?;
+        instances.push(V::List(vec![V::from(key), V::from(value)]));
+    }
+    if listed != LIST_FLAGGED
+        && reader.zeros(reader.p, instance_tail::FIRST_FLAG)
+        && reader.eq(reader.p + instance_tail::FIRST_FLAG, &LIST_FLAG_ONE)
+    {
+        return Err(bad(format!("hole 52 zero at +{}", reader.p)));
+    }
+    read_instance_tail(reader)?;
+    Ok(instances)
+}
+
+/// Skips the thread pitch that can close a Hole Wizard record: up to eight
+/// zero bytes, the pitch in metres and a u32 `0` or `1`.
+pub(super) fn skip_pitch(reader: &mut Reader<'_>) -> Res<()> {
+    if let Some(lead) = (0..=PITCH_LEAD).step_by(4).find(|&lead| {
+        reader.zeros(reader.p, lead)
+            && reader
+                .pf64(reader.p + lead)
+                .is_ok_and(|value| value > 0.0 && value < PITCH_MAX_M)
+            && reader.pu32(reader.p + lead + 8).is_ok_and(|word| word <= 1)
+    }) {
+        reader.skip(lead);
+        reader.f64()?;
+        reader.u32()?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;
+
+pub(super) fn read_body_scope(reader: &mut Reader<'_>) -> Res<super::V> {
+    use super::{isclass, ptrs, u32s, V};
+
+    let word = reader.pu16(reader.p)?;
+    let bodies = if 0 < word && word < 64 && isclass(reader, reader.p + 2, &["moCompSolidBody_c"])?
+    {
+        let count = reader.u16()?;
+        Some(ptrs(reader, usize::from(count))?)
+    } else {
+        None
+    };
+    let count = if bodies.is_some() {
+        Some(reader.u32()?)
+    } else {
+        let count = super::hole_body_ids_at(reader);
+        if count.is_some() {
+            reader.skip(4);
+        }
+        count
+    };
+    let Some(count) = count else {
+        return Ok(V::None);
+    };
+    if count > super::HOLE_BODY_IDS {
+        return Err(bad("hole body ids"));
+    }
+    let ids = u32s(reader, count)?;
+    let words = u32s(reader, 4)?;
+    Ok(V::map([
+        (
+            "bodies",
+            bodies.map_or(V::None, |bodies| {
+                V::List(bodies.into_iter().map(V::from).collect())
+            }),
+        ),
+        ("ids", V::List(ids)),
+        ("words", V::List(words)),
+    ]))
+}

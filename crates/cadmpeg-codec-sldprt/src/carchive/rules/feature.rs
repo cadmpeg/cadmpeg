@@ -1564,6 +1564,7 @@ fn block_owner(class: &str) -> Option<String> {
         || matches!(
             class,
             "moDetailCabinet_c"
+                | "moHoleWzd_c"
                 | "moMirrorPattern_c"
                 | "moMirrorSolid_c"
                 | "moEdgeFlange_c"
@@ -3400,7 +3401,7 @@ fn counted_profile_tail(r: &mut Reader<'_>) -> Res<bool> {
             );
             Ok(true)
         }
-        Err(Stop::Refused(limit)) => Err(Stop::Refused(limit)),
+        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
         Err(_) => {
             r.restore(snapshot);
             Ok(false)
@@ -7874,21 +7875,18 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     if hd_x_is_1(&hd) {
         units(reader)?;
     }
-    let word = reader.pu16(reader.p)?;
-    if 0 < word && word < 64 && isclass(reader, reader.p + 2, &["moCompSolidBody_c"])? {
-        let k = reader.u16()?;
-        ptrs(reader, usize::from(k))?;
-        let k = reader.u32()?;
-        if k > 4096 {
-            return Err(bad("hole body ids"));
-        }
-        u32s(reader, k)?;
-        u32s(reader, 4)?;
-    } else if let Some(k) = hole_body_ids_at(reader) {
-        // The body identifiers and four u32 after bodies that the units read.
-        reader.skip(4);
-        u32s(reader, k)?;
-        u32s(reader, 4)?;
+    let scope = hole_data::read_body_scope(reader)?;
+    let oid = count_
+        .get("oid")
+        .as_int()
+        .and_then(|oid| u32::try_from(oid).ok());
+    let ids = scope.get("ids").as_list().and_then(|ids| {
+        ids.iter()
+            .map(|id| u32::try_from(id.as_int()?).ok())
+            .collect::<Option<Vec<_>>>()
+    });
+    if let (Some(oid), Some(ids)) = (oid, ids) {
+        reader.hole_scopes.push((oid, ids));
     }
     if let Some(at) = (reader.p..reader.p + HOLE_BODY_FLAGS_REACH)
         .find(|&q| isclass(reader, q, PMARK).unwrap_or(false))
@@ -7904,9 +7902,11 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
         reader.p = at;
     }
     reader.ptr(Some(PMARK))?;
-    if !hole_data::read_face_form(reader)? {
-        hole_data::read_header(reader)?;
-    }
+    let data_header = if hole_data::read_face_form(reader)? {
+        None
+    } else {
+        Some(hole_data::read_header(reader)?)
+    };
     reader.cstring()?;
     reader.cstring()?;
     reader.u32()?;
@@ -7924,20 +7924,7 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     reader.u32()?;
     reader.u32()?;
     reader.cstring()?;
-    if !matches!(reader.u32()?, 0 | 2) {
-        return Err(bad("hole list word"));
-    }
-    let n2 = reader.u32()?;
-    if n2 > 4096 {
-        return Err(bad("hole instance count"));
-    }
-    let mut inst = Vec::new();
-    for _ in 0..n2 {
-        let cursor = reader.u32()?;
-        let x_value = reader.f64()?;
-        inst.push(list(vec![V::from(cursor), V::from(x_value)]));
-    }
-    hole_data::read_instance_tail(reader)?;
+    let inst = hole_data::read_instances(reader)?;
     reader.cstring()?;
     hole_data::read_catalog_words(reader)?;
     let catalog_data = if hole_data::take_short_catalog_prefix(reader) {
@@ -7957,6 +7944,22 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
         ("type", V::from(ftype)),
         ("size", V::from(size)),
         ("description", V::from(desc)),
+        (
+            "depth",
+            data_header
+                .as_ref()
+                .map_or(V::None, |header| V::from(header.depth)),
+        ),
+        ("head", hd),
+        ("body_scope", scope),
+        (
+            "header_native",
+            V::Bytes(
+                data_header
+                    .as_ref()
+                    .map_or_else(Vec::new, |header| header.native.to_vec()),
+            ),
+        ),
         ("catalog_native", V::Bytes(catalog_data)),
         ("instances", list(inst)),
     ]))

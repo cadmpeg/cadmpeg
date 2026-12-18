@@ -3,7 +3,7 @@
 
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry, SpatialSketch};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use cadmpeg_ir::design::ids::SketchId;
@@ -239,7 +239,7 @@ impl OperandSources<'_> {
                 sketch: sketch.clone(),
                 regions: regions(
                     held(sketch)?,
-                    (self.entities, self.arrangements),
+                    (self.entities, self.arrangements, self.linear_tolerance),
                     selected.iter(),
                 )?,
             })),
@@ -315,7 +315,11 @@ impl OperandSources<'_> {
         Some(DesignProfileRegions {
             record_index: operand.record_index,
             selected: DesignSelectedRegions {
-                regions: self::regions(held, (self.entities, self.arrangements), regions.iter())?,
+                regions: self::regions(
+                    held,
+                    (self.entities, self.arrangements, self.linear_tolerance),
+                    regions.iter(),
+                )?,
                 sketch: sketch.clone(),
             },
         })
@@ -348,7 +352,11 @@ impl OperandSources<'_> {
         Some(DesignProfileRegions {
             record_index: operand.record_index,
             selected: DesignSelectedRegions {
-                regions: regions(sketch, (self.entities, self.arrangements), &loops)?,
+                regions: regions(
+                    sketch,
+                    (self.entities, self.arrangements, self.linear_tolerance),
+                    &loops,
+                )?,
                 sketch: id,
             },
         })
@@ -461,23 +469,30 @@ fn profile(profile: &PlanarProfileRef, sources: &Sources<'_>) -> Option<DesignSe
             sketch: sketch.clone(),
             regions: regions(
                 held(sketch)?,
-                (sources.entities, sources.arrangements),
+                (
+                    sources.entities,
+                    sources.arrangements,
+                    sources.linear_tolerance,
+                ),
                 selected.iter(),
             )?,
         })),
         PlanarProfileRef::SketchProfiles { sketch, profiles } => {
             let held = held(sketch)?;
-            if held.profiles.len() != 1 || profiles.as_ref() != [0] {
+            let regions =
+                nested_regions(held, sources.entities, profiles, sources.linear_tolerance)?;
+            let mut seen = HashSet::new();
+            let all_leaf_unique = profiles.iter().all(|index| {
+                usize::try_from(*index)
+                    .ok()
+                    .is_some_and(|idx| seen.insert(idx))
+            }) && regions.iter().all(|region| region.holes.is_empty());
+            if !all_leaf_unique {
                 return None;
             }
             Some(DesignSelectedProfile::Regions(DesignSelectedRegions {
                 sketch: sketch.clone(),
-                regions: nested_regions(
-                    held,
-                    sources.entities,
-                    profiles,
-                    sources.linear_tolerance,
-                )?,
+                regions,
             }))
         }
         PlanarProfileRef::SketchEntities { entities, .. } => Some(DesignSelectedProfile::Entities(
@@ -490,7 +505,7 @@ fn profile(profile: &PlanarProfileRef, sources: &Sources<'_>) -> Option<DesignSe
 /// The regions of `sketch` that `selected` bounds.
 fn regions<'a>(
     sketch: &Sketch,
-    (entities, arrangements): (&[SketchEntity], &Arrangements),
+    (entities, arrangements, tolerance): (&[SketchEntity], &Arrangements, f64),
     selected: impl IntoIterator<Item = &'a SketchProfileRegion>,
 ) -> Option<Vec<SketchRegion>> {
     selected
@@ -511,13 +526,20 @@ fn regions<'a>(
                 outer_boundary,
                 hole_boundaries,
             } => {
-                let arrangement = arrangements.get(entities, &sketch.id).ok()?;
                 let outer = whole_circle_boundary(outer_boundary, entities);
                 let holes = hole_boundaries
                     .iter()
                     .map(|hole| whole_circle_boundary(hole, entities))
                     .collect::<Vec<_>>();
-                arrangement.region(&outer, &holes).ok()
+                arrangements
+                    .get(entities, &sketch.id)
+                    .ok()
+                    .and_then(|arrangement| arrangement.region(&outer, &holes).ok())
+                    .or_else(|| {
+                        crate::design::geometry::trimmed_sketch_region(
+                            sketch, entities, &outer, &holes, tolerance,
+                        )
+                    })
             }
         })
         .collect()

@@ -27,6 +27,7 @@ use crate::records::{
 };
 use cadmpeg_core::decode::{index_from_u64, DecodeContext};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::Point2;
 use std::collections::{HashMap, HashSet};
 
@@ -4476,8 +4477,10 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
     const NATIVE_TO_IR: f64 = 1000.0;
     const QUANTUM: f64 = RELATION_GEOMETRY_QUANTUM_MM;
 
-    let mut entities_by_sketch = HashMap::<&SketchId, Vec<&SketchEntity>>::new();
-    let mut entities_by_native = HashMap::<(&SketchId, &str), Vec<&SketchEntity>>::new();
+    let mut entities_by_sketch =
+        HashMap::<&SketchId, Vec<&SketchEntity>, FastBuildHasher>::default();
+    let mut entities_by_native =
+        HashMap::<(&SketchId, &str), Vec<&SketchEntity>, FastBuildHasher>::default();
     // A relation point drawn for a marker that only a list-read record
     // reaches is no evidence for the transform that places main's geometry.
     for entity in sketch_entities
@@ -4495,7 +4498,7 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
                 .push(entity);
         }
     }
-    let mut sketches_by_feature = HashMap::<&str, &SketchId>::new();
+    let mut sketches_by_feature = HashMap::<&str, &SketchId, FastBuildHasher>::default();
     for node in nodes {
         let Some(sketch) = node.sketch() else {
             continue;
@@ -4505,7 +4508,8 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
     }
     let mut result = HashMap::<&str, Vec<MarkerTransform>>::new();
     for lane in lanes {
-        let mut markers_by_feature = HashMap::<&str, Vec<&SketchInputEntity>>::new();
+        let mut markers_by_feature =
+            HashMap::<&str, Vec<&SketchInputEntity>, FastBuildHasher>::default();
         for marker in &lane.sketch_entities {
             let Some(feature) = marker.feature_ref.as_deref() else {
                 continue;
@@ -4523,7 +4527,11 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
             let Some(sketch_entities) = entities_by_sketch.get(*sketch) else {
                 continue;
             };
-            let mut directly_bound = HashMap::<GridPoint, HashSet<GridPoint>>::new();
+            let mut directly_bound = HashMap::<
+                GridPoint,
+                HashSet<GridPoint, FastBuildHasher>,
+                FastBuildHasher,
+            >::default();
             for marker in &markers {
                 let Some([u, v]) = marker
                     .coordinates_m
@@ -4550,8 +4558,16 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
                     }
                 }
             }
-            let compatible = |primary_only: bool| -> HashMap<GridPoint, HashSet<GridPoint>> {
-                let mut points = HashMap::<GridPoint, HashSet<GridPoint>>::new();
+            let compatible = |primary_only: bool| -> HashMap<
+                GridPoint,
+                HashSet<GridPoint, FastBuildHasher>,
+                FastBuildHasher,
+            > {
+                let mut points = HashMap::<
+                    GridPoint,
+                    HashSet<GridPoint, FastBuildHasher>,
+                    FastBuildHasher,
+                >::default();
                 // Precompute per-entity quantized loci/anchors once per sketch
                 // instead of recomputing them for every marker.
                 let primary_loci = primary_only.then(|| {
@@ -4663,7 +4679,7 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
 }
 
 fn insert_compatible_locus(
-    points: &mut HashMap<GridPoint, HashSet<GridPoint>>,
+    points: &mut HashMap<GridPoint, HashSet<GridPoint, FastBuildHasher>, FastBuildHasher>,
     marker: GridPoint,
     locus: GridPoint,
 ) {

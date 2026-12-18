@@ -14,7 +14,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::sheet_metal::{NormalSide, SheetMetal, SheetMetalKind};
-use cadmpeg_ir::design::options::NativeOptions;
+
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -59,11 +59,21 @@ pub(super) fn project(
         }
         match wall(features, at, context, flange, inputs) {
             Ok((kind, parameter)) => {
+                let FeatureOperation::Native {
+                    native_options,
+                    source_settings,
+                    ..
+                } = &mut features[at].definition.operation
+                else {
+                    continue;
+                };
+                let native_options = std::mem::take(native_options);
+                let source_settings = std::mem::take(source_settings);
                 features[at].definition.operation =
                     FeatureOperation::SheetMetal(Box::new(SheetMetal {
                         kind,
-                        native_options: NativeOptions::new(),
-                        source_settings: NativeOptions::new(),
+                        native_options,
+                        source_settings,
                     }));
                 if let Some(parameter) = parameter {
                     out.bound.insert(parameter, Quantity::LENGTH);

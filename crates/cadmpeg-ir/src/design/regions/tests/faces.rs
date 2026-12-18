@@ -21,7 +21,7 @@ use crate::design::selection::{
     SketchRegion,
 };
 use crate::geometry::pcurve::PcurveNurbs;
-use crate::scalar::{FiniteReal, PositiveLength};
+use crate::scalar::FiniteReal;
 use crate::units::UnitVector2;
 
 fn key(entity: &crate::design::ids::SketchEntityId) -> &str {
@@ -669,15 +669,15 @@ fn a_circle_cut_once_stays_whole() {
     );
 }
 
-fn ellipse(key: &str, center: (f64, f64), radii: [f64; 2]) -> SketchEntity<Planar> {
-    entity(
+fn closed_triangle(key: &str, origin: (f64, f64)) -> SketchEntity<Planar> {
+    polyline(
         key,
-        PlanarCurve::Ellipse {
-            center: point(center),
-            major: UnitVector2::new([1.0, 0.0]).expect("direction"),
-            radii: radii.map(|radius| PositiveLength::new(radius).expect("radius")),
-            range: None,
-        },
+        &[
+            origin,
+            (origin.0 + 3.0, origin.1),
+            (origin.0, origin.1 + 2.0),
+            origin,
+        ],
     )
 }
 
@@ -691,9 +691,9 @@ fn an_unread_curve_leaves_the_picked_regions_of_whole_curves() {
     ];
     // Beside the square, inside it, across its side, and at no known place.
     for unread in [
-        ellipse("unread", (50.0, 5.0), [3.0, 2.0]),
-        ellipse("unread", (5.0, 5.0), [3.0, 2.0]),
-        ellipse("unread", (10.0, 5.0), [3.0, 2.0]),
+        closed_triangle("unread", (50.0, 5.0)),
+        closed_triangle("unread", (5.0, 5.0)),
+        closed_triangle("unread", (10.0, 5.0)),
         entity(
             "unread",
             PlanarCurve::InfiniteLine {
@@ -724,9 +724,12 @@ fn an_unread_curve_refuses_the_pieces_it_may_cut() {
         ("top", Some((1, 2))),
         ("left", None),
     ];
-    let with = |center| {
+    let with = |origin: (f64, f64)| {
         let mut drawn = square_and_cut();
-        drawn.push(ellipse("unread", center, [0.5, 0.25]));
+        drawn.push(polyline(
+            "unread",
+            &[origin, (origin.0 + 0.5, origin.1 + 0.25)],
+        ));
         taken(&arrange(&drawn), &profile(vec![region(&left, &[])])).map(|regions| regions.len())
     };
     assert_eq!(with((50.0, 5.0)), Ok(1));
@@ -943,4 +946,87 @@ fn a_piece_has_the_edge_of_the_piece_it_runs_along() {
     assert_eq!(cut.len(), 2);
     assert!(cut[0].is_some() && cut[1].is_none());
     assert!(arrangement.borders(&entity_id("none")).is_err());
+}
+
+#[test]
+fn nested_ellipses_build_faces_with_holes_and_refuse_outside_holes() {
+    let drawn = [
+        super::ellipse(
+            "outer",
+            (10.0, 10.0),
+            (9.0, 6.0),
+            std::f64::consts::FRAC_PI_2,
+        ),
+        super::ellipse(
+            "inner",
+            (10.0, 10.0),
+            (3.0, 2.0),
+            std::f64::consts::FRAC_PI_2,
+        ),
+        super::ellipse("apart", (50.0, 10.0), (2.0, 1.0), 0.0),
+    ];
+    let arrangement = arrange(&drawn);
+    assert_eq!(
+        shapes(&arrangement),
+        vec![
+            row(&["apart"], &[]),
+            row(&["inner"], &[]),
+            row(&["outer"], &[&["-inner"]]),
+        ]
+    );
+    assert_eq!(
+        taken(&arrangement, &whole()),
+        Ok(vec![
+            vec![row(&["apart"], &[])],
+            vec![row(&["outer"], &[&["-inner"]])],
+        ])
+    );
+    assert!(arrangement
+        .taken(&profile(vec![region(
+            &[("outer", None)],
+            &[&[("apart", None)]]
+        )]))
+        .is_err());
+}
+
+#[test]
+fn an_ellipse_cut_by_two_chords_builds_three_faces_across_its_seam() {
+    let drawn = [
+        super::ellipse("oval", (0.0, 0.0), (10.0, 5.0), 0.0),
+        line("upper", (-8.0, 3.0), (8.0, 3.0)),
+        line("lower", (-8.0, -3.0), (8.0, -3.0)),
+    ];
+    let arrangement = arrange(&drawn);
+    let faces = arrangement.faces().expect("faces");
+    assert_eq!(faces.faces().len(), 3);
+    assert_eq!(
+        taken(
+            &arrangement,
+            &profile(vec![region(
+                &[
+                    ("oval", Some((1, 4))),
+                    ("lower", None),
+                    ("oval", Some((3, 4))),
+                    ("upper", None),
+                ],
+                &[]
+            )])
+        ),
+        Ok(vec![vec![row(
+            &["-upper", "oval 1/4", "lower", "oval 3/4"],
+            &[]
+        )]])
+    );
+}
+
+#[test]
+fn intersecting_ellipses_refuse_faces() {
+    let drawn = [
+        super::ellipse("e1", (-2.0, 0.0), (6.0, 4.0), 0.0),
+        super::ellipse("e2", (2.0, 0.0), (6.0, 4.0), 0.0),
+    ];
+    assert_eq!(
+        arrange(&drawn).faces().unwrap_err(),
+        crate::design::regions::UNSUPPORTED_CURVE_PAIR
+    );
 }

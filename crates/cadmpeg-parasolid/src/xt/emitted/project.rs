@@ -358,6 +358,7 @@ pub(crate) fn conic_edge_range(
 ///
 /// Returns [`cadmpeg_core::CodecError`] when a bounded curve evaluation refuses
 /// to continue.
+#[cfg(test)]
 pub(crate) fn nurbs_vertex_range(
     ctx: &DecodeContext<'_>,
     geometry: &CurveGeometry,
@@ -367,6 +368,23 @@ pub(crate) fn nurbs_vertex_range(
     let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = geometry else {
         return Ok(None);
     };
+    nurbs_vertex_range_ref(ctx, nurbs, endpoints, allowance)
+}
+
+/// Locate the unique parameter span between `endpoints` on `nurbs` without
+/// cloning the curve carrier, returning `None` if an endpoint fails to resolve
+/// within `allowance`.
+///
+/// # Errors
+///
+/// Returns [`cadmpeg_core::CodecError`] when a bounded curve evaluation refuses
+/// to continue.
+pub(crate) fn nurbs_vertex_range_ref(
+    ctx: &DecodeContext<'_>,
+    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    endpoints: [cadmpeg_ir::math::Point3; 2],
+    allowance: f64,
+) -> Result<Option<([f64; 2], bool, f64)>, cadmpeg_core::CodecError> {
     let cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } = nurbs.pole_rows() else {
         return Ok(None);
     };
@@ -388,7 +406,7 @@ pub(crate) fn nurbs_vertex_range(
     let mut gap: f64 = 0.0;
     for (slot, target) in endpoints.into_iter().enumerate() {
         let mut distance = |parameter: f64| {
-            evaluate::curve_point(ctx, geometry, parameter)
+            evaluate::nurbs_curve_point(ctx, nurbs, parameter)
                 .map(|point| point.map(|point| point.get().distance(target)))
         };
         // The closest approach of each span, in span order.

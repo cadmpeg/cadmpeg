@@ -720,6 +720,7 @@ pub(crate) fn project(
         &edge_flanges,
         &timeline.features,
     ));
+    losses.extend(flanges.notes);
 
     let design_features = timeline
         .features

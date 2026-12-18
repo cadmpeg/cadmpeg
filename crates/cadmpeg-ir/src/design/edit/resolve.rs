@@ -371,14 +371,30 @@ impl CadIr {
         &self,
         dimension: &Dimension<T>,
     ) -> Result<Option<T>, EditError> {
+        self.dimension_value_in(dimension, None, true)
+    }
+
+    /// Resolves `dimension` in `configuration` when `use_active_fallback` is
+    /// false, or in `scope`'s active configuration when `use_active_fallback`
+    /// is true and `parameter` belongs to `scope`.
+    pub(crate) fn dimension_value_in<T: Clone + DeserializeOwned>(
+        &self,
+        dimension: &Dimension<T>,
+        configuration: Option<&ConfigurationId>,
+        use_active_fallback: bool,
+    ) -> Result<Option<T>, EditError> {
         let (parameter, negated) = match dimension {
             Dimension::Literal(value) => return Ok(Some(value.clone())),
             Dimension::Parameter(parameter) => (parameter, false),
             Dimension::Negated(parameter) => (parameter, true),
         };
         let scope = &self.design_parameter(parameter)?.scope;
-        let configuration = self.active_configuration_of(scope)?;
-        let Some(cache) = self.parameter_cache(parameter, configuration)? else {
+        let resolved_cfg = if use_active_fallback {
+            self.active_configuration_of(scope)?
+        } else {
+            configuration
+        };
+        let Some(cache) = self.parameter_cache(parameter, resolved_cfg)? else {
             return Ok(None);
         };
         cache_as(parameter, cache, negated).map(Some)

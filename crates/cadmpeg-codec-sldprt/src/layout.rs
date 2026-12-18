@@ -16,6 +16,8 @@ pub(crate) mod hole_wizard_data_header {
     pub(crate) const ZERO: usize = 4;
     /// Stated value of `zero` (`u16`). Spec §Extrusion feature objects.
     pub(crate) const ZERO_VALUE: u16 = 0x0000;
+    /// Offset of `depth` (`f64`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const DEPTH: usize = 6;
     /// Offset of `one` (`u32`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const ONE: usize = 14;
     /// Stated value of `one` (`u32`). Spec §Extrusion feature objects.
@@ -4548,6 +4550,36 @@ pub(crate) mod extrusion_vertex_point_tail {
     pub(crate) const ZERO_WORD_VALUE: u32 = 0x0000_0000;
     /// Offset of `version` (`u32`, little-endian). Spec §2.
     pub(crate) const VERSION: usize = 4;
+}
+
+/// Byte offsets for the `extrusion_depth_dimension_travel_extra_zero` record.
+///
+/// Spec §2. Record length 130 B.
+///
+/// ```text
+/// The extrusion_depth_dimension_travel record with seventeen zero bytes before the points. Offsets from the f64 value of an extrusion depth dimension.
+/// ```
+pub(crate) mod extrusion_depth_dimension_travel_extra_zero {
+    /// Offset of `value` (`f64`, little-endian). Spec §2.
+    pub(crate) const VALUE: usize = 0;
+    /// Offset of `trailer_zero_prefix` (`bytes[3]`). Spec §2.
+    pub(crate) const TRAILER_ZERO_PREFIX: usize = 8;
+    /// Offset of `object_id` (`u32`, little-endian). Spec §2.
+    pub(crate) const OBJECT_ID: usize = 11;
+    /// Offset of `zero_before_points` (`bytes[17]`). Spec §2.
+    pub(crate) const ZERO_BEFORE_POINTS: usize = 15;
+    /// Offset of `start_point` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const START_POINT: usize = 32;
+    /// Offset of `end_point` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const END_POINT: usize = 56;
+    /// Offset of `zero_after_points` (`bytes[24]`). Spec §2.
+    pub(crate) const ZERO_AFTER_POINTS: usize = 80;
+    /// Offset of `direction_marker` (`u16`, little-endian). Spec §2.
+    pub(crate) const DIRECTION_MARKER: usize = 104;
+    /// Stated value of `direction_marker` (`u16`). Spec §2.
+    pub(crate) const DIRECTION_MARKER_VALUE: u16 = 0x0001;
+    /// Offset of `direction` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const DIRECTION: usize = 106;
 }
 
 /// Byte offsets for the `pmark_record_head` record.
