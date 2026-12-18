@@ -9749,7 +9749,7 @@ name = "word"
 offset = 8
 type = "u32"
 source = "spec"
-anchor = "a little-endian u32 count (`2` or `3`)"
+anchor = "a little-endian u32 count (`1`, `2` or `3`)"
 
 [[record.field]]
 name = "zeros"

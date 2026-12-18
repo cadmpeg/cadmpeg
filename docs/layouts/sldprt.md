@@ -2434,7 +2434,7 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `one` | `u32` | little | spec | u32 `1`, i32 `-1`, a little-endian u32 count · value `1` |
 | 4 | 4 | `minus_one` | `i32` | little | spec | i32 `-1`, a little-endian u32 count · value `-1` |
-| 8 | 4 | `word` | `u32` | little | spec | a little-endian u32 count (`2` or `3`) |
+| 8 | 4 | `word` | `u32` | little | spec | a little-endian u32 count (`1`, `2` or `3`) |
 | 12 | 23 | `zeros` | `bytes[23]` | little | spec | 23 zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 35 | 4 | `flag_after_zeros` | `u32` | little | spec | 23 zero bytes, u32 `1` or `0`, u32 `1` |
 | 39 | 4 | `one_last` | `u32` | little | spec | 23 zero bytes, u32 `1` or `0`, u32 `1` · value `1` |
