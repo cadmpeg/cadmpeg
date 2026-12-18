@@ -12,7 +12,12 @@ fn decode(specs: &[FlangeSpec]) -> DecodeResult {
     super::decode(crate::test_support::flange_document(specs, &[]))
 }
 fn codes(result: &DecodeResult) -> Vec<String> {
-    super::loss_codes(result)
+    result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.local_code().to_owned())
+        .collect()
 }
 fn sheet_metal(result: &DecodeResult, index: usize) -> &SheetMetal {
     let FeatureOperation::SheetMetal(sheet) =
