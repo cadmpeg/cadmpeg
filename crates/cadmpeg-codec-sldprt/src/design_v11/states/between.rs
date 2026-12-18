@@ -28,7 +28,7 @@ use cadmpeg_ir::design::evaluation::{
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
-use cadmpeg_ir::design::names::{NameEntry, TopoName};
+use cadmpeg_ir::design::names::{NameEntry, NativeName, NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::sketch::{Planar, Sketch, SketchEntity};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
@@ -50,6 +50,7 @@ use crate::container::{contains_ascii_case_insensitive, ContainerScan, Section};
 use crate::design_v11::names::{Names, Persistent};
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
+use crate::resolved_features::hops::face_list_prefix;
 use crate::rollback::{StoredMarks, StoredSite};
 
 use self::hole_start::CurrentFaces;
@@ -619,11 +620,12 @@ impl Held<'_> {
     }
 
     /// The stored lists of the faces of the state. A stored evaluation keeps
-    /// the native names of its faces and no lists.
-    fn identities<'n>(&self, names: &Names<'n>) -> &'n [NativeIdentity<FaceId>] {
+    /// the lists in the native names of the state's own name entries.
+    fn identities<'n>(&self, names: &Names<'n>) -> Cow<'n, [NativeIdentity<FaceId>]> {
         match self {
-            Self::Current { .. } => names.identities(),
-            Self::Evaluation { .. } | Self::Empty => &[],
+            Self::Current { .. } => Cow::Borrowed(names.identities()),
+            Self::Evaluation { names, .. } => Cow::Owned(face_identities(names)),
+            Self::Empty => Cow::Borrowed(&[]),
         }
     }
 
@@ -634,6 +636,60 @@ impl Held<'_> {
             Self::Empty => false,
         }
     }
+}
+
+/// The stored lists of the faces a state keeps in its name entries: a face's
+/// native name is one `FACE_ID_2001` list, or the lists of the faces it
+/// merged, end to end, of which the decoder delimits those whose class states
+/// its own words.
+fn face_identities(names: &BTreeMap<EntityRef, Option<NameEntry>>) -> Vec<NativeIdentity<FaceId>> {
+    let mut identities = Vec::new();
+    for (entity, entry) in names {
+        let EntityRef::Face(face) = entity else {
+            continue;
+        };
+        let Some(NativeName {
+            value: NativeNameValue::Integers(values),
+            ..
+        }) = entry.as_ref().and_then(|entry| entry.native.as_ref())
+        else {
+            continue;
+        };
+        for list in face_list_prefix(values) {
+            let Some(values) = list
+                .iter()
+                .map(|value| u32::try_from(*value).ok())
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            identities.push(NativeIdentity {
+                target: face.clone(),
+                values,
+            });
+        }
+    }
+    identities
+}
+
+/// The lists of a state, given the lists of the state it rests on and those
+/// its own decode states: a face the decode states carries the decode's
+/// lists, and every other face the lists of the state it rests on.
+fn state_identities(
+    base: &[NativeIdentity<FaceId>],
+    state: Vec<NativeIdentity<FaceId>>,
+) -> Vec<NativeIdentity<FaceId>> {
+    let stated = state
+        .iter()
+        .map(|identity| &identity.target)
+        .collect::<HashSet<_>>();
+    let mut identities = base
+        .iter()
+        .filter(|identity| !stated.contains(&identity.target))
+        .cloned()
+        .collect::<Vec<_>>();
+    identities.extend(state);
+    identities
 }
 
 struct Output<'a> {
@@ -812,6 +868,7 @@ impl Reader<'_, '_> {
         let mut depth = u64::from(matches!(end.base, StateBase::Evaluation(_)));
         let mut chain = None;
         let mut identities = Cow::Borrowed(&[][..]);
+        let mut base_lists = None;
         let mut generated = None;
         for (index, delta) in line.deltas().iter().enumerate() {
             if joined.states.is_empty() {
@@ -893,7 +950,9 @@ impl Reader<'_, '_> {
                     }
                 };
                 let content = chain.push(id.clone(), state.held);
-                identities = Cow::Owned(state.faces);
+                let base_lists =
+                    base_lists.get_or_insert_with(|| end.held.identities(self.names).into_owned());
+                identities = Cow::Owned(state_identities(base_lists, state.faces));
                 annotate_losses(&id, mark, state.losses, output.losses)?;
                 changed = false;
                 generated = None;
@@ -903,7 +962,7 @@ impl Reader<'_, '_> {
                 let chain = match &mut chain {
                     Some(chain) => chain,
                     None => {
-                        identities = Cow::Borrowed(end.held.identities(self.names));
+                        identities = end.held.identities(self.names);
                         chain.insert(ChainBack::new(end.base.clone(), end.held.state(self.ctx)?))
                     }
                 };
