@@ -410,13 +410,12 @@ fn compact_spatial_profile_points_project_and_ignore_unindexed_anchors() {
         suppressed: false,
         native_ref: native_ref.into(),
         role: Role::SpatialSketch(None),
-        component: None,
         references: Vec::new(),
         repeats: None,
     }];
 
     let (sketches, entities) =
-        spatial_sketches(&mut nodes, &[history], std::slice::from_ref(&lane));
+        spatial_sketches(&mut nodes, &[history], std::slice::from_ref(&lane), None);
 
     assert_eq!(sketches.len(), 1);
     assert_eq!(entities.len(), 2);
@@ -510,13 +509,12 @@ fn current_indexed_profile_spatial_points_project_from_indexed_markers() {
         suppressed: false,
         native_ref: native_ref.into(),
         role: Role::SpatialSketch(None),
-        component: None,
         references: Vec::new(),
         repeats: None,
     }];
 
     let (sketches, entities) =
-        spatial_sketches(&mut nodes, &[history], std::slice::from_ref(&lane));
+        spatial_sketches(&mut nodes, &[history], std::slice::from_ref(&lane), None);
 
     assert_eq!(sketches.len(), 1);
     assert_eq!(entities.len(), 2);
@@ -1640,7 +1638,6 @@ fn spatial_curves_preserve_ordinary_construction_and_unread_states() {
             suppressed: false,
             native_ref: framed_ref.into(),
             role: Role::SpatialSketch(None),
-            component: None,
             references: Vec::new(),
             repeats: None,
         },
@@ -1650,7 +1647,6 @@ fn spatial_curves_preserve_ordinary_construction_and_unread_states() {
             suppressed: false,
             native_ref: vertex_ref.into(),
             role: Role::SpatialSketch(None),
-            component: None,
             references: Vec::new(),
             repeats: None,
         },
@@ -1660,7 +1656,6 @@ fn spatial_curves_preserve_ordinary_construction_and_unread_states() {
             suppressed: false,
             native_ref: planar_ref.into(),
             role: Role::Sketch(None),
-            component: None,
             references: Vec::new(),
             repeats: None,
         },
@@ -1668,7 +1663,7 @@ fn spatial_curves_preserve_ordinary_construction_and_unread_states() {
     let _ = vertex_end;
 
     let (sketches, entities) =
-        spatial_sketches(&mut nodes, &[history], std::slice::from_ref(&lane));
+        spatial_sketches(&mut nodes, &[history], std::slice::from_ref(&lane), None);
 
     assert_eq!(sketches.len(), 2);
     assert!(matches!(nodes[2].role, Role::Sketch(None)));

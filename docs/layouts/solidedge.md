@@ -1220,13 +1220,17 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `kind` | `u16` | little | spec | The dimension numeric base |
+| 0 | 2 | `kind` | `u16` | little | spec | 257 selects linear, 258 radius, 259 angular and 261 diameter. |
+| 63 | 4 | `text_offset_x` | `f32` | little | spec | The text offset is two f32 fields |
+| 67 | 4 | `text_offset_y` | `f32` | little | spec | The text offset is two f32 fields |
 | 136 | 4 | `reference_count` | `u32` | little | spec | The dimension numeric base |
+| 140 | 4 | `member` | `u32` | little | spec | The dimension member reference |
 
 Unstated regions:
 
-- `2..136` (134 B): Unresolved dimension fields.
-- `140..156` (16 B): Unresolved dimension fields.
+- `2..63` (61 B): Unresolved dimension fields.
+- `71..136` (65 B): Unresolved dimension fields.
+- `144..156` (12 B): Unresolved dimension fields.
 
 ## `drawing_dimension_reference`
 
@@ -1237,7 +1241,12 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 38 | `entry` | `bytes[38]` | little | spec | The dimension numeric base |
+| 22 | 4 | `member` | `u32` | little | spec | entry can name a second member association |
+
+Unstated regions:
+
+- `0..22` (22 B): Unresolved reference fields.
+- `26..38` (12 B): Unresolved reference fields.
 
 ## `drawing_dimension_value`
 
@@ -1249,13 +1258,82 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 8 | `measured` | `f64` | little | spec | The dimension numeric base |
+| 16 | 8 | `anchor_x` | `f64` | little | spec | Anchor coordinates |
+| 24 | 8 | `anchor_y` | `f64` | little | spec | Anchor coordinates |
 | 65 | 8 | `radial_copy` | `f64` | little | spec | The dimension numeric base |
 | 89 | 8 | `linear_copy` | `f64` | little | spec | The dimension numeric base |
 
 Unstated regions:
 
-- `8..65` (57 B): Unresolved dimension fields.
+- `8..16` (8 B): Unresolved dimension fields.
+- `32..65` (33 B): Unresolved dimension fields.
 - `73..89` (16 B): Unresolved dimension fields.
+
+## `drawing_member_association`
+
+Spec §14.5 · layout: byte offsets · size: 11 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 5 | 1 | `form` | `u8` | little | spec | The member association list · value `1` |
+| 6 | 4 | `count` | `u32` | little | spec | The member association list |
+
+Unstated regions:
+
+- `0..5` (5 B): Unresolved member association fields.
+- `10..11` (1 B): Unresolved member association byte.
+
+## `drawing_member_entry`
+
+Spec §14.5 · layout: byte offsets · size: 9 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `member` | `u32` | little | spec | Each member entry |
+| 4 | 1 | `tag` | `u8` | little | spec | Each member entry · value `16` |
+| 5 | 4 | `target` | `u32` | little | spec | Each member entry |
+
+## `drawing_view_members`
+
+Spec §14.5 · layout: byte offsets · size: 250 B
+
+Offsets are relative to the drawing view numeric base.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 244 | 1 | `form` | `u8` | little | spec | A drawing view stores the same entry grammar · value `3` |
+| 245 | 4 | `count` | `u32` | little | spec | A drawing view stores the same entry grammar |
+
+Unstated regions:
+
+- `0..244` (244 B): Numeric fields in drawing_view_numeric and unresolved view fields.
+- `249..250` (1 B): Unresolved view member byte.
+
+## `drawing_edge_broker`
+
+Spec §14.5 · layout: byte offsets · size: 82 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 73 | 4 | `occurrence` | `u32` | little | spec | The edge broker stores |
+| 78 | 4 | `count` | `u32` | little | spec | The edge broker stores |
+
+Unstated regions:
+
+- `0..73` (73 B): Unresolved edge broker fields.
+- `77..78` (1 B): Unresolved edge broker byte.
 
 ## `drawing_curve_table`
 
@@ -1299,7 +1377,7 @@ Parsed by:
 | 33 | 8 | `reserved` | `f64` | little | spec | The view curve table |
 | 41 | 8 | `length` | `f64` | little | spec | The view curve table |
 | 49 | 1 | `flag` | `u8` | little | spec | The view curve table |
-| 50 | 4 | `edge` | `u32` | little | spec | The view curve table |
+| 50 | 4 | `edge` | `u32` | little | spec | Each primary record ends with its u32 model identifier |
 
 ## `drawing_curve_circle`
 
@@ -1318,7 +1396,7 @@ Parsed by:
 | 33 | 8 | `ratio` | `f64` | little | spec | The view curve table |
 | 41 | 1 | `flag` | `u8` | little | spec | The view curve table |
 | 42 | 1 | `flag2` | `u8` | little | spec | The view curve table |
-| 43 | 4 | `edge` | `u32` | little | spec | The view curve table |
+| 43 | 4 | `edge` | `u32` | little | spec | Each primary record ends with its u32 model identifier |
 
 ## `drawing_curve_link`
 
@@ -1410,8 +1488,200 @@ Parsed by:
 | 13 | 1 | `flag3` | `u8` | little | spec | The view curve table |
 | 14 | 4 | `edge` | `u32` | little | spec | The view curve table |
 
+## `sweep_profile_lists`
+
+Spec §5.3 · layout: byte offsets · size: 64 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 60 | 4 | `first_header` | `u32` | little | spec | The header of the first list starts 60 bytes after the end of the function name. · value `2147483664` |
+
+Unstated regions:
+
+- `0..60` (60 B): Unstated fields after the function name.
+
+## `sweep_list_header`
+
+Spec §5.3 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `opening` | `u32` | little | spec | the `u32` `0x80000010`, the `u32` entry count `n` · value `2147483664` |
+| 4 | 4 | `count` | `u32` | little | spec | the `u32` entry count `n` |
+| 8 | 4 | `closing` | `u32` | little | spec | and the `u32` `0x80000000` · value `2147483648` |
+
+## `sweep_list_entry`
+
+Spec §5.3 · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `profile` | `u32` | little | spec | the `u32` identifier of a `CLSID_JProfile` object |
+| 4 | 16 | `class_guid` | `bytes[16]` | little | spec | the 16-byte class identifier of that object |
+
+## `sweep_scale`
+
+Spec §5.3 · layout: byte offsets · size: 632 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sweeps.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 600 | 4 | `start` | `u32` | little | spec | the start reference is at byte 600 |
+| 628 | 4 | `end` | `u32` | little | spec | the end reference is at byte 628 |
+
+Unstated regions:
+
+- `0..600` (600 B): Unstated fields after the section list.
+- `604..628` (24 B): Unstated fields between scale references.
+
+## `variable_table_header`
+
+Spec §15.1 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `count` | `u32` | little | spec | It starts with a `u32` record count `n` and a `u32` |
+| 4 | 4 | `version` | `u32` | little | spec | version `1`. `n` records of 24 bytes follow: · value `1` |
+
+## `variable_record`
+
+Spec §15.1 · layout: byte offsets · size: 24 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `key` | `u32` | little | spec | \| 0 \| `u32` key \| |
+| 4 | 4 | `index` | `u32` | little | spec | \| 4 \| `u32` index \| |
+| 8 | 4 | `object` | `u32` | little | spec | \| 8 \| `u32` identifier of the cluster-0 `Double Value Object` that holds the variable \| |
+| 12 | 2 | `unit` | `u16` | little | spec | \| 12 \| `u16` unit type: `1` length in metres, `16` density, `58` unitless \| |
+| 14 | 2 | `reserved` | `u16` | little | spec | \| 14 \| `u16` zero \| · value `0` |
+| 16 | 8 | `value` | `f64` | little | spec | \| 16 \| `f64` value, equal to the value of the referenced object \| |
+
+## `base_tab_slots`
+
+Spec §15.2 · layout: byte offsets · size: 104 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 100 | 4 | `thickness` | `u32` | little | spec | variable object (§15.1) 100 bytes after the end of its function name |
+
+Unstated regions:
+
+- `0..100` (100 B): Other feature fields.
+
+## `standard_relation`
+
+Spec §15.3 · layout: byte offsets · size: 161 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 99 | 4 | `own_object` | `u32` | little | spec | Relation implementation` object of 161 bytes. The `u32` at object offset 99 |
+| 127 | 4 | `variable_object` | `u32` | little | spec | is the identifier of the flange object. The `u32` at object offset 127 is |
+
+Unstated regions:
+
+- `0..99` (99 B): §15.3 states no field before the flange object identifier.
+- `103..127` (24 B): §15.3 states no field between the flange object identifier and the document variable identifier.
+- `131..161` (30 B): §15.3 states no field after the document variable identifier.
+
+## `flange_slots`
+
+Spec §15.3 · layout: byte offsets · size: 892 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/flange.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 72 | 4 | `edge` | `u32` | little | spec | \| 72 \| the `CLSID_JMTopologyProxy` edge selection (§7.6) \| |
+| 100 | 4 | `length` | `u32` | little | spec | \| 100 \| `CLSID_JDim` flange length \| |
+| 128 | 4 | `angle` | `u32` | little | spec | \| 128 \| `CLSID_JDim` entered angle \| |
+| 184 | 4 | `extent` | `u32` | little | spec | \| 184 \| `Double Value Object` extent kind \| |
+| 212 | 4 | `material_side` | `u32` | little | spec | \| 212 \| `Double Value Object` material side \| |
+| 240 | 4 | `side` | `u32` | little | spec | \| 240 \| `Double Value Object` side \| |
+| 296 | 4 | `radius` | `u32` | little | spec | \| 296 \| `Double Value Object` inside bend radius \| |
+| 324 | 4 | `neutral_factor` | `u32` | little | spec | \| 324 \| `Double Value Object` neutral factor \| |
+| 380 | 4 | `relief_width` | `u32` | little | spec | \| 380 \| `Double Value Object` relief width \| |
+| 408 | 4 | `relief_length` | `u32` | little | spec | \| 408 \| `Double Value Object` relief length \| |
+| 492 | 4 | `partial_width` | `u32` | little | spec | \| 492 \| `CLSID_JDim` partial width where the extent kind is `135`; offset where the extent kind is `138` or `139`; setback from the start of the edge where the extent kind is `140` \| |
+| 496 | 4 | `relief_type` | `u32` | little | spec | \| 496 \| `Double Value Object` relief type, where the extent kind is `134` \| |
+| 512 | 4 | `width` | `u32` | little | spec | \| 512 \| `CLSID_JDim` width where the extent kind is `138` or `139`; setback from the end of the edge where the extent kind is `140` \| |
+| 832 | 4 | `bend_method` | `u32` | little | spec | \| 832 \| `Double Value Object` bend method, the document variable of §15.1 index 13 \| |
+| 860 | 4 | `bend_deduction` | `u32` | little | spec | \| 860 \| `Double Value Object` bend deduction, the document variable of §15.1 index 11 \| |
+| 888 | 4 | `bend_allowance` | `u32` | little | spec | \| 888 \| `Double Value Object` bend allowance, the document variable of §15.1 index 12 \| |
+
+Unstated regions:
+
+- `0..72` (72 B): Other feature fields.
+- `76..100` (24 B): Other feature fields.
+- `104..128` (24 B): Other feature fields.
+- `132..184` (52 B): Other feature fields.
+- `188..212` (24 B): Other feature fields.
+- `216..240` (24 B): Other feature fields.
+- `244..296` (52 B): Other feature fields.
+- `300..324` (24 B): Other feature fields.
+- `328..380` (52 B): Other feature fields.
+- `384..408` (24 B): Other feature fields.
+- `412..492` (80 B): Other feature fields.
+- `500..512` (12 B): Other feature fields.
+- `516..832` (316 B): Other feature fields.
+- `836..860` (24 B): Other feature fields.
+- `864..888` (24 B): Other feature fields.
+
+## `flange_centred_extension`
+
+Spec §15.3 · layout: byte offsets · size: 24 B
+
+Bytes that a centred partial width inserts before the slot at offset 492.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/flange.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 24 | `inserted` | `bytes[24]` | little | spec | The slots from offset 492 on are 24 bytes later |
+
+## `flange_offset_extension`
+
+Spec §15.3 · layout: byte offsets · size: 44 B
+
+Bytes that an offset and a width insert before the slots from offset 492 on.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/flange.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 44 | `inserted` | `bytes[44]` | little | spec | and 44 bytes later where the extent kind is |
+
 ## Not tabulated
 
 | Area | Spec | Reason |
 | ---- | ---- | ------ |
-| Navigator entry grammar | §4.1 | Counted identifier lists and the counted name set the positions of the constant blocks and words. Their lengths are fixed (147 bytes before the name, 68 after it, and 24 before the entry count); their object offsets are variable. The first three entries are base planes, a fixed count in this variable grammar. |
+| Navigator entry grammar | §4.1 | Counted identifier lists and the counted name set the positions of the constant blocks and words. Their lengths are fixed (147 bytes before the name, 68 after it, and 24 before the entry count); their object offsets are variable. The first three entries are base planes, a fixed count in this variable grammar. After the final state word the tail is absent, one word, or an opaque 32-byte block. |

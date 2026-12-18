@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use std::f64::consts::TAU;
+
+use cadmpeg_ir::design::construction::AxisValue;
+use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+
+use super::contradicted;
+use crate::brep::attrib::NativeIdentity;
+
+/// The source id of the pattern.
+const PATTERN: u32 = 30;
+
+/// The stored list of a seed face: a face that sketch entity 1 of the
+/// feature with source id 8 generates.
+const SEED: [u32; 5] = [74, 8, 100, 0, 1];
+
+/// The faces of a stored solid, each with its surface and its stored list.
+#[derive(Default)]
+struct Solid {
+    identities: Vec<NativeIdentity<FaceId>>,
+    faces: Vec<Face>,
+    surfaces: Vec<Surface>,
+}
+
+impl Solid {
+    fn face(&mut self, geometry: SolvedSurfaceGeometry, list: Vec<u32>) {
+        self.face_in(0, geometry, list);
+    }
+
+    /// A face of shell `shell`.
+    fn face_in(&mut self, shell: usize, geometry: SolvedSurfaceGeometry, list: Vec<u32>) {
+        let key = self.faces.len();
+        let surface = SurfaceId::mint(format!("sldprt:test:surface#{key}")).unwrap();
+        let face = FaceId::mint(format!("sldprt:test:face#{key}")).unwrap();
+        self.surfaces.push(Surface {
+            id: surface.clone(),
+            geometry: SurfaceGeometry::Solved(geometry),
+            source_object: None,
+        });
+        self.faces.push(Face {
+            id: face.clone(),
+            shell: ShellId::mint(format!("sldprt:test:shell#{shell}")).unwrap(),
+            surface,
+            sense: Sense::Forward,
+            loops: FaceLoops::unspecified(Vec::new()),
+            name: None,
+            color: None,
+            tolerance: None,
+        });
+        self.identities.push(NativeIdentity {
+            target: face,
+            values: list,
+        });
+    }
+
+    /// Whether the copies contradict the axis through `centre` along z.
+    fn contradict(&self, centre: [f64; 3]) -> bool {
+        let axis = AxisValue {
+            origin: FinitePoint3::new(Point3::new(centre[0], centre[1], centre[2])).unwrap(),
+            direction: UnitVector3::Z_AXIS,
+        };
+        let (wrapped, native) = self
+            .identities
+            .iter()
+            .cloned()
+            .partition::<Vec<_>, _>(|identity| identity.values.len() > 7);
+        contradicted(
+            &axis,
+            PATTERN,
+            &wrapped,
+            &native,
+            &self.faces,
+            &self.surfaces,
+        )
+    }
+}
+
+/// The stored list of copy `instance` of the seed face under hop `code`.
+fn copy(code: u32, instance: u32) -> Vec<u32> {
+    let mut list = vec![code, PATTERN, 200, 0, instance];
+    if code == 124 {
+        list.push(0);
+    }
+    list.extend(SEED);
+    list
+}
+
+/// A cylinder of radius 1 along z through (x, y).
+fn hole(x: f64, y: f64) -> SolvedSurfaceGeometry {
+    SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(
+            Point3::new(x, y, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .unwrap(),
+    )
+}
+
+/// Four holes 10 apart from the line through (2, 3) along z, a quarter
+/// turn apart, the seed's list first and the copies under hop `code`.
+fn holes(code: u32) -> Solid {
+    let mut solid = Solid::default();
+    for instance in 0..4u32 {
+        let turn = TAU * f64::from(instance) / 4.0;
+        let geometry = hole(2.0 + 10.0 * turn.cos(), 3.0 + 10.0 * turn.sin());
+        let list = if instance == 0 {
+            SEED.to_vec()
+        } else {
+            copy(code, instance)
+        };
+        solid.face(geometry, list);
+    }
+    solid
+}
+
+#[test]
+fn copies_that_stand_about_the_axis_do_not_contradict_it() {
+    for code in [52, 124] {
+        assert!(!holes(code).contradict([2.0, 3.0, 7.0]), "{code}");
+    }
+}
+
+#[test]
+fn copies_that_stand_about_another_line_contradict_the_axis() {
+    assert!(holes(52).contradict([2.0, 3.005, 0.0]));
+}
+
+#[test]
+fn planes_turned_about_the_axis_test_it() {
+    let mut solid = Solid::default();
+    for instance in 0..3u32 {
+        let turn = TAU * f64::from(instance) / 3.0;
+        let (cos, sin) = (turn.cos(), turn.sin());
+        let plane = PlaneSurface::try_new(
+            Point3::new(5.0 * cos, 5.0 * sin, 0.0),
+            Vector3::new(-sin, cos, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        )
+        .unwrap();
+        let list = if instance == 0 {
+            SEED.to_vec()
+        } else {
+            copy(52, instance)
+        };
+        solid.face(SolvedSurfaceGeometry::Plane(plane), list);
+    }
+    assert!(!solid.contradict([0.0, 0.0, 0.0]));
+    assert!(solid.contradict([0.0, 1.0, 0.0]));
+}
+
+#[test]
+fn coaxial_copies_and_copies_another_hop_wraps_do_not_test_the_axis() {
+    let mut solid = Solid::default();
+    solid.face(hole(2.0, 3.0), SEED.to_vec());
+    solid.face(hole(2.0, 3.0), copy(52, 1));
+    let mut mirrored = vec![59, 40, 300, 0];
+    mirrored.extend(copy(52, 1));
+    solid.face(hole(9.0, 3.0), mirrored);
+    assert!(!solid.contradict([2.0, 3.0, 0.0]));
+}
+
+#[test]
+fn the_copies_of_another_pattern_do_not_test_the_axis() {
+    let mut solid = Solid::default();
+    solid.face(hole(12.0, 3.0), SEED.to_vec());
+    let mut other = copy(52, 1);
+    other[1] = PATTERN + 1;
+    solid.face(hole(2.0, 13.0), other);
+    assert!(!solid.contradict([0.0, 0.0, 0.0]));
+}
+
+#[test]
+fn a_seed_face_of_another_shell_does_not_join_the_copies() {
+    let mut solid = Solid::default();
+    solid.face(hole(12.0, 3.0), SEED.to_vec());
+    solid.face(hole(2.0, 13.0), copy(52, 1));
+    solid.face_in(1, hole(40.0, 3.0), SEED.to_vec());
+    assert!(!solid.contradict([2.0, 3.0, 0.0]));
+}
+
+/// A seed 10 mm from the axis through (2, 3) and its one hop-`124` copy
+/// 20 mm from that axis.
+fn seed_and_one_copy() -> Solid {
+    let mut solid = Solid::default();
+    solid.face(hole(12.0, 3.0), SEED.to_vec());
+    solid.face(hole(22.0, 3.0), copy(124, 1));
+    solid
+}
+
+#[test]
+fn a_seed_and_its_one_copy_whose_distances_disagree_contradict_the_axis() {
+    assert!(seed_and_one_copy().contradict([2.0, 3.0, 0.0]));
+}
+
+#[test]
+fn a_single_copy_with_its_seed_absent_does_not_test_the_axis() {
+    let mut solid = Solid::default();
+    solid.face(hole(22.0, 3.0), copy(124, 1));
+    assert!(!solid.contradict([2.0, 3.0, 0.0]));
+}

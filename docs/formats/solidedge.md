@@ -247,6 +247,9 @@ and `Q` the flags of its space-map item. The class is declaration `f` when
 `V` = `0xFFFF`. Otherwise the class is declaration `V` of compact record
 `f`. Form numbers differ between documents; class names identify classes.
 
+The legacy class names `PartObject` and `JMPartOwner` identify feature
+storage. `Feature Navigator View` identifies the legacy navigator view.
+
 ## 4. Feature order
 
 ### 4.1 Feature navigator object
@@ -272,7 +275,9 @@ little-endian `u32` values.
 
 The final word is a `u32` state value. Its relation to saved feature state is unresolved (DR-1259). The reader does not use it.
 
-One more `u32` can follow the final word. The object then ends. The first
+One more `u32`, or an opaque 32-byte block, can follow the final word.
+The reader does not interpret the block and charges
+`feature.navigator-tail-unread`. The object then ends. The first
 three entries are the three base reference planes, of class
 `ReferencePlaneObject`. The other `M` − 3 entries are the feature-tree
 items in order. A feature is an object of class `CLSID_JMPart` or
@@ -302,6 +307,7 @@ byte. The function names are:
 | `JMThinwallAssocFunctionNew` | thin wall |
 | `JMBaseTabFunction` | sheet-metal base tab |
 | `JMFlangeFunction` | sheet-metal flange |
+| `JMMultiFlangeFunction` | sheet-metal flange |
 | `JMBodyStateToggleAssocFunction` | conversion of a construction body to a design body |
 
 A `CLSID_JMGroup` feature is a mirror copy or a pattern.
@@ -388,13 +394,9 @@ profile items.
 ### 5.3 Feature profile
 
 A `CLSID_JMPart` feature with function `JMProtrusionFunction`,
-`JMCutoutFunction`, `JMRevolvedProtrusionFunction`,
-`JMMultiSweepProtrusionFunction` or `JMBaseTabFunction` stores the identifier
-of its profile as the `u32` 72 bytes after the end of its function name
-(§4.2). For
-`JMMultiSweepProtrusionFunction` that profile is the sweep path, and the
-`u32` 104 bytes after the end of the function name is the identifier of the
-section profile. A feature with function
+`JMCutoutFunction`, `JMRevolvedProtrusionFunction` or
+`JMBaseTabFunction` stores the identifier of its profile as the `u32` 72
+bytes after the end of its function name (§4.2). A feature with function
 `JMHoleFunction`, `JMFlangeFunction` or `JMFastPatternFunction` stores it 68
 bytes after the end of its function name. The identifier names a
 `CLSID_JProfile` object, or a `CLSID_JPatternProfile` object for a pattern
@@ -427,6 +429,33 @@ Two `Double Value Object` identifiers are 140 + 20·`n` and 224 + 20·`n` bytes
 after the end of the function name. Both store `44` for an open loft and both
 store `47` for a closed loft. A closed loft has one periodic face through the
 sections.
+
+A feature with function `JMMultiSweepProtrusionFunction` stores two lists of
+profiles. The first list holds the trace curves and the second holds the
+section profiles. A list starts with a 12-byte header: the `u32` `0x80000010`,
+the `u32` entry count `n`, and the `u32` `0x80000000`. The header of the
+first list starts 60 bytes after the end of the function name. `n` entries
+follow the header. An entry has 20 bytes: the `u32` identifier of a
+`CLSID_JProfile` object and the 16-byte class identifier of that object. The
+header of the second list follows the last entry of the first list.
+
+The first trace curve is the sweep path. Each further trace curve is a guide
+curve of the sweep. A sweep with a single trace curve and a single section has
+the section identifier 104 bytes after the end of the function name. The
+decoder states each listed profile as a sketch of the feature. It states the
+sweep of the first section along the first trace curve with the further
+trace curves as guides. Further sections add `feature.extent-unread` and mark
+the feature as incomplete. A list that does not fit in the feature block adds
+`sketch.unread`; a profile that is not a stated sketch adds
+`feature.extent-unread`.
+
+The sweep scale pair consists of two `Double Value Object` references.
+Relative to the end of the section list, the start reference is at byte 600
+and the end reference is at byte 628. Each value is a dimensionless scale.
+The decoder states a linear scale law from the path start to the path end.
+A pair of 1.0 states no scaling. An unread or non-finite pair adds
+`feature.sweep-scale-unread` and marks the feature as incomplete; the sweep
+retains its profiles and guides.
 
 ## 6. Feature extents
 
@@ -646,6 +675,12 @@ A proxy of 559 bytes that selects a straight edge holds the geometry class
 identifier at object offset 104, so that its geometry record starts at offset
 120 and the edge start point, the unit direction and the length are at object
 offsets 121, 145 and 177.
+
+A proxy of another size holds the geometry class identifier at another
+offset, and its geometry record follows it as above. The geometry record of a
+straight-edge proxy of size `S` starts at offset `S` - 439. A proxy of 563
+bytes stores an 8-byte header extension. A proxy of 575 bytes stores two more
+`(u32 0, u32 n << 16)` pairs in its name list.
 
 ## 8. Patterns and mirrors
 
@@ -1068,7 +1103,21 @@ Primary partition node indices identify bodies, regions, shells, faces,
 loops, fins, edges, vertices, and their carriers. References are local to
 the partition. Topology ownership and carrier fields use the Parasolid
 schema named in the binary header. Kernel model-space lengths are in metres.
-Direction vectors are dimensionless. A line's distance
+Direction vectors are dimensionless.
+
+After topology is complete, a spindle torus receives a
+`DegenerateTorus` construction when the boundary vertices and interior
+edge samples of every face select the same sheet. Existing constructions
+are retained. A sample outside its tolerance of both sheets selects the
+nearer sheet when the other sheet is at least ten times farther, and
+charges `surface.torus-sheet-assumed`. Faces on different sheets, a face
+with samples on both sheets, a boundary only at the poles, or an
+out-of-tolerance sample without a clearly nearer sheet leave the plain torus and charge `surface.torus-sheet-unresolved` with the
+reason. Ring tori are unchanged. Parasolid can store a negative major
+radius. The shared Parasolid reader maps it to a positive radius; sheet
+selection uses geometry and does not use the stored sign.
+
+A line's distance
 parameter has the model-space length unit. A body's `res_linear` field is
 its positive linear resolution in metres. The part's linear and angular
 tolerances follow [`parasolid.md`](parasolid.md) §8 over
@@ -1077,19 +1126,31 @@ the bodies of every primary partition.
 A REGION node has a `type` character, `S` for a solid region or `V` for a
 void region, a `body` pointer, and a `shell` pointer that heads the region's
 shells, chained through `SHELL.next`. A SHELL names its `region`, and its
-`face` pointer heads its faces, chained through `FACE.next`. A void region that
+`face` pointer heads its faces, chained through `FACE.next`. Its `edge` and
+`vertex` pointers head free edges and free vertices, chained through `next`.
+These transfer as shell members, with edge carriers, endpoint vertices, and
+vertex points in millimetres. A broken chain or unread member leaves the shell
+partial and charges the corresponding topology or record loss. A void region that
 owns no face has its boundary in the shell of the neighbouring region, and it
 transfers no neutral region when its body also has a solid region or a region
 that owns a face. A void region that owns a face transfers as its own region,
 which holds those faces. A body that has no region records its shells through
 the BODY `shell` pointer, which heads the chain of the body's shells. A BODY's
 `ref_instance` is null in a primary partition: the partition holds the body in
-its own coordinates.
+its own coordinates. A body of type 2 whose shell holds only edges
+transfers as a wire body.
 
 An edge's `halfedge` names one fin of the edge's radial ring, which the fins
 link through `other`. The named fin can lie outside every loop, with null
 `backward`, `forward`, and `loop`. The fins of the ring that lie in a loop
 carry the edge's topology.
+
+The decoder inverts each edge endpoint on its carrier. The admitted residual
+is the largest of the document linear resolution, the edge tolerance, that
+endpoint's vertex tolerance, and the carrier chart fit tolerance. A successful
+inverse gives the edge range in carrier parameter units. If either inverse
+fails or both parameters are equal on a nonperiodic carrier, the edge keeps
+its carrier without a range and charges `edge.trim-unresolved`.
 
 A FACE whose `loop` pointer is null on a plane, cylinder, or cone states no
 boundary. The face is stated partial with the loss
@@ -1135,6 +1196,13 @@ by the polyline's departure. The chart may stop short of a vertex or run past
 it. Limit records carry a type character and a counted
 point array. Types `L`, `H`, `T`, and `B` place their terminal point first in
 that array.
+
+A support surface can be a surface that no face uses. The decoder states such
+an analytic or NURBS surface only where the stated curve keeps its
+intersection construction. Where the two supports solve to an analytic or
+NURBS curve, or the curve stays unknown, the surface is left out and adds
+`curve.intersection-support-dropped`. A procedural support, such as a swept
+surface, stays with its construction.
 
 ### 12.1 Body role
 
@@ -1408,12 +1476,77 @@ values store the display length; radius secondary values store the radius;
 diameter secondary values store the radius. Angular secondary semantics
 remain unresolved. The decoder retains the secondary value in source units.
 The measured value supplies the PMI nominal with
-`drawing.dimension-assumed`. This assumption also marks unread targets and
+`drawing.dimension-assumed`. This assumption also marks unread
 presentation fields. A unique sheet reference-list owner supplies a drawing
 placement with absent position and rotation. This sheet attachment does not
 select an owning view. Missing or multiple owners
 charge `drawing.dimension-owner-unread`. Unread fields charge
 `drawing.dimension-unread`.
+
+Anchor coordinates are two f64 fields at numeric base plus 16 and
+24. Linear anchors store the first picked endpoint in absolute sheet metres.
+Angular anchors store an endpoint of the first line. Radius and diameter
+anchors store the circle centre in the same frame. A view
+translation changes these coordinates; a text translation leaves them fixed.
+The decoder retains them as `solidedge:dimension-anchor-x` and
+`solidedge:dimension-anchor-y` native real options in source units.
+
+Key points are sheet coordinates. A view translation moves the picked
+endpoint by the view displacement. No f32 or f64 field in the body stores
+the text centre or the dimension-line position. Solid Edge computes them
+from the picked geometry and the text style.
+
+The text offset is two f32 fields at body offset 63 and 67. They store the
+text translation from the computed text position along the sheet x and y
+axes, in metres. A translation along x changes only offset 63 and sets bit
+3 of body byte 5. The y field position follows from the x field and is not
+confirmed by a y translation. The decoder retains the fields as
+`solidedge:dimension-text-offset-x` and `solidedge:dimension-text-offset-y`
+native real options in source units and charges
+`drawing.dimension-text-offset-assumed`. The radius prefix shift position is
+unresolved, so the radius text offset is unread and charges
+`drawing.dimension-unread`. The absolute text position remains unread.
+
+The dimension member reference is a u32 at body offset 140, or 136 for
+radius. It names a `CLSID_JMembassy` object in the same cluster. A reference
+entry can name a second member association at entry offset 22. Angular
+records name the member association of the second line there. The decoder
+reads the header member first, then the entry members in entry order.
+
+The member association list has a form byte 1 at body offset 5, a u32 entry
+count at offset 6, and 9-byte entries from offset 11. Each member entry
+stores a u32 member, the tag byte 0x10, and a u32 target. The view member
+association is the `CLSID_JMembassy` object with an entry whose member is
+the dimension member association. The target of that entry is a
+`CLSID_EdgeBroker`. A drawing view stores the same entry grammar at its
+numeric base plus 244: form byte 3, a u32 count, one unresolved byte, then
+entries from base plus 250. Form 2 stores no list. Each view entry names a
+view member association and a `CLSID_ViewTable`. The drawing view that lists
+the view member association owns the dimension.
+An invalid member-entry tag skips that entry. A truncated list retains its
+complete entries. Both cases charge `drawing.member-list-unread`. An unread
+list header charges the same loss.
+
+The edge broker stores a u32 model occurrence reference at offset 73, a u32
+identifier count at offset 78, and the u32 model identifiers from offset 82.
+The model identifier equals the model identifier of the view-table record
+that draws the attached curve. It names the attached model edge.
+
+The decoder sets the dimension measuring view to the owning view. It adds
+one view-element target per model identifier, in member order. A
+class-qualified direct view-table reference selects the curve table for
+attachment. Match the primary record model identifier to the edge broker
+identifier within the owning view.
+Count decoded curves, including each segment of a segmented conic, from
+zero in primary record order. A single matching curve supplies the PMI
+view-element curve index. Multiple matching curves, an unread primary
+sequence or an absent direct table reference retain the model identifier
+as a native integer name and charge `drawing.dimension-target-assumed`.
+A member association that no unique view member
+association names, a target that is not an edge broker, or a broker without
+identifiers charges `drawing.dimension-target-unread`. A view member
+association that no unique drawing view lists, or members in different
+views, charge `drawing.dimension-view-unread`.
 
 ### 14.6. View curve tables
 
@@ -1426,6 +1559,7 @@ are orthogonal. The decoder accepts length error and absolute dot product
 up to 1e-9. It transfers both vectors to the drawing view. An absent,
 truncated or invalid block charges `drawing.view-direction-unread` and
 `drawing.view-x-direction-unread`.
+Each primary record ends with its u32 model identifier.
 A line record has kind `0x67`, start coordinates, unit direction, an auxiliary
 scalar, length, one flag byte and a model identifier. Its end is start plus
 direction times length. The line has a fixed length. A secondary counted
@@ -1462,3 +1596,193 @@ The decoder charges an ownership assumption for the direct route. An unknown
 kind ends the readable sequence because its record length is unresolved.
 The remaining declared entries are counted as skipped. Auxiliary fields and selector semantics charge an assumption loss. Model edge identifiers have no IR drawing curve
 identity field and produce a separate loss.
+
+## 15. Sheet metal
+
+### 15.1 Variable table
+
+The stream `CustomPropertyVariableInfo` lists the document variables that
+the software defines. It starts with a `u32` record count `n` and a `u32`
+version `1`. `n` records of 24 bytes follow:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `u32` key |
+| 4 | `u32` index |
+| 8 | `u32` identifier of the cluster-0 `Double Value Object` that holds the variable |
+| 12 | `u16` unit type: `1` length in metres, `16` density, `58` unitless |
+| 14 | `u16` zero |
+| 16 | `f64` value, equal to the value of the referenced object |
+
+The key is `(i - 1) << 24 | 2` for index `i` 2 or 3, and `i << 24` for the
+other indices. A part document (`.par`) lists indices 2 and 3. A sheet-metal
+document (`.psm`) lists indices 2 to 13. An assembly document lists no
+record. The indices are:
+
+| Index | Variable |
+| ---: | --- |
+| 2 | density |
+| 3 | accuracy |
+| 4 | material thickness |
+| 5 | bend radius |
+| 6 | relief width |
+| 7 | relief length |
+| 8 | neutral factor |
+| 9 | minimum arc length |
+| 10 | deviational tolerance |
+| 11 | bend deduction |
+| 12 | bend allowance |
+| 13 | bend method: `0` neutral factor, `1` bend deduction, `2` bend allowance |
+
+The referenced object of a variable also stores the variable name as
+UTF-16 text. The neutral factor is the K-factor: the distance of the neutral
+surface from the inside of a bend, as a fraction of the thickness.
+
+The decoder states a positive relief width as the relief width of the rule and
+a positive relief length as its relief depth, because the relief length is the
+extent of the notch across the edge (§15.3). A relief width or a relief length
+of zero has no field in the relief of the IR. The decoder keeps it as a native
+option of the rule and adds `sheet-metal.relief-unstated`.
+
+The bend method selects the variable that sets the flat length of a bend:
+method `0` the neutral factor, method `1` the bend deduction and method `2`
+the bend allowance. The three variables keep their values under every
+method. The bend method and the three values do not depend on a flange angle
+or the material thickness. The referenced object of the bend method stores the
+UTF-16 text `0=Neutral Factor; 1=Bend Deduction; 2=Bend Allowance`.
+
+A bend of inside radius `r` in material of thickness `t` and bend sweep
+angle `theta` (radians) has the outside setback `ossb = (r + t) * tan(theta / 2)`.
+The bend sweep angle is 180 degrees minus the flange angle, the angle between
+the flange and the tab. Let `a` and `b` be the lengths of the two faces that
+meet at the bend, each measured on the outer surface to the intersection of the
+two outer surfaces. The flat length `L` along the bend direction is
+`a + b - 2 * ossb + B`, where the flat length `B` of the bend zone is:
+
+| Method | `B` |
+| ---: | --- |
+| 0 | `theta * (r + K * t)`, with `K` the neutral factor |
+| 1 | `2 * (r + t) - D`, with `D` the bend deduction |
+| 2 | the bend allowance |
+
+### 15.2 Base tab
+
+A `CLSID_JMPart` feature with function `JMBaseTabFunction` stores its
+profile at the §5.3 position, the identifier of the material-thickness
+variable object (§15.1) 100 bytes after the end of its function name, and a
+side `Double Value Object` 128 bytes after the end of its function name.
+The base tab is a flat sheet of the material thickness over the region of
+its profile. Side `2` puts the material along the profile normal `A`
+(§5.1) and side `1` against it.
+
+### 15.3 Flange
+
+A `CLSID_JMPart` feature with function `JMMultiFlangeFunction` stores these
+object identifiers after the end of its function name (§4.2):
+
+| Bytes after the name | Object |
+| ---: | --- |
+| 40 | the `CLSID_JMPart` feature that precedes this flange in the part |
+| 72 | the `CLSID_JMTopologyProxy` edge selection (§7.6) |
+| 100 | `CLSID_JDim` flange length |
+| 128 | `CLSID_JDim` entered angle |
+| 156 | `Double Value Object` material thickness, the document variable of §15.1 index 4 |
+| 184 | `Double Value Object` extent kind |
+| 212 | `Double Value Object` material side |
+| 240 | `Double Value Object` side |
+| 296 | `Double Value Object` inside bend radius |
+| 324 | `Double Value Object` neutral factor |
+| 380 | `Double Value Object` relief width |
+| 408 | `Double Value Object` relief length |
+| 440 | `Double Value Object` offset kind, `44` |
+| 492 | `CLSID_JDim` partial width where the extent kind is `135`; offset where the extent kind is `138` or `139`; setback from the start of the edge where the extent kind is `140` |
+| 496 | `Double Value Object` relief type, where the extent kind is `134` |
+| 512 | `CLSID_JDim` width where the extent kind is `138` or `139`; setback from the end of the edge where the extent kind is `140` |
+| 520 | `Double Value Object` relief type, where the extent kind is `135` |
+| 540 | `Double Value Object` relief type, where the extent kind is `138`, `139` or `140` |
+| 832 | `Double Value Object` bend method, the document variable of §15.1 index 13 |
+| 860 | `Double Value Object` bend deduction, the document variable of §15.1 index 11 |
+| 888 | `Double Value Object` bend allowance, the document variable of §15.1 index 12 |
+
+The slots from offset 492 on are 24 bytes later where the extent kind is
+`135` than where it is `134`, and 44 bytes later where the extent kind is
+`138`, `139` or `140`. The slots at offsets 832, 860 and 888 are
+those of the extent kind `134` layout; where the extent kind is `138`, `139`
+or `140` the bend method, bend deduction and bend allowance slots lie at
+offsets 876, 904 and 932, and where it is `135` at offsets 856, 884 and 912.
+The feature holds one edge. A flange
+that follows another flange in the part names that flange at offset 40.
+
+The extent kind is `134` for the full length of the edge and `135` for a
+width centred on the edge. The partial width is the stored whole-edge proxy
+and a `CLSID_JDim` at offset 492; the file stores no offset from either end
+of the edge. The side value `2` turns the flange towards the normal of the
+base face and the side value `1` turns it against that normal. The material
+side is `1` for material inside, `2` for material outside and `9` for bend
+outside. The flange stores no thickness side. The relief type is `53` for no
+relief, `51` for a square relief and `52` for a round relief.
+
+The extent kind `140` is the part of the edge that remains after a setback
+from each end. The `CLSID_JDim` at offset 492 stores the setback from the
+start of the edge and the `CLSID_JDim` at offset 512 stores the setback from
+the end of the edge. The start of the edge is the end that the edge proxy
+(§7.6) names as its start point. The flange spans the edge length less both
+setbacks. A setback is not negative. The stored edge proxy is the whole edge.
+
+The extent kinds `138` and `139` are a width along the edge that starts at an
+offset from one end of the edge. The `CLSID_JDim` at offset 492 stores the
+offset and the `CLSID_JDim` at offset 512 stores the width. The stored edge
+proxy is the whole edge. The offset of the extent kind `138` counts from the
+start of the edge (§7.6) and the width runs towards the end of the edge. The
+offset of the extent kind `139` counts from the end of the edge and the width
+runs towards the start of the edge. The offset and the width are independent
+of the edge length: the setback from the other end is the edge length less the
+offset and the width.
+
+The relief width and the relief length dimension the notch that the relief
+cuts in the base at each end of the flange width. The notch lies outside the
+flange width along the edge and cuts the full thickness. The relief width is
+the extent of the notch along the edge, from the end of the flange width away
+from the flange. The relief length is the extent of the notch across the edge,
+from the line where the bend meets the base face, away from the edge, to the
+far line of the notch. The notch also removes the bend and the base between
+that line and the edge. A relief length of zero ends the notch at that line.
+A square relief ends the notch at the far line. A round relief adds to the
+notch a half-round end of diameter equal to the relief width, centred on the
+far line and lying beyond it.
+
+A relief width or a relief length of zero has no field in the relief of the IR.
+The decoder keeps it as a native option and reports
+`sheet-metal.flange-field-unread`. The feature is marked as incomplete where it
+holds the field in no form.
+
+The length `CLSID_JDim` stores the flange length. The length runs from the
+outer sharp, the intersection of the outer faces of the base and the flange,
+to the top of the flange. The angle `CLSID_JDim` stores the entered angle
+`a`; the flange turns through the angle pi - `a` from the plane of the face
+that bounds the edge.
+
+The values at offsets 296, 324, 380, 408, 832, 860 and 888 are variable
+objects of the flange, each a `Double Value Object` that holds the value of the
+flange. A flange variable follows the document variable of the same name
+(§15.1) when the two are related by one `Assoc subsystem Standard
+Relation implementation` object of 161 bytes. The `u32` at object offset 99
+is the identifier of the flange object. The `u32` at object offset 127 is
+the identifier of the document variable object (§15.1). A variable that has a
+relation follows the document variable and holds its value. A variable that
+has no relation is set on the flange and holds its own number. The `u16` at
+object offset 18 of the objects at offsets 296, 324, 380 and 408 is `149`
+where a relation binds the object and `157` where none does.
+
+The bend-method object at offset 832 stores the same UTF-16 text as the
+document bend-method object (§15.1). A flange with its own bend method has no
+relation object for its bend-method variable and none for the variable of that
+method (neutral factor, bend deduction or bend allowance); the relation
+objects of its other variables remain. Its variable of the selected method
+holds the value of the flange, and the document variable keeps its own value.
+The decoder states that method and value as native options of the flange and
+reports `sheet-metal.bend-value-unstated`.
+
+A `JMBendTable` object stores 362 bytes and one 93-byte record per bend. In
+record `k`, the `f64` at object offset 374 + 93`k` is the inside bend radius
+and the `f64` at object offset 382 + 93`k` is the bend angle pi - `a`.
