@@ -413,3 +413,49 @@ fn an_offset_resolves_a_spun_support_that_follows_it() {
         .iter()
         .any(|surface| surface.id == super::surface_id(0, 5)));
 }
+
+#[test]
+fn a_spun_surface_with_revolution_limits_reports_the_full_revolution() {
+    for limit in [None, Some("start_param"), Some("end_param")] {
+        let mut bytes = crate::test_support::spun_partition(false, 9);
+        if let Some(limit) = limit {
+            let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+            let spun = records.nodes().find(|node| node.index() == 5).unwrap();
+            let target = spun.field_range(limit).unwrap();
+            let one = spun.field_range("x_axis").unwrap().start;
+            let value = bytes[one..one + target.len()].to_vec();
+            bytes[target].copy_from_slice(&value);
+        }
+        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+        let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+        let mut ir = CadIr::empty();
+        let mut emitted = Emitted::default();
+        let mut losses = Vec::new();
+        super::spun_surface(
+            CarrierSource {
+                nodes: &nodes,
+                stream: 0,
+            },
+            &mut ir,
+            &mut emitted,
+            5,
+            nodes[&5],
+            &mut losses,
+        )
+        .unwrap();
+        assert!(ir.geometry.surfaces[0]
+            .geometry
+            .procedural_construction()
+            .is_some());
+        let limits = losses
+            .iter()
+            .filter(|loss| {
+                loss.code
+                    == crate::loss::SolidEdgeLossCode::SurfaceSpunLimitsAssumed
+                        .note("")
+                        .code
+            })
+            .count();
+        assert_eq!(limits, usize::from(limit.is_some()));
+    }
+}

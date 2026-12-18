@@ -74,6 +74,7 @@ pub(crate) enum SolidEdgeLossCode {
     SurfaceSpunUnsupported,
     SurfaceBlendSubtypeAssumed,
     SurfaceSpunDirectionAssumed,
+    SurfaceSpunLimitsAssumed,
     SurfaceSweptScaleAssumed,
     SurfaceSweptScaleUnsupported,
     SurfaceSweptSectionUnsupported,
@@ -317,6 +318,10 @@ impl SolidEdgeLossCode {
             ),
             Self::SurfaceSpunDirectionAssumed => (
                 "surface.spun-direction-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::SurfaceSpunLimitsAssumed => (
+                "surface.spun-limits-assumed",
                 LossTaxonomy::CarrierAxisInferred,
             ),
             Self::SurfaceSpunUnsupported => (

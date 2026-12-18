@@ -579,8 +579,26 @@ pub(super) fn spun_surface(
         losses.push(SolidEdgeLossCode::SurfaceSpunDirectionAssumed.note(
             "SPUN_SURF uses the profile curve parameter direction and positive right-hand rotation about the stated axis; the bytes do not settle these parameter directions",
         ));
+        if !spun_full_revolution(node) {
+            losses.push(SolidEdgeLossCode::SurfaceSpunLimitsAssumed.note(
+                "SPUN_SURF states revolution limits; the partial revolution transfers as the full revolution about its profile",
+            ));
+        }
     }
     Ok(())
+}
+
+/// Whether the `start`, `end`, `start_param` and `end_param` limits of a
+/// SPUN_SURF are null, which selects a full revolution. A vector limit is
+/// null when its first component holds the null real.
+fn spun_full_revolution(node: Node<'_>) -> bool {
+    let null = cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE.to_bits();
+    ["start", "end"].iter().all(|name| {
+        node.vector(name)
+            .is_some_and(|limit| limit[0].to_bits() == null)
+    }) && ["start_param", "end_param"]
+        .iter()
+        .all(|name| node.is_null(name) == Some(true))
 }
 
 #[cfg(test)]
