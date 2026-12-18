@@ -3,11 +3,12 @@
 
 use super::super::reader::{Reader, Stop};
 use super::super::Status;
-use super::{known, stream, walk_with, walk_with_known};
+use super::{cstring, known, put_cstring, stream, walk_with, walk_with_known};
 use crate::test_support::carchive::{
     config_object_stream, inline_declaration, integer_parameter_body, name_body,
-    named_feature_object, put_u32, reader_over, real_parameter_body, resolved_features_stream,
-    toleranced_and_integer_parameters_stream, AFTER_NAMED_OBJECT, NODE_NAME,
+    named_feature_object, put_f64s, put_u32, reader_over, real_parameter_body,
+    resolved_features_stream, toleranced_and_integer_parameters_stream, AFTER_NAMED_OBJECT,
+    NODE_NAME,
 };
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
 use std::collections::{BTreeMap, HashMap};
@@ -56,6 +57,20 @@ fn an_inline_declaration_names_its_class() {
     assert_eq!(walk.status, Status::End);
     assert_eq!(walk.tops, 1);
     assert_eq!(&*walk.trace[0].class, NODE_NAME);
+}
+
+#[test]
+fn a_stopped_walk_lists_the_objects_open_at_the_stop() {
+    let mut object = vec![0x01, 0x80];
+    put_cstring(&mut object, "A");
+    let unknown_at = 6 + object.len();
+    object.extend_from_slice(&[0xff, 0xff, 0, 0]);
+    object.extend_from_slice(&3_u16.to_le_bytes());
+    object.extend_from_slice(b"xyz");
+    let bytes = stream(2, &object);
+    let walk = walk_with(&bytes, &DecodePolicy::desktop());
+    assert!(matches!(walk.status, Status::Stop(Stop::Unknown(_))));
+    assert_eq!(walk.open_at_stop, [unknown_at]);
 }
 
 #[test]
@@ -158,6 +173,29 @@ fn a_pointer_that_names_the_wrong_class_is_refused() {
     assert!(matches!(reader.obj(None), Err(Stop::Bad(_))));
 }
 
+/// A pointer that fills no object names the bytes the pointer starts at, for the six-byte long
+/// back-reference as for the one-word forms.
+#[test]
+fn a_pointer_that_fills_no_object_names_the_pointer_position() {
+    for bytes in [
+        vec![0xff, 0x7f, 0x05, 0x00, 0x00, 0x00],
+        vec![0x05, 0x00],
+        vec![0x00, 0x00],
+    ] {
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        assert!(
+            matches!(
+                reader.obj(None),
+                Err(Stop::Bad(ref message)) if message.ends_with("at +0")
+            ),
+            "{bytes:?}"
+        );
+    }
+}
+
 /// The walk that types lane scalars reads `value_at`, the offset of the
 /// parameter's value, and the parameter's class. Each parameter class carries
 /// it at the same offset: tag, name object, named-object header, u16 `0`.
@@ -177,7 +215,7 @@ fn every_parameter_class_reports_the_class_and_value_offset() {
         let mut object = vec![0x07, 0x80];
         object.extend(real_parameter_body(value));
         let bytes = stream(7, &object);
-        let walk = walk_with_known(&bytes, &known);
+        let walk = walk_with_known(&bytes, &known, 17000);
         assert_eq!(walk.status, Status::End, "{class}");
         assert_eq!(walk.parameters.len(), 1, "{class}");
         let parameter = &walk.parameters[0];
@@ -192,7 +230,7 @@ fn every_parameter_class_reports_the_class_and_value_offset() {
     let mut object = vec![0x07, 0x80];
     object.extend(integer_parameter_body(42));
     let bytes = stream(7, &object);
-    let walk = walk_with_known(&bytes, &known);
+    let walk = walk_with_known(&bytes, &known, 17000);
     assert_eq!(walk.status, Status::End);
     assert_eq!(&*walk.parameters[0].class, "moIntegerParameter_c");
     assert_eq!(walk.parameters[0].value_at, 38);
@@ -257,12 +295,12 @@ fn a_truncated_counted_string_stops_the_parameter_walk() {
 
     let mut complete = object.clone();
     complete.extend_from_slice(&name_body());
-    let walk = walk_with_known(&stream(7, &complete), &known);
+    let walk = walk_with_known(&stream(7, &complete), &known, 17000);
     assert_eq!(walk.status, Status::End);
     assert_eq!(walk.parameters.len(), 1);
 
     object.extend_from_slice(&[0xff, 0xfe, 0xff, 0x02, b'A', 0x00]);
-    let walk = walk_with_known(&stream(7, &object), &known);
+    let walk = walk_with_known(&stream(7, &object), &known, 17000);
     assert!(matches!(walk.status, Status::Stop(Stop::End(_))));
     assert!(walk.parameters.is_empty());
 }
@@ -279,7 +317,7 @@ fn a_walk_that_meets_an_unknown_class_stops() {
     object.extend_from_slice(&3_u16.to_le_bytes());
     object.extend_from_slice(b"xyz");
     let bytes = stream(7, &object);
-    let walk = walk_with_known(&bytes, &known);
+    let walk = walk_with_known(&bytes, &known, 17000);
     assert!(matches!(
         walk.status,
         Status::Stop(Stop::Unknown(ref class)) if &**class == "xyz"
@@ -789,18 +827,16 @@ fn the_offset_chain_lead_is_kept_when_no_chain_count_follows() {
     assert_eq!(end, 0);
 }
 
-/// A face-support block with two i32 -12345: the gap, the lead, `frame`, the
-/// pair, four zero bytes, the version, `tail` zero bytes, four f64 and a body
-/// count of zero.
-fn pair_face_support(frame: [u8; 12], version: u32, tail: usize) -> Vec<u8> {
-    let mut bytes = vec![0; 2];
-    bytes.extend_from_slice(&[0; 8]);
+/// A face-support block with two i32 -12345: the gap, `lead` zero bytes, a u32, `frame`, the
+/// pair, four zero bytes, the version, `tail` zero bytes, four f64 and a body count of zero.
+fn pair_face_support(lead: usize, frame: [u8; 12], version: u32, tail: usize) -> Vec<u8> {
+    let mut bytes = vec![0; 2 + lead];
     put_u32(&mut bytes, 101);
     bytes.extend_from_slice(&frame);
     bytes.extend_from_slice(&super::super::rules::feature::M12345[..8]);
     put_u32(&mut bytes, 0);
     put_u32(&mut bytes, version);
-    bytes.extend_from_slice(&vec![0; tail]);
+    bytes.resize(bytes.len() + tail, 0);
     for value in [-1.0_f64, 1.0, 1.0, 0.5] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
@@ -810,11 +846,13 @@ fn pair_face_support(frame: [u8; 12], version: u32, tail: usize) -> Vec<u8> {
 
 const FF_FRAME: [u8; 12] = [0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
 
-fn read_support(bytes: &[u8]) -> (bool, usize) {
+/// Whether `support` reads the face support at the start of `bytes` in a file of `version`, and
+/// where it stops.
+fn read_support(bytes: &[u8], version: Option<u32>) -> (bool, usize) {
     let arena = DecodeArena::new();
     let (ctx, _root) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, bytes);
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, version);
     let read = super::super::rules::sketch::support(&mut reader, 1).is_ok();
     (read, reader.p)
 }
@@ -823,16 +861,41 @@ fn read_support(bytes: &[u8]) -> (bool, usize) {
 fn a_face_support_block_with_two_i32_12345_reads_to_its_bodies() {
     for frame in [FF_FRAME, [0; 12]] {
         for tail in [8, 12] {
-            let bytes = pair_face_support(frame, 10_000, tail);
-            assert_eq!(read_support(&bytes), (true, bytes.len()));
+            let bytes = pair_face_support(8, frame, 10_000, tail);
+            assert_eq!(read_support(&bytes, None), (true, bytes.len()));
         }
     }
 }
 
 #[test]
 fn a_face_support_block_with_two_i32_12345_needs_a_version_word() {
-    let bytes = pair_face_support(FF_FRAME, 7, 8);
-    assert!(!read_support(&bytes).0);
+    let bytes = pair_face_support(8, FF_FRAME, 7, 8);
+    assert!(!read_support(&bytes, None).0);
+}
+
+#[test]
+fn a_face_support_block_below_10000_has_four_lead_zero_bytes() {
+    for (frame, version) in [(FF_FRAME, 4400), (FF_FRAME, 9000), ([0; 12], 9000)] {
+        let bytes = pair_face_support(4, frame, version, 8);
+        assert_eq!(
+            read_support(&bytes, Some(9000)),
+            (true, bytes.len()),
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn a_face_support_block_with_four_lead_zero_bytes_from_10000_or_another_frame_is_refused() {
+    let mut frame = FF_FRAME;
+    frame[4] = 0xfe;
+    for (frame, file_version) in [(FF_FRAME, 10_000), (frame, 9000)] {
+        let bytes = pair_face_support(4, frame, 9000, 8);
+        assert!(
+            !read_support(&bytes, Some(file_version)).0,
+            "{file_version}"
+        );
+    }
 }
 
 #[test]
@@ -855,25 +918,11 @@ fn a_handle_block_with_twelve_zero_bytes_after_its_version_ends_before_the_next_
     assert_eq!(reader.p, start + 48);
 }
 
-/// A `moContextChainComponent_c` body in the form of some parts below
-/// `swVersion` 11000: null pointers, the word `word`, the identifier twice, a
-/// version, the 25-byte lead and a `moNodeName_c` object in place.
+/// An old-form context component holding a `moNodeName_c` object in place.
 fn old_context_component(word: u16) -> Vec<u8> {
-    let mut bytes = 2_u16.to_le_bytes().to_vec();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&word.to_le_bytes());
-    put_u32(&mut bytes, 1);
-    put_u32(&mut bytes, 0);
-    put_u32(&mut bytes, 101);
-    put_u32(&mut bytes, 101);
-    put_u32(&mut bytes, 10_000);
-    bytes.extend_from_slice(&[0; 4]);
-    put_u32(&mut bytes, 1);
-    bytes.extend_from_slice(&[0; 17]);
-    bytes.extend_from_slice(&0x8001_u16.to_le_bytes());
-    bytes.extend(name_body());
-    bytes
+    let mut entity = 0x8001_u16.to_le_bytes().to_vec();
+    entity.extend(name_body());
+    crate::test_support::carchive::old_context_component(word, 0, &entity)
 }
 
 fn read_context_component(bytes: &[u8], version: u32) -> (bool, usize) {
@@ -1113,6 +1162,43 @@ fn a_jump_does_not_count_a_declaration_that_the_span_cuts_or_whose_name_is_not_a
     }
 }
 
+/// A speculative read that a rule undoes leaves no record that the walk passed over bytes.
+#[test]
+fn a_snapshot_restores_whether_the_walk_passed_over_bytes() {
+    let mut bytes = declaration_bytes("mxAhead_c");
+    bytes.extend_from_slice(&tagged_word());
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = jump_reader(&ctx, &bytes);
+    let snapshot = reader.snapshot();
+    reader.jump(bytes.len()).expect("the jump moves");
+    assert!(reader.jumped);
+    reader.restore(snapshot);
+    assert!(!reader.jumped, "a read that was undone passed over nothing");
+}
+
+#[test]
+fn a_jump_that_passes_over_bytes_records_that_the_walk_passed_them_over() {
+    let mut bytes = declaration_bytes("mxAhead_c");
+    bytes.extend_from_slice(&tagged_word());
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = jump_reader(&ctx, &bytes);
+    assert!(!reader.jumped);
+    reader.jump(bytes.len()).expect("the jump moves");
+    assert!(reader.jumped, "the walk passed over bytes it did not read");
+
+    let mut reader = jump_reader(&ctx, &bytes);
+    reader.p = 4;
+    reader.jump(4).expect("the jump stays");
+    assert!(
+        !reader.jumped,
+        "a jump to the read position passes over nothing"
+    );
+}
+
 #[test]
 fn a_jump_to_or_before_the_read_position_counts_nothing() {
     let mut bytes = declaration_bytes("mxBack_c");
@@ -1276,6 +1362,140 @@ fn folder_with_no_tail_walks_on(folder: &str) {
     assert_eq!(classes, [folder, NODE_NAME, NODE_NAME]);
 }
 
+/// A favourites folder whose u16 item count is zero, then the next object.
+fn favourite_folder_with_no_items() -> Vec<u8> {
+    const FOLDER: &str = "moFavoriteFolder_c";
+    let mut object = vec![0xff, 0xff, 0, 0];
+    object.extend_from_slice(&u16::try_from(FOLDER.len()).unwrap().to_le_bytes());
+    object.extend_from_slice(FOLDER.as_bytes());
+    let mut named = named_feature_object(false, false);
+    named.truncate(named.len() - AFTER_NAMED_OBJECT.len());
+    object.extend(named);
+    object.extend([0, 0, 0x01, 0x80]);
+    object.extend(name_body());
+    stream(2, &object)
+}
+
+/// A favourites folder of a file below `swVersion` 8000 writes a u16 count,
+/// zero included, and that many item objects; from 8000 a count is at
+/// least one.
+#[test]
+fn a_favourite_folder_reads_an_item_count_of_zero_only_below_8000() {
+    let bytes = favourite_folder_with_no_items();
+    let walk = walk_version(&bytes, 7999);
+    assert_eq!(walk.status, Status::End);
+    assert_eq!(walk.tops, 2);
+    assert_ne!(walk_version(&bytes, 8000).status, Status::End);
+}
+
+/// A declared `moRefPlane_c` with no inputs: its named block, a body head
+/// with one empty body group, and the plane's own bytes, with `lead` zero
+/// bytes at +68 and `tail` after the u32 at +136.
+fn reference_plane_object(lead: usize, tail: usize) -> Vec<u8> {
+    const PLANE: &str = "moRefPlane_c";
+    let mut object = vec![0xff, 0xff, 0, 0];
+    object.extend_from_slice(&u16::try_from(PLANE.len()).unwrap().to_le_bytes());
+    object.extend_from_slice(PLANE.as_bytes());
+    let mut named = named_feature_object(false, false);
+    named.truncate(named.len() - AFTER_NAMED_OBJECT.len());
+    object.extend(named);
+    object.extend_from_slice(&[0; 12]);
+    for word in [0_u32, 0, 0, 1] {
+        put_u32(&mut object, word);
+    }
+    object.extend_from_slice(&[0; 2]);
+    object.extend_from_slice(&[0; 6]);
+    put_u32(&mut object, 0);
+    object.extend(vec![0; lead]);
+    put_f64s(&mut object, &[1.0, 2.0, 3.0]);
+    put_u32(&mut object, 0);
+    object.extend(vec![0; tail]);
+    object
+}
+
+/// The plane object of [`reference_plane_object`] as the one object of a
+/// stream.
+fn reference_plane(lead: usize, tail: usize) -> Vec<u8> {
+    stream(2, &reference_plane_object(lead, tail))
+}
+
+/// A `moCompRefPlane_c` whose component is written in place and whose feature
+/// number is `-1`: the component, the number and its time stamp, the plane
+/// written in place with `lead` and `tail` zero bytes, and `data` as the
+/// object its data pointer names.
+fn in_place_plane(lead: usize, tail: usize, data: &[u8]) -> Vec<u8> {
+    const PLANE: &str = "moCompRefPlane_c";
+    const COMPONENT: &str = "moUnitComponent_c";
+    let mut object = vec![0xff, 0xff, 0, 0];
+    object.extend_from_slice(&u16::try_from(PLANE.len()).unwrap().to_le_bytes());
+    object.extend_from_slice(PLANE.as_bytes());
+    object.extend_from_slice(&[0xff, 0xff, 0, 0]);
+    object.extend_from_slice(&u16::try_from(COMPONENT.len()).unwrap().to_le_bytes());
+    object.extend_from_slice(COMPONENT.as_bytes());
+    // The part root word, the flags word and the component's 39 bytes.
+    object.extend_from_slice(&2_u16.to_le_bytes());
+    object.extend_from_slice(&0_u16.to_le_bytes());
+    object.extend_from_slice(&[0; 39]);
+    put_u32(&mut object, u32::MAX);
+    put_u32(&mut object, 0);
+    object.extend(reference_plane_object(lead, tail));
+    object.extend_from_slice(data);
+    stream(2, &object)
+}
+
+/// A reference plane of a file below `swVersion` 5800 writes 40 zero bytes
+/// before its three f64 and four after its u32; a file from 5800 to 6999
+/// writes six after the u32, and a file from 7000 writes 44 before its three
+/// f64 and six after the u32.
+#[test]
+fn a_reference_plane_tail_follows_the_version_of_its_file() {
+    for (lead, tail, version) in [
+        (40, 4, 5000),
+        (40, 4, 5799),
+        (40, 6, 5800),
+        (40, 6, 6000),
+        (44, 6, 7000),
+    ] {
+        let walk = walk_version(&reference_plane(lead, tail), version);
+        assert_eq!(walk.status, Status::End, "{lead}/{tail}/{version}");
+        assert_eq!(walk.tops, 1, "{lead}/{tail}/{version}");
+    }
+    assert_ne!(
+        walk_version(&reference_plane(40, 4), 7000).status,
+        Status::End
+    );
+    assert_ne!(
+        walk_version(&reference_plane(40, 6), 7000).status,
+        Status::End
+    );
+    assert_ne!(
+        walk_version(&reference_plane(40, 4), 6000).status,
+        Status::End
+    );
+}
+
+/// A plane whose feature number is `-1` reads its plane-data object behind the
+/// zero bytes of its version: four below `swVersion` 5800, six from 5800.
+#[test]
+fn an_in_place_plane_reads_the_data_object_behind_its_zero_bytes() {
+    let mut data = vec![0xff, 0xff, 0, 0];
+    data.extend_from_slice(&u16::try_from(NODE_NAME.len()).unwrap().to_le_bytes());
+    data.extend_from_slice(NODE_NAME.as_bytes());
+    data.extend(name_body());
+    for (tail, version) in [(4, 5000), (6, 5800), (6, 6000)] {
+        let bytes = in_place_plane(40, tail, &data);
+        let walk = walk_version(&bytes, version);
+        assert_eq!(walk.status, Status::End, "{tail}/{version}");
+        let classes: Vec<&str> = walk.trace.iter().map(|trace| &*trace.class).collect();
+        assert_eq!(
+            classes.first(),
+            Some(&"moCompRefPlane_c"),
+            "{tail}/{version}"
+        );
+        assert_eq!(classes.last(), Some(&NODE_NAME), "{tail}/{version}");
+    }
+}
+
 #[test]
 fn pattern_seeds_name_map_indices_through_positions() {
     let lists = [super::super::reader::PatternSeedList {
@@ -1284,9 +1504,11 @@ fn pattern_seeds_name_map_indices_through_positions() {
         parameters: Vec::new(),
         axis: Some(([0.0; 7], 1)),
         body_sources: None,
+        axis_line: false,
         axis_reference: None,
         body_carrier: None,
         mirror_plane: None,
+        reverse: None,
         other_sources: true,
     }];
     let positions = HashMap::from([(7, 20), (8, 30)]);
@@ -1302,6 +1524,171 @@ fn pattern_seeds_name_map_indices_through_positions() {
     let unnamed = super::super::pattern_seeds(&lists, &positions, &HashMap::new());
     assert_eq!(unnamed[0].pattern, None);
     assert_eq!(unnamed[0].seeds, vec![None; 4]);
+}
+
+/// A stream of a declared `moFavoriteHandle_c` whose second group of strings is followed by
+/// `tail`, then a named object.
+fn favourite_handle_stream(tail: &[u8]) -> Vec<u8> {
+    let empty = [0xff, 0xfe, 0xff, 0x00];
+    let mut object = inline_declaration("moFavoriteHandle_c");
+    let mut head = vec![0_u8; 206];
+    head[4..8].copy_from_slice(&[0xff; 4]);
+    object.extend(head);
+    for _ in 0..4 {
+        object.extend(empty);
+    }
+    object.extend([0; 92]);
+    object.extend(empty);
+    object.extend(empty);
+    object.extend_from_slice(tail);
+    object.extend([0x01, 0x80]);
+    object.extend(name_body());
+    stream(3, &object)
+}
+
+/// The bytes after the second group of strings of a favourite handle of an earlier file: i32 `-1`,
+/// the flag word and its 46-byte tail.
+fn early_favourite_tail() -> Vec<u8> {
+    let mut tail = vec![0xff; 4];
+    tail.extend(0x200_u32.to_le_bytes());
+    tail.extend([0; 46]);
+    tail
+}
+
+#[test]
+fn a_favourite_handle_before_9000_writes_its_flag_word_after_i32_minus_one() {
+    let walk = walk_with_known(
+        &favourite_handle_stream(&early_favourite_tail()),
+        &known(),
+        8000,
+    );
+    assert_eq!(walk.status, Status::End);
+    let classes: Vec<&str> = walk.trace.iter().map(|t| &*t.class).collect();
+    assert_eq!(classes, ["moFavoriteHandle_c", NODE_NAME]);
+}
+
+#[test]
+fn a_favourite_handle_flag_word_after_its_second_strings_needs_an_earlier_file_and_minus_one() {
+    let walk = walk_with_known(
+        &favourite_handle_stream(&early_favourite_tail()),
+        &known(),
+        9000,
+    );
+    assert!(matches!(walk.status, Status::Stop(_)));
+}
+
+#[test]
+fn a_favourite_handle_before_9000_without_minus_one_stops() {
+    let mut tail = early_favourite_tail();
+    tail[..4].fill(0);
+    let walk = walk_with_known(&favourite_handle_stream(&tail), &known(), 8000);
+    let description = walk.stop_description().expect("the walk stops");
+    assert!(description.contains("favourite handle -1"), "{description}");
+}
+
+/// The map index the declaration of the passing tests takes, and the count the
+/// stream opens with.
+const DECLARED_INDEX: u16 = 40;
+
+/// A stream that declares one `moNodeName_c` object and then tags an object of
+/// it `deficit` indices above the index its declaration took.
+fn name_declared_below_its_tag(deficit: u16) -> Vec<u8> {
+    let mut rest = declaration_bytes(NODE_NAME);
+    rest.extend(cstring("A"));
+    rest.extend_from_slice(&(0x8000 | (DECLARED_INDEX + deficit)).to_le_bytes());
+    rest.extend(cstring("A"));
+    stream(u32::from(DECLARED_INDEX), &rest)
+}
+
+#[test]
+fn a_class_tag_above_its_declaration_index_names_the_class_and_moves_the_counter() {
+    let walk = walk_with_known(&name_declared_below_its_tag(1), &known(), 17000);
+    assert_eq!(walk.status, Status::End);
+    let classes: Vec<&str> = walk.trace.iter().map(|trace| &*trace.class).collect();
+    assert_eq!(classes, [NODE_NAME, NODE_NAME]);
+    // The tag states the index after its declaration, so the class takes 41 and
+    // every index from 41 moves up by one; the tag's object then takes 43.
+    assert_eq!(walk.counter, 44);
+    assert_eq!(walk.layout_assumptions.len(), 1);
+    assert!(
+        walk.layout_assumptions[0].contains("passed 1 object"),
+        "{:?}",
+        walk.layout_assumptions
+    );
+}
+
+#[test]
+fn a_class_tag_of_its_own_index_takes_the_next_index_without_an_assumption() {
+    let walk = walk_with_known(&name_declared_below_its_tag(0), &known(), 17000);
+    assert_eq!(walk.status, Status::End);
+    assert_eq!(walk.counter, 43);
+    assert!(walk.layout_assumptions.is_empty());
+}
+
+#[test]
+fn a_class_tag_more_than_four_indices_above_its_declaration_stops() {
+    let walk = walk_with_known(&name_declared_below_its_tag(5), &known(), 17000);
+    let description = walk.stop_description().expect("the walk stops");
+    assert!(
+        description.contains(&format!("unknown class index {}", DECLARED_INDEX + 5)),
+        "{description}"
+    );
+}
+
+#[test]
+fn a_class_tag_that_two_declared_classes_state_the_body_opening_of_stops() {
+    let mut rest = declaration_bytes(NODE_NAME);
+    rest.extend(cstring("A"));
+    rest.extend(declaration_bytes(NODE_NAME));
+    rest.extend(cstring("A"));
+    rest.extend_from_slice(&(0x8000 | (DECLARED_INDEX + 3)).to_le_bytes());
+    rest.extend(cstring("A"));
+    let bytes = stream(u32::from(DECLARED_INDEX), &rest);
+    let walk = walk_with_known(&bytes, &known(), 17000);
+    let description = walk.stop_description().expect("the walk stops");
+    assert!(
+        description.contains(&format!("unknown class index {}", DECLARED_INDEX + 3)),
+        "{description}"
+    );
+}
+
+/// A tag one index above its declaration states its class to the walk of a
+/// lane, and no class to a walk that tests a candidate opening count (§2.2).
+#[test]
+fn a_walk_that_tests_a_candidate_opening_count_reads_no_such_class() {
+    let mut bytes = vec![0_u8; crate::archive::COMPOUND_OPENING_LEN];
+    bytes.extend(declaration_bytes(NODE_NAME));
+    bytes.extend(cstring("A"));
+    bytes.extend_from_slice(&(0x8000 | (DECLARED_INDEX + 1)).to_le_bytes());
+    bytes.extend(cstring("A"));
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let count = u32::from(DECLARED_INDEX);
+    let (lane, _) = super::super::read(
+        &ctx,
+        &known(),
+        &bytes,
+        super::super::Opening::compound(count),
+        Some(17000),
+        &[],
+    );
+    assert_eq!(lane.status, Status::End);
+    assert_eq!(lane.counter, count + 4);
+    assert_eq!(lane.layout_assumptions.len(), 1);
+    let (probe, _) = super::super::read(
+        &ctx,
+        &known(),
+        &bytes,
+        super::super::Opening::probe(count),
+        Some(17000),
+        &[],
+    );
+    let description = probe.stop_description().expect("the probe stops");
+    assert!(
+        description.contains(&format!("unknown class index {}", DECLARED_INDEX + 1)),
+        "{description}"
+    );
 }
 
 #[test]

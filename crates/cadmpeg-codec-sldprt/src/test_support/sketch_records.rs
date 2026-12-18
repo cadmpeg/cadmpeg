@@ -169,3 +169,120 @@ fn pattern_line_handle(out: &mut Vec<u8>, slot: u16) {
     out.extend([0xff; 4]);
     out.extend([0; 4]);
 }
+
+/// The two shorter heads of an `sgSketch` record of schema `07 00`
+/// (`docs/formats/sldprt.md`, "Sketch objects").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShorterHead {
+    /// f64 `1` at +40; fields at +48.
+    Bytes48,
+    /// Fields at +42.
+    Bytes42,
+}
+
+/// A shorter record head with kind `kind` at +13, state `state` at +25 and
+/// selector `selector` at +29 (48-byte head) or +31 (42-byte head).
+pub(crate) fn shorter_record_head(
+    out: &mut Vec<u8>,
+    form: ShorterHead,
+    kind: u32,
+    state: u16,
+    selector: u16,
+) {
+    out.extend_from_slice(&[0xff, 0xff, 0x07, 0x00, 0x01]);
+    out.extend_from_slice(&[0xff; 8]);
+    out.extend_from_slice(&kind.to_le_bytes());
+    out.extend_from_slice(&[0, 0]);
+    out.extend_from_slice(&[0x04, 0x00, 0x02, 0x00]);
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&state.to_le_bytes());
+    match form {
+        ShorterHead::Bytes48 => {
+            out.extend_from_slice(&[0, 0]);
+            out.extend_from_slice(&selector.to_le_bytes());
+            out.extend_from_slice(&[0; 9]);
+            out.extend_from_slice(&1.0f64.to_le_bytes());
+        }
+        ShorterHead::Bytes42 => {
+            out.extend_from_slice(&[0; 4]);
+            out.extend_from_slice(&selector.to_le_bytes());
+            out.extend_from_slice(&[0; 9]);
+        }
+    }
+}
+
+/// The 14-byte `sgSketch` header before `count` point records.
+pub(crate) fn sgsketch_header(out: &mut Vec<u8>, count: u32) {
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&[0; 6]);
+    out.extend_from_slice(&1u32.to_le_bytes());
+}
+
+/// A point record of point type `0` at `[u, v]` metres after a shorter head of
+/// kind `kind` and selector `selector`. Returns its offset.
+pub(crate) fn shorter_point_record(
+    out: &mut Vec<u8>,
+    form: ShorterHead,
+    kind: u32,
+    selector: u16,
+    [u, v]: [f64; 2],
+) -> usize {
+    let at = out.len();
+    shorter_record_head(out, form, kind, 0, selector);
+    out.extend_from_slice(&0x1eu16.to_le_bytes());
+    out.extend_from_slice(&u.to_le_bytes());
+    out.extend_from_slice(&v.to_le_bytes());
+    out.extend_from_slice(&[0; 10]);
+    out.extend_from_slice(&(-2i32).to_le_bytes());
+    out.extend_from_slice(&[0; 46]);
+    at
+}
+
+/// A line record of kind `2` and state `1` between the point records at
+/// `indices`. After the 48-byte head its curve type `0` follows its f64 `-1`;
+/// after the 42-byte head no curve type stands there, and the u16 `tail`
+/// opens the ten bytes that end the record. Returns its offset.
+pub(crate) fn shorter_line_record(
+    out: &mut Vec<u8>,
+    form: ShorterHead,
+    selector: u16,
+    indices: [u16; 2],
+    tail: u16,
+) -> usize {
+    let at = out.len();
+    shorter_record_head(out, form, 2, 1, selector);
+    out.extend_from_slice(&indices[0].to_le_bytes());
+    out.extend_from_slice(&indices[1].to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&(-1.0f64).to_le_bytes());
+    if form == ShorterHead::Bytes48 {
+        out.extend_from_slice(&0u16.to_le_bytes());
+    }
+    out.extend_from_slice(&tail.to_le_bytes());
+    out.extend_from_slice(&[0; 8]);
+    at
+}
+
+/// A counterclockwise arc record of kind `1`, state `1` and selector `4` from
+/// the point record at `indices[0]` to `indices[1]` about `center`; a full
+/// circle when the two are equal. Returns its offset.
+pub(crate) fn shorter_arc_record(
+    out: &mut Vec<u8>,
+    form: ShorterHead,
+    indices: [u16; 2],
+    center: u16,
+) -> usize {
+    let at = out.len();
+    shorter_record_head(out, form, 1, 1, 4);
+    out.extend_from_slice(&indices[0].to_le_bytes());
+    out.extend_from_slice(&indices[1].to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&(-1.0f64).to_le_bytes());
+    out.extend_from_slice(&1i32.to_le_bytes());
+    out.extend_from_slice(&center.to_le_bytes());
+    for _ in 0..4 {
+        out.extend_from_slice(&(-2i32).to_le_bytes());
+    }
+    out.extend_from_slice(&[0; 10]);
+    at
+}
