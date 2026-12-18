@@ -19,9 +19,13 @@ use crate::layout::plane_geometry_handle_short as short_handle;
 const BYREF_CURVE_TAIL: [u8; 14] = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 /// The first `swVersion` whose plane writes 44 zero bytes before its three
-/// f64 and whose plane data writes six bytes after its kind; lower versions
-/// write 40 and four (§2.3).
+/// f64; lower versions write 40 and their fields stand four bytes earlier
+/// (§2.3).
 const LONG_PLANE_LAYOUT_SINCE: u32 = 7000;
+
+/// The first `swVersion` whose plane writes six zero bytes after its kind
+/// word; lower versions write four (§2.3).
+const SIX_ZERO_PLANE_SINCE: u32 = 5800;
 
 /// `CONSTRAINTPLN`.
 pub(crate) const CONSTRAINTPLN: &[&str] = &[
@@ -62,7 +66,7 @@ pub(crate) fn refplane(r: &mut Reader<'_>, c: &str) -> Res<V> {
     r.f64()?;
     r.u32()?;
     let z = match ver(r) {
-        Some(_) if short => 4,
+        Some(v) if v < SIX_ZERO_PLANE_SINCE => 4,
         Some(v) if v < 13000 => 6,
         _ => 10,
     };

@@ -1387,12 +1387,19 @@ fn in_place_plane(lead: usize, tail: usize, data: &[u8]) -> Vec<u8> {
     stream(2, &object)
 }
 
-/// A reference plane of a file below `swVersion` 7000 writes 40 zero bytes
-/// before its three f64 and four after its u32; a file from 7000 writes 44
-/// before its three f64 and six after the u32.
+/// A reference plane of a file below `swVersion` 5800 writes 40 zero bytes
+/// before its three f64 and four after its u32; a file from 5800 to 6999
+/// writes six after the u32, and a file from 7000 writes 44 before its three
+/// f64 and six after the u32.
 #[test]
 fn a_reference_plane_tail_follows_the_version_of_its_file() {
-    for (lead, tail, version) in [(40, 4, 5000), (40, 4, 6000), (44, 6, 7000)] {
+    for (lead, tail, version) in [
+        (40, 4, 5000),
+        (40, 4, 5799),
+        (40, 6, 5800),
+        (40, 6, 6000),
+        (44, 6, 7000),
+    ] {
         let walk = walk_version(&reference_plane(lead, tail), version);
         assert_eq!(walk.status, Status::End, "{lead}/{tail}/{version}");
         assert_eq!(walk.tops, 1, "{lead}/{tail}/{version}");
@@ -1405,35 +1412,32 @@ fn a_reference_plane_tail_follows_the_version_of_its_file() {
         walk_version(&reference_plane(40, 6), 7000).status,
         Status::End
     );
+    assert_ne!(
+        walk_version(&reference_plane(40, 4), 6000).status,
+        Status::End
+    );
 }
 
-/// A plane whose feature number is `-1` reads its plane-data object behind four
-/// zero bytes below `swVersion` 7000. Two further zero bytes there fill no data
-/// object, and the refusal names the position (open item EV-44).
+/// A plane whose feature number is `-1` reads its plane-data object behind the
+/// zero bytes of its version: four below `swVersion` 5800, six from 5800.
 #[test]
-fn an_in_place_plane_names_the_position_of_a_data_pointer_that_fills_no_object() {
+fn an_in_place_plane_reads_the_data_object_behind_its_zero_bytes() {
     let mut data = vec![0xff, 0xff, 0, 0];
     data.extend_from_slice(&u16::try_from(NODE_NAME.len()).unwrap().to_le_bytes());
     data.extend_from_slice(NODE_NAME.as_bytes());
     data.extend(name_body());
-    let bytes = in_place_plane(40, 6, &data);
-    let walk = walk_version(&bytes, 6000);
-    assert_ne!(walk.status, Status::End);
-    // The two zero bytes that the plane leaves unread are where its data pointer
-    // stands.
-    let site = bytes.len() - data.len() - 2;
-    let description = walk.stop_description().expect("the walk stopped");
-    assert!(
-        description.starts_with(
-            "an object of class moCompRefPlane_c at offset 6: a rule refused it: \
-             null where an object was expected"
-        ),
-        "{description}"
-    );
-    assert!(
-        description.ends_with(&format!("at +{site}")),
-        "{description}"
-    );
+    for (tail, version) in [(4, 5000), (6, 5800), (6, 6000)] {
+        let bytes = in_place_plane(40, tail, &data);
+        let walk = walk_version(&bytes, version);
+        assert_eq!(walk.status, Status::End, "{tail}/{version}");
+        let classes: Vec<&str> = walk.trace.iter().map(|trace| &*trace.class).collect();
+        assert_eq!(
+            classes.first(),
+            Some(&"moCompRefPlane_c"),
+            "{tail}/{version}"
+        );
+        assert_eq!(classes.last(), Some(&NODE_NAME), "{tail}/{version}");
+    }
 }
 
 #[test]

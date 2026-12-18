@@ -13027,7 +13027,7 @@ section = "2.3"
 anchor = "a `moRefPlane_c` reference plane writes these bytes of its own"
 size = 140
 endianness = "little"
-note = "Offsets from the end of the feature-object block. Ten zero bytes follow at +140, or six below swVersion 13000. Below swVersion 7000 the zero run at +68 is 40 bytes, the later fields are four bytes earlier, and four zero bytes follow them."
+note = "Offsets from the end of the feature-object block. Ten zero bytes follow at +140, or six below swVersion 13000. A plane below swVersion 7000 writes 40 zero bytes at +68 and stands four bytes earlier from +108 (`ref_plane_body_from_5800_below_7000`, `ref_plane_body_below_5800`)."
 
 [[record.field]]
 name = "zero_0"
@@ -13105,6 +13105,206 @@ offset = 136
 type = "u32"
 source = "spec"
 anchor = "| +136 | little-endian u32 |"
+
+[[record]]
+name = "ref_plane_body_from_5800_below_7000"
+kind = "byte"
+section = "2.3"
+anchor = "From `swVersion` 5800 the plane writes six zero bytes after the u32"
+size = 142
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/ref_plane.rs"
+note = "Offsets from the end of the feature-object block of a `moRefPlane_c` in a file whose `swVersion` is from 5800 up to 6999. Its plane-data object follows at +142."
+
+[[record.field]]
+name = "zero_0"
+offset = 0
+type = "bytes[34]"
+source = "spec"
+anchor = "| +0 | 34 zero bytes |"
+
+[[record.field]]
+name = "one_34"
+offset = 34
+type = "u32"
+source = "spec"
+anchor = "| +34 | little-endian u32 `1` |"
+value = 1
+
+[[record.field]]
+name = "zero_38"
+offset = 38
+type = "bytes[16]"
+source = "spec"
+anchor = "| +38 | sixteen zero bytes |"
+
+[[record.field]]
+name = "one_54"
+offset = 54
+type = "u32"
+source = "spec"
+anchor = "| +54 | little-endian u32 `1` |"
+value = 1
+
+[[record.field]]
+name = "zero_58"
+offset = 58
+type = "bytes[6]"
+source = "spec"
+anchor = "| +58 | six zero bytes |"
+
+[[record.field]]
+name = "word_64"
+offset = 64
+type = "u32"
+source = "spec"
+anchor = "| +64 | little-endian u32 |"
+
+[[record.field]]
+name = "zero_68"
+offset = 68
+type = "bytes[40]"
+source = "spec"
+anchor = "the plane writes 40 zero bytes at +68"
+
+[[record.field]]
+name = "value_108"
+offset = 108
+type = "f64"
+source = "derived"
+anchor = "the three f64 and the u32 are four bytes earlier"
+note = "The first of the three f64, four bytes earlier than at +112."
+
+[[record.field]]
+name = "value_116"
+offset = 116
+type = "f64"
+source = "derived"
+anchor = "the three f64 and the u32 are four bytes earlier"
+note = "The second of the three f64, four bytes earlier than at +120."
+
+[[record.field]]
+name = "value_124"
+offset = 124
+type = "f64"
+source = "derived"
+anchor = "the three f64 and the u32 are four bytes earlier"
+note = "The third of the three f64, four bytes earlier than at +128."
+
+[[record.field]]
+name = "word_132"
+offset = 132
+type = "u32"
+source = "derived"
+anchor = "the three f64 and the u32 are four bytes earlier"
+note = "The u32 that stands at +136 in the later layout."
+
+[[record.field]]
+name = "zero_136"
+offset = 136
+type = "bytes[6]"
+source = "spec"
+anchor = "From `swVersion` 5800 the plane writes six zero bytes after the u32"
+
+[[record]]
+name = "ref_plane_body_below_5800"
+kind = "byte"
+section = "2.3"
+anchor = "and below 5800 it writes four"
+size = 140
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/ref_plane.rs"
+note = "Offsets from the end of the feature-object block of a `moRefPlane_c` in a file whose `swVersion` is below 5800. Its plane-data object follows at +140."
+
+[[record.field]]
+name = "zero_0"
+offset = 0
+type = "bytes[34]"
+source = "spec"
+anchor = "| +0 | 34 zero bytes |"
+
+[[record.field]]
+name = "one_34"
+offset = 34
+type = "u32"
+source = "spec"
+anchor = "| +34 | little-endian u32 `1` |"
+value = 1
+
+[[record.field]]
+name = "zero_38"
+offset = 38
+type = "bytes[16]"
+source = "spec"
+anchor = "| +38 | sixteen zero bytes |"
+
+[[record.field]]
+name = "one_54"
+offset = 54
+type = "u32"
+source = "spec"
+anchor = "| +54 | little-endian u32 `1` |"
+value = 1
+
+[[record.field]]
+name = "zero_58"
+offset = 58
+type = "bytes[6]"
+source = "spec"
+anchor = "| +58 | six zero bytes |"
+
+[[record.field]]
+name = "word_64"
+offset = 64
+type = "u32"
+source = "spec"
+anchor = "| +64 | little-endian u32 |"
+
+[[record.field]]
+name = "zero_68"
+offset = 68
+type = "bytes[40]"
+source = "spec"
+anchor = "the plane writes 40 zero bytes at +68"
+
+[[record.field]]
+name = "value_108"
+offset = 108
+type = "f64"
+source = "derived"
+anchor = "the three f64 and the u32 are four bytes earlier"
+note = "The first of the three f64, four bytes earlier than at +112."
+
+[[record.field]]
+name = "value_116"
+offset = 116
+type = "f64"
+source = "derived"
+anchor = "the three f64 and the u32 are four bytes earlier"
+note = "The second of the three f64, four bytes earlier than at +120."
+
+[[record.field]]
+name = "value_124"
+offset = 124
+type = "f64"
+source = "derived"
+anchor = "the three f64 and the u32 are four bytes earlier"
+note = "The third of the three f64, four bytes earlier than at +128."
+
+[[record.field]]
+name = "word_132"
+offset = 132
+type = "u32"
+source = "derived"
+anchor = "the three f64 and the u32 are four bytes earlier"
+note = "The u32 that stands at +136 in the later layout."
+
+[[record.field]]
+name = "zero_136"
+offset = 136
+type = "bytes[4]"
+source = "spec"
+anchor = "and below 5800 it writes four"
 
 [[record]]
 name = "ambient_light_head"

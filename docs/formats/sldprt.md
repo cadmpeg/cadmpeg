@@ -2045,7 +2045,7 @@ After the feature-object block, a `moRefPlane_c` reference plane writes these by
 | +136 | little-endian u32 |
 | +140 | ten zero bytes, or six in a file whose `swVersion` is below 13000 |
 
-In a file whose `swVersion` is below 7000, the plane writes 40 zero bytes at +68, so the three f64 and the u32 are four bytes earlier, and it writes four zero bytes after the u32.
+In a file whose `swVersion` is below 7000, the plane writes 40 zero bytes at +68, so the three f64 and the u32 are four bytes earlier. From `swVersion` 5800 the plane writes six zero bytes after the u32, and below 5800 it writes four ([ref_plane_body_from_5800_below_7000](../layouts/sldprt.md#ref_plane_body_from_5800_below_7000), [ref_plane_body_below_5800](../layouts/sldprt.md#ref_plane_body_below_5800)).
 
 The plane's plane-data object follows these bytes, as a class token or a class declaration and the object's fields. A plane-data object written as a class token behind six zero bytes stores its frame immediately after the token, in the 121-byte matrix form, the 97-byte fixed form or the 81-byte form (open item DI-96).
 
