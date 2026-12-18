@@ -678,7 +678,7 @@ pub(super) fn validate_dependencies(
             continue;
         }
         for source in rows(parameter, "queries")? {
-            let named = super::query::resolved_leaves(source)?;
+            let named = super::query::resolved_leaves(&region_query(source))?;
             let mut explicit = Vec::new();
             for operand in &named {
                 if operand.get("featureId").is_some() {

@@ -47,8 +47,34 @@ fn a_plain_region_string_selects_the_regions_the_typed_query_selects() {
             "{flag}"
         );
         assert!(!not_supported(&plain, "sketch-region subsets"));
+        assert_eq!(loss_codes(&plain), loss_codes(&typed), "{flag}");
         validate(plain);
+        let without_ids = plate(&json!({
+            "btType": "BTMIndividualQuery-138",
+            "queryString": string,
+        }));
+        assert!(
+            without_ids
+                .report()
+                .losses
+                .iter()
+                .all(|loss| !loss.message.contains("no resolved producer")),
+            "{:?}",
+            without_ids.report().losses
+        );
     }
+}
+
+/// The report's loss codes, sorted; the plain and the typed query charge the same ones.
+fn loss_codes(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
+    let mut codes: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.to_string())
+        .collect();
+    codes.sort();
+    codes
 }
 
 #[test]
