@@ -6577,6 +6577,27 @@ Parsed by:
 | 12 | 50 | `zero_run` | `bytes[50]` | little | spec | fifty zero bytes at +12 |
 | 62 | 4 | `rep_count` | `u32` | little | spec | the count of identity reps at +62 |
 
+## `feature_object_block_tail_words`
+
+Spec §2.3 · layout: byte offsets · size: 8 B
+
+The two u32 that a feature-object block's tail can hold after its fixed 60 bytes: a block that holds the first ends at tail +64 and one that holds both ends at tail +68.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `word_60` | `u32` | little | spec | \| +60 \| optional little-endian u32 \| |
+| 4 | 4 | `word_64` | `u32` | little | spec | \| +64 \| optional little-endian u32 \| |
+
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs` — A file from the named-string version ends the block one trailing word after its fixed 60 bytes.
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs` — A sketch feature's own ten zero bytes confirm the end of its block tail.
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs` — A reference plane's own bytes hold the second u32 `1` at tail-relative 54.
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs` — A body folder's own ten zero bytes below the named-string version confirm the end of its block tail.
+
 ## Not tabulated
 
 | Area | Spec | Reason |

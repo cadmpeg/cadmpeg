@@ -21577,3 +21577,46 @@ offset = 62
 type = "u32"
 source = "spec"
 anchor = "the count of identity reps at +62"
+
+name = "feature_object_block_tail_words"
+kind = "byte"
+section = "2.3"
+anchor = "| +60 | optional little-endian u32 |"
+size = 8
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+note = "The two u32 that a feature-object block's tail can hold after its fixed 60 bytes: a block that holds the first ends at tail +64 and one that holds both ends at tail +68."
+
+[[record.field]]
+name = "word_60"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "| +60 | optional little-endian u32 |"
+
+[[record.field]]
+name = "word_64"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "| +64 | optional little-endian u32 |"
+
+[[record.code]]
+path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+contains = "const BLOCK_END: usize = 64;"
+note = "A file from the named-string version ends the block one trailing word after its fixed 60 bytes."
+
+[[record.code]]
+path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+contains = "const PROFILE_OWN_LEAD: usize = 10;"
+note = "A sketch feature's own ten zero bytes confirm the end of its block tail."
+
+[[record.code]]
+path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+contains = "const REF_PLANE_OWN_SECOND: usize = 54;"
+note = "A reference plane's own bytes hold the second u32 `1` at tail-relative 54."
+
+[[record.code]]
+path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+contains = "const BODY_FOLDER_OWN_LEAD: usize = 10;"
+note = "A body folder's own ten zero bytes below the named-string version confirm the end of its block tail."
