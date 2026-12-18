@@ -326,3 +326,181 @@ fn display_key_requires_one_active_configuration_and_nonempty_display_state() {
     assert!(state_bodies(&configurations, &["<Localized>_Bright"]).is_none());
     assert!(state_bodies(&configurations, &["missing-separator"]).is_none());
 }
+
+/// The record of a face-scope appearance: the identity object that ends at its
+/// first byte, then the 36-byte prefix of its definition.
+fn face_record(producer: u32, timestamp: u32, own: &[u32], packed: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend(0x8041_u16.to_le_bytes());
+    bytes.extend(0x0044_u16.to_le_bytes());
+    bytes.extend(producer.to_le_bytes());
+    bytes.extend(timestamp.to_le_bytes());
+    for word in own {
+        bytes.extend(word.to_le_bytes());
+    }
+    for word in [0_u32, 0, 0, 1, 1, 2] {
+        bytes.extend(word.to_le_bytes());
+    }
+    bytes.extend([0x07, 0x80, 0x01, 0x00, 0x00, 0x00]);
+    bytes.extend([0x09, 0x80]);
+    bytes.extend(packed.to_le_bytes());
+    bytes
+}
+
+fn record_start(bytes: &[u8]) -> usize {
+    bytes.len() - 36
+}
+
+/// The face row `owner` with the stored colour `colour`.
+fn topology_face(owner: u32, colour: Option<[u8; 3]>) -> cadmpeg_ir::topology::Face {
+    use cadmpeg_ir::topology::{FaceLoops, Sense};
+    cadmpeg_ir::topology::Face {
+        id: FaceId::mint(format!("sldprt:brep:face#{owner}")).unwrap(),
+        shell: cadmpeg_ir::ids::ShellId::mint("sldprt:brep:shell#1").unwrap(),
+        surface: cadmpeg_ir::ids::SurfaceId::mint("sldprt:brep:surf#1").unwrap(),
+        sense: Sense::Forward,
+        loops: FaceLoops::Unspecified { loops: Vec::new() },
+        name: None,
+        color: colour.map(|[r, g, b]| Color::from_rgba8(r, g, b, 255)),
+        tolerance: None,
+    }
+}
+
+fn face_scope(
+    bytes: &[u8],
+    declared: &BTreeMap<usize, &str>,
+    faces: &[crate::brep::attrib::NativeIdentity<FaceId>],
+    ir: &cadmpeg_ir::CadIr,
+    packed: u32,
+) -> String {
+    let read = crate::design_read::DesignRead::default();
+    match super::appearance_face(
+        bytes,
+        record_start(bytes),
+        declared,
+        &super::Inputs {
+            geometry: &ir.geometry,
+            read: &read,
+            histories: &[],
+            lanes: &[],
+            faces,
+            bodies: &[],
+        },
+        crate::appearance::packed_rgb(packed),
+    ) {
+        super::FaceScope::Face(face) => face.as_str().to_owned(),
+        super::FaceScope::Unresolved(identity, reason) => format!("{identity} {reason}"),
+    }
+}
+
+#[test]
+fn face_scope_record_names_the_face_its_identity_object_carries() {
+    use crate::brep::attrib::NativeIdentity;
+    let face = |owner: u32| FaceId::mint(format!("sldprt:brep:face#{owner}")).unwrap();
+    let bytes = face_record(37, 0x5856_43d3, &[2], 0x00ff_ffff);
+    let faces = [NativeIdentity {
+        target: face(17),
+        values: vec![74, 37, 0x5856_43d3, 0, 2],
+    }];
+    let ir = cadmpeg_ir::CadIr::empty();
+    assert_eq!(
+        face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ff_ffff),
+        face(17).as_str()
+    );
+    let later = [NativeIdentity {
+        target: face(17),
+        values: vec![74, 37, 0x5856_43d3, 0, 2, 0, 1],
+    }];
+    let declared = BTreeMap::from([(0, "moFromSktEntSurfIdRep_c")]);
+    assert_eq!(
+        face_scope(&bytes, &declared, &later, &ir, 0x00ff_ffff),
+        face(17).as_str()
+    );
+    assert!(
+        face_scope(&bytes, &BTreeMap::new(), &later, &ir, 0x00ff_ffff)
+            .contains("no single current face")
+    );
+    let missing = [NativeIdentity {
+        target: face(17),
+        values: vec![74, 37, 0x5856_43d4, 0, 2],
+    }];
+    assert!(
+        face_scope(&bytes, &BTreeMap::new(), &missing, &ir, 0x00ff_ffff)
+            .contains("no single current face")
+    );
+}
+
+#[test]
+fn face_scope_record_needs_one_face_and_the_class_its_declaration_gives() {
+    use crate::brep::attrib::NativeIdentity;
+    let face = |owner: u32| FaceId::mint(format!("sldprt:brep:face#{owner}")).unwrap();
+    let bytes = face_record(37, 0x5856_43d3, &[2], 0x00ff_ffff);
+    let faces = [
+        NativeIdentity {
+            target: face(17),
+            values: vec![74, 37, 0x5856_43d3, 0, 2],
+        },
+        NativeIdentity {
+            target: face(23),
+            values: vec![72, 37, 0x5856_43d3, 0, 2],
+        },
+    ];
+    let ir = cadmpeg_ir::CadIr::empty();
+    assert!(
+        face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ff_ffff)
+            .contains("no single current face")
+    );
+    let declared = BTreeMap::from([(0, "moFromSktEntSurfIdRep_c")]);
+    assert_eq!(
+        face_scope(&bytes, &declared, &faces, &ir, 0x00ff_ffff),
+        face(17).as_str()
+    );
+    let declared = BTreeMap::from([(0, "moFilletSurfIdRep_c")]);
+    assert_eq!(
+        face_scope(&bytes, &declared, &faces, &ir, 0x00ff_ffff),
+        face(23).as_str()
+    );
+}
+
+#[test]
+fn face_scope_record_states_the_colour_the_face_stores() {
+    use crate::brep::attrib::NativeIdentity;
+    let owning = FaceId::mint("sldprt:brep:face#17").unwrap();
+    let bytes = face_record(37, 0x5856_43d3, &[2], 0x00ed_e9e4);
+    let faces = [NativeIdentity {
+        target: owning.clone(),
+        values: vec![74, 37, 0x5856_43d3, 0, 2],
+    }];
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.geometry
+        .faces
+        .push(topology_face(17, Some([0xe4, 0xe9, 0xed])));
+    assert_eq!(
+        face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ed_e9e4),
+        owning.as_str()
+    );
+    ir.geometry.faces[0].color = Some(Color::from_rgba8(0xc0, 0xc0, 0xc0, 255));
+    assert!(
+        face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ed_e9e4)
+            .contains("differs from the colour stored")
+    );
+    ir.geometry.faces[0].color = None;
+    assert_eq!(
+        face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ed_e9e4),
+        owning.as_str()
+    );
+}
+
+#[test]
+fn face_scope_record_without_an_abutting_identity_names_no_face() {
+    let ir = cadmpeg_ir::CadIr::empty();
+    let bytes = face_record(37, 0x5856_43d3, &[2], 0x00ff_ffff);
+    let record = &bytes[record_start(&bytes)..];
+    for filler in [0x00_u8, 0xff, 0x5a] {
+        let mut stream = vec![filler; 32];
+        stream.extend(record);
+        assert!(face_scope(&stream, &BTreeMap::new(), &[], &ir, 0x00ff_ffff)
+            .contains("no identity object"));
+    }
+}

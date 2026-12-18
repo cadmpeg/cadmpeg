@@ -3607,13 +3607,6 @@ fn build_ir(
         if face.color.is_some() && choice.rank < 4 {
             continue;
         }
-        if face.color.is_some_and(|color| color != definition.color) && choice.rank == 4 {
-            pmi_losses.push(
-                SldprtLossCode::NativeAppearanceScopeUnresolved
-                    .note("Conflicting face appearances remain unresolved."),
-            );
-            continue;
-        }
         let appearance = ensure_display_appearance(
             &mut ir,
             definition,
