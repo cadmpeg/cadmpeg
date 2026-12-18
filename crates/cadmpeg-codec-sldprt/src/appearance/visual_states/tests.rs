@@ -419,6 +419,8 @@ fn face_scope_record_names_the_face_its_identity_object_carries() {
         face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ff_ffff),
         face(17).as_str()
     );
+    // Path fields after the identity's own word extend the list; the list
+    // still carries that word, so the face is named either way.
     let later = [NativeIdentity {
         target: face(17),
         values: vec![74, 37, 0x5856_43d3, 0, 2, 0, 1],
@@ -428,9 +430,28 @@ fn face_scope_record_names_the_face_its_identity_object_carries() {
         face_scope(&bytes, &declared, &later, &ir, 0x00ff_ffff),
         face(17).as_str()
     );
+    assert_eq!(
+        face_scope(&bytes, &BTreeMap::new(), &later, &ir, 0x00ff_ffff),
+        face(17).as_str()
+    );
+    // A list that carries fewer words than the identity object writes does not
+    // carry them.
+    let shorter = [NativeIdentity {
+        target: face(17),
+        values: vec![74, 37, 0x5856_43d3, 0, 2],
+    }];
+    let three = face_record(37, 0x5856_43d3, &[2, 7, 9], 0x00ff_ffff);
     assert!(
-        face_scope(&bytes, &BTreeMap::new(), &later, &ir, 0x00ff_ffff)
+        face_scope(&three, &BTreeMap::new(), &shorter, &ir, 0x00ff_ffff)
             .contains("no single current face")
+    );
+    let wide = [NativeIdentity {
+        target: face(17),
+        values: vec![74, 37, 0x5856_43d3, 0, 2, 7, 9],
+    }];
+    assert_eq!(
+        face_scope(&three, &BTreeMap::new(), &wide, &ir, 0x00ff_ffff),
+        face(17).as_str()
     );
     let missing = [NativeIdentity {
         target: face(17),
