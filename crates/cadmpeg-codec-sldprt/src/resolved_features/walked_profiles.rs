@@ -18,10 +18,9 @@ pub(crate) fn bind(
         let mut bindings = Vec::new();
         for owner in &history.features {
             if owner.properties.contains_key("Profile")
-                || !matches!(
-                    owner.input_class.as_deref(),
-                    Some("moRevolution_c" | "moRevCut_c")
-                )
+                || !owner.input_class.as_deref().is_some_and(|class| {
+                    crate::carchive::rules::feature::PROFILE_OWNERS.contains(&class)
+                })
                 || name_counts.get(&owner.name) != Some(&1)
             {
                 continue;

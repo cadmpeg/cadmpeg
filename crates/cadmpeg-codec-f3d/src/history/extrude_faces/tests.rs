@@ -90,6 +90,7 @@ fn fixture(nested: bool) -> Fixture {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     };
