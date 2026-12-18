@@ -373,6 +373,9 @@
                   "kind": "profile_plane"
                 },
                 "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
                   "boolean": {
                     "kind": "new_body"
                   }
@@ -681,6 +684,9 @@
                   "kind": "profile_plane"
                 },
                 "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
                   "boolean": {
                     "kind": "new_body"
                   }
@@ -7361,7 +7367,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "45395caed5235478ab528eb6991317af9dedfea581bac48f3bbec3a2b809acb3",
+    "content_digest": "c54ba03916122e8df867096f687ba5721b477f1d07cc7a2e6bb86c0f20f70969",
     "decode_digest": "f402bc466920ce46c68d963755c5ea1dcbe12e1f50202ff44ce4a9edbe4dfcc9",
     "file_digests": {},
     "retained_records": {},
