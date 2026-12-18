@@ -3,8 +3,7 @@
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::ops::dressup::{
     Bore, CenterSource, DepthTo, Hole, HoleBottom, HoleHead, HolePositions, HoleShape, Thread,
     ThreadLength,
@@ -605,22 +604,48 @@ fn a_hole_follows_the_sketches_of_its_positions_and_its_profile() {
     assert!(position("Sketch2") < position("Hole1"));
 }
 
-/// A hole of `family` whose data record states the designation of `hole_record`
-/// and the cosmetic thread of `dimensions` on a face that the hole made.
-fn hole_and_thread(family: u32, dimensions: &[(&str, &str)]) -> (Hole, Thread) {
-    use std::fmt::Write as _;
-    let mut thread_dimensions = String::new();
-    for (name, text) in dimensions {
-        write!(
-            thread_dimensions,
-            r#"<Dimension Name="{name}">{text}</Dimension>"#
-        )
-        .expect("a string takes the text");
+/// A tapped hole beside the cosmetic thread of one of its faces, and the
+/// fields the projection read as inferred.
+struct ThreadedHole {
+    hole: Hole,
+    hole_id: FeatureId,
+    thread: Thread,
+    thread_id: FeatureId,
+    inferred: Vec<(FeatureId, &'static str)>,
+}
+
+impl ThreadedHole {
+    /// Whether the projection read the field `path` of `feature` as inferred.
+    fn marked(&self, feature: &FeatureId, path: &str) -> bool {
+        self.inferred
+            .iter()
+            .any(|(marked, name)| marked == feature && *name == path)
     }
+}
+
+/// A hole of `family` whose data record states the designation of `hole_record`
+/// and the dimensions `hole_dimensions`, with the cosmetic thread of
+/// `thread_dimensions` on a face that the hole made.
+fn hole_and_thread(
+    family: u32,
+    hole_dimensions: &[(&str, &str)],
+    thread_dimensions: &[(&str, &str)],
+) -> ThreadedHole {
+    use std::fmt::Write as _;
+    let dimensions = |dimensions: &[(&str, &str)]| {
+        let mut text = String::new();
+        for (name, value) in dimensions {
+            write!(text, r#"<Dimension Name="{name}">{value}</Dimension>"#)
+                .expect("a string takes the text");
+        }
+        text
+    };
+    let hole_dimensions = dimensions(hole_dimensions);
+    let thread_dimensions = dimensions(thread_dimensions);
     let keywords = format!(
         r#"<Keywords Name="Part">
         <Sketch Name="Sketch1" Type="ProfileFeature" id="10"/>
-        <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="10"/>
+        <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="10">{hole_dimensions}</HoleWizard>
         <Feature Name="Thread1" id="12">{thread_dimensions}</Feature>
     </Keywords>"#
     );
@@ -674,44 +699,82 @@ fn hole_and_thread(family: u32, dimensions: &[(&str, &str)]) -> (Hole, Thread) {
         patterns: &patterns,
         exact_profiles: &exact,
     };
-    let (timeline, _) =
+    let (timeline, typed) =
         project_hole_with_witnessed(&ir, &native.feature_histories, lane, &[], witnessed);
-    let hole = match &timeline_feature(&timeline, "Hole1").definition.operation {
+    let hole_feature = timeline_feature(&timeline, "Hole1");
+    let hole = match &hole_feature.definition.operation {
         FeatureOperation::Hole(hole) => (**hole).clone(),
         _ => panic!("expected hole"),
     };
-    let thread = match &timeline_feature(&timeline, "Thread1").definition.operation {
+    let thread_feature = timeline_feature(&timeline, "Thread1");
+    let thread = match &thread_feature.definition.operation {
         FeatureOperation::Thread(thread) => (**thread).clone(),
         _ => panic!("expected thread"),
     };
-    (hole, thread)
+    ThreadedHole {
+        hole,
+        hole_id: hole_feature.id.clone(),
+        thread,
+        thread_id: thread_feature.id.clone(),
+        inferred: typed.inferred.clone(),
+    }
 }
 
 /// The one hole whose face a cosmetic thread names states its catalogue
-/// designation and its pitch (`sldprt.md` §2).
+/// designation and its pitch (`sldprt.md` §2), and the thread's record stores
+/// neither value, so the decoder marks both inferred.
 #[test]
 fn a_cosmetic_thread_states_the_standard_of_its_hole() {
-    let (hole, thread) = hole_and_thread(3, &[("D1", "12"), ("D2", "&lt;MOD-DIAM&gt;6")]);
-    let standard = thread.spec.standard.as_ref().expect("a standard");
+    let pair = hole_and_thread(3, &[], &[("D1", "12"), ("D2", "&lt;MOD-DIAM&gt;6")]);
+    let standard = pair.thread.spec.standard.as_ref().expect("a standard");
     assert_eq!(standard.standard.as_str(), "ISO");
     assert_eq!(standard.kind.as_ref().unwrap().as_str(), "Kind A");
     assert!(matches!(
         &standard.size,
         Some(Dimension::Literal(size)) if size.as_str() == "M6x1.0"
     ));
-    assert!(thread.spec.pitch.is_none());
-    assert!(hole.thread.is_some());
+    assert!(pair.thread.spec.pitch.is_none());
+    assert!(pair.hole.thread.is_some());
+    assert!(pair.marked(&pair.thread_id, "definition.operation.value.spec.standard"));
+    assert!(!pair.marked(&pair.thread_id, "definition.operation.value.spec.pitch"));
 }
 
 /// A tapped hole that states no thread sizes takes those of the one cosmetic
-/// thread on a face it made (`sldprt.md` §2).
+/// thread on a face it made (`sldprt.md` §2), and marks the two sizes that
+/// thread's record states as inferred.
 #[test]
 fn a_tapped_hole_states_the_sizes_of_its_cosmetic_thread() {
-    let (hole, _) = hole_and_thread(3, &[("D1", "12"), ("D2", "&lt;MOD-DIAM&gt;6")]);
-    let thread = hole.thread.as_ref().expect("a thread");
+    let pair = hole_and_thread(3, &[], &[("D1", "12"), ("D2", "&lt;MOD-DIAM&gt;6")]);
+    let thread = pair.hole.thread.as_ref().expect("a thread");
     assert!(thread.major_diameter.is_some());
     assert!(matches!(thread.length, Some(ThreadLength::Blind(_))));
     assert!(thread.standard.is_some());
+    assert!(pair.marked(
+        &pair.hole_id,
+        "definition.operation.value.thread.major_diameter"
+    ));
+    assert!(pair.marked(&pair.hole_id, "definition.operation.value.thread.length"));
+    assert!(!pair.marked(&pair.hole_id, "definition.operation.value.thread.standard"));
+}
+
+/// A cosmetic thread that states no `D1` length dimension is a through thread,
+/// so the tapped hole states a full thread length (`sldprt.md` §2).
+#[test]
+fn a_tapped_hole_of_a_through_cosmetic_thread_states_a_full_thread() {
+    let pair = hole_and_thread(3, &[], &[("D2", "&lt;MOD-DIAM&gt;6")]);
+    let thread = pair.hole.thread.as_ref().expect("a thread");
+    assert!(thread.major_diameter.is_some());
+    assert_eq!(thread.length, Some(ThreadLength::Full));
+}
+
+/// A tapped hole states the pitch that its own record holds beside the sizes
+/// of its cosmetic thread (`sldprt.md` §2).
+#[test]
+fn a_tapped_hole_states_the_pitch_of_its_own_record() {
+    let pair = hole_and_thread(3, &[("ThreadPitch", "1mm")], &[("D2", "&lt;MOD-DIAM&gt;6")]);
+    let thread = pair.hole.thread.as_ref().expect("a thread");
+    assert!(thread.pitch.is_some());
+    assert!(!pair.marked(&pair.hole_id, "definition.operation.value.thread.pitch"));
 }
 
 /// A thread that names no face takes no standard of a hole.

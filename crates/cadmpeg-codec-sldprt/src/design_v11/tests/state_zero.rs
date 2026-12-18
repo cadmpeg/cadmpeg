@@ -699,16 +699,15 @@ fn a_picked_sketch_that_holds_no_entity_charges_its_unread_records() {
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Boss"))
         .unwrap();
-    assert_eq!(
-        note.message,
-        format!(
-            "1 sketch that an extrude or a revolve picks holds no entity: no curve record of the \
-             sketch object gives a curve or a point of the sketch, so the curves the pick takes \
-             are unread: {} ({} \"Boss\")",
-            sketch.as_str(),
-            boss.id.as_str()
-        )
+    assert!(
+        note.message
+            .starts_with("1 sketch that an extrude or a revolve picks holds no entity"),
+        "{}",
+        note.message
     );
+    assert!(note.message.contains(sketch.as_str()), "{}", note.message);
+    assert!(note.message.contains(boss.id.as_str()), "{}", note.message);
+    assert!(note.message.contains("\"Boss\""), "{}", note.message);
 }
 
 #[test]

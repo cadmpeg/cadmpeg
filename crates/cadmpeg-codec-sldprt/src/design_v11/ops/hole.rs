@@ -1150,7 +1150,7 @@ fn thread_dimensions(record: &records::Feature) -> (Option<&str>, Option<&str>) 
 }
 
 /// The thread that the one cosmetic thread on a face that the hole `hole`
-/// made states: its nominal diameter and its blind length (`sldprt.md` §2).
+/// made states: its nominal diameter and its thread length (`sldprt.md` §2).
 fn attached_thread(reader: &mut Reader<'_>, hole: &str) -> Option<ThreadSpec> {
     let thread = {
         let context = reader.context;
@@ -1177,10 +1177,18 @@ fn attached_thread(reader: &mut Reader<'_>, hole: &str) -> Option<ThreadSpec> {
     let record = context.read.record_of_id(&thread)?;
     let (diameter, blind) = thread_dimensions(record);
     let major_diameter = other_length(reader, record, diameter?)?;
-    let length = blind.and_then(|name| other_length(reader, record, name));
+    // A thread that states no other length dimension is a through thread.
+    let length = match blind {
+        None => Some(ThreadLength::Full),
+        Some(name) => other_length(reader, record, name).map(ThreadLength::Blind),
+    };
+    let pitch = reader.named_size("ThreadPitch", &LENGTH, PositiveLength::new);
+    reader.inferred("definition.operation.value.thread.major_diameter");
+    reader.inferred("definition.operation.value.thread.length");
     Some(ThreadSpec {
         major_diameter: Some(major_diameter),
-        length: length.map(ThreadLength::Blind),
+        length,
+        pitch,
         ..UNREAD_THREAD
     })
 }
@@ -1233,7 +1241,13 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     }
     let hole = producing_hole(context, &faces);
     let standard = hole.and_then(|hole| reader.hole_data_of(hole).designation.value());
+    if standard.is_some() {
+        reader.inferred("definition.operation.value.spec.standard");
+    }
     let pitch = hole.and_then(|hole| other_length(&mut reader, hole, "ThreadPitch"));
+    if pitch.is_some() {
+        reader.inferred("definition.operation.value.spec.pitch");
+    }
     reader.unread(match (standard.is_some(), pitch.is_some()) {
         (false, false) => "the standard, the pitch and the hand of a thread",
         (false, true) => "the standard and the hand of a thread",
