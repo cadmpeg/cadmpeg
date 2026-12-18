@@ -223,16 +223,15 @@ fn a_line_or_circle_marker_without_coordinates_keeps_its_role_and_identity() {
         native_kind(&entities[curve]),
         Some("sldprt:line-or-circle-handle")
     );
-    assert_eq!(losses.len(), 1);
     assert_eq!(
-        losses[0].code,
-        SldprtLossCode::SketchHandleUnresolved.kind()
+        entities[curve].helper,
+        Some(Helper::Unlisted),
+        "a curve handle whose slot selects no listed record states no curve of the sketch"
     );
-    assert!(losses[0].message.contains(entities[curve].id().as_str()));
-    assert!(losses[0].message.contains("line-or-circle handle curve"));
-    assert!(losses[0]
-        .message
-        .contains("record reason sketch-curve-record-not-listed"));
+    assert!(
+        losses.is_empty(),
+        "the handle states no curve, so the sketch leaves it out with its helpers: {losses:?}"
+    );
 }
 
 #[test]
@@ -352,6 +351,11 @@ fn an_inline_arc_whose_read_points_define_no_minor_arc_keeps_its_handle() {
     assert_eq!(held_arc.native_ref.as_deref(), Some("arc"));
     let id = held_arc.id().clone();
 
+    // A listed record whose points define no minor arc: the handle keeps its
+    // marker role and charges.
+    let mut held = held;
+    held.unresolved_reasons
+        .insert("arc".to_owned(), "arc-points-do-not-define-circle");
     let mut losses = Vec::new();
     finalize_unread_marker_entities(&mut entities, held, &mut losses);
     let arc = entities
@@ -361,6 +365,7 @@ fn an_inline_arc_whose_read_points_define_no_minor_arc_keeps_its_handle() {
 
     assert_eq!(entities[arc].id(), &id);
     assert_eq!(native_kind(&entities[arc]), Some("sldprt:arc-handle"));
+    assert_eq!(entities[arc].helper, None);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
