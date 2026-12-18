@@ -1564,6 +1564,63 @@ pub(crate) fn disc_partition() -> Vec<u8> {
     ring_face_partition(None)
 }
 
+/// The ring face of `disc_partition` whose edge names an `INTERSECTION` of the
+/// face's plane and a cylinder (node 10) that no face uses.
+pub(crate) fn intersection_ring_partition() -> Vec<u8> {
+    intersection_ring_with(|bytes| {
+        node(bytes, 51, 10);
+        integer(bytes, 0);
+        pointers(bytes, &[1, 2, 1, 1, 1]);
+        bytes.push(b'+');
+        vector(bytes, [0.0, 0.0, 0.0]);
+        vector(bytes, [0.0, 0.0, 1.0]);
+        real(bytes, 0.005);
+        vector(bytes, [1.0, 0.0, 0.0]);
+    })
+}
+
+/// `intersection_ring_partition` with a `SWEPT_SURF` (node 10) as the unused
+/// support: a line section (node 11) swept along +Z with a null scale.
+pub(crate) fn intersection_swept_support_partition() -> Vec<u8> {
+    intersection_ring_with(|bytes| {
+        node(bytes, 67, 10);
+        integer(bytes, 0);
+        pointers(bytes, &[1, 2, 1, 1, 1]);
+        bytes.push(b'+');
+        pointer(bytes, 11);
+        vector(bytes, [0.0, 0.0, 1.0]);
+        real(bytes, -3.14158e13);
+        node(bytes, 30, 11);
+        integer(bytes, 0);
+        pointers(bytes, &[1, 2, 1, 1, 1]);
+        bytes.push(b'+');
+        vector(bytes, [0.005, 0.0, 0.0]);
+        vector(bytes, [0.0, 1.0, 0.0]);
+    })
+}
+
+fn intersection_ring_with(support: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+    let mut bytes = disc_partition();
+    let circle = cadmpeg_parasolid::records::PrimaryRecords::read(&bytes)
+        .unwrap()
+        .unwrap()
+        .nodes()
+        .find(|node| node.kind() == 31)
+        .unwrap()
+        .range();
+    let mut curve = Vec::new();
+    node(&mut curve, 38, 9);
+    integer(&mut curve, 0);
+    pointers(&mut curve, &[1, 2, 1, 1, 1]);
+    curve.push(b'+');
+    pointers(&mut curve, &[5, 10, 1, 1, 1]);
+    bytes.splice(circle, curve);
+    bytes.truncate(bytes.len() - 4);
+    support(&mut bytes);
+    bytes.extend_from_slice(&[0, 1, 0, 1]);
+    bytes
+}
+
 /// The ring face of `disc_partition` on a `SWEPT_SURF` whose section is the
 /// ring's circle, swept along +Z with the stated scale.
 pub(crate) fn swept_ring_partition(scale: f64) -> Vec<u8> {
