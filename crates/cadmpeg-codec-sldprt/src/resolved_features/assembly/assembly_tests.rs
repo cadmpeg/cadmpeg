@@ -1,7 +1,10 @@
 //! Tests for the `assembly` module.
 
 use super::super::CLASS_MARKER;
-use super::{configuration_name, legacy_feature_input_section, scalar_archive_classes};
+use super::{
+    configuration_name, empty_unfinished_marks, legacy_feature_input_section,
+    scalar_archive_classes,
+};
 use crate::carchive::reader::{ParameterRecord, V};
 use crate::carchive::{Status, Walk};
 use crate::loss::SldprtLossCode;
@@ -147,4 +150,18 @@ fn a_stopped_archive_walk_charges_a_loss_and_keeps_the_identifiers_it_read() {
     assert!(losses
         .iter()
         .any(|note| note.code == SldprtLossCode::FeatureInputArchiveWalkStopped.kind()));
+}
+
+#[test]
+fn a_mark_record_in_the_object_a_walk_stopped_in_spans_nothing() {
+    let mark = |at: usize, end: usize| crate::carchive::reader::MarkOwner {
+        at,
+        end,
+        owner: Some("Chamfer1".to_owned()),
+    };
+    let mut marks = vec![mark(100, 160), mark(300, 900)];
+    empty_unfinished_marks(&mut marks, 250);
+    assert_eq!((marks[0].at, marks[0].end), (100, 160));
+    assert_eq!((marks[1].at, marks[1].end), (300, 300));
+    assert_eq!(marks[1].owner.as_deref(), Some("Chamfer1"));
 }
