@@ -21578,6 +21578,7 @@ type = "u32"
 source = "spec"
 anchor = "the count of identity reps at +62"
 
+[[record]]
 name = "feature_object_block_tail_words"
 kind = "byte"
 section = "2.3"
@@ -21620,3 +21621,27 @@ note = "A reference plane's own bytes hold the second u32 `1` at tail-relative 5
 path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
 contains = "const BODY_FOLDER_OWN_LEAD: usize = 10;"
 note = "A body folder's own ten zero bytes below the named-string version confirm the end of its block tail."
+
+[[record]]
+name = "folder_block_own_word"
+kind = "byte"
+section = "2.3"
+anchor = "writes it in every folder class, at the end of the tail and before the folder's own bytes"
+size = 4
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+note = "The u32 `0` that a folder class writes after its block tail, before its own bytes, in a file whose `swVersion` is 11000 or above."
+
+[[record.field]]
+name = "word"
+offset = 0
+type = "u32"
+endianness = "little"
+source = "spec"
+anchor = "writes it in every folder class, at the end of the tail and before the folder's own bytes"
+value = 0
+
+[[record.code]]
+path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+contains = "const FOLDER_OWN_WORD_VERSION: u32 = 11000;"
+note = "A file from `swVersion` 11000 writes the folder's u32 `0`."

@@ -6598,6 +6598,23 @@ Cross-checked against code:
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs` — A reference plane's own bytes hold the second u32 `1` at tail-relative 54.
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs` — A body folder's own ten zero bytes below the named-string version confirm the end of its block tail.
 
+## `folder_block_own_word`
+
+Spec §2.3 · layout: byte offsets · size: 4 B
+
+The u32 `0` that a folder class writes after its block tail, before its own bytes, in a file whose `swVersion` is 11000 or above.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `word` | `u32` | little | spec | writes it in every folder class, at the end of the tail and before the folder's own bytes · value `0` |
+
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs` — A file from `swVersion` 11000 writes the folder's u32 `0`.
+
 ## Not tabulated
 
 | Area | Spec | Reason |
