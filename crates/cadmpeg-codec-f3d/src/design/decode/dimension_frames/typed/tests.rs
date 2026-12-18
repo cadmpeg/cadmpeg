@@ -3,9 +3,7 @@
 use std::num::NonZeroU32;
 
 use super::decode_typed_dimension_frames;
-use crate::design::decode::dimension_frames::{
-    decode_dimension_annotation_frames, DimensionDecodeInputs,
-};
+use crate::design::decode::dimension_frames::DimensionDecodeInputs;
 use crate::design::test_support::parameter_record;
 use crate::layout::sketch_item_dimension_frame_linear as linear_measurement;
 use crate::layout::sketch_item_dimension_frame_text as text_frame;
@@ -27,6 +25,8 @@ const META: &str = "FusionAssetName[Active]/Design1/MetaStream.dat";
 const ASSET_SETTINGS: &str = "23FD63FB-4EBE-4c85-A42B-5D9809AA3499";
 const LINEAR_FRAME: &str = "8C780195-72C0-4a56-A911-E43AB14357F2";
 const ANGULAR_FRAME: &str = "6EEAFDE5-59C4-424D-8EBE-77CDBC562017";
+const DIAMETER_FRAME: &str = "664AD49F-207F-4CD5-8555-DD269E9F09EA";
+const RADIAL_FRAME: &str = "8EDAC24D-35D4-4591-B8E7-B3EA081C9DF0";
 const PAIRED: &str = "855F0A64-6286-4FFC-B918-BC394F600107";
 const POINT: &str = "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
 const OWNER_TYPE: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
@@ -35,6 +35,10 @@ const SKETCH_TYPE: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
 const LINEAR_CLASS: [u8; 3] = *b"257";
 const ANGULAR_CLASS: [u8; 3] = *b"258";
 const PAIRED_CLASS: [u8; 3] = *b"259";
+const DIAMETER_CLASS: [u8; 3] = *b"263";
+const RADIAL_CLASS: [u8; 3] = *b"264";
+/// A serializer magic of the generation that writes typed references.
+const TYPED_MAGIC: u32 = 134_222_000;
 const ASSET_SETTINGS_RECORD: u32 = 4;
 const FRAME: u32 = 233;
 const OWNER: u32 = 70;
@@ -50,6 +54,26 @@ const UNDECODED_POINT: u32 = 196;
 const PAYLOAD: usize = 16;
 const GENESIS: u64 = 0x0123_4567;
 
+/// The dimension kind of the frame and of its parameter.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Linear,
+    Angular,
+    Diameter,
+    Radial,
+}
+
+impl Kind {
+    fn source_kind(self) -> &'static str {
+        match self {
+            Self::Linear => "Linear Dimension-2",
+            Self::Angular => "Angular Dimension-2",
+            Self::Diameter => "Diameter Dimension-2",
+            Self::Radial => "Radial Dimension-2",
+        }
+    }
+}
+
 /// The property block after the operands.
 #[derive(Clone, Copy)]
 enum Properties {
@@ -64,7 +88,12 @@ enum Properties {
 /// One typed-reference Linear Dimension frame between the two points, and the
 /// stored values each test changes.
 #[derive(Clone)]
-struct Frame {
+pub(in crate::design::decode::dimension_frames) struct Frame {
+    kind: Kind,
+    /// Every reference in the eleven-byte form in place of the typed form.
+    plain_references: bool,
+    /// The companion interval ends at the paired header.
+    end_at_paired: bool,
     primary_class: [u8; 3],
     head_fill: u8,
     marker: u8,
@@ -74,7 +103,6 @@ struct Frame {
     members: Vec<u32>,
     operand_type: &'static str,
     properties: Properties,
-    primary_tail: bool,
     owner: u32,
     owner_type: &'static str,
     stored_member_count: Option<u32>,
@@ -96,6 +124,9 @@ struct Frame {
 impl Default for Frame {
     fn default() -> Self {
         Self {
+            kind: Kind::Linear,
+            plain_references: false,
+            end_at_paired: false,
             primary_class: LINEAR_CLASS,
             head_fill: 0,
             marker: 1,
@@ -105,7 +136,6 @@ impl Default for Frame {
             members: vec![FIRST, SECOND],
             operand_type: POINT,
             properties: Properties::Absent,
-            primary_tail: true,
             owner: OWNER,
             owner_type: OWNER_TYPE,
             stored_member_count: None,
@@ -127,6 +157,35 @@ impl Default for Frame {
 }
 
 impl Frame {
+    /// A frame of `kind` with the measured members of its frame type.
+    fn of_kind(kind: Kind) -> Self {
+        let (primary_class, members, returns) = match kind {
+            Kind::Linear => (LINEAR_CLASS, vec![FIRST, SECOND], vec![SECOND, FIRST]),
+            Kind::Angular => (ANGULAR_CLASS, vec![FIRST, SECOND], vec![SECOND, FIRST]),
+            Kind::Diameter => (DIAMETER_CLASS, vec![FIRST], vec![FIRST]),
+            Kind::Radial => (RADIAL_CLASS, vec![FIRST], vec![FIRST]),
+        };
+        Self {
+            kind,
+            primary_class,
+            members,
+            returns,
+            ..Self::default()
+        }
+    }
+
+    /// Write a reference to `target` of type `type_guid` in the frame's
+    /// spelling.
+    fn reference(&self, bytes: &mut Vec<u8>, target: u32, type_guid: &str) {
+        if self.plain_references {
+            bytes.push(1);
+            bytes.extend_from_slice(&target.to_le_bytes());
+            bytes.extend_from_slice(&[0; 6]);
+        } else {
+            typed_local_reference(bytes, u64::from(target), type_guid);
+        }
+    }
+
     /// The stream bytes: the companion prefix, the frame, and the owner record
     /// that ends the companion's interval. Returns the bytes and the owner
     /// offset.
@@ -137,10 +196,10 @@ impl Frame {
         bytes.push(self.marker);
         let operand_count = u32::try_from(self.members.len() + 1).unwrap();
         bytes.extend_from_slice(&operand_count.to_le_bytes());
-        typed_local_reference(&mut bytes, u64::from(self.null_target), self.null_type);
+        self.reference(&mut bytes, self.null_target, self.null_type);
         bytes.extend_from_slice(&3u32.to_le_bytes());
         for member in &self.members {
-            typed_local_reference(&mut bytes, u64::from(*member), self.operand_type);
+            self.reference(&mut bytes, *member, self.operand_type);
             bytes.extend_from_slice(&1u32.to_le_bytes());
         }
         match self.properties {
@@ -157,69 +216,81 @@ impl Frame {
                 bytes.extend_from_slice(&GENESIS.to_le_bytes());
             }
         }
-        if self.primary_tail {
-            bytes.extend_from_slice(&annotation());
-            typed_local_reference(&mut bytes, u64::from(self.owner), self.owner_type);
-            let count = self
-                .stored_member_count
-                .unwrap_or_else(|| u32::try_from(self.returns.len()).unwrap());
-            bytes.extend_from_slice(&count.to_le_bytes());
-            for member in &self.returns {
-                typed_local_reference(&mut bytes, u64::from(*member), self.return_type);
-            }
+        bytes.extend_from_slice(&annotation(self.kind));
+        self.reference(&mut bytes, self.owner, self.owner_type);
+        let count = self
+            .stored_member_count
+            .unwrap_or_else(|| u32::try_from(self.returns.len()).unwrap());
+        bytes.extend_from_slice(&count.to_le_bytes());
+        for member in &self.returns {
+            self.reference(&mut bytes, *member, self.return_type);
         }
         bytes.push(self.end_of_primary);
+        let paired_offset = u64::try_from(bytes.len()).unwrap();
         indexed_header(&mut bytes, self.paired_class, FRAME);
         bytes.extend_from_slice(&[0, 0, 0, self.paired_head_fill, 0, 0, 0, 0]);
-        typed_local_reference(&mut bytes, u64::from(self.container), self.container_type);
+        self.reference(&mut bytes, self.container, self.container_type);
         bytes.extend_from_slice(&[0; 11]);
         bytes.push(self.paired_fill);
         bytes.extend_from_slice(&self.scale.to_le_bytes());
         bytes.push(self.flag);
         bytes.push(self.after_flag);
-        typed_local_reference(
-            &mut bytes,
-            u64::from(self.closing_container),
-            self.container_type,
-        );
-        let owner_offset = u64::try_from(bytes.len()).unwrap();
+        self.reference(&mut bytes, self.closing_container, self.container_type);
+        let owner_offset = if self.end_at_paired {
+            paired_offset
+        } else {
+            u64::try_from(bytes.len()).unwrap()
+        };
         bytes.resize(bytes.len() + 64, 0);
         (bytes, owner_offset)
     }
 
     fn metastream(&self) -> Vec<u8> {
         let asset_settings = self.asset_settings.map(u64::from);
-        crate::test_support::streams_fixture::design_metastream(&[
-            (
-                ASSET_SETTINGS,
-                "",
-                18,
-                "CommonData",
-                asset_settings.as_slice(),
-            ),
-            (LINEAR_FRAME, "", 0, "MSketch", &[u64::from(FRAME)]),
-            (ANGULAR_FRAME, "", 0, "MSketch", &[]),
-            (PAIRED, "", 0, "MSketch", &[]),
-            (
-                POINT,
-                "",
-                11,
-                "Geometry",
-                &[
-                    u64::from(FIRST),
-                    u64::from(SECOND),
-                    u64::from(UNDECODED_POINT),
-                ],
-            ),
-            (OWNER_TYPE, "", 0, "Design", &[u64::from(OWNER)]),
-            (
-                SKETCH_TYPE,
-                "",
-                0,
-                "MSketch",
-                &[u64::from(SKETCH), u64::from(HEADERLESS_SKETCH)],
-            ),
-        ])
+        let frame = [u64::from(FRAME)];
+        let registered = |kind: Kind| {
+            if self.kind == kind {
+                &frame[..]
+            } else {
+                &[][..]
+            }
+        };
+        crate::test_support::streams_fixture::design_metastream_with_magic(
+            &[
+                (
+                    ASSET_SETTINGS,
+                    "",
+                    18,
+                    "CommonData",
+                    asset_settings.as_slice(),
+                ),
+                (LINEAR_FRAME, "", 0, "MSketch", registered(Kind::Linear)),
+                (ANGULAR_FRAME, "", 0, "MSketch", registered(Kind::Angular)),
+                (PAIRED, "", 0, "MSketch", &[]),
+                (
+                    POINT,
+                    "",
+                    11,
+                    "Geometry",
+                    &[
+                        u64::from(FIRST),
+                        u64::from(SECOND),
+                        u64::from(UNDECODED_POINT),
+                    ],
+                ),
+                (OWNER_TYPE, "", 0, "Design", &[u64::from(OWNER)]),
+                (
+                    SKETCH_TYPE,
+                    "",
+                    0,
+                    "MSketch",
+                    &[u64::from(SKETCH), u64::from(HEADERLESS_SKETCH)],
+                ),
+                (DIAMETER_FRAME, "", 0, "MSketch", registered(Kind::Diameter)),
+                (RADIAL_FRAME, "", 0, "MSketch", registered(Kind::Radial)),
+            ],
+            TYPED_MAGIC,
+        )
     }
 
     fn archive(&self, bulk: &[u8]) -> Vec<u8> {
@@ -236,7 +307,7 @@ impl Frame {
     }
 
     /// The frames that `reader` decodes from the stream.
-    fn decode_with(
+    pub(in crate::design::decode::dimension_frames) fn decode_with(
         &self,
         reader: fn(
             &DimensionDecodeInputs<'_>,
@@ -244,7 +315,7 @@ impl Frame {
         ) -> Vec<DesignDimensionAnnotationFrame>,
     ) -> Vec<DesignDimensionAnnotationFrame> {
         let (bytes, owner_offset) = self.stream();
-        let dimension = parameter(owner_offset);
+        let dimension = parameter(owner_offset, self.kind);
         let owners = [owner(owner_offset, dimension.record_index)];
         let companions = [companion()];
         let points = [point(FIRST), point(SECOND)];
@@ -279,7 +350,7 @@ impl Frame {
     /// The codes of the losses that decoding the stream charges.
     fn losses(&self) -> Vec<cadmpeg_ir::report::loss::LossKind> {
         let (bytes, owner_offset) = self.stream();
-        let dimension = parameter(owner_offset);
+        let dimension = parameter(owner_offset, self.kind);
         let owners = [owner(owner_offset, dimension.record_index)];
         let companions = [companion()];
         let points = [point(FIRST), point(SECOND)];
@@ -308,11 +379,11 @@ impl Frame {
     }
 }
 
-fn parameter(owner_offset: u64) -> DesignParameter {
+fn parameter(owner_offset: u64, kind: Kind) -> DesignParameter {
     crate::design::decode::parameters::parse_design_parameter(&parameter_record(
         Some(OWNER),
         "1 mm",
-        "Linear Dimension-2",
+        kind.source_kind(),
         Some("mm"),
         "d2",
         0.1,
@@ -357,40 +428,78 @@ fn companion() -> DesignParameterCompanion {
     )
 }
 
-/// The annotation part of a horizontal 1 cm dimension from `FIRST` at the
-/// origin to `SECOND` at `(1, 0)`: the linear measurement, the 18-byte text
-/// frame, the LP-UTF16 prefix and text, and the linear kind block.
-fn annotation() -> Vec<u8> {
-    const SECOND_FOOT: [f64; 3] = [0.0, -1.0, 0.0];
-    const FIRST_FOOT: [f64; 3] = [1.0, -1.0, 0.0];
-    const SECOND_ANCHOR: [f64; 3] = [0.0, 0.0, 0.0];
-    const FIRST_ANCHOR: [f64; 3] = [1.0, 0.0, 0.0];
-    const TEXT_POSITION: [f64; 3] = [0.5, -1.0, 0.0];
-    const HORIZONTAL: u64 = 0x40_0000;
-    let mut bytes = Vec::new();
-    for point in [SECOND_FOOT, FIRST_FOOT, SECOND_ANCHOR, FIRST_FOOT] {
-        for value in point {
+/// The annotation part of a frame of `kind`: the measurement, the 18-byte
+/// text frame, the LP-UTF16 prefix and text, and the kind block. The linear
+/// frame is a horizontal 1 cm dimension from `FIRST` at the origin to `SECOND`
+/// at `(1, 0)`; the angular frame measures a right angle between two lines
+/// through the origin; the radial and diameter frames measure a circle of
+/// radius 1 cm about the origin.
+fn annotation(kind: Kind) -> Vec<u8> {
+    const ORIGIN: [f64; 3] = [0.0, 0.0, 0.0];
+    const NORMAL: [f64; 3] = [0.0, 0.0, 1.0];
+    const UNIT_U: [f64; 3] = [1.0, 0.0, 0.0];
+    const UNIT_V: [f64; 3] = [0.0, 1.0, 0.0];
+    const LINEAR_KIND_VALUE: u32 = 2;
+    let push = |bytes: &mut Vec<u8>, values: &[f64]| {
+        for value in values {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
-    }
-    bytes.push(0);
-    bytes.extend_from_slice(&1.0f64.to_le_bytes());
-    for value in FIRST_ANCHOR {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
+    };
+    let mut bytes = Vec::new();
+    let (text, text_position, mask) = match kind {
+        Kind::Linear => {
+            push(&mut bytes, &[0.0, -1.0, 0.0]);
+            push(&mut bytes, &[1.0, -1.0, 0.0]);
+            push(&mut bytes, &ORIGIN);
+            push(&mut bytes, &[1.0, -1.0, 0.0]);
+            bytes.push(0);
+            push(&mut bytes, &[1.0]);
+            push(&mut bytes, &UNIT_U);
+            ("10.00 mm", [0.5, -1.0, 0.0], 0x40_0000u64)
+        }
+        Kind::Angular => {
+            let arc = std::f64::consts::FRAC_1_SQRT_2 * 0.5;
+            push(&mut bytes, &[std::f64::consts::FRAC_PI_2]);
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            bytes.extend_from_slice(&[0; 2]);
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            push(&mut bytes, &UNIT_U);
+            push(&mut bytes, &ORIGIN);
+            push(&mut bytes, &UNIT_V);
+            push(&mut bytes, &ORIGIN);
+            push(&mut bytes, &[arc, arc, 0.0]);
+            push(&mut bytes, &[0.5]);
+            ("90.0 deg", [arc, arc, 0.0], 0x8000)
+        }
+        Kind::Diameter | Kind::Radial => {
+            push(&mut bytes, &ORIGIN);
+            push(&mut bytes, &NORMAL);
+            push(&mut bytes, &UNIT_U);
+            push(&mut bytes, &[1.0, 0.0, std::f64::consts::TAU]);
+            push(&mut bytes, &ORIGIN);
+            push(&mut bytes, &UNIT_U);
+            bytes.push(u8::from(kind == Kind::Radial));
+            push(&mut bytes, &[1.0]);
+            if kind == Kind::Radial {
+                ("10.00 mm", [1.5, 0.0, 0.0], 0x2_0000)
+            } else {
+                ("20.00 mm", [1.5, 0.0, 0.0], 0x1_0000)
+            }
+        }
+    };
     bytes.push(0);
     for value in [0.0f32, 0.0, 0.0, 1.0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     bytes.push(0);
     lp_utf16(&mut bytes, "");
-    lp_utf16(&mut bytes, "10.00 mm");
-    for value in TEXT_POSITION {
-        bytes.extend_from_slice(&value.to_le_bytes());
+    lp_utf16(&mut bytes, text);
+    push(&mut bytes, &text_position);
+    if kind == Kind::Linear {
+        bytes.extend_from_slice(&LINEAR_KIND_VALUE.to_le_bytes());
+        push(&mut bytes, &[0.0, 0.0]);
     }
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 16]);
-    bytes.extend_from_slice(&HORIZONTAL.to_le_bytes());
+    bytes.extend_from_slice(&mask.to_le_bytes());
     bytes
 }
 
@@ -468,7 +577,7 @@ fn a_typed_reference_frame_reads_its_operands_owner_and_sketch() {
     assert_eq!(frame.companion_record_index, Some(COMPANION));
     assert_eq!(frame.owner_reference, SKETCH);
     assert_eq!(frame.typed_paired_flag(), Some(0));
-    assert_eq!(frame.annotation_bytes(), annotation());
+    assert_eq!(frame.annotation_bytes(), annotation(Kind::Linear));
     assert_eq!(
         View::f64_le_at(frame.annotation_bytes(), linear_measurement::VALUE),
         Some(1.0)
@@ -481,11 +590,30 @@ fn a_typed_reference_frame_reads_its_operands_owner_and_sketch() {
 }
 
 #[test]
-fn the_plain_reader_reads_no_typed_reference_frame() {
-    let frames = Frame::default().decode_with(|inputs, entities| {
-        decode_dimension_annotation_frames(inputs, entities).unwrap()
-    });
-    assert!(frames.is_empty());
+fn a_frame_of_each_frame_type_is_read() {
+    for kind in [Kind::Linear, Kind::Angular, Kind::Diameter, Kind::Radial] {
+        let frames = Frame::of_kind(kind).decode();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].annotation_bytes(), annotation(kind));
+    }
+}
+
+#[test]
+fn an_eleven_byte_reference_frame_is_no_typed_frame() {
+    assert!(Frame {
+        plain_references: true,
+        ..Frame::default()
+    }
+    .is_refused());
+}
+
+#[test]
+fn a_paired_header_at_the_end_of_the_companion_keeps_the_native_dimension() {
+    assert!(Frame {
+        end_at_paired: true,
+        ..Frame::default()
+    }
+    .is_refused());
 }
 
 #[test]
@@ -651,15 +779,6 @@ fn an_operand_that_is_no_decoded_sketch_geometry_keeps_the_native_dimension() {
     assert!(Frame {
         members: vec![FIRST, UNDECODED_POINT],
         returns: vec![UNDECODED_POINT, FIRST],
-        ..Frame::default()
-    }
-    .is_refused());
-}
-
-#[test]
-fn a_primary_part_without_its_owner_and_members_keeps_the_native_dimension() {
-    assert!(Frame {
-        primary_tail: false,
         ..Frame::default()
     }
     .is_refused());

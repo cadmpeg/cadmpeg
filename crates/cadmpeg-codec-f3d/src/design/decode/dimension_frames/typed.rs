@@ -24,7 +24,7 @@ use crate::ids::native_stream;
 use crate::layout::sketch_item_dimension_frame_head_typed as head;
 use crate::layout::sketch_item_dimension_frame_paired_typed as paired;
 use crate::loss::F3dLossCode;
-use crate::metastream::{next_indexed_record_offset, next_indexed_record_offset_with_index};
+use crate::metastream::indexed_record_offsets;
 use crate::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionAnnotationFrameDraft,
     DesignDimensionAnnotationOperand,
@@ -33,7 +33,6 @@ use crate::records::entity_header::DesignEntityHeader;
 use crate::records::identity::Located;
 use crate::records::parameters::DesignParameter;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::{SourceProvenance, StreamName};
 
 /// Each operand: a typed reference and its u32 relation ordinal.
 const OPERAND_LEN: usize = TYPED_LOCAL_REFERENCE_LEN + 4;
@@ -47,6 +46,16 @@ const FRAME_TYPES: [(&str, &str); 4] = [
     ("8EDAC24D-35D4-4591-B8E7-B3EA081C9DF0", "Radial Dimension"),
 ];
 
+/// Whether `source_kind` is `kind` with a numeric suffix `-k`.
+fn is_source_kind_instance(source_kind: &str, kind: &str) -> bool {
+    source_kind
+        .strip_prefix(kind)
+        .and_then(|rest| rest.strip_prefix('-'))
+        .is_some_and(|instance| {
+            !instance.is_empty() && instance.bytes().all(|byte| byte.is_ascii_digit())
+        })
+}
+
 /// What a frame of one stream is checked against.
 struct StreamContext<'a> {
     /// Type GUID of each registered record.
@@ -56,10 +65,23 @@ struct StreamContext<'a> {
     null_locus: NullLocus,
     geometry_indices: &'a HashSet<u32>,
     sketch_entities: &'a HashSet<u32>,
-    /// Companion record of each owner whose parameter is a dimension.
-    governed_owners: HashMap<u32, u32>,
-    /// Dimension parameter of each such owner.
-    owner_parameters: HashMap<u32, &'a DesignParameter>,
+    /// Companion record and dimension parameter of each owner whose
+    /// parameter is a dimension.
+    governed_owners: HashMap<u32, (u32, &'a DesignParameter)>,
+}
+
+/// The indexed headers of one companion interval, by record index in
+/// ascending offset order.
+struct IntervalHeaders(HashMap<u32, Vec<usize>>);
+
+impl IntervalHeaders {
+    /// The first header at or after `from` with `record_index`.
+    fn next_with_index(&self, from: usize, record_index: u32) -> Option<usize> {
+        let offsets = self.0.get(&record_index)?;
+        offsets
+            .get(offsets.partition_point(|at| *at < from))
+            .copied()
+    }
 }
 
 impl StreamContext<'_> {
@@ -104,8 +126,8 @@ impl StreamContext<'_> {
 }
 
 /// Decode the typed-reference dimension frames in the owned payloads of
-/// dimension parameter companions. Each frame whose paired flag byte is `1`
-/// charges one loss, because the meaning of that byte is not read.
+/// dimension parameter companions. One loss counts the frames whose paired
+/// flag byte is `1`, because the meaning of that byte is not read.
 pub(crate) fn decode_typed_dimension_frames(
     inputs: &DimensionDecodeInputs<'_>,
     entities: &[DesignEntityHeader],
@@ -131,6 +153,7 @@ pub(crate) fn decode_typed_dimension_frames(
     let no_indices = HashSet::new();
     let mut streams = HashSet::new();
     let mut out = Vec::new();
+    let mut flagged = 0usize;
     for stream in companions
         .iter()
         .filter_map(|companion| native_stream(companion.id()))
@@ -152,7 +175,6 @@ pub(crate) fn decode_typed_dimension_frames(
             geometry_indices: geometry.get(stream).unwrap_or(&no_indices),
             sketch_entities: entities.get(stream).unwrap_or(&no_indices),
             governed_owners: HashMap::new(),
-            owner_parameters: HashMap::new(),
         };
         for owner in owners.iter().filter(|owner| {
             native_stream(owner.id()) == Some(stream)
@@ -161,16 +183,12 @@ pub(crate) fn decode_typed_dimension_frames(
             let Some(parameter) = parameters.get(&(stream, owner.parameter_record_index())) else {
                 continue;
             };
-            context
-                .governed_owners
-                .insert(owner.record_index(), owner.companion_record_index());
-            context
-                .owner_parameters
-                .insert(owner.record_index(), *parameter);
+            context.governed_owners.insert(
+                owner.record_index(),
+                (owner.companion_record_index(), *parameter),
+            );
         }
         let bytes = scan.entry_bytes(&entry.name)?;
-        let stream_name =
-            StreamName::try_from(entry.name.clone()).map_err(CodecError::malformed)?;
         let mut decoded = HashSet::new();
         for companion in companions.iter().filter(|companion| {
             native_stream(companion.id()) == Some(stream)
@@ -182,14 +200,27 @@ pub(crate) fn decode_typed_dimension_frames(
             let scan_bytes = &bytes[..end
                 .checked_add(11)
                 .map_or(bytes.len(), |limit| limit.min(bytes.len()))];
+            let offsets = indexed_record_offsets(scan_bytes.get(start..).unwrap_or_default())
+                .map(|header| (start + header.offset, header.record_index))
+                .filter(|(at, _)| *at < end)
+                .collect::<Vec<_>>();
+            let mut by_index = HashMap::<u32, Vec<usize>>::new();
+            for (at, record_index) in &offsets {
+                by_index.entry(*record_index).or_default().push(*at);
+            }
+            let interval = IntervalHeaders(by_index);
             let mut position = start;
-            while let Some(at) =
-                next_indexed_record_offset(scan_bytes, position).filter(|at| *at < end)
-            {
-                let Some(mut frame) =
-                    parse_typed_dimension_frame(bytes, at, end, companion.record_index(), &context)
-                else {
-                    position = at + 1;
+            for (at, _) in offsets {
+                if at < position {
+                    continue;
+                }
+                let Some(mut frame) = parse_typed_dimension_frame(
+                    bytes,
+                    at,
+                    &interval,
+                    companion.record_index(),
+                    &context,
+                ) else {
                     continue;
                 };
                 position = usize::try_from(frame.paired_byte_offset()).map_err(|_| {
@@ -201,34 +232,27 @@ pub(crate) fn decode_typed_dimension_frames(
                         ":design-dimension-annotation-frame#",
                         frame.byte_offset(),
                     );
-                    if frame.typed_paired_flag() == Some(1) {
-                        losses.push(
-                            F3dLossCode::DimensionPairedFlagUnread
-                                .note(
-                                    "A typed-reference dimension frame stores paired flag byte 1, whose meaning is not read.",
-                                )
-                                .with_provenance(SourceProvenance::in_stream(
-                                    "f3d",
-                                    stream_name.clone(),
-                                    frame.paired_byte_offset() + u64_from_index(paired::FLAG),
-                                )),
-                        );
-                    }
+                    flagged += usize::from(frame.typed_paired_flag() == Some(1));
                     out.push(frame);
                 }
             }
         }
+    }
+    if flagged != 0 {
+        losses.push(F3dLossCode::DimensionPairedFlagUnread.note(format!(
+            "{flagged} typed-reference dimension frame(s) store paired flag byte 1, whose meaning is not read."
+        )));
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
 }
 
 /// Parse the typed-reference dimension frame at `start`, inside a companion
-/// interval that ends at `end`.
+/// interval whose indexed headers are `interval`.
 fn parse_typed_dimension_frame(
     bytes: &[u8],
     start: usize,
-    end: usize,
+    interval: &IntervalHeaders,
     companion_record_index: u32,
     context: &StreamContext<'_>,
 ) -> Option<DesignDimensionAnnotationFrame> {
@@ -267,13 +291,7 @@ fn parse_typed_dimension_frame(
         .checked_add(count.checked_mul(OPERAND_LEN)?)?;
     let (entity_genesis, metadata_absent, annotation_byte_offset) =
         annotation_property_block(bytes, after_operands)?;
-
-    let scan_bytes = &bytes[..end
-        .checked_add(11)
-        .map_or(bytes.len(), |limit| limit.min(bytes.len()))];
-    let paired_byte_offset =
-        next_indexed_record_offset_with_index(scan_bytes, annotation_byte_offset, record_index)
-            .filter(|at| *at < end)?;
+    let paired_byte_offset = interval.next_with_index(annotation_byte_offset, record_index)?;
     let (paired_class_tag, _) =
         lp_ascii_filtered_view(bytes, paired_byte_offset, 3..=3, u8::is_ascii_digit)?;
     if !context
@@ -298,18 +316,18 @@ fn parse_typed_dimension_frame(
     {
         return None;
     }
-    let (governing_owner_record_index, owner_type) = typed_local_reference(bytes, owner_at)?;
-    if !owner_type.eq_ignore_ascii_case(PARAMETER_OWNER_TYPE_GUID) {
+    let governing_owner_record_index = context.typed_reference(bytes, owner_at)?;
+    if !context
+        .record_type(governing_owner_record_index)?
+        .eq_ignore_ascii_case(PARAMETER_OWNER_TYPE_GUID)
+    {
         return None;
     }
-    let governing_companion_record_index =
+    let (governing_companion_record_index, parameter) =
         *context.governed_owners.get(&governing_owner_record_index)?;
-    let parameter = context
-        .owner_parameters
-        .get(&governing_owner_record_index)?;
     if !FRAME_TYPES.iter().any(|(type_guid, source_kind)| {
         type_guid.eq_ignore_ascii_case(frame_type)
-            && parameter.source_kind_str().starts_with(source_kind)
+            && is_source_kind_instance(parameter.source_kind_str(), source_kind)
     }) {
         return None;
     }
@@ -334,7 +352,6 @@ fn parse_typed_dimension_frame(
         || bytes.get(paired_byte_offset + paired::ZERO_RUN_2..paired_byte_offset + paired::SCALE)
             != Some(&paired::ZERO_RUN_2_VALUE)
         || View::f32_le_at(bytes, paired_byte_offset + paired::SCALE) != Some(paired::SCALE_VALUE)
-        || flag > 1
         || bytes.get(paired_byte_offset + paired::ZERO) != Some(&paired::ZERO_VALUE)
         || typed_local_reference(bytes, paired_byte_offset + paired::CONTAINER_CLOSING)
             != typed_local_reference(bytes, container)
@@ -368,4 +385,4 @@ fn parse_typed_dimension_frame(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
