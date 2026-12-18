@@ -21730,6 +21730,54 @@ source = "spec"
 anchor = "can write 22 zero bytes, the last bytes of the stream"
 
 [[record]]
+name = "fillet_zero_block_before_6000"
+kind = "byte"
+section = "In-context references"
+anchor = "five zero bytes, a little-endian u32 twice and twenty-nine zero bytes before the next object"
+size = 42
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+note = "The zero block that a fillet of a file below swVersion 6000 writes in place of its end block, before the next object."
+
+[[record.field]]
+name = "lead"
+offset = 0
+type = "bytes[5]"
+source = "spec"
+anchor = "five zero bytes, a little-endian u32 twice and twenty-nine zero bytes before the next object"
+
+[[record.field]]
+name = "first_word"
+offset = 5
+type = "u32"
+source = "spec"
+anchor = "a little-endian u32 twice"
+
+[[record.field]]
+name = "second_word"
+offset = 9
+type = "u32"
+source = "spec"
+anchor = "a little-endian u32 twice"
+
+[[record.field]]
+name = "zeros"
+offset = 13
+type = "bytes[29]"
+source = "spec"
+anchor = "twenty-nine zero bytes before the next object"
+
+[[record.code]]
+path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+contains = "let zeros = r.p + zero_block::ZEROS;"
+note = "The zero block's trailing zero bytes start at the record's zero field."
+
+[[record.code]]
+path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+contains = "if r.pu32(first + 4).ok()? != word {"
+note = "The two u32 of the zero block are equal."
+
+[[record]]
 name = "chamfer_surface_identity_lead"
 kind = "byte"
 section = "Extrusion feature objects"

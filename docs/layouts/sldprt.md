@@ -6608,6 +6608,27 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 22 | `zeros` | `bytes[22]` | little | spec | can write 22 zero bytes, the last bytes of the stream |
 
+## `fillet_zero_block_before_6000`
+
+Spec §In-context references · layout: byte offsets · size: 42 B
+
+The zero block that a fillet of a file below swVersion 6000 writes in place of its end block, before the next object.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 5 | `lead` | `bytes[5]` | little | spec | five zero bytes, a little-endian u32 twice and twenty-nine zero bytes before the next object |
+| 5 | 4 | `first_word` | `u32` | little | spec | a little-endian u32 twice |
+| 9 | 4 | `second_word` | `u32` | little | spec | a little-endian u32 twice |
+| 13 | 29 | `zeros` | `bytes[29]` | little | spec | twenty-nine zero bytes before the next object |
+
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs` — The zero block's trailing zero bytes start at the record's zero field.
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs` — The two u32 of the zero block are equal.
+
 ## `chamfer_surface_identity_lead`
 
 Spec §Extrusion feature objects · layout: byte offsets · size: 66 B

@@ -34,7 +34,20 @@ fn a_zero_form_mark_record_below_7000_closes_with_ten_zero_bytes() {
 }
 
 #[test]
-fn a_zero_form_mark_record_below_7000_with_the_later_close_stops() {
-    let (result, _) = read_object(&empty_zero_pmark(14), Some(6000), super::super::pmark);
-    assert!(result.is_err());
+fn a_zero_form_mark_record_below_7000_takes_the_later_close_where_ten_end_at_no_object() {
+    let bytes = empty_zero_pmark(14);
+    let end = bytes.len() - LIST.len();
+    for version in [4700, 5000, 6000] {
+        let (result, at) = read_object(&bytes, Some(version), super::super::pmark);
+        assert!(result.is_ok(), "{version}");
+        assert_eq!(at, end, "{version}");
+    }
+}
+
+#[test]
+fn a_zero_form_mark_record_below_7000_leaves_zero_bytes_that_no_object_follows() {
+    let bytes = empty_zero_pmark(11);
+    let (result, at) = read_object(&bytes, Some(5000), super::super::pmark);
+    assert!(result.is_ok());
+    assert_eq!(at, bytes.len() - LIST.len() - 1);
 }

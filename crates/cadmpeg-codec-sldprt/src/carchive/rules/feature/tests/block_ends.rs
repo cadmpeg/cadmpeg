@@ -1,5 +1,7 @@
 use crate::carchive::reader::Reader;
-use crate::carchive::rules::feature::{block, fillet_end_len, geo_frame, short_block_behind};
+use crate::carchive::rules::feature::{
+    block, fillet_end_len, geo_frame, head_end_len, short_block_behind, zero_block_end_len,
+};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -18,6 +20,26 @@ fn fillet_end(words: [u32; 5], zeros: usize) -> Vec<u8> {
     }
     bytes.resize(26 + zeros, 0);
     bytes
+}
+
+/// The zero block that a fillet of a file below `swVersion` 6000 writes in place of its end
+/// block: `lead` zero bytes, `word` twice and `tail` zero bytes, then a declared class.
+fn zero_block(word: u32, lead: usize, tail: usize) -> Vec<u8> {
+    let mut bytes = vec![0; lead];
+    bytes.extend(word.to_le_bytes());
+    bytes.extend(word.to_le_bytes());
+    bytes.resize(lead + 8 + tail, 0);
+    bytes.extend(OBJECT);
+    bytes
+}
+
+/// The length of the zero block at the start of `bytes`, in a file of `version`.
+fn zero_block_len(bytes: &[u8], version: Option<u32>) -> Option<usize> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, version);
+    zero_block_end_len(&reader)
 }
 
 /// The length of the fillet end block at the start of `bytes`.
@@ -61,6 +83,83 @@ fn a_fillet_end_block_needs_its_lead_words_and_zero_bytes() {
         other[at] = 0x1_0000;
         assert_eq!(end_len(&fillet_end(other, 14)), None, "{at}");
     }
+}
+
+#[test]
+fn a_fillet_end_below_6000_is_five_zero_bytes_a_u32_twice_and_twenty_nine() {
+    let bytes = zero_block(107, 5, 29);
+    for version in [Some(4700), Some(5000)] {
+        assert_eq!(zero_block_len(&bytes, version), Some(42), "{version:?}");
+    }
+    assert_eq!(zero_block_len(&bytes, Some(6000)), None);
+    assert_eq!(zero_block_len(&bytes, None), None);
+}
+
+#[test]
+fn a_fillet_end_below_6000_needs_its_lead_the_same_u32_twice_and_zero_bytes() {
+    assert_eq!(zero_block_len(&zero_block(107, 4, 29), Some(5000)), None);
+    assert_eq!(zero_block_len(&zero_block(107, 6, 29), Some(5000)), None);
+    assert_eq!(zero_block_len(&zero_block(107, 5, 28), Some(5000)), None);
+    let mut other = zero_block(107, 5, 29);
+    other[9] = 0x6c;
+    assert_eq!(zero_block_len(&other, Some(5000)), None);
+    assert_eq!(
+        zero_block_len(&zero_block(0x1_0000, 5, 29), Some(5000)),
+        None
+    );
+    let mut bare = zero_block(107, 5, 29);
+    bare.truncate(42);
+    assert_eq!(zero_block_len(&bare, Some(5000)), None);
+}
+
+/// The end that a fillet writes as `lead` zero bytes, the head of its end block and `rest` zero
+/// bytes, then a declared class.
+fn head_end(lead: usize, rest: usize) -> Vec<u8> {
+    let mut bytes = vec![0; lead];
+    bytes.extend(fillet_end([FIRST_WORD, 16, 0x5b2d, 0x58b7, 0x59d1], 0));
+    bytes.extend(vec![0; rest]);
+    bytes.extend(OBJECT);
+    bytes
+}
+
+/// The length of the end with the zero lead at the start of `bytes`.
+fn head_end_bytes(bytes: &[u8]) -> Option<usize> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(5000));
+    head_end_len(&reader)
+}
+
+#[test]
+fn a_fillet_end_takes_zero_bytes_before_its_head_and_the_next_object_after_it() {
+    assert_eq!(head_end_bytes(&head_end(0, 0)), Some(26));
+    assert_eq!(head_end_bytes(&head_end(58, 0)), Some(84));
+}
+
+#[test]
+fn a_fillet_end_takes_the_zero_bytes_that_end_the_stream_after_its_head() {
+    let mut bytes = head_end(0, 4);
+    bytes.truncate(bytes.len() - OBJECT.len());
+    assert_eq!(head_end_bytes(&bytes), Some(30));
+    let mut bytes = head_end(0, 0);
+    bytes.truncate(bytes.len() - OBJECT.len());
+    assert_eq!(head_end_bytes(&bytes), Some(26));
+}
+
+#[test]
+fn a_fillet_end_needs_its_head_words_and_zero_bytes() {
+    assert_eq!(head_end_bytes(&head_end(65, 0)), None);
+    let mut lead = head_end(3, 0);
+    lead[3] = 1;
+    assert_eq!(head_end_bytes(&lead), None);
+    let mut word = head_end(0, 0);
+    word[6] = 0x31;
+    assert_eq!(head_end_bytes(&word), None);
+    let mut rest = head_end(0, 4);
+    let last = rest.len() - OBJECT.len() - 1;
+    rest[last] = 1;
+    assert_eq!(head_end_bytes(&rest), None);
 }
 
 /// `lead` filler bytes, the 72-byte short extrusion block (u32 `0x10000`, `00 01 00 00`, zero
