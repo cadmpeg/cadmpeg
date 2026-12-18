@@ -389,7 +389,15 @@ fn face_scope(
         },
         crate::appearance::packed_rgb(packed),
     ) {
-        super::FaceScope::Face(face) => face.as_str().to_owned(),
+        super::FaceScope::Face {
+            face, confirmed, ..
+        } => {
+            if confirmed {
+                face.as_str().to_owned()
+            } else {
+                format!("{} unconfirmed", face.as_str())
+            }
+        }
         super::FaceScope::Unresolved(identity, reason) => format!("{identity} {reason}"),
     }
 }
@@ -403,7 +411,10 @@ fn face_scope_record_names_the_face_its_identity_object_carries() {
         target: face(17),
         values: vec![74, 37, 0x5856_43d3, 0, 2],
     }];
-    let ir = cadmpeg_ir::CadIr::empty();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.geometry
+        .faces
+        .push(topology_face(17, Some([0xff, 0xff, 0xff])));
     assert_eq!(
         face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ff_ffff),
         face(17).as_str()
@@ -446,7 +457,13 @@ fn face_scope_record_needs_one_face_and_the_class_its_declaration_gives() {
             values: vec![72, 37, 0x5856_43d3, 0, 2],
         },
     ];
-    let ir = cadmpeg_ir::CadIr::empty();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.geometry
+        .faces
+        .push(topology_face(17, Some([0xff, 0xff, 0xff])));
+    ir.geometry
+        .faces
+        .push(topology_face(23, Some([0xff, 0xff, 0xff])));
     assert!(
         face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ff_ffff)
             .contains("no single current face")
@@ -488,7 +505,7 @@ fn face_scope_record_states_the_colour_the_face_stores() {
     ir.geometry.faces[0].color = None;
     assert_eq!(
         face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ed_e9e4),
-        owning.as_str()
+        format!("{} unconfirmed", owning.as_str())
     );
 }
 

@@ -48,6 +48,7 @@ pub(crate) struct Plan {
     pub(crate) feature_sources: BTreeSet<FeatureSourceId>,
     pub(crate) unresolved: usize,
     pub(crate) unresolved_details: Vec<super::UnresolvedAppearanceBinding>,
+    pub(crate) assumed: Vec<super::AssumedFaceTarget>,
 }
 
 fn merge(choices: &mut BTreeMap<FaceId, Choice>, face: FaceId, incoming: Choice) {
@@ -285,14 +286,19 @@ fn faces_with_words(
 
 /// What a face-scope appearance record names.
 enum FaceScope {
-    /// The one face its identity object names.
-    Face(FaceId),
+    /// The one face its identity object names, the identity it carries, and
+    /// whether the colour stored on that face confirms the join.
+    Face {
+        face: FaceId,
+        identity: String,
+        confirmed: bool,
+    },
     /// The identity it carries or the reason no face follows from it.
     Unresolved(String, &'static str),
 }
 
 /// The face a face-scope appearance record at `at` of `colour` names among
-/// `faces`, where that face stores `colour` or stores no colour.
+/// `faces`, and whether that face stores `colour`.
 fn appearance_face(
     bytes: &[u8],
     at: usize,
@@ -333,8 +339,16 @@ fn appearance_face(
         .find(|row| row.id == face)
         .and_then(|row| row.color)
     {
-        None => FaceScope::Face(face),
-        Some(stored) if stored == colour => FaceScope::Face(face),
+        None => FaceScope::Face {
+            face,
+            identity,
+            confirmed: false,
+        },
+        Some(stored) if stored == colour => FaceScope::Face {
+            face,
+            identity,
+            confirmed: true,
+        },
         Some(_) => FaceScope::Unresolved(
             identity,
             "the appearance colour differs from the colour stored on the face it names",
@@ -585,7 +599,19 @@ pub(crate) fn resolve(
                         &inputs,
                         definition.color,
                     ) {
-                        FaceScope::Face(face) if scope.contains(&face) => {
+                        FaceScope::Face {
+                            face,
+                            identity,
+                            confirmed,
+                        } if scope.contains(&face) => {
+                            if !confirmed {
+                                plan.assumed.push(super::AssumedFaceTarget {
+                                    owner_class: class.name.clone(),
+                                    identity,
+                                    source_offset: at,
+                                    packed_hex: definition.packed_hex.clone(),
+                                });
+                            }
                             merge(
                                 &mut plan.faces,
                                 face.clone(),
@@ -597,7 +623,7 @@ pub(crate) fn resolve(
                             );
                             Some(face)
                         }
-                        FaceScope::Face(face) => {
+                        FaceScope::Face { face, .. } => {
                             unresolved_face_scope(&mut plan, &class.name, at, definition.packed_hex,
                                 (face.as_str().to_owned(),
                                  "the face it names lies outside the active configuration's geometry"));

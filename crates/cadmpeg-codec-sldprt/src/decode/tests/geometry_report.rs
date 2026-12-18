@@ -41,6 +41,21 @@ fn appearance_assignment_loss_retains_exact_text() {
 }
 
 #[test]
+fn assumed_face_target_retains_exact_text() {
+    let assumed = crate::appearance::AssumedFaceTarget {
+        owner_class: "moCompFace_c".to_owned(),
+        identity: "37:1482044371".to_owned(),
+        source_offset: 4096,
+        packed_hex: "00ede9e4".to_owned(),
+    };
+    let expected = "assumed appearance target: owner_class=moCompFace_c identity=37:1482044371 reason=the face it names stores no colour source_offset=4096 packed_hex=00ede9e4";
+    assert_eq!(
+        super::super::assumed_face_target_message(&assumed),
+        expected
+    );
+}
+
+#[test]
 fn conflicting_display_reference_retains_exact_text() {
     let candidates = [
         crate::brep::feature_source::FeatureSourceId::try_from(300).unwrap(),
