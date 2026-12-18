@@ -10,7 +10,7 @@ use cadmpeg_core::decode::index_from_u32;
 
 use cadmpeg_core::container::ContainerRole;
 
-use crate::bytes::local_reference_target;
+use crate::bytes::{local_reference_target, typed_local_reference};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{asset_settings_registration, AssetSettingsRegistration};
 use crate::metastream::IndexedRecordOffsets;
@@ -25,6 +25,8 @@ const REFERENCE_LEN: usize = 11;
 const UNIT_SYSTEM_COUNT: u32 = 6;
 /// Seventeen quantity families plus `ModelingLength` and `ModelingMass`.
 const UNIT_ENTRY_COUNT: u32 = 19;
+/// The type GUID of a unit-system record.
+const UNIT_SYSTEM_TYPE_GUID: &str = "21086CE0-C398-4b1b-9CD6-86F092429833";
 /// The system holding the document's active settings.
 const CUSTOM_SYSTEM: &str = "Custom";
 /// The property name of the `Custom` system's `ModelingLength` entry.
@@ -322,8 +324,12 @@ fn active_system_at(bytes: &[u8], offsets: &IndexedRecordOffsets, record: u32) -
         {
             continue;
         }
-        let Some(index) = local_reference_target(record, settings::UNIT_SYSTEM, false)
-            .or_else(|| local_reference_target(record, settings::UNIT_SYSTEM, true))
+        let Some(index) =
+            local_reference_target(record, settings::UNIT_SYSTEM, false).or_else(|| {
+                typed_local_reference(record, settings::UNIT_SYSTEM)
+                    .filter(|(_, guid)| guid.eq_ignore_ascii_case(UNIT_SYSTEM_TYPE_GUID))
+                    .map(|(target, _)| target)
+            })
         else {
             continue;
         };
@@ -392,10 +398,8 @@ struct LengthUnitRead {
     assumption: Option<UnitAssumption>,
 }
 
-/// The unit of the first design `BulkStream` that states one without an
-/// assumption, else of the first that states one with an assumption.
+/// The unit of the first design `BulkStream` that states one.
 fn document_length_unit_read(scan: &ContainerScan) -> Option<LengthUnitRead> {
-    let mut assumed = None;
     for entry in scan
         .entries
         .iter()
@@ -408,15 +412,11 @@ fn document_length_unit_read(scan: &ContainerScan) -> Option<LengthUnitRead> {
             continue;
         };
         let registration = asset_settings_registration(scan, &entry.name);
-        match stream_length_unit(bytes, &offsets, registration) {
-            Some(read) if read.assumption.is_none() => return Some(read),
-            Some(read) => {
-                assumed.get_or_insert(read);
-            }
-            None => {}
+        if let Some(read) = stream_length_unit(bytes, &offsets, registration) {
+            return Some(read);
         }
     }
-    assumed
+    None
 }
 
 /// The length unit of one design `BulkStream`: the unit of the system that the
@@ -970,6 +970,33 @@ pub(crate) mod tests {
         assert_eq!(
             unit_read(&bytes, AssetSettingsRegistration::Record(4)),
             Some(read("inch", None))
+        );
+    }
+
+    #[test]
+    fn a_typed_reference_of_another_type_gives_no_unit_from_its_record() {
+        use crate::layout::base_feature_asset_settings as settings;
+        let (mut bytes, settings_at) = settings_stream("meter", 4, "InchImperial");
+        let mut typed = vec![1];
+        typed.extend_from_slice(&30u64.to_le_bytes());
+        lp_ascii(&mut typed, "23FD63FB-4EBE-4c85-A42B-5D9809AA3499");
+        typed.extend_from_slice(&[0, 0]);
+        let at = settings_at + settings::UNIT_SYSTEM;
+        bytes[at..at + typed.len()].copy_from_slice(&typed);
+        assert_eq!(
+            unit_read(&bytes, AssetSettingsRegistration::Record(4)),
+            Some(read("meter", COLLECTION))
+        );
+    }
+
+    #[test]
+    fn a_modeling_length_entry_with_a_nonzero_prefix_byte_gives_no_custom_unit() {
+        let mut bytes = referenced_custom_stream("millimeter", "inch", "unit");
+        let entry_at = IndexedRecordOffsets::build(&bytes).offsets(40 + 17)[0];
+        bytes[entry_at + 20] = 1;
+        assert_eq!(
+            unit_read(&bytes, AssetSettingsRegistration::Record(4)),
+            Some(read("millimeter", COLLECTION))
         );
     }
 
