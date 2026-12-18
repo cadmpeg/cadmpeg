@@ -1547,3 +1547,24 @@ fn an_item_state_that_the_history_does_not_store_does_not_read() {
 fn a_history_that_does_not_decode_does_not_read() {
     assert!(attribute_state_of(b"no history", 4, 5).is_err());
 }
+
+/// The head of `bytes` and the state before it.
+fn head_and_before(bytes: &[u8]) -> (i64, i64) {
+    let states = super::state_ids(&blob(bytes)).expect("state headers");
+    let mut ids = states.keys().rev();
+    (*ids.next().unwrap(), *ids.next().unwrap())
+}
+
+#[test]
+fn a_head_that_updates_a_body_the_item_does_not_insert_is_its_attribute_state() {
+    let bytes = CHANGES.body_update_history_smbh(0);
+    let (head, before) = head_and_before(&bytes);
+    assert_eq!(attribute_state_of(&bytes, before, head), Ok(true));
+}
+
+#[test]
+fn a_head_that_updates_a_body_the_item_inserts_is_no_attribute_state() {
+    let bytes = CHANGES.body_update_history_smbh(CHANGES.last_inserted_body());
+    let (head, before) = head_and_before(&bytes);
+    assert_eq!(attribute_state_of(&bytes, before, head), Ok(false));
+}

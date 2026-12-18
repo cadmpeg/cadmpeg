@@ -475,13 +475,12 @@ fn walk<'d>(
                 panic!("a feature member");
             };
             let (stream, record) = &design.scope.items[feature];
-            let role = role(
-                &design
-                    .ir
-                    .feature_definition_in(feature, None)
-                    .expect("a definition")
-                    .operation,
-            );
+            let operation = &design
+                .ir
+                .feature_definition_in(feature, None)
+                .expect("a definition")
+                .operation;
+            let role = role(operation);
             Entry {
                 feature,
                 stream,
@@ -490,6 +489,7 @@ fn walk<'d>(
                 stateless: role == Role::Inert,
                 moves: role.moves(&kind),
                 current: false,
+                operation,
                 kind,
             }
         })

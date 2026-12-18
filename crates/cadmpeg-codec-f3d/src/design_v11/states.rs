@@ -419,6 +419,16 @@ pub(super) fn eligibility(
     feature: &FeatureId,
     configuration: Option<&ConfigurationId>,
 ) -> Result<(bool, Role), CodecError> {
+    let (stateless, role, _) = reading(ir, feature, configuration)?;
+    Ok((stateless, role))
+}
+
+/// The [`eligibility`] of `feature`, and its operation.
+fn reading<'i>(
+    ir: &'i CadIr,
+    feature: &FeatureId,
+    configuration: Option<&ConfigurationId>,
+) -> Result<(bool, Role, &'i FeatureOperation), CodecError> {
     let reading = |error| {
         CodecError::malformed(format_args!(
             "F3D feature {feature} has no stateless reading: {error}"
@@ -429,7 +439,11 @@ pub(super) fn eligibility(
         .feature_definition_in(feature, configuration)
         .map_err(reading)?;
     let role = role(&definition.operation);
-    Ok((stateless || role == Role::Inert, role))
+    Ok((
+        stateless || role == Role::Inert,
+        role,
+        &definition.operation,
+    ))
 }
 
 /// A built timeline item of a feature of the root document.
@@ -449,6 +463,8 @@ struct Entry<'a> {
     /// The state after the item is the current state: it is at or after the
     /// current position.
     current: bool,
+    /// The operation of its feature in the configuration of the walk.
+    operation: &'a FeatureOperation,
     kind: Kind,
 }
 
@@ -1201,20 +1217,19 @@ fn one_later(states: &BTreeMap<i64, String>, state: i64) -> Option<i64> {
 }
 
 /// Whether the one state of `states` after `state`, the state of the last
-/// item of a history whose operation is `operation`, is the attribute state
-/// of that item (§3.1, "A linear, circular, or mirror pattern of bodies"):
-/// `operation` is a linear,
-/// circular or mirror pattern of bodies, `states` holds exactly one state
-/// after `state`, and `attribute` says, for `state` and that later state,
-/// whether the boards of the later state change attributes of bodies only,
-/// each a body that the boards of `state` do not insert.
+/// item of a history, is the attribute state of that item (§3.1, "A linear,
+/// circular, or mirror pattern of bodies"): the item is such a `pattern`,
+/// `states` holds exactly one state after `state`, and `attribute` says, for
+/// `state` and that later state, whether the boards of the later state
+/// change attributes of bodies only, each a body that the boards of `state`
+/// do not insert.
 fn attribute_tail(
-    operation: &FeatureOperation,
+    pattern: bool,
     states: &BTreeMap<i64, String>,
     state: i64,
     attribute: impl FnOnce(i64, i64) -> Result<bool, CodecError>,
 ) -> Result<bool, CodecError> {
-    if !body_pattern(operation) {
+    if !pattern {
         return Ok(false);
     }
     let Some(tail) = one_later(states, state) else {
@@ -1642,7 +1657,7 @@ impl<'r> Reader<'r, '_> {
         let consumed = self.consumed(&histories, &owners, &current);
         let wants = wants(&entries, &planned, &consumed);
         let mut reads = self.reads(&histories, &held, &heads, &consumed, &wants, &current)?;
-        let attribute_tails = self.attribute_tails(&entries, &histories, configuration)?;
+        let attribute_tails = self.attribute_tails(&entries, &histories)?;
         self.losses.splice(
             tails_at..tails_at,
             tails_assumed(&scope.definition, &entries, &histories, &attribute_tails),
@@ -1707,7 +1722,6 @@ impl<'r> Reader<'r, '_> {
         &self,
         entries: &[Entry<'_>],
         histories: &[History<'_>],
-        configuration: Option<&ConfigurationId>,
     ) -> Result<Vec<bool>, CodecError> {
         let mut flags = Vec::with_capacity(histories.len());
         for (history, last) in histories.iter().zip(last_items(entries, histories)) {
@@ -1715,16 +1729,11 @@ impl<'r> Reader<'r, '_> {
                 flags.push(false);
                 continue;
             };
-            let definition = self
-                .ir
-                .feature_definition_in(feature, configuration)
-                .map_err(|error| {
-                    CodecError::malformed(format_args!(
-                        "F3D feature {feature} has no definition: {error}"
-                    ))
-                })?;
+            let pattern = entries
+                .iter()
+                .any(|entry| entry.feature == feature && body_pattern(entry.operation));
             flags.push(attribute_tail(
-                &definition.operation,
+                pattern,
                 &history.states,
                 state,
                 |state, tail| {
@@ -1765,7 +1774,7 @@ impl<'r> Reader<'r, '_> {
         let Some((stream, record)) = self.scope.items.get(feature) else {
             return Ok(None);
         };
-        let (stateless, role) = eligibility(self.ir, feature, configuration)?;
+        let (stateless, role, operation) = reading(self.ir, feature, configuration)?;
         let tail = self.tails.get(&(stream.as_str(), *record)).copied();
         let kind = match tail.map(|tail| (tail, tail.state)) {
             _ if document_prefix(stream) != history_prefix(self.scope.definition.as_str()) => {
@@ -1789,6 +1798,7 @@ impl<'r> Reader<'r, '_> {
             stateless,
             moves: role.moves(&kind),
             current: false,
+            operation,
             kind,
         }))
     }

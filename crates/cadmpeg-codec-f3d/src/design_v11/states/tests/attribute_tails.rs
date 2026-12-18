@@ -98,12 +98,13 @@ fn an_attribute_tail_charges_no_assumed_tail() {
 }
 
 /// Whether the one state after state 4 of the history of states 2 to
-/// `head` is the attribute state of `operation`, where the stored state
-/// gives `attribute` for state 4 and that state.
+/// `head` is the attribute state of an item whose operation is
+/// `operation`, where the stored state gives `attribute` for state 4 and
+/// that state.
 fn tail_of(operation: &FeatureOperation, head: i64, attribute: bool) -> bool {
     let mut asked = false;
     let decided = attribute_tail(
-        operation,
+        body_pattern(operation),
         &states(&(2..=head).collect::<Vec<_>>()),
         4,
         |state, tail| {
