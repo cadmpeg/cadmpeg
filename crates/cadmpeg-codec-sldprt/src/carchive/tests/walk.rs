@@ -1166,6 +1166,22 @@ fn a_jump_does_not_count_a_declaration_that_the_span_cuts_or_whose_name_is_not_a
     }
 }
 
+/// A speculative read that a rule undoes leaves no record that the walk passed over bytes.
+#[test]
+fn a_snapshot_restores_whether_the_walk_passed_over_bytes() {
+    let mut bytes = declaration_bytes("mxAhead_c");
+    bytes.extend_from_slice(&tagged_word());
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = jump_reader(&ctx, &bytes);
+    let snapshot = reader.snapshot();
+    reader.jump(bytes.len()).expect("the jump moves");
+    assert!(reader.jumped);
+    reader.restore(snapshot);
+    assert!(!reader.jumped, "a read that was undone passed over nothing");
+}
+
 #[test]
 fn a_jump_that_passes_over_bytes_records_that_the_walk_passed_them_over() {
     let mut bytes = declaration_bytes("mxAhead_c");

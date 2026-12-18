@@ -969,7 +969,7 @@ impl<'b> Reader<'b> {
         self.active_face_refs = snapshot.active_face_refs;
         self.names = snapshot.names;
         self.marks = snapshot.marks;
-        self.jumped |= snapshot.jumped;
+        self.jumped = snapshot.jumped;
         self.native_body_lists = snapshot.native_body_lists;
         let counter = snapshot.counter;
         self.positions.retain(|index, _| *index < counter);
