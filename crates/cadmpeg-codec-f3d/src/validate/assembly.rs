@@ -322,6 +322,10 @@ pub(super) fn valid_assembly_operand_path_link(
                 .checked_add(2)
                 .zip(link.locator_record_index.checked_add(65))
                 .is_some_and(|(first, last)| (first..=last).contains(&link.wrapper_record_index))
+        } else if design::decode::scopes::assembly_v3::registered(scope, stream_types) {
+            typed_path_record_count(path, stream_types)
+                .and_then(|count| link.locator_record_index.checked_add(1)?.checked_add(count))
+                == Some(link.wrapper_record_index)
         } else {
             link.locator_record_index.checked_add(2) == Some(link.wrapper_record_index)
         }
@@ -330,6 +334,37 @@ pub(super) fn valid_assembly_operand_path_link(
         && link.wrapper_reference_offset == wrapper_reference_offset
         && link.wrapper_byte_offset > path.byte_offset()
         && link.path_reference_offset == path_reference_offset
+}
+
+/// The number of path records that `path` joins after its locator. Each
+/// record after the first is a version-4 typed path record that stores four
+/// identity GUIDs.
+fn typed_path_record_count(
+    path: &records::feature::assembly::DesignAssemblyOperandPath,
+    stream_types: &std::collections::HashMap<u64, (&str, u32)>,
+) -> Option<u32> {
+    let identities = path.identity_guids().len();
+    if !path.admitted_by_type() || path.is_root() || identities <= 4 {
+        return Some(1);
+    }
+    if !identities.is_multiple_of(4) {
+        return None;
+    }
+    let count = u32::try_from(identities / 4).ok()?;
+    (2..=count)
+        .all(|ordinal| {
+            path.link()
+                .locator_record_index
+                .checked_add(ordinal)
+                .and_then(|index| stream_types.get(&u64::from(index)))
+                .is_some_and(|(guid, version)| {
+                    *version == 4
+                        && guid.eq_ignore_ascii_case(
+                            records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID,
+                        )
+                })
+        })
+        .then_some(count)
 }
 
 pub(super) fn valid_class_363_operand_path_link(
