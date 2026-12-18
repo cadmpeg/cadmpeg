@@ -1,6 +1,7 @@
 //! The sketch records that the design leaves out (`docs/formats/sldprt.md`,
 //! "Sketch objects"): helper records that no relation, profile, feature or
-//! name needs, state `0` curve records that repeat a state `1` curve
+//! name needs, helper point records whose place a curve states as its start,
+//! end or center, state `0` curve records that repeat a state `1` curve
 //! record of the same sketch, and lines the decoder builds for a relation
 //! where a line record of the sketch runs between the same points.
 
@@ -228,8 +229,8 @@ pub(in crate::design_v11) struct Helpers {
     /// takes open curves does not keep them.
     pub(in crate::design_v11) curves: HashSet<SketchEntityId>,
     /// Point records of selector 0 and point type 0
-    /// ([`Helper::SelectorZero`]). They leave even where a curve that stays
-    /// ends or centres on them.
+    /// ([`Helper::SelectorZero`]): the positions of a hole while they stay,
+    /// and no positions once they leave.
     pub(in crate::design_v11) selector_zero: HashSet<SketchEntityId>,
     /// The points the decoder derived whose roles are all on those helper
     /// curves.
@@ -329,22 +330,41 @@ fn bare(relation: &SketchRelation<Planar>) -> bool {
     matches!(relation, SketchRelation::Native { values, .. } if values.is_empty())
 }
 
+/// What [`leave_out`] left out of the design, and the helper point records
+/// that stay.
+#[derive(Debug, Default)]
+pub(in crate::design_v11) struct LeftOut {
+    /// The helper records and derived points that left the design.
+    pub(in crate::design_v11) records: Vec<SketchEntityId>,
+    /// Those of [`Self::records`] whose place a curve that stays states as
+    /// its start, end or center. The value of such a record stays in that
+    /// curve, and the design states no sketch point for it.
+    pub(in crate::design_v11) folded: Vec<SketchEntityId>,
+    /// The relations without a value that named only records that left.
+    pub(in crate::design_v11) relations: Vec<SketchConstraintId>,
+    /// The helper point records that stay points of the sketch: a relation
+    /// with a value or another part of the design names them, a relation
+    /// without a value names them together with an entity that stays, or a
+    /// feature that picks their sketch as a whole keeps their point type
+    /// ([`keeps`]).
+    pub(in crate::design_v11) stated: Vec<SketchEntityId>,
+}
+
 /// Leave out of `design` the helpers of `helpers` that it holds and that
 /// nothing else in it names, the relations of `helpers.relations` that name
-/// only entities left out, and the roles on those entities. A helper stays
-/// where a relation still names it, where it holds a role on a curve that
-/// stays, except a point record of selector 0 and point type 0, which leaves
-/// even then, for a point record of type 6 or 8 where an operation that keeps
-/// the type picks its sketch as a whole ([`keeps`]), and for a line, arc or
-/// circle record where an operation that can take open profile curves picks
-/// its sketch as a whole ([`takes_open_curves`]). The entities and the
-/// relations left out.
-pub(in crate::design_v11) fn leave_out(
-    design: &mut Design,
-    helpers: &Helpers,
-) -> (Vec<SketchEntityId>, Vec<SketchConstraintId>) {
+/// only entities left out, and the roles on those entities. A helper point
+/// record is no point of the sketch even where a curve of the sketch that
+/// stays starts, ends or centres on its place; the curve states that place. A
+/// helper stays where a relation still names it, where a relation without a
+/// value names it together with an entity that stays, for a point record of
+/// type 6 or 8 where an operation that keeps the type picks its sketch as a
+/// whole ([`keeps`]), and for a line, arc or circle record where an operation
+/// that can take open profile curves picks its sketch as a whole
+/// ([`takes_open_curves`]).
+pub(in crate::design_v11) fn leave_out(design: &mut Design, helpers: &Helpers) -> LeftOut {
+    let mut left = LeftOut::default();
     if helpers.records.is_empty() {
-        return (Vec::new(), Vec::new());
+        return left;
     }
     let candidates = helpers.relations.iter().collect::<HashSet<_>>();
     let entities = std::mem::take(&mut design.sketch_entities);
@@ -366,7 +386,7 @@ pub(in crate::design_v11) fn leave_out(
     design.sketch_entities = entities;
     design.sketch_constraints = constraints;
     let (Ok(rest), Ok(value), Some(mentions)) = (rest, value, mentions) else {
-        return (Vec::new(), Vec::new());
+        return left;
     };
     let mut named = HashSet::new();
     strings(&rest, &mut named);
@@ -397,11 +417,6 @@ pub(in crate::design_v11) fn leave_out(
         .iter()
         .map(SketchEntityId::as_str)
         .collect::<HashSet<_>>();
-    let selector_zero = helpers
-        .selector_zero
-        .iter()
-        .map(SketchEntityId::as_str)
-        .collect::<HashSet<_>>();
     let point_types = helpers
         .point_types
         .iter()
@@ -412,6 +427,7 @@ pub(in crate::design_v11) fn leave_out(
         .iter()
         .map(|entity| entity.id.as_str())
         .collect::<HashSet<_>>();
+    let records = helpers.records.iter().collect::<HashSet<_>>();
     let listed = helpers
         .records
         .iter()
@@ -451,26 +467,33 @@ pub(in crate::design_v11) fn leave_out(
                 kept.extend(operands);
             }
         }
-        for entity in &design.sketch_entities {
-            let id = entity.id.as_str();
-            if gone.contains(id)
-                && !selector_zero.contains(id)
-                && entity
-                    .roles
-                    .iter()
-                    .any(|role| !gone.contains(role.of.as_str()))
-            {
-                kept.insert(id);
-            }
-        }
         let before = gone.len();
         gone.retain(|id| !kept.contains(id));
         if gone.len() == before {
             break;
         }
     }
+    left.stated = design
+        .sketch_entities
+        .iter()
+        .filter(|entity| records.contains(&entity.id) && !gone.contains(entity.id.as_str()))
+        .filter(|entity| is_point(entity))
+        .map(|entity| entity.id.clone())
+        .collect();
+    left.folded = design
+        .sketch_entities
+        .iter()
+        .filter(|entity| gone.contains(entity.id.as_str()) && is_point(entity))
+        .filter(|entity| {
+            entity
+                .roles
+                .iter()
+                .any(|role| !gone.contains(role.of.as_str()))
+        })
+        .map(|entity| entity.id.clone())
+        .collect();
     if gone.is_empty() {
-        return (Vec::new(), Vec::new());
+        return left;
     }
     let gone = gone.into_iter().map(str::to_owned).collect::<HashSet<_>>();
     design
@@ -482,20 +505,31 @@ pub(in crate::design_v11) fn leave_out(
     design
         .sketch_constraints
         .retain(|constraint| !dropped.contains(&constraint.id));
-    (
-        helpers
-            .records
-            .iter()
-            .chain(&helpers.derived)
-            .filter(|id| gone.contains(id.as_str()))
-            .cloned()
-            .collect(),
-        helpers
-            .relations
-            .iter()
-            .filter(|id| dropped.contains(*id))
-            .cloned()
-            .collect(),
+    left.records = helpers
+        .records
+        .iter()
+        .chain(&helpers.derived)
+        .filter(|id| gone.contains(id.as_str()))
+        .cloned()
+        .collect();
+    left.relations = helpers
+        .relations
+        .iter()
+        .filter(|id| dropped.contains(*id))
+        .cloned()
+        .collect();
+    left
+}
+
+/// Whether `entity` is a point of its sketch.
+fn is_point(entity: &SketchEntity<Planar>) -> bool {
+    matches!(
+        &entity.definition,
+        EntityDefinition::Free(PlanarCurve::Point(_))
+            | EntityDefinition::Defined {
+                solved: Some(PlanarCurve::Point(_)),
+                ..
+            }
     )
 }
 
@@ -809,9 +843,10 @@ mod tests {
             derived: Vec::new(),
             relations: vec![relation_id("only-a"), relation_id("b-and-kept")],
         };
-        let (entities, relations) = leave_out(&mut design, &helpers);
-        assert_eq!(entities, [entity_id("helper-a")]);
-        assert_eq!(relations, [relation_id("only-a")]);
+        let left = leave_out(&mut design, &helpers);
+        assert_eq!(left.records, [entity_id("helper-a")]);
+        assert_eq!(left.relations, [relation_id("only-a")]);
+        assert!(left.folded.is_empty());
         let kept = design
             .sketch_entities
             .iter()
@@ -996,10 +1031,11 @@ mod tests {
         assert!(repeats(&entities, &outside, |_| false, &mut Vec::new()).is_empty());
     }
 
-    /// A helper point record that holds a role on a curve that stays stays
-    /// with it.
+    /// A helper point record that holds a role on a curve that stays leaves:
+    /// the curve states its place, and the design states no sketch point for
+    /// it.
     #[test]
-    fn a_helper_point_on_a_curve_that_stays_stays() {
+    fn a_helper_point_on_a_curve_that_stays_leaves_as_its_end() {
         let mut design = Design::default();
         let end = EntityRole {
             of: entity_id("curve"),
@@ -1014,15 +1050,16 @@ mod tests {
             derived: Vec::new(),
             relations: Vec::new(),
         };
-        let (entities, _) = leave_out(&mut design, &helpers);
-        assert!(entities.is_empty());
-        assert_eq!(design.sketch_entities.len(), 2);
+        let left = leave_out(&mut design, &helpers);
+        assert_eq!(left.records, [entity_id("helper")]);
+        assert_eq!(left.folded, [entity_id("helper")]);
+        assert_eq!(design.sketch_entities.len(), 1);
     }
 
-    /// A point record of selector 0 and point type 0 leaves even where a
-    /// curve that stays ends on it. A stated helper with that role stays.
+    /// A point record of selector 0 and point type 0 and a stated helper
+    /// point record leave where a curve that stays ends on them.
     #[test]
-    fn a_selector_zero_point_leaves_where_a_curve_ends_on_it() {
+    fn a_helper_point_leaves_where_a_curve_ends_on_it() {
         let mut design = Design::default();
         let end = || EntityRole {
             of: entity_id("curve"),
@@ -1041,14 +1078,52 @@ mod tests {
             derived: Vec::new(),
             relations: Vec::new(),
         };
-        let (entities, _) = leave_out(&mut design, &helpers);
-        assert_eq!(entities, [entity_id("selector-zero")]);
+        let left = leave_out(&mut design, &helpers);
+        assert_eq!(
+            left.records,
+            [entity_id("stated"), entity_id("selector-zero")]
+        );
+        assert_eq!(
+            left.folded,
+            [entity_id("stated"), entity_id("selector-zero")]
+        );
         let kept = design
             .sketch_entities
             .iter()
             .map(|entity| entity.id.clone())
             .collect::<Vec<_>>();
-        assert_eq!(kept, [entity_id("curve"), entity_id("stated")]);
+        assert_eq!(kept, [entity_id("curve")]);
+    }
+
+    /// A helper point record that a relation with a value names stays a
+    /// point of the sketch, and [`Helpers`] reports it as a stated point; a
+    /// helper point record that no curve and nothing else keeps leaves with
+    /// the value it states.
+    #[test]
+    fn a_stated_helper_point_is_the_point_a_relation_keeps() {
+        let mut design = Design {
+            sketch_entities: vec![
+                point("kept", Vec::new()),
+                point("named-helper", Vec::new()),
+                point("free-helper", Vec::new()),
+            ],
+            sketch_constraints: vec![distance("named-helper", "kept")],
+            ..Design::default()
+        };
+        let helpers = Helpers {
+            records: vec![entity_id("named-helper"), entity_id("free-helper")],
+            ..Helpers::default()
+        };
+        let left = leave_out(&mut design, &helpers);
+        assert_eq!(left.stated, [entity_id("named-helper")]);
+        assert_eq!(left.records, [entity_id("free-helper")]);
+        assert!(left.folded.is_empty());
+        let kept = design
+            .sketch_entities
+            .iter()
+            .map(|entity| entity.id.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(kept, [entity_id("kept"), entity_id("named-helper")]);
     }
 
     /// A selector-0 point record is a helper the sketch can leave out. A
@@ -1254,8 +1329,9 @@ mod tests {
             derived: Vec::new(),
             relations: Vec::new(),
         };
-        let (left_out, _) = leave_out(&mut design, &helpers);
-        assert_eq!(left_out, [entity_id("selector-zero")]);
+        let left_out = leave_out(&mut design, &helpers);
+        assert_eq!(left_out.records, [entity_id("selector-zero")]);
+        assert_eq!(left_out.folded, [entity_id("selector-zero")]);
         let named =
             super::name_hole_positions(&mut design, &HashMap::new(), &HashSet::from([sketch()]));
         let feature = design.features[0].id.clone();
@@ -1413,10 +1489,10 @@ mod tests {
         assert_eq!(whole, std::collections::HashSet::from(["s2".to_owned()]));
     }
 
-    /// A derived point on a helper curve that a relation keeps stays with
-    /// it.
+    /// A derived point on a helper curve that a relation keeps leaves as the
+    /// end of that curve, and the curve and its relation stay.
     #[test]
-    fn a_derived_point_stays_with_a_helper_curve_that_stays() {
+    fn a_derived_point_leaves_as_the_end_of_the_curve_that_stays() {
         let mut design = Design::default();
         let on = |of: &str| EntityRole {
             of: entity_id(of),
@@ -1436,10 +1512,16 @@ mod tests {
             derived: vec![entity_id("derived")],
             relations: vec![relation_id("curve-and-kept")],
         };
-        let (entities, relations) = leave_out(&mut design, &helpers);
-        assert!(entities.is_empty() && relations.is_empty());
-        assert_eq!(design.sketch_entities.len(), 3);
-        assert_eq!(design.sketch_entities[1].roles.len(), 1);
+        let left = leave_out(&mut design, &helpers);
+        assert_eq!(left.records, [entity_id("derived")]);
+        assert_eq!(left.folded, [entity_id("derived")]);
+        assert!(left.relations.is_empty());
+        let kept = design
+            .sketch_entities
+            .iter()
+            .map(|entity| entity.id.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(kept, [entity_id("helper-curve"), entity_id("kept")]);
     }
 
     /// A helper curve that a closed profile loop uses or that a relation
@@ -1508,8 +1590,8 @@ mod tests {
         }
     }
 
-    /// The helper points on which a helper curve ends leave with the curve;
-    /// a rib that picks the sketch as a whole keeps the curve and its ends.
+    /// The helper points on which a helper curve ends leave as the ends of
+    /// that curve; a rib that picks the sketch as a whole keeps the curve.
     #[test]
     fn helper_ends_leave_with_their_curve_unless_an_open_profile_takes_the_sketch() {
         let end = || EntityRole {
@@ -1537,14 +1619,21 @@ mod tests {
             relations: Vec::new(),
         };
         let mut free = design();
-        let (entities, _) = leave_out(&mut free, &helpers);
-        assert_eq!(entities.len(), 3);
+        let left = leave_out(&mut free, &helpers);
+        assert_eq!(left.records.len(), 3);
+        assert!(left.folded.is_empty());
         assert!(free.sketch_entities.is_empty());
         let mut ribbed = design();
         ribbed.features.push(whole_sketch_rib(sketch()));
-        let (entities, _) = leave_out(&mut ribbed, &helpers);
-        assert!(entities.is_empty());
-        assert_eq!(ribbed.sketch_entities.len(), 3);
+        let left = leave_out(&mut ribbed, &helpers);
+        assert_eq!(left.records.len(), 2);
+        assert_eq!(left.folded.len(), 2);
+        let kept = ribbed
+            .sketch_entities
+            .iter()
+            .map(|entity| entity.id.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(kept, [entity_id("helper-line")]);
     }
 
     /// A stated text helper is not a curve, so a rib that picks the sketch
@@ -1587,9 +1676,9 @@ mod tests {
             features: vec![whole_sketch_rib(sketch())],
             ..Design::default()
         };
-        let (entities, relations) = leave_out(&mut design, &helpers);
-        assert_eq!(entities, [entity_id("note")]);
-        assert!(relations.is_empty());
+        let left = leave_out(&mut design, &helpers);
+        assert_eq!(left.records, [entity_id("note")]);
+        assert!(left.relations.is_empty());
         assert!(design.sketch_entities.is_empty());
     }
 
