@@ -91,7 +91,7 @@ fn base_body_tail_bytes(trailer: bool) -> Vec<u8> {
 fn base_body_head_values_survive_the_walk() {
     let bytes = base_body_stream(false);
     let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
-    let walk = walk_with_known(&bytes, &known);
+    let walk = walk_with_known(&bytes, &known, 17000);
     assert_eq!(walk.status, Status::End);
     assert_eq!(walk.base_bodies.len(), 1);
     let body = &walk.base_bodies[0];
@@ -107,7 +107,7 @@ fn base_body_head_values_survive_the_walk() {
 fn base_body_trailer_values_survive_the_walk() {
     let bytes = base_body_stream(true);
     let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
-    let walk = walk_with_known(&bytes, &known);
+    let walk = walk_with_known(&bytes, &known, 17000);
     assert_eq!(walk.status, Status::End);
     let body = &walk.base_bodies[0];
     assert_eq!(body.properties["BaseBodyTrailerText"], "");
@@ -119,7 +119,7 @@ fn base_body_trailer_values_survive_the_walk() {
 fn base_body_head_list_values_survive_the_walk() {
     let bytes = base_body_stream_with_values(false, &[17, 19]);
     let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
-    let walk = walk_with_known(&bytes, &known);
+    let walk = walk_with_known(&bytes, &known, 17000);
     assert_eq!(walk.status, Status::End);
     let body = &walk.base_bodies[0];
     assert_eq!(body.properties["BaseBodyHead_m"], "2");
@@ -132,7 +132,7 @@ fn a_complete_body_head_survives_an_incomplete_trailer() {
     let mut bytes = base_body_stream(true);
     bytes.truncate(bytes.len() - 2);
     let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
-    let walk = walk_with_known(&bytes, &known);
+    let walk = walk_with_known(&bytes, &known, 17000);
     assert!(matches!(walk.status, Status::Stop(_)));
     assert_eq!(walk.base_bodies.len(), 1);
     let body = &walk.base_bodies[0];
