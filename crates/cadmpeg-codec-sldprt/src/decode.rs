@@ -3246,6 +3246,7 @@ fn build_ir(
                 &read.nodes,
                 &histories,
                 &mut supplemental_config_lanes,
+                &lanes,
                 linear,
             )?,
         );

@@ -294,13 +294,15 @@ fn represented_sketch_features(
 }
 
 /// Binds the detached sketch objects of the supplemental lanes in `lanes`
-/// again under the part's linear tolerance `linear`, and returns the loss
+/// again under the part's linear tolerance `linear`, where the sketches that
+/// the lanes `beside` represent are represented too, and returns the loss
 /// notes of their sketch dimensions that form no relation instance.
 pub(crate) fn bind_unresolved_detached_sketch_objects(
     ctx: &DecodeContext<'_>,
     nodes: &[Node],
     histories: &[crate::records::FeatureHistory],
     lanes: &mut [FeatureInputLane],
+    beside: &[FeatureInputLane],
     linear: PositiveLength,
 ) -> Result<Vec<LossNote>, cadmpeg_core::CodecError> {
     let unresolved = nodes
@@ -308,7 +310,7 @@ pub(crate) fn bind_unresolved_detached_sketch_objects(
         .filter(|node| node.is_unbound_sketch())
         .map(|node| node.native_ref.as_str())
         .collect::<HashSet<_>>();
-    let mut represented = HashSet::new();
+    let mut represented = represented_sketch_features(histories, beside);
     for feature in histories
         .iter()
         .flat_map(|history| &history.features)
@@ -371,9 +373,6 @@ pub(super) fn bind_detached_legacy_sketch_objects(
         Ok(starts)
     };
     let mut starts = runs(&markers)?;
-    if starts.is_empty() {
-        return Ok(());
-    }
 
     let mut owners = histories
         .iter()

@@ -1833,16 +1833,49 @@ pub(crate) fn coplanar_plane_frames(
     normal_distance.abs() <= EPS_HOLE_POSITION * scale
 }
 
+/// The one support frame that the objects of each sketch feature state.
+pub(super) struct SketchFeatureFrames {
+    /// The frames over all lanes.
+    pub(super) all: HashMap<String, SupportFrame>,
+    /// The frames over the lanes that are not supplemental config-object
+    /// lanes.
+    pub(super) main: HashMap<String, SupportFrame>,
+}
+
 pub(super) fn sketch_feature_frames_with_cache(
     context: super::lane_cache::CachedLaneContext<'_, '_>,
     nodes: &[Node],
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
-) -> HashMap<String, SupportFrame> {
+) -> SketchFeatureFrames {
+    fn admit(
+        candidates: &mut HashMap<String, Option<SupportFrame>>,
+        feature: &str,
+        frame: SupportFrame,
+    ) {
+        if let Some(candidate) = candidates.get_mut(feature) {
+            if candidate.as_ref().is_some_and(|current| {
+                reference_plane_frame_key(&current.frame) != reference_plane_frame_key(&frame.frame)
+            }) {
+                *candidate = None;
+            }
+        } else {
+            candidates.insert(feature.to_owned(), Some(frame));
+        }
+    }
+    fn unique(candidates: HashMap<String, Option<SupportFrame>>) -> HashMap<String, SupportFrame> {
+        candidates
+            .into_iter()
+            .filter_map(|(feature, frame)| Some((feature, frame?)))
+            .collect()
+    }
+
     let cache = context.cache;
     let shared_plane_frames = context.plane_frames;
     let mut candidates = HashMap::<String, Option<SupportFrame>>::new();
+    let mut main_candidates = HashMap::<String, Option<SupportFrame>>::new();
     for lane in lanes {
+        let main = !super::assembly::is_supplemental_config_lane(lane);
         let cached = cache.and_then(|cache| cache.get(lane));
         let owned_ranges;
         let ranges = if let Some(cached) = cached {
@@ -1885,25 +1918,16 @@ pub(super) fn sketch_feature_frames_with_cache(
             ) else {
                 continue;
             };
-            if let Some(candidate) = candidates.get_mut(feature.id.as_str()) {
-                if candidate.as_ref().is_some_and(|current| {
-                    reference_plane_frame_key(&current.frame)
-                        != reference_plane_frame_key(&frame.frame)
-                }) {
-                    *candidate = None;
-                }
-            } else {
-                candidates.insert(feature.id.clone(), Some(frame));
+            if main {
+                admit(&mut main_candidates, feature.id.as_str(), frame);
             }
+            admit(&mut candidates, feature.id.as_str(), frame);
         }
     }
-    let mut unique = HashMap::new();
-    for (feature, frame) in candidates {
-        if let Some(frame) = frame {
-            unique.insert(feature, frame);
-        }
+    SketchFeatureFrames {
+        all: unique(candidates),
+        main: unique(main_candidates),
     }
-    unique
 }
 
 #[cfg(test)]

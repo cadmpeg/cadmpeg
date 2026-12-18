@@ -1682,7 +1682,10 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             .collect::<HashMap<_, _>>();
         &owned_shared_frames
     };
-    let feature_frames = super::holes::sketch_feature_frames_with_cache(
+    let super::holes::SketchFeatureFrames {
+        all: feature_frames,
+        main: main_lane_frames,
+    } = super::holes::sketch_feature_frames_with_cache(
         super::lane_cache::CachedLaneContext {
             plane_frames: Some(resolved_plane_frames),
             ..cached_context
@@ -1864,9 +1867,9 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 continue;
             };
             // A sketch in the configuration objects takes the one frame that
-            // the objects of its feature in the other lanes state.
+            // the objects of its feature in the `ResolvedFeatures` lanes state.
             let main_lane_support = is_supplemental_config_lane(lane)
-                .then(|| feature_frames.get(native_feature.id.as_str()).copied())
+                .then(|| main_lane_frames.get(native_feature.id.as_str()).copied())
                 .flatten();
             let support = if let Some(support) = main_lane_support {
                 Some(support)

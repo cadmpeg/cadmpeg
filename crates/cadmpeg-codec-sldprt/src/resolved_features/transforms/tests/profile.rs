@@ -1043,8 +1043,11 @@ fn component_frame_record() -> Vec<u8> {
     record
 }
 
-#[test]
-fn a_configuration_object_sketch_takes_the_frame_of_its_main_lane_object() {
+/// The normal of the configuration-object sketch of `Sketch1`. The main
+/// lane places the sketch on a plane with normal `-Y`. The configuration
+/// lane holds a Front plane record and, where `config_named`, an object-name
+/// record of `Sketch1` too.
+fn configuration_object_sketch_normal(config_named: bool) -> Vector3 {
     const MAIN: &str = "sldprt:feature-input:resolved-features#1";
     const CONFIG: &str = "sldprt:feature-input:config-objects#1";
     let native_feature = |id: &str, source: u32, name: &str, xml_tag: &str| NativeFeature {
@@ -1177,7 +1180,11 @@ fn a_configuration_object_sketch_takes_the_frame_of_its_main_lane_object() {
     let config = lane(
         CONFIG,
         config_payload,
-        Vec::new(),
+        if config_named {
+            vec![name(CONFIG, 0, 150, "Sketch1", 7)]
+        } else {
+            Vec::new()
+        },
         vec![
             point("corner-0", 0, 200, [0.010, 0.011]),
             point("corner-1", 1, 201, [0.020, 0.010]),
@@ -1219,5 +1226,21 @@ fn a_configuration_object_sketch_takes_the_frame_of_its_main_lane_object() {
         .find(|sketch| sketch.native_ref.as_deref() == Some(CONFIG))
         .and_then(Sketch::resolved_placement)
         .expect("the configuration-object sketch is placed");
-    assert_eq!(placed.1.get(), Vector3::new(0.0, -1.0, 0.0));
+    placed.1.get()
+}
+
+#[test]
+fn a_configuration_object_sketch_takes_the_frame_of_its_main_lane_object() {
+    assert_eq!(
+        configuration_object_sketch_normal(false),
+        Vector3::new(0.0, -1.0, 0.0)
+    );
+}
+
+#[test]
+fn a_named_configuration_object_sketch_takes_the_frame_of_its_main_lane_object() {
+    assert_eq!(
+        configuration_object_sketch_normal(true),
+        Vector3::new(0.0, -1.0, 0.0)
+    );
 }
