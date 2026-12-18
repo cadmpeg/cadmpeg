@@ -221,13 +221,7 @@ impl<'a> Walk<'a> {
             self.native.insert(Self::field(path).to_owned());
         }
         let options = value.get("native_options").and_then(Value::as_object);
-        let copies_bodies = value
-            .pointer("/seeds/kind")
-            .is_some_and(|kind| kind == "bodies");
         for name in options.into_iter().flat_map(Map::keys) {
-            if copies_bodies && name == "f3d:compute_option" {
-                continue;
-            }
             self.native.insert(name.clone());
         }
     }

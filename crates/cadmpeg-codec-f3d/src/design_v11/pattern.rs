@@ -270,6 +270,7 @@ pub(super) fn rectangular(
     }
     let mut seeds = seeds(source);
     let mut instances = Vec::new();
+    let mut source_settings = NativeOptions::new();
     match stored.distribution() {
         Some(distribution) => {
             let kind = match &seeds {
@@ -301,6 +302,12 @@ pub(super) fn rectangular(
                         "the stored Compute option is Optimized, and the pattern is read as the Adjust method",
                     );
                 }
+                (PatternSeeds::Bodies { .. }, _) => {
+                    source_settings.insert(
+                        cadmpeg_ir::codec_name!("f3d:compute_option"),
+                        NativeOption::Integer(Dimension::Literal(i64::from(option))),
+                    );
+                }
                 _ => {
                     native_options.insert(
                         cadmpeg_ir::codec_name!("f3d:compute_option"),
@@ -320,7 +327,11 @@ pub(super) fn rectangular(
         }
         None => source.unstated("the sides of the runs"),
     }
-    Some(pattern(seeds, layout, instances, native_options))
+    let mut operation = pattern(seeds, layout, instances, native_options);
+    if let FeatureOperation::Pattern(pattern) = &mut operation {
+        pattern.source_settings = source_settings;
+    }
+    Some(operation)
 }
 
 /// The instance that a stored key suppresses: an odd position of a symmetric

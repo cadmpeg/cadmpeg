@@ -701,17 +701,19 @@ fn face_and_body_seed_groups_name_their_operand_records() {
         let FeatureOperation::Pattern(pattern) = &stated.operation else {
             panic!("typed pattern");
         };
-        assert_eq!(
-            pattern.native_options[&cadmpeg_ir::codec_name!("f3d:compute_option")],
-            NativeOption::Integer(Dimension::Literal(2))
-        );
+        let option = cadmpeg_ir::codec_name!("f3d:compute_option");
+        let stored = NativeOption::Integer(Dimension::Literal(2));
         match &pattern.seeds {
             PatternSeeds::Faces(faces) => {
                 assert_eq!(names(faces), [101, 102]);
+                assert_eq!(pattern.native_options[&option], stored);
+                assert!(!pattern.source_settings.contains_key(&option));
                 assert!(stated.native("f3d:compute_option"));
             }
             PatternSeeds::Bodies { bodies, join } => {
                 assert_eq!(*join, None);
+                assert_eq!(pattern.source_settings[&option], stored);
+                assert!(!pattern.native_options.contains_key(&option));
                 assert!(!stated.native("f3d:compute_option"));
                 assert_eq!(names(bodies), [101, 102]);
             }
