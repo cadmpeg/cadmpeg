@@ -305,7 +305,7 @@ fn type_scalars_from_archive(
     };
     let Some(mut walk) =
         crate::carchive::walk_configuration(ctx, &map, resolved, Some(version), &lane.names)?
-            .filter(|walk| confirmed || walk.status == crate::carchive::Status::End)
+            .filter(|walk| keep_archive_walk(confirmed, &walk.status))
     else {
         return Ok((
             Vec::new(),
@@ -345,6 +345,7 @@ fn type_scalars_from_archive(
     let marks = std::mem::take(&mut walk.marks);
     let patterns = std::mem::take(&mut walk.pattern_seeds);
     exact.insert_planes(&lane.id, std::mem::take(&mut walk.sketch_planes));
+    exact.insert_hole_scopes(&lane.id, std::mem::take(&mut walk.hole_scopes));
     exact.insert_face_details(
         &lane.id,
         std::mem::take(&mut walk.face_refs),
@@ -359,6 +360,10 @@ fn type_scalars_from_archive(
         scalar.archive_object_id = object_ids.get(&scalar.offset).copied();
     }
     if let Some(stopped) = walk.stop_description() {
+        let mut marks = marks;
+        if let Some(site) = walk.stop_site.as_ref() {
+            empty_unfinished_marks(&mut marks, site.at);
+        }
         losses.push(SldprtLossCode::FeatureInputArchiveWalkStopped.note(format!(
             "the archive walk of {config_name} stopped before the end of the stream, so its \
              scalars keep no parameter class: it stopped in {section} on {stopped}"
@@ -370,6 +375,15 @@ fn type_scalars_from_archive(
         scalar.archive_class = classes.get(&scalar.offset).copied();
     }
     Ok((marks, configuration, patterns, bodies, allowances, tails))
+}
+
+/// Empty the extents of the mark records read at or after `stopped_at`, the
+/// object a walk stopped in: the walk did not finish that object, so its mark
+/// records state no edge references.
+fn empty_unfinished_marks(marks: &mut [crate::carchive::reader::MarkOwner], stopped_at: usize) {
+    for mark in marks.iter_mut().filter(|mark| mark.at >= stopped_at) {
+        mark.end = mark.at;
+    }
 }
 
 /// The `Config-N` name a `Config-N-ResolvedFeatures` section belongs to.
@@ -543,3 +557,8 @@ fn legacy_sketch_object_stream(payload: &[u8]) -> Result<bool, cadmpeg_core::Cod
 
 #[cfg(test)]
 mod assembly_tests;
+
+fn keep_archive_walk(confirmed: bool, status: &crate::carchive::Status) -> bool {
+    use crate::carchive::{reader::Stop, Status};
+    confirmed || matches!(status, Status::End | Status::Stop(Stop::DepthLimit))
+}
