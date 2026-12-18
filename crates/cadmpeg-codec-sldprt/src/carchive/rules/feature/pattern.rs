@@ -83,7 +83,7 @@ pub(super) fn pattern_field_start(r: &Reader<'_>, class: &str) -> Option<usize> 
         return None;
     }
     let from = r.p;
-    let to = from.saturating_add(PATTERN_FIELDS_REACH).min(r.len());
+    let to = from.checked_add(PATTERN_FIELDS_REACH)?.min(r.len());
     for q in from..to {
         if pattern_field_object_at(r, q, class) {
             return Some(q);
