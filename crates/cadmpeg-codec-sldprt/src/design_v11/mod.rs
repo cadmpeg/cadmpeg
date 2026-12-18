@@ -191,8 +191,8 @@ fn sketch_helper_left_out_note(left: &sketch::LeftOut) -> Option<LossNote> {
         "{} helper {record} the design with the value {stated}: a point record whose place no \
          point and no curve of its sketch states, whether it is of point type 2, 6, 8 or 19, of \
          selector 0 and point type 0, or of a selector that has bit 0 set; a line, arc or circle \
-         record of selector 1, 5, 8 or 13; a text record; or a curve handle whose slot selects \
-         a record that its sketch's curve list does not hold. No profile loop, feature or name \
+         record of selector 1, 5, 8 or 13; a text record; or a curve handle whose slot holds no \
+         curve record. No profile loop, feature or name \
          and no relation with a value names {them}, and no relation without a value names \
          {them} together with an entity that stays. The {} {relation} without a value that \
          {names} only records that left {leave} with {them}: {}",

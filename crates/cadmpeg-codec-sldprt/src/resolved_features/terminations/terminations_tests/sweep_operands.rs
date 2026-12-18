@@ -440,6 +440,9 @@ fn a_stated_section_reference_word_states_no_loss() {
 fn a_declared_section_is_preferred_over_a_classless_candidate_and_charges_it() {
     let mut input = input(false, false, false);
     identified_reference(&mut input.lane.native_payload, 800, 21, 0x1f);
+    // The class token of the candidate, which no compact child prefix carries:
+    // the record of the candidate states the source.
+    input.lane.native_payload[800..802].copy_from_slice(&0x80e1u16.to_le_bytes());
     let notes = enrich_history_sweep_profiles(
         std::slice::from_mut(&mut input.history),
         std::slice::from_ref(&input.lane),
@@ -457,6 +460,28 @@ fn a_declared_section_is_preferred_over_a_classless_candidate_and_charges_it() {
         .iter()
         .any(|note| note.code
             == crate::loss::SldprtLossCode::FeatureSweepSectionSourceAssumed.kind()));
+}
+
+/// A sweep object that declares a component profile and stores a compact child
+/// prefix at another offset: that form states no source, so no section
+/// candidate stands beside the declaration and the sweep charges no choice.
+#[test]
+fn a_declared_section_beside_a_compact_child_prefix_charges_no_choice() {
+    let mut input = input(false, false, false);
+    input.lane.native_payload[1006..1016].copy_from_slice(&[0x2b, 0x80, 2, 0, 0, 0, 0, 0, 0, 0]);
+    let notes = enrich_history_sweep_profiles(
+        std::slice::from_mut(&mut input.history),
+        std::slice::from_ref(&input.lane),
+    );
+    assert_eq!(
+        input.history.features[2]
+            .properties
+            .get("Profile")
+            .map(String::as_str),
+        Some("section")
+    );
+    assert!(!notes.iter().any(|note| note.code
+        == crate::loss::SldprtLossCode::FeatureSweepSectionDeclarationPreferred.kind()));
 }
 
 /// The same declaration where no classless candidate stands: the cross-section

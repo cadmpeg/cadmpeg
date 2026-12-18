@@ -1236,8 +1236,9 @@ pub(crate) fn enrich_history_sweep_profiles(
             }
             // A declared class states the section of its object. The forms that
             // state no class are read only where no declaration states a
-            // prefix, so a second candidate cannot withdraw a stated section:
-            // a candidate at another offset charges that choice.
+            // prefix, so a second candidate cannot withdraw a stated section: a
+            // candidate whose record states a source at another offset charges
+            // that choice.
             let candidates = classless_section_candidates(&lane.native_payload[..end], start, end);
             let mut preferred = false;
             for candidate in &candidates {
@@ -1249,7 +1250,7 @@ pub(crate) fn enrich_history_sweep_profiles(
                             identified.insert(feature_id.clone());
                         }
                     }
-                } else if !declared.contains(&candidate.section) {
+                } else if candidate.source.is_some() && !declared.contains(&candidate.section) {
                     preferred = true;
                 }
             }
@@ -1339,17 +1340,17 @@ struct SectionCandidate {
     /// The offset of its ten-byte child prefix.
     section: usize,
     /// The source ID the record states, and whether its reference word holds a
-    /// feature identifier.
+    /// feature identifier; `None` where the form states no source.
     source: Option<(u32, bool)>,
 }
 
 /// The pre-contact cross-section candidates of a sweep object that state no
 /// class, in byte order: the compact forms, and the bare child prefix of the
-/// feature-identifier form before the wire contact body.
+/// feature-identifier form before the wire contact body. Only the bare prefix
+/// and a compact form whose record reads state a source.
 fn classless_section_candidates(payload: &[u8], start: usize, end: usize) -> Vec<SectionCandidate> {
     let mut candidates = Vec::new();
     if let Some(scan_end) = end.checked_sub(16) {
-        let scan_end = scan_end.min(payload.len());
         for offset in start..scan_end {
             if compact_general_curve_ref_at(payload, offset) {
                 candidates.push(SectionCandidate {
@@ -1367,10 +1368,8 @@ fn classless_section_candidates(payload: &[u8], start: usize, end: usize) -> Vec
             }
         }
     }
-    let section_end = super::sweeps::read::first_wire_contact_body(payload, start, end)
-        .unwrap_or(end)
-        .min(end)
-        .min(payload.len());
+    let section_end =
+        super::sweeps::read::first_wire_contact_body(payload, start, end).unwrap_or(end);
     for offset in start..section_end {
         if compact_child_prefix_at(payload, offset) {
             continue;

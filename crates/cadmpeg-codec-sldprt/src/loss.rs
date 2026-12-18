@@ -166,9 +166,9 @@ pub(crate) enum SldprtLossCode {
     /// wrote into the part, which is not read.
     HistorySummaryIgnored,
     /// A sketch line, circle, or arc handle keeps its marker role because no
-    /// geometry was admitted for it, although its slot selects a record of its
-    /// sketch's curve list. A handle whose slot selects no listed record states
-    /// no curve and is a helper instead.
+    /// geometry was admitted for it, although a curve record stands at its
+    /// slot. A handle whose slot holds no curve record states no curve and is a
+    /// helper instead.
     SketchHandleUnresolved,
     /// A sketch has no decoded placement frame.
     SketchPlacementUnread,
