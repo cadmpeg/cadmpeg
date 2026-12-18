@@ -13,6 +13,7 @@ use crate::layout::fillet_set_compact_constant as compact;
 use crate::layout::fillet_set_constant as constant;
 use crate::layout::fillet_set_short_constant as short;
 use crate::layout::fillet_set_variable as variable;
+use crate::layout::fillet_set_weighted_offsets as weighted;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::records::feature::fillet_set::{
     DesignFilletMidpointOwners, DesignFilletSet, DesignFilletSetLaw, DesignFilletSetList,
@@ -115,7 +116,9 @@ pub(super) fn fillet_set_list(
             parameter_owners,
         )?;
         if set.group_record_index != group_record_index
-            || (compatibility == 1) != matches!(set.law, DesignFilletSetLaw::Asymmetric { .. })
+            || (compatibility == 1)
+                != (matches!(set.law, DesignFilletSetLaw::Asymmetric { .. })
+                    && set.tangency_weight_owner_record_index.is_none())
         {
             return None;
         }
@@ -436,9 +439,13 @@ fn extended_set(
     let window = bytes.get(start..window_end)?;
     let len = next_indexed_record_offset(window, INDEXED_HEADER_LEN)?;
     let frame = window.get(..len)?;
-    let (group_record_index, law, weight) = match frame.len() {
-        asymmetric::LEN => asymmetric_set(frame)?,
-        variable::LEN => variable_set(frame)?,
+    let ((group_record_index, law, weight), tangent_chain) = match frame.len() {
+        asymmetric::LEN => (asymmetric_set(frame)?, None),
+        weighted::LEN => {
+            let (set, tangent_chain) = weighted_offsets_set(frame)?;
+            (set, Some(tangent_chain))
+        }
+        variable::LEN => (variable_set(frame)?, None),
         _ => return None,
     };
     let mut named = std::collections::HashSet::new();
@@ -458,12 +465,12 @@ fn extended_set(
         group_record_index,
         law,
         tangency_weight_owner_record_index: weight,
-        tangent_chain: None,
+        tangent_chain,
         curvature_continuity: None,
     })
 }
 
-fn asymmetric_set(frame: &[u8]) -> Option<(u32, DesignFilletSetLaw, Option<u32>)> {
+fn asymmetric_set(frame: &[u8]) -> Option<SetFields> {
     use asymmetric as layout;
     let zero_runs = [
         (layout::ZERO_RUN_10_AT_11, layout::FORM_MARKER),
@@ -493,12 +500,66 @@ fn asymmetric_set(frame: &[u8]) -> Option<(u32, DesignFilletSetLaw, Option<u32>)
                 frame,
                 layout::OFFSET_TWO_OWNER_REFERENCE,
             )?,
+            reversed: false,
         },
         None,
     ))
 }
 
-fn variable_set(frame: &[u8]) -> Option<(u32, DesignFilletSetLaw, Option<u32>)> {
+/// Edge group record, law and tangency weight owner record of a fillet set.
+type SetFields = (u32, DesignFilletSetLaw, Option<u32>);
+
+fn weighted_offsets_set(frame: &[u8]) -> Option<(SetFields, bool)> {
+    use weighted as layout;
+    let zero_runs = [
+        (layout::ZERO_RUN_10_AT_11, layout::FORM_MARKER),
+        (layout::ZERO_RUN_3_AT_23, layout::FLAG),
+        (layout::ZERO_RUN_2_AT_27, layout::EDGE_GROUP_REFERENCE),
+        (layout::ZERO_RUN_1_AT_40, layout::OFFSET_ONE_OWNER_REFERENCE),
+        (
+            layout::ZERO_RUN_29_AT_63,
+            layout::TANGENCY_WEIGHT_OWNER_REFERENCE,
+        ),
+        (layout::ZERO_RUN_4_AT_103, layout::LEN),
+    ];
+    if frame.get(layout::FORM_MARKER) != Some(&layout::FORM_MARKER_VALUE)
+        || !zero_runs
+            .iter()
+            .all(|&(start, end)| frame[start..end].iter().all(|&byte| byte == 0))
+    {
+        return None;
+    }
+    let tangent_chain = match frame.get(layout::FLAG)? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let set = (
+        marked_record_reference(frame, layout::EDGE_GROUP_REFERENCE)?,
+        DesignFilletSetLaw::Asymmetric {
+            offset_one_owner_record_index: marked_record_reference(
+                frame,
+                layout::OFFSET_ONE_OWNER_REFERENCE,
+            )?,
+            offset_two_owner_record_index: marked_record_reference(
+                frame,
+                layout::OFFSET_TWO_OWNER_REFERENCE,
+            )?,
+            reversed: match frame.get(layout::DISTANCE_REVERSAL)? {
+                0 => false,
+                1 => true,
+                _ => return None,
+            },
+        },
+        Some(marked_record_reference(
+            frame,
+            layout::TANGENCY_WEIGHT_OWNER_REFERENCE,
+        )?),
+    );
+    Some((set, tangent_chain))
+}
+
+fn variable_set(frame: &[u8]) -> Option<SetFields> {
     use variable as layout;
     let zero_runs = [
         (layout::ZERO_RUN_18_AT_11, layout::EDGE_GROUP_REFERENCE),
@@ -602,6 +663,7 @@ pub(crate) fn fillet_set_matches_radius_group(
             DesignFilletSetLaw::Asymmetric {
                 offset_one_owner_record_index,
                 offset_two_owner_record_index,
+                reversed: _,
             },
             DesignFilletRadiusLaw::Asymmetric {
                 offset_one_parameter_record_index,

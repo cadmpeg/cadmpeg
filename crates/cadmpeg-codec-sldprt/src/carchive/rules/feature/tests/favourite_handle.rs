@@ -313,3 +313,19 @@ fn a_favourite_handle_of_swversion_20000_is_followed_by_four_zero_bytes_before_a
         Ok(flag_end + 54)
     );
 }
+
+#[test]
+fn a_favourite_handle_with_a_zero_flag_ends_up_to_four_bytes_before_the_next_object() {
+    let axis = [
+        &[0xff, 0xff, 1, 0, 15, 0][..],
+        b"moTempAxisRef_w".as_slice(),
+    ]
+    .concat();
+    for gap in 1..=4 {
+        let mut bytes = favourite_handle_with_flag(0);
+        let flag_end = bytes.len();
+        bytes.extend(vec![0; gap]);
+        bytes.extend(&axis);
+        assert_eq!(favourite_handle_end(&bytes), Ok(flag_end + gap), "{gap}");
+    }
+}

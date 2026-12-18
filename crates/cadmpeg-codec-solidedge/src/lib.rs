@@ -35,6 +35,7 @@ mod proxy;
 mod psm;
 mod reference_planes;
 mod settings;
+mod sheet_metal;
 mod sketches;
 mod sp_curve;
 mod sweeps;
