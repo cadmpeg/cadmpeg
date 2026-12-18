@@ -46,6 +46,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureStorageUnread,
     FeatureTypeRelationUnread,
     FeatureNavigatorAbsent,
+    FeatureNavigatorTailUnread,
     FeatureOperandsPending,
     FeatureKindUnknown,
     FeatureRollbackUnread,
@@ -222,6 +223,10 @@ impl SolidEdgeLossCode {
             Self::FeatureNavigatorAbsent => {
                 ("feature.navigator-absent", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::FeatureNavigatorTailUnread => (
+                "feature.navigator-tail-unread",
+                LossTaxonomy::RecordNotTyped,
+            ),
             Self::FeatureOperandsPending => {
                 ("feature.operands-pending", LossTaxonomy::RecordNotTyped)
             }
