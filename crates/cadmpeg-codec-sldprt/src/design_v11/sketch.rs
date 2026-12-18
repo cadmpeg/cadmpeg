@@ -4,7 +4,8 @@
 //! A sketch feature whose sketch the decoder typed names a sketch record that
 //! holds its entities and relations. The plane is a construction: one
 //! `Coincident` input on the built-in plane the sketch's profile names where
-//! that plane precedes the sketch and the stored frame lies in it, else the
+//! that plane precedes the sketch and the stored frame lies in it with the
+//! plane's normal sense, else the
 //! `Unread` input of §5.9, with the stored frame as its value. A point record
 //! that several curves name is one point entity with a role for each, so a
 //! coincidence of two of its ends is that entity's. An entity is
