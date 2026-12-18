@@ -212,6 +212,22 @@ fn complete_compact_operation_trailer(payload: &[u8], trailer: usize) -> bool {
         })
 }
 
+/// A compact continuation whose continuation word is zero: the reference
+/// carries no upper bound and the family word states the operation.
+fn zero_continuation_compact_trailer(payload: &[u8], trailer: usize) -> bool {
+    payload
+        .get(trailer..trailer + compact_tr::LEN)
+        .is_some_and(|frame| {
+            View::u16_le_at(frame, compact_tr::CONTINUATION_WORD) == Some(0)
+                && View::u16_le_at(frame, compact_tr::MARKER) == Some(1)
+                && View::u16_le_at(frame, compact_tr::REFERENCE)
+                    .is_some_and(|reference| reference != 0)
+                && frame[compact_tr::ZERO_AFTER_REFERENCE..compact_tr::FINAL_TOKEN] == [0; 12]
+                && View::u16_le_at(frame, compact_tr::FINAL_TOKEN).is_some_and(|token| token != 0)
+                && frame[compact_tr::ZERO_TAIL..compact_tr::LEN] == [0; 4]
+        })
+}
+
 fn boundary_operation_trailer(payload: &[u8], name_offset: usize, trailer: usize) -> bool {
     let Some(name_token) = payload.get(name_offset..name_offset + 2) else {
         return false;
@@ -299,14 +315,10 @@ fn inline_operation_fields(
                         && suffix[8..12] != [0; 4]
                         && suffix[12..22] == [0; 10]
                         && suffix[22..24] != [0, 0])
-                    || (suffix[..4] == [0, 0, 1, 0]
-                        && suffix[4..8] != [0; 4]
-                        && suffix[8..18] == [0; 10]
-                        && suffix[18..20] != [0, 0]
-                        && suffix[20..24] == [0; 4])
             });
     let terminated = terminated
         || (include_compact && complete_compact_operation_trailer(&lane.native_payload, trailer))
+        || zero_continuation_compact_trailer(&lane.native_payload, trailer)
         || complete_long_zero_operation_trailer(&lane.native_payload, trailer)
         || boundary_operation_trailer(&lane.native_payload, name_offset, trailer);
     if bytes[sparse_tr::ZERO_HEADER..sparse_tr::FAMILY] != [0; 4]
