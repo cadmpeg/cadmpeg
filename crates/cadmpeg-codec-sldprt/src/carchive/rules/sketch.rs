@@ -6519,6 +6519,10 @@ const TEMP_AXIS_PAIR_LEN: usize = 8;
 /// The zero bytes between a temporary axis's stream address and its point.
 const TEMP_AXIS_ADDRESS_ZEROS: usize = 16;
 
+/// The most zero bytes between a temporary axis's values and the next
+/// object, where no name follows the values.
+const TEMP_AXIS_UNNAMED_ZEROS: usize = 64;
+
 /// `moTempAxisRef_w` (`tempaxis`).
 pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
     let e = r.ptr(None)?;
@@ -6596,8 +6600,19 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
             tempaxis_tail(r, "temp axis -1 b")?;
         }
     }
-    let ax = f64s(r, 7)?;
     let z = if ver_or(r, 99999) < 15000 { 7 } else { 59 };
+    let values_end = r.p + 8 * 7;
+    if !r.eq(values_end + z, &FFFEFF) {
+        if let Some(run) = (0..=TEMP_AXIS_UNNAMED_ZEROS)
+            .find(|&run| r.zeros(values_end, run) && objat(r, values_end + run))
+        {
+            // No name: zero bytes, then the next object.
+            let ax = f64s(r, 7)?;
+            r.skip(run);
+            return Ok(V::List(vec![V::from(e), ax]));
+        }
+    }
+    let ax = f64s(r, 7)?;
     r.expect_zeros(z, &format!("temp axis {z} zero"))?;
     let nm = r.cstring()?;
     Ok(V::List(vec![V::from(e), ax, V::Str(nm)]))

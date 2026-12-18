@@ -4,7 +4,8 @@
 //! A sketch feature whose sketch the decoder typed names a sketch record that
 //! holds its entities and relations. The plane is a construction: one
 //! `Coincident` input on the built-in plane the sketch's profile names where
-//! that plane precedes the sketch and the stored frame lies in it, else the
+//! that plane precedes the sketch and the stored frame lies in it with the
+//! plane's normal sense, else the
 //! `Unread` input of §5.9, with the stored frame as its value. A point record
 //! that several curves name is one point entity with a role for each, so a
 //! coincidence of two of its ends is that entity's. An entity is
@@ -1386,7 +1387,7 @@ fn placement(
 }
 
 /// Whether `frame`'s plane is the principal plane `entity`: its normal is the
-/// plane's axis, either way, and its origin lies on it.
+/// plane's axis, in the axis's sense, and its origin lies on it.
 fn in_principal_plane(frame: &FrameValue, entity: PrincipalEntity) -> bool {
     let axis = match entity {
         PrincipalEntity::XyPlane => 2,
@@ -1401,7 +1402,7 @@ fn in_principal_plane(frame: &FrameValue, entity: PrincipalEntity) -> bool {
     let scale = origin
         .iter()
         .fold(1.0_f64, |scale, value| scale.max(value.abs()));
-    (normal[axis].abs() - 1.0).abs() <= EPS_SKETCH_INCIDENCE
+    (normal[axis] - 1.0).abs() <= EPS_SKETCH_INCIDENCE
         && origin[axis].abs() <= EPS_SKETCH_INCIDENCE * scale
 }
 
@@ -1822,6 +1823,31 @@ mod tests {
     use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
+
+    #[test]
+    fn a_frame_whose_normal_opposes_a_principal_plane_is_not_on_that_plane() {
+        use cadmpeg_ir::design::selection::PrincipalEntity;
+        use cadmpeg_ir::math::{Point3, Vector3};
+
+        let frame = |normal: Vector3, u_axis: Vector3| {
+            super::curves::frame(
+                crate::design_read::sketches::SketchPlacement::try_resolved(
+                    Point3::new(0.0, 0.0, 0.0),
+                    normal,
+                    u_axis,
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        };
+        let front = frame(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+        let reversed = frame(Vector3::new(0.0, 0.0, -1.0), Vector3::new(-1.0, 0.0, 0.0));
+        assert!(super::in_principal_plane(&front, PrincipalEntity::XyPlane));
+        assert!(!super::in_principal_plane(
+            &reversed,
+            PrincipalEntity::XyPlane
+        ));
+    }
 
     #[test]
     fn block_entities_keep_translation_rotation_scale_and_native_refusals() {

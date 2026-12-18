@@ -117,7 +117,8 @@ fn tilted(tilt: f64) -> Frame {
 }
 
 /// On the Right frame and its translates along `X`, on the reversed frame
-/// `N=-X, U=+Z` with its origin on the `X` axis, on frames `N=+Y, U=-X` with
+/// `N=-X, U=+Z` with its origin on the `X` axis, on the reversed Front frame
+/// `N=-Z, U=-X` with its origin on the `Z` axis, on frames `N=+Y, U=-X` with
 /// their origin on the `Y` axis (the origin itself included), and on the
 /// translates of the Top frame along `Y` with `U=+X`, the pair `(a, b)` is the
 /// local sketch coordinate: on Right it is the model point `(0, b, -a)`.
@@ -151,6 +152,14 @@ fn local_pair_frame_families_read_markers_as_sketch_coordinates() {
         (
             frame((-3.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
             (-3.0, 20.0, 10.0),
+        ),
+        (
+            frame((0.0, 0.0, 0.0), (0.0, 0.0, -1.0), (-1.0, 0.0, 0.0)),
+            (-10.0, 20.0, 0.0),
+        ),
+        (
+            frame((0.0, 0.0, 4.0), (0.0, 0.0, -1.0), (-1.0, 0.0, 0.0)),
+            (-10.0, 20.0, 4.0),
         ),
     ] {
         let transform = frame.transform(MARKER_SKETCH);
@@ -196,10 +205,6 @@ fn other_axis_parallel_support_frames_keep_the_model_component_reading() {
         (
             frame((3.0, 5.0, 0.0), (0.0, 1.0, 0.0), (1.0, 0.0, 0.0)),
             (10.0, 5.0, 20.0),
-        ),
-        (
-            frame((0.0, 0.0, 4.0), (0.0, 0.0, -1.0), (-1.0, 0.0, 0.0)),
-            (10.0, 20.0, 4.0),
         ),
         (
             frame((0.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 0.0, -1.0)),

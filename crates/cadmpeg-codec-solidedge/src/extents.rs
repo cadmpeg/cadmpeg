@@ -100,8 +100,8 @@ fn shape(function: &str) -> Option<Shape> {
 
 /// The sketch a feature owns: its identifier, frame, the model-space end
 /// points of its lines and its circular curves, in millimetres.
-struct Profile {
-    id: SketchId,
+pub(crate) struct Profile {
+    pub(crate) id: SketchId,
     frame: FrameValue,
     points: Vec<Vector3>,
     arcs: Vec<ModelArc>,
@@ -509,7 +509,7 @@ pub(crate) fn model_point(frame: &FrameValue, u: f64, v: f64) -> Vector3 {
 }
 
 /// The sketch with sample points of its curves.
-fn profile_of(ir: &CadIr, id: &SketchId) -> Option<Profile> {
+pub(crate) fn profile_of(ir: &CadIr, id: &SketchId) -> Option<Profile> {
     let sketch = ir.design.sketches.iter().find(|s| &s.id == id)?;
     let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
         return None;
