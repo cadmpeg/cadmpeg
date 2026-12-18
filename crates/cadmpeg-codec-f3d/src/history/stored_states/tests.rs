@@ -801,3 +801,582 @@ fn segment_parallel_stored_states_matches_serial_with_live_patch_and_fallback() 
     assert_eq!(parallel, serial);
     assert_eq!(constrained, serial);
 }
+
+#[test]
+fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
+    use crate::design_v11::states::steps::{Current, Source, StepStop, Stepper, Steps};
+
+    struct StopAt(usize);
+    impl StepStop for StopAt {
+        fn stops(&mut self, _: &cadmpeg_ir::design::evaluation::StateDelta, _: &Source) -> bool {
+            if self.0 == 0 {
+                return true;
+            }
+            self.0 -= 1;
+            false
+        }
+    }
+
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 40,
+        bodies: 40,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+    let bytes = scale.history_smbh();
+    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
+    let wants_desc: Vec<Want> = wanted.iter().rev().cloned().collect();
+    let mut targets: Vec<Option<Want>> = wants_desc.iter().cloned().map(Some).collect();
+    if let Some(repeated) = wants_desc.get(3).cloned() {
+        targets.push(Some(repeated));
+    }
+
+    let current_topology = cadmpeg_ir::document::Topology::default();
+    let current = Current::new(&current_topology);
+    let names = std::collections::HashSet::new();
+
+    let run_stepper = |workers: usize,
+                       work_limit: usize,
+                       max_retained_bytes: u64,
+                       max_recursion_depth: u64,
+                       stop_after: Option<usize>|
+     -> (Result<Steps, String>, usize, Option<String>) {
+        let mut policy = DecodePolicy::default();
+        policy.limits.max_retained_bytes = max_retained_bytes;
+        policy.limits.max_recursion_depth = max_recursion_depth;
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            let reader = StateReader::new(Tolerances::default(), work_limit);
+            let mut stepper = Stepper::new(targets.clone(), false, &current, &names, "");
+            if let Some(limit) = stop_after {
+                stepper.set_stop(Box::new(StopAt(limit)));
+            }
+            let read = reader
+                .read_with_workers(
+                    ctx,
+                    &blob(&bytes),
+                    &HeadBodies {
+                        prefix: "",
+                        current: &current_bodies,
+                        keys: &BTreeSet::new(),
+                        unnamed: false,
+                        unconsumed: &BTreeSet::new(),
+                    },
+                    &wanted,
+                    &mut stepper,
+                    workers,
+                )
+                .expect("no ceiling");
+            let steps = read.map(|_| stepper.finish());
+            let remaining = reader.work.remaining();
+            let refusal = ctx.resource_refusal().map(|r| format!("{r:?}"));
+            (steps, remaining, refusal)
+        })
+    };
+
+    let default_policy = DecodePolicy::default();
+    let baseline = run_stepper(
+        1,
+        MAX_STATE_WORK,
+        default_policy.limits.max_retained_bytes,
+        default_policy.limits.max_recursion_depth,
+        None,
+    );
+    let spent = MAX_STATE_WORK - baseline.1;
+    assert!(spent > 0);
+    for workers in [2, 4, 8] {
+        assert_eq!(
+            run_stepper(
+                workers,
+                MAX_STATE_WORK,
+                default_policy.limits.max_retained_bytes,
+                default_policy.limits.max_recursion_depth,
+                None,
+            ),
+            baseline
+        );
+        assert_eq!(
+            run_stepper(
+                workers,
+                MAX_STATE_WORK,
+                default_policy.limits.max_retained_bytes,
+                default_policy.limits.max_recursion_depth,
+                Some(12),
+            ),
+            run_stepper(
+                1,
+                MAX_STATE_WORK,
+                default_policy.limits.max_retained_bytes,
+                default_policy.limits.max_recursion_depth,
+                Some(12),
+            )
+        );
+        for budget in [spent, spent.saturating_sub(1), 0] {
+            assert_eq!(
+                run_stepper(
+                    workers,
+                    budget,
+                    default_policy.limits.max_retained_bytes,
+                    default_policy.limits.max_recursion_depth,
+                    None,
+                ),
+                run_stepper(
+                    1,
+                    budget,
+                    default_policy.limits.max_retained_bytes,
+                    default_policy.limits.max_recursion_depth,
+                    None,
+                )
+            );
+        }
+        assert_eq!(
+            run_stepper(
+                workers,
+                MAX_STATE_WORK,
+                default_policy.limits.max_retained_bytes,
+                18,
+                None,
+            ),
+            run_stepper(
+                1,
+                MAX_STATE_WORK,
+                default_policy.limits.max_retained_bytes,
+                18,
+                None,
+            )
+        );
+    }
+
+    let retained_bytes = retained(|ctx| {
+        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+        let mut stepper = Stepper::new(targets.clone(), false, &current, &names, "");
+        drop(reader.read_with_workers(
+            ctx,
+            &blob(&bytes),
+            &HeadBodies {
+                prefix: "",
+                current: &current_bodies,
+                keys: &BTreeSet::new(),
+                unnamed: false,
+                unconsumed: &BTreeSet::new(),
+            },
+            &wanted,
+            &mut stepper,
+            1,
+        ));
+    });
+    for limit in [retained_bytes, retained_bytes.saturating_sub(1), 0] {
+        let serial_refusal = run_stepper(
+            1,
+            MAX_STATE_WORK,
+            limit,
+            default_policy.limits.max_recursion_depth,
+            None,
+        );
+        for workers in [2, 4, 8] {
+            assert_eq!(
+                run_stepper(
+                    workers,
+                    MAX_STATE_WORK,
+                    limit,
+                    default_policy.limits.max_recursion_depth,
+                    None,
+                ),
+                serial_refusal
+            );
+        }
+    }
+}
+
+#[test]
+fn wave_streaming_parallel_matches_serial_under_mid_wave_budget_and_duplicate_wants() {
+    use crate::design_v11::states::steps::{Current, Stepper};
+
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 48,
+        bodies: 48,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+    let bytes = scale.history_smbh();
+    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
+    assert!(wanted.len() >= 18);
+
+    // Repeat several wanted states and include both ascending/descending pairs to exercise
+    // multi_use boundary materialization alongside interior O(delta) compaction.
+    let mut targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
+    if let (Some(a), Some(b)) = (wanted.iter().nth(4), wanted.iter().nth(12)) {
+        targets.push(Some(a.clone()));
+        targets.push(Some(b.clone()));
+        targets.push(Some(a.clone()));
+    }
+
+    let current_topology = cadmpeg_ir::document::Topology::default();
+    let current = Current::new(&current_topology);
+    let names = std::collections::HashSet::new();
+
+    let run = |workers: usize, work_limit: usize| {
+        let policy = DecodePolicy::default();
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            let reader = StateReader::new(Tolerances::default(), work_limit);
+            let mut stepper = Stepper::new(targets.clone(), false, &current, &names, "");
+            let held = HeadBodies {
+                prefix: "",
+                current: &current_bodies,
+                keys: &BTreeSet::new(),
+                unnamed: false,
+                unconsumed: &BTreeSet::new(),
+            };
+            let result = reader
+                .read_with_workers(ctx, &blob(&bytes), &held, &wanted, &mut stepper, workers)
+                .unwrap();
+            (
+                result.map(|_| stepper.finish()),
+                reader.work.consumed(),
+                ctx.resource_refusal(),
+            )
+        })
+    };
+
+    let serial_full = run(1, MAX_STATE_WORK);
+    let full_consumed = serial_full.1;
+    assert!(full_consumed > 0);
+    for workers in [2, 4, 8] {
+        assert_eq!(run(workers, MAX_STATE_WORK), serial_full);
+    }
+
+    // Tight budgets forcing mid-wave work exhaustion must remain identical across [1, 2, 4, 8].
+    for budget in [full_consumed / 2, full_consumed / 3, 64] {
+        let expected = run(1, budget);
+        for workers in [2, 4, 8] {
+            assert_eq!(run(workers, budget), expected);
+        }
+    }
+}
+
+#[test]
+fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
+    use cadmpeg_asm::brep::units::{ArenaOrigins, Origins, TailSegment, NEW};
+    use cadmpeg_asm::brep::AsmBrep;
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::{
+        Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, Surface, SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{
+        BodyId, CurveId, EdgeId, FaceId, ProceduralCurveId, ProceduralSurfaceId, RegionId, ShellId,
+        SurfaceId,
+    };
+    use cadmpeg_ir::topology::{
+        Body, BodyKind, Edge, EdgeCarrier, Face, FaceLoops, Region, Sense, Shell,
+    };
+
+    let make_brep = |items: &[(usize, bool)]| -> AsmBrep {
+        let body_id = BodyId::mint("f3d:brep:body#1").unwrap();
+        let region_id = RegionId::mint("f3d:brep:region#2").unwrap();
+        let shell_id = ShellId::mint("f3d:brep:shell#3").unwrap();
+        let mut wire_edges = Vec::new();
+        let mut faces = Vec::new();
+        let mut edges = Vec::new();
+        let mut surfaces = Vec::new();
+        let mut curves = Vec::new();
+        let mut procedural_surfaces = Vec::new();
+        let mut procedural_curves = Vec::new();
+
+        for &(idx, alt_def) in items {
+            let edge_id = EdgeId::mint(format!("f3d:brep:edge#{idx}")).unwrap();
+            let curve_id = CurveId::mint(format!("f3d:brep:curve#{idx}")).unwrap();
+            let proc_curve_id =
+                ProceduralCurveId::mint(format!("f3d:brep:procedural_curve#{idx}")).unwrap();
+            let face_id = FaceId::mint(format!("f3d:brep:face#{idx}")).unwrap();
+            let surface_id = SurfaceId::mint(format!("f3d:brep:surface#{idx}")).unwrap();
+            let proc_surface_id =
+                ProceduralSurfaceId::mint(format!("f3d:brep:procedural_surface#{idx}")).unwrap();
+
+            wire_edges.push(edge_id.clone());
+            edges.push(Edge {
+                id: edge_id,
+                carrier: EdgeCarrier::Curve(curve_id.clone()),
+                ends: None,
+                tolerance: None,
+            });
+            curves.push(Curve {
+                id: curve_id.clone(),
+                geometry: CurveGeometry::Procedural {
+                    construction: proc_curve_id.clone(),
+                    cache: None,
+                },
+                parameter_range: None,
+                source_object: None,
+            });
+            let c_def = if alt_def {
+                ProceduralCurveDefinition::Unknown {
+                    native_kind: Some("intcurve".to_owned()),
+                    record: None,
+                    cache: None,
+                }
+            } else {
+                ProceduralCurveDefinition::Exact { cache: None }
+            };
+            procedural_curves.push((curve_id, ProceduralCurve::new(proc_curve_id, c_def)));
+
+            faces.push(Face {
+                id: face_id,
+                shell: shell_id.clone(),
+                surface: surface_id.clone(),
+                sense: Sense::Forward,
+                loops: FaceLoops::Unspecified { loops: Vec::new() },
+                name: None,
+                color: None,
+                tolerance: None,
+            });
+            surfaces.push(Surface {
+                id: surface_id.clone(),
+                geometry: SurfaceGeometry::Procedural {
+                    construction: proc_surface_id.clone(),
+                    cache: None,
+                },
+                source_object: None,
+            });
+            let s_def = ProceduralSurfaceDefinition::Unknown {
+                record: None,
+                cache: None,
+            };
+            procedural_surfaces.push((
+                surface_id,
+                ProceduralSurface::new(proc_surface_id, s_def, None),
+            ));
+        }
+
+        AsmBrep {
+            bodies: vec![Body {
+                id: body_id.clone(),
+                kind: BodyKind::Solid,
+                transform: None,
+                name: None,
+                color: None,
+                visible: None,
+                unstated: None,
+            }],
+            regions: vec![Region::new(
+                region_id.clone(),
+                body_id,
+                vec![shell_id.clone()],
+            )],
+            shells: vec![Shell::with_members(
+                shell_id,
+                region_id,
+                wire_edges,
+                Vec::new(),
+            )],
+            faces,
+            edges,
+            surfaces,
+            curves,
+            procedural_surfaces,
+            procedural_curves,
+            ..AsmBrep::default()
+        }
+    };
+
+    let full_origins = |asm: &AsmBrep| -> Origins {
+        Origins {
+            bodies: ArenaOrigins::Full(vec![NEW; asm.bodies.len()]),
+            regions: ArenaOrigins::Full(vec![NEW; asm.regions.len()]),
+            shells: ArenaOrigins::Full(vec![NEW; asm.shells.len()]),
+            faces: ArenaOrigins::Full(vec![NEW; asm.faces.len()]),
+            edges: ArenaOrigins::Full(vec![NEW; asm.edges.len()]),
+            surfaces: ArenaOrigins::Full(vec![NEW; asm.surfaces.len()]),
+            curves: ArenaOrigins::Full(vec![NEW; asm.curves.len()]),
+            procedural_surfaces: ArenaOrigins::Full(vec![NEW; asm.procedural_surfaces.len()]),
+            procedural_curves: ArenaOrigins::Full(vec![NEW; asm.procedural_curves.len()]),
+            ..Origins::default()
+        }
+    };
+
+    let prefix_origins = |old_count: usize, new_count: usize, prefix_len: usize| -> ArenaOrigins {
+        let tail_len = new_count - prefix_len;
+        let removed_tail = (prefix_len..old_count)
+            .map(|i| u32::try_from(i).unwrap())
+            .collect();
+        let segments = if tail_len == 0 {
+            Vec::new()
+        } else {
+            vec![TailSegment::Rows(vec![NEW; tail_len])]
+        };
+        ArenaOrigins::PrefixIdentity {
+            prefix_len: u32::try_from(prefix_len).unwrap(),
+            segments,
+            removed_tail,
+        }
+    };
+
+    crate::test_support::with_decode_context(|ctx| {
+        let empty_subtypes = cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&[]);
+        let header = cadmpeg_asm::kernel_header::KernelHeader {
+            save_format_version: None,
+            entity_count: None,
+            flags: None,
+            product_family: None,
+            product_version: None,
+            save_date: None,
+            scale: None,
+            linear: None,
+            angular: None,
+        };
+        let archive = crate::history_records::archive::HistoricalRecordArchive::new();
+        let budget = cadmpeg_core::decode::WorkBudget::new(MAX_STATE_WORK);
+        let tolerances = Tolerances::default();
+        let b = blob(&[]);
+        let decoder = super::StateDecoder {
+            prefix: "p/",
+            blob: &b,
+            header: &header,
+            carriers: cadmpeg_asm::brep::carriers::StreamCarriers::new(&empty_subtypes),
+            archive: &archive,
+            tolerances: &tolerances,
+            budget: &budget,
+            table: std::cell::RefCell::default(),
+            patch: std::cell::RefCell::default(),
+            prior: std::cell::RefCell::default(),
+            sequence: std::cell::Cell::new(0),
+            last: std::cell::RefCell::default(),
+            shadow: std::cell::Cell::new(None),
+        };
+        let selected = [BodyId::mint("f3d:brep:body#1").unwrap()];
+        let mut patch = super::patch::Patch::default();
+
+        // Step 0: full decode with items 10, 20.
+        let asm0 = make_brep(&[(10, false), (20, false)]);
+        let orig0 = full_origins(&asm0);
+        let p0 = patch
+            .records(ctx, &decoder, &asm0, Some(&orig0), &selected, 0)
+            .unwrap();
+        let r0 = patch.commit(asm0, p0);
+        assert_eq!(r0.records.procedural_curves.len(), 2);
+        let before0 = r0.records.clone();
+
+        // Step 1: add item 30 (prefix 2 on procedural_curves/surfaces/curves/surfaces).
+        *decoder.prior.borrow_mut() = Some(r0);
+        let asm1 = make_brep(&[(10, false), (20, false), (30, false)]);
+        let orig1 = Origins {
+            bodies: ArenaOrigins::Identity(1),
+            regions: ArenaOrigins::Identity(1),
+            shells: prefix_origins(1, 1, 0),
+            faces: prefix_origins(2, 3, 2),
+            edges: prefix_origins(2, 3, 2),
+            surfaces: prefix_origins(2, 3, 2),
+            curves: prefix_origins(2, 3, 2),
+            procedural_surfaces: prefix_origins(2, 3, 2),
+            procedural_curves: prefix_origins(2, 3, 2),
+            ..Origins::default()
+        };
+        let p1 = patch
+            .records(ctx, &decoder, &asm1, Some(&orig1), &selected, 1)
+            .unwrap();
+        let r1 = patch.commit(asm1, p1);
+        assert_eq!(r1.records.procedural_curves.len(), 3);
+        let dirty1 = r1.dirty.as_ref().expect("dirty1");
+        super::patch::verify(dirty1, &before0, &r1.records);
+        let before1 = r1.records.clone();
+
+        // Step 2: replace item 20 and drop item 30 (eviction + replacement).
+        *decoder.prior.borrow_mut() = Some(r1);
+        let asm2 = make_brep(&[(10, false), (20, true)]);
+        let orig2 = Origins {
+            bodies: ArenaOrigins::Identity(1),
+            regions: ArenaOrigins::Identity(1),
+            shells: prefix_origins(1, 1, 0),
+            faces: prefix_origins(3, 2, 1),
+            edges: prefix_origins(3, 2, 1),
+            surfaces: prefix_origins(3, 2, 1),
+            curves: prefix_origins(3, 2, 1),
+            procedural_surfaces: prefix_origins(3, 2, 1),
+            procedural_curves: prefix_origins(3, 2, 1),
+            ..Origins::default()
+        };
+        let p2 = patch
+            .records(ctx, &decoder, &asm2, Some(&orig2), &selected, 2)
+            .unwrap();
+        let r2 = patch.commit(asm2, p2);
+        assert_eq!(r2.records.procedural_curves.len(), 2);
+        let dirty2 = r2.dirty.as_ref().expect("dirty2");
+        super::patch::verify(dirty2, &before1, &r2.records);
+
+        // Step 3: duplicate edge key (unique == false) triggers full fallback, then
+        // Step 4 restores unique == true and re-enters incremental mode cleanly.
+        *decoder.prior.borrow_mut() = Some(r2);
+        let mut asm3 = make_brep(&[(10, false), (20, true)]);
+        let dup_edge = asm3.edges[0].clone();
+        asm3.edges.push(dup_edge);
+        let orig3 = Origins {
+            bodies: ArenaOrigins::Identity(1),
+            regions: ArenaOrigins::Identity(1),
+            shells: ArenaOrigins::Identity(1),
+            faces: ArenaOrigins::Identity(2),
+            edges: prefix_origins(2, 3, 2),
+            surfaces: ArenaOrigins::Identity(2),
+            curves: ArenaOrigins::Identity(2),
+            procedural_surfaces: ArenaOrigins::Identity(2),
+            procedural_curves: ArenaOrigins::Identity(2),
+            ..Origins::default()
+        };
+        let p3 = patch
+            .records(ctx, &decoder, &asm3, Some(&orig3), &selected, 3)
+            .unwrap();
+        let r3 = patch.commit(asm3, p3);
+        assert!(
+            r3.dirty.is_none(),
+            "duplicate entity key must disable dirty mode"
+        );
+
+        // Step 4 restores unique == true (still decoded full because prior state was non-unique).
+        *decoder.prior.borrow_mut() = Some(r3);
+        let asm4 = make_brep(&[(10, false), (20, true), (40, false)]);
+        let orig4 = Origins {
+            bodies: ArenaOrigins::Identity(1),
+            regions: ArenaOrigins::Identity(1),
+            shells: prefix_origins(1, 1, 0),
+            faces: prefix_origins(2, 3, 2),
+            edges: prefix_origins(3, 3, 2),
+            surfaces: prefix_origins(2, 3, 2),
+            curves: prefix_origins(2, 3, 2),
+            procedural_surfaces: prefix_origins(2, 3, 2),
+            procedural_curves: prefix_origins(2, 3, 2),
+            ..Origins::default()
+        };
+        let p4 = patch
+            .records(ctx, &decoder, &asm4, Some(&orig4), &selected, 4)
+            .unwrap();
+        let r4 = patch.commit(asm4, p4);
+        assert!(
+            r4.dirty.is_none(),
+            "first unique state after non-unique decodes full"
+        );
+        let before4 = r4.records.clone();
+
+        // Step 5 re-enters incremental mode cleanly with dirty = Some.
+        *decoder.prior.borrow_mut() = Some(r4);
+        let asm5 = make_brep(&[(10, false), (20, true), (40, true)]);
+        let orig5 = Origins {
+            bodies: ArenaOrigins::Identity(1),
+            regions: ArenaOrigins::Identity(1),
+            shells: ArenaOrigins::Identity(1),
+            faces: ArenaOrigins::Identity(3),
+            edges: ArenaOrigins::Identity(3),
+            surfaces: ArenaOrigins::Identity(3),
+            curves: prefix_origins(3, 3, 2),
+            procedural_surfaces: ArenaOrigins::Identity(3),
+            procedural_curves: prefix_origins(3, 3, 2),
+            ..Origins::default()
+        };
+        let p5 = patch
+            .records(ctx, &decoder, &asm5, Some(&orig5), &selected, 5)
+            .unwrap();
+        let r5 = patch.commit(asm5, p5);
+        let dirty5 = r5
+            .dirty
+            .as_ref()
+            .expect("unique restored for incremental build");
+        super::patch::verify(dirty5, &before4, &r5.records);
+    });
+}

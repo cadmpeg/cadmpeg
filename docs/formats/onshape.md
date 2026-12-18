@@ -197,15 +197,16 @@ Ordinal values are unique across both forms. Each ordinal identifies the topolog
 feature at that position. Ordinal `n + 1` identifies the state after feature
 `n`. An indexed response contains a `bodies` array. Body, face, edge and
 vertex IDs bind selections within that state. Body properties can carry a
-part name. A created part binds a final body through a unique name claim
-between adjacent rollback states.
+part name. A creator owns the body IDs added between adjacent rollback states. These IDs
+select the final rollback names that bind unique STEP bodies. A unique name
+claim supplies the fallback when the final rollback has no matching ID.
 
 A body-details rollback index that the decoder cannot read charges
 `record.malformed`; features that need rollback topology keep the final STEP
 geometry. An edge whose geometry the decoder cannot sample charges
 `topology.edge-geometry-unsampled`, and the decoder omits that sample. When a
 Part Studio has more than one final body and at least one active `NEW` creator
-of type `extrude`, `revolve` or `sweep`, incomplete body name bindings charge
+of type `extrude`, `revolve` or `sweep`, incomplete body bindings charge
 `history.part-not-matched`. The unbound parts keep no part identity or colour.
 With an active `importDerived` feature, a mapped active `NEW` extrusion or
 revolution that creates one named rollback body charges
@@ -347,6 +348,8 @@ a native geometry record with the refusal reason.
 
 A `BTMSketchTextEntity-1761` stores `text`, `fontName`, `baselineStartX`,
 `baselineStartY`, `baselineDirectionX`, `baselineDirectionY` and `ascent`.
+`text` and `fontName` can be direct string fields or string-valued
+`parameters` rows selected by `parameterId`. A direct field takes precedence.
 The decoder maps `text` to sketch text content, `fontName` to the font,
 the baseline start to an anchor point, and the baseline vector to rotation
 from the sketch x axis. It reads `ascent` in metres as cap height and charges
@@ -356,6 +359,15 @@ supplies its construction state. Nonempty `parameters` and `controlBoxIds`
 charge `history.parameter-not-projected`. Missing or blank `text` keeps a
 native entity with `sketch.geometry-not-supported`; other sketch entities
 remain decoded.
+
+A text baseline reference has the entity identity followed by
+`.sketch_text.baseline`. Its start is the text baseline start. Its end is
+the start plus the baseline direction vector, in metres. A referenced
+baseline projects as a construction line and accepts line constraints.
+`sketch.text-baseline-unlinked` reports the severed link between this line
+and the text anchor and direction. A zero-radius circle keeps native
+geometry and `sketch.geometry-not-supported`; radial constraints on that
+native geometry keep `sketch.constraint-not-supported`.
 
 Sketch plane queries can name built-in planes, created geometry or a
 historical face. A built-in plane has a conventional frame. A selected
@@ -442,8 +454,24 @@ and offset `d`, the constructed plane contains `o + d * n` and retains
 normal `n`.
 The support frame and signed distance define the datum offset plane.
 A sketch-plane creation query with operation suffix `.planeOp` selects the
-created datum plane. The sketch's stored attachment frame remains coplanar
-with that datum plane.
+created datum plane. A `sketchPlane` query of the form
+`dummyQuery(id+"<feature>.planeOp",EntityType.FACE)` names the same plane
+feature, with `Front`, `Top` or `Right` for a default plane. Its
+`deterministicIds` entry is a face id of a plane sheet that body details of
+no rollback index list; the reader resolves the plane through the feature name
+and does not look the id up in body details. The sketch's stored attachment
+frame remains coplanar with that datum plane.
+
+When the support of an `OFFSET` plane is a planar face, the stored attachment
+of a sketch on the plane proves the support origin and normal. The attachment
+normal is the support normal, and the signed offset along that normal from the
+face surface plane, with `oppositeDirection` applied, equals the distance from
+the face to the attachment origin. The stored attachment x axis retains the
+sketch's in-plane rotation, so it does not prove the in-plane axis of the
+plane. The decoder takes that x axis as the in-plane axis of the support and
+charges `plane.in-plane-axis-assumed` (ONSHAPE-009). When the signed offset
+along the stored normal differs, or no sketch on the plane stores an
+attachment, the feature stays Native with `plane.not-supported`.
 
 Construction-plane parameter `cplaneType` also takes `PLANE_POINT`,
 `LINE_ANGLE`, `LINE_POINT`, `THREE_POINT`, `MID_PLANE`, `CURVE_POINT`,
@@ -550,6 +578,15 @@ store tap drill diameter, major diameter, and tapped depth. The
 `standardTappedOrClearance` or `isoHoleTableEx` parameter carries the resolved
 table entry.
 
+A hole can carry more than one lookup row whose id starts with `standard`, for
+example `standardTappedOrClearance` and `standardBlindInLast`. The reader resolves
+the hole from `standardTappedOrClearance` when it holds a value, and otherwise from
+the first other such row. The reader builds no hole table. It keeps the standard,
+size, and pitch as native text and takes diameters and depths from the stated
+dimension rows. Another lookup row whose standard, size, type, or pitch differs from
+the row in use charges `record.malformed`. A missing dimension row that the hole
+needs leaves the operation unresolved with `history.not-supported`.
+
 A V3 marker with V2 rows uses the V2 dimensions. A V3 dimension row leaves the
 operation unresolved with `hole.version-unsupported`.
 
@@ -574,7 +611,7 @@ fields and uppercase tags. A signed field can start with `-`.
 
 | Tag | Payload | Meaning |
 | --- | --- | --- |
-| `S` | `<first>[.<second>]$<bytes>` | One string or a dotted pair of fragments |
+| `S` | `<size>[.<size>]*$<bytes>` | One string or up to 16 dotted fragments |
 | `D` | Signed hexadecimal integer | Integer value |
 | `T`, `F` | Empty | Boolean value |
 | `A` | Count followed by values | Ordered array |
@@ -585,9 +622,10 @@ fields and uppercase tags. A signed field can start with `-`.
 
 For a string fragment, a nonnegative size counts literal UTF-8 bytes after
 `$`. A negative size references the string dictionary at the size's
-absolute value. Two sizes select two fragments, joined with `.`. Each
-literal fragment enters the string dictionary. A dotted result also enters
-that dictionary. Type names share the string dictionary. Admitted type
+absolute value. Several sizes select fragments, joined with `.`; a string
+joins at most 16. Each literal fragment enters the string dictionary in stream
+order. A dotted result also enters that dictionary, once, after its last
+fragment. Type names share the string dictionary. Admitted type
 names are `Query`, `QueryType`, `EntityType` and `Id`.
 
 Each completed scalar, array or map enters the value dictionary after its
@@ -1203,6 +1241,27 @@ ambiguous intersections and overlapping interiors are refused. Repeated region
 deterministic IDs deduplicate when their resolved boundary loops agree and
 refuse when they conflict. Canonical circle-angle `ORDER` crossing selection
 records `sketch.region-crossing-order-assumed`.
+
+An `INTERSECT` vertex of a line boundary edge can name more than two sketch
+curves, as at a point where a mirrored copy and its source meet. The edge
+curve must appear once among the names. Every other named line must cross the
+edge at one common parameter; a named line parallel to the edge must touch the
+edge at that point. A mixed vertex with a conic keeps the `ORDER` rule over the
+points that all named curves share. Curves that share no point refuse.
+
+A region query can list only part of the region boundary. After the listed
+edges chain, the walk can leave exactly one open end and one open start. The
+vertices there name the sketch curves through them. The boundary closes along
+one line that both vertices name, along the two named lines that meet between
+the vertices, or along the two named lines and one further sketch line that
+crosses both. The closure applies only when exactly one such choice exists and
+no non-construction sketch curve crosses the interior of a closing segment. The
+reader records `sketch.region-boundary-inferred`. More than one gap, no choice,
+several choices and a crossing curve refuse. Regions from more than one sketch
+stay unsupported.
+
+A revolve axis can be any solved sketch line, including a line a sketch mirror
+produced; a construction flag is not required.
 
 ### Captured variable tables and references
 

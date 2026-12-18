@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid Edge document decode.
 
-use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::SourceMeta;
@@ -14,7 +14,7 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::{
     assembly, brep, container, dialect, features, loss::SolidEdgeLossCode, partition, parts_lite,
-    settings,
+    settings, sheet_metal,
 };
 use cadmpeg_container::compound::CompoundEntry;
 use cadmpeg_parasolid::precision;
@@ -70,6 +70,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             }
         };
         ir.model.product_definitions.push(product);
+        let design = ctx.depth() >= DecodeDepth::Design;
+        if design {
+            sheet_metal::project_rule(ctx, &snapshot, &definition, &mut ir, &mut body.losses)?;
+        }
         if let Err(reason) = &cluster {
             assembly::cluster_unread(&snapshot, reason, &mut body.losses);
         }
@@ -82,15 +86,18 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 &mut ir,
                 &mut body.losses,
             )?;
-            features::project(
-                ctx,
-                &snapshot,
-                cluster,
-                &definition,
-                &mut ir,
-                &mut body.losses,
-            )?;
+            if design {
+                features::project(
+                    ctx,
+                    &snapshot,
+                    cluster,
+                    &definition,
+                    &mut ir,
+                    &mut body.losses,
+                )?;
+            }
         }
+        sheet_metal::complete_scope(&mut ir);
         let displays = match snapshot.stream(parts_lite::STREAM) {
             Some(entry) => match snapshot.open(ctx, entry) {
                 Ok(stream) => {

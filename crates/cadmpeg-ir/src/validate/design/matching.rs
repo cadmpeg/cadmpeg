@@ -11,12 +11,13 @@
 //! name's `ends` narrows the candidates its indexes keep.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::design::names::{Generator, TopoName};
 use crate::document::Topology;
 use crate::geometry::{Curve, Surface};
+use crate::index::FastBuildHasher;
 use crate::schema::EntitySchema;
 use crate::topology::{
     Body, Coedge, Edge, Face, Loop, LoopBoundary, Point, Region, Shell, ShellMember, Vertex,
@@ -58,45 +59,45 @@ impl Entry {
 /// The topology records of one stored state, by identity, and the adjacency
 /// the matching rule reads.
 pub(super) struct StateTopology<'a> {
-    pub(super) bodies: BTreeMap<&'a str, &'a Body>,
-    regions: BTreeMap<&'a str, &'a Region>,
-    shells: BTreeMap<&'a str, &'a Shell>,
-    pub(super) faces: BTreeMap<&'a str, &'a Face>,
-    pub(super) edges: BTreeMap<&'a str, &'a Edge>,
-    pub(super) vertices: BTreeMap<&'a str, &'a Vertex>,
-    pub(super) points: BTreeMap<&'a str, &'a Point>,
-    pub(super) curves: BTreeMap<&'a str, &'a Curve>,
-    pub(super) surfaces: BTreeMap<&'a str, &'a Surface>,
+    pub(super) bodies: HashMap<&'a str, &'a Body, FastBuildHasher>,
+    regions: HashMap<&'a str, &'a Region, FastBuildHasher>,
+    shells: HashMap<&'a str, &'a Shell, FastBuildHasher>,
+    pub(super) faces: HashMap<&'a str, &'a Face, FastBuildHasher>,
+    pub(super) edges: HashMap<&'a str, &'a Edge, FastBuildHasher>,
+    pub(super) vertices: HashMap<&'a str, &'a Vertex, FastBuildHasher>,
+    pub(super) points: HashMap<&'a str, &'a Point, FastBuildHasher>,
+    pub(super) curves: HashMap<&'a str, &'a Curve, FastBuildHasher>,
+    pub(super) surfaces: HashMap<&'a str, &'a Surface, FastBuildHasher>,
     /// The faces that use each edge through a coedge.
-    pub(super) edge_faces: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    pub(super) edge_faces: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
     /// The faces on which each vertex lies.
-    pub(super) vertex_faces: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    pub(super) vertex_faces: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
     /// The edges that each vertex ends.
-    vertex_edges: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    vertex_edges: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
     /// The shells that list each wire edge.
-    wire_shells: BTreeMap<&'a str, Vec<&'a Shell>>,
+    wire_shells: HashMap<&'a str, Vec<&'a Shell>, FastBuildHasher>,
     /// The shells that list each free vertex.
-    free_shells: BTreeMap<&'a str, Vec<&'a Shell>>,
+    free_shells: HashMap<&'a str, Vec<&'a Shell>, FastBuildHasher>,
     /// The face loops that use each edge through a coedge.
-    pub(super) edge_loops: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    pub(super) edge_loops: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
     /// The edges each face loop uses through its coedges.
-    pub(super) loop_edges: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    pub(super) loop_edges: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
 }
 
 /// The records of one stored state, collected before adjacency is derived.
 #[derive(Default)]
 struct Collected<'a> {
-    bodies: BTreeMap<&'a str, &'a Body>,
-    regions: BTreeMap<&'a str, &'a Region>,
-    shells: BTreeMap<&'a str, &'a Shell>,
-    faces: BTreeMap<&'a str, &'a Face>,
-    loops: BTreeMap<&'a str, &'a Loop>,
-    coedges: BTreeMap<&'a str, &'a Coedge>,
-    edges: BTreeMap<&'a str, &'a Edge>,
-    vertices: BTreeMap<&'a str, &'a Vertex>,
-    points: BTreeMap<&'a str, &'a Point>,
-    curves: BTreeMap<&'a str, &'a Curve>,
-    surfaces: BTreeMap<&'a str, &'a Surface>,
+    bodies: HashMap<&'a str, &'a Body, FastBuildHasher>,
+    regions: HashMap<&'a str, &'a Region, FastBuildHasher>,
+    shells: HashMap<&'a str, &'a Shell, FastBuildHasher>,
+    faces: HashMap<&'a str, &'a Face, FastBuildHasher>,
+    loops: HashMap<&'a str, &'a Loop, FastBuildHasher>,
+    coedges: HashMap<&'a str, &'a Coedge, FastBuildHasher>,
+    edges: HashMap<&'a str, &'a Edge, FastBuildHasher>,
+    vertices: HashMap<&'a str, &'a Vertex, FastBuildHasher>,
+    points: HashMap<&'a str, &'a Point, FastBuildHasher>,
+    curves: HashMap<&'a str, &'a Curve, FastBuildHasher>,
+    surfaces: HashMap<&'a str, &'a Surface, FastBuildHasher>,
 }
 
 impl<'a> Collected<'a> {
@@ -109,10 +110,13 @@ impl<'a> Collected<'a> {
         carry: &dyn Fn(&str) -> bool,
     ) {
         fn put<'a, T: EntitySchema>(
-            into: &mut BTreeMap<&'a str, &'a T>,
+            into: &mut HashMap<&'a str, &'a T, FastBuildHasher>,
             records: &'a [T],
             keep: &dyn Fn(&str) -> bool,
         ) {
+            if into.is_empty() && !records.is_empty() {
+                into.reserve(records.len());
+            }
             for record in records {
                 let id = record.identity();
                 if keep(id) {
@@ -134,10 +138,14 @@ impl<'a> Collected<'a> {
     }
 
     fn finish(self) -> StateTopology<'a> {
-        let mut edge_faces: BTreeMap<&'a str, BTreeSet<&'a str>> = BTreeMap::new();
-        let mut vertex_faces: BTreeMap<&'a str, BTreeSet<&'a str>> = BTreeMap::new();
-        let mut edge_loops: BTreeMap<&'a str, BTreeSet<&'a str>> = BTreeMap::new();
-        let mut loop_edges: BTreeMap<&'a str, BTreeSet<&'a str>> = BTreeMap::new();
+        let mut edge_faces: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher> =
+            HashMap::with_capacity_and_hasher(self.edges.len(), FastBuildHasher::default());
+        let mut vertex_faces: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher> =
+            HashMap::with_capacity_and_hasher(self.vertices.len(), FastBuildHasher::default());
+        let mut edge_loops: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher> =
+            HashMap::with_capacity_and_hasher(self.edges.len(), FastBuildHasher::default());
+        let mut loop_edges: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher> =
+            HashMap::with_capacity_and_hasher(self.loops.len(), FastBuildHasher::default());
         for coedge in self.coedges.values() {
             let Some(record) = self.loops.get(coedge.owner_loop.as_str()) else {
                 continue;
@@ -159,7 +167,8 @@ impl<'a> Collected<'a> {
                     .extend(faces.iter().copied());
             }
         }
-        let mut vertex_edges: BTreeMap<&'a str, BTreeSet<&'a str>> = BTreeMap::new();
+        let mut vertex_edges: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher> =
+            HashMap::with_capacity_and_hasher(self.vertices.len(), FastBuildHasher::default());
         for (edge, record) in &self.edges {
             for vertex in record.vertices() {
                 vertex_edges
@@ -168,8 +177,8 @@ impl<'a> Collected<'a> {
                     .insert(edge);
             }
         }
-        let mut wire_shells: BTreeMap<&'a str, Vec<&'a Shell>> = BTreeMap::new();
-        let mut free_shells: BTreeMap<&'a str, Vec<&'a Shell>> = BTreeMap::new();
+        let mut wire_shells: HashMap<&'a str, Vec<&'a Shell>, FastBuildHasher> = HashMap::default();
+        let mut free_shells: HashMap<&'a str, Vec<&'a Shell>, FastBuildHasher> = HashMap::default();
         for &shell in self.shells.values() {
             for member in &shell.members {
                 match member {
@@ -235,7 +244,7 @@ impl<'a> StateTopology<'a> {
     fn of_evaluation(states: &States<'a>, evaluation: &str) -> Option<Self> {
         let chain = states.chain(evaluation)?;
         let mut collected = Collected::default();
-        let mut hidden: BTreeSet<&'a str> = BTreeSet::new();
+        let mut hidden: HashSet<&'a str, FastBuildHasher> = HashSet::default();
         for &(records, removed) in &chain.layers {
             collected.add(records, &|id| !hidden.contains(id), &|id| {
                 !hidden.contains(id)

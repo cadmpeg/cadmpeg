@@ -146,9 +146,9 @@ pub fn frame(
                 }
                 if name_done {
                     tokens.push(if name.sub {
-                        Token::SubIdent(name.text)
+                        Token::SubIdent(name.text.into())
                     } else {
-                        Token::Ident(name.text)
+                        Token::Ident(name.text.into())
                     });
                 } else {
                     name_done = !name.sub;
@@ -219,7 +219,7 @@ pub fn frame(
         stream.records.push(Record {
             index,
             name,
-            tokens: record_tokens,
+            tokens: record_tokens.into(),
             offset: record_start,
             len: pos - record_start,
         });

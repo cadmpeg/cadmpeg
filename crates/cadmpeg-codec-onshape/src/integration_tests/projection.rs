@@ -913,11 +913,11 @@ fn outside_region_with_ellipse_keeps_curves_and_reports_unresolved() {
     let (model, report) = super::bundle::read(&bytes).unwrap();
     assert_eq!(
         super::bundle::design_kinds(&model),
-        ["sketch", "unresolved:extrude"],
+        ["sketch", "extrude"],
         "{:?}",
         report.losses()
     );
-    assert!(report
+    assert!(!report
         .losses()
         .iter()
         .any(|loss| loss.code.as_deref() == Some("onshape/history.design-operation-unresolved")));

@@ -1600,3 +1600,223 @@ fn a_long_history_keeps_held_checkpointed_and_latest_materializations() {
     let middle = fresh.topology(&fresh.states()[len / 2]).unwrap();
     assert_eq!(middle.bodies.len(), len / 2 + 1);
 }
+
+#[test]
+fn face_carrier_walker_matches_full_topology_identity_faces() {
+    use super::AsmTopologyScope;
+    use crate::history_records::{
+        AsmHistoricalCarrierBinding, AsmHistoricalOptionalCarrierBinding, AsmHistoricalRelation,
+    };
+    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+
+    let topologies = [
+        // State 0: F1 owns S10, L100 (with C1000 -> P10000), plus F2 sharing S10 and L100.
+        AsmHistoricalTopology {
+            faces: vec![1, 2],
+            loops: vec![100],
+            coedges: vec![1000],
+            surfaces: vec![10],
+            pcurves: vec![10000],
+            face_surfaces: vec![
+                AsmHistoricalCarrierBinding {
+                    entity: 1,
+                    carrier: 10,
+                },
+                AsmHistoricalCarrierBinding {
+                    entity: 2,
+                    carrier: 10,
+                },
+            ],
+            face_loops: vec![
+                AsmHistoricalRelation {
+                    owner_ref: 1,
+                    member_refs: vec![100],
+                },
+                AsmHistoricalRelation {
+                    owner_ref: 2,
+                    member_refs: vec![100],
+                },
+            ],
+            loop_coedges: vec![AsmHistoricalRelation {
+                owner_ref: 100,
+                member_refs: vec![1000],
+            }],
+            coedge_pcurves: vec![AsmHistoricalOptionalCarrierBinding {
+                entity: 1000,
+                carrier: Some(10000),
+            }],
+            ..Default::default()
+        },
+        // State 1: F2 is deleted, so S10, L100, C1000, P10000 collapse back to unique owner F1.
+        AsmHistoricalTopology {
+            faces: vec![1],
+            loops: vec![100],
+            coedges: vec![1000],
+            surfaces: vec![10],
+            pcurves: vec![10000],
+            face_surfaces: vec![AsmHistoricalCarrierBinding {
+                entity: 1,
+                carrier: 10,
+            }],
+            face_loops: vec![AsmHistoricalRelation {
+                owner_ref: 1,
+                member_refs: vec![100],
+            }],
+            loop_coedges: vec![AsmHistoricalRelation {
+                owner_ref: 100,
+                member_refs: vec![1000],
+            }],
+            coedge_pcurves: vec![AsmHistoricalOptionalCarrierBinding {
+                entity: 1000,
+                carrier: Some(10000),
+            }],
+            ..Default::default()
+        },
+        // State 2: Retained rows cleared (out of scope under Retained), P10000 detached.
+        AsmHistoricalTopology {
+            faces: vec![1],
+            loops: vec![100],
+            coedges: vec![1000],
+            surfaces: vec![10],
+            ..Default::default()
+        },
+    ];
+    let versions = (0..topologies.len())
+        .map(|i| BTreeMap::from([(i64::try_from(i).unwrap() + 1, 1)]))
+        .collect::<Vec<_>>();
+    let snapshot = |index: usize| AsmStateSnapshot {
+        state_id: i64::try_from(index).unwrap() + 1,
+        topology: &topologies[index],
+        versions: &versions[index],
+    };
+    let states = (0..topologies.len())
+        .map(|index| AsmDeltaState {
+            id: format!("state-{index}"),
+            parent: "history".into(),
+            byte_offset: 0,
+            state_id: i64::try_from(index).unwrap() + 1,
+            version_flag: 1,
+            state_flag: 0,
+            previous_ref: (index + 1 < topologies.len()).then(|| i64::try_from(index).unwrap() + 2),
+            next_ref: index
+                .checked_sub(1)
+                .map(|prev| i64::try_from(prev).unwrap() + 1),
+            node_index: i64::try_from(index).unwrap(),
+            partner_ref: None,
+            owner_ref: 0,
+            bulletin_boards: Vec::new(),
+            records: Vec::new(),
+            transition: Some(
+                AsmHistoricalTransition::between(
+                    index.checked_sub(1).map(snapshot),
+                    snapshot(index),
+                )
+                .unwrap(),
+            ),
+        })
+        .collect::<Vec<_>>();
+
+    let queries = [
+        (AsmHistoricalEntityKind::Face, 1),
+        (AsmHistoricalEntityKind::Surface, 10),
+        (AsmHistoricalEntityKind::Loop, 100),
+        (AsmHistoricalEntityKind::Coedge, 1000),
+        (AsmHistoricalEntityKind::Pcurve, 10000),
+    ];
+    let unique_face = |topo: &AsmHistoricalTopology, kind: AsmHistoricalEntityKind, key: i64| {
+        let mut found = BTreeSet::new();
+        match kind {
+            AsmHistoricalEntityKind::Face => return Some(key),
+            AsmHistoricalEntityKind::Surface => {
+                for row in &topo.face_surfaces {
+                    if row.carrier == key {
+                        found.insert(row.entity);
+                    }
+                }
+            }
+            AsmHistoricalEntityKind::Loop => {
+                for row in &topo.face_loops {
+                    if row.member_refs.contains(&key) {
+                        found.insert(row.owner_ref);
+                    }
+                }
+            }
+            AsmHistoricalEntityKind::Coedge => {
+                let loops = topo
+                    .loop_coedges
+                    .iter()
+                    .filter(|row| row.member_refs.contains(&key))
+                    .map(|row| row.owner_ref)
+                    .collect::<BTreeSet<_>>();
+                for row in &topo.face_loops {
+                    if row.member_refs.iter().any(|l| loops.contains(l)) {
+                        found.insert(row.owner_ref);
+                    }
+                }
+            }
+            AsmHistoricalEntityKind::Pcurve => {
+                let coedges = topo
+                    .coedge_pcurves
+                    .iter()
+                    .filter(|row| row.carrier == Some(key))
+                    .map(|row| row.entity)
+                    .collect::<BTreeSet<_>>();
+                let loops = topo
+                    .loop_coedges
+                    .iter()
+                    .filter(|row| row.member_refs.iter().any(|c| coedges.contains(c)))
+                    .map(|row| row.owner_ref)
+                    .collect::<BTreeSet<_>>();
+                for row in &topo.face_loops {
+                    if row.member_refs.iter().any(|l| loops.contains(l)) {
+                        found.insert(row.owner_ref);
+                    }
+                }
+            }
+            _ => return None,
+        }
+        (found.len() == 1).then(|| *found.iter().next().unwrap())
+    };
+
+    for scope in [AsmTopologyScope::Complete, AsmTopologyScope::Retained] {
+        let history = AsmHistory {
+            id: "history".into(),
+            byte_offset: 0,
+            preamble: None,
+            binding_budget_exceeded: false,
+            states: states.clone(),
+            topology_scope: scope,
+            materialized: crate::history_records::MaterializedTopologies::default(),
+            framing_errors: Vec::new(),
+            changes: Vec::new(),
+            snapshot_edges: Vec::new(),
+        };
+        let wanted: BTreeSet<usize> = (0..topologies.len()).collect();
+        let mut expected = HashMap::new();
+        history.visit_topologies(&wanted, |idx, topo| {
+            if let Some(topo) = topo {
+                for &(kind, key) in &queries {
+                    if let Some(face) = unique_face(topo, kind, key) {
+                        expected.insert((idx, kind, key), face);
+                    }
+                }
+            } else {
+                expected.insert((idx, AsmHistoricalEntityKind::Face, -1), -1);
+            }
+        });
+        let mut actual = HashMap::new();
+        history.visit_face_carriers(&wanted, |idx, carriers| {
+            if let Some(carriers) = carriers {
+                for &(kind, key) in &queries {
+                    if let Some(face) = carriers.face_of(kind, key) {
+                        actual.insert((idx, kind, key), face);
+                    }
+                }
+            } else {
+                actual.insert((idx, AsmHistoricalEntityKind::Face, -1), -1);
+            }
+        });
+        assert_eq!(actual, expected, "mismatch for scope {scope:?}");
+        assert_eq!(history.materialized_state_count(), 0);
+    }
+}

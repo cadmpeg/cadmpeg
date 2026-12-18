@@ -97,6 +97,8 @@ pub(crate) enum InventorLossCode {
     SketchEllipseCurveNative,
     /// A midpoint relation retains unresolved curve locus semantics.
     SketchMidpointCurveNative,
+    /// The unqualified midpoint header parameter word 16 is read as naming no parameter.
+    SketchMidpointParameterAssumed,
     /// Profile-body records do not decode, so the profiles that select them
     /// stay native.
     FeatureProfileBodyUndecoded,
@@ -492,6 +494,7 @@ impl InventorLossCode {
             Self::SketchSplineCurveNative => "sketch.spline-curve-native",
             Self::SketchEllipseCurveNative => "sketch.ellipse-curve-native",
             Self::SketchMidpointCurveNative => "sketch.midpoint-curve-native",
+            Self::SketchMidpointParameterAssumed => "sketch.midpoint-parameter-assumed",
             Self::FeatureProfileBodyUndecoded => "feature.profile-body-undecoded",
             Self::FeatureLabelNameReplaced => "feature.label-name-replaced",
             Self::FeatureRectangularPatternOperandsNative => {
@@ -879,6 +882,7 @@ impl InventorLossCode {
             | Self::SketchSplineCurveNative
             | Self::SketchEllipseCurveNative
             | Self::SketchMidpointCurveNative
+            | Self::SketchMidpointParameterAssumed
             | Self::FeatureStateUnresolved
             | Self::FeatureDerivedSourceNative
             | Self::FeatureDerivedResultNative
@@ -1006,6 +1010,7 @@ mod tests {
                 "sketch.spline-curve-native",
                 "sketch.ellipse-curve-native",
                 "sketch.midpoint-curve-native",
+                "sketch.midpoint-parameter-assumed",
                 "feature.profile-body-undecoded",
                 "feature.label-name-replaced",
                 "feature.operation-graph-open",

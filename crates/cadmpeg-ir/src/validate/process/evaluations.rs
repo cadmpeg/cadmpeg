@@ -595,7 +595,7 @@ pub(crate) fn visit_resolved_states(
     ir: &CadIr,
     visit: &mut dyn FnMut(StateView<'_, '_>) -> Result<(), ResourceLimit>,
 ) -> Result<(), ResourceLimit> {
-    let design = std::rc::Rc::new(DesignRecords::new(ir));
+    let design = std::sync::Arc::new(DesignRecords::new(ir));
     let records = ProcessRecords::new(design.clone());
     visit_states(
         ctx,

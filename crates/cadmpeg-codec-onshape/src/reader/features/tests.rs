@@ -82,3 +82,49 @@ fn whole_sketch_region_queries_match_with_any_whitespace_between_tokens() {
         assert!(!whole_sketch_region_query(&query), "{string}");
     }
 }
+
+#[test]
+fn a_mirrored_sketch_line_is_a_revolve_axis_whether_or_not_it_is_construction() {
+    use super::super::sketch::{SketchFrame, SolvedEntity, SolvedGeometry, SolvedSketch};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::math::Point2;
+    let line = |name: &str, construction: bool, end: [f64; 2]| SolvedEntity {
+        id: SketchEntityId::mint(id("entity", &format!("axis/{name}"))).unwrap(),
+        construction,
+        endpoint_refs: Vec::new(),
+        geometry: SolvedGeometry::Line {
+            start: Point2 { u: 0.0, v: 0.0 },
+            end: Point2 {
+                u: end[0],
+                v: end[1],
+            },
+        },
+    };
+    let sketches = [SolvedSketch {
+        id: SketchId::mint(id("sketch", "axis")).unwrap(),
+        owner: id("feature", "axis"),
+        name: None,
+        frame: SketchFrame {
+            origin: [0.0; 3],
+            normal: [0.0, 0.0, 1.0],
+            u_axis: [1.0, 0.0, 0.0],
+        },
+        entities: vec![
+            line("ruler", true, [0.0, 2.0]),
+            line("ruler.MirrorCS", false, [0.0, -2.0]),
+        ],
+        carriers: Vec::new(),
+        relations: Vec::new(),
+        unread: false,
+    }];
+    for (name, direction) in [
+        ("ruler", [0.0, 1.0, 0.0]),
+        ("ruler.MirrorCS", [0.0, -1.0, 0.0]),
+    ] {
+        let compact = format!("%B5$QueryM5Sa$entityTypeBa$EntityTypeS4$EDGESb$historyTypeS8$CREATIONSb$operationIdB2$IdA1Sb$axis.wireOpS9$queryTypeB9$QueryTypeSd$SKETCH_ENTITYSe$sketchEntityIdS{:x}${name}", name.len());
+        let query = json!({"queryString":format!("query=qCompressed(1.0,{},id);", json::to_string(&compact).unwrap())});
+        let feature = json!({"parameters":[{"parameterId":"axis","queries":[query]}]});
+        let axis = sketch_axis(&feature, &sketches).unwrap();
+        assert_eq!(axis.direction, direction, "{name}");
+    }
+}

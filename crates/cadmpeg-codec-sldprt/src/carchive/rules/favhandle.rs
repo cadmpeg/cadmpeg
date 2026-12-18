@@ -29,7 +29,7 @@ pub(crate) fn favblock(reader: &Reader<'_>, pos: usize) -> Option<usize> {
 }
 
 /// The most bytes after a favourite handle's zero flag word before the next object.
-const FAV_FLAG_BYTES: usize = 3;
+const FAV_FLAG_BYTES: usize = 4;
 /// The zero bytes after a pre-12000 favourite handle's bit-7 string when its sketch's settings
 /// follow.
 const FAV_OLD_SKETCH_TAIL: usize = 12;
