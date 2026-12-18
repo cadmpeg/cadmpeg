@@ -387,6 +387,10 @@ pub(crate) struct DesignBodyBinding {
     /// memberships omit its entity and its browser node stores the hidden flag.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) history_only: bool,
+    /// The selectors of the pair's blob's body maps are read as zero-based
+    /// body ordinals (DR-1282).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) selector_ordinal: bool,
     /// The record indices of the `Combine`, Remove, and join `Extrude` scopes
     /// that consume the pair's history-only body, ascending.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -416,6 +420,7 @@ impl Clone for DesignBodyBinding {
             component_owner: self.component_owner.clone(),
             component_owner_unresolved: self.component_owner_unresolved,
             history_only: self.history_only,
+            selector_ordinal: self.selector_ordinal,
             consumers: self.consumers.clone(),
         }
     }
@@ -441,6 +446,8 @@ struct DesignBodyBindingWireRef<'a> {
     component_owner_unresolved: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     history_only: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    selector_ordinal: bool,
     #[serde(skip_serializing_if = "<[u64]>::is_empty")]
     consumers: &'a [u64],
 }
@@ -462,6 +469,7 @@ impl Serialize for DesignBodyBinding {
             component_owner: self.component_owner.as_ref(),
             component_owner_unresolved: self.component_owner_unresolved,
             history_only: self.history_only,
+            selector_ordinal: self.selector_ordinal,
             consumers: &self.consumers,
         }
         .serialize(serializer)
@@ -509,6 +517,9 @@ pub(crate) struct DesignBodyBindingWire {
     /// The pair's body is outside the current model.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) history_only: bool,
+    /// The selectors of the pair's blob's body maps are read as ordinals.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) selector_ordinal: bool,
     /// The record indices of the scopes that consume the history-only body.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) consumers: Vec<u64>,
@@ -570,6 +581,7 @@ impl TryFrom<DesignBodyBindingWire> for DesignBodyBinding {
             component_owner: wire.component_owner,
             component_owner_unresolved: wire.component_owner_unresolved,
             history_only: wire.history_only,
+            selector_ordinal: wire.selector_ordinal,
             consumers: wire.consumers,
         })
     }
@@ -620,6 +632,7 @@ impl From<DesignBodyBinding> for DesignBodyBindingWire {
             component_owner: value.component_owner,
             component_owner_unresolved: value.component_owner_unresolved,
             history_only: value.history_only,
+            selector_ordinal: value.selector_ordinal,
             consumers: value.consumers,
         }
     }

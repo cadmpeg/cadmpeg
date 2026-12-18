@@ -21,8 +21,30 @@ When lowering projection and planar offset curves for export, the shared writer 
 | `Offset` (constant, `PlaneNormal`) | — | `Line` | Exact `Line` |
 | `Offset` (constant, `PlaneNormal`) | — | `Circle` (axis parallel to plane normal) | Exact `Circle` |
 | `Offset` (constant, `PlaneNormal`) | — | `Ellipse` (axis parallel to plane normal) | Certified degree-1 `Nurbs` fit |
-| `Projection` / `Offset` | Curved support or non-exact planar offset | General spline (`Nurbs` or other) | Omitted (unapproximated) |
+| `Projection` / `Offset` | Curved support or non-exact planar offset | Continuous polynomial or positive-weight rational spline | Certified degree-1 `Nurbs` fit, split at source knots |
+| `Projection` / `Offset` | Curved support or non-exact planar offset | Discontinuous spline, nonpositive weights, or an offset source with a tangent discontinuity | Omitted (unapproximated) |
 
-Each span of a certified degree-1 B-spline fit satisfies a second-derivative chord bound of `|f''| · h² / 8 <= 0.25 * linear_tolerance` (`TOLERANCE_FRACTION = 0.25`). Fits that reach `MAX_PATCHES` (`1024`) are omitted. General spline source curves remain omitted for curved support projections and non-exact planar offsets until source derivative bounds and span breaks are available to certify their error.
+Each span of a certified degree-1 B-spline fit satisfies a second-derivative chord bound of `|f''| · h² / 8 <= 0.25 * linear_tolerance` (`TOLERANCE_FRACTION = 0.25`). Fits that reach `MAX_PATCHES` (`1024`) are omitted. Spline sources are certified as described under [Spline source bounds](#spline-source-bounds).
 
 On STEP export, an omitted procedural curve is not written, charging `geometry.carrier-not-written` (or `geometry.construction-carrier-not-written` when construction-only), `geometry.procedural-definition-not-written`, and `topology.edge-curve-unsupported` (with `geometry.curveless-edge-omitted`) on affected edges.
+
+## Spline source bounds
+
+Polynomial and positive-weight rational spline sources use homogeneous derivative
+control nets to bound speed, acceleration, and the third derivative. The
+homogeneous numerator is measured from the first pole. A common weight scale
+sets the largest weight to one. For numerator bounds A[j], weight derivative
+bounds W[j], and minimum weight w, the quotient bounds are
+B[0] = A[0]/w, B[1] = (A[1] + W[1]B[0])/w,
+B[2] = (A[2] + 2W[1]B[1] + W[2]B[0])/w, and
+B[3] = (A[3] + 3W[1]B[2] + 3W[2]B[1] + W[3]B[0])/w. Fits split
+at source knots. Each span uses the control values whose basis supports overlap
+that span. Constant offsets bound the normal-cross-tangent magnitude from
+each span secant and the acceleration bound. The normalized direction bound uses
+the third derivative and this positive lower bound.
+
+Discontinuous spline sources, nonpositive rational weights, and offset sources
+with a tangent discontinuity remain refused. The discontinuity can lie inside the
+range or at its end, when the source continues past that end: the source
+tangent at the end is then the tangent of the next span. A span whose offset direction or
+support projection cannot be bounded within the patch cap remains refused.

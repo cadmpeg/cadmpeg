@@ -405,14 +405,9 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
             r.expect_bytes(&M12345, "up-to-vertex handle -12345")?;
             r.expect_zeros(4, "up-to-vertex handle u32 0")?;
             r.u32()?;
-            if r.zeros(r.p, 12) && r.ffs(r.p + 12, 4) {
-                // Twelve zero bytes and i32 `-1` before the point.
-                r.skip(16);
-            } else if r.zeros(r.p, 12) && point.is_some_and(|point| r.eq(r.p + 12, point)) {
-                // Twelve zero bytes before the point that precedes the block.
-                r.skip(12);
-            } else {
-                r.expect_zeros(10, "up-to-vertex handle tail")?;
+            match up_to_vertex_handle_tail(r.slice(r.p, 12 + POINT_BYTES), point.as_slice()) {
+                Some(tail) => r.skip(tail),
+                None => r.expect_zeros(10, "up-to-vertex handle tail")?,
             }
             f64s(r, 3)?;
         }
@@ -425,7 +420,30 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
 }
 
 /// The bytes of a point: three f64.
-const POINT_BYTES: usize = 24;
+pub(crate) const POINT_BYTES: usize = 24;
+
+/// The length of the tail that ends an up-to-vertex point's handle block,
+/// read from `tail`, the bytes after the version: twelve zero bytes and
+/// i32 `-1` (16); twelve zero bytes before a point equal to one of `points`,
+/// the copies of the point that can precede the block (12); or ten zero
+/// bytes (10).
+pub(crate) fn up_to_vertex_handle_tail(tail: &[u8], points: &[&[u8]]) -> Option<usize> {
+    let zeros = |n: usize| {
+        tail.get(..n)
+            .is_some_and(|bytes| bytes.iter().all(|&byte| byte == 0))
+    };
+    if zeros(12) && tail.get(12..16) == Some(&[0xff; 4]) {
+        Some(16)
+    } else if zeros(12)
+        && tail
+            .get(12..12 + POINT_BYTES)
+            .is_some_and(|point| points.contains(&point))
+    {
+        Some(12)
+    } else {
+        zeros(10).then_some(10)
+    }
+}
 
 /// The most zero bytes an up-to-surface end writes in place of its tail.
 const UP_TO_SURFACE_ZEROS: usize = 64;

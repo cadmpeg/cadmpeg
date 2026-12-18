@@ -116,6 +116,41 @@ fn circular_patterns_keep_the_axis_tail_and_flag() {
 }
 
 #[test]
+fn a_circular_pattern_takes_its_axis_from_the_temporary_axis_it_holds() {
+    // The pattern's zero run stands where its u16 `0` would, and the
+    // temporary axis holds the axis values, zero bytes and no name.
+    let mut bytes = pattern_head("moCirPattern_c");
+    let axis_at = bytes.len();
+    bytes.extend([0xff, 0xff, 1, 0, 15, 0]);
+    bytes.extend(b"moTempAxisRef_w");
+    bytes.extend([0, 0, 0, 0, 1, 0, 0, 0]);
+    bytes.extend([0; 4]);
+    bytes.extend(0x2a_u32.to_le_bytes());
+    bytes.extend([0; 12]);
+    bytes.extend(&super::super::M12345[..8]);
+    bytes.extend([0; 4]);
+    bytes.extend(0x1130_u32.to_le_bytes());
+    bytes.extend([0; 16]);
+    let axis = [0.009_f64, 0.0, 0.0, 0.009, 0.0, 0.0, -1.0];
+    for value in axis {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend([0; 54]);
+    let next = bytes.len();
+    bytes.extend([0xff, 0xff, 1, 0, 14, 0]);
+    bytes.extend(b"moDisplayDim_c");
+    read_pattern(&bytes, "moCirPattern_c", |reader| {
+        super::super::pattern::featpattern(reader).unwrap();
+        assert_eq!(reader.p, next);
+        assert_eq!(reader.pattern_seeds.len(), 1);
+        assert_eq!(reader.pattern_seeds[0].seeds, vec![Some(7), None]);
+        assert_eq!(reader.pattern_seeds[0].axis, Some((axis, 0)));
+        assert_eq!(reader.pattern_seeds[0].axis_reference, Some(axis_at));
+        assert!(!reader.pattern_seeds[0].other_sources);
+    });
+}
+
+#[test]
 fn linear_patterns_read_the_seed_list() {
     let mut bytes = pattern_head("moLPattern_c");
     bytes.extend(0_u32.to_le_bytes());

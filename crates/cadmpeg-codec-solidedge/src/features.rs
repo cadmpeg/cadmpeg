@@ -155,7 +155,7 @@ pub(crate) fn has_feature_objects(cluster: &Cluster<'_>, types: &TypeTable) -> b
     cluster.objects().any(|object| {
         matches!(
             types.class_name(object.form, object.flags),
-            Some(PART_CLASS | GROUP_CLASS | OWNER_CLASS)
+            Some(PART_CLASS | GROUP_CLASS | OWNER_CLASS | "PartObject" | "JMPartOwner")
         )
     })
 }
@@ -378,7 +378,9 @@ fn function_family(function: &str) -> Option<OperationFamily> {
         "JMRoundFunction" => OperationFamily::Fillet,
         "JMChamferFunction" => OperationFamily::Chamfer,
         "JMThinwallAssocFunctionNew" => OperationFamily::Shell,
-        "JMBaseTabFunction" | "JMFlangeFunction" => OperationFamily::SheetMetal,
+        "JMBaseTabFunction" | "JMFlangeFunction" | "JMMultiFlangeFunction" => {
+            OperationFamily::SheetMetal
+        }
         _ => return None,
     })
 }
@@ -877,6 +879,7 @@ pub(crate) fn project<'a>(
     crate::sketches::project(ctx, &cluster, &types, &listed, ir, losses)?;
     crate::extents::project(&cluster, &types, &listed, ir, losses);
     crate::sweeps::project(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::project_base_tabs(&cluster, &types, &listed, ir, losses);
     crate::lofts::project(&cluster, &types, &listed, ir, losses);
     crate::extents::create_first_body(&listed, ir);
     crate::dressup::project(&cluster, &types, &listed, ir, losses);
