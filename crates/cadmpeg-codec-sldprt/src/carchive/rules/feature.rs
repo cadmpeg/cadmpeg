@@ -9309,7 +9309,11 @@ pub(crate) fn moveface(reader: &mut Reader<'_>) -> Res<V> {
 pub(crate) fn lineaxis(r: &mut Reader<'_>) -> Res<V> {
     let v = f64s(r, 14)?;
     r.ptr(None)?;
-    axistail(r)?;
+    if !objat(r, r.p) {
+        // A temporary axis reference reads the axis itself, up to the next
+        // object.
+        axistail(r)?;
+    }
     Ok(list(v))
 }
 
