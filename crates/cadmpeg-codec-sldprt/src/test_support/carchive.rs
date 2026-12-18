@@ -162,6 +162,15 @@ pub(crate) fn config_object_stream_declaring(class: &str) -> Vec<u8> {
     stream
 }
 
+/// [`config_object_stream_declaring`] with one further declaration, so the
+/// class-index scan of the stream ends above the map count its
+/// `ResolvedFeatures` stream states.
+pub(crate) fn config_object_stream_ending_early(class: &str) -> Vec<u8> {
+    let mut stream = config_object_stream_declaring(class);
+    stream.extend(declaration("moDimTolerance_c"));
+    stream
+}
+
 /// A framed UTF-16 `CString`.
 fn cstring(text: &str) -> Vec<u8> {
     let mut bytes = vec![0xff, 0xfe, 0xff, u8::try_from(text.len()).unwrap()];

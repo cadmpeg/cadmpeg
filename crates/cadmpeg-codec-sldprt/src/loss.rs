@@ -147,8 +147,8 @@ pub(crate) enum SldprtLossCode {
     /// A configuration stores states between features that its states
     /// between features do not state.
     HistoryStatesUnread,
-    /// The `moPMarkRecord_c` class index of a configuration is the class
-    /// token whose records name the most main-line marks.
+    /// The class map of a configuration gives no `moPMarkRecord_c` index that
+    /// the class token whose records name the most main-line marks confirms.
     HistoryRollbackMarkClassInferred,
     /// A Keywords root holds an `Application` element, which the native history
     /// keeps and no neutral record holds.

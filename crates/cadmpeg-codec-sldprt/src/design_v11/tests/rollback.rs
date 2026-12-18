@@ -186,10 +186,21 @@ struct Marked {
 /// [`CURRENT_MARK`], whose `Config-0` declares `class` at the record's class
 /// index, and whose one feature record `Boss` holds, naming `record_mark`.
 fn part_with_marks(keywords: &[u8], class: &str, record_mark: u32) -> Marked {
+    use crate::test_support::carchive::config_object_stream_declaring;
+
+    part_with_marks_stream(
+        keywords,
+        &config_object_stream_declaring(class),
+        record_mark,
+    )
+}
+
+/// [`part_with_marks`] with `config` as its `Contents/Config-0` stream.
+fn part_with_marks_stream(keywords: &[u8], config: &[u8], record_mark: u32) -> Marked {
     use cadmpeg_parasolid::test_support::test_pmarks;
 
     use crate::loss::SldprtLossCode;
-    use crate::test_support::carchive::{config_object_stream_declaring, held_mark_record_stream};
+    use crate::test_support::carchive::held_mark_record_stream;
     use crate::test_support::container::outer_header;
     use crate::test_support::parasolid::parasolid_with_body;
 
@@ -199,11 +210,7 @@ fn part_with_marks(keywords: &[u8], class: &str, record_mark: u32) -> Marked {
     let mut source = outer_header();
     source.extend(make_block(0x20, "Contents/Config-0-Partition", &partition));
     source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
-    source.extend(make_block(
-        0x20,
-        "Contents/Config-0",
-        &config_object_stream_declaring(class),
-    ));
+    source.extend(make_block(0x20, "Contents/Config-0", config));
     source.extend(make_block(
         0x21,
         "Contents/Config-0-ResolvedFeatures",
@@ -298,6 +305,28 @@ fn a_mark_class_the_class_map_does_not_name_is_noted_as_inferred() {
         marked.unread
     );
     assert_eq!(timeline_rollback(&marked.ir), None);
+}
+
+#[test]
+fn a_mark_class_the_map_of_an_early_ending_scan_names_is_not_inferred() {
+    use crate::test_support::carchive::config_object_stream_ending_early;
+
+    let marked = part_with_marks_stream(
+        MARKED_KEYWORDS,
+        &config_object_stream_ending_early("moPMarkRecord_c"),
+        CURRENT_MARK,
+    );
+    assert!(
+        marked.inferred.is_empty(),
+        "the map declares the class at the record's index: {:#?}",
+        marked.inferred
+    );
+    assert_eq!(
+        marked.unread.len(),
+        1,
+        "the unreconciled map runs no archive walk, so no feature names the record: {:#?}",
+        marked.unread
+    );
 }
 
 #[derive(Clone, Copy)]
