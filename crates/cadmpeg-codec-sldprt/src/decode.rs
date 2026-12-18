@@ -3055,6 +3055,11 @@ fn build_ir(
             &|lane| exact_profiles.known_tags(lane),
             &mut pmi_losses,
         );
+        crate::resolved_features::sketch_lists::report_unread_record_heads(
+            sketch_lanes,
+            lane_cache,
+            &mut pmi_losses,
+        );
         (read.spatial_sketches, read.spatial_sketch_entities) =
             crate::resolved_features::markers::spatial_sketches(
                 &mut read.nodes,

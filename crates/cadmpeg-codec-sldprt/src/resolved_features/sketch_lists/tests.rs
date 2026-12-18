@@ -1657,3 +1657,95 @@ fn a_shorter_head_text_record_is_a_helper() {
     );
     assert_eq!(curve_form(&payload, at), None);
 }
+
+/// Writes `word` at the head word of the record at `at`.
+fn head_word(payload: &mut [u8], at: usize, word: u16) {
+    payload[at + head::SCHEMA..at + head::SCHEMA + 2].copy_from_slice(&word.to_le_bytes());
+}
+
+/// Two point records and a u32, the point list and separator a sketch's curve
+/// records follow.
+fn point_list(payload: &mut Vec<u8>) {
+    header(payload, 2);
+    point(payload, 0.0, 0.0);
+    point(payload, 1.0, 0.0);
+    payload.extend_from_slice(&0u32.to_le_bytes());
+}
+
+/// A curve record whose head word is `18 00` is no record head: the scan
+/// lists it apart from the records it reads, so no list holds it.
+#[test]
+fn a_curve_record_head_word_no_reader_reads_is_listed_apart() {
+    let mut payload = vec![0; 7];
+    point_list(&mut payload);
+    let read = curve(&mut payload, 0, 1, 0, None);
+    let unread = curve(&mut payload, 1, 0, 0, None);
+    head_word(&mut payload, unread, 0x18);
+    let lists = SketchRecordLists::new(&payload);
+    let expected: &[(usize, u16)] = &[(unread, 0x18)];
+    assert_eq!(lists.unread_heads(), expected);
+    assert!(lists.record(read).is_some());
+    assert!(lists.record(unread).is_none());
+}
+
+/// A helper curve record of an unread head word stays out of the list, and so
+/// does a curve record of an accepted word.
+#[test]
+fn only_a_profile_curve_record_of_an_unread_head_word_is_listed() {
+    let mut payload = vec![0; 7];
+    point_list(&mut payload);
+    let read = curve(&mut payload, 0, 1, 0, None);
+    let helper = curve(&mut payload, 1, 0, 0, None);
+    head_word(&mut payload, helper, 0x1b);
+    payload[helper + SELECTOR..helper + SELECTOR + 2].copy_from_slice(&1u16.to_le_bytes());
+    let lists = SketchRecordLists::new(&payload);
+    assert!(lists.unread_heads().is_empty());
+    assert!(lists.record(read).is_some());
+}
+
+/// The lane that holds such a record charges the loss naming the record and
+/// its head word.
+#[test]
+fn a_lane_whose_curve_record_heads_19_00_charges_the_unread_head_loss() {
+    let mut payload = vec![0; 7];
+    point_list(&mut payload);
+    let unread = curve(&mut payload, 0, 1, 0, None);
+    head_word(&mut payload, unread, 0x19);
+    let lane = lane_with_payload("sldprt:feature-input:synthetic#1", payload);
+    let lanes = std::slice::from_ref(&lane);
+    let cache = LaneScanCache::new(&[], lanes);
+    let mut losses = Vec::new();
+    report_unread_record_heads(lanes, &cache, &mut losses);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        SldprtLossCode::SketchRecordHeadUnread.kind()
+    );
+    assert_eq!(losses[0].severity, cadmpeg_ir::report::Severity::Warning);
+    assert!(losses[0].message.contains("19 00"), "{}", losses[0].message);
+    assert!(
+        losses[0].message.contains(&unread.to_string()),
+        "{}",
+        losses[0].message
+    );
+}
+
+/// A lane that holds the payload, with no other record.
+fn lane_with_payload(id: &str, payload: Vec<u8>) -> FeatureInputLane {
+    FeatureInputLane {
+        id: id.into(),
+        configuration: None,
+        native_payload: payload.into(),
+        classes: Vec::new(),
+        names: Vec::new(),
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    }
+}
