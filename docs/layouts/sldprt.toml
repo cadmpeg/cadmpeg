@@ -21855,21 +21855,6 @@ path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
 contains = "const BLOCK_END: usize = 64;"
 note = "A file from the named-string version ends the block one trailing word after its fixed 60 bytes."
 
-[[record.code]]
-path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs"
-contains = "const PROFILE_OWN_LEAD: usize = 10;"
-note = "A sketch feature's own ten zero bytes confirm the end of its block tail."
-
-[[record.code]]
-path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs"
-contains = "const REF_PLANE_OWN_SECOND: usize = 54;"
-note = "A reference plane's own bytes hold the second u32 `1` at tail-relative 54."
-
-[[record.code]]
-path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs"
-contains = "const BODY_FOLDER_OWN_LEAD: usize = 10;"
-note = "A body folder's own ten zero bytes below the named-string version confirm the end of its block tail."
-
 [[record]]
 name = "folder_block_own_word"
 kind = "byte"
@@ -21893,3 +21878,226 @@ value = 0
 path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs"
 contains = "const FOLDER_OWN_WORD_VERSION: u32 = 11000;"
 note = "A file from `swVersion` 11000 writes the folder's u32 `0`."
+
+[[record]]
+name = "sketch_feature_own_zeros"
+kind = "byte"
+section = "2.3"
+anchor = "writes ten zero bytes of its own, then its `sgSketch` object"
+size = 10
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs"
+note = "The ten zero bytes that a `moProfileFeature_c` or `mo3DProfileFeature_c` sketch feature writes after its feature-object block, before its `sgSketch` object."
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[10]"
+source = "spec"
+anchor = "writes ten zero bytes of its own, then its `sgSketch` object"
+
+[[record]]
+name = "body_folder_own_zeros_before_10000"
+kind = "byte"
+section = "2.3"
+anchor = "the twelve zero bytes of a body folder (ten below 10000)"
+size = 10
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs"
+note = "The zero lead that a body folder writes after its feature-object block in a file whose `swVersion` is below 10000, before the reference or the object that follows it."
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[10]"
+source = "spec"
+anchor = "the twelve zero bytes of a body folder (ten below 10000)"
+
+[[record]]
+name = "body_folder_own_zeros"
+kind = "byte"
+section = "2.3"
+anchor = "the twelve zero bytes of a body folder (ten below 10000)"
+size = 12
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs"
+note = "The zero lead that a body folder writes after its feature-object block from `swVersion` 10000: the ten zero bytes of `body_folder_own_zeros_before_10000` and two further zero bytes, before the reference or the object that follows it."
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[12]"
+source = "derived"
+anchor = "the twelve zero bytes of a body folder (ten below 10000)"
+note = "The ten zero bytes of a file below `swVersion` 10000 and two further zero bytes."
+
+[[record]]
+name = "selection_set_folder_own_bytes"
+kind = "byte"
+section = "2.3"
+anchor = "A `moSelectionSetFolder_c` confirms the end with its own bytes, u16 `0` and u32 `1`"
+size = 6
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs"
+note = "The own bytes of a `moSelectionSetFolder_c` after its block tail, before the next object. A file from `swVersion` 11000 writes the folder's u32 `0` before them (`folder_block_own_word`)."
+
+[[record.field]]
+name = "count"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "confirms the end with its own bytes, u16 `0` and u32 `1`"
+value = 0
+
+[[record.field]]
+name = "one"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "u16 `0` and u32 `1`, and the next object after them"
+value = 1
+
+[[record]]
+name = "fillet_own_bytes"
+kind = "byte"
+section = "2.3"
+anchor = "a `Fillet_c` fillet and a `Chamfer_c` chamfer write these bytes of their own"
+size = 58
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs"
+note = "The first table of the own bytes that a fillet or a chamfer writes at the end of its feature-object block. The u32 at +58 follows the table only when the count at +14 is not zero, and the second table then starts after it; without it the second table starts at +58."
+
+[[record.field]]
+name = "zero_lead"
+offset = 0
+type = "bytes[14]"
+source = "spec"
+anchor = "| +0 | fourteen zero bytes |"
+
+[[record.field]]
+name = "identity_count"
+offset = 14
+type = "u16"
+source = "spec"
+anchor = "| +14 | little-endian u16 *k* |"
+
+[[record.field]]
+name = "count_gap"
+offset = 16
+type = "bytes[4]"
+source = "spec"
+anchor = "| +16 | four zero bytes |"
+
+[[record.field]]
+name = "kind"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "| +20 | little-endian u32, `3` in a fillet and `0` in a chamfer |"
+
+[[record.field]]
+name = "kind_gap"
+offset = 24
+type = "bytes[10]"
+source = "spec"
+anchor = "| +24 | ten zero bytes |"
+
+[[record.field]]
+name = "one_34"
+offset = 34
+type = "u32"
+source = "spec"
+anchor = "| +34 | little-endian u32 `1` |"
+value = 1
+
+[[record.field]]
+name = "one_gap"
+offset = 38
+type = "bytes[16]"
+source = "spec"
+anchor = "| +38 | sixteen zero bytes |"
+
+[[record.field]]
+name = "one_54"
+offset = 54
+type = "u32"
+source = "spec"
+anchor = "| +54 | little-endian u32 `1` |"
+value = 1
+
+[[record]]
+name = "fillet_own_tail"
+kind = "byte"
+section = "2.3"
+anchor = "The fields that follow have offsets from the end of the +54 u32, or of the +58 u32 when it is written"
+size = 68
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs"
+note = "The second table of a fillet's own bytes, at the offsets that the specification gives from the end of the u32 at +54, or of the u32 at +58 when the count at +14 of `fillet_own_bytes` is not zero. The next object opens at the end of the table."
+
+[[record.field]]
+name = "count"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "| +0 | little-endian u16 `0` |"
+value = 0
+
+[[record.field]]
+name = "word"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "| +2 | little-endian u32 |"
+
+[[record.field]]
+name = "flag"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "| +6 | little-endian u32, `0` or `1` |"
+
+[[record.field]]
+name = "value"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "| +10 | little-endian u32 |"
+
+[[record.field]]
+name = "gap"
+offset = 14
+type = "bytes[16]"
+source = "spec"
+anchor = "| +14 | sixteen zero bytes |"
+
+[[record.field]]
+name = "word_30"
+offset = 30
+type = "u32"
+source = "spec"
+anchor = "| +30 | little-endian u32 |"
+
+[[record.field]]
+name = "gap_30"
+offset = 34
+type = "bytes[30]"
+source = "spec"
+anchor = "| +34 | thirty zero bytes |"
+
+[[record.field]]
+name = "last"
+offset = 64
+type = "u32"
+source = "spec"
+anchor = "| +64 | little-endian u32 |"
+
+[[record.code]]
+path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs"
+contains = "let rest = at + own::LEN + if count == 0 { 0 } else { 4 };"
+note = "The second table starts after the first table and the u32 that a nonzero count adds."
+
+[[record.code]]
+path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs"
+contains = "objat(reader, rest + rest_table::LEN)"
+note = "The next object opens at the end of the second table, which places the end of the block tail."

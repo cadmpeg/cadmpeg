@@ -6663,9 +6663,6 @@ Parsed by:
 Cross-checked against code:
 
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs` — A file from the named-string version ends the block one trailing word after its fixed 60 bytes.
-- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs` — A sketch feature's own ten zero bytes confirm the end of its block tail.
-- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs` — A reference plane's own bytes hold the second u32 `1` at tail-relative 54.
-- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs` — A body folder's own ten zero bytes below the named-string version confirm the end of its block tail.
 
 ## `folder_block_own_word`
 
@@ -6683,6 +6680,104 @@ Parsed by:
 Cross-checked against code:
 
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs` — A file from `swVersion` 11000 writes the folder's u32 `0`.
+
+## `sketch_feature_own_zeros`
+
+Spec §2.3 · layout: byte offsets · size: 10 B
+
+The ten zero bytes that a `moProfileFeature_c` or `mo3DProfileFeature_c` sketch feature writes after its feature-object block, before its `sgSketch` object.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 10 | `zeros` | `bytes[10]` | little | spec | writes ten zero bytes of its own, then its `sgSketch` object |
+
+## `body_folder_own_zeros_before_10000`
+
+Spec §2.3 · layout: byte offsets · size: 10 B
+
+The zero lead that a body folder writes after its feature-object block in a file whose `swVersion` is below 10000, before the reference or the object that follows it.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 10 | `zeros` | `bytes[10]` | little | spec | the twelve zero bytes of a body folder (ten below 10000) |
+
+## `body_folder_own_zeros`
+
+Spec §2.3 · layout: byte offsets · size: 12 B
+
+The zero lead that a body folder writes after its feature-object block from `swVersion` 10000: the ten zero bytes of `body_folder_own_zeros_before_10000` and two further zero bytes, before the reference or the object that follows it.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `zeros` | `bytes[12]` | little | derived | The ten zero bytes of a file below `swVersion` 10000 and two further zero bytes. |
+
+## `selection_set_folder_own_bytes`
+
+Spec §2.3 · layout: byte offsets · size: 6 B
+
+The own bytes of a `moSelectionSetFolder_c` after its block tail, before the next object. A file from `swVersion` 11000 writes the folder's u32 `0` before them (`folder_block_own_word`).
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `count` | `u16` | little | spec | confirms the end with its own bytes, u16 `0` and u32 `1` · value `0` |
+| 2 | 4 | `one` | `u32` | little | spec | u16 `0` and u32 `1`, and the next object after them · value `1` |
+
+## `fillet_own_bytes`
+
+Spec §2.3 · layout: byte offsets · size: 58 B
+
+The first table of the own bytes that a fillet or a chamfer writes at the end of its feature-object block. The u32 at +58 follows the table only when the count at +14 is not zero, and the second table then starts after it; without it the second table starts at +58.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 14 | `zero_lead` | `bytes[14]` | little | spec | \| +0 \| fourteen zero bytes \| |
+| 14 | 2 | `identity_count` | `u16` | little | spec | \| +14 \| little-endian u16 *k* \| |
+| 16 | 4 | `count_gap` | `bytes[4]` | little | spec | \| +16 \| four zero bytes \| |
+| 20 | 4 | `kind` | `u32` | little | spec | \| +20 \| little-endian u32, `3` in a fillet and `0` in a chamfer \| |
+| 24 | 10 | `kind_gap` | `bytes[10]` | little | spec | \| +24 \| ten zero bytes \| |
+| 34 | 4 | `one_34` | `u32` | little | spec | \| +34 \| little-endian u32 `1` \| · value `1` |
+| 38 | 16 | `one_gap` | `bytes[16]` | little | spec | \| +38 \| sixteen zero bytes \| |
+| 54 | 4 | `one_54` | `u32` | little | spec | \| +54 \| little-endian u32 `1` \| · value `1` |
+
+## `fillet_own_tail`
+
+Spec §2.3 · layout: byte offsets · size: 68 B
+
+The second table of a fillet's own bytes, at the offsets that the specification gives from the end of the u32 at +54, or of the u32 at +58 when the count at +14 of `fillet_own_bytes` is not zero. The next object opens at the end of the table.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `count` | `u16` | little | spec | \| +0 \| little-endian u16 `0` \| · value `0` |
+| 2 | 4 | `word` | `u32` | little | spec | \| +2 \| little-endian u32 \| |
+| 6 | 4 | `flag` | `u32` | little | spec | \| +6 \| little-endian u32, `0` or `1` \| |
+| 10 | 4 | `value` | `u32` | little | spec | \| +10 \| little-endian u32 \| |
+| 14 | 16 | `gap` | `bytes[16]` | little | spec | \| +14 \| sixteen zero bytes \| |
+| 30 | 4 | `word_30` | `u32` | little | spec | \| +30 \| little-endian u32 \| |
+| 34 | 30 | `gap_30` | `bytes[30]` | little | spec | \| +34 \| thirty zero bytes \| |
+| 64 | 4 | `last` | `u32` | little | spec | \| +64 \| little-endian u32 \| |
+
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs` — The second table starts after the first table and the u32 that a nonzero count adds.
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs` — The next object opens at the end of the second table, which places the end of the block tail.
 
 ## Not tabulated
 

@@ -3502,6 +3502,22 @@ pub(crate) mod atom_data {
     pub(crate) const LEN: usize = 64;
 }
 
+/// Byte offsets for the `ref_plane_body` record.
+///
+/// Spec §2.3. Record length 140 B.
+///
+/// ```text
+/// Offsets from the end of the feature-object block. Ten zero bytes follow at +140, or six below swVersion 13000. A plane below swVersion 7000 writes 40 zero bytes at +68 and stands four bytes earlier from +108 (`ref_plane_body_short_lead_tail_six`, `ref_plane_body_short_lead_tail_four`).
+/// ```
+pub(crate) mod ref_plane_body {
+    /// Offset of `one_34` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const ONE_34: usize = 34;
+    /// Offset of `zero_38` (`bytes[16]`). Spec §2.3.
+    pub(crate) const ZERO_38: usize = 38;
+    /// Offset of `one_54` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const ONE_54: usize = 54;
+}
+
 /// Byte offsets for the `units_length_unit_compound_three_word` record.
 ///
 /// Spec §Configuration objects. Record length 46 B.
@@ -6120,4 +6136,120 @@ pub(crate) mod folder_block_own_word {
     pub(crate) const LEN: usize = 4;
     /// Stated value of `word` (`u32`). Spec §2.3.
     pub(crate) const WORD_VALUE: u32 = 0x0000_0000;
+}
+
+/// Byte offsets for the `sketch_feature_own_zeros` record.
+///
+/// Spec §2.3. Record length 10 B.
+///
+/// ```text
+/// The ten zero bytes that a `moProfileFeature_c` or `mo3DProfileFeature_c` sketch feature writes after its feature-object block, before its `sgSketch` object.
+/// ```
+pub(crate) mod sketch_feature_own_zeros {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 10;
+}
+
+/// Byte offsets for the `body_folder_own_zeros_before_10000` record.
+///
+/// Spec §2.3. Record length 10 B.
+///
+/// ```text
+/// The zero lead that a body folder writes after its feature-object block in a file whose `swVersion` is below 10000, before the reference or the object that follows it.
+/// ```
+pub(crate) mod body_folder_own_zeros_before_10000 {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 10;
+}
+
+/// Byte offsets for the `body_folder_own_zeros` record.
+///
+/// Spec §2.3. Record length 12 B.
+///
+/// ```text
+/// The zero lead that a body folder writes after its feature-object block from `swVersion` 10000: the ten zero bytes of `body_folder_own_zeros_before_10000` and two further zero bytes, before the reference or the object that follows it.
+/// ```
+pub(crate) mod body_folder_own_zeros {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 12;
+}
+
+/// Byte offsets for the `selection_set_folder_own_bytes` record.
+///
+/// Spec §2.3. Record length 6 B.
+///
+/// ```text
+/// The own bytes of a `moSelectionSetFolder_c` after its block tail, before the next object. A file from `swVersion` 11000 writes the folder's u32 `0` before them (`folder_block_own_word`).
+/// ```
+pub(crate) mod selection_set_folder_own_bytes {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 6;
+    /// Offset of `count` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const COUNT: usize = 0;
+    /// Stated value of `count` (`u16`). Spec §2.3.
+    pub(crate) const COUNT_VALUE: u16 = 0x0000;
+    /// Offset of `one` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const ONE: usize = 2;
+    /// Stated value of `one` (`u32`). Spec §2.3.
+    pub(crate) const ONE_VALUE: u32 = 0x0000_0001;
+}
+
+/// Byte offsets for the `fillet_own_bytes` record.
+///
+/// Spec §2.3. Record length 58 B.
+///
+/// ```text
+/// The first table of the own bytes that a fillet or a chamfer writes at the end of its feature-object block. The u32 at +58 follows the table only when the count at +14 is not zero, and the second table then starts after it; without it the second table starts at +58.
+/// ```
+pub(crate) mod fillet_own_bytes {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 58;
+    /// Offset of `identity_count` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const IDENTITY_COUNT: usize = 14;
+    /// Offset of `count_gap` (`bytes[4]`). Spec §2.3.
+    pub(crate) const COUNT_GAP: usize = 16;
+    /// Offset of `kind` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const KIND: usize = 20;
+    /// Offset of `kind_gap` (`bytes[10]`). Spec §2.3.
+    pub(crate) const KIND_GAP: usize = 24;
+    /// Offset of `one_34` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const ONE_34: usize = 34;
+    /// Stated value of `one_34` (`u32`). Spec §2.3.
+    pub(crate) const ONE_34_VALUE: u32 = 0x0000_0001;
+    /// Offset of `one_gap` (`bytes[16]`). Spec §2.3.
+    pub(crate) const ONE_GAP: usize = 38;
+    /// Offset of `one_54` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const ONE_54: usize = 54;
+    /// Stated value of `one_54` (`u32`). Spec §2.3.
+    pub(crate) const ONE_54_VALUE: u32 = 0x0000_0001;
+}
+
+/// Byte offsets for the `fillet_own_tail` record.
+///
+/// Spec §2.3. Record length 68 B.
+///
+/// ```text
+/// The second table of a fillet's own bytes, at the offsets that the specification gives from the end of the u32 at +54, or of the u32 at +58 when the count at +14 of `fillet_own_bytes` is not zero. The next object opens at the end of the table.
+/// ```
+pub(crate) mod fillet_own_tail {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 68;
+    /// Offset of `count` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const COUNT: usize = 0;
+    /// Stated value of `count` (`u16`). Spec §2.3.
+    pub(crate) const COUNT_VALUE: u16 = 0x0000;
+    /// Offset of `word` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const WORD: usize = 2;
+    /// Offset of `flag` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const FLAG: usize = 6;
+    /// Offset of `value` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const VALUE: usize = 10;
+    /// Offset of `gap` (`bytes[16]`). Spec §2.3.
+    pub(crate) const GAP: usize = 14;
+    /// Offset of `word_30` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const WORD_30: usize = 30;
+    /// Offset of `gap_30` (`bytes[30]`). Spec §2.3.
+    pub(crate) const GAP_30: usize = 34;
+    /// Offset of `last` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const LAST: usize = 64;
 }

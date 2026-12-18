@@ -2,8 +2,9 @@
 
 use super::super::CLASS_MARKER;
 use super::{
-    chamfer_identity_tail_losses, configuration_name, edge_mark_spans, keep_settled_marks,
-    legacy_feature_input_section, scalar_archive_classes, stopped_chamfer_operand_loss,
+    chamfer_identity_tail_losses, configuration_name, edge_mark_spans, fillet_zero_block_losses,
+    keep_settled_marks, legacy_feature_input_section, scalar_archive_classes,
+    stopped_chamfer_operand_loss,
 };
 use crate::carchive::reader::{MarkOwner, ParameterRecord, V};
 use crate::carchive::{Status, Walk};
@@ -88,6 +89,7 @@ fn walk_of(parameters: Vec<ParameterRecord>, marks: Vec<MarkOwner>) -> Walk {
         macro_meshes: Vec::new(),
         layout_assumptions: Vec::new(),
         chamfer_identity_tails: Vec::new(),
+        fillet_zero_blocks: Vec::new(),
         profile_inputs: Vec::new(),
         pattern_seeds: Vec::new(),
         base_bodies: Vec::new(),
@@ -449,6 +451,24 @@ fn a_chamfer_surface_identity_tail_is_charged_by_the_counts_it_states() {
         .message
         .contains("2 identity reps and 3 edge references"));
     assert!(chamfer_identity_tail_losses(Vec::new()).is_empty());
+}
+
+#[test]
+fn a_fillet_zero_block_is_charged_by_the_position_and_the_u32_it_states() {
+    let notes = fillet_zero_block_losses(vec![(42, 107)]);
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        notes[0].code,
+        SldprtLossCode::FeatureArchiveLayoutAssumed.kind()
+    );
+    assert!(notes[0].message.contains("at 42"), "{}", notes[0].message);
+    assert!(
+        notes[0].message.contains("the u32 107"),
+        "{}",
+        notes[0].message
+    );
+    assert!(notes[0].message.contains("EV-12"), "{}", notes[0].message);
+    assert!(fillet_zero_block_losses(Vec::new()).is_empty());
 }
 
 #[test]

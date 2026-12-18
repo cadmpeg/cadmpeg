@@ -1,27 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The confirmation of a feature block's tail end from the class's own bytes (§2.3).
 
-use super::{before_named_string, bodyhead, objat, ver_or, THREAD_FRAME_LEAD};
+use super::{bodyhead, folder_zeros, objat, ver_or, THREAD_FRAME_LEAD};
 use crate::carchive::reader::Reader;
-use crate::layout::folder_block_own_word as folder_own;
-
-/// The ten zero bytes a sketch feature writes after its block, before its `sgSketch` object
-/// (§2.3).
-const PROFILE_OWN_LEAD: usize = 10;
-
-/// The reference plane's own bytes after its block: 34 zero bytes, then u32 `1` (§2.3).
-const REF_PLANE_OWN_LEAD: usize = 34;
-
-/// The sixteen zero bytes of a reference plane's own bytes after that u32 `1`.
-const REF_PLANE_OWN_GAP: usize = 16;
-
-/// The second u32 `1` of a reference plane's own bytes.
-const REF_PLANE_OWN_SECOND: usize = 54;
-
-/// The ten zero bytes a body folder writes after its block below `swVersion` 10000, and the
-/// twelve it writes from it (§2.3).
-const BODY_FOLDER_OWN_LEAD: usize = 10;
-const BODY_FOLDER_OWN_LEAD_LATER: usize = 12;
+use crate::layout::{
+    fillet_own_bytes as own, fillet_own_tail as rest_table, folder_block_own_word as folder_own,
+    ref_plane_body, selection_set_folder_own_bytes as selection,
+    sketch_feature_own_zeros as profile_own,
+};
 
 /// The `swVersion` from which a folder class writes u32 `0` after its block tail, before its own
 /// bytes (§2.3).
@@ -32,16 +18,19 @@ const FOLDER_OWN_WORD_VERSION: u32 = 11000;
 pub(super) fn own_tail_at(reader: &mut Reader<'_>, class: &str, at: usize) -> bool {
     match class {
         "moProfileFeature_c" | "mo3DProfileFeature_c" => {
-            reader.zeros(at, PROFILE_OWN_LEAD) && objat(reader, at + PROFILE_OWN_LEAD)
+            reader.zeros(at, profile_own::LEN) && objat(reader, at + profile_own::LEN)
         }
         "moRefPlane_c" => {
-            reader.zeros(at, REF_PLANE_OWN_LEAD)
+            reader.zeros(at, ref_plane_body::ONE_34)
                 && reader
-                    .pu32(at + REF_PLANE_OWN_LEAD)
+                    .pu32(at + ref_plane_body::ONE_34)
                     .is_ok_and(|one| one == 1)
-                && reader.zeros(at + REF_PLANE_OWN_LEAD + 4, REF_PLANE_OWN_GAP)
+                && reader.zeros(
+                    at + ref_plane_body::ZERO_38,
+                    ref_plane_body::ONE_54 - ref_plane_body::ZERO_38,
+                )
                 && reader
-                    .pu32(at + REF_PLANE_OWN_SECOND)
+                    .pu32(at + ref_plane_body::ONE_54)
                     .is_ok_and(|one| one == 1)
         }
         "moSolidBodyFolder_c"
@@ -70,11 +59,7 @@ pub(super) fn own_tail_at(reader: &mut Reader<'_>, class: &str, at: usize) -> bo
 /// twelve from it, then a reference to an object already written, u32 `0`, or the object itself
 /// (§2.3).
 fn body_folder_tail(reader: &Reader<'_>, at: usize) -> bool {
-    let lead = if before_named_string(reader) {
-        BODY_FOLDER_OWN_LEAD
-    } else {
-        BODY_FOLDER_OWN_LEAD_LATER
-    };
+    let lead = folder_zeros(reader);
     if !reader.zeros(at, lead) {
         return false;
     }
@@ -154,15 +139,6 @@ fn cstring_at(reader: &Reader<'_>, at: usize) -> Option<usize> {
     (at + length <= reader.len()).then_some(length)
 }
 
-/// The u16 `0` that opens a selection-set folder's own bytes (§2.3).
-const SELECTION_FOLDER_OWN_COUNT: u16 = 0;
-
-/// The u32 `1` of a selection-set folder's own bytes (§2.3).
-const SELECTION_FOLDER_OWN_ONE: u32 = 1;
-
-/// The length of a selection-set folder's own bytes: u16 `0` and u32 `1` (§2.3).
-const SELECTION_FOLDER_OWN_LEN: usize = 6;
-
 /// Whether a selection-set folder's own bytes stand at `at`: u16 `0` and u32 `1`, then the next
 /// object; from `swVersion` 11000 the folder's u32 `0` precedes them (§2.3).
 fn selection_set_folder_tail(reader: &Reader<'_>, at: usize) -> bool {
@@ -170,12 +146,12 @@ fn selection_set_folder_tail(reader: &Reader<'_>, at: usize) -> bool {
         return false;
     };
     reader
-        .pu16(own)
-        .is_ok_and(|count| count == SELECTION_FOLDER_OWN_COUNT)
+        .pu16(own + selection::COUNT)
+        .is_ok_and(|count| count == selection::COUNT_VALUE)
         && reader
-            .pu32(own + 2)
-            .is_ok_and(|one| one == SELECTION_FOLDER_OWN_ONE)
-        && objat(reader, own + SELECTION_FOLDER_OWN_LEN)
+            .pu32(own + selection::ONE)
+            .is_ok_and(|one| one == selection::ONE_VALUE)
+        && objat(reader, own + selection::LEN)
 }
 
 /// Whether a cosmetic thread's block end is followed by the u16 `0` of [`THREAD_FRAME_LEAD`] and
@@ -185,78 +161,57 @@ fn thread_frame_tail(reader: &Reader<'_>, at: usize) -> bool {
     reader.zeros(at, THREAD_FRAME_LEAD) && objat(reader, at + THREAD_FRAME_LEAD)
 }
 
-/// The fourteen zero bytes that open a fillet's own bytes (§2.3).
-const FILLET_OWN_LEAD: usize = 14;
-/// The fillet's count *k* of surface identity objects in its own bytes (§2.3).
-const FILLET_OWN_COUNT: usize = 14;
-/// The four zero bytes between *k* and the fillet's kind word (§2.3).
-const FILLET_OWN_COUNT_GAP: usize = 4;
 /// The u32 `3` that names a fillet in its own bytes; a chamfer writes `0` there (§2.3).
-const FILLET_OWN_KIND: usize = 20;
-const FILLET_OWN_KIND_VALUE: u32 = 3;
-/// The ten zero bytes between the kind word and the first u32 `1` (§2.3).
-const FILLET_OWN_KIND_GAP: usize = 10;
-const FILLET_OWN_ONE: usize = 34;
-const FILLET_OWN_ONE_GAP: usize = 16;
-const FILLET_OWN_SECOND_ONE: usize = 54;
-/// The u32 that follows the +54 u32 only when *k* is not zero (§2.3).
-const FILLET_OWN_WORD: usize = 58;
-
-/// The second table of a fillet's own bytes, at offsets from its first field (§2.3): u16 `0`, a
-/// u32, a u32 of `0` or `1`, a u32, sixteen zero bytes, a u32, thirty zero bytes and a u32, which
-/// ends 68 bytes after the first field.
-const FILLET_REST_COUNT: u16 = 0;
-const FILLET_REST_WORD: usize = 2;
-const FILLET_REST_FLAG: usize = 6;
-const FILLET_REST_FLAG_MAX: u32 = 1;
-const FILLET_REST_VALUE: usize = 10;
-const FILLET_REST_GAP: usize = 14;
-const FILLET_REST_GAP_LEN: usize = 16;
-const FILLET_REST_TAIL_WORD: usize = 30;
-const FILLET_REST_TAIL_GAP: usize = 34;
-const FILLET_REST_TAIL_GAP_LEN: usize = 30;
-const FILLET_REST_LAST: usize = 64;
-/// The length of the second table: the object's bytes end at +68 of it (§2.3).
-const FILLET_REST_LEN: usize = 68;
+const FILLET_KIND: u32 = 3;
+/// The largest u32 that the flag of the second table holds (§2.3).
+const FILLET_FLAG_MAX: u32 = 1;
 
 /// Whether a fillet's own bytes stand at `at` and end there at the next object (§2.3). The record
 /// is fixed except for the u32 that a nonzero *k* adds, so its end places the end of the block:
 /// the next object opens 68 bytes after the second table's first field.
 fn fillet_tail(reader: &Reader<'_>, at: usize) -> bool {
-    if !reader.zeros(at, FILLET_OWN_LEAD) {
+    if !reader.zeros(at, own::IDENTITY_COUNT) {
         return false;
     }
-    let Some(count) = reader.pu16(at + FILLET_OWN_COUNT).ok() else {
+    let Some(count) = reader.pu16(at + own::IDENTITY_COUNT).ok() else {
         return false;
     };
-    if !reader.zeros(at + FILLET_OWN_COUNT + 2, FILLET_OWN_COUNT_GAP)
+    if !reader.zeros(at + own::COUNT_GAP, own::KIND - own::COUNT_GAP)
         || !reader
-            .pu32(at + FILLET_OWN_KIND)
-            .is_ok_and(|kind| kind == FILLET_OWN_KIND_VALUE)
-        || !reader.zeros(at + FILLET_OWN_KIND + 4, FILLET_OWN_KIND_GAP)
-        || !reader.pu32(at + FILLET_OWN_ONE).is_ok_and(|one| one == 1)
-        || !reader.zeros(at + FILLET_OWN_ONE + 4, FILLET_OWN_ONE_GAP)
+            .pu32(at + own::KIND)
+            .is_ok_and(|kind| kind == FILLET_KIND)
+        || !reader.zeros(at + own::KIND_GAP, own::ONE_34 - own::KIND_GAP)
         || !reader
-            .pu32(at + FILLET_OWN_SECOND_ONE)
-            .is_ok_and(|one| one == 1)
+            .pu32(at + own::ONE_34)
+            .is_ok_and(|one| one == own::ONE_34_VALUE)
+        || !reader.zeros(at + own::ONE_GAP, own::ONE_54 - own::ONE_GAP)
+        || !reader
+            .pu32(at + own::ONE_54)
+            .is_ok_and(|one| one == own::ONE_54_VALUE)
     {
         return false;
     }
-    let rest = at + FILLET_OWN_WORD + if count == 0 { 0 } else { 4 };
+    let rest = at + own::LEN + if count == 0 { 0 } else { 4 };
     if !reader
-        .pu16(rest)
-        .is_ok_and(|count| count == FILLET_REST_COUNT)
-        || reader.pu32(rest + FILLET_REST_WORD).is_err()
+        .pu16(rest + rest_table::COUNT)
+        .is_ok_and(|count| count == rest_table::COUNT_VALUE)
+        || reader.pu32(rest + rest_table::WORD).is_err()
         || !reader
-            .pu32(rest + FILLET_REST_FLAG)
-            .is_ok_and(|flag| flag <= FILLET_REST_FLAG_MAX)
-        || reader.pu32(rest + FILLET_REST_VALUE).is_err()
-        || !reader.zeros(rest + FILLET_REST_GAP, FILLET_REST_GAP_LEN)
-        || reader.pu32(rest + FILLET_REST_TAIL_WORD).is_err()
-        || !reader.zeros(rest + FILLET_REST_TAIL_GAP, FILLET_REST_TAIL_GAP_LEN)
-        || reader.pu32(rest + FILLET_REST_LAST).is_err()
+            .pu32(rest + rest_table::FLAG)
+            .is_ok_and(|flag| flag <= FILLET_FLAG_MAX)
+        || reader.pu32(rest + rest_table::VALUE).is_err()
+        || !reader.zeros(
+            rest + rest_table::GAP,
+            rest_table::WORD_30 - rest_table::GAP,
+        )
+        || reader.pu32(rest + rest_table::WORD_30).is_err()
+        || !reader.zeros(
+            rest + rest_table::GAP_30,
+            rest_table::LAST - rest_table::GAP_30,
+        )
+        || reader.pu32(rest + rest_table::LAST).is_err()
     {
         return false;
     }
-    objat(reader, rest + FILLET_REST_LEN)
+    objat(reader, rest + rest_table::LEN)
 }

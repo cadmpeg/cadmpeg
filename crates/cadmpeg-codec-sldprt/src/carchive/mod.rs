@@ -74,6 +74,9 @@ pub(crate) struct Walk {
     /// The identity rep and edge reference counts of each chamfer surface-identity tail read, in
     /// stream order.
     pub(crate) chamfer_identity_tails: Vec<(u32, u16)>,
+    /// The position and the u32 of each zero block that a fillet below the zero-block version
+    /// writes in place of its end block, in stream order.
+    pub(crate) fillet_zero_blocks: Vec<(usize, u32)>,
     pub(crate) profile_inputs: Vec<(String, String)>,
     /// The seed lists of the feature patterns read, by name.
     pub(crate) pattern_seeds: Vec<PatternSeeds>,
@@ -390,6 +393,7 @@ fn read<'b>(
         macro_meshes: r.macro_meshes,
         layout_assumptions: r.layout_assumptions,
         chamfer_identity_tails: r.chamfer_identity_tails,
+        fillet_zero_blocks: r.fillet_zero_blocks,
         #[cfg(test)]
         trace: r.trace,
         #[cfg(test)]
