@@ -567,7 +567,6 @@ fn a_proven_count_is_added_to_the_feature_without_an_f64() {
         suppressed: false,
         native_ref: "feature".into(),
         role: crate::design_read::nodes::Role::Other,
-        component: None,
         references: Vec::new(),
         repeats: None,
     };

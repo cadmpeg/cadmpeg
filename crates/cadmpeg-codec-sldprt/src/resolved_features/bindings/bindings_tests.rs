@@ -254,8 +254,10 @@ fn circular_pattern_seed_binds_from_generated_identity_path() {
         sketch_entities: Vec::new(),
     };
     let operands = crate::resolved_features::patterns::pattern_operands(
+        &[],
         std::slice::from_ref(&history),
         std::slice::from_ref(&lane),
+        None,
     )
     .unwrap();
     let pattern = &operands["pattern-native"];
@@ -286,8 +288,7 @@ fn circular_pattern_axis_binds_from_unique_temporary_axis() {
     payload[declaration + temporary_axis::HANDLES
         ..declaration + temporary_axis::HANDLES + temporary_axis::HANDLES_VALUE.len()]
         .copy_from_slice(&temporary_axis::HANDLES_VALUE);
-    payload[declaration + temporary_axis::STREAM_ADDRESS
-        ..declaration + temporary_axis::STREAM_ADDRESS + 4]
+    payload[declaration + temporary_axis::VERSION..declaration + temporary_axis::VERSION + 4]
         .copy_from_slice(&5000u32.to_le_bytes());
     for (index, value) in [0.012f64, -0.034, 0.056, 0.1, 0.2, 0.3, 0.0, 1.0, 0.0]
         .into_iter()
@@ -351,8 +352,10 @@ fn circular_pattern_axis_binds_from_unique_temporary_axis() {
         sketch_entities: Vec::new(),
     };
     let operands = crate::resolved_features::patterns::pattern_operands(
+        &[],
         std::slice::from_ref(&history),
         std::slice::from_ref(&lane),
+        None,
     )
     .unwrap();
     let [axis] = operands["pattern-native"].axes.as_slice() else {
@@ -841,7 +844,6 @@ fn a_sketch_that_a_main_lane_represents_owns_no_detached_run_after_projection() 
         suppressed: false,
         native_ref: native_ref.into(),
         role,
-        component: None,
         references: Vec::new(),
         repeats: None,
     };

@@ -9,6 +9,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
+use super::axes::line_segment;
 use super::scalars::FeatureObjectNames;
 use super::selections::generated_surface_identities;
 use crate::carchive::reader::V;
@@ -43,6 +44,9 @@ pub(crate) struct WalkedCircular {
     pub(crate) seeds: Option<Vec<String>>,
     /// A point on the axis, in millimetres, and the unit axis direction.
     pub(crate) axis: Option<(FinitePoint3, UnitVector3)>,
+    /// The start and the end of the segment of the axis line, in
+    /// millimetres, where the axis reference is an `moLineRef_w`.
+    pub(crate) segment: Option<(FinitePoint3, FinitePoint3)>,
     /// The name of the dimension that holds the instance count, and the count.
     pub(crate) count: Option<(String, u32)>,
     /// The name of the dimension that holds the angle, and the angle in
@@ -86,6 +90,11 @@ pub(crate) fn walked_circular(
         }
         Some((origin, UnitVector3::normalized(raw)?))
     });
+    let segment = pattern
+        .axis
+        .zip(axis)
+        .filter(|_| pattern.axis_line)
+        .and_then(|((tail, _), (origin, direction))| line_segment(origin, direction, tail[0]));
     let listed_value = |class: &str| {
         let mut values = pattern
             .parameters
@@ -110,6 +119,7 @@ pub(crate) fn walked_circular(
     Some(WalkedCircular {
         seeds,
         axis,
+        segment,
         count,
         angle,
     })
@@ -151,8 +161,13 @@ pub(crate) fn enrich_circular_patterns(
                         .any(|pattern| pattern.pattern.as_deref() == Some(feature.name.as_str()))
                 })
                 .map(|lane| {
-                    walked_circular(walked, lane, &feature.name, |name| {
+                    let reading = walked_circular(walked, lane, &feature.name, |name| {
                         feature.parameters.contains_key(name)
+                    })?;
+                    // The record fields hold no segment, so lanes may disagree on it.
+                    Some(WalkedCircular {
+                        segment: None,
+                        ..reading
                     })
                 })
                 .collect::<Option<Vec<_>>>();

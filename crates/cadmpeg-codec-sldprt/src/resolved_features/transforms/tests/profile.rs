@@ -280,7 +280,6 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         suppressed: false,
         native_ref: native_ref.into(),
         role,
-        component: None,
         references: Vec::new(),
         repeats: None,
     };
@@ -470,6 +469,7 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         MarkerSketchEntities {
             projected: &mut entities,
             held: &mut HeldMarkerGeometry::default(),
+            texts: &mut Vec::new(),
         },
         crate::resolved_features::profiles::MarkerSources {
             histories: &histories,
@@ -518,6 +518,7 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         MarkerSketchEntities {
             projected: &mut entities,
             held: &mut HeldMarkerGeometry::default(),
+            texts: &mut Vec::new(),
         },
         crate::resolved_features::profiles::MarkerSources {
             histories: &histories,
@@ -559,6 +560,7 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         MarkerSketchEntities {
             projected: &mut replacement_entities,
             held: &mut HeldMarkerGeometry::default(),
+            texts: &mut Vec::new(),
         },
         crate::resolved_features::profiles::MarkerSources {
             histories: &histories,
@@ -574,6 +576,87 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
     assert!(replacement_entities
         .iter()
         .all(|entity| entity.sketch == expected_sketch));
+
+    // A text placed in the replaced compact sketch moves to the marker
+    // sketch, anchored in its frame, and its off-plane position is charged
+    // once.
+    let compact_id = SketchId::mint("sldprt:model:sketch#compact:lane:7").unwrap();
+    let mut compact_sketch = sketches[0].clone();
+    compact_sketch.id = compact_id.clone();
+    compact_sketch.profiles = crate::design_read::sketches::SketchProfiles::default();
+    let mut text_features = features.clone();
+    text_features[1].role = Role::Sketch(Some(compact_id.clone()));
+    let mut text_sketches = vec![compact_sketch];
+    let text_id = SketchEntityId::mint("sldprt:model:sketch-entity#markers:lane:text:101").unwrap();
+    let mut texts = vec![crate::design_read::sketches::SketchText {
+        id: text_id.clone(),
+        sketch: compact_id,
+        content: "Label A".to_owned(),
+        format: None,
+        anchor: Some(cadmpeg_ir::math::Point2::new(1.0, 2.0)),
+    }];
+    let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+    exact.texts.insert(
+        "lane".to_owned(),
+        vec![crate::carchive::reader::WalkedText {
+            at: 101,
+            content: "Label A".to_owned(),
+            position: [0.001, 0.002, 0.003],
+            format: None,
+            on_path: false,
+        }],
+    );
+    let mut losses = Vec::new();
+    crate::resolved_features::profiles::project_marker_backed_sketches_with_cache(
+        crate::resolved_features::lane_cache::CachedLaneContext {
+            exact: Some(&exact),
+            ..Default::default()
+        },
+        &ctx,
+        &mut text_features,
+        &mut text_sketches,
+        MarkerSketchEntities {
+            projected: &mut Vec::new(),
+            held: &mut HeldMarkerGeometry::default(),
+            texts: &mut texts,
+        },
+        crate::resolved_features::profiles::MarkerSources {
+            histories: &histories,
+            lanes: &lanes,
+            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+        },
+        &mut losses,
+    )
+    .expect("text replacement projection fits service policy");
+    assert_eq!(
+        text_sketches
+            .iter()
+            .map(|sketch| &sketch.id)
+            .collect::<Vec<_>>(),
+        [&expected_sketch]
+    );
+    let [text] = texts.as_slice() else {
+        panic!("one text: {texts:#?}")
+    };
+    assert_eq!(text.id, text_id);
+    assert_eq!(text.sketch, expected_sketch);
+    assert!(text.anchor.is_some());
+    let notes = |code: crate::loss::SldprtLossCode| {
+        losses
+            .iter()
+            .filter(|loss| loss.code == code.kind())
+            .count()
+    };
+    assert_eq!(
+        notes(crate::loss::SldprtLossCode::DesignSketchTextOffPlane),
+        1,
+        "{losses:#?}"
+    );
+    assert_eq!(
+        notes(crate::loss::SldprtLossCode::SketchTextDropped),
+        0,
+        "{losses:#?}"
+    );
 }
 
 #[test]
@@ -609,7 +692,6 @@ fn marker_backed_sketch_preserves_geometry_when_placement_is_unresolved() {
         suppressed: false,
         native_ref: "feature-native".into(),
         role: Role::Sketch(None),
-        component: None,
         references: Vec::new(),
         repeats: None,
     }];
@@ -646,6 +728,7 @@ fn marker_backed_sketch_preserves_geometry_when_placement_is_unresolved() {
         MarkerSketchEntities {
             projected: &mut entities,
             held: &mut HeldMarkerGeometry::default(),
+            texts: &mut Vec::new(),
         },
         crate::resolved_features::profiles::MarkerSources {
             histories: &histories,
@@ -976,7 +1059,6 @@ fn dissected_child_classification_does_not_imply_profile_alias() {
         suppressed: false,
         native_ref: native_ref.into(),
         role,
-        component: None,
         references,
         repeats: None,
     };
@@ -1043,11 +1125,11 @@ fn component_frame_record() -> Vec<u8> {
     record
 }
 
-/// The normal of the configuration-object sketch of `Sketch1`. The main
-/// lane places the sketch on a plane with normal `-Y`. The configuration
-/// lane holds a Front plane record and, where `config_named`, an object-name
-/// record of `Sketch1` too.
-fn configuration_object_sketch_normal(config_named: bool) -> Vector3 {
+/// The origin and normal of the configuration-object sketch of `Sketch1`.
+/// The main lane places the sketch on a plane with origin `(0, 31, 0)` mm
+/// and normal `+Y`. The configuration lane holds a Front plane record and,
+/// where `config_named`, an object-name record of `Sketch1` too.
+fn configuration_object_sketch_frame(config_named: bool) -> (Point3, Vector3) {
     const MAIN: &str = "sldprt:feature-input:resolved-features#1";
     const CONFIG: &str = "sldprt:feature-input:config-objects#1";
     let native_feature = |id: &str, source: u32, name: &str, xml_tag: &str| NativeFeature {
@@ -1085,7 +1167,6 @@ fn configuration_object_sketch_normal(config_named: bool) -> Vector3 {
         suppressed: false,
         native_ref: native_ref.into(),
         role,
-        component: None,
         references: Vec::new(),
         repeats: None,
     };
@@ -1211,6 +1292,7 @@ fn configuration_object_sketch_normal(config_named: bool) -> Vector3 {
         MarkerSketchEntities {
             projected: &mut entities,
             held: &mut HeldMarkerGeometry::default(),
+            texts: &mut Vec::new(),
         },
         crate::resolved_features::profiles::MarkerSources {
             histories: &histories,
@@ -1226,21 +1308,21 @@ fn configuration_object_sketch_normal(config_named: bool) -> Vector3 {
         .find(|sketch| sketch.native_ref.as_deref() == Some(CONFIG))
         .and_then(Sketch::resolved_placement)
         .expect("the configuration-object sketch is placed");
-    placed.1.get()
+    (placed.0.get(), placed.1.get())
 }
 
 #[test]
 fn a_configuration_object_sketch_takes_the_frame_of_its_main_lane_object() {
     assert_eq!(
-        configuration_object_sketch_normal(false),
-        Vector3::new(0.0, -1.0, 0.0)
+        configuration_object_sketch_frame(false),
+        (Point3::new(0.0, 31.0, 0.0), Vector3::new(0.0, 1.0, 0.0))
     );
 }
 
 #[test]
 fn a_named_configuration_object_sketch_takes_the_frame_of_its_main_lane_object() {
     assert_eq!(
-        configuration_object_sketch_normal(true),
-        Vector3::new(0.0, -1.0, 0.0)
+        configuration_object_sketch_frame(true),
+        (Point3::new(0.0, 31.0, 0.0), Vector3::new(0.0, 1.0, 0.0))
     );
 }
