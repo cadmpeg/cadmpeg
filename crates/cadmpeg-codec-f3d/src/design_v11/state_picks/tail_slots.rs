@@ -305,17 +305,21 @@ fn node_slot(
                 return None;
             }
         }
-        let pair = pair?;
-        if !pair.history_only && pair.body.is_none() {
-            return None;
+        if !(fallback && bound.is_some()) {
+            let pair = pair?;
+            if !pair.history_only && pair.body.is_none() {
+                return None;
+            }
         }
         let mut histories = body_slots.histories.iter().filter(|history| {
             if let Some(bound) = bound {
                 return *bound == history.id;
             }
-            historical_brep_source(&history.id)
-                .is_some_and(|source| pair.blob_name().strip_prefix("BREP.") == Some(source))
-                && pair.body.is_some()
+            pair.is_some_and(|pair| {
+                historical_brep_source(&history.id)
+                    .is_some_and(|source| pair.blob_name().strip_prefix("BREP.") == Some(source))
+                    && pair.body.is_some()
+            })
         });
         let (Some(held), None) = (histories.next(), histories.next()) else {
             return None;

@@ -1088,6 +1088,16 @@ mod tail_bodies {
     }
 
     #[test]
+    fn a_new_component_combine_without_a_body_map_pair_reads_the_sole_inserted_slot() {
+        combine_binding(5);
+    }
+
+    #[test]
+    fn a_new_component_combine_with_a_bodiless_pair_reads_the_sole_inserted_slot() {
+        combine_binding(6);
+    }
+
+    #[test]
     fn a_suppressed_combine_reads_its_solved_selector_body() {
         combine_binding(2);
     }
@@ -1144,7 +1154,7 @@ mod tail_bodies {
             created_body_nodes: Vec::new(),
             consumed_body_nodes: Vec::new(),
         });
-        if case == 1 {
+        if matches!(case, 1 | 5 | 6) {
             let DesignScopePayloadMut::Combine(slot) = consumer.payload_mut() else {
                 panic!("Combine payload");
             };
@@ -1174,11 +1184,16 @@ mod tail_bodies {
             });
         }
         let mut document = Document::new([consumer.clone(), creator.clone()]);
-        let mut binding_b = pair(0, 7, Some("f3d:brep/b.smbh/brep:entity#6"), false);
+        let body = (case != 6).then_some("f3d:brep/b.smbh/brep:entity#6");
+        let mut binding_b = pair(0, 7, body, false);
         let mut wire_b = DesignBodyBindingWire::from(binding_b.clone());
         wire_b.blob_name = "BREP.b.smbh".into();
         binding_b = DesignBodyBinding::try_from(wire_b).unwrap();
-        document.records.design_body_bindings = vec![binding_b];
+        document.records.design_body_bindings = if case == 5 {
+            Vec::new()
+        } else {
+            vec![binding_b]
+        };
         let operation = document.stated().operation;
         let creator_id = crate::record_ids::neutral_feature_id(&creator);
         let mut held = Topology::default();
@@ -1211,7 +1226,7 @@ mod tail_bodies {
         records.histories.extend(histories);
         let mut scope_histories = HashMap::new();
         scope_histories.insert(creator.id.clone(), history_b.to_owned());
-        if case == 1 {
+        if matches!(case, 1 | 5 | 6) {
             scope_histories.insert(consumer.id.clone(), history_b.to_owned());
         }
         let mut marks = Vec::new();
