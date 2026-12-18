@@ -509,7 +509,10 @@ profile plane.
 The profile side is a `Double Value Object` of an extruded feature. Value `1`
 is the left side of the profile and value `2` is the right side. The slot
 names no object in the first feature of a document. The profile side does
-not change the extent, the side or the geometry of the feature.
+not change the extent, the side or the geometry of the feature. The decoder
+reads it only in a feature with more than one profile. If it does not read,
+the decoder keeps the profiles and extent, marks the feature members
+unstated and charges `feature.extent-unread`.
 
 ### 6.3 Depth
 
