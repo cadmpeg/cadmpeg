@@ -88,6 +88,7 @@ fn synthetic_scan(
         solidworks: crate::container::SolidWorksEnvelopeScan::default(),
         given_up: Vec::new(),
         noncanonical: Vec::new(),
+        configuration_bodies: false,
     }
 }
 /// One part for each component tree stream of `streams` that gives the

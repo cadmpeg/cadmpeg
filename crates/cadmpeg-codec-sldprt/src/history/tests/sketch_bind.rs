@@ -547,7 +547,6 @@ fn matching_numbered_sketch_alias_binds_the_base_geometry() {
         suppressed: false,
         native_ref: native_ref.into(),
         role,
-        component: None,
         references: Vec::new(),
         repeats: None,
     };
@@ -840,7 +839,6 @@ fn a_numbered_sketch_alias_whose_own_sketch_closes_no_profile_repeats_its_base()
         suppressed: false,
         native_ref: native_ref.into(),
         role: Role::Sketch(None),
-        component: None,
         references: Vec::new(),
         repeats: None,
     };

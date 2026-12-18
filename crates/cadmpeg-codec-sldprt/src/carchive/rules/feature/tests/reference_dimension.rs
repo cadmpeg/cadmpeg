@@ -1,7 +1,7 @@
-use super::read_object;
 use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::dimension::refdimhandle;
 use crate::carchive::rules::rule;
+use crate::test_support::carchive::read_object;
 
 /// A new-class declaration of `name`, whose object follows.
 fn declaration(name: &str) -> Vec<u8> {
