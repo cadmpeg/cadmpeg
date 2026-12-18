@@ -312,6 +312,7 @@ fn zero_prefixed_key(bytes: &[u8], at: usize) -> Option<usize> {
 
 fn active_system_at(bytes: &[u8], offsets: &IndexedRecordOffsets, record: u32) -> ActiveSystem {
     use crate::layout::base_feature_asset_settings as settings;
+    let record_index = record;
     for at in offsets.offsets(record) {
         let Some(record) = at
             .checked_add(settings::TEMPLATE.len())
@@ -324,17 +325,22 @@ fn active_system_at(bytes: &[u8], offsets: &IndexedRecordOffsets, record: u32) -
         {
             continue;
         }
-        let Some(index) =
-            local_reference_target(record, settings::UNIT_SYSTEM, false).or_else(|| {
-                typed_local_reference(record, settings::UNIT_SYSTEM)
-                    .filter(|(_, guid)| guid.eq_ignore_ascii_case(UNIT_SYSTEM_TYPE_GUID))
-                    .map(|(target, _)| target)
-            })
-        else {
+        let plain = local_reference_target(record, settings::UNIT_SYSTEM, false);
+        let Some(index) = plain.or_else(|| {
+            typed_local_reference(record, settings::UNIT_SYSTEM)
+                .filter(|(_, guid)| guid.eq_ignore_ascii_case(UNIT_SYSTEM_TYPE_GUID))
+                .map(|(target, _)| target)
+        }) else {
             continue;
         };
+        let unchecked = plain.is_some() && record_index == 0;
         for system_at in offsets.offsets(index) {
-            let Some(position) = unit_record_key(*system_at) else {
+            let key_at = if unchecked {
+                unit_record_key(*system_at)
+            } else {
+                zero_prefixed_key(bytes, *system_at)
+            };
+            let Some(position) = key_at else {
                 continue;
             };
             let Some((key, position)) = ascii_at(bytes, position) else {
@@ -969,6 +975,24 @@ pub(crate) mod tests {
         bytes[at..at + typed.len()].copy_from_slice(&typed);
         assert_eq!(
             unit_read(&bytes, AssetSettingsRegistration::Record(4)),
+            Some(read("inch", None))
+        );
+    }
+
+    #[test]
+    fn a_registered_preset_record_with_a_nonzero_prefix_byte_gives_no_unit_from_it() {
+        let (mut bytes, _) = settings_stream("meter", 4, "InchImperial");
+        let system_at = IndexedRecordOffsets::build(&bytes).offsets(30)[0];
+        bytes[system_at + 20] = 1;
+        assert_eq!(
+            unit_read(&bytes, AssetSettingsRegistration::Record(4)),
+            Some(read("meter", COLLECTION))
+        );
+        let (mut bytes, _) = settings_stream("meter", 0, "InchImperial");
+        let system_at = IndexedRecordOffsets::build(&bytes).offsets(30)[0];
+        bytes[system_at + 20] = 1;
+        assert_eq!(
+            unit_read(&bytes, AssetSettingsRegistration::Unregistered),
             Some(read("inch", None))
         );
     }
