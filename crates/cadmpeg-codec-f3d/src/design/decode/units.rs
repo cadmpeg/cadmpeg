@@ -10,6 +10,7 @@ use cadmpeg_core::decode::index_from_u32;
 
 use cadmpeg_core::container::ContainerRole;
 
+use crate::bytes::local_reference_target;
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{asset_settings_registration, AssetSettingsRegistration};
 use crate::metastream::IndexedRecordOffsets;
@@ -321,7 +322,9 @@ fn active_system_at(bytes: &[u8], offsets: &IndexedRecordOffsets, record: u32) -
         {
             continue;
         }
-        let Some(index) = reference_at(record, settings::UNIT_SYSTEM) else {
+        let Some(index) = local_reference_target(record, settings::UNIT_SYSTEM, false)
+            .or_else(|| local_reference_target(record, settings::UNIT_SYSTEM, true))
+        else {
             continue;
         };
         for system_at in offsets.offsets(index) {
@@ -955,7 +958,23 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_typed_unit_system_reference_gives_no_unit_from_its_record() {
+    fn a_typed_unit_system_reference_names_its_preset_unit() {
+        use crate::layout::base_feature_asset_settings as settings;
+        let (mut bytes, settings_at) = settings_stream("meter", 4, "InchImperial");
+        let mut typed = vec![1];
+        typed.extend_from_slice(&30u64.to_le_bytes());
+        lp_ascii(&mut typed, "21086CE0-C398-4b1b-9CD6-86F092429833");
+        typed.extend_from_slice(&[0, 0]);
+        let at = settings_at + settings::UNIT_SYSTEM;
+        bytes[at..at + typed.len()].copy_from_slice(&typed);
+        assert_eq!(
+            unit_read(&bytes, AssetSettingsRegistration::Record(4)),
+            Some(read("inch", None))
+        );
+    }
+
+    #[test]
+    fn a_unit_system_slot_of_neither_reference_form_gives_no_unit_from_its_record() {
         use crate::layout::base_feature_asset_settings as settings;
         let (mut bytes, settings_at) = settings_stream("meter", 4, "InchImperial");
         bytes[settings_at + settings::UNIT_SYSTEM] = 2;
@@ -963,6 +982,14 @@ pub(crate) mod tests {
             unit_read(&bytes, AssetSettingsRegistration::Record(4)),
             Some(read("meter", COLLECTION))
         );
+    }
+
+    #[test]
+    fn a_collection_custom_record_with_a_nonzero_prefix_byte_yields_no_unit() {
+        let mut bytes = stream(["centimeter", "millimeter", "meter", "inch", "foot", "inch"]);
+        let custom_at = IndexedRecordOffsets::build(&bytes).offsets(15)[0];
+        bytes[custom_at + 20] = 1;
+        assert_eq!(decode_modeling_length_unit(&bytes), None);
     }
 
     #[test]
