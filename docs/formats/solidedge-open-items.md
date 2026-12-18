@@ -194,6 +194,14 @@ the opaque prefix and name-extension fields.
 
 **Need.** Save an assembly with a user reference plane, delete that plane, and save again; compare both declaration words and compact records with a fresh base-plane assembly. Add a plane by a second construction method and compare the same fields. Determine whether the word identifies a compact record or another table.
 
+### DR-1055. Bend relief length and shape
+
+**Question.** Which dimension of a bend relief does the relief length (§15.1) set, and where is the relief shape stored?
+
+**Known.** The relief width and relief length variables hold the values set as the document defaults. A document with no flange has no bend relief to measure.
+
+**Need.** A flange with a bend relief at two relief lengths, and a copy with each relief shape.
+
 ### DR-1260. Drawing view frame and document reference
 
 **Question.** Which fields store the rotation angle, principal-view code,

@@ -634,3 +634,306 @@ fn a_stored_tangent_claim_cannot_hide_a_normal_gap_behind_line_length() {
         .unwrap_err()
         .contains("contradicts"));
 }
+
+const NATIVE: &str = "Nsketch";
+
+fn trim_sketch(curves: &[(&str, Value)]) -> super::super::sketch::SolvedSketch {
+    use super::super::sketch::{SketchFrame, SolvedEntity, SolvedSketch};
+    SolvedSketch {
+        id: SketchId::mint("synthetic:model:sketch#trim").unwrap(),
+        owner: "synthetic:model:feature#trim".into(),
+        name: None,
+        frame: SketchFrame {
+            origin: [0.0; 3],
+            normal: [0.0, 0.0, 1.0],
+            u_axis: [1.0, 0.0, 0.0],
+        },
+        entities: curves
+            .iter()
+            .map(|(name, geometry)| SolvedEntity {
+                id: SketchEntityId::mint(id("entity", &format!("{NATIVE}/{name}"))).unwrap(),
+                construction: false,
+                endpoint_refs: Vec::new(),
+                geometry: geometry_from_json(geometry),
+            })
+            .collect(),
+        carriers: Vec::new(),
+        relations: Vec::new(),
+        unread: false,
+    }
+}
+
+fn source_edge(name: &str) -> Value {
+    json!({"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY",
+        "operationId":[format!("{NATIVE}.wireOp")],"sketchEntityId":name})
+}
+
+fn intersect_vertex(curves: &[&str], order: Option<u64>) -> Value {
+    let mut vertex = json!({"entityType":"VERTEX","historyType":"CREATION",
+        "queryType":"INTERSECT","operationId":[format!("{NATIVE}.imprint")],
+        "derivedFrom":curves.iter().map(|name| source_edge(name)).collect::<Vec<_>>()});
+    if let Some(order) = order {
+        vertex["disambiguationData"] = json!([{"disambiguationType":"ORDER","order":order}]);
+    }
+    vertex
+}
+
+fn trimmed_edge(first: &Value, second: &Value) -> Value {
+    json!({"disambiguationData":[{"disambiguationType":"TOPOLOGY",
+        "entities":[[first,1],[second,-1]]}]})
+}
+
+fn trim_line(curves: &[(&str, Value)], first: &Value, second: &Value) -> Mapping<[f64; 2]> {
+    let sketch = trim_sketch(curves);
+    let source = edge("source", curves[0].1.clone());
+    line_interval(
+        &trimmed_edge(first, second),
+        NATIVE,
+        "s",
+        &source,
+        &sketch,
+        &BTreeMap::new(),
+        &mut false,
+    )
+    .map(|trim| trim.range)
+}
+
+fn assert_interval(interval: [f64; 2], expected: [f64; 2]) {
+    for (got, want) in interval.into_iter().zip(expected) {
+        assert!((got - want).abs() < 1e-9, "{interval:?} != {expected:?}");
+    }
+}
+
+#[test]
+fn a_line_is_trimmed_at_a_vertex_where_three_curves_meet() {
+    let curves = [
+        ("s", line([0.0, 0.0], [10.0, 0.0])),
+        ("p", line([4.0, -2.0], [4.0, 2.0])),
+        ("q", line([2.0, -2.0], [6.0, 2.0])),
+        ("r", line([8.0, -1.0], [8.0, 1.0])),
+    ];
+    let interval = trim_line(
+        &curves,
+        &intersect_vertex(&["s", "p", "q"], None),
+        &intersect_vertex(&["s", "r"], None),
+    )
+    .unwrap();
+    assert_interval(interval, [0.4, 0.8]);
+}
+
+#[test]
+fn a_vertex_of_curves_that_do_not_share_a_point_refuses() {
+    let curves = [
+        ("s", line([0.0, 0.0], [10.0, 0.0])),
+        ("p", line([4.0, -2.0], [4.0, 2.0])),
+        ("q", line([2.0, -2.0], [3.0, 2.0])),
+        ("r", line([8.0, -1.0], [8.0, 1.0])),
+    ];
+    let reason = trim_line(
+        &curves,
+        &intersect_vertex(&["s", "p", "q"], None),
+        &intersect_vertex(&["s", "r"], None),
+    )
+    .unwrap_err();
+    assert!(reason.contains("do not meet at one point"), "{reason}");
+}
+
+#[test]
+fn a_line_is_trimmed_at_the_two_crossings_of_a_circle_chosen_by_order() {
+    let curves = [
+        ("s", line([0.0, 0.0], [10.0, 0.0])),
+        (
+            "c",
+            json!({"kind":"circle","center":{"u":5.0,"v":0.0},"radius":2.0}),
+        ),
+    ];
+    let interval = trim_line(
+        &curves,
+        &intersect_vertex(&["s", "c"], Some(0)),
+        &intersect_vertex(&["s", "c"], Some(1)),
+    )
+    .unwrap();
+    assert_interval(interval, [0.3, 0.7]);
+}
+
+#[test]
+fn two_crossings_without_an_order_stay_ambiguous() {
+    let curves = [
+        ("s", line([0.0, 0.0], [10.0, 0.0])),
+        (
+            "c",
+            json!({"kind":"circle","center":{"u":5.0,"v":0.0},"radius":2.0}),
+        ),
+    ];
+    let reason = trim_line(
+        &curves,
+        &intersect_vertex(&["s", "c"], None),
+        &intersect_vertex(&["s", "c"], None),
+    )
+    .unwrap_err();
+    assert!(reason.contains("order is ambiguous"), "{reason}");
+}
+
+#[test]
+fn a_collinear_curve_at_the_vertex_joins_it_only_where_it_touches() {
+    let near = [
+        ("s", line([0.0, 0.0], [10.0, 0.0])),
+        ("p", line([10.0, 0.0], [20.0, 0.0])),
+        ("q", line([10.0, -1.0], [10.0, 1.0])),
+        ("r", line([4.0, -1.0], [4.0, 1.0])),
+    ];
+    let interval = trim_line(
+        &near,
+        &intersect_vertex(&["s", "p", "q"], None),
+        &intersect_vertex(&["s", "r"], None),
+    )
+    .unwrap();
+    assert_interval(interval, [0.4, 1.0]);
+    let far = [
+        ("s", line([0.0, 0.0], [10.0, 0.0])),
+        ("p", line([12.0, 0.0], [20.0, 0.0])),
+        ("q", line([10.0, -1.0], [10.0, 1.0])),
+        ("r", line([4.0, -1.0], [4.0, 1.0])),
+    ];
+    let reason = trim_line(
+        &far,
+        &intersect_vertex(&["s", "p", "q"], None),
+        &intersect_vertex(&["s", "r"], None),
+    )
+    .unwrap_err();
+    assert!(reason.contains("do not meet at one point"), "{reason}");
+}
+
+fn walked(name: &str, from: [f64; 2], to: [f64; 2]) -> Edge {
+    let mut edge = edge(name, line(from, to));
+    edge.side = 1;
+    edge
+}
+
+fn join(param: f64, curves: &[&str]) -> Join {
+    Join {
+        param,
+        curves: curves.iter().map(|name| (*name).to_owned()).collect(),
+    }
+}
+
+/// Three listed edges leave a gap from (4,2) to (0,2); the vertices at the gap name `end` and
+/// `start`.
+fn gap_case(sketch: &[(&str, Value)], end: &[&str], start: &[&str]) -> (Mapping<bool>, Vec<Edge>) {
+    let mut edges = vec![
+        walked("A", [0.0, 0.0], [4.0, 0.0]),
+        walked("B", [4.0, 0.0], [4.0, 2.0]),
+        walked("E", [0.0, 2.0], [0.0, 0.0]),
+    ];
+    let joins = vec![
+        Some([join(0.0, &[]), join(1.0, &[])]),
+        Some([join(0.0, &[]), join(1.0, end)]),
+        Some([join(0.0, start), join(1.0, &[])]),
+    ];
+    let solved = trim_sketch(sketch);
+    let result = close_boundary(
+        &mut edges,
+        &joins,
+        NATIVE,
+        &solved,
+        &BTreeMap::new(),
+        &mut Recovery::default().budget,
+    );
+    (result, edges)
+}
+
+fn gap_sketch() -> Vec<(&'static str, Value)> {
+    vec![
+        ("A", line([0.0, 0.0], [4.0, 0.0])),
+        ("B", line([4.0, 0.0], [4.0, 2.0])),
+        ("E", line([0.0, 2.0], [0.0, 0.0])),
+        ("C", line([4.0, 2.0], [1.0, 5.0])),
+        ("D", line([0.0, 2.0], [3.0, 5.0])),
+    ]
+}
+
+#[test]
+fn a_boundary_gap_closes_along_two_lines_that_meet_between_its_vertices() {
+    let (result, edges) = gap_case(&gap_sketch(), &["C"], &["D"]);
+    assert!(result.unwrap());
+    assert_eq!(edges.len(), 5);
+    let [c, d] = [&edges[3], &edges[4]];
+    assert_eq!((c.side, d.side), (1, -1));
+    assert!(distance(c.a, [4.0, 2.0]) < 1e-9 && distance(c.b, [2.0, 4.0]) < 1e-9);
+    assert!(distance(d.a, [0.0, 2.0]) < 1e-9 && distance(d.b, [2.0, 4.0]) < 1e-9);
+    let region = region(edges).unwrap();
+    assert!(region.holes.is_empty());
+}
+
+#[test]
+fn a_boundary_gap_closes_along_one_curve_that_both_vertices_name() {
+    let mut sketch = gap_sketch();
+    sketch.truncate(3);
+    sketch.push(("C", line([4.0, 2.0], [0.0, 2.0])));
+    let (result, edges) = gap_case(&sketch, &["C"], &["C"]);
+    assert!(result.unwrap());
+    assert_eq!(edges.len(), 4);
+}
+
+#[test]
+fn a_complete_boundary_is_left_alone() {
+    let mut edges = vec![
+        walked("A", [0.0, 0.0], [4.0, 0.0]),
+        walked("B", [4.0, 0.0], [0.0, 0.0]),
+    ];
+    let joins = vec![None, None];
+    let solved = trim_sketch(&gap_sketch());
+    let closed = close_boundary(
+        &mut edges,
+        &joins,
+        NATIVE,
+        &solved,
+        &BTreeMap::new(),
+        &mut Recovery::default().budget,
+    )
+    .unwrap();
+    assert!(!closed && edges.len() == 2);
+}
+
+#[test]
+fn a_boundary_gap_with_two_closing_choices_refuses() {
+    let mut sketch = gap_sketch();
+    sketch.push(("C2", line([4.0, 2.0], [1.0, 3.5])));
+    let (result, _) = gap_case(&sketch, &["C", "C2"], &["D"]);
+    let reason = result.unwrap_err();
+    assert!(reason.contains("more than one choice"), "{reason}");
+}
+
+#[test]
+fn a_boundary_gap_whose_vertices_name_no_curve_stays_open() {
+    let (result, edges) = gap_case(&gap_sketch(), &["Z"], &["D"]);
+    assert!(!result.unwrap());
+    assert_eq!(edges.len(), 3);
+    assert!(region(edges).unwrap_err().contains("open or ambiguous"));
+}
+
+#[test]
+fn a_curve_crossing_the_closing_segment_refuses_the_gap() {
+    let mut sketch = gap_sketch();
+    sketch.push(("F", line([2.0, 2.0], [4.0, 4.0])));
+    let (result, _) = gap_case(&sketch, &["C"], &["D"]);
+    let reason = result.unwrap_err();
+    assert!(reason.contains("crosses the closing curves"), "{reason}");
+}
+
+#[test]
+fn a_boundary_gap_between_parallel_lines_closes_along_the_one_line_that_crosses_both() {
+    let sketch = vec![
+        ("A", line([0.0, 0.0], [4.0, 0.0])),
+        ("B", line([4.0, 0.0], [4.0, 2.0])),
+        ("E", line([0.0, 2.0], [0.0, 0.0])),
+        ("C", line([4.0, 2.0], [4.0, 5.0])),
+        ("D", line([0.0, 2.0], [0.0, 5.0])),
+        ("W", line([0.0, 5.0], [4.0, 5.0])),
+    ];
+    let (result, edges) = gap_case(&sketch, &["C"], &["D"]);
+    assert!(result.unwrap());
+    assert_eq!(edges.len(), 6);
+    assert!(distance(edges[4].a, [0.0, 5.0]) < 1e-9 && distance(edges[4].b, [4.0, 5.0]) < 1e-9);
+    assert_eq!(edges[4].side, -1);
+}

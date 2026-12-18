@@ -14,9 +14,10 @@ use cadmpeg_ir::design::options::{
     Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
 };
 use cadmpeg_ir::design::selection::SetSelection;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::super::profile_check::Unchecked;
 use super::super::swept::suppressed;
@@ -50,6 +51,9 @@ pub(super) struct Losses {
     overruled: Vec<String>,
     /// The extrudes whose reversal rests on their record alone.
     reversal_assumed: Vec<String>,
+    /// The `moICE_c` extrudes read as cuts though no token, trailer, or form
+    /// code states their operation.
+    cut_assumed: Vec<FeatureId>,
 }
 
 impl Losses {
@@ -117,6 +121,15 @@ impl Losses {
                  material.",
                 self.reversal_assumed.len(),
                 listed(self.reversal_assumed.iter().cloned()),
+            )));
+        }
+        if !self.cut_assumed.is_empty() {
+            notes.push(SldprtLossCode::FeatureExtrudeCutAssumed.note(format!(
+                "{} moICE_c extrusion(s) write form code 11 in every lane and state their \
+                 Boolean operation by no type token or trailer: {}. Assumed: they subtract, \
+                 as most moICE_c form codes that state an operation do.",
+                self.cut_assumed.len(),
+                listed(self.cut_assumed.iter().map(|id| id.as_str().to_owned())),
             )));
         }
         notes.extend(profile_differs(
@@ -218,6 +231,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         Some(SourceBoolean::Apply(op)) => Some(op),
         _ => None,
     };
+    let stated = lane_op.is_some() || explicit.is_some();
     let op = if new_body {
         None
     } else {
@@ -226,6 +240,13 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             .or(explicit)
             .or_else(|| context.read.extrusion_operation(record))
     };
+    if !stated && op == Some(BooleanOp::Cut) && objects.form_11_cuts.contains(&record.id) {
+        reader
+            .out
+            .extrudes
+            .cut_assumed
+            .push(reader.feature.id.clone());
+    }
     let sheet = record.input_class.as_deref().map(native_object_class)
         == Some(NativeClassKind::SurfaceExtrusion);
     let mut native_options = NativeOptions::new();
@@ -567,7 +588,7 @@ impl Reader<'_> {
                     "sldprt:ThroughNext"
                 )))
             }
-            Some(Termination::ToVertex { reference }) => self.vertex(reference),
+            Some(Termination::ToVertex { reference, point_m }) => self.vertex(reference, *point_m),
             Some(Termination::Face {
                 condition,
                 reference,
@@ -649,7 +670,7 @@ impl Reader<'_> {
                 .properties
                 .get("Vertex")
                 .cloned()
-                .and_then(|reference| self.vertex(&reference)),
+                .and_then(|reference| self.vertex(&reference, None)),
             "ToFace" | "OffsetFromFace" => {
                 if condition == "OffsetFromFace" {
                     if let Some(offset) = self.depth(0).or_else(|| self.sole_depth()) {
@@ -751,9 +772,13 @@ impl Reader<'_> {
     }
 
     /// The vertex whose reference in the lanes is `reference`.
-    fn vertex(&mut self, reference: &str) -> Option<Limit<Length>> {
+    fn vertex(&mut self, reference: &str, point_m: Option<[f64; 3]>) -> Option<Limit<Length>> {
         let picks = named(std::iter::once(text(reference, None)))?;
-        Some(Limit::ToPoint(coincident(self.selection(picks))))
+        let mut point = coincident(self.selection(picks));
+        point.resolved = point_m.and_then(|[x, y, z]| {
+            FinitePoint3::new(Point3::new(x * 1000.0, y * 1000.0, z * 1000.0))
+        });
+        Some(Limit::ToPoint(point))
     }
 
     /// The face that the surface selection `selection` holds, whose reference
