@@ -1057,7 +1057,9 @@ mod tests {
     }
 
     /// A point record of selector 0 and point type 0 and a stated helper
-    /// point record leave where a curve that stays ends on them.
+    /// point record leave where a curve that stays ends on them. Each leaves
+    /// as its own role, which names the curve, so the curve that stays holds
+    /// no role of a record that left.
     #[test]
     fn a_helper_point_leaves_where_a_curve_ends_on_it() {
         let mut design = Design::default();
@@ -1093,6 +1095,11 @@ mod tests {
             .map(|entity| entity.id.clone())
             .collect::<Vec<_>>();
         assert_eq!(kept, [entity_id("curve")]);
+        assert!(design.sketch_entities[0].roles.is_empty());
+        assert!(design.sketch_entities.iter().all(|entity| entity
+            .roles
+            .iter()
+            .all(|role| !left.records.contains(&role.of))));
     }
 
     /// A helper point record that a relation with a value names stays a
