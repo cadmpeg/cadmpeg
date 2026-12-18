@@ -45,6 +45,7 @@ fn project_spatial_dimension_constraints(
 mod numerical_ranges;
 mod parameter_iteration;
 
+mod container_companions;
 mod relation_kinds;
 
 #[test]
