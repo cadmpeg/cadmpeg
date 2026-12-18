@@ -90,14 +90,14 @@ fn section_tail_end(payload: &[u8], start: usize) -> Option<(usize, SectionTail)
     let long = || {
         let frame = payload.get(start..start.checked_add(tail::LEN)?)?;
         (frame[tail::ZEROS..tail::UNIT] == tail::ZEROS_VALUE
-            && View::f64_le_at(frame, tail::UNIT)? == 1.0
+            && View::f64_le_at(frame, tail::UNIT)? == tail::UNIT_VALUE
             && frame[tail::BODY_FLAG] == tail::BODY_FLAG_VALUE)
             .then_some((start + tail::LEN, SectionTail::Long))
     };
     let short = || {
         let frame = payload.get(start..start.checked_add(short_tail::LEN)?)?;
         (frame[short_tail::ZEROS..short_tail::UNIT] == short_tail::ZEROS_VALUE
-            && View::f64_le_at(frame, short_tail::UNIT)? == 1.0
+            && View::f64_le_at(frame, short_tail::UNIT)? == short_tail::UNIT_VALUE
             && frame[short_tail::BODY_FLAG] == short_tail::BODY_FLAG_VALUE)
             .then_some((start + short_tail::LEN, SectionTail::Short))
     };
@@ -109,7 +109,7 @@ fn section_tail_end(payload: &[u8], start: usize) -> Option<(usize, SectionTail)
                 == reference_tail::REFERENCE_SENTINEL_VALUE
             && frame[reference_tail::SECOND_ZEROS..reference_tail::UNIT]
                 == reference_tail::SECOND_ZEROS_VALUE
-            && View::f64_le_at(frame, reference_tail::UNIT)? == 1.0
+            && View::f64_le_at(frame, reference_tail::UNIT)? == reference_tail::UNIT_VALUE
             && frame[reference_tail::BODY_FLAG] == reference_tail::BODY_FLAG_VALUE)
             .then_some((start + reference_tail::LEN, SectionTail::Reference))
     };

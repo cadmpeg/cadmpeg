@@ -17297,6 +17297,7 @@ offset = 24
 type = "f64"
 source = "spec"
 anchor = "a unit f64 `1`"
+value = 1.0
 
 [[record.field]]
 name = "body_flag"
@@ -17353,6 +17354,7 @@ offset = 20
 type = "f64"
 source = "spec"
 anchor = "a unit f64 `1`"
+value = 1.0
 
 [[record.field]]
 name = "body_flag"
@@ -17385,6 +17387,7 @@ offset = 8
 type = "f64"
 source = "spec"
 anchor = "a unit f64 `1`"
+value = 1.0
 
 [[record.field]]
 name = "body_flag"
@@ -17433,6 +17436,7 @@ offset = 24
 type = "f64"
 source = "spec"
 anchor = "a unit f64 `1`"
+value = 1.0
 
 [[record.field]]
 name = "body_flag"
