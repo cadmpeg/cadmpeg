@@ -1288,6 +1288,9 @@ pub(crate) enum F3dLossCode {
     /// A helix curve record stores the zero vector as its axis; the axis is
     /// stated as the unit normal of the radial plane.
     HelixAxisAssumed,
+    /// A Design body map names a body twice when its selectors are read as
+    /// ASM body keys; its selectors are read as zero-based body ordinals.
+    BodyMapSelectorsOrdinalAssumed,
     /// Solved-record application or refinement records were not transferred.
     SolvedRecordUntyped,
     /// Materials and appearances were not transferred.
@@ -2306,6 +2309,7 @@ impl F3dLossCode {
             Self::PcurveUndecoded => "geometry.pcurve-undecoded",
             Self::BlendSupportPartial => "geometry.blend-support-partial",
             Self::HelixAxisAssumed => "geometry.helix-axis-assumed",
+            Self::BodyMapSelectorsOrdinalAssumed => "geometry.body-map-selectors-ordinal-assumed",
             Self::SolvedRecordUntyped => "geometry.solved-record-untyped",
             Self::MaterialNotTransferred => "material.not-transferred",
             Self::GeometryNotTransferred => "geometry.not-transferred",
@@ -3008,6 +3012,7 @@ impl F3dLossCode {
             | Self::PcurveUndecoded
             | Self::BlendSupportPartial
             | Self::HelixAxisAssumed
+            | Self::BodyMapSelectorsOrdinalAssumed
             | Self::SolvedRecordUntyped
             | Self::MaterialNotTransferred
             | Self::TsplineRecordUntyped
@@ -3708,6 +3713,7 @@ impl F3dLossCode {
             | Self::MeshSurfaceSentinel => LossTaxonomy::CarrierSummary,
             Self::VertexToleranceWidened
             | Self::HelixAxisAssumed
+            | Self::BodyMapSelectorsOrdinalAssumed
             | Self::SketchRegionBodyOmitted
             | Self::SketchCurveRegionBoundary
             | Self::SketchCurveUnprofiledSelected => LossTaxonomy::DecodeDiagnostic,
@@ -4450,6 +4456,7 @@ mod tests {
                 "geometry.pcurve-undecoded",
                 "geometry.blend-support-partial",
                 "geometry.helix-axis-assumed",
+                "geometry.body-map-selectors-ordinal-assumed",
                 "geometry.solved-record-untyped",
                 "material.not-transferred",
                 "geometry.not-transferred",

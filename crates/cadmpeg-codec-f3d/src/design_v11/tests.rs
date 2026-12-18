@@ -613,6 +613,7 @@ fn a_base_feature_binding_only_bodies_of_its_owner_names_the_owner() {
             component_owner: None,
             component_owner_unresolved: false,
             history_only: false,
+            selector_ordinal: false,
             consumers: Vec::new(),
             id: format!("{STREAM}:design-body-binding#{}", suffix * 100),
             stream: "FusionAssetName[Active]/Design1/BulkStream.dat".to_owned(),
