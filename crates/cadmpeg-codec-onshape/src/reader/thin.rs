@@ -118,7 +118,7 @@ pub(super) fn feature(
         "startOffsetEntity",
     ]);
     if features::value(source, "operationType") != Some("NEW") {
-        features::load(inputs, ordinal, source)?.whole_body_scope(source)?;
+        features::load(inputs, ordinal, source)?.body_scope(source)?;
     }
     let Entities { entities, .. } = profile(
         features::profile(source, "wallShape", inputs)?,

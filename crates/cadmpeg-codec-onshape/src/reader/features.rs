@@ -897,7 +897,7 @@ pub(super) fn map(
     }
     let scoped = if present_scope(feature, "booleanScope")? {
         let state = load(inputs, ordinal, feature)?;
-        state.whole_body_scope(feature)?;
+        state.body_scope(feature)?;
         Some(state)
     } else {
         None
@@ -1325,7 +1325,7 @@ fn hole(
         inputs,
     )?;
     if present_scope(feature, "scope")? {
-        load(inputs, ordinal, feature)?.whole_body_scope_key(feature, "scope")?;
+        load(inputs, ordinal, feature)?.body_scope_key(feature, "scope")?;
     }
     match value(feature, "style") {
         Some("SIMPLE") => {}
