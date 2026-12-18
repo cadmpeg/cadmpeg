@@ -35,7 +35,7 @@ use cadmpeg_core::CodecError;
 use std::{
     collections::{hash_map::DefaultHasher, HashMap, HashSet},
     hash::{Hash, Hasher},
-    ops::{Range, RangeInclusive},
+    ops::Range,
 };
 
 use crate::layout::{
@@ -3534,14 +3534,23 @@ pub(super) fn read_compact_body_ids(bytes: &[u8]) -> Vec<u32> {
     result
 }
 
+/// The ten-byte child prefix of a compact component-profile child.
+const COMPACT_CHILD_PREFIX: &[u8] = &[0x2b, 0x80, 0x02, 0, 0, 0, 0, 0, 0, 0];
+
 pub(super) fn compact_general_curve_ref_at(payload: &[u8], offset: usize) -> bool {
     payload.get(offset + 2..offset + 4) == Some(&[0; 2])
-        && payload.get(offset + 6..offset + 16) == Some(&[0x2b, 0x80, 0x02, 0, 0, 0, 0, 0, 0, 0])
+        && payload.get(offset + 6..offset + 16) == Some(COMPACT_CHILD_PREFIX)
 }
 
 pub(super) fn compact_profile_general_curve_ref_at(payload: &[u8], offset: usize) -> bool {
     payload.get(offset..offset + 6) == Some(&[1, 0, 0xdd, 0x94, 0xdf, 0x94])
-        && payload.get(offset + 6..offset + 16) == Some(&[0x2b, 0x80, 0x02, 0, 0, 0, 0, 0, 0, 0])
+        && payload.get(offset + 6..offset + 16) == Some(COMPACT_CHILD_PREFIX)
+}
+
+/// Whether the ten-byte child prefix at `prefix` is a compact
+/// component-profile child prefix.
+pub(super) fn compact_child_prefix_at(payload: &[u8], prefix: usize) -> bool {
+    payload.get(prefix..prefix + 10) == Some(COMPACT_CHILD_PREFIX)
 }
 
 /// The ten-byte child prefix after a component-source class declaration.
@@ -3616,12 +3625,11 @@ pub(super) fn sweep_section_source_at(payload: &[u8], prefix: usize) -> Option<(
 /// whose source record at prefix +45 holds a feature identifier in its
 /// reference word (open item DI-127).
 fn identified_section_source(payload: &[u8], prefix: usize) -> Option<u32> {
-    const SCHEMA_WORDS: RangeInclusive<u32> = 10002..=10028;
     let frame = payload.get(prefix..prefix.checked_add(section::LEN)?)?;
     if !component_child_prefix_at(payload, prefix)
         || frame[section::ZERO_BLOCK..section::SCHEMA_WORD] != section::ZERO_BLOCK_VALUE
         || frame[section::ZERO_RUN..] != section::ZERO_RUN_VALUE
-        || !SCHEMA_WORDS.contains(&View::u32_le_at(frame, section::SCHEMA_WORD)?)
+        || View::u32_le_at(frame, section::SCHEMA_WORD)? == 0
     {
         return None;
     }
@@ -3629,6 +3637,13 @@ fn identified_section_source(payload: &[u8], prefix: usize) -> Option<u32> {
         reference != 0 && reference != u32::MAX
     })
     .map(|(source, _)| source)
+}
+
+/// Whether the ten-byte child prefix at `prefix` carries a complete sweep
+/// section source record whose reference word holds a feature identifier, with
+/// no class declaration before it (open item DI-127).
+pub(super) fn identified_section_prefix_at(payload: &[u8], prefix: usize) -> bool {
+    identified_section_source(payload, prefix).is_some()
 }
 
 pub(super) fn component_profile_source_at(payload: &[u8], prefix: usize) -> Option<u32> {

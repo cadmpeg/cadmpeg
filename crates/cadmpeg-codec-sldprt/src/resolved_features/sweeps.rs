@@ -6,8 +6,9 @@ pub(super) mod read;
 use super::component_paths::component_feature_precedes;
 use super::scalars::FeatureObjectNames;
 use super::selections::{
-    compact_general_curve_ref_at, compact_profile_general_curve_ref_at,
-    component_profile_source_at, declared_general_curve_profile_prefix, short_component_source_at,
+    compact_child_prefix_at, compact_general_curve_ref_at, compact_profile_general_curve_ref_at,
+    component_profile_source_at, declared_general_curve_profile_prefix,
+    identified_section_prefix_at, short_component_source_at,
 };
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{Sketch, SketchEntity};
@@ -254,6 +255,25 @@ fn used_section_prefix(lane: &FeatureInputLane, start: usize, end: usize) -> Opt
         .min()
         .unwrap_or(end);
     let scoped = lane.native_payload.get(..contact)?;
+    let mut stated = Vec::new();
+    for class in &lane.classes {
+        if class.name != "moGeneralCurveRef_w" {
+            continue;
+        }
+        let Ok(offset) = usize::try_from(class.offset) else {
+            continue;
+        };
+        if offset < start || offset >= contact {
+            continue;
+        }
+        let prefix = declared_general_curve_profile_prefix(scoped, offset)
+            .filter(|prefix| component_profile_source_at(scoped, *prefix).is_some());
+        stated.push((offset, prefix));
+    }
+    let declared = stated
+        .iter()
+        .filter_map(|(_, prefix)| *prefix)
+        .collect::<Vec<_>>();
     let mut seen_offset = None;
     let mut seen_prefix = None;
     let mut ambiguous = false;
@@ -272,18 +292,7 @@ fn used_section_prefix(lane: &FeatureInputLane, start: usize, end: usize) -> Opt
             seen_prefix = Some(prefix);
         }
     };
-    for class in &lane.classes {
-        if class.name != "moGeneralCurveRef_w" {
-            continue;
-        }
-        let Ok(offset) = usize::try_from(class.offset) else {
-            continue;
-        };
-        if offset < start || offset >= contact {
-            continue;
-        }
-        let prefix = declared_general_curve_profile_prefix(scoped, offset)
-            .filter(|prefix| component_profile_source_at(scoped, *prefix).is_some());
+    for (offset, prefix) in stated {
         observe(offset, prefix);
     }
     if let Some(scan_end) = contact.checked_sub(16) {
@@ -298,6 +307,17 @@ fn used_section_prefix(lane: &FeatureInputLane, start: usize, end: usize) -> Opt
                     prefix.filter(|prefix| component_profile_source_at(scoped, *prefix).is_some());
                 observe(offset, resolved);
             }
+        }
+    }
+    let section_end = read::first_wire_contact_body(scoped, start, contact)
+        .unwrap_or(contact)
+        .min(scoped.len());
+    for offset in start..section_end {
+        if compact_child_prefix_at(scoped, offset) || declared.contains(&offset) {
+            continue;
+        }
+        if identified_section_prefix_at(scoped, offset) {
+            observe(offset, Some(offset));
         }
     }
     (!ambiguous).then_some(seen_prefix).flatten()
