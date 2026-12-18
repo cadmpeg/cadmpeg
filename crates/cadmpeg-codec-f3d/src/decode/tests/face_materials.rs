@@ -230,6 +230,7 @@ fn make_body_binding(
             component_owner: None,
             component_owner_unresolved: false,
             history_only: false,
+            selector_ordinal: false,
             consumers: Vec::new(),
             id: crate::ids::native_design_body_binding_id(stream, asm_key_offset),
             stream: stream.into(),

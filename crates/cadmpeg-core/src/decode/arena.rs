@@ -1,13 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Append-only byte store with stable slice addresses.
 
-use std::cell::RefCell;
-use std::ptr::NonNull;
+use std::cell::{Cell, OnceCell};
+
+/// Log2 size of the first bucket (`1 << 2 = 4` slots).
+const FIRST_BUCKET_SHIFT: u32 = 2;
+/// Number of slots in bucket 0.
+const FIRST_BUCKET_LEN: usize = 1 << FIRST_BUCKET_SHIFT;
+/// Enough exponentially growing buckets (`4, 8, 16, ...`) to exceed any
+/// addressable number of `OnceCell<Box<[u8]>>` slots on 32-bit and 64-bit targets.
+const BUCKETS: usize = 30;
+
+type Bucket = OnceCell<Box<[OnceCell<Box<[u8]>>]>>;
 
 /// Owns stable byte buffers allocated during a decode.
 #[derive(Debug, Default)]
 pub struct DecodeArena {
-    buffers: RefCell<Vec<OwnedBuffer>>,
+    buckets: OnceCell<Box<[Bucket; BUCKETS]>>,
+    len: Cell<usize>,
 }
 
 impl DecodeArena {
@@ -20,30 +30,21 @@ impl DecodeArena {
     ///
     /// The returned slice is stable: later `alloc` calls never invalidate it.
     pub fn alloc(&self, bytes: Box<[u8]>) -> &[u8] {
-        let mut buffers = self.buffers.borrow_mut();
-        let buffer = OwnedBuffer(NonNull::from(Box::leak(bytes)));
-        let pointer = buffer.0;
-        buffers.push(buffer);
-        // SAFETY: the arena owns every buffer until it is dropped, and no
-        // method mutates a buffer. The borrow cannot outlive the arena.
-        unsafe { pointer.as_ref() }
-    }
-}
-
-/// Owns one allocation without imposing a movable Box's unique-borrow tag.
-#[derive(Debug)]
-struct OwnedBuffer(NonNull<[u8]>);
-
-// SAFETY: the allocation is uniquely owned, contains only bytes, and has no
-// mutation API. Shared arena borrows cannot cross threads because RefCell
-// makes DecodeArena !Sync.
-unsafe impl Send for OwnedBuffer {}
-
-impl Drop for OwnedBuffer {
-    fn drop(&mut self) {
-        // SAFETY: this pointer came from exactly one Box::leak and is released
-        // exactly once. DecodeArena owns it and outlives every borrowed slice.
-        unsafe { drop(Box::from_raw(self.0.as_ptr())) };
+        let index = self.len.get();
+        let shifted = index + FIRST_BUCKET_LEN;
+        let bucket_index = usize::try_from(shifted.ilog2() - FIRST_BUCKET_SHIFT).unwrap_or(BUCKETS);
+        let bucket_len = FIRST_BUCKET_LEN << bucket_index;
+        let slot_index = shifted - bucket_len;
+        let buckets = self
+            .buckets
+            .get_or_init(|| Box::new(std::array::from_fn(|_| OnceCell::new())));
+        let bucket = buckets[bucket_index].get_or_init(|| {
+            std::iter::repeat_with(OnceCell::new)
+                .take(bucket_len)
+                .collect::<Box<[_]>>()
+        });
+        self.len.set(index + 1);
+        bucket[slot_index].get_or_init(|| bytes).as_ref()
     }
 }
 

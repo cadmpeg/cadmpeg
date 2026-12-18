@@ -13,20 +13,53 @@ use cadmpeg_ir::design::evaluation::{
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
-use cadmpeg_ir::design::names::NameEntry;
+use cadmpeg_ir::design::names::{NameEntry, NativeNameValue};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
-use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::ids::{FaceId, ProductDefinitionId};
 use cadmpeg_ir::Exactness;
 use serde_json::Value;
 
 use super::super::{Between, BlendUnavailable, End, Held, Reader, Resolved};
-use super::{has_source_geometry, resolved, Resolution};
+use super::{has_source_geometry, Resolution};
 
 fn resolve_operation(operation: &FeatureOperation, state: &HeldState) -> Resolution {
-    super::resolve_operation(operation, state).unwrap()
+    super::resolve_operation(operation, state, &identities(state)).unwrap()
 }
+
+/// `operation` with the records of `state` that its picks resolve to, and the
+/// paths of the `resolved` fields that are derived. `None` where no pick
+/// resolves.
+fn resolved(
+    operation: &FeatureOperation,
+    state: &HeldState,
+) -> Option<(FeatureOperation, Vec<FieldName>)> {
+    resolve_operation(operation, state).resolved
+}
+
+/// The stored lists of `state`, each face of which carries one list: its
+/// native name.
+fn identities(state: &HeldState) -> Vec<NativeIdentity<FaceId>> {
+    let face = |(entity, entry): (&EntityRef, &NameEntry)| {
+        let EntityRef::Face(face) = entity else {
+            return None;
+        };
+        let NativeNameValue::Integers(values) = &entry.native.as_ref()?.value else {
+            return None;
+        };
+        Some(NativeIdentity {
+            target: face.clone(),
+            values: values
+                .iter()
+                .map(|value| u32::try_from(*value).ok())
+                .collect::<Option<_>>()?,
+        })
+    };
+    state.names.iter().filter_map(face).collect()
+}
+use crate::brep::attrib::NativeIdentity;
 use crate::design_v11::names::{native, Names, Persistent};
 use crate::loss::SldprtLossCode;
+use cadmpeg_ir::document::Topology;
 
 /// The list of the side face `local` of one feature.
 fn list(local: u32) -> Vec<u32> {
@@ -35,21 +68,37 @@ fn list(local: u32) -> Vec<u32> {
 
 /// A cube whose faces `faces` carry the lists of their locals.
 fn cube(faces: &[(&str, u32)]) -> HeldState {
-    let records = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
-    let names = records
-        .faces
+    let faces = faces
         .iter()
-        .filter_map(|face| {
-            let name = face.id.as_str().rsplit('#').next()?;
-            let (_, local) = faces.iter().find(|(face, _)| *face == name)?;
-            let entry = NameEntry {
-                name: None,
-                native: Some(native(&list(*local))),
-            };
-            Some((EntityRef::Face(face.id.clone()), entry))
-        })
-        .collect::<BTreeMap<_, _>>();
-    HeldState { records, names }
+        .map(|(face, local)| (*face, vec![list(*local)]))
+        .collect::<Vec<_>>();
+    merged_cube(&faces).0
+}
+
+/// A cube whose faces `faces` carry their lists, and the stored lists. The
+/// native name of a face of merged faces is its lists end to end.
+fn merged_cube(faces: &[(&str, Vec<Vec<u32>>)]) -> (HeldState, Vec<NativeIdentity<FaceId>>) {
+    let records = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
+    let mut identities = Vec::new();
+    let mut names = BTreeMap::new();
+    for face in &records.faces {
+        let Some(name) = face.id.as_str().rsplit('#').next() else {
+            continue;
+        };
+        let Some((_, lists)) = faces.iter().find(|(face, _)| *face == name) else {
+            continue;
+        };
+        let entry = NameEntry {
+            name: None,
+            native: Some(native(&lists.concat())),
+        };
+        names.insert(EntityRef::Face(face.id.clone()), entry);
+        identities.extend(lists.iter().map(|values| NativeIdentity {
+            target: face.id.clone(),
+            values: values.clone(),
+        }));
+    }
+    (HeldState { records, names }, identities)
 }
 
 const FACES: [(&str, u32); 6] = [
@@ -94,7 +143,18 @@ fn dome(locals: &[u32]) -> FeatureOperation {
 /// The records that the one pick of `operation` resolves to in `state`, as
 /// their kind and key, and the fields that are derived.
 fn one(operation: &FeatureOperation, state: &HeldState) -> Option<(String, Vec<String>)> {
-    let (operation, derived) = resolved(operation, state)?;
+    stored_one(operation, state, &identities(state))
+}
+
+/// [`one`] in `state`, whose faces carry the stored lists `identities`.
+fn stored_one(
+    operation: &FeatureOperation,
+    state: &HeldState,
+    identities: &[NativeIdentity<FaceId>],
+) -> Option<(String, Vec<String>)> {
+    let (operation, derived) = super::resolve_operation(operation, state, identities)
+        .unwrap()
+        .resolved?;
     let value = json::to_value(operation).unwrap();
     let value = &value["value"];
     let selection = value.get("faces").unwrap_or(&value["sets"][0]["edges"]);
@@ -149,10 +209,222 @@ fn a_thread_face_resolves_only_in_a_matching_input_state() {
     assert!(resolved(&thread, &cube(&[])).is_none());
 }
 
+/// The faces of the cube with their lists, the top with `top`.
+fn with_top(top: &[Vec<u32>]) -> Vec<(&'static str, Vec<Vec<u32>>)> {
+    FACES
+        .map(|(face, local)| match face {
+            "top" => (face, top.to_vec()),
+            _ => (face, vec![list(local)]),
+        })
+        .to_vec()
+}
+
+/// The top of the cube merged the faces of lists 2 and 8.
+#[test]
+fn each_list_of_a_face_of_merged_faces_names_it() {
+    let (state, identities) = merged_cube(&with_top(&[list(2), list(8)]));
+    let one = |operation: &FeatureOperation| {
+        stored_one(operation, &state, &identities).map(|(record, _)| record)
+    };
+    for local in [2, 8] {
+        assert_eq!(one(&dome(&[local])).as_deref(), Some("face top"));
+    }
+    assert_eq!(one(&chamfer(&[3, 8, 4, 6])).as_deref(), Some("edge 4"));
+}
+
+/// The top of the cube merged a face of list 2 with two faces whose lists are
+/// of classes that wrap a hop (`moMirPatternSurfIdRep_c`,
+/// `moLPatternSurfIdRep_c`). Each stored list names the top, though its
+/// native name does not split into lists.
+#[test]
+fn each_list_of_a_merged_face_names_it_whatever_its_class() {
+    let (mirror, pattern) = (vec![59, 9, 101, 0], vec![57, 9, 102, 0, 1, 2]);
+    let (state, identities) = merged_cube(&with_top(&[list(2), mirror.clone(), pattern.clone()]));
+    let one = |operation: &FeatureOperation| {
+        stored_one(operation, &state, &identities).map(|(record, _)| record)
+    };
+    assert_eq!(one(&dome(&[2])).as_deref(), Some("face top"));
+    assert_eq!(one(&chamfer(&[3, 2, 4, 6])).as_deref(), Some("edge 4"));
+    let records = super::Records::new(&state, &identities);
+    for stored in [mirror, pattern] {
+        let stored = stored.into_iter().map(i64::from).collect::<Vec<_>>();
+        let faces = records.faces(&stored);
+        assert_eq!(faces.len(), 1);
+        assert!(faces[0].as_str().ends_with("#top"));
+    }
+}
+
+/// The front is a piece of a split face that carries list 3; the back merged
+/// that face with the face of list 5.
+#[test]
+fn a_list_that_a_piece_and_a_face_of_merged_faces_carry_names_neither() {
+    let (state, identities) =
+        merged_cube(&[("front", vec![list(3)]), ("back", vec![list(3), list(5)])]);
+    let one = |operation: &FeatureOperation| {
+        stored_one(operation, &state, &identities).map(|(record, _)| record)
+    };
+    assert_eq!(one(&dome(&[3])), None);
+    assert_eq!(one(&dome(&[5])).as_deref(), Some("face back"));
+}
+
+#[test]
+fn a_hole_start_face_resolves_only_in_a_matching_input_state() {
+    let hole = operation(
+        "hole",
+        json!({
+            "positions": {"kind": "placed", "value": []},
+            "start": picks(&[2]),
+            "shape": {"kind": "bore"},
+            "series": []
+        }),
+    );
+    let (resolved_hole, _) = resolved(&hole, &cube(&FACES)).unwrap();
+    let value = json::to_value(resolved_hole).unwrap();
+    let face = &value["value"]["start"]["picks"]["value"][0]["resolved"][0];
+    assert_eq!(face["kind"], "face");
+    assert!(face["value"].as_str().unwrap().ends_with("#top"));
+    assert!(resolved(&hole, &cube(&[])).is_none());
+}
+
 #[test]
 fn a_list_that_two_faces_carry_names_neither() {
     let state = cube(&[("front", 3), ("back", 3)]);
     assert_eq!(one(&dome(&[3]), &state), None);
+}
+
+/// The part's lists, as the name table of the current state holds them.
+fn part_names() -> Names<'static> {
+    Names::new(
+        Persistent {
+            faces: &[],
+            wrapped: &[],
+            bodies: &[],
+        },
+        &[],
+        &HashMap::new(),
+    )
+}
+
+/// The name entries of a state's faces, as a delta table holds them.
+fn entry_table(state: &HeldState) -> BTreeMap<EntityRef, Option<NameEntry>> {
+    state
+        .names
+        .iter()
+        .map(|(entity, entry)| (entity.clone(), Some(entry.clone())))
+        .collect()
+}
+
+/// A state that stores its records with the names of their faces keeps each
+/// face's lists there, and a pick of a feature resolves in it through them.
+#[test]
+fn a_stored_state_names_its_faces_through_its_own_name_entries() {
+    let state = cube(&FACES);
+    let table = entry_table(&state);
+    let names = part_names();
+    let held = Held::Evaluation {
+        records: &state.records,
+        names: &table,
+    };
+    let lists = held.identities(&names);
+    assert_eq!(lists.len(), FACES.len());
+    let back = lists
+        .iter()
+        .find(|identity| identity.values == list(5))
+        .expect("the lists name the face of list 5");
+    assert!(back.target.as_str().ends_with("#back"));
+    let record = |identities: &[NativeIdentity<FaceId>]| {
+        stored_one(&dome(&[5]), &state, identities).map(|(record, _)| record)
+    };
+    assert_eq!(record(&lists).as_deref(), Some("face back"));
+    assert_eq!(record(&Held::Empty.identities(&names)), None);
+}
+
+/// A face of merged faces is named by each list its native name holds end to
+/// end; a list of a class whose own words the name does not state ends them.
+#[test]
+fn a_stored_state_delimits_the_lists_its_face_names_hold() {
+    let (state, _) = merged_cube(&with_top(&[list(2), list(8)]));
+    let table = entry_table(&state);
+    let names = part_names();
+    let lists = Held::Evaluation {
+        records: &state.records,
+        names: &table,
+    }
+    .identities(&names);
+    let top = |lists: &[NativeIdentity<FaceId>]| {
+        lists
+            .iter()
+            .filter(|identity| identity.target.as_str().ends_with("#top"))
+            .map(|identity| identity.values.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(top(&lists), vec![list(2), list(8)]);
+
+    let (state, _) = merged_cube(&with_top(&[list(2), vec![59, 9, 101, 0]]));
+    let table = entry_table(&state);
+    let lists = Held::Evaluation {
+        records: &state.records,
+        names: &table,
+    }
+    .identities(&names);
+    assert_eq!(top(&lists), vec![list(2)]);
+}
+
+/// A state takes the lists its own decode states, and the lists of the state
+/// it rests on for each face its decode does not state.
+#[test]
+fn a_state_keeps_the_lists_of_the_state_it_rests_on() {
+    let face = |name: &str| FaceId::mint(format!("sldprt:brep:face#{name}")).unwrap();
+    let identity = |name: &str, local: u32| NativeIdentity {
+        target: face(name),
+        values: list(local),
+    };
+    let base = [identity("a", 1), identity("b", 2)];
+    let restated = [identity("b", 3)];
+    let identities = super::super::state_identities(&base, restated.to_vec());
+    assert_eq!(identities.len(), 2);
+    assert_eq!(
+        (&identities[0].target, &identities[0].values),
+        (&face("a"), &list(1))
+    );
+    assert_eq!(
+        (&identities[1].target, &identities[1].values),
+        (&face("b"), &list(3))
+    );
+}
+
+/// The current geometry states its faces' lists as the part stores them, not
+/// in the state's name table.
+#[test]
+fn the_current_state_keeps_the_lists_of_the_part() {
+    let state = cube(&FACES);
+    let face = state.records.faces[0].id.clone();
+    let stored = vec![NativeIdentity {
+        target: face.clone(),
+        values: list(1),
+    }];
+    let records = HashMap::new();
+    let body = cadmpeg_ir::ids::BodyId::mint("sldprt:brep:body#1").unwrap();
+    let names = Names::new(
+        Persistent {
+            faces: &stored,
+            wrapped: &[],
+            bodies: &[],
+        },
+        &[],
+        &records,
+    );
+    let geometry = Topology::default();
+    let bodies = [body];
+    let held = Held::Current {
+        geometry: &geometry,
+        names: &state.names,
+        bodies: &bodies,
+    };
+    let lists = held.identities(&names);
+    assert_eq!(lists.len(), 1);
+    assert_eq!(lists[0].target, face);
+    assert_eq!(lists[0].values, list(1));
 }
 
 /// Edge 4 of the cube lies between its front and its top.
@@ -308,6 +580,7 @@ fn read(features: &[Feature], base: StateBase, status: EvaluationStatus) -> Vec<
     let records = HashMap::new();
     let persistent = Persistent {
         faces: &[],
+        wrapped: &[],
         bodies: &[],
     };
     let names = Names::new(persistent, &[], &records);
@@ -328,7 +601,8 @@ fn read(features: &[Feature], base: StateBase, status: EvaluationStatus) -> Vec<
         status,
         held: Held::Empty,
     };
-    reader.resolved(&end, &features[0].id, &cube(&FACES))
+    let state = cube(&FACES);
+    reader.resolved(&end, &features[0].id, &state, &identities(&state))
 }
 
 #[test]
@@ -495,11 +769,15 @@ fn the_edges_of_the_fillets_of_a_nist_part_resolve() {
 #[test]
 fn face_operand_requires_one_input_face() {
     let state = cube(&[("top", 4)]);
-    let records = super::Records::new(&state);
+    let faces = identities(&state);
+    let records = super::Records::new(&state, &faces);
     let list = list(4).into_iter().map(i64::from).collect::<Vec<_>>();
     assert!(matches!(records.entity(&[&list]), Some(EntityRef::Face(_))));
     let ambiguous = cube(&[("top", 4), ("bottom", 4)]);
-    assert!(super::Records::new(&ambiguous).entity(&[&list]).is_none());
+    let faces = identities(&ambiguous);
+    assert!(super::Records::new(&ambiguous, &faces)
+        .entity(&[&list])
+        .is_none());
 }
 
 fn cube_with_edge4(

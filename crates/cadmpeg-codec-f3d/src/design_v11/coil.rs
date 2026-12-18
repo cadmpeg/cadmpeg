@@ -159,7 +159,22 @@ fn placement(
         source.mark("value.helix.placement.resolved", Exactness::Derived);
     }
     let reference = match (support, &resolved) {
-        (Some(support), _) => Some(source.records([support], "the placement")),
+        (Some(support), _) => {
+            let pick = stored
+                .placement
+                .as_ref()
+                .and_then(|placement| source.read.coil_support(source.scope, placement));
+            Some(match pick {
+                Some(pick) => {
+                    source.assume(
+                        F3dLossCode::CoilSupportSelectionAssumed,
+                        "the placement selection's sole persistent identity is read as its registered origin plane",
+                    );
+                    source.selection(vec![pick], "the placement")
+                }
+                None => source.records([support], "the placement"),
+            })
+        }
         (None, Some(_)) => None,
         (None, None) => Some(source.unread("the placement")),
     };

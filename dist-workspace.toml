@@ -19,11 +19,16 @@ install-path = "CARGO_HOME"
 # Whether to install an updater program
 install-updater = false
 pr-run-mode = "skip"
-# release.yml is edited by hand: its "Create GitHub Release" step omits
-# `--target`. The tag already exists when it runs, and naming its commit makes
-# GitHub require workflow-file permission (which GITHUB_TOKEN never has) when
-# the tag commit's workflows differ from main's. `dist init` would restore the
-# flag; re-apply the edit after regenerating.
+# release.yml is edited by hand. `dist init` undoes the edits, so re-apply them
+# after regenerating; scripts/test_release_workflow.py fails until they are.
+# - "Create GitHub Release" omits `--target`. The tag already exists when it
+#   runs, and naming its commit makes GitHub require workflow-file permission
+#   (which GITHUB_TOKEN never has) when the tag commit's workflows differ from
+#   main's.
+# - Every job is safe to run again, because Finish release re-runs whatever
+#   failed: host overwrites its dist-manifest artifact, and uploads to the
+#   release instead of creating it when an earlier attempt already did; the
+#   Homebrew job commits the formula only when it changed.
 allow-dirty = ["ci"]
 # Steps added to each build job ahead of the build; see the file for why.
 github-build-setup = "../build-setup.yml"

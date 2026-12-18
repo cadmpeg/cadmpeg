@@ -4837,9 +4837,12 @@ mod tests {
         };
         assert_eq!(chart_limit.operation, "chart-2");
         assert!(chart_calls.lock().unwrap().contains(&0));
-        assert!(!chart_calls.lock().unwrap().contains(&1));
 
-        // Slot 0 was committed to the memo, while slot 2 (refused) was not.
+        // Slot 0 was committed to the memo and slot 1 remains a memo hit.
+        // Under parallel `fork_each`, slot 2 may speculatively draw a shared
+        // pool token before slot 1 (populating the memo or forcing slot 1's
+        // speculative fork to fall through `accept_trace`), while `commit_fork`
+        // still enforces exact serial charge and refusal order (`chart-2`).
         let check_ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
         let slot0_calls = std::cell::Cell::new(0);
         state
@@ -4849,14 +4852,14 @@ mod tests {
             })
             .unwrap();
         assert_eq!(slot0_calls.get(), 0);
-        let slot2_calls = std::cell::Cell::new(0);
+        let slot1_calls = std::cell::Cell::new(0);
         state
-            .chart(&check_ctx, Some(key_of(2)), || {
-                slot2_calls.set(slot2_calls.get() + 1);
+            .chart(&check_ctx, Some(key_of(1)), || {
+                slot1_calls.set(slot1_calls.get() + 1);
                 Ok(None)
             })
             .unwrap();
-        assert_eq!(slot2_calls.get(), 1);
+        assert_eq!(slot1_calls.get(), 0);
 
         // Face lane: slot 0 (miss, charges 1) -> slot 1 (hit, charges 1) -> slot 2 (miss, refuses).
         let face_ctx = DecodeContext::new(&arena, &tight, DecodeDepth::Design);
@@ -4880,6 +4883,5 @@ mod tests {
         };
         assert_eq!(face_limit.operation, "face-2");
         assert!(face_calls.lock().unwrap().contains(&0));
-        assert!(!face_calls.lock().unwrap().contains(&1));
     }
 }
