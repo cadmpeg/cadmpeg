@@ -74,11 +74,19 @@ Save a document with one feature suppressed, move the rollback position, then sa
 
 **Question.** Where does a thin wall with several open faces store the faces after the first?
 
-**Known.** A thin wall stores a proxy of 881 bytes 152 bytes after the end of its function name, whatever number of faces the thin wall opens.
+**Known.** A thin wall stores a proxy of 881 bytes 152 bytes after the end of its function name, whatever number of faces the thin wall opens. An 827-byte proxy selects the open faces of a thin wall.
 
 **Need.** A thin wall whose volume shows two open faces, saved from the Solid Edge user interface.
 
 **Note.** The automation interface opens only the first face of a face array, so it cannot build the document.
+
+### DR-1261. Topology proxy creating feature
+
+**Question.** Does the `CLSID_JMPart` feature identifier in a topology proxy name the feature that created the selected edge?
+
+**Known.** The geometry records of straight-edge, planar-face, vertex and circular-edge proxies are in §7.6. A 559-byte proxy selects one straight edge. It holds `16`, `0x80000000` and the identifier of a `CLSID_JMPart` feature at object offset 360. In every read proxy that feature is the only feature before the selecting feature, so whether it is the feature that created the edge is not established. A byte at object offset 70 differs between edges of one feature. An 827-byte proxy selects the reference face of a chamfer.
+
+**Need.** A chamfer on an edge that a cut created.
 
 ### DR-1025. Round set kinds
 

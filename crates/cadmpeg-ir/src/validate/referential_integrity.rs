@@ -540,6 +540,21 @@ mod tests {
             "{findings:?}"
         );
 
+        findings.clear();
+        crate::validate::topology::check_references(
+            &ctx,
+            &ir,
+            &ModelIndex::build(&ir),
+            &mut findings,
+        )
+        .unwrap();
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.message.contains(body.as_str())),
+            "{findings:?}"
+        );
+
         ir.geometry = geometry;
         ir.design.evaluations[0]
             .content

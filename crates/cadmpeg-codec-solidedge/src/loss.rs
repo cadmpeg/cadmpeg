@@ -56,6 +56,11 @@ pub(crate) enum SolidEdgeLossCode {
     SketchUnread,
     SketchRelationsUnread,
     FeatureExtentUnread,
+    FeatureSweepScaleUnread,
+    FeatureDressupUnread,
+    FeatureThreadUnread,
+    FeatureThreadDepthAssumed,
+    FeatureSelectionUnread,
     FeaturePatternUnread,
     FeaturePatternSenseUnread,
     AssemblyGroundingUnread,
@@ -114,10 +119,7 @@ pub(crate) enum SolidEdgeLossCode {
     RegionFacesUntransferred,
     BodyPlacementUnread,
     BodyConstruction,
-    FeatureDressupUnread,
-    FeatureThreadUnread,
-    FeatureThreadDepthAssumed,
-    FeatureSelectionUnread,
+
     BodyRoleAssumed,
     BodyDisplayUnread,
     BodyNameAssumed,
@@ -254,6 +256,9 @@ impl SolidEdgeLossCode {
                 "feature.suppression-unread",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
+            Self::FeatureSweepScaleUnread => {
+                ("feature.sweep-scale-unread", LossTaxonomy::RecordNotTyped)
+            }
             Self::FeatureExtentUnread => ("feature.extent-unread", LossTaxonomy::RecordNotTyped),
             Self::FeatureDressupUnread => ("feature.dressup-unread", LossTaxonomy::RecordNotTyped),
             Self::FeatureThreadUnread => ("feature.thread-unread", LossTaxonomy::RecordNotTyped),
