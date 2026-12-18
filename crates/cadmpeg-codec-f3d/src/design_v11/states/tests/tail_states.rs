@@ -1,0 +1,96 @@
+use super::*;
+
+#[test]
+fn the_one_body_removal_that_stores_no_state_id_after_the_last_item_of_a_history_takes_its_head() {
+    let design = design(&["a", "b", "remove"], "remove", Vec::new());
+    let (entries, inferred) = walk(
+        &design,
+        vec![bound(0, 3, Some(2)), bound(1, 4, Some(3)), Kind::NoState],
+        &[
+            Stored {
+                name: "BREP.x",
+                states: &[2, 3, 4],
+            },
+            Stored {
+                name: "BREP.y",
+                states: &[3, 4, 5],
+            },
+        ],
+    );
+    assert_eq!(entries[2].kind, bound(1, 5, Some(4)));
+    let [(2, why)] = inferred.as_slice() else {
+        panic!("one placed state: {inferred:#?}");
+    };
+    assert!(
+        why.contains("a scope tail that stores no state id") && why.contains("is the head"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_body_removal_with_no_history_above_its_last_item_stays_without_a_state() {
+    let design = design(&["a", "remove"], "remove", Vec::new());
+    let (entries, inferred) = walk(
+        &design,
+        vec![bound(0, 3, Some(2)), Kind::NoState],
+        &[Stored {
+            name: "BREP.x",
+            states: &[2, 3],
+        }],
+    );
+    assert_eq!(entries[1].kind, Kind::NoState);
+    assert!(inferred.is_empty());
+}
+
+#[test]
+fn two_body_removals_in_one_gap_keep_the_states_around_it() {
+    let design = design(&["a", "remove1", "remove2"], "remove2", Vec::new());
+    let (entries, inferred) = walk(
+        &design,
+        vec![bound(0, 3, Some(2)), Kind::NoState, Kind::NoState],
+        &[Stored {
+            name: "BREP.x",
+            states: &[2, 3, 4, 5],
+        }],
+    );
+    assert_eq!(entries[1].kind, Kind::NoState);
+    assert_eq!(entries[2].kind, Kind::NoState);
+    assert!(inferred.is_empty());
+}
+
+#[test]
+fn a_history_head_above_the_last_item_of_the_timeline_that_equals_the_current_geometry_charges_no_tail(
+) {
+    let design = design(&["a", "b", "c", "d"], "d", Vec::new());
+    let at = |x| points(vec![point("p", x)]);
+    let outcome = run(
+        &design,
+        vec![
+            bound(0, 3, Some(2)),
+            bound(0, 4, Some(3)),
+            bound(0, 5, Some(4)),
+            bound(0, 6, Some(5)),
+        ],
+        &[Stored {
+            name: "BREP.x",
+            states: &[2, 3, 4, 5, 6, 7],
+        }],
+        &[Ok(read(
+            7,
+            at(7.0),
+            vec![
+                (want(6, &[]), Ok(records(at(6.0)))),
+                (want(5, &[]), Ok(records(at(5.0)))),
+                (want(4, &[]), Ok(records(at(4.0)))),
+                (want(3, &[]), Ok(records(at(3.0)))),
+            ],
+        ))],
+        &[Consumed::default()],
+        &no_fidelity(),
+    );
+    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
+    let [c, ..] = outcome.evaluations.as_slice() else {
+        panic!("evaluations: {:#?}", outcome.evaluations);
+    };
+    assert_eq!(c.of, after("c"));
+}

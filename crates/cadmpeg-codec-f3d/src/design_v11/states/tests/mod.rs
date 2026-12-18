@@ -54,6 +54,7 @@ mod member_bindings;
 mod native_carry;
 mod revision_changes;
 mod suppressed_groups;
+mod tail_states;
 
 fn point(name: &str, x: f64) -> Point {
     Point::new(
@@ -160,7 +161,7 @@ struct Design {
 }
 
 /// The operation of the fixture feature `name`: a joint, a body move, a
-/// rigid group, or a new component where its name starts with that word,
+/// body removal, a rigid group, or a new component where its name starts with that word,
 /// else an extrude.
 fn operation(name: &str) -> FeatureOperation {
     let family = FeatureOperation::unresolved;
@@ -168,6 +169,7 @@ fn operation(name: &str) -> FeatureOperation {
         _ if name.starts_with("joint") => family(OperationFamily::Joint),
         _ if name.starts_with("move") => family(OperationFamily::TransformBodies),
         _ if name.starts_with("group") => family(OperationFamily::RigidGroup),
+        _ if name.starts_with("remove") => family(OperationFamily::DeleteBodies),
         _ if name.starts_with("cut") => FeatureOperation::Native {
             kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "CutPaste").expect("a codec name"),
             marker: None,
@@ -488,6 +490,7 @@ fn walk<'d>(
                 position,
                 stateless: role == Role::Inert,
                 moves: role.moves(&kind),
+                role,
                 current: false,
                 kind,
             }
@@ -742,7 +745,9 @@ fn run_stopping(
         .collect::<Vec<_>>();
     if !planned.is_empty() {
         losses.extend(placed(definition, &entries, &histories, &inferred));
-        losses.extend(tails_assumed(definition, &entries, &histories));
+        losses.extend(tails_assumed(definition, &entries, &histories, |index| {
+            reads.get(index).is_some_and(Result::is_ok)
+        }));
     }
     let wants = wants(&entries, &planned, consumed);
     let current = design
@@ -1837,19 +1842,7 @@ fn the_walk_of_each_history_starts_at_the_state_after_its_last_item() {
         &[Consumed::default(), Consumed::default()],
         &no_fidelity(),
     );
-    let [tail_x, tail_y] = outcome.losses.as_slice() else {
-        panic!("two losses: {:#?}", outcome.losses);
-    };
-    assert!(
-        tail_x.code == F3dLossCode::HistoryStateTailAssumed.kind()
-            && tail_y.code == F3dLossCode::HistoryStateTailAssumed.kind(),
-        "{tail_x:#?} {tail_y:#?}"
-    );
-    assert!(
-        tail_x.message.contains("the states 5 of BREP.x")
-            && tail_y.message.contains("the states 4 of BREP.y"),
-        "{tail_x:#?} {tail_y:#?}"
-    );
+    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
     let [c, b, a] = outcome.evaluations.as_slice() else {
         panic!("three evaluations: {:#?}", outcome.evaluations);
     };
