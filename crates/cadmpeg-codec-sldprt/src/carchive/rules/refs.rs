@@ -91,6 +91,45 @@ const WORDED_FACE_TAIL: usize = 6;
 /// The zero bytes after the trailer of an edge reference whose last hop
 /// is followed by that word or by u32 `1`.
 const WORDED_EDGE_TAIL: usize = 4;
+/// The most zero bytes between the last word of a reference's tail and the face GUID that follows
+/// it: the four optional zero bytes, the u16 `0` that opens the GUID's `CString` and fourteen
+/// further zero bytes (§2.3).
+const GUID_LEAD: usize = 20;
+/// The class that writes the GUID of each of its faces itself.
+const MARK_RECORD: &str = "moPMarkRecord_c";
+/// The UTF-16 code units of a GUID: eight, four, four, four and twelve
+/// hexadecimal digits, separated by hyphens.
+const GUID_UNITS: usize = 36;
+/// The code units of a GUID that hold a hyphen.
+const GUID_HYPHENS: [usize; 4] = [8, 13, 18, 23];
+
+/// Whether the Unicode `CString` at `at` holds a GUID.
+fn guid_at(r: &Reader<'_>, at: usize) -> bool {
+    if !r.eq(at, &[0xff, 0xfe, 0xff]) {
+        return false;
+    }
+    let mut start = at + 4;
+    let mut n = usize::from(r.slice(at + 3, 1).first().copied().unwrap_or(0));
+    if n == 0xff {
+        n = usize::from(r.pu16(at + 4).unwrap_or(0));
+        start = at + 6;
+    }
+    if n != GUID_UNITS {
+        return false;
+    }
+    (0..GUID_UNITS).all(|i| {
+        let Ok(unit) = r.pu16(start + 2 * i) else {
+            return false;
+        };
+        if GUID_HYPHENS.contains(&i) {
+            unit == u16::from(b'-')
+        } else {
+            u8::try_from(unit)
+                .ok()
+                .is_some_and(|byte| char::from(byte).is_ascii_hexdigit())
+        }
+    })
+}
 
 /// `moFaceRef_c`, `moEdgeRef_c`, `moLoopRef_c`, `moSilhEdgeRef_c`,
 /// `moSilhVertexRef_c` (`ref`).
@@ -273,10 +312,18 @@ fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
         }
     }
     let mut guid = V::None;
-    if r.st.part.config && r.st.face && r.zeros(r.p, 2) && r.eq(r.p + 2, &[0xff, 0xfe, 0xff]) {
-        // In a configuration's in-context reference: u16 `0` and the face's GUID.
-        r.skip(2);
-        guid = V::from(r.cstring()?);
+    if r.st.face && !r.open.iter().any(|(class, _)| &**class == MARK_RECORD) {
+        // The face's GUID stands behind the tail bytes this reference wrote, its version among
+        // them. A mark record writes the GUID of each of its faces itself.
+        if let Some(z) = (0..=GUID_LEAD)
+            .step_by(2)
+            .find(|&z| r.zeros(r.p, z) && guid_at(r, r.p + z))
+        {
+            // The lead bytes are zero, so no object stands in them and the walk passes over
+            // nothing.
+            r.skip(z);
+            guid = V::from(r.cstring()?);
+        }
     }
     Ok(V::map([("cnt", V::from(cnt)), ("guid", guid)]))
 }

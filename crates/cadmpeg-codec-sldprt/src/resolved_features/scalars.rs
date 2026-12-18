@@ -20,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 use crate::layout::feature_input_class_reference_trailer as class_reference;
 use crate::layout::feature_input_operand_cell12 as operand_cell;
 use crate::layout::feature_input_padded_scalar_cell as padded;
+use crate::layout::feature_input_padded_sketch_trailer as padded_sketch;
 use crate::records::ObjectId;
 
 pub(crate) fn named_scalars(
@@ -29,12 +30,13 @@ pub(crate) fn named_scalars(
 ) -> Result<Vec<FeatureInputScalar>, CodecError> {
     let lane_key = parent.rsplit_once('#').map_or(parent, |(_, key)| key);
     let mut scalars = Vec::new();
-    let short_classes = short_header_witnesses(payload, names);
+    let padded = padded_header(payload, names);
+    let short_classes = short_header_witnesses(payload, names, padded);
     for name in names {
         let Some(name_offset) = usize::try_from(name.offset).ok() else {
             continue;
         };
-        let Some(value_offset) = scalar_value_offset(payload, name_offset) else {
+        let Some(value_offset) = scalar_value_offset(payload, name_offset, padded) else {
             continue;
         };
         let count = count_cell(payload, value_offset).filter(|&cell| {
@@ -84,7 +86,7 @@ pub(crate) fn named_scalars(
             operands: if ambiguous {
                 Vec::new()
             } else {
-                scalar_operands(payload, trailer_offset, parent)
+                scalar_operands(payload, trailer_offset, parent, padded)
             },
             archive_class: None,
             archive_object_id: None,
@@ -107,7 +109,11 @@ pub(super) fn dimension_class_token(payload: &[u8], name: &FeatureInputName) -> 
 /// Framed reals establish a 14-byte header for their repeated dimension
 /// class tokens, unless another scalar establishes a longer header. A
 /// witness's nonzero low half cannot be 18-byte-header padding.
-pub(super) fn short_header_witnesses(payload: &[u8], names: &[FeatureInputName]) -> HashSet<u16> {
+pub(super) fn short_header_witnesses(
+    payload: &[u8],
+    names: &[FeatureInputName],
+    padded: bool,
+) -> HashSet<u16> {
     let mut short = HashSet::new();
     for name in names {
         let Some(name_offset) = usize::try_from(name.offset).ok() else {
@@ -126,7 +132,7 @@ pub(super) fn short_header_witnesses(payload: &[u8], names: &[FeatureInputName])
         else {
             continue;
         };
-        let Some(value) = scalar_value_offset(payload, name_offset) else {
+        let Some(value) = scalar_value_offset(payload, name_offset, padded) else {
             continue;
         };
         let Some(width) = value.checked_sub(header) else {
@@ -180,11 +186,16 @@ pub(super) fn short_header_witnesses(payload: &[u8], names: &[FeatureInputName])
 }
 
 /// The scalar payload offset that follows the serialized object name at
-/// `name_offset`.
+/// `name_offset`, in a lane that writes the zero-padded 22-byte header where
+/// `padded` is set (see [`padded_header`]).
 ///
 /// The name length comes from the payload's own length byte, so the offset is a
 /// function of the retained bytes alone and never of a stored name value.
-pub(super) fn scalar_value_offset(payload: &[u8], name_offset: usize) -> Option<usize> {
+pub(super) fn scalar_value_offset(
+    payload: &[u8],
+    name_offset: usize,
+    padded: bool,
+) -> Option<usize> {
     let units = usize::from(*payload.get(name_offset.checked_add(NAME_MARKER.len())?)?);
     let header_offset = name_offset
         .checked_add(NAME_MARKER.len() + 1)?
@@ -210,34 +221,89 @@ pub(super) fn scalar_value_offset(payload: &[u8], name_offset: usize) -> Option<
         return Some(shifted_value_offset);
     }
     (payload.get(header_offset..value_only_offset) == Some(VALUE_ONLY_SCALAR_HEADER))
-        .then(|| value_only_value_offset(payload, value_only_offset))
+        .then(|| value_only_value_offset(payload, value_only_offset, padded))
+}
+
+/// Whether the lane `payload` whose object names are `names` writes the
+/// zero-padded 22-byte header (`docs/formats/sldprt.md` §2): one of its
+/// value-only scalars has eight zero bytes after the 14-byte header, a
+/// finite f64 with a framed trailer after them, and no framed trailer after
+/// either four-byte cell, and none of its value-only scalars has the
+/// 18-byte header with a nonzero low half in its f64.
+pub(super) fn padded_header(payload: &[u8], names: &[FeatureInputName]) -> bool {
+    let mut witness = false;
+    for name in names {
+        let Some(header_end) = usize::try_from(name.offset)
+            .ok()
+            .and_then(|offset| value_only_header_end(payload, offset))
+        else {
+            continue;
+        };
+        let eighteen = header_end.checked_add(padded::VALUE);
+        if value_only_value_offset(payload, header_end, false) != header_end
+            && eighteen.is_some_and(|value| {
+                payload
+                    .get(value..value + size_of::<u32>())
+                    .is_some_and(|low| low != [0; 4])
+            })
+        {
+            return false;
+        }
+        witness |= unambiguous_padded_value(payload, header_end);
+    }
+    witness
+}
+
+/// The end of the 14-byte value-only header after the object name at
+/// `name_offset`, where that header follows the name.
+fn value_only_header_end(payload: &[u8], name_offset: usize) -> Option<usize> {
+    let units = usize::from(*payload.get(name_offset.checked_add(NAME_MARKER.len())?)?);
+    let header_offset = name_offset
+        .checked_add(NAME_MARKER.len() + 1)?
+        .checked_add(units.checked_mul(2)?)?;
+    let header_end = header_offset.checked_add(VALUE_ONLY_SCALAR_HEADER.len())?;
+    (payload.get(header_offset..header_end) == Some(VALUE_ONLY_SCALAR_HEADER)).then_some(header_end)
+}
+
+/// The value offset behind the zero-padded 22-byte header whose 14-byte
+/// value-only part ends at `header_end`: eight zero bytes, then a finite f64
+/// whose trailer opens with three zero bytes and the scalar object
+/// identifier or with a zero byte and a class reference.
+fn padded_value(payload: &[u8], header_end: usize) -> Option<usize> {
+    let value = header_end.checked_add(size_of::<f64>())?;
+    let trailer = value.checked_add(size_of::<f64>())?;
+    (payload.get(header_end..value) == Some(&[0; 8])
+        && View::f64_le_at(payload, value).is_some_and(f64::is_finite)
+        && (count_trailer(payload, trailer) || class_reference_trailer(payload, trailer)))
+    .then_some(value)
+}
+
+/// Whether the zero-padded 22-byte header ends at `header_end` + 8 with no
+/// other reading of its bytes: neither the f64 nor either four-byte cell
+/// after the 14-byte header opens a framed trailer, as a zero-valued short
+/// cell's would.
+fn unambiguous_padded_value(payload: &[u8], header_end: usize) -> bool {
+    padded_value(payload, header_end).is_some_and(|value| {
+        let short_count = header_end.checked_add(size_of::<i32>());
+        !count_trailer(payload, value)
+            && !class_reference_trailer(payload, value)
+            && !short_count.is_some_and(|at| count_trailer(payload, at))
+    })
 }
 
 /// The value offset of a value-only scalar whose 14-byte header ends at
-/// `header_end` (`docs/formats/sldprt.md` §2): the 18-byte header's end
-/// where the four bytes after the 14-byte header are zero and open no
-/// count trailer, a finite f64 follows them, and the trailer after the f64
-/// opens with three zero bytes and the scalar object identifier or with a
-/// zero byte and a class reference; else the header's end. The shifted
-/// record's role trailer has its own reader. The alternative 22-byte header
-/// has eight zero bytes before the value and needs an unambiguous trailer.
-pub(super) fn value_only_value_offset(payload: &[u8], header_end: usize) -> usize {
-    // A second 22-byte header ends in eight zero bytes (DI-89). Select it
-    // only when the later f64 has a framed trailer and neither short cell
-    // has one: zero-valued short cells otherwise have the same prefix.
-    let padded_value = header_end.checked_add(size_of::<f64>());
-    let padded_trailer = padded_value.and_then(|value| value.checked_add(size_of::<f64>()));
-    if let (Some(value), Some(trailer)) = (padded_value, padded_trailer) {
-        let short_count = header_end.checked_add(size_of::<i32>());
-        if payload.get(header_end..value) == Some(&[0; 8])
-            && View::f64_le_at(payload, value).is_some_and(f64::is_finite)
-            && count_trailer(payload, trailer)
-            && !count_trailer(payload, value)
-            && !class_reference_trailer(payload, value)
-            && !short_count.is_some_and(|at| count_trailer(payload, at))
-        {
-            return value;
-        }
+/// `header_end` (`docs/formats/sldprt.md` §2). In a lane that writes the
+/// zero-padded 22-byte header (`padded`, see [`padded_header`]), the end of
+/// that header where eight zero bytes and a finite f64 with a framed trailer
+/// follow the 14-byte header. Otherwise the 18-byte header's end where the
+/// four bytes after the 14-byte header are zero and open no count trailer, a
+/// finite f64 follows them, and the trailer after the f64 opens with three
+/// zero bytes and the scalar object identifier or with a zero byte and a
+/// class reference; else the header's end. The shifted record's role
+/// trailer has its own reader.
+pub(super) fn value_only_value_offset(payload: &[u8], header_end: usize, padded: bool) -> usize {
+    if let Some(value) = padded.then(|| padded_value(payload, header_end)).flatten() {
+        return value;
     }
     let at = |field: usize| header_end.checked_add(field);
     let (Some(padding), Some(value), Some(trailer)) = (
@@ -247,13 +313,13 @@ pub(super) fn value_only_value_offset(payload: &[u8], header_end: usize) -> usiz
     ) else {
         return header_end;
     };
-    let padded = payload.get(padding..value) == Some(&[0; 4])
+    let eighteen = payload.get(padding..value) == Some(&[0; 4])
         && !count_trailer(payload, value)
         && View::f64_le_at(payload, value).is_some_and(f64::is_finite)
         && ((count_trailer(payload, trailer)
             && !shifted_value_only_scalar_trailer(payload, trailer))
             || class_reference_trailer(payload, trailer));
-    if padded {
+    if eighteen {
         value
     } else {
         header_end
@@ -317,9 +383,16 @@ fn scalar_operands(
     payload: &[u8],
     trailer_offset: usize,
     parent: &str,
+    padded: bool,
 ) -> Vec<FeatureInputOperand> {
     let lane_key = parent.rsplit_once('#').map_or(parent, |(_, key)| key);
-    operand_cells(payload, trailer_offset)
+    let cells = if padded && padded_sketch_trailer(payload, trailer_offset) {
+        [padded_sketch::FIRST_OPERAND, padded_sketch::SECOND_OPERAND]
+            .map(|relative| eight_byte_operand(payload, trailer_offset.checked_add(relative)?))
+    } else {
+        operand_cells(payload, trailer_offset)
+    };
+    cells
         .into_iter()
         .flatten()
         .map(|(offset, kind, entity_index)| FeatureInputOperand {
@@ -350,15 +423,7 @@ fn operand_cells(
     [first, second].map(|relative| {
         let offset = trailer_offset.checked_add(relative)?;
         if compact {
-            let cell = payload.get(offset..offset.checked_add(8)?)?;
-            if cell[4..8] != [0xff; 4] {
-                return None;
-            }
-            return Some((
-                offset,
-                operand_kind([cell[0], cell[1]])?,
-                View::u16_le_at(cell, 2)?,
-            ));
+            return eight_byte_operand(payload, offset);
         }
         let cell = payload.get(offset..offset.checked_add(operand_cell::LEN)?)?;
         if cell[operand_cell::REFERENCE_SENTINEL..operand_cell::ZERO_TRAILER] != [0xff; 4]
@@ -375,6 +440,53 @@ fn operand_cells(
             View::u16_le_at(cell, operand_cell::MARKER_ADDRESS)?,
         ))
     })
+}
+
+/// The eight-byte operand cell at `offset`: its tag at +0, its marker
+/// address at +2, and `ff ff ff ff` at +4.
+fn eight_byte_operand(
+    payload: &[u8],
+    offset: usize,
+) -> Option<(usize, FeatureInputOperandKind, u16)> {
+    let cell = payload.get(offset..offset.checked_add(8)?)?;
+    if cell[4..8] != [0xff; 4] {
+        return None;
+    }
+    Some((
+        offset,
+        operand_kind([cell[0], cell[1]])?,
+        View::u16_le_at(cell, 2)?,
+    ))
+}
+
+/// Whether the trailer at `trailer_offset` behind the zero-padded 22-byte
+/// header is a sketch dimension's (`docs/formats/sldprt.md` §2): three zero
+/// bytes, the object identifier, eight zero bytes, `xx 00 00 00 02 00` or
+/// `xx 00 00 00 03 00`, a byte `0` or `1`, and seven zero bytes.
+fn padded_sketch_trailer(payload: &[u8], trailer_offset: usize) -> bool {
+    let at = |field: usize| trailer_offset.checked_add(field);
+    let (Some(prefix), Some(id), Some(tail), Some(marker), Some(flag), Some(zeros), Some(end)) = (
+        at(padded_sketch::ZERO_PREFIX),
+        at(padded_sketch::OBJECT_ID),
+        at(padded_sketch::ZERO_OBJECT_TAIL),
+        at(padded_sketch::LAYOUT_MARKER),
+        at(padded_sketch::FLAG),
+        at(padded_sketch::ZERO_TAIL),
+        at(padded_sketch::FIRST_OPERAND),
+    ) else {
+        return false;
+    };
+    payload.get(prefix..id) == Some(&[0, 0, 0])
+        && payload
+            .get(tail..marker)
+            .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+        && payload
+            .get(marker + 1..flag)
+            .is_some_and(|bytes| matches!(bytes, [0, 0, 0, 2 | 3, 0]))
+        && matches!(payload.get(flag), Some(0 | 1))
+        && payload
+            .get(zeros..end)
+            .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
 }
 
 pub(super) fn operand_kind(tag: [u8; 2]) -> Option<FeatureInputOperandKind> {

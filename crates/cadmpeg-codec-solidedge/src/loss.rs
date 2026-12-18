@@ -61,6 +61,11 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureProfileCombinationAssumed,
     FeaturePlaneConstructionAssumed,
     FeaturePlaneUnread,
+    FeatureSweepScaleUnread,
+    FeatureDressupUnread,
+    FeatureThreadUnread,
+    FeatureThreadDepthAssumed,
+    FeatureSelectionUnread,
     FeaturePatternUnread,
     FeatureConstructionOffsetAssumed,
     FeatureConstructionOffsetUnread,
@@ -77,8 +82,8 @@ pub(crate) enum SolidEdgeLossCode {
     SheetMetalBendMethodUnread,
     SheetMetalBendValueUnstated,
     SheetMetalReliefUnstated,
-    SheetMetalReliefDepthAssumed,
     SheetMetalBaseTabUnread,
+    SheetMetalFlangeFieldUnread,
     AssemblyRelationUnread,
     AssemblyRatioUnread,
     AssemblyRelationNotTyped,
@@ -118,10 +123,7 @@ pub(crate) enum SolidEdgeLossCode {
     RegionFacesUntransferred,
     BodyPlacementUnread,
     BodyConstruction,
-    FeatureDressupUnread,
-    FeatureThreadUnread,
-    FeatureThreadDepthAssumed,
-    FeatureSelectionUnread,
+
     BodyRoleAssumed,
     BodyDisplayUnread,
     BodyNameAssumed,
@@ -270,6 +272,9 @@ impl SolidEdgeLossCode {
                 "feature.revolve-sense-assumed",
                 LossTaxonomy::CarrierAxisInferred,
             ),
+            Self::FeatureSweepScaleUnread => {
+                ("feature.sweep-scale-unread", LossTaxonomy::RecordNotTyped)
+            }
             Self::FeatureExtentUnread => ("feature.extent-unread", LossTaxonomy::RecordNotTyped),
             Self::FeatureDressupUnread => ("feature.dressup-unread", LossTaxonomy::RecordNotTyped),
             Self::FeatureThreadUnread => ("feature.thread-unread", LossTaxonomy::RecordNotTyped),
@@ -338,13 +343,13 @@ impl SolidEdgeLossCode {
                 "sheet-metal.relief-unstated",
                 LossTaxonomy::MetadataNotTransferred,
             ),
-            Self::SheetMetalReliefDepthAssumed => (
-                "sheet-metal.relief-depth-assumed",
-                LossTaxonomy::DecodeDiagnostic,
-            ),
             Self::SheetMetalBaseTabUnread => {
                 ("sheet-metal.base-tab-unread", LossTaxonomy::RecordNotTyped)
             }
+            Self::SheetMetalFlangeFieldUnread => (
+                "sheet-metal.flange-field-unread",
+                LossTaxonomy::RecordNotTyped,
+            ),
             Self::AssemblyRelationUnread => {
                 ("assembly.relation-unread", LossTaxonomy::DecodeDiagnostic)
             }
