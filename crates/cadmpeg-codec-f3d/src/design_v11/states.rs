@@ -2212,6 +2212,7 @@ impl<'r> Reader<'r, '_> {
         let mut depth = 0_u64;
         let mut base = StateBase::Current(scope.at.clone());
         let mut owed = 0_u64;
+        let headed = assumed_tails(chain.entries, chain.heads);
         for (index, planned) in chain.planned.iter().enumerate() {
             let entry = &chain.entries[planned.entry];
             if depth >= limit {
@@ -2224,7 +2225,10 @@ impl<'r> Reader<'r, '_> {
             let mut sources = Vec::<&Source>::new();
             let mut marking = Vec::new();
             for (at, target) in chain.wants[index].iter().enumerate() {
-                if previous[at].0 == *target && !unnamed[at] {
+                if previous[at].0 == *target
+                    && !unnamed[at]
+                    && (headed[at].is_none() || changes[at].is_ok())
+                {
                     continue;
                 }
                 let before = previous[at].1;

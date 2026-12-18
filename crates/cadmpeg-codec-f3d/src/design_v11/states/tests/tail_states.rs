@@ -116,3 +116,36 @@ fn a_history_head_above_the_last_item_of_the_timeline_that_equals_the_current_ge
     };
     assert_eq!(c.of, after("c"));
 }
+
+#[test]
+fn a_history_head_whose_read_fails_stops_the_walk_at_the_last_item() {
+    let design = design(&["a", "b", "c", "d", "group"], "group", Vec::new());
+    let outcome = run(
+        &design,
+        vec![
+            bound(0, 3, Some(2)),
+            bound(0, 4, Some(3)),
+            bound(0, 5, Some(4)),
+            bound(0, 6, Some(5)),
+            Kind::NoState,
+        ],
+        &[Stored {
+            name: "BREP.x",
+            states: &[1, 2, 3, 4, 5, 6, 7],
+        }],
+        &[Err(
+            "the records of its head differ from the current geometry".to_owned(),
+        )],
+        &[Consumed::default()],
+        &no_fidelity(),
+    );
+    assert!(outcome.evaluations.is_empty(), "{:#?}", outcome.evaluations);
+    assert!(
+        outcome.losses.iter().any(|loss| {
+            loss.code == F3dLossCode::HistoryStateUnread.kind()
+                && loss.message.contains(&feature_id("d").to_string())
+        }),
+        "{:#?}",
+        outcome.losses
+    );
+}
