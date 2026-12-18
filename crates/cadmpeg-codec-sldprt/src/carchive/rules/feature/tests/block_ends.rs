@@ -195,3 +195,11 @@ fn a_geometry_trailer_with_neither_four_zero_bytes_nor_an_object_is_refused() {
     let bytes = hop_list_trailer(&[0, 0, 9, 9]);
     assert_eq!(hop_list_end(&bytes), None);
 }
+
+#[test]
+fn the_children_of_a_hole_wizard_block_end_at_its_block_tail() {
+    assert_eq!(
+        crate::carchive::rules::feature::block_owner("moHoleWzd_c").as_deref(),
+        Some("moHoleWzd_c")
+    );
+}

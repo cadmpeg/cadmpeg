@@ -635,15 +635,7 @@ pub(super) fn shell(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<F
 }
 
 pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
-    let standard_key = if features::parameter(source.record, "standardTappedOrClearance")
-        .ok()
-        .and_then(|row| row.get("value"))
-        .is_some_and(|value| !value.is_null())
-    {
-        "standardTappedOrClearance"
-    } else {
-        "isoHoleTableEx"
-    };
+    let standard_key = features::standard_row(source.record).map_or("isoHoleTableEx", |(id, _)| id);
     let source_standard = features::parameter(source.record, standard_key)
         .ok()
         .and_then(|parameter| parameter.get("value"))

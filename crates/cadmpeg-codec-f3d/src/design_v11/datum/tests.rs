@@ -1,10 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-
-use cadmpeg_ir::design::construction::InputReference;
-use cadmpeg_ir::design::names::NativeNameValue;
-use cadmpeg_ir::design::selection::{PickTarget, Picks};
-use cadmpeg_ir::math::{Point3, Vector3};
-
 use super::super::body::tests::{scope, Document};
 use super::*;
 use crate::records::feature::scope::{
@@ -12,9 +6,11 @@ use crate::records::feature::scope::{
 };
 use crate::records::identity::ReferenceRun;
 use crate::records::sketch_placement::SketchPlacementMatrix;
-
+use cadmpeg_ir::design::construction::InputReference;
+use cadmpeg_ir::design::names::NativeNameValue;
+use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_ir::math::{Point3, Vector3};
 mod offset_work_plane;
-
 /// A quarter turn about z at (1, -2, 3) cm.
 const ROWS: [[f64; 4]; 4] = [
     [0.0, -1.0, 0.0, 1.0],
@@ -22,7 +18,6 @@ const ROWS: [[f64; 4]; 4] = [
     [0.0, 0.0, 1.0, 3.0],
     [0.0, 0.0, 0.0, 1.0],
 ];
-
 fn origin_scope(rows: [[f64; 4]; 4], reference: Option<u32>) -> DesignParameterScope {
     let mut scope = scope(DesignFeatureKind::JointOrigin);
     let DesignScopePayloadMut::JointOrigin(stored) = scope.payload_mut() else {
@@ -39,7 +34,6 @@ fn origin_scope(rows: [[f64; 4]; 4], reference: Option<u32>) -> DesignParameterS
     });
     scope
 }
-
 fn with_members(mut scope: DesignParameterScope, members: Vec<u32>) -> DesignParameterScope {
     scope
         .try_edit(|draft| {
@@ -1191,6 +1185,7 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
     /// The roles, and a part of the unchecked note where the plane does not
     /// prove them from its solved frame; or why the roles are not stated.
     enum Expect {
+        Compact,
         Roles(Roles, Option<&'static str>),
         Reason(&'static str),
     }
@@ -1217,6 +1212,7 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
     /// The one stored fact a case changes from the rule's form.
     #[derive(Clone, Copy, PartialEq)]
     enum Alter {
+        Compact,
         Nothing,
         PlaneReferences,
         EdgeReferences,
@@ -1504,6 +1500,21 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
             Alter::FrameReference,
             Expect::Reason("its frame names a reference record"),
         ),
+        altered(Alter::Compact, Expect::Compact),
+        Case {
+            alter: Alter::Compact,
+            rotate: None,
+            ..base(Expect::Reason(
+                "its placement value names no evaluated RotateAngle parameter",
+            ))
+        },
+        Case {
+            alter: Alter::Compact,
+            extra: 1.0,
+            ..base(Expect::Reason(
+                "an ExtraOffset parameter of the plane is not an evaluated zero",
+            ))
+        },
         altered(Alter::PlacementFirst, Expect::Reason(TABLE)),
         altered(Alter::ValueTarget, Expect::Reason(TABLE)),
         altered(
@@ -1562,10 +1573,13 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
             u64::from(FIRST),
             u64::from(second_input),
         ];
+        if case.alter == Alter::Compact {
+            members = vec![u64::from(ROTATE), u64::from(FIRST), placement.record_index];
+        }
         if case.alter == Alter::PlacementFirst {
             members.swap(0, 1);
         }
-        if case.table_extra {
+        if case.table_extra && case.alter != Alter::Compact {
             members.push(u64::from(EXTRA));
         }
         if let (Some([first, second]), Some(rotate), false) =
@@ -1931,6 +1945,25 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
                         "{unchecked:?}"
                     ),
                 }
+            }
+            Expect::Compact => {
+                let [axis, input] = plane.inputs.as_slice() else {
+                    panic!("one axis and one angle input")
+                };
+                assert_eq!(axis.role.as_ref().unwrap().relation, Relation::Coincident);
+                assert_eq!(input.role.as_ref().unwrap().relation, Relation::Angle);
+                assert!(
+                    matches!(&input.value, Some(ScalarDimension::Angle(Dimension::Parameter(id))) if Some(id) == rotate_id.as_ref())
+                );
+                assert!(
+                    matches!(&input.reference, Some(InputReference::Picks(picks)) if matches!(picks.picks, Picks::Unread))
+                );
+                assert!(unread.is_none());
+                assert!(
+                    unchecked.as_ref().is_some_and(
+                        |note| note.contains("compact table stores one entity selection")
+                    )
+                );
             }
             Expect::Reason(reason) => {
                 let [input] = plane.inputs.as_slice() else {

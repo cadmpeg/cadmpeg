@@ -610,6 +610,53 @@ fn an_axis_outside_the_sketch_plane_or_absent_is_unread() {
     }
 }
 
+/// A cylinder of radius 5 about the axis through `origin` along
+/// `direction`.
+fn cylinder(key: &str, origin: [f64; 3], direction: [f64; 3]) -> cadmpeg_ir::geometry::Surface {
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    let axis = Vector3::from(direction);
+    let reference = if axis.x.abs() < 0.5 {
+        Vector3::new(1.0, 0.0, 0.0)
+    } else {
+        Vector3::new(0.0, 1.0, 0.0)
+    };
+    cadmpeg_ir::geometry::Surface {
+        id: cadmpeg_ir::ids::SurfaceId::mint(format!("test:model:entity#{key}")).unwrap(),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(origin[0], origin[1], origin[2]),
+                axis,
+                reference,
+                5.0,
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    }
+}
+
+#[test]
+fn an_unstored_axis_on_no_line_is_the_one_surface_axis_on_a_profile_line() {
+    let turn = || derived(about([-5.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
+    let mut part = part(FULL, &rectangle(0.0), vec![turn()]);
+    part.ir.geometry.surfaces = vec![
+        cylinder("about-left", [0.0, 3.0, 0.0], [0.0, 1.0, 0.0]),
+        cylinder("about-left-again", [0.0, -2.0, 0.0], [0.0, -1.0, 0.0]),
+        cylinder("inside", [10.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        cylinder("across", [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+    ];
+    let revolve = read(&part, "Revolve1");
+    assert_eq!(axis_pick(&revolve).0, Some(entity("left")));
+
+    let mut ambiguous = self::part(FULL, &rectangle(0.0), vec![turn()]);
+    ambiguous.ir.geometry.surfaces = vec![
+        cylinder("about-left", [0.0, 3.0, 0.0], [0.0, 1.0, 0.0]),
+        cylinder("about-bottom", [4.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+    ];
+    let revolve = partly_read(&ambiguous, "Revolve1", "the axis of a revolve");
+    assert!(axis_unread(&revolve));
+}
+
 #[test]
 fn a_partial_turn_without_a_stored_sense_states_no_span() {
     let derived = derived(sensed(about_y(), TurnSense::Stored));
