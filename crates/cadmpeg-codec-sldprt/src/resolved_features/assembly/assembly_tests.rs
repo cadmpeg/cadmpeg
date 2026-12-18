@@ -13,7 +13,7 @@ use crate::test_support::carchive::{
     compound_parameters, declaration, resolved_features_stream, sldprt_with_archive_parameter,
     sldprt_with_stopped_archive_walk, sldprt_with_version, Written,
 };
-use crate::test_support::container::scan;
+use crate::test_support::container::{make_block, outer_header, scan};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::report::loss::LossNote;
@@ -333,6 +333,29 @@ fn a_compound_stream_whose_count_no_tag_pins_charges_a_loss() {
         &losses,
         SldprtLossCode::FeatureInputMapCountUnstated
     ));
+}
+
+#[test]
+fn a_config_section_that_does_not_read_charges_a_loss_and_keeps_the_lane() {
+    let mut config = vec![0; 22];
+    config.extend_from_slice(b"moScale_c");
+    let mut file = outer_header();
+    file.extend_from_slice(&make_block(0x20, "Contents/Config-0", &config));
+    file.extend_from_slice(&make_block(
+        0x21,
+        "Contents/Config-0-ResolvedFeatures",
+        &resolved_features_stream(),
+    ));
+    let (lanes, losses) = lanes_of(&file);
+    assert_eq!(lanes.len(), 1);
+    assert!(charged(&losses, SldprtLossCode::FeatureScaleConfigUnread));
+    assert_eq!(
+        losses
+            .iter()
+            .find(|note| note.code == SldprtLossCode::FeatureScaleConfigUnread.kind())
+            .map(|note| note.message.as_str()),
+        Some("The Contents/Config-0 section of a lane that names moScale_c does not read as a class map and a name stream; the scale tails it holds are unread.")
+    );
 }
 
 #[test]

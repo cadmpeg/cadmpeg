@@ -389,6 +389,18 @@ fn assumed(name: &str) -> LossNote {
     ))
 }
 
+fn tag_assumed(name: &str) -> LossNote {
+    SldprtLossCode::FeatureScaleTagAssumed.note(format!(
+        "Scale name \"{name}\" is a moScale_c object by the uniform factor window of its interval; no source names the class of its tag."
+    ))
+}
+
+fn ambiguous(name: &str, accepted: usize) -> LossNote {
+    SldprtLossCode::FeatureScaleIntervalAmbiguous.note(format!(
+        "Scale name \"{name}\" interval holds {accepted} accepted tails; factors and center are not stored."
+    ))
+}
+
 #[test]
 fn a_zero_body_identifier_list_before_the_next_object_gives_its_factors() {
     let mut interval = laid_out();
@@ -481,13 +493,15 @@ fn a_second_scale_is_a_class_tag() {
     interval.mark();
     interval.tail(1, [4.0; 3], 1, 0);
     interval.identifier_list(&[7], 12);
+    let (scales, losses) = read_losses(interval);
     assert_eq!(
-        read_interval(interval),
+        scales,
         vec![
             ("Scale1".to_owned(), scaled([2.5; 3], ScaleCenter::Centroid)),
             ("Scale2".to_owned(), scaled([4.0; 3], ScaleCenter::Origin)),
         ]
     );
+    assert_eq!(losses, vec![tag_assumed("Scale2")]);
 }
 
 #[test]
@@ -561,7 +575,7 @@ fn a_short_gap_after_a_zero_body_count_charges_a_loss() {
 }
 
 #[test]
-fn two_accepted_tails_in_one_interval_give_no_factors() {
+fn two_accepted_tails_in_one_interval_charge_an_ambiguous_interval() {
     let mut interval = laid_out();
     interval.scale_decl("Scale1");
     interval.mark();
@@ -572,7 +586,47 @@ fn two_accepted_tails_in_one_interval_give_no_factors() {
     interval.fillet("Round1");
     let (scales, losses) = read_losses(interval);
     assert!(scales.is_empty());
+    assert_eq!(losses, vec![ambiguous("Scale1", 2)]);
+}
+
+#[test]
+fn an_interval_of_several_tails_still_gives_the_factors_at_the_stream_end() {
+    let mut interval = laid_out();
+    interval.identity_head(0x802d, 0x802b, 103);
+    interval.identity_head(0x8045, 0x802c, 104);
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [2.0; 3], 0, 1);
+    interval.body_reference(0x8272, 0x802b, 103);
+    interval.tail(1, [3.0; 3], 0, 1);
+    interval.body_reference(0x8273, 0x802c, 104);
+    interval.tail(1, [7.0; 3], 0, 0);
+    interval.payload.extend_from_slice(&1u32.to_le_bytes());
+    interval.payload.extend_from_slice(&9u32.to_le_bytes());
+    let (scales, losses) = read_losses(interval);
+    assert_eq!(
+        scales,
+        vec![("Scale1".to_owned(), scaled([7.0; 3], ScaleCenter::Centroid))]
+    );
+    assert_eq!(losses, vec![ambiguous("Scale1", 3)]);
+}
+
+#[test]
+fn an_in_place_body_class_list_counts_in_offset_order() {
+    let mut interval = laid_out();
+    interval.scale_decl("Scale1");
+    interval.mark();
+    interval.tail(1, [5.0; 3], 0, 2);
+    interval.declare("moCompSurfaceBody_c");
+    interval.declare("moCompAtomBody_c");
+    interval.fillet("Round1");
+    let mut lane = interval.lane();
+    let expected = vec![("Scale1".to_owned(), scaled([5.0; 3], ScaleCenter::Centroid))];
+    let mut losses = Vec::new();
+    assert_eq!(lane_scales(Vec::new(), &lane, &mut losses), expected);
     assert!(losses.is_empty(), "{losses:?}");
+    lane.classes.reverse();
+    assert_eq!(lane_scales(Vec::new(), &lane, &mut Vec::new()), expected);
 }
 
 #[test]

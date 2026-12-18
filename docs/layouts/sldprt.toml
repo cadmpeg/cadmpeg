@@ -10095,10 +10095,13 @@ type = "u32"
 source = "spec"
 anchor = "the same identity again"
 
-[[record.gap]]
+[[record.field]]
+name = "zeros"
 offset = 19
-size = 28
-note = "Zero bytes."
+type = "bytes[28]"
+source = "spec"
+anchor = "28 zero bytes"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
 [[record.field]]
 name = "sentinel"
