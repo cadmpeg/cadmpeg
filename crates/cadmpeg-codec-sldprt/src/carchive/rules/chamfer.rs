@@ -86,9 +86,6 @@ const CHAMFER_END_WORD_MAX: u32 = 2;
 /// The most zero bytes that a chamfer writes before a chamfered edge.
 const CHAMFER_EDGE_ZEROS_MAX: usize = 64;
 
-/// The most identity reps or edge references a chamfer's surface-identity tail lists.
-const CHAMFER_IDENTITY_ITEMS: u32 = 64;
-
 /// Whether a chamfer's surface-identity lead stands at `p`: a u32, u32 `1` and the same u32, the
 /// zero run, the count of identity reps and the first rep's declaration.
 fn identity_lead(r: &Reader<'_>) -> Option<u32> {
@@ -101,22 +98,20 @@ fn identity_lead(r: &Reader<'_>) -> Option<u32> {
             r.p + identity::ZERO_RUN,
             identity::REP_COUNT - identity::ZERO_RUN,
         )
-        && (1..=CHAMFER_IDENTITY_ITEMS).contains(&count)
+        && count > 0
         && super::feature::rep_declared_at(r, r.p + identity::LEN);
     lead.then_some(count)
 }
 
 /// The edge references that the counts of a chamfer's surface-identity tail list, where both counts
-/// and the objects they list read.
+/// and the objects they list read. The counts are field widths: a count that names more objects than
+/// the stream holds leaves the tail unread.
 fn read_identity_tail(r: &mut Reader<'_>, count: u32) -> Option<u16> {
     r.skip(identity::LEN);
     for _ in 0..count {
         r.ptr(None).ok()?;
     }
     let refs = r.u16().ok()?;
-    if u32::from(refs) > CHAMFER_IDENTITY_ITEMS {
-        return None;
-    }
     for _ in 0..refs {
         r.ptr(None).ok()?;
     }

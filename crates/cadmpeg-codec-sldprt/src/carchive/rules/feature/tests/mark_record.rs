@@ -45,9 +45,19 @@ fn a_zero_form_mark_record_below_7000_takes_the_later_close_where_ten_end_at_no_
 }
 
 #[test]
-fn a_zero_form_mark_record_below_7000_leaves_zero_bytes_that_no_object_follows() {
-    let bytes = empty_zero_pmark(11);
-    let (result, at) = read_object(&bytes, Some(5000), super::super::pmark);
-    assert!(result.is_ok());
-    assert_eq!(at, bytes.len() - LIST.len() - 1);
+fn a_zero_form_mark_record_close_is_the_ten_or_the_fourteen_zero_bytes_and_no_more() {
+    // The close holds the ten zero bytes of the short form, or the fourteen of the later form. A
+    // further zero byte of a longer run belongs to the object that holds the record.
+    for close in [11, 12, 13] {
+        let bytes = empty_zero_pmark(close);
+        let (result, at) = read_object(&bytes, Some(5000), super::super::pmark);
+        assert!(result.is_ok(), "{close}");
+        assert_eq!(at, bytes.len() - LIST.len() - (close - 10), "{close}");
+    }
+    for close in [15, 16] {
+        let bytes = empty_zero_pmark(close);
+        let (result, at) = read_object(&bytes, Some(15000), super::super::pmark);
+        assert!(result.is_ok(), "{close}");
+        assert_eq!(at, bytes.len() - LIST.len() - (close - 14), "{close}");
+    }
 }
