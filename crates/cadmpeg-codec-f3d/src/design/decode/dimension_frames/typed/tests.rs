@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU32;
 
-use super::{decode_typed_dimension_frames, report_unread_paired_flags};
+use super::decode_typed_dimension_frames;
 use crate::design::decode::dimension_frames::{
     decode_dimension_annotation_frames, DimensionDecodeInputs,
 };
@@ -16,7 +16,7 @@ use crate::records::references::DesignClassTag;
 use crate::records::sketch_geometry::{
     SketchPoint, SketchPointClosure, SketchPointCompanion, SketchPointDraft, SketchPointRecordForm,
 };
-use crate::test_support::{indexed_header, typed_local_reference};
+use crate::test_support::{indexed_header, lp_ascii, typed_local_reference};
 use cadmpeg_ir::math::Point2;
 
 const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
@@ -37,56 +37,90 @@ const FRAME: u32 = 233;
 const OWNER: u32 = 70;
 const COMPANION: u32 = 72;
 const SKETCH: u32 = 201;
+/// A record of the sketch container type with no design entity header.
+const HEADERLESS_SKETCH: u32 = 203;
 const FIRST: u32 = 192;
 const SECOND: u32 = 194;
 /// A record of the point type that no decoded sketch point carries.
 const UNDECODED_POINT: u32 = 196;
 /// The payload offset of a companion whose timestamp is at offset 0.
 const PAYLOAD: usize = 16;
+const GENESIS: u64 = 0x0123_4567;
+
+/// The property block after the operands.
+#[derive(Clone, Copy)]
+enum Properties {
+    /// The byte `0` alone.
+    Absent,
+    /// `u8 1` and the count `0`.
+    Empty,
+    /// `u8 1`, the count `1`, and the `EntityGenesis` entry.
+    Genesis,
+}
 
 /// One typed-reference Linear Dimension frame between the two points, and the
 /// stored values each test changes.
 #[derive(Clone)]
 struct Frame {
     primary_class: [u8; 3],
+    head_fill: u8,
+    marker: u8,
+    stored_operand_count: Option<u32>,
     null_target: u32,
     null_type: &'static str,
-    asset_settings_registered: bool,
-    operand_count: u32,
-    member_type: &'static str,
+    asset_settings: Option<u32>,
+    members: Vec<u32>,
+    operand_type: &'static str,
+    properties: Properties,
+    primary_tail: bool,
     owner: u32,
+    owner_type: &'static str,
+    stored_member_count: Option<u32>,
+    returns: Vec<u32>,
+    return_type: &'static str,
+    end_of_primary: u8,
+    paired_class: [u8; 3],
+    paired_head_fill: u8,
+    container: u32,
     container_type: &'static str,
     closing_container: u32,
-    flag: u8,
-    paired_class: [u8; 3],
-    second_member: u32,
-    stored_member_count: Option<u32>,
-    scale: f32,
-    after_flag: u8,
     paired_fill: u8,
-    end_of_primary: u8,
+    scale: f32,
+    flag: u8,
+    after_flag: u8,
+    sketch_headers: Vec<u32>,
 }
 
 impl Default for Frame {
     fn default() -> Self {
         Self {
             primary_class: LINEAR_CLASS,
+            head_fill: 0,
+            marker: 1,
+            stored_operand_count: None,
             null_target: 0,
             null_type: ASSET_SETTINGS,
-            asset_settings_registered: true,
-            operand_count: 3,
-            member_type: POINT,
+            asset_settings: Some(ASSET_SETTINGS_RECORD),
+            members: vec![FIRST, SECOND],
+            operand_type: POINT,
+            properties: Properties::Absent,
+            primary_tail: true,
             owner: OWNER,
+            owner_type: OWNER_TYPE,
+            stored_member_count: None,
+            returns: vec![SECOND, FIRST],
+            return_type: POINT,
+            end_of_primary: 0,
+            paired_class: PAIRED_CLASS,
+            paired_head_fill: 0,
+            container: SKETCH,
             container_type: SKETCH_TYPE,
             closing_container: SKETCH,
-            flag: 0,
-            paired_class: PAIRED_CLASS,
-            second_member: SECOND,
-            stored_member_count: None,
-            scale: 1.0,
-            after_flag: 0,
             paired_fill: 0,
-            end_of_primary: 0,
+            scale: 1.0,
+            flag: 0,
+            after_flag: 0,
+            sketch_headers: vec![SKETCH],
         }
     }
 }
@@ -98,36 +132,47 @@ impl Frame {
     fn stream(&self) -> (Vec<u8>, u64) {
         let mut bytes = vec![0; PAYLOAD];
         indexed_header(&mut bytes, self.primary_class, FRAME);
-        bytes.extend_from_slice(&[0; 8]);
-        bytes.push(1);
-        bytes.extend_from_slice(&self.operand_count.to_le_bytes());
+        bytes.extend_from_slice(&[self.head_fill, 0, 0, 0, 0, 0, 0, 0]);
+        bytes.push(self.marker);
+        let operand_count = self
+            .stored_operand_count
+            .unwrap_or_else(|| u32::try_from(self.members.len() + 1).unwrap());
+        bytes.extend_from_slice(&operand_count.to_le_bytes());
         typed_local_reference(&mut bytes, u64::from(self.null_target), self.null_type);
         bytes.extend_from_slice(&3u32.to_le_bytes());
-        if self.operand_count == 3 {
-            for member in [FIRST, self.second_member] {
-                typed_local_reference(&mut bytes, u64::from(member), self.member_type);
+        for member in &self.members {
+            typed_local_reference(&mut bytes, u64::from(*member), self.operand_type);
+            bytes.extend_from_slice(&1u32.to_le_bytes());
+        }
+        match self.properties {
+            Properties::Absent => bytes.push(0),
+            Properties::Empty => {
+                bytes.push(1);
+                bytes.extend_from_slice(&0u32.to_le_bytes());
+            }
+            Properties::Genesis => {
+                bytes.push(1);
                 bytes.extend_from_slice(&1u32.to_le_bytes());
+                lp_ascii(&mut bytes, "EntityGenesis");
+                lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
+                bytes.extend_from_slice(&GENESIS.to_le_bytes());
             }
         }
-        bytes.push(0);
-        bytes.extend_from_slice(&[0xab; 40]);
-        typed_local_reference(&mut bytes, u64::from(self.owner), OWNER_TYPE);
-        let members: &[u32] = if self.operand_count == 3 {
-            &[self.second_member, FIRST]
-        } else {
-            &[]
-        };
-        let count = self
-            .stored_member_count
-            .unwrap_or_else(|| u32::try_from(members.len()).unwrap());
-        bytes.extend_from_slice(&count.to_le_bytes());
-        for member in members {
-            typed_local_reference(&mut bytes, u64::from(*member), self.member_type);
+        if self.primary_tail {
+            bytes.extend_from_slice(&[0xab; 40]);
+            typed_local_reference(&mut bytes, u64::from(self.owner), self.owner_type);
+            let count = self
+                .stored_member_count
+                .unwrap_or_else(|| u32::try_from(self.returns.len()).unwrap());
+            bytes.extend_from_slice(&count.to_le_bytes());
+            for member in &self.returns {
+                typed_local_reference(&mut bytes, u64::from(*member), self.return_type);
+            }
         }
         bytes.push(self.end_of_primary);
         indexed_header(&mut bytes, self.paired_class, FRAME);
-        bytes.extend_from_slice(&[0; 8]);
-        typed_local_reference(&mut bytes, u64::from(SKETCH), self.container_type);
+        bytes.extend_from_slice(&[0, 0, 0, self.paired_head_fill, 0, 0, 0, 0]);
+        typed_local_reference(&mut bytes, u64::from(self.container), self.container_type);
         bytes.extend_from_slice(&[0; 11]);
         bytes.push(self.paired_fill);
         bytes.extend_from_slice(&self.scale.to_le_bytes());
@@ -144,13 +189,15 @@ impl Frame {
     }
 
     fn metastream(&self) -> Vec<u8> {
-        let asset_settings: &[u64] = if self.asset_settings_registered {
-            &[u64::from(ASSET_SETTINGS_RECORD)]
-        } else {
-            &[]
-        };
+        let asset_settings = self.asset_settings.map(u64::from);
         crate::test_support::streams_fixture::design_metastream(&[
-            (ASSET_SETTINGS, "", 18, "CommonData", asset_settings),
+            (
+                ASSET_SETTINGS,
+                "",
+                18,
+                "CommonData",
+                asset_settings.as_slice(),
+            ),
             (LINEAR_FRAME, "", 0, "MSketch", &[u64::from(FRAME)]),
             (ANGULAR_FRAME, "", 0, "MSketch", &[]),
             (PAIRED, "", 0, "MSketch", &[]),
@@ -166,7 +213,13 @@ impl Frame {
                 ],
             ),
             (OWNER_TYPE, "", 0, "Design", &[u64::from(OWNER)]),
-            (SKETCH_TYPE, "", 0, "MSketch", &[u64::from(SKETCH)]),
+            (
+                SKETCH_TYPE,
+                "",
+                0,
+                "MSketch",
+                &[u64::from(SKETCH), u64::from(HEADERLESS_SKETCH)],
+            ),
         ])
     }
 
@@ -197,6 +250,11 @@ impl Frame {
         let companions = [companion()];
         let points = [point(FIRST), point(SECOND)];
         let parameters = [dimension];
+        let headers = self
+            .sketch_headers
+            .iter()
+            .map(|record| sketch(*record))
+            .collect::<Vec<_>>();
         crate::test_support::zip_fixture::with_scan(&self.archive(&bytes), |scan| {
             let inputs = DimensionDecodeInputs {
                 scan,
@@ -209,14 +267,45 @@ impl Frame {
                 points: &points,
                 curves: &[],
             };
-            reader(&inputs, &[sketch()])
+            reader(&inputs, &headers)
         })
     }
 
     fn decode(&self) -> Vec<DesignDimensionAnnotationFrame> {
         self.decode_with(|inputs, entities| {
-            decode_typed_dimension_frames(inputs, entities).unwrap()
+            decode_typed_dimension_frames(inputs, entities, &mut Vec::new()).unwrap()
         })
+    }
+
+    /// The codes of the losses that decoding the stream charges.
+    fn losses(&self) -> Vec<cadmpeg_ir::report::loss::LossKind> {
+        let (bytes, owner_offset) = self.stream();
+        let dimension = parameter(owner_offset);
+        let owners = [owner(owner_offset, dimension.record_index)];
+        let companions = [companion()];
+        let points = [point(FIRST), point(SECOND)];
+        let parameters = [dimension];
+        let headers = [sketch(SKETCH)];
+        crate::test_support::zip_fixture::with_scan(&self.archive(&bytes), |scan| {
+            let inputs = DimensionDecodeInputs {
+                scan,
+                placements: &[],
+                parameters: &parameters,
+                owners: &owners,
+                companions: &companions,
+                scopes: &[],
+                headers: &[],
+                points: &points,
+                curves: &[],
+            };
+            let mut losses = Vec::new();
+            decode_typed_dimension_frames(&inputs, &headers, &mut losses).unwrap();
+            losses.into_iter().map(|loss| loss.code).collect()
+        })
+    }
+
+    fn is_refused(&self) -> bool {
+        self.decode().is_empty()
     }
 }
 
@@ -296,11 +385,12 @@ fn point(record_index: u32) -> SketchPoint {
     .unwrap()
 }
 
-fn sketch() -> DesignEntityHeader {
+/// The design entity header of a Sketch-module record.
+fn sketch(record_index: u32) -> DesignEntityHeader {
     DesignEntityHeader {
-        id: format!("{}:entity#{SKETCH}", crate::ids::native_scope(STREAM)),
+        id: format!("{}:entity#{record_index}", crate::ids::native_scope(STREAM)),
         byte_offset: 0,
-        entity_id: crate::records::identity::DesignEntityId::try_from(format!("0_{SKETCH}"))
+        entity_id: crate::records::identity::DesignEntityId::try_from(format!("0_{record_index}"))
             .unwrap(),
         class_tag: DesignClassTag::try_from("262".to_owned()).unwrap(),
         optional_slot_present: false,
@@ -369,7 +459,35 @@ fn a_typed_frame_states_its_offsets_on_the_wire() {
 }
 
 #[test]
-fn the_paired_flag_byte_one_is_read_and_counted_as_unread() {
+fn each_property_block_form_is_read() {
+    let empty = Frame {
+        properties: Properties::Empty,
+        ..Frame::default()
+    }
+    .decode();
+    assert_eq!(empty.len(), 1);
+    assert_eq!(empty[0].entity_genesis(), None);
+    let genesis = Frame {
+        properties: Properties::Genesis,
+        ..Frame::default()
+    }
+    .decode();
+    assert_eq!(genesis.len(), 1);
+    assert_eq!(genesis[0].entity_genesis(), Some(GENESIS));
+}
+
+#[test]
+fn a_frame_of_one_measured_member_is_read() {
+    let frame = Frame {
+        members: vec![FIRST],
+        returns: vec![FIRST],
+        ..Frame::default()
+    };
+    assert_eq!(frame.decode().len(), 1);
+}
+
+#[test]
+fn the_paired_flag_byte_one_is_read_and_charged() {
     let frames = Frame {
         flag: 1,
         ..Frame::default()
@@ -377,27 +495,24 @@ fn the_paired_flag_byte_one_is_read_and_counted_as_unread() {
     .decode();
     assert_eq!(frames.len(), 1);
     assert_eq!(frames[0].typed_paired_flag(), Some(1));
-    let mut losses = Vec::new();
-    report_unread_paired_flags(&frames, &mut losses);
+    let flagged = Frame {
+        flag: 1,
+        ..Frame::default()
+    };
     assert_eq!(
-        losses
-            .iter()
-            .map(|loss| loss.code.clone())
-            .collect::<Vec<_>>(),
+        flagged.losses(),
         [crate::loss::F3dLossCode::DimensionPairedFlagUnread.kind()]
     );
-    let mut losses = Vec::new();
-    report_unread_paired_flags(&Frame::default().decode(), &mut losses);
-    assert!(losses.is_empty());
+    assert!(Frame::default().losses().is_empty());
 }
 
 #[test]
 fn another_paired_flag_byte_keeps_the_native_dimension() {
-    let frame = Frame {
+    assert!(Frame {
         flag: 2,
         ..Frame::default()
-    };
-    assert!(frame.decode().is_empty());
+    }
+    .is_refused());
 }
 
 #[test]
@@ -407,113 +522,205 @@ fn the_null_locus_names_record_zero_or_the_registered_asset_settings() {
         ..Frame::default()
     };
     assert_eq!(registered.decode().len(), 1);
-    let unregistered = Frame {
-        null_target: ASSET_SETTINGS_RECORD,
-        asset_settings_registered: false,
-        ..Frame::default()
-    };
-    assert!(unregistered.decode().is_empty());
     let zero_unregistered = Frame {
-        asset_settings_registered: false,
+        asset_settings: None,
         ..Frame::default()
     };
     assert_eq!(zero_unregistered.decode().len(), 1);
-    let other_type = Frame {
+    assert!(Frame {
+        null_target: ASSET_SETTINGS_RECORD,
+        asset_settings: None,
+        ..Frame::default()
+    }
+    .is_refused());
+    assert!(Frame {
         null_type: POINT,
         ..Frame::default()
-    };
-    assert!(other_type.decode().is_empty());
+    }
+    .is_refused());
+}
+
+#[test]
+fn an_asset_settings_record_that_is_sketch_geometry_is_no_null_locus() {
+    assert!(Frame {
+        null_target: FIRST,
+        asset_settings: Some(FIRST),
+        ..Frame::default()
+    }
+    .is_refused());
+}
+
+#[test]
+fn a_head_off_its_fixed_values_keeps_the_native_dimension() {
+    assert!(Frame {
+        head_fill: 1,
+        ..Frame::default()
+    }
+    .is_refused());
+    assert!(Frame {
+        marker: 0,
+        ..Frame::default()
+    }
+    .is_refused());
+}
+
+#[test]
+fn an_operand_count_out_of_range_keeps_the_native_dimension() {
+    assert!(Frame {
+        members: Vec::new(),
+        returns: Vec::new(),
+        ..Frame::default()
+    }
+    .is_refused());
+    assert!(Frame {
+        stored_operand_count: Some(65),
+        ..Frame::default()
+    }
+    .is_refused());
+}
+
+#[test]
+fn an_operand_whose_type_is_not_its_target_type_keeps_the_native_dimension() {
+    assert!(Frame {
+        operand_type: OWNER_TYPE,
+        ..Frame::default()
+    }
+    .is_refused());
+}
+
+#[test]
+fn an_operand_that_is_no_decoded_sketch_geometry_keeps_the_native_dimension() {
+    assert!(Frame {
+        members: vec![FIRST, UNDECODED_POINT],
+        returns: vec![UNDECODED_POINT, FIRST],
+        ..Frame::default()
+    }
+    .is_refused());
+}
+
+#[test]
+fn a_primary_part_without_its_owner_and_members_keeps_the_native_dimension() {
+    assert!(Frame {
+        primary_tail: false,
+        ..Frame::default()
+    }
+    .is_refused());
+}
+
+#[test]
+fn an_owner_reference_of_another_type_keeps_the_native_dimension() {
+    assert!(Frame {
+        owner_type: POINT,
+        ..Frame::default()
+    }
+    .is_refused());
 }
 
 #[test]
 fn an_owner_reference_to_no_decoded_owner_keeps_the_native_dimension() {
-    let frame = Frame {
+    assert!(Frame {
         owner: 999,
         ..Frame::default()
-    };
-    assert!(frame.decode().is_empty());
-}
-
-#[test]
-fn a_reference_whose_type_is_not_its_target_type_keeps_the_native_dimension() {
-    let member = Frame {
-        member_type: OWNER_TYPE,
-        ..Frame::default()
-    };
-    assert!(member.decode().is_empty());
-    let container = Frame {
-        container_type: POINT,
-        ..Frame::default()
-    };
-    assert!(container.decode().is_empty());
-}
-
-#[test]
-fn two_different_sketch_container_references_keep_the_native_dimension() {
-    let frame = Frame {
-        closing_container: FIRST,
-        ..Frame::default()
-    };
-    assert!(frame.decode().is_empty());
-}
-
-#[test]
-fn a_frame_type_of_another_dimension_kind_keeps_the_native_dimension() {
-    let frame = Frame {
-        primary_class: ANGULAR_CLASS,
-        ..Frame::default()
-    };
-    assert!(frame.decode().is_empty());
-}
-
-#[test]
-fn a_frame_with_the_null_locus_alone_is_not_a_dimension_frame() {
-    let frame = Frame {
-        operand_count: 1,
-        ..Frame::default()
-    };
-    assert!(frame.decode().is_empty());
-}
-
-#[test]
-fn a_paired_record_of_another_type_keeps_the_native_dimension() {
-    let frame = Frame {
-        paired_class: ANGULAR_CLASS,
-        ..Frame::default()
-    };
-    assert!(frame.decode().is_empty());
-}
-
-#[test]
-fn a_member_that_is_no_decoded_sketch_geometry_keeps_the_native_dimension() {
-    let frame = Frame {
-        second_member: UNDECODED_POINT,
-        ..Frame::default()
-    };
-    assert!(frame.decode().is_empty());
+    }
+    .is_refused());
 }
 
 #[test]
 fn a_member_count_other_than_the_measured_operands_keeps_the_native_dimension() {
-    let frame = Frame {
+    assert!(Frame {
         stored_member_count: Some(1),
         ..Frame::default()
-    };
-    assert!(frame.decode().is_empty());
+    }
+    .is_refused());
+}
+
+#[test]
+fn a_return_member_whose_type_is_not_its_target_type_keeps_the_native_dimension() {
+    assert!(Frame {
+        return_type: OWNER_TYPE,
+        ..Frame::default()
+    }
+    .is_refused());
 }
 
 #[test]
 fn a_primary_part_that_ends_on_a_nonzero_byte_keeps_the_native_dimension() {
-    let frame = Frame {
+    assert!(Frame {
         end_of_primary: 1,
         ..Frame::default()
-    };
-    assert!(frame.decode().is_empty());
+    }
+    .is_refused());
+}
+
+#[test]
+fn a_frame_type_of_another_dimension_kind_keeps_the_native_dimension() {
+    assert!(Frame {
+        primary_class: ANGULAR_CLASS,
+        ..Frame::default()
+    }
+    .is_refused());
+}
+
+#[test]
+fn a_paired_record_of_another_type_keeps_the_native_dimension() {
+    assert!(Frame {
+        paired_class: ANGULAR_CLASS,
+        ..Frame::default()
+    }
+    .is_refused());
+}
+
+#[test]
+fn a_sketch_container_reference_of_another_type_keeps_the_native_dimension() {
+    assert!(Frame {
+        container_type: POINT,
+        ..Frame::default()
+    }
+    .is_refused());
+}
+
+#[test]
+fn a_container_reference_to_a_record_with_no_sketch_header_keeps_the_native_dimension() {
+    assert!(Frame {
+        container: HEADERLESS_SKETCH,
+        closing_container: HEADERLESS_SKETCH,
+        ..Frame::default()
+    }
+    .is_refused());
+}
+
+#[test]
+fn a_container_reference_to_a_sketch_header_of_another_type_keeps_the_native_dimension() {
+    assert!(Frame {
+        container: FIRST,
+        closing_container: FIRST,
+        container_type: POINT,
+        sketch_headers: vec![SKETCH, FIRST],
+        ..Frame::default()
+    }
+    .is_refused());
+}
+
+#[test]
+fn two_different_sketch_container_references_keep_the_native_dimension() {
+    assert!(Frame {
+        closing_container: HEADERLESS_SKETCH,
+        ..Frame::default()
+    }
+    .is_refused());
 }
 
 #[test]
 fn a_paired_part_off_its_fixed_values_keeps_the_native_dimension() {
     for frame in [
+        Frame {
+            paired_head_fill: 1,
+            ..Frame::default()
+        },
+        Frame {
+            paired_fill: 1,
+            ..Frame::default()
+        },
         Frame {
             scale: 2.0,
             ..Frame::default()
@@ -522,11 +729,7 @@ fn a_paired_part_off_its_fixed_values_keeps_the_native_dimension() {
             after_flag: 1,
             ..Frame::default()
         },
-        Frame {
-            paired_fill: 1,
-            ..Frame::default()
-        },
     ] {
-        assert!(frame.decode().is_empty());
+        assert!(frame.is_refused());
     }
 }

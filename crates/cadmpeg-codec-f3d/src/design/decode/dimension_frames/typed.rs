@@ -11,7 +11,7 @@ use cadmpeg_core::CodecError;
 use super::{
     dimension_companion_keys, dimension_geometry_indices, dimension_parameter_index,
     sketch_entity_indices, CompanionBounds, DimensionDecodeInputs,
-    DIMENSION_PRESENTATION_V3_PAIR_TYPE_GUID,
+    DIMENSION_PRESENTATION_V3_PAIR_TYPE_GUID, DIMENSION_PRESENTATION_V3_TYPE_GUID,
 };
 use crate::bytes::{lp_ascii_filtered_view, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::design::decode::meta::{
@@ -28,7 +28,7 @@ use crate::layout::dimension_annotation_metadata_header as annotation_metadata;
 use crate::layout::sketch_item_dimension_frame_head_typed as head;
 use crate::layout::sketch_item_dimension_frame_paired_typed as paired;
 use crate::loss::F3dLossCode;
-use crate::metastream::next_indexed_record_offset;
+use crate::metastream::{next_indexed_record_offset, next_indexed_record_offset_with_index};
 use crate::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionAnnotationFrameDraft,
     DesignDimensionAnnotationOperand,
@@ -37,6 +37,7 @@ use crate::records::entity_header::DesignEntityHeader;
 use crate::records::identity::Located;
 use crate::records::parameters::DesignParameter;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::{SourceProvenance, StreamName};
 
 /// Each operand: a typed reference and its u32 relation ordinal.
 const OPERAND_LEN: usize = TYPED_LOCAL_REFERENCE_LEN + 4;
@@ -44,7 +45,7 @@ const OPERAND_LEN: usize = TYPED_LOCAL_REFERENCE_LEN + 4;
 /// The frame type of a sketch dimension and the source kind of its parameter
 /// (`f3d.md` §3.1 "**Sketch dimensions.**").
 const FRAME_TYPES: [(&str, &str); 4] = [
-    ("8C780195-72C0-4a56-A911-E43AB14357F2", "Linear Dimension"),
+    (DIMENSION_PRESENTATION_V3_TYPE_GUID, "Linear Dimension"),
     ("6EEAFDE5-59C4-424D-8EBE-77CDBC562017", "Angular Dimension"),
     ("664AD49F-207F-4CD5-8555-DD269E9F09EA", "Diameter Dimension"),
     ("8EDAC24D-35D4-4591-B8E7-B3EA081C9DF0", "Radial Dimension"),
@@ -109,10 +110,12 @@ impl StreamContext<'_> {
 }
 
 /// Decode the typed-reference dimension frames in the owned payloads of
-/// dimension parameter companions.
+/// dimension parameter companions. Each frame whose paired flag byte is `1`
+/// charges one loss, because the meaning of that byte is not read.
 pub(crate) fn decode_typed_dimension_frames(
     inputs: &DimensionDecodeInputs<'_>,
     entities: &[DesignEntityHeader],
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<DesignDimensionAnnotationFrame>, CodecError> {
     let &DimensionDecodeInputs {
         scan,
@@ -172,6 +175,8 @@ pub(crate) fn decode_typed_dimension_frames(
                 .insert(owner.record_index(), *parameter);
         }
         let bytes = scan.entry_bytes(&entry.name)?;
+        let stream_name =
+            StreamName::try_from(entry.name.clone()).map_err(CodecError::malformed)?;
         let mut decoded = HashSet::new();
         for companion in companions.iter().filter(|companion| {
             native_stream(companion.id()) == Some(stream)
@@ -180,8 +185,12 @@ pub(crate) fn decode_typed_dimension_frames(
             let Some((start, end)) = bounds.interval(companion, bytes.len()) else {
                 continue;
             };
+            let scan_bytes = &bytes[..end
+                .checked_add(11)
+                .map_or(bytes.len(), |limit| limit.min(bytes.len()))];
             let mut position = start;
-            while let Some(at) = next_indexed_record_offset(bytes, position).filter(|at| *at < end)
+            while let Some(at) =
+                next_indexed_record_offset(scan_bytes, position).filter(|at| *at < end)
             {
                 let Some(mut frame) =
                     parse_typed_dimension_frame(bytes, at, end, companion.record_index(), &context)
@@ -198,6 +207,19 @@ pub(crate) fn decode_typed_dimension_frames(
                         ":design-dimension-annotation-frame#",
                         frame.byte_offset(),
                     );
+                    if frame.typed_paired_flag() == Some(1) {
+                        losses.push(
+                            F3dLossCode::DimensionPairedFlagUnread
+                                .note(
+                                    "A typed-reference dimension frame stores paired flag byte 1, whose meaning is not read.",
+                                )
+                                .with_provenance(SourceProvenance::in_stream(
+                                    "f3d",
+                                    stream_name.clone(),
+                                    frame.paired_byte_offset() + u64_from_index(paired::FLAG),
+                                )),
+                        );
+                    }
                     out.push(frame);
                 }
             }
@@ -205,23 +227,6 @@ pub(crate) fn decode_typed_dimension_frames(
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
-}
-
-/// Charge the loss of each frame of `frames` whose paired flag byte is `1`,
-/// whose meaning is not read.
-pub(crate) fn report_unread_paired_flags(
-    frames: &[DesignDimensionAnnotationFrame],
-    losses: &mut Vec<LossNote>,
-) {
-    let count = frames
-        .iter()
-        .filter(|frame| frame.typed_paired_flag() == Some(1))
-        .count();
-    if count != 0 {
-        losses.push(F3dLossCode::DimensionPairedFlagUnread.note(format!(
-            "{count} typed-reference dimension frame(s) store paired flag byte 1, whose meaning is not read."
-        )));
-    }
 }
 
 /// The property block after the operands at `at`: the `EntityGenesis` value,
@@ -271,8 +276,7 @@ fn parse_typed_dimension_frame(
 ) -> Option<DesignDimensionAnnotationFrame> {
     let (class_tag, after_tag) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
     let frame_type = context.class_type(bytes, start)?;
-    if after_tag != start.checked_add(7)?
-        || bytes.get(start + head::ZERO_RUN..start + head::MARKER) != Some(&head::ZERO_RUN_VALUE)
+    if bytes.get(start + head::ZERO_RUN..start + head::MARKER) != Some(&head::ZERO_RUN_VALUE)
         || bytes.get(start + head::MARKER) != Some(&head::MARKER_VALUE)
         || !context.is_null_locus(bytes, start + head::NULL_LOCUS)
     {
@@ -306,15 +310,12 @@ fn parse_typed_dimension_frame(
     let (entity_genesis, metadata_absent, annotation_byte_offset) =
         property_block(bytes, after_operands)?;
 
-    let mut search = annotation_byte_offset;
-    let paired_byte_offset = loop {
-        let at = next_indexed_record_offset(bytes, search).filter(|at| *at < end)?;
-        let (_, after) = lp_ascii_filtered_view(bytes, at, 3..=3, u8::is_ascii_digit)?;
-        if View::u32_le_at(bytes, after) == Some(record_index) {
-            break at;
-        }
-        search = at.checked_add(1)?;
-    };
+    let scan_bytes = &bytes[..end
+        .checked_add(11)
+        .map_or(bytes.len(), |limit| limit.min(bytes.len()))];
+    let paired_byte_offset =
+        next_indexed_record_offset_with_index(scan_bytes, annotation_byte_offset, record_index)
+            .filter(|at| *at < end)?;
     let (paired_class_tag, _) =
         lp_ascii_filtered_view(bytes, paired_byte_offset, 3..=3, u8::is_ascii_digit)?;
     if !context
@@ -380,9 +381,6 @@ fn parse_typed_dimension_frame(
         || bytes.get(paired_byte_offset + paired::ZERO) != Some(&paired::ZERO_VALUE)
         || typed_local_reference(bytes, paired_byte_offset + paired::CONTAINER_CLOSING)
             != typed_local_reference(bytes, container)
-        || bytes
-            .get(paired_byte_offset..paired_byte_offset + paired::LEN)
-            .is_none()
     {
         return None;
     }

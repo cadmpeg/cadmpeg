@@ -13111,7 +13111,7 @@ pub(crate) mod sketch_item_dimension_frame_text {
 /// Spec §Records of a Sketch item. Record length 79 B.
 ///
 /// ```text
-/// Offsets are relative to the frame's indexed header in the container generation that writes typed references. The measured members follow at 79, 55 bytes each.
+/// Offsets are relative to the frame's indexed header in the container generation that writes typed references. Derived: each measured member, the typed reference and its u32 relation ordinal, is 55 bytes and the first starts at 79.
 /// ```
 pub(crate) mod sketch_item_dimension_frame_head_typed {
     /// Offset of `zero_run` (`bytes[8]`). Spec §Records of a Sketch item.
@@ -13136,8 +13136,6 @@ pub(crate) mod sketch_item_dimension_frame_head_typed {
 /// Offsets are relative to the paired indexed header in the container generation that writes typed references.
 /// ```
 pub(crate) mod sketch_item_dimension_frame_paired_typed {
-    /// Record length in bytes. Spec §Records of a Sketch item.
-    pub(crate) const LEN: usize = 139;
     /// Offset of `zero_run` (`bytes[8]`). Spec §Records of a Sketch item.
     pub(crate) const ZERO_RUN: usize = 11;
     /// Stated value of `zero_run` (`bytes[8]`). Spec §Records of a Sketch item.
