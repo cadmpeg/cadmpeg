@@ -780,14 +780,32 @@ pub(crate) fn relmgr(r: &mut Reader<'_>) -> Res<V> {
 }
 
 /// Whether a parameter object's scalar header starts at `body`: six zero
-/// bytes and the bytes `00 40`, then the null tolerance pointer `ff ff ff ff`,
-/// with or without two zero bytes before them.
+/// bytes and the bytes `00 40`, then the null object identifier `ff ff ff ff`.
+/// A `moNodeName_c` object written in place can come before the header; if
+/// not, zero or two zero bytes come before it.
 fn parameter_header_at(r: &Reader<'_>, body: usize) -> bool {
-    [0, 2].into_iter().any(|lead| {
-        r.zeros(body + lead, 6)
-            && r.eq(body + lead + 6, &[0, 0x40])
-            && r.eq(body + lead + 8, &[0xff; 4])
-    })
+    let header_at =
+        |at: usize| r.zeros(at, 6) && r.eq(at + 6, &[0, 0x40]) && r.eq(at + 8, &[0xff; 4]);
+    match in_place_name_end(r, body) {
+        Some(end) => header_at(end),
+        None => [0, 2].into_iter().any(|lead| header_at(body + lead)),
+    }
+}
+
+/// The end of a `moNodeName_c` object written in place at `at`: its class
+/// tag or class declaration, then its `CString`.
+fn in_place_name_end(r: &Reader<'_>, at: usize) -> Option<usize> {
+    let name = if r
+        .tagged_class_at(at)
+        .is_some_and(|class| &**class == "moNodeName_c")
+    {
+        at + if r.pu16(at).ok()? == 0x7fff { 6 } else { 2 }
+    } else if r.pu16(at).ok()? == u16::MAX && declared_class(r, at) == Some("moNodeName_c") {
+        at + 6 + "moNodeName_c".len()
+    } else {
+        return None;
+    };
+    cstring_end(r, name).ok().flatten()
 }
 
 /// The most zero bytes after a stored form-tool part before its configuration name.
