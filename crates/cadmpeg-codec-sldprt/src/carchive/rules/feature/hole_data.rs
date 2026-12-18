@@ -61,12 +61,10 @@ pub(super) const INSTANCE_TAIL_FLAG_ASSUMED: &str =
 /// bytes and a further little-endian u32 flag, each `0` or `1` (EV-150).
 pub(super) fn read_instance_tail(reader: &mut Reader<'_>) -> Res<()> {
     reader.expect_zeros(instance_tail::FIRST_FLAG, "hole instance tail zero bytes")?;
+    let first_at = reader.p;
     let first = reader.u32()?;
     if first > 1 {
-        return Err(bad(format!(
-            "hole instance tail first flag at +{}",
-            reader.p
-        )));
+        return Err(bad(format!("hole instance tail first flag at +{first_at}")));
     }
     if first == 1 {
         reader
@@ -77,8 +75,9 @@ pub(super) fn read_instance_tail(reader: &mut Reader<'_>) -> Res<()> {
         instance_tail::FLAG - instance_tail::ZEROS,
         "hole instance tail zero bytes",
     )?;
+    let flag_at = reader.p;
     if reader.u32()? > 1 {
-        return Err(bad(format!("hole instance tail flag at +{}", reader.p)));
+        return Err(bad(format!("hole instance tail flag at +{flag_at}")));
     }
     Ok(())
 }

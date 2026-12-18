@@ -193,6 +193,23 @@ fn a_face_reference_reads_the_guid_that_follows_its_trailer() {
 }
 
 #[test]
+fn a_face_reference_reads_the_guid_that_follows_its_version_and_zero_word() {
+    for (gap, lead) in [(2_usize, 0_usize), (4, 2), (6, 4)] {
+        let mut bytes = reference("moFaceRef_c", 0, 0);
+        let after = bytes.split_off(bytes.len() - AFTER.len());
+        bytes.extend(vec![0; 8 + gap]);
+        bytes.extend(7000_u32.to_le_bytes());
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(vec![0; 4 + lead]);
+        bytes.extend_from_slice(&cstring(GUID));
+        bytes.extend_from_slice(&after);
+        let (value, end) = read(&bytes, Some(7000)).expect("the reference reads");
+        assert_eq!(value.get("guid"), &V::from(GUID), "gap {gap}, lead {lead}");
+        assert_eq!(end, bytes.len() - AFTER.len(), "gap {gap}, lead {lead}");
+    }
+}
+
+#[test]
 fn a_face_reference_leaves_a_guid_that_stands_before_its_trailer_ends() {
     let mut tail = vec![0; 3];
     tail.extend_from_slice(&cstring(GUID));

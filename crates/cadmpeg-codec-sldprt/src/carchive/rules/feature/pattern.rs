@@ -6,7 +6,8 @@ use super::axis::axistail;
 use super::dimension::DISPLAY;
 use super::{
     bodyhead, feature, isclass, item1, named_object_has_id, named_object_start, next_named_object,
-    objat, u32s, units_after_head, M12345, PATTERN_INSTANCE_LIMIT, PMARK, REVOLVE_HEAD_REACH,
+    objat, u32s, units_after_head, ver_or, M12345, PATTERN_INSTANCE_LIMIT, PMARK,
+    REVOLVE_HEAD_REACH,
 };
 use crate::carchive::reader::{bad, PatternBodyEnd, PatternSeedList, Ptr, Reader, Res, Stop, V};
 use cadmpeg_core::decode::View;
@@ -66,36 +67,32 @@ const PATTERN_FOURTH_LIST_VERSION: u32 = 10000;
 
 /// Whether an object stands at `q` that opens a pattern's own fields: a display
 /// object, or the plane of a mirror pattern.
-fn pattern_field_object_at(r: &Reader<'_>, q: usize, class: &str) -> Res<bool> {
-    if isclass(r, q, DISPLAY)? {
-        return Ok(true);
-    }
-    Ok(class == "moMirrorPattern_c" && isclass(r, q, &["moCompRefPlane_c", "moCompFace_c"])?)
+fn pattern_field_object_at(r: &Reader<'_>, q: usize, class: &str) -> bool {
+    isclass(r, q, DISPLAY).unwrap_or(false)
+        || (class == "moMirrorPattern_c"
+            && isclass(r, q, &["moCompRefPlane_c", "moCompFace_c"]).unwrap_or(false))
 }
 
 /// Where a pattern's own fields open, behind a third `suObList` that no fourth
 /// list and no fixed block follow: the first display object, or the first plane
-/// of a mirror pattern. `None` where the stream is of a version whose pattern
-/// writes a fourth list, where another object stands before the first of those,
-/// or where none stands within reach.
-pub(super) fn pattern_field_start(r: &Reader<'_>, class: &str) -> Res<Option<usize>> {
-    if r.ver.is_some_and(|ver| ver >= PATTERN_FOURTH_LIST_VERSION) {
-        return Ok(None);
+/// of a mirror pattern. `None` where the stream states no `swVersion` below
+/// [`PATTERN_FOURTH_LIST_VERSION`], where another object stands before the first
+/// of those, or where none stands within reach.
+pub(super) fn pattern_field_start(r: &Reader<'_>, class: &str) -> Option<usize> {
+    if ver_or(r, u32::MAX) >= PATTERN_FOURTH_LIST_VERSION {
+        return None;
     }
     let from = r.p;
-    let to = from
-        .checked_add(PATTERN_FIELDS_REACH)
-        .ok_or_else(|| bad("pattern fields reach"))?
-        .min(r.len());
+    let to = from.saturating_add(PATTERN_FIELDS_REACH).min(r.len());
     for q in from..to {
-        if pattern_field_object_at(r, q, class)? {
-            return Ok(Some(q));
+        if pattern_field_object_at(r, q, class) {
+            return Some(q);
         }
         if objat(r, q) {
-            return Ok(None);
+            return None;
         }
     }
-    Ok(None)
+    None
 }
 
 /// The bytes of a linear pattern's single-flag block: u32 `1` and twelve
@@ -447,7 +444,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     {
         later = true;
         reader.skip(length);
-    } else if let Some(at) = pattern_field_start(reader, class)? {
+    } else if let Some(at) = pattern_field_start(reader, class) {
         // No fourth list and no fixed block stand behind the third list: the
         // pattern's own fields open at the first object behind that list.
         reader.p = at;

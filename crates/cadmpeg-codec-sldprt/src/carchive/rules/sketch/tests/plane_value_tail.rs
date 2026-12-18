@@ -72,6 +72,28 @@ fn a_box_form_plane_reads_eleven_values_and_a_zero_byte_before_the_next_object()
 }
 
 #[test]
+fn a_zero_run_of_the_tail_length_is_the_plane_zero_bytes_not_its_values() {
+    let after = next_object();
+    let values = vec![0_u8; tail::LEN];
+    let bytes = plane_with(&values, &after);
+    let (value, end, assumptions) = read(&bytes);
+    assert!(value.is_ok());
+    assert_eq!(end, bytes.len() - after.len());
+    assert!(assumptions.is_empty(), "no value tail is charged");
+}
+
+#[test]
+fn a_value_tail_needs_a_value_of_at_least_the_plane_smallest_magnitude() {
+    let mut record = vec![0_u8; tail::LEN];
+    record.extend(next_object());
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&record, &arena, &DecodePolicy::desktop()).expect("context");
+    let reader = Reader::new(&ctx, &record, 0, HashMap::new(), 0, Some(7000));
+    assert!(!super::super::plane_value_tail_at(&reader, 0));
+}
+
+#[test]
 fn a_box_form_plane_stops_where_no_object_follows_the_values() {
     let values = values_then_zero();
     let bytes = plane_with(&values, &[0xaa; 4]);
