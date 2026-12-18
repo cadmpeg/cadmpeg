@@ -2,6 +2,7 @@
 
 use cadmpeg_ir::report::loss::LossNote;
 
+use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use cadmpeg_parasolid::xt::emitted::project::ApproximationEvent;
 use cadmpeg_parasolid::xt::emitted::replay_solves::{ReplaySolves, SupportStamp};
 
@@ -13,16 +14,12 @@ const SUPPORT_PROJECTION_WORK: usize = 1_000_000;
 /// the 31 interior parameters between the domain ends.
 const SIDE_PCURVE_STEPS: u32 = 32;
 
-/// The sampled departure, in mm, above which the decoder states that a stored
-/// support representation departs from the model-space curve.
-const SAMPLED_DEVIATION_MM: f64 = 1.0e-4;
-
 /// The departure above which the decoder states a sampled support distance:
-/// the fit tolerance the construction states, and not less than
-/// [`SAMPLED_DEVIATION_MM`].
+/// the fit tolerance the construction states, and not less than the linear
+/// resolution of the model (`sldprt.md` §7.3).
 fn sampled_threshold(stated: Option<f64>) -> f64 {
-    stated.map_or(SAMPLED_DEVIATION_MM, |stated| {
-        stated.max(SAMPLED_DEVIATION_MM)
+    stated.map_or(LINEAR_RESOLUTION_MM, |stated| {
+        stated.max(LINEAR_RESOLUTION_MM)
     })
 }
 
@@ -547,14 +544,14 @@ impl ApproximationCounts {
         }
         if counts.support_deviation.count > 0 {
             notes.push(SldprtLossCode::GeometryCarrierApproximated.note(format!(
-                "{} intersection chart curve(s) have sampled support projection distances above the fit tolerance their chart states, and above the {} mm sampled-deviation threshold; largest sampled deviation {} mm; the stored support surfaces are retained.",
-                counts.support_deviation.count, SAMPLED_DEVIATION_MM, counts.support_deviation.largest,
+                "{} intersection chart curve(s) have sampled support projection distances above the fit tolerance their chart states, and not less than the {} mm linear resolution; largest sampled deviation {} mm; the stored support surfaces are retained.",
+                counts.support_deviation.count, LINEAR_RESOLUTION_MM, counts.support_deviation.largest,
             )));
         }
         if counts.side_pcurve.count > 0 {
             notes.push(SldprtLossCode::GeometryCarrierApproximated.note(format!(
-                "{} intersection support pcurve(s) depart from the model-space curve between chart parameters by more than the fit tolerance their chart states, and above the {} mm sampled-deviation threshold; largest sampled departure {} mm; the support surfaces and lanes are retained.",
-                counts.side_pcurve.count, SAMPLED_DEVIATION_MM, counts.side_pcurve.largest,
+                "{} intersection support pcurve(s) depart from the model-space curve between chart parameters by more than the fit tolerance their chart states, and not less than the {} mm linear resolution; largest sampled departure {} mm; the support surfaces and lanes are retained.",
+                counts.side_pcurve.count, LINEAR_RESOLUTION_MM, counts.side_pcurve.largest,
             )));
         }
         if counts.side_pcurve_unresolved > 0 {
