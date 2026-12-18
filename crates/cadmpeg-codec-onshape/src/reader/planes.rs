@@ -34,6 +34,7 @@ pub(super) fn map(
         distance
     };
     let native = super::text(feature, "featureId")?;
+    let face_supported = std::cell::Cell::new(false);
     let frame = sketch::frame(
         &source,
         &|face| {
@@ -41,6 +42,7 @@ pub(super) fn map(
             let stored = inputs
                 .plane_sketch_attachment(native)?
                 .ok_or_else(|| Refusal::form(FACE_ORIENTATION_UNPROVEN))?;
+            face_supported.set(true);
             face_support(&support, &stored, distance)
         },
         &|native| Ok(history.plane(native)?.json()),
@@ -48,6 +50,7 @@ pub(super) fn map(
     let plane = OffsetPlane {
         support: sketch::SketchFrame::from_json(&frame)?,
         distance: Length::new(distance).ok_or("the plane offset is not finite")?,
+        axis_assumed: face_supported.get(),
     };
     staged.plane = Some(plane);
     Ok(Operation::OffsetPlane)
@@ -56,9 +59,10 @@ pub(super) fn map(
 const SUPPORT_NORMAL_TOLERANCE: f64 = 1e-9;
 const SUPPORT_OFFSET_TOLERANCE_MM: f64 = 1e-6;
 
-/// The support frame of an offset plane on a planar face. A sketch on the offset plane
-/// stores the plane's origin, normal and in-plane axis. The stored normal is the support
-/// normal when the plane lies at the signed offset along it from the face.
+/// The support frame of an offset plane on a planar face. The stored normal of a sketch on
+/// the offset plane is the support normal when the plane lies at the signed offset along it
+/// from the face. The sketch's stored x axis can be rotated in the plane, so it is only the
+/// assumed in-plane axis of the support.
 fn face_support(support: &Value, stored: &Value, distance: f64) -> Reading<Value> {
     let unproven = || Refusal::form(FACE_ORIENTATION_UNPROVEN);
     let frame = sketch::stored_attachment(stored)?;
@@ -81,6 +85,9 @@ fn face_support(support: &Value, stored: &Value, distance: f64) -> Reading<Value
         "u_axis": frame.get("u_axis").ok_or("the stored sketch x axis is missing")?,
     }))
 }
+
+/// The assumption a face-supported offset plane states about its in-plane axis.
+pub(super) const FACE_AXIS_ASSUMED: &str = "the in-plane axis of an offset plane on a planar face is taken from the stored x axis of a sketch on the plane (ONSHAPE-009)";
 
 const FACE_ORIENTATION_UNPROVEN: &str = "the offset support face orientation and in-plane axis need a stored attachment proof (ONSHAPE-009)";
 

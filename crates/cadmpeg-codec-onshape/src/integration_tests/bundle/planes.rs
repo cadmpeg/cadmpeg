@@ -225,10 +225,7 @@ fn offset_from_planar_face_is_proved_by_the_stored_attachment_of_a_sketch_on_it(
         "{:?}",
         report.losses()
     );
-    assert!(report
-        .losses()
-        .iter()
-        .all(|loss| !loss.detail.contains("ONSHAPE-009")));
+    assert_axis_assumed_only(&report);
     let datum = review::design_operation(&model.ir, "face-datum");
     assert_eq!(datum["kind"], "datum");
     assert_eq!(
@@ -242,16 +239,51 @@ fn offset_from_planar_face_is_proved_by_the_stored_attachment_of_a_sketch_on_it(
     let downward = json!({"origin":{"x":0.0,"y":0.0,"z":0.010},
         "normal":{"x":0.0,"y":0.0,"z":-1.0}, "x":{"x":1.0,"y":0.0,"z":0.0}});
     let (model, report) = read(&face_datum_bundle(true, &downward)).unwrap();
-    assert!(report
-        .losses()
-        .iter()
-        .all(|loss| !loss.detail.contains("ONSHAPE-009")));
+    assert_axis_assumed_only(&report);
     let datum = review::design_operation(&model.ir, "face-datum");
     assert_eq!(datum["kind"], "datum");
     assert_eq!(
         datum["value"]["element"]["value"]["inputs"][0]["value"]["value"]["value"],
         -7.0
     );
+}
+
+/// The plane resolves, and its only ONSHAPE-009 charge names the assumed in-plane axis.
+fn assert_axis_assumed_only(report: &Report) {
+    let charged = |code: &str| {
+        report
+            .losses()
+            .iter()
+            .any(|loss| loss.code.as_deref() == Some(code))
+    };
+    assert!(
+        charged("onshape/plane.in-plane-axis-assumed"),
+        "{:?}",
+        report.losses()
+    );
+    assert!(
+        !charged("onshape/plane.not-supported"),
+        "{:?}",
+        report.losses()
+    );
+}
+
+#[test]
+fn offset_from_planar_face_with_a_rotated_sketch_axis_charges_the_assumed_axis() {
+    // A sketch's stored x axis keeps its in-plane rotation, so it cannot prove the
+    // datum plane's own in-plane axis.
+    let rotated = json!({"origin":{"x":0.002,"y":-0.001,"z":0.010},
+        "normal":{"x":0.0,"y":0.0,"z":1.0},
+        "x":{"x":std::f64::consts::FRAC_1_SQRT_2,"y":std::f64::consts::FRAC_1_SQRT_2,"z":0.0}});
+    let (model, report) = read(&face_datum_bundle(false, &rotated)).unwrap();
+    assert_eq!(
+        review::design_operation(&model.ir, "face-datum")["kind"],
+        "datum"
+    );
+    assert_axis_assumed_only(&report);
+    assert!(report.losses().iter().any(|loss| loss.code.as_deref()
+        == Some("onshape/plane.in-plane-axis-assumed")
+        && loss.detail.contains("ONSHAPE-009")));
 }
 
 #[test]

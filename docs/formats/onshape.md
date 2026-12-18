@@ -463,12 +463,15 @@ and does not look the id up in body details. The sketch's stored attachment
 frame remains coplanar with that datum plane.
 
 When the support of an `OFFSET` plane is a planar face, the stored attachment
-of a sketch on the plane proves the oriented support frame. The attachment
-normal is the support normal, its x axis is the in-plane axis, and the signed
-offset along that normal from the face surface plane, with `oppositeDirection`
-applied, equals the distance from the face to the attachment origin. When the
-signed offset along the stored normal differs, or no sketch on the plane
-stores an attachment, ONSHAPE-009 stays open for that plane.
+of a sketch on the plane proves the support origin and normal. The attachment
+normal is the support normal, and the signed offset along that normal from the
+face surface plane, with `oppositeDirection` applied, equals the distance from
+the face to the attachment origin. The stored attachment x axis retains the
+sketch's in-plane rotation, so it does not prove the in-plane axis of the
+plane. The decoder takes that x axis as the in-plane axis of the support and
+charges `plane.in-plane-axis-assumed` (ONSHAPE-009). When the signed offset
+along the stored normal differs, or no sketch on the plane stores an
+attachment, the feature stays Native with `plane.not-supported`.
 
 Construction-plane parameter `cplaneType` also takes `PLANE_POINT`,
 `LINE_ANGLE`, `LINE_POINT`, `THREE_POINT`, `MID_PLANE`, `CURVE_POINT`,
