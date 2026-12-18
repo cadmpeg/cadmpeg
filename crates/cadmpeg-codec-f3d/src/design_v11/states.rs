@@ -1227,8 +1227,8 @@ fn one_later(states: &BTreeMap<i64, String>, state: i64) -> Option<i64> {
 
 /// Whether the one state of `states` after `state`, the state of the last
 /// item of a history, is the attribute state of that item (§3.1, "A mirror
-/// of bodies, or a linear or circular pattern of bodies"): the item is a
-/// pattern by
+/// of bodies, or a linear or circular pattern of bodies"; DR-1071): the
+/// item is a pattern by
 /// [`body_pattern`], as `pattern` says,
 /// `states` holds exactly one state after `state`, and `attribute` says, for
 /// `state` and that later state, whether the boards of the later state
@@ -1273,20 +1273,16 @@ fn pattern_tails(
         .collect()
 }
 
-/// Whether `operation` is a mirror of bodies, or a linear or circular
-/// pattern of bodies that does not join its instances to the seeds.
+/// Whether `operation` is a linear, circular or mirror pattern of bodies.
 fn body_pattern(operation: &FeatureOperation) -> bool {
     let FeatureOperation::Pattern(pattern) = operation else {
         return false;
     };
-    let PatternSeeds::Bodies { join, .. } = &pattern.seeds else {
-        return false;
-    };
-    match pattern.layout {
-        PatternLayout::Mirror(_) => true,
-        PatternLayout::Linear(_) | PatternLayout::Circular(_) => *join != Some(true),
-        _ => false,
-    }
+    matches!(pattern.seeds, PatternSeeds::Bodies { .. })
+        && matches!(
+            pattern.layout,
+            PatternLayout::Linear(_) | PatternLayout::Circular(_) | PatternLayout::Mirror(_)
+        )
 }
 
 /// The loss of the state before the first item of `entries` that each of

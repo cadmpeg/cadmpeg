@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The one state that a mirror of bodies, or a linear or circular pattern of
-//! bodies that does not join its instances, stores after its result state,
-//! when it is the last item of its history.
+//! The one state that a linear, circular or mirror pattern of bodies stores
+//! after its result state, when it is the last item of its history.
 
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::body::PatternSeeds;
 
 use super::super::{attribute_tail, body_pattern, one_later, pattern_tails, tails_assumed};
 use super::{bound, design, feature_id, histories, walk, Stored};
@@ -21,20 +19,9 @@ fn operation(text: &str) -> FeatureOperation {
 
 /// A pattern of the seed bodies with `layout`.
 fn pattern(layout: &str) -> FeatureOperation {
-    joined(layout, None)
-}
-
-/// A pattern of the seed bodies with `layout` and the join option `join`.
-fn joined(layout: &str, join: Option<bool>) -> FeatureOperation {
-    let mut operation = operation(&format!(
+    operation(&format!(
         r#"{{"kind": "pattern", "value": {{"seeds": {SEEDS}, "layout": {layout}, "instances": {{"kind": "implicit", "value": []}}, "native_options": {{}}, "source_settings": {{}}}}}}"#
-    ));
-    if let FeatureOperation::Pattern(pattern) = &mut operation {
-        if let PatternSeeds::Bodies { join: seeds, .. } = &mut pattern.seeds {
-            *seeds = join;
-        }
-    }
-    operation
+    ))
 }
 
 const MIRROR: &str =
@@ -159,15 +146,6 @@ fn a_tail_after_another_item_is_no_attribute_state() {
 #[test]
 fn two_tails_after_a_pattern_are_no_attribute_state() {
     assert!(!tail_of(&pattern(MIRROR), 6, true));
-}
-
-#[test]
-fn a_joined_mirror_writes_an_attribute_state_and_a_joined_pattern_does_not() {
-    assert!(body_pattern(&joined(MIRROR, Some(true))));
-    for layout in [LINEAR, CIRCULAR] {
-        assert!(body_pattern(&joined(layout, Some(false))), "{layout}");
-        assert!(!body_pattern(&joined(layout, Some(true))), "{layout}");
-    }
 }
 
 /// The attribute flags of one history of states 2 to 5 whose items are the
