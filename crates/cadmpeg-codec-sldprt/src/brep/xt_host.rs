@@ -976,7 +976,6 @@ fn derive_boundaries(
     )?;
     let cadmpeg_parasolid::xt::emitted::project::site::BoundaryCompletion {
         blends,
-        fitted,
         derived,
         approximations,
         ..
@@ -996,14 +995,6 @@ fn derive_boundaries(
             "{} coedge(s) of a face on a newly cached blend give up a pcurve that does not move to the cache parameters by inversion of the edge curve.",
             blends.dropped.coedges
         )));
-    }
-    if fitted > 0 {
-        extras.losses.push(
-            crate::loss::SldprtLossCode::GeometryCarrierApproximated.note(format!(
-                "{fitted} surface-parameter curve(s) carry a fitted cubic cache within {} mm.",
-                cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM
-            )),
-        );
     }
     extras.stats.ambiguous_pcurve_parameters += derived.ambiguous_pcurve_parameters;
     extras.stats.off_surface_nurbs_pcurves += derived.off_surface_nurbs_pcurves;
