@@ -397,9 +397,10 @@ pub(crate) enum SldprtLossCode {
     /// A chamfer of two distances whose dimension names give no order takes
     /// their record order as the first and the second distance.
     FeatureChamferDistanceOrderAssumed,
-    /// A chamfer of a compound-file lane whose one edge vector outside its
-    /// mark records repeats a reference of the records takes the edge
-    /// references of the records as its edges.
+    /// A chamfer whose one edge vector outside its mark records repeats a
+    /// reference of the records takes the edge references of the records as
+    /// its edges; those references also name edges that it does not blend
+    /// (open item DI-132).
     FeatureChamferRecordEdgesAssumed,
     /// A chamfer the archive walk stopped inside, after a fillet of
     /// `swVersion` 6000 to 9000, keeps the edge vectors inside its mark
