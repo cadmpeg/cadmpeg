@@ -138,7 +138,7 @@ fn confirmed(own: &[u8], version: u32, class: &str, at: usize) -> bool {
         DecodeContext::from_root_bytes(own, &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([(1, Arc::<str>::from("moNodeName_c"))]);
     let mut reader = Reader::new(&ctx, own, at, known, 2, Some(version));
-    super::super::own_tail_at(&mut reader, class, at)
+    super::super::own_bytes::own_tail_at(&mut reader, class, at)
 }
 
 /// A feature body head with no bodies: twelve zero bytes, five u32 `0` and u16 `1` (§2.3).
@@ -321,4 +321,127 @@ fn a_folder_block_tail_before_11000_has_no_u32_zero_to_confirm_it() {
     let mut own = next_object();
     own.extend([0_u8; 4]);
     assert!(!confirmed(&own, 10000, "moDocsFolder_c", 0));
+}
+
+/// The own bytes of a fillet with *count* surface identity objects: two zero count words, the
+/// fixed head, the u32 that a nonzero *count* adds, and the second table (§2.3).
+fn fillet_own_bytes(count: u16) -> Vec<u8> {
+    let mut own = vec![0_u8; 14];
+    own.extend(count.to_le_bytes());
+    own.extend([0_u8; 4]);
+    own.extend(3_u32.to_le_bytes());
+    own.extend([0_u8; 10]);
+    own.extend(1_u32.to_le_bytes());
+    own.extend([0_u8; 16]);
+    own.extend(1_u32.to_le_bytes());
+    if count != 0 {
+        own.extend(0x3b_u32.to_le_bytes());
+    }
+    own.extend([0_u8; 2]);
+    own.extend(5_u32.to_le_bytes());
+    own.extend(1_u32.to_le_bytes());
+    own.extend(6_u32.to_le_bytes());
+    own.extend([0_u8; 16]);
+    own.extend(7_u32.to_le_bytes());
+    own.extend([0_u8; 30]);
+    own.extend(8_u32.to_le_bytes());
+    own
+}
+
+#[test]
+fn a_fillet_block_tail_is_confirmed_by_its_own_bytes() {
+    for version in [9000, 10000, 15000] {
+        let own = fillet_own_bytes(0);
+        let mut bytes = feature_with_own(version, &own);
+        bytes.extend(next_object());
+        let end = bytes.len() - own.len() - next_object().len();
+        let (result, at, assumptions) = read_block_tail(&bytes, Some(version), "Fillet_c");
+        assert!(result.is_ok(), "{version}");
+        assert_eq!(at, end, "{version}");
+        assert_eq!(assumptions, 0, "{version}");
+    }
+}
+
+#[test]
+fn a_fillet_block_tail_with_a_count_word_is_confirmed_by_its_own_bytes() {
+    let own = fillet_own_bytes(6);
+    let mut bytes = feature_with_own(15000, &own);
+    bytes.extend(next_object());
+    let (result, _, assumptions) = read_block_tail(&bytes, Some(15000), "Fillet_c");
+    assert!(result.is_ok());
+    assert_eq!(assumptions, 0);
+}
+
+#[test]
+fn a_fillet_block_tail_without_its_next_object_charges_the_layout() {
+    let own = fillet_own_bytes(0);
+    let mut bytes = feature_with_own(15000, &own);
+    bytes.extend([0_u8; 8]);
+    let (result, _, assumptions) = read_block_tail(&bytes, Some(15000), "Fillet_c");
+    assert!(result.is_ok());
+    assert_eq!(assumptions, 1);
+}
+
+#[test]
+fn a_selection_set_folder_block_tail_is_confirmed_by_its_own_bytes() {
+    let mut own = vec![0_u8; 2];
+    own.extend(1_u32.to_le_bytes());
+    own.extend(next_object());
+    assert!(confirmed(&own, 9000, "moSelectionSetFolder_c", 0));
+    let mut worded = folder_own_word();
+    worded.extend(own);
+    assert!(confirmed(&worded, 15000, "moSelectionSetFolder_c", 0));
+}
+
+#[test]
+fn a_selection_set_folder_block_tail_without_its_object_is_not_confirmed() {
+    let mut own = vec![0_u8; 2];
+    own.extend(1_u32.to_le_bytes());
+    own.extend([0_u8; 8]);
+    assert!(!confirmed(&own, 9000, "moSelectionSetFolder_c", 0));
+    let mut worded = folder_own_word();
+    worded.extend(&own);
+    assert!(!confirmed(&worded, 15000, "moSelectionSetFolder_c", 0));
+}
+
+#[test]
+fn a_notes_area_folder_block_tail_is_confirmed_by_its_u32_zero_and_next_object() {
+    let own = next_object();
+    let bytes = feature_with_own(15000, &own);
+    let end = bytes.len() - own.len();
+    let (result, at, assumptions) = read_block_tail(&bytes, Some(15000), "moNotesAreaFtrFolder_c");
+    assert!(result.is_ok());
+    assert_eq!(at, end);
+    assert_eq!(assumptions, 0);
+}
+
+#[test]
+fn a_notes_area_folder_block_tail_before_11000_charges_the_layout() {
+    let mut own = vec![0_u8; 8];
+    own.extend(next_object());
+    let bytes = feature_with_own(10000, &own);
+    let (result, _, assumptions) = read_block_tail(&bytes, Some(10000), "moNotesAreaFtrFolder_c");
+    assert!(result.is_ok());
+    assert_eq!(assumptions, 1);
+}
+
+#[test]
+fn a_cosmetic_thread_block_tail_is_confirmed_by_its_frame_object() {
+    let mut own = vec![0_u8; 2];
+    own.extend(next_object());
+    let bytes = feature_with_own(15000, &own);
+    let end = bytes.len() - own.len();
+    let (result, at, assumptions) = read_block_tail(&bytes, Some(15000), "moCosmeticThread_c");
+    assert!(result.is_ok());
+    assert_eq!(at, end);
+    assert_eq!(assumptions, 0);
+}
+
+#[test]
+fn a_cosmetic_thread_block_tail_without_its_frame_object_charges_the_layout() {
+    let own = vec![0_u8; 10];
+    let bytes = feature_with_own(15000, &own);
+    let (result, _, assumptions) = read_block_tail(&bytes, Some(15000), "moCosmeticThread_c");
+    assert!(result.is_ok());
+    assert_eq!(assumptions, 1);
 }

@@ -6663,9 +6663,9 @@ Parsed by:
 Cross-checked against code:
 
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs` — A file from the named-string version ends the block one trailing word after its fixed 60 bytes.
-- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs` — A sketch feature's own ten zero bytes confirm the end of its block tail.
-- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs` — A reference plane's own bytes hold the second u32 `1` at tail-relative 54.
-- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs` — A body folder's own ten zero bytes below the named-string version confirm the end of its block tail.
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs` — A sketch feature's own ten zero bytes confirm the end of its block tail.
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs` — A reference plane's own bytes hold the second u32 `1` at tail-relative 54.
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs` — A body folder's own ten zero bytes below the named-string version confirm the end of its block tail.
 
 ## `folder_block_own_word`
 
@@ -6682,7 +6682,7 @@ Parsed by:
 
 Cross-checked against code:
 
-- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs` — A file from `swVersion` 11000 writes the folder's u32 `0`.
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs` — A file from `swVersion` 11000 writes the folder's u32 `0`.
 
 ## Not tabulated
 
