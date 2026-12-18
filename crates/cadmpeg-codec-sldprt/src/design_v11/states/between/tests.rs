@@ -235,6 +235,7 @@ fn try_replayed_on(
             definition: &definition,
             features,
             solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
+            caps: None,
         };
         let at = after(&features[2]);
         let latest = named("fillet");
@@ -1024,6 +1025,7 @@ fn ahead_decoupled_in_flight_does_not_stall_on_slow_head_state() {
             definition: &definition,
             features: &features,
             solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
+            caps: None,
         };
         let at = after(&features[2]);
         let latest = named("fillet");

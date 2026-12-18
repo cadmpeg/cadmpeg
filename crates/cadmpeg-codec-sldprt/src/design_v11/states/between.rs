@@ -4,6 +4,7 @@
 //! Feature records name persistent PMARK IDs. The linked main line supplies
 //! their regeneration order and the deltas to replay from the partition.
 
+mod caps;
 mod join;
 mod name_order;
 mod resolved;
@@ -62,6 +63,8 @@ pub(in crate::design_v11) struct Latest<'a> {
     pub(in crate::design_v11) at: &'a Position,
     pub(in crate::design_v11) names: &'a BTreeMap<EntityRef, NameEntry>,
     pub(in crate::design_v11) evaluations: &'a mut [Evaluation],
+    /// The sketch geometry the caps of each extrusion are read against.
+    pub(in crate::design_v11) caps: Option<&'a Caps<'a>>,
 }
 
 #[derive(Default)]
@@ -74,7 +77,20 @@ pub(in crate::design_v11) struct Between {
     /// Generated-identity blend edge picks whose geometry is unavailable in
     /// the resolved input state, by feature.
     pub(in crate::design_v11) blend_unavailable: Vec<BlendUnavailable>,
+    /// The extrusions whose caps give their profile regions.
+    pub(in crate::design_v11) regions: Vec<Regions>,
 }
+
+/// The profile regions of an extrusion that its caps in its own stored state
+/// bound.
+pub(in crate::design_v11) struct Regions {
+    pub(in crate::design_v11) feature: FeatureId,
+    pub(in crate::design_v11) picks: cadmpeg_ir::design::selection::OrderedSelection,
+    /// The state the caps are read in.
+    at: Evaluated,
+}
+
+pub(in crate::design_v11) use caps::Caps;
 
 pub(in crate::design_v11) struct Resolved {
     pub(in crate::design_v11) feature: FeatureId,
@@ -106,11 +122,18 @@ impl Between {
             .retain(|resolved| !elsewhere.contains(&resolved.at));
         self.blend_unavailable
             .retain(|entry| !elsewhere.contains(&entry.at));
+        self.regions.retain(|entry| !elsewhere.contains(&entry.at));
         let mut annotations = AnnotationBuilder::resume(std::mem::take(&mut self.annotations));
         for resolved in &self.resolved {
             for field in &resolved.derived {
                 annotations.derived_field(&resolved.feature, field.clone());
             }
+        }
+        for regions in &self.regions {
+            annotations.derived_field(
+                &regions.feature,
+                FieldName::from_static("definition.operation.value.profile"),
+            );
         }
         self.annotations = annotations.build();
     }
@@ -294,6 +317,7 @@ pub(in crate::design_v11) fn states(
         definition: scope.definition,
         features: scope.features,
         solves: sources.solves,
+        caps: latest.caps,
     };
     let mut between = Between::default();
     let mut output = Output {
@@ -583,6 +607,7 @@ struct Reader<'a, 'c> {
     /// The timeline.
     features: &'a [Feature],
     solves: &'a ReplaySolves,
+    caps: Option<&'a Caps<'a>>,
 }
 
 impl Reader<'_, '_> {
@@ -881,6 +906,20 @@ impl Reader<'_, '_> {
 
             if let Some(chain) = &chain {
                 let (resolved, unavailable) = self.resolve_state(end, &feature, chain.state())?;
+                if end.status == EvaluationStatus::Current {
+                    let regions = self
+                        .caps
+                        .zip(self.features.iter().find(|held| held.id == feature));
+                    if let Some(picks) =
+                        regions.and_then(|(caps, held)| caps.regions(held, chain.state()))
+                    {
+                        output.between.regions.push(Regions {
+                            feature: feature.clone(),
+                            picks,
+                            at: Evaluated::State(Position::After(Member::Feature(feature.clone()))),
+                        });
+                    }
+                }
                 output.between.resolved.extend(resolved);
                 output.between.blend_unavailable.extend(unavailable);
             }
