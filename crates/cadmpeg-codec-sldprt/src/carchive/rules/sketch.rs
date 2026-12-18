@@ -1968,7 +1968,7 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
         let class_ = reader.pu32(reader.p + 8)?;
         if 0 < n0 && n0 <= 256 && class_ > 0xffff {
             // The same 52-byte tail before a group header: n0 is the shifted n, and the group data's class
-            // tag read as a chain count is not a count (2025 Margie).
+            // tag read as a chain count is not a count.
             reader.skip(2);
         }
     }
