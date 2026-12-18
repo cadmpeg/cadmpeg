@@ -352,11 +352,8 @@ pub(crate) fn state(
     }
 
     let mut evaluations = Vec::new();
-    // Each body a state holds, by its id in the payload, and its id in the
-    // state.
-    let mut moved = HashMap::<String, String>::default();
-    // Each record a state holds, by its id in the payload: its id in the
-    // state and the state.
+    // Each body, face, edge, and vertex a state holds, by its id in the
+    // payload: its id in the state and the state.
     let mut rebound = HashMap::<String, (String, StateRef)>::default();
     // The payloads whose shapes are states.
     let mut payload_states = HashSet::<String>::default();
@@ -399,7 +396,6 @@ pub(crate) fn state(
             );
             let body = &design.bodies[index];
             let mut evaluations = Vec::new();
-            let mut moved = HashMap::default();
             let mut rebound = HashMap::default();
             let mut payload_states = HashSet::default();
             let mut selections = Vec::new();
@@ -472,11 +468,11 @@ pub(crate) fn state(
                 };
                 rebound.extend(
                     snapshot
-                        .bound_ids
+                        .renamed
                         .into_iter()
+                        .chain(snapshot.bound_ids)
                         .map(|(old, new)| (old, (new, state.clone()))),
                 );
-                moved.extend(snapshot.renamed);
                 payload_states.insert((*key).to_owned());
                 evaluations.push(Evaluation {
                     id: id.clone(),
@@ -501,7 +497,7 @@ pub(crate) fn state(
                 });
                 base_names = state_names;
             }
-            Ok::<_, CodecError>((evaluations, moved, rebound, payload_states, selections))
+            Ok::<_, CodecError>((evaluations, rebound, payload_states, selections))
         };
         // Rewriting consumes each topology. Start workers only if all their
         // entity charges fit, so a refusal needs no copy of the input.
@@ -541,9 +537,8 @@ pub(crate) fn state(
             Ok(result)
         });
         for result in work.serial.into_iter().chain(parallel) {
-            let (states, bodies, bound, payloads, ids) = result?;
+            let (states, bound, payloads, ids) = result?;
             evaluations.extend(states);
-            moved.extend(bodies);
             rebound.extend(bound);
             payload_states.extend(payloads);
             for (feature, names) in ids {
@@ -576,10 +571,6 @@ pub(crate) fn state(
                     .chain(topology.vertices.iter().map(|record| record.id.as_str()))
                     .map(|id| (id.to_owned(), (id.to_owned(), state.clone()))),
             );
-            moved.extend(topology.bodies.iter().map(|body| {
-                let id = body.id.as_str().to_owned();
-                (id.clone(), id)
-            }));
             payload_states.insert(key.clone());
             evaluations.push(Evaluation {
                 id: evaluation_id(key)?,
@@ -608,7 +599,6 @@ pub(crate) fn state(
     ir.design.evaluations.sort_by(|a, b| a.id.cmp(&b.id));
     restate_references(
         ir,
-        &moved,
         &rebound,
         &payload_states,
         &native,
@@ -1374,7 +1364,7 @@ struct Snapshot {
     /// Each body's id in the payload and in the state, in body order.
     renamed: Vec<(String, String)>,
     selection_ids: Vec<(String, String)>,
-    /// Each body, face, edge, and vertex's id in the payload and in the state.
+    /// Each face, edge, and vertex's id in the payload and in the state.
     bound_ids: Vec<(String, String)>,
     id_map: IdMap,
     resolved: Resolved,
@@ -1406,18 +1396,13 @@ fn snapshot(
         .map(|body| (body.id.as_str().to_owned(), in_state(body.id.as_str())))
         .collect::<Vec<_>>();
 
-    let bound_ids = renamed
+    let bound_ids = topology
+        .faces
         .iter()
-        .cloned()
-        .chain(
-            topology
-                .faces
-                .iter()
-                .map(|face| face.id.as_str())
-                .chain(topology.edges.iter().map(|edge| edge.id.as_str()))
-                .chain(topology.vertices.iter().map(|vertex| vertex.id.as_str()))
-                .map(|id| (id.to_owned(), in_state(id))),
-        )
+        .map(|face| face.id.as_str())
+        .chain(topology.edges.iter().map(|edge| edge.id.as_str()))
+        .chain(topology.vertices.iter().map(|vertex| vertex.id.as_str()))
+        .map(|id| (id.to_owned(), in_state(id)))
         .collect::<Vec<_>>();
 
     let selection_ids = topology
@@ -2264,7 +2249,6 @@ fn couple<'a>(
 /// names the bodies of the state after it (§5.10).
 fn restate_references(
     ir: &mut CadIr,
-    moved: &HashMap<String, String>,
     rebound: &HashMap<String, (String, StateRef)>,
     payload_states: &HashSet<String>,
     native: &HashSet<String>,
@@ -2372,7 +2356,7 @@ fn restate_references(
                 .map(|key| tip_repeats[key])
             {
                 restated.extend(current[state].bodies.iter().cloned());
-            } else if let Some(id) = moved.get(body.as_str()) {
+            } else if let Some((id, _)) = rebound.get(body.as_str()) {
                 restated.push(mint(id.clone())?);
             } else if !dropped(body.as_str()) {
                 restated.push(body.clone());
