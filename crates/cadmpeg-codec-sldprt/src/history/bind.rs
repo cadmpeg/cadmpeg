@@ -106,3 +106,29 @@ fn sketch_alias_base_name(name: &str) -> Option<&str> {
     (!base.is_empty() && !ordinal.is_empty() && ordinal.bytes().all(|byte| byte.is_ascii_digit()))
         .then_some(base)
 }
+
+/// The note naming each sketch feature that repeats another sketch while its
+/// own sketch closes no profile: it takes every contour of the sketch it
+/// repeats, where its contour chooser can take some of them.
+pub(crate) fn reused_contours_note(
+    nodes: &[Node],
+    sketches: &[crate::design_read::sketches::Sketch],
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let reused = nodes
+        .iter()
+        .filter(|node| node.repeats.is_some())
+        .filter(|node| {
+            matches!(&node.role, Role::Sketch(Some(id)) if sketches
+                .iter()
+                .any(|sketch| &sketch.id == id && sketch.profiles.is_empty()))
+        })
+        .map(|node| node.id.as_str())
+        .collect::<Vec<_>>();
+    (!reused.is_empty()).then(|| {
+        crate::loss::SldprtLossCode::SketchReuseContoursAssumed.note(format!(
+            "{} sketch feature(s) reuse the contours of another sketch through a contour chooser that the decoder does not read; each takes every contour of that sketch: {}",
+            reused.len(),
+            reused.join(", ")
+        ))
+    })
+}
