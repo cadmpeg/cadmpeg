@@ -50,8 +50,8 @@ pub(super) struct Losses {
     overruled: Vec<String>,
     /// The extrudes whose reversal rests on their record alone.
     reversal_assumed: Vec<String>,
-    /// The cut-class extrudes read as cuts though their form code states no
-    /// operation.
+    /// The `moICE_c` extrudes read as cuts though no token, trailer, or form
+    /// code states their operation.
     cut_assumed: Vec<FeatureId>,
 }
 
@@ -124,9 +124,9 @@ impl Losses {
         }
         if !self.cut_assumed.is_empty() {
             notes.push(SldprtLossCode::FeatureExtrudeCutAssumed.note(format!(
-                "{} cut-class extrusion(s) write form code 11, which states no Boolean \
-                 operation: {}. Assumed: they subtract, as their class does in every form \
-                 that states one.",
+                "{} moICE_c extrusion(s) write form code 11 in every lane and state their \
+                 Boolean operation by no type token or trailer: {}. Assumed: they subtract, \
+                 as most moICE_c form codes that state an operation do.",
                 self.cut_assumed.len(),
                 listed(self.cut_assumed.iter().map(|id| id.as_str().to_owned())),
             )));

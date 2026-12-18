@@ -50,8 +50,9 @@ pub(in crate::design_v11) struct Objects<'a> {
     pub(in crate::design_v11) operations: HashMap<String, BooleanOp>,
     /// Extrusion operations established by lane records, without history defaults.
     pub(in crate::design_v11) lane_operations: HashMap<String, BooleanOp>,
-    /// The cut-class extrusions whose form code `11` states no operation, which
-    /// [`Self::operations`] reads as cuts.
+    /// The `moICE_c` extrusions that state their operation by no type token,
+    /// trailer, or form code other than `11`, which [`Self::operations`] reads
+    /// as cuts.
     pub(in crate::design_v11) form_11_cuts: HashSet<String>,
     /// The history features whose objects the lanes hold.
     pub(in crate::design_v11) held: HashSet<String>,
@@ -197,12 +198,16 @@ impl<'a> Objects<'a> {
                 }
             }
         }
+        let base_form_11_cuts = &base.form_11_cuts;
         for (record, base) in &base.operations {
             if self.operations.contains_key(record) {
                 continue;
             }
             if self.held.contains(record) {
                 self.unread.insert(record.clone());
+            }
+            if base_form_11_cuts.contains(record) {
+                self.form_11_cuts.insert(record.clone());
             }
             self.operations.insert(record.clone(), base.clone());
         }
@@ -220,6 +225,7 @@ impl<'a> Objects<'a> {
     pub(in crate::design_v11) fn restate(&mut self, other: &Self) {
         self.end_specs.clone_from(&other.end_specs);
         self.operations.clone_from(&other.operations);
+        self.form_11_cuts.clone_from(&other.form_11_cuts);
         self.lane_operations.clone_from(&other.lane_operations);
         self.profiles.clone_from(&other.profiles);
         self.combines.clone_from(&other.combines);

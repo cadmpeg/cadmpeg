@@ -337,8 +337,9 @@ pub(crate) enum SldprtLossCode {
     /// record states alone: no solid that the decoder tests holds or contradicts that
     /// travel.
     FeatureExtrudeReversalAssumed,
-    /// A cut-class extrusion whose form code states no Boolean operation is
-    /// read as a cut.
+    /// An `moICE_c` extrusion that writes form code `11` in every lane and
+    /// states its Boolean operation by no type token or trailer is read as a
+    /// cut.
     FeatureExtrudeCutAssumed,
     /// An offset reference plane keeps the side its `D1` sign gives: `D1` is a
     /// magnitude, and neither a stored frame of the object nor the point and
