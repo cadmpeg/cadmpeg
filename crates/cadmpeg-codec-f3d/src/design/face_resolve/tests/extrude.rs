@@ -52,6 +52,7 @@ fn selected_face_start_requires_unique_sketch_plane_coincidence() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     };
@@ -133,6 +134,7 @@ fn extrude_start_binds_the_one_active_face_coincident_with_the_sketch() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     };

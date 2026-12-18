@@ -64,6 +64,16 @@ pub(crate) enum F3dLossCode {
     ContourSettingsRuleReferenceAssumed,
     ContourRuleFirstRadiusAssumed,
     ContourMaterialScalarFactorAssumed,
+    /// No `AssetSettings` record that the decoder reads names a unit system
+    /// whose display length unit it reads, and the `Custom` system of the
+    /// `UnitSystems` collection supplies it.
+    SettingsLengthUnitCustomAssumed,
+    /// The registered `AssetSettings` record names no unit system whose
+    /// display length unit the decoder reads, and record 0 supplies it.
+    SettingsLengthUnitRecordZeroAssumed,
+    /// The preset unit-system record that record 0 names does not hold ten
+    /// zero bytes after its header, and its key supplies the unit.
+    SettingsLengthUnitPrefixAssumed,
     ContourInlineThicknessAssumed,
     ContourDistanceDatabaseUnitAssumed,
     ContourCachedOwnerDistanceAssumed,
@@ -156,6 +166,10 @@ pub(crate) enum F3dLossCode {
     /// third pad byte after two point references, and that project to a
     /// planar sketch entity, are read as fixed lines.
     SketchFixedLineAssumed,
+    /// Planar sketches with a scope placement frame whose translation is
+    /// neither the foot of the design origin nor a `WorkPlane` origin with the
+    /// same normal start their coordinates at the stored translation.
+    SketchOriginAssumed,
     /// A `Linear Dimension*` annotation frame that stores one curve operand
     /// and no null locus is read as the single-source offset form.
     SketchOffsetOneOperandAssumed,
@@ -1446,6 +1460,9 @@ impl F3dLossCode {
             Self::ContourMaterialScalarFactorAssumed => {
                 "feature.contour-material-scalar-factor-assumed"
             }
+            Self::SettingsLengthUnitCustomAssumed => "settings.length-unit-custom-assumed",
+            Self::SettingsLengthUnitRecordZeroAssumed => "settings.length-unit-record-zero-assumed",
+            Self::SettingsLengthUnitPrefixAssumed => "settings.length-unit-prefix-assumed",
             Self::ContourInlineThicknessAssumed => "feature.contour-inline-thickness-assumed",
             Self::ContourDistanceDatabaseUnitAssumed => {
                 "feature.contour-distance-database-unit-assumed"
@@ -1512,6 +1529,7 @@ impl F3dLossCode {
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
             Self::SketchEllipseConstructionAssumed => "sketch.ellipse-construction-assumed",
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
+            Self::SketchOriginAssumed => "sketch.origin-assumed",
             Self::SketchOffsetOneOperandAssumed => "sketch.offset-one-operand-assumed",
             Self::ChamferEdgeRoleAssumed => "feature.chamfer-edge-role-assumed",
             Self::ChamferFixedFaceGroupAssumed => "feature.chamfer-fixed-face-group-assumed",
@@ -2421,6 +2439,9 @@ impl F3dLossCode {
             | Self::FeatureShellRemovedFaceUnresolved
             | Self::FeatureFaceRecipePriorFeatureAssumed
             | Self::UnfoldSettingsRuleReferenceAssumed => Severity::Warning,
+            Self::SettingsLengthUnitCustomAssumed => Severity::Warning,
+            Self::SettingsLengthUnitRecordZeroAssumed => Severity::Warning,
+            Self::SettingsLengthUnitPrefixAssumed => Severity::Warning,
             Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => Severity::Info,
             Self::ScopeOutputOwnerMismatch | Self::ScopeSketchOwnerMismatch => Severity::Warning,
             Self::WriterAppearancePropertiesOmitted => Severity::Warning,
@@ -2521,6 +2542,7 @@ impl F3dLossCode {
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::SketchOriginAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
@@ -3097,6 +3119,9 @@ impl F3dLossCode {
             | Self::UnfoldAllBendsFlagAssumed
             | Self::UnfoldMaterialScalarFactorAssumed
             | Self::UnfoldSettingsRuleReferenceAssumed => LossTaxonomy::FeatureHistoryRetained,
+            Self::SettingsLengthUnitCustomAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::SettingsLengthUnitRecordZeroAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::SettingsLengthUnitPrefixAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => {
                 LossTaxonomy::FeatureHistoryRetained
             }
@@ -3141,6 +3166,7 @@ impl F3dLossCode {
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::SketchOriginAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
@@ -3853,6 +3879,9 @@ mod tests {
                 "feature.contour-settings-rule-reference-assumed",
                 "feature.contour-rule-first-radius-assumed",
                 "feature.contour-material-scalar-factor-assumed",
+                "settings.length-unit-custom-assumed",
+                "settings.length-unit-record-zero-assumed",
+                "settings.length-unit-prefix-assumed",
                 "feature.contour-inline-thickness-assumed",
                 "feature.contour-distance-database-unit-assumed",
                 "feature.contour-cached-owner-distance-assumed",
@@ -3906,6 +3935,7 @@ mod tests {
                 "sketch.curve-tail-construction-assumed",
                 "sketch.ellipse-construction-assumed",
                 "sketch.fixed-line-assumed",
+                "sketch.origin-assumed",
                 "sketch.offset-one-operand-assumed",
                 "feature.chamfer-edge-role-assumed",
                 "feature.chamfer-fixed-face-group-assumed",
