@@ -82,13 +82,16 @@ pub(crate) fn trim_basis<'a>(nodes: &Nodes<'a>, node: Node<'a>) -> Node<'a> {
 /// basis, so each sense `-` of the chain reverses the direction once.
 pub(crate) fn runs_against_carrier(nodes: &Nodes<'_>, node: Node<'_>) -> bool {
     let mut current = node;
-    let mut reversed = current.char("sense") == Some(b'-');
+    let mut reversed = false;
     let mut seen = std::collections::BTreeSet::new();
-    while current.kind() == kind::TRIMMED_CURVE && seen.insert(current.index()) {
+    while seen.insert(current.index()) {
+        reversed ^= current.char("sense") == Some(b'-');
+        if current.kind() != kind::TRIMMED_CURVE {
+            break;
+        }
         let Some(basis) = referenced(nodes, current, "basis_curve") else {
             break;
         };
-        reversed ^= basis.char("sense") == Some(b'-');
         current = basis;
     }
     reversed
@@ -224,6 +227,7 @@ mod tests {
             (vec![8], [false, true, true]),
             (vec![2, 8], [true, false, false]),
             (vec![2, 8, 9], [true, false, true]),
+            (vec![10], [false, false, false]),
         ] {
             let mut bytes = crate::test_support::trimmed_chart_partition();
             let at: Vec<usize> = {
@@ -247,6 +251,10 @@ mod tests {
             assert_eq!(
                 [2, 8, 9].map(|index| runs_against_carrier(&nodes, nodes[&index])),
                 expected
+            );
+            assert_eq!(
+                runs_against_carrier(&nodes, nodes[&10]),
+                negative.contains(&10)
             );
         }
     }

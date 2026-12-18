@@ -411,3 +411,39 @@ fn tolerant_construction_curve_that_misses_vertices_keeps_loss() {
         .message
         .contains("does not sample to a model-space carrier")));
 }
+
+#[test]
+fn an_unused_procedural_support_stays_with_its_construction() {
+    let bytes =
+        test_support::with_partitions(&[test_support::intersection_swept_support_partition()]);
+    let result = SolidEdgeCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let ir = result.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(ir.geometry.faces.len(), 1);
+    let support = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id != ir.geometry.faces[0].surface)
+        .expect("the swept support stays");
+    let construction = support
+        .geometry
+        .procedural_construction()
+        .expect("the support keeps its construction");
+    assert!(ir
+        .geometry
+        .procedural_surfaces
+        .iter()
+        .any(|procedural| &procedural.id == construction));
+    let losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.local_code())
+        .collect();
+    assert!(!losses.contains(&"curve.intersection-support-dropped"));
+    assert!(!losses.contains(&"record.undecoded"));
+    assert_geometry_valid(ir);
+}

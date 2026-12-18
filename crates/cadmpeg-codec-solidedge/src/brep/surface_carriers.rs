@@ -60,10 +60,11 @@ fn construction_inputs(
     }
 }
 
-/// Drops the surface of each face of `dropped`, and each surface of
+/// Drops the surface of each face of `dropped`, and each solved surface of
 /// `supports`, that no stated face uses and no stated construction names. Its
 /// construction leaves with it, and so do the surfaces and the curve of that
-/// construction where nothing else uses them. An intersection curve that is
+/// construction where nothing else uses them. A procedural support stays,
+/// because its own construction carries it. An intersection curve that is
 /// stated without its construction names no support.
 pub(super) fn drop_unused_surfaces(
     nodes: &Nodes<'_>,
@@ -113,16 +114,16 @@ pub(super) fn drop_unused_surfaces(
         }
         named.insert(surface);
     }
-    let mut unused: Vec<(Option<FaceId>, SurfaceId)> = supports
+    let mut unused: Vec<(Option<FaceId>, SurfaceId, bool)> = supports
         .iter()
-        .map(|index| (None, resolved_surface(nodes, stream, *index)))
+        .map(|index| (None, resolved_surface(nodes, stream, *index), true))
         .chain(
             dropped
                 .into_iter()
-                .map(|(face, index)| (Some(face), resolved_surface(nodes, stream, index))),
+                .map(|(face, index)| (Some(face), resolved_surface(nodes, stream, index), false)),
         )
         .collect();
-    while let Some((face, surface)) = unused.pop() {
+    while let Some((face, surface, support)) = unused.pop() {
         if named.contains(&surface) {
             continue;
         }
@@ -134,6 +135,14 @@ pub(super) fn drop_unused_surfaces(
         else {
             continue;
         };
+        if support
+            && ir.geometry.surfaces[slot]
+                .geometry
+                .procedural_construction()
+                .is_some()
+        {
+            continue;
+        }
         let record = ir.geometry.surfaces.remove(slot);
         losses.push(match face {
             Some(face) => dropped_with(&surface, &face),
@@ -152,7 +161,7 @@ pub(super) fn drop_unused_surfaces(
         let Some((surfaces, curve)) = inputs.get(&surface) else {
             continue;
         };
-        unused.extend(surfaces.iter().map(|input| (None, input.clone())));
+        unused.extend(surfaces.iter().map(|input| (None, input.clone(), false)));
         let Some(curve) = curve else {
             continue;
         };
