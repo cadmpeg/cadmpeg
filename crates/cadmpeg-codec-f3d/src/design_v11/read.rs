@@ -1581,6 +1581,30 @@ impl<'a> Read<'a> {
         self.datum(plane)
     }
 
+    pub(super) fn coil_support(
+        &self,
+        scope: &'a DesignParameterScope,
+        placement: &crate::records::feature::coil::DesignCoilPlacement,
+    ) -> Option<Picked> {
+        use crate::records::feature::coil::DesignCoilSelection;
+        let DesignCoilSelection::Persistent {
+            primary_identity,
+            secondary: None,
+            ..
+        } = &placement.selection
+        else {
+            return None;
+        };
+        let origins = self.index.origins.get(native_stream(&scope.id)?)?;
+        if origins.len() != 6 {
+            return None;
+        }
+        let entity @ OriginEntity::Plane(_) = *origins.get(primary_identity)? else {
+            return None;
+        };
+        Some(self.origin_pick(scope, placement.selection_record_index, entity))
+    }
+
     /// The work plane that the operand at `record` names.
     pub(super) fn named_work_plane(
         &self,

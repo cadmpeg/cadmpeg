@@ -272,7 +272,9 @@ little-endian `u32` values.
 
 The final word is a `u32` state value. Its relation to saved feature state is unresolved (DR-1259). The reader does not use it.
 
-One more `u32` can follow the final word. The object then ends. The first
+One more `u32`, or an opaque 32-byte block, can follow the final word.
+The reader does not interpret the block and charges
+`feature.navigator-tail-unread`. The object then ends. The first
 three entries are the three base reference planes, of class
 `ReferencePlaneObject`. The other `M` − 3 entries are the feature-tree
 items in order. A feature is an object of class `CLSID_JMPart` or
@@ -1077,19 +1079,31 @@ the bodies of every primary partition.
 A REGION node has a `type` character, `S` for a solid region or `V` for a
 void region, a `body` pointer, and a `shell` pointer that heads the region's
 shells, chained through `SHELL.next`. A SHELL names its `region`, and its
-`face` pointer heads its faces, chained through `FACE.next`. A void region that
+`face` pointer heads its faces, chained through `FACE.next`. Its `edge` and
+`vertex` pointers head free edges and free vertices, chained through `next`.
+These transfer as shell members, with edge carriers, endpoint vertices, and
+vertex points in millimetres. A broken chain or unread member leaves the shell
+partial and charges the corresponding topology or record loss. A void region that
 owns no face has its boundary in the shell of the neighbouring region, and it
 transfers no neutral region when its body also has a solid region or a region
 that owns a face. A void region that owns a face transfers as its own region,
 which holds those faces. A body that has no region records its shells through
 the BODY `shell` pointer, which heads the chain of the body's shells. A BODY's
 `ref_instance` is null in a primary partition: the partition holds the body in
-its own coordinates.
+its own coordinates. A body of type 2 whose shell holds only edges
+transfers as a wire body.
 
 An edge's `halfedge` names one fin of the edge's radial ring, which the fins
 link through `other`. The named fin can lie outside every loop, with null
 `backward`, `forward`, and `loop`. The fins of the ring that lie in a loop
 carry the edge's topology.
+
+The decoder inverts each edge endpoint on its carrier. The admitted residual
+is the largest of the document linear resolution, the edge tolerance, that
+endpoint's vertex tolerance, and the carrier chart fit tolerance. A successful
+inverse gives the edge range in carrier parameter units. If either inverse
+fails or both parameters are equal on a nonperiodic carrier, the edge keeps
+its carrier without a range and charges `edge.trim-unresolved`.
 
 A FACE whose `loop` pointer is null on a plane, cylinder, or cone states no
 boundary. The face is stated partial with the loss
@@ -1135,6 +1149,13 @@ by the polyline's departure. The chart may stop short of a vertex or run past
 it. Limit records carry a type character and a counted
 point array. Types `L`, `H`, `T`, and `B` place their terminal point first in
 that array.
+
+A support surface can be a surface that no face uses. The decoder states such
+an analytic or NURBS surface only where the stated curve keeps its
+intersection construction. Where the two supports solve to an analytic or
+NURBS curve, or the curve stays unknown, the surface is left out and adds
+`curve.intersection-support-dropped`. A procedural support, such as a swept
+surface, stays with its construction.
 
 ### 12.1 Body role
 
