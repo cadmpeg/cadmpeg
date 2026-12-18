@@ -307,7 +307,8 @@ pub(crate) enum SldprtLossCode {
     FeatureInputObjectUnbound,
     /// A solid-body transmit remains in its native feature-input or stock-body section.
     FeatureInputSolidBodyRetained,
-    /// A support-face sheet transmit remains in its native feature-input section.
+    /// A support-face sheet transmit whose faces lie on no plane of a sketch of
+    /// the part remains in its native feature-input section (open item DI-129).
     FeatureInputSupportFaceRetained,
     /// The archive walk of a feature-input lane stopped before the stream's
     /// end, so the lane scalars keep no archive parameter class.

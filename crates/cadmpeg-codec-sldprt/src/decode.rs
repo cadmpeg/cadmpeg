@@ -2985,6 +2985,7 @@ fn build_ir(
     }
     let mut plane_bindings =
         crate::resolved_features::compact_reference_planes::PlaneBindings::default();
+    let mut support_faces = Vec::new();
     if modeling {
         let mut sketch_streams_given_up = Vec::new();
         let projected = crate::resolved_features::sketch_projection::sketches(
@@ -2997,6 +2998,7 @@ fn build_ir(
         read.sketches = projected.sketches;
         read.sketch_entities = projected.entities;
         read.sketch_constraints = projected.constraints;
+        support_faces = projected.support_faces;
         retention.give_up(sketch_streams_given_up);
         crate::resolved_features::profiles::bind_sketch_profiles(
             &mut read.nodes,
@@ -3208,6 +3210,11 @@ fn build_ir(
     } else {
         Default::default()
     };
+    crate::resolved_features::sketch_projection::note_support_faces(
+        &support_faces,
+        &read.sketches,
+        &mut pmi_losses,
+    );
     let mut carriers_given_up = Vec::new();
     let mut attributes = crate::metadata::attributes(
         ctx,
