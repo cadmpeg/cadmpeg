@@ -14513,12 +14513,11 @@ source = "spec"
 anchor = "`A` at `M+0x5c`"
 
 [[record.field]]
-name = "one"
+name = "state"
 offset = 96
 type = "u32"
 source = "spec"
-anchor = "u32 LE `1` at `M+0x60`"
-value = 1
+anchor = "A Boolean word `S` at `M+0x60` is 0 or 1"
 
 [[record.field]]
 name = "face_key"

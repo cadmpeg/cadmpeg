@@ -3754,10 +3754,8 @@ pub(crate) mod attribute_short_references {
 /// Offsets begin at the exact sixth-descriptor payload end M. The complete interval ends before the next table header.
 /// ```
 pub(crate) mod display_lists_extended_metadata {
-    /// Offset of `one` (`u32`, little-endian). Spec §8.
-    pub(crate) const ONE: usize = 96;
-    /// Stated value of `one` (`u32`). Spec §8.
-    pub(crate) const ONE_VALUE: u32 = 0x0000_0001;
+    /// Offset of `state` (`u32`, little-endian). Spec §8.
+    pub(crate) const STATE: usize = 96;
     /// Offset of `face_key` (`u32`, little-endian). Spec §8.
     pub(crate) const FACE_KEY: usize = 100;
 }

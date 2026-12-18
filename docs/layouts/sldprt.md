@@ -4007,7 +4007,7 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 92 | 4 | `a` | `u32` | little | spec | `A` at `M+0x5c` |
-| 96 | 4 | `one` | `u32` | little | spec | u32 LE `1` at `M+0x60` · value `1` |
+| 96 | 4 | `state` | `u32` | little | spec | A Boolean word `S` at `M+0x60` is 0 or 1 |
 | 100 | 4 | `face_key` | `u32` | little | spec | a face key `K` as u32 LE at `M+0x64` |
 | 104 | 4 | `b` | `u32` | little | spec | `B` at `M+0x68` |
 | 108 | 4 | `c` | `u32` | little | spec | `C` at `M+0x6c` |
