@@ -75,7 +75,6 @@ use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::ops::body::PatternSeeds;
 use cadmpeg_ir::design::ops::shared::PatternLayout;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
-use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
@@ -1205,49 +1204,22 @@ fn one_later(states: &BTreeMap<i64, String>, state: i64) -> Option<i64> {
 /// item of a history whose operation is `operation`, is the attribute state
 /// of that item (§3.1 **States of a document.**): `operation` is a linear,
 /// circular or mirror pattern of bodies, `states` holds exactly one state
-/// after `state`, and `updated` gives, for that state, the slots of the body
-/// records that its boards update where they change attributes of bodies
-/// only, each the slot of a body that the pattern seeds under the record-id
-/// prefix `space` of the history.
+/// after `state`, and `attribute` says, for `state` and that later state,
+/// whether the boards of the later state change attributes of bodies only,
+/// each a body that the boards of `state` do not insert.
 fn attribute_tail(
     operation: Option<&FeatureOperation>,
     states: &BTreeMap<i64, String>,
     state: i64,
-    space: &str,
-    updated: impl FnOnce(i64) -> Result<Option<Vec<i64>>, CodecError>,
+    attribute: impl FnOnce(i64, i64) -> Result<bool, CodecError>,
 ) -> Result<bool, CodecError> {
-    let Some(operation) = operation.filter(|operation| body_pattern(operation)) else {
+    if !operation.is_some_and(body_pattern) {
         return Ok(false);
-    };
+    }
     let Some(tail) = one_later(states, state) else {
         return Ok(false);
     };
-    let seeds = seed_bodies(operation);
-    let Some(slots) = updated(tail)? else {
-        return Ok(false);
-    };
-    Ok(slots
-        .iter()
-        .all(|slot| seeds.contains(format!("{space}entity#{slot}").as_str())))
-}
-
-/// The bodies that the seed picks of the pattern `operation` resolve to.
-fn seed_bodies(operation: &FeatureOperation) -> BTreeSet<&str> {
-    let FeatureOperation::Pattern(pattern) = operation else {
-        return BTreeSet::new();
-    };
-    let PatternSeeds::Bodies { bodies, .. } = &pattern.seeds else {
-        return BTreeSet::new();
-    };
-    let Picks::Named(picks) = &bodies.picks else {
-        return BTreeSet::new();
-    };
-    picks
-        .as_slice()
-        .iter()
-        .flat_map(|pick| pick.resolved.iter().flatten())
-        .map(EntityRef::id)
-        .collect()
+    attribute(state, tail)
 }
 
 /// Whether `operation` is a linear, circular or mirror pattern of bodies.
@@ -1751,12 +1723,10 @@ impl<'r> Reader<'r, '_> {
                 operation,
                 &history.states,
                 state,
-                &history.space,
-                |tail| {
+                |state, tail| {
                     Ok(
-                        stored_states::attribute_state(self.ctx, &history.blob, tail)?
-                            .ok()
-                            .flatten(),
+                        stored_states::attribute_state(self.ctx, &history.blob, state, tail)?
+                            .unwrap_or(false),
                     )
                 },
             )?);

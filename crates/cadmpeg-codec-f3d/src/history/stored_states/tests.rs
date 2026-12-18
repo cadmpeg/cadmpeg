@@ -13,8 +13,8 @@ use cadmpeg_ir::units::Tolerances;
 use cadmpeg_asm::history::{DeltaStateView, EntityChange};
 
 use super::{
-    attribute_changes, Ambiguous, Blob, HeadBodies, Read, StateReader, StateRecords, Want,
-    MAX_STATE_WORK,
+    attribute_changes, kept_bodies_attribute, Ambiguous, Blob, HeadBodies, Read, StateReader,
+    StateRecords, Want, MAX_STATE_WORK,
 };
 
 fn state(state_id: i64, changes: Vec<EntityChange>) -> DeltaStateView<'static> {
@@ -1385,11 +1385,11 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
     });
 }
 
-/// The record names of the revisions of the boards below: a body, two
+/// The record names of the revisions of the boards below: two bodies, two
 /// custom attributes, and a face.
 fn named(revision: i64) -> Option<&'static str> {
     match revision {
-        1 | 11 => Some("body"),
+        1 | 5 | 11 | 15 => Some("body"),
         2 | 3 | 12 => Some("ATTRIB_CUSTOM-attrib"),
         4 | 14 => Some("face"),
         _ => None,
@@ -1404,7 +1404,7 @@ fn a_board_that_updates_a_body_and_rewrites_its_custom_attributes_changes_attrib
         EntityChange::Delete { old: 12 },
         EntityChange::Insert { new: 3 },
     ];
-    assert_eq!(attribute_changes(&changes, named), Some(vec![1]));
+    assert_eq!(attribute_changes(&changes, named), Some(vec![(11, 1)]));
 }
 
 #[test]
@@ -1464,4 +1464,43 @@ fn a_board_with_an_unnamed_revision_changes_no_body_attribute() {
         attribute_changes(&[EntityChange::Update { old: 11, new: 9 }], named),
         None
     );
+}
+
+/// The boards of an attribute state that updates the body of slot 1 and
+/// rewrites one of its custom attributes.
+const SEED_ATTRIBUTES: [EntityChange; 2] = [
+    EntityChange::Update { old: 11, new: 1 },
+    EntityChange::Update { old: 12, new: 2 },
+];
+
+#[test]
+fn an_attribute_state_of_a_body_that_the_item_does_not_insert_keeps_its_bodies() {
+    let item = [
+        EntityChange::Insert { new: 5 },
+        EntityChange::Insert { new: 3 },
+    ];
+    assert!(kept_bodies_attribute(&item, &SEED_ATTRIBUTES, named));
+    assert!(kept_bodies_attribute(&[], &SEED_ATTRIBUTES, named));
+}
+
+#[test]
+fn an_attribute_state_of_a_body_that_the_item_inserts_is_no_attribute_state_of_the_item() {
+    let by_slot = [EntityChange::Insert { new: 1 }];
+    assert!(!kept_bodies_attribute(&by_slot, &SEED_ATTRIBUTES, named));
+    let by_revision = [EntityChange::Insert { new: 11 }];
+    assert!(!kept_bodies_attribute(
+        &by_revision,
+        &SEED_ATTRIBUTES,
+        named
+    ));
+}
+
+#[test]
+fn a_tail_that_changes_more_than_attributes_is_no_attribute_state_of_the_item() {
+    let item = [EntityChange::Insert { new: 5 }];
+    let face = [
+        EntityChange::Update { old: 11, new: 1 },
+        EntityChange::Update { old: 14, new: 4 },
+    ];
+    assert!(!kept_bodies_attribute(&item, &face, named));
 }

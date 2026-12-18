@@ -11,10 +11,7 @@ use super::{bound, design, histories, walk, Stored};
 use crate::loss::F3dLossCode;
 
 /// The seed body selection of the patterns below.
-const SEEDS: &str = r#"{"kind": "bodies", "bodies": {"at": {"kind": "input"}, "picks": {"kind": "named", "value": [{"target": {"kind": "native", "value": {}}, "native": {"codec": "f3d", "value": {"kind": "integers", "value": [281]}}, "resolved": [{"kind": "body", "value": "f3d:brep:entity#1"}]}]}}}"#;
-
-/// The record-id prefix of the history of the patterns below.
-const SPACE: &str = "f3d:brep:";
+const SEEDS: &str = r#"{"kind": "bodies", "bodies": {"at": {"kind": "input"}, "picks": {"kind": "named", "value": [{"target": {"kind": "native", "value": {}}, "native": {"codec": "f3d", "value": {"kind": "integers", "value": [281]}}}]}}}"#;
 
 fn operation(text: &str) -> FeatureOperation {
     serde_json::from_str(text).expect("a feature operation")
@@ -101,19 +98,18 @@ fn an_attribute_tail_charges_no_assumed_tail() {
 }
 
 /// Whether the one state after state 4 of the history of states 2 to
-/// `head` is the attribute state of `operation`, where the boards of that
-/// state update the body records `updated`.
-fn tail_of(operation: Option<&FeatureOperation>, head: i64, updated: Option<Vec<i64>>) -> bool {
+/// `head` is the attribute state of `operation`, where the stored state
+/// gives `attribute` for state 4 and that state.
+fn tail_of(operation: Option<&FeatureOperation>, head: i64, attribute: bool) -> bool {
     let mut asked = false;
     let decided = attribute_tail(
         operation,
         &states(&(2..=head).collect::<Vec<_>>()),
         4,
-        SPACE,
-        |tail| {
+        |state, tail| {
             asked = true;
-            assert_eq!(tail, 5);
-            Ok(updated)
+            assert_eq!((state, tail), (4, 5));
+            Ok(attribute)
         },
     )
     .expect("no ceiling");
@@ -122,24 +118,15 @@ fn tail_of(operation: Option<&FeatureOperation>, head: i64, updated: Option<Vec<
 }
 
 #[test]
-fn the_attribute_state_of_a_seed_body_is_the_tail_of_its_pattern() {
+fn the_attribute_state_of_a_kept_body_is_the_tail_of_its_pattern() {
     for layout in [LINEAR, CIRCULAR, MIRROR] {
-        assert!(
-            tail_of(Some(&pattern(layout)), 5, Some(vec![1])),
-            "{layout}"
-        );
+        assert!(tail_of(Some(&pattern(layout)), 5, true), "{layout}");
     }
 }
 
 #[test]
-fn a_tail_that_updates_another_body_is_not_the_attribute_state_of_the_pattern() {
-    assert!(!tail_of(Some(&pattern(MIRROR)), 5, Some(vec![2])));
-    assert!(!tail_of(Some(&pattern(MIRROR)), 5, Some(vec![1, 2])));
-}
-
-#[test]
-fn a_tail_whose_boards_change_more_than_attributes_is_no_attribute_state() {
-    assert!(!tail_of(Some(&pattern(MIRROR)), 5, None));
+fn a_tail_that_the_stored_state_does_not_read_as_an_attribute_state_is_no_attribute_state() {
+    assert!(!tail_of(Some(&pattern(MIRROR)), 5, false));
 }
 
 #[test]
@@ -147,11 +134,16 @@ fn a_tail_after_another_item_is_no_attribute_state() {
     let split = operation(
         r#"{"kind": "native", "value": {"kind": "f3d:Split", "native_options": {}, "source_settings": {}}}"#,
     );
-    assert!(!tail_of(Some(&split), 5, Some(vec![1])));
-    assert!(!tail_of(None, 5, Some(vec![1])));
+    assert!(!tail_of(Some(&split), 5, true));
+    assert!(!tail_of(
+        Some(&pattern(r#"{"kind": "native", "value": "f3d:pattern"}"#)),
+        5,
+        true
+    ));
+    assert!(!tail_of(None, 5, true));
 }
 
 #[test]
 fn two_tails_after_a_pattern_are_no_attribute_state() {
-    assert!(!tail_of(Some(&pattern(MIRROR)), 6, Some(vec![1])));
+    assert!(!tail_of(Some(&pattern(MIRROR)), 6, true));
 }
