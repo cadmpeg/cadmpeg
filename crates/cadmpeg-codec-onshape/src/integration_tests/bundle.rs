@@ -841,7 +841,10 @@ fn standard_row(id: &str, size: &str, kind: &str) -> Value {
 }
 
 fn hole_kinds(model: &Model) -> usize {
-    design_kinds(model).iter().filter(|k| k.as_str() == "hole").count()
+    design_kinds(model)
+        .iter()
+        .filter(|k| k.as_str() == "hole")
+        .count()
 }
 
 #[test]
