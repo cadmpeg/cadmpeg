@@ -103,3 +103,72 @@ fn suffix_preserves_nonzero_unframed_data_as_a_stopped_record() {
     assert!(finish(&mut reader).is_err());
     assert_eq!(reader.p, 2);
 }
+
+#[test]
+fn catalogue_tail_flags_can_be_zero() {
+    for words in [[0, 0, u32::MAX], [0, 1, u32::MAX], [1, 0, u32::MAX]] {
+        assert_eq!(tail_from(words, [3; 8]).unwrap(), [3; 8], "{words:?}");
+    }
+}
+
+/// An instance list that opens with `word`, then its `keys` each with f64
+/// 0.022, then `zeros`.
+fn instance_list(word: u32, keys: &[u32], zeros: &[u8]) -> Vec<u8> {
+    let mut bytes = word.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&u32::try_from(keys.len()).unwrap().to_le_bytes());
+    for key in keys {
+        bytes.extend_from_slice(&key.to_le_bytes());
+        bytes.extend_from_slice(&0.022_f64.to_le_bytes());
+    }
+    bytes.extend_from_slice(zeros);
+    bytes
+}
+
+fn instances_from(bytes: &[u8]) -> (Res<Vec<V>>, usize) {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
+    let value = read_instances(&mut reader);
+    (value, reader.p)
+}
+
+#[test]
+fn a_flagged_instance_list_holds_u32_one_in_its_zero_bytes() {
+    let mut flagged = vec![0; 52];
+    flagged[4] = 1;
+    for (word, zeros) in [(0, vec![0; 52]), (2, vec![0; 52]), (2, flagged.clone())] {
+        let bytes = instance_list(word, &[9, 6, 3, 0], &zeros);
+        let (read, end) = instances_from(&bytes);
+        assert_eq!(read.map(|keys| keys.len()).ok(), Some(4), "{word}");
+        assert_eq!(end, bytes.len());
+    }
+    // Only the flagged list holds the u32 `1`, and only words `0` and `2` open a list.
+    assert!(instances_from(&instance_list(0, &[9], &flagged)).0.is_err());
+    assert!(instances_from(&instance_list(1, &[9], &[0; 52])).0.is_err());
+}
+
+fn pitch_end(bytes: &[u8]) -> usize {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
+    skip_pitch(&mut reader).unwrap();
+    reader.p
+}
+
+#[test]
+fn a_thread_pitch_and_u32_one_can_close_the_record() {
+    for lead in [0, 4, 8] {
+        let mut bytes = vec![0; lead];
+        bytes.extend_from_slice(&0.001_25_f64.to_le_bytes());
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 8]);
+        assert_eq!(pitch_end(&bytes), lead + 12, "{lead}");
+    }
+    // No pitch: a value of a metre or more, or no u32 `1` after it.
+    let mut long = 1.5_f64.to_le_bytes().to_vec();
+    long.extend_from_slice(&1_u32.to_le_bytes());
+    assert_eq!(pitch_end(&long), 0);
+    let mut unflagged = 0.001_25_f64.to_le_bytes().to_vec();
+    unflagged.extend_from_slice(&[0; 4]);
+    assert_eq!(pitch_end(&unflagged), 0);
+}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixed headers in a Hole Wizard catalogue record.
 
-use crate::carchive::reader::{bad, Reader, Res};
+use crate::carchive::reader::{bad, Reader, Res, V};
 use crate::layout::{hole_wizard_catalog_tail as tail, hole_wizard_data_header as header};
 
 const CATALOG_CELL_OFFSET: usize = tail::SENTINEL + std::mem::size_of::<u32>();
@@ -29,8 +29,10 @@ pub(super) fn read_header(reader: &mut Reader<'_>) -> Res<Header> {
 
 pub(super) fn read_catalog_tail(reader: &mut Reader<'_>) -> Res<[u8; CATALOG_CELL_LEN]> {
     let start = reader.p;
-    if reader.pu32(start + tail::FIRST_ONE)? != tail::FIRST_ONE_VALUE
-        || reader.pu32(start + tail::SECOND_ONE)? != tail::SECOND_ONE_VALUE
+    let first = reader.pu32(start + tail::FIRST_ONE)?;
+    let second = reader.pu32(start + tail::SECOND_ONE)?;
+    if !(first == 0 || first == tail::FIRST_ONE_VALUE)
+        || !(second == 0 || second == tail::SECOND_ONE_VALUE)
         || reader.pu32(start + tail::SENTINEL)? != tail::SENTINEL_VALUE
     {
         return Err(bad("hole catalogue tail"));
@@ -49,6 +51,65 @@ pub(super) fn finish(reader: &mut Reader<'_>) -> Res<()> {
             return Err(bad("hole suffix"));
         }
         reader.skip(1);
+    }
+    Ok(())
+}
+
+/// The words that open a Hole Wizard's instance list: `0`, or `2` for the
+/// flagged list.
+const LIST_WORDS: [u32; 2] = [0, LIST_FLAGGED];
+/// The word of the flagged instance list.
+const LIST_FLAGGED: u32 = 2;
+/// The most instances a Hole Wizard lists.
+const LIST_MAX: u32 = 4096;
+/// The zero bytes after a Hole Wizard's instance list.
+const LIST_ZEROS: usize = 52;
+/// The most zero bytes before a Hole Wizard's thread pitch.
+const PITCH_LEAD: usize = 8;
+/// A thread pitch is less than this many metres.
+const PITCH_MAX_M: f64 = 1.0;
+
+/// A Hole Wizard's instance list: a u32 word (`0`, or `2` for the flagged
+/// list), a u32 count, that many u32 keys each with an f64, and 52 zero
+/// bytes, which hold u32 `1` at +4 in the flagged list.
+pub(super) fn read_instances(reader: &mut Reader<'_>) -> Res<Vec<V>> {
+    let listed = reader.u32()?;
+    if !LIST_WORDS.contains(&listed) {
+        return Err(bad(format!("hole list word {listed}")));
+    }
+    let count = reader.u32()?;
+    if count > LIST_MAX {
+        return Err(bad("hole instance count"));
+    }
+    let mut instances = Vec::new();
+    for _ in 0..count {
+        let key = reader.u32()?;
+        let value = reader.f64()?;
+        instances.push(V::List(vec![V::from(key), V::from(value)]));
+    }
+    if listed == LIST_FLAGGED && reader.zeros(reader.p, 4) && reader.eq(reader.p + 4, &[1, 0, 0, 0])
+    {
+        reader.skip(8);
+        reader.expect_zeros(LIST_ZEROS - 8, "hole 52 zero after the flag")?;
+    } else {
+        reader.expect_zeros(LIST_ZEROS, "hole 52 zero")?;
+    }
+    Ok(instances)
+}
+
+/// Skips the thread pitch that can close a Hole Wizard record: up to eight
+/// zero bytes, the pitch in metres and u32 `1`.
+pub(super) fn skip_pitch(reader: &mut Reader<'_>) -> Res<()> {
+    if let Some(lead) = (0..=PITCH_LEAD).step_by(4).find(|&lead| {
+        reader.zeros(reader.p, lead)
+            && reader
+                .pf64(reader.p + lead)
+                .is_ok_and(|value| value > 0.0 && value < PITCH_MAX_M)
+            && reader.pu32(reader.p + lead + 8).is_ok_and(|word| word == 1)
+    }) {
+        reader.skip(lead);
+        reader.f64()?;
+        reader.u32()?;
     }
     Ok(())
 }
