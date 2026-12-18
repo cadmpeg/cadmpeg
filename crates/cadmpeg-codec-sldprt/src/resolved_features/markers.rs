@@ -29,17 +29,15 @@ use crate::design_read::nodes::{Node, Role};
 use crate::design_read::spatial_sketches::{
     SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry, SpatialSketchGeometryDefinition,
 };
-use crate::loss::SldprtLossCode;
 use crate::records::{
-    FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputOperandKind,
-    FeatureInputReference, FeatureInputRelationBinding, FeatureInputScalar, HistoryFeatures,
-    ListedCurveOverride, SketchInputEntity, SketchInputKind,
+    FeatureInputClass, FeatureInputLane, FeatureInputOperandKind, FeatureInputReference,
+    FeatureInputRelationBinding, FeatureInputScalar, ListedCurveOverride, SketchInputEntity,
+    SketchInputKind,
 };
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector;
 use std::collections::{BTreeMap, HashMap};
@@ -934,15 +932,7 @@ pub(crate) fn admit_sketch_input_entities(
             };
             let listed_curve = curve
                 .filter(|_| stored != kind)
-                .map(|curve| ListedCurveOverride {
-                    form: match curve {
-                        FramedCurve::Line => "line",
-                        FramedCurve::Circle => "circle",
-                        FramedCurve::Arc => "arc",
-                    },
-                    code,
-                    stored,
-                });
+                .map(|_| ListedCurveOverride { stored });
             let Ok(ordinal) = u32::try_from(ordinal) else {
                 return Err(CodecError::malformed(format_args!(
                     "SolidWorks feature-input lane {parent} has more than u32::MAX sketch markers"
@@ -970,48 +960,6 @@ pub(crate) fn admit_sketch_input_entities(
             entities.push(entity);
             Ok(entities)
         })
-}
-
-/// Names each constraint-owning relation code a list-curve reading replaced
-/// (DI-77), once for each marker of every lane, whichever projection path
-/// reads the marker's sketch.
-pub(crate) fn report_listed_curve_relation_drops(
-    lanes: &[FeatureInputLane],
-    histories: &[FeatureHistory],
-    losses: &mut Vec<LossNote>,
-) {
-    let features = HistoryFeatures::new(histories);
-    for (lane, marker) in lanes.iter().flat_map(|lane| {
-        lane.sketch_entities
-            .iter()
-            .map(move |marker| (lane, marker))
-    }) {
-        let Some(listed) = marker
-            .listed_curve
-            .filter(|listed| listed.stored.owns_constraint())
-        else {
-            continue;
-        };
-        let code_at = usize::try_from(marker.offset())
-            .map_or(crate::layout::sketch_record_head::KIND, |offset| {
-                kind_offset(&lane.native_payload, offset)
-            });
-        let owner = marker
-            .feature_ref
-            .as_deref()
-            .and_then(|feature| features.get(feature))
-            .map_or_else(String::new, |feature| {
-                format!(" of feature {}", feature.name)
-            });
-        losses.push(
-            SldprtLossCode::SketchListedCurveRelationDropped.note(format!(
-                "Sketch marker {}{owner} drops relation code {} at +{code_at} for a listed {} (DI-77)",
-                marker.id(),
-                listed.code,
-                listed.form
-            )),
-        );
-    }
 }
 
 #[cfg(test)]

@@ -515,15 +515,13 @@ impl Readings {
     }
 }
 
-/// A list-read curve record whose stored code is the horizontal relation,
+/// A list-read curve record whose +17 word reads as the horizontal relation,
 /// linked to `point`.
 fn listed_curve(id: &str, point: &str) -> crate::records::SketchInputEntity {
     let mut curve = marker(id, None);
     curve = curve.with_test_position(curve.ordinal(), 99);
     curve.reclassify(SketchInputKind::LineOrCircle);
     curve.listed_curve = Some(crate::records::ListedCurveOverride {
-        form: "line",
-        code: 4,
         stored: SketchInputKind::Relation(SketchRelationKind::Horizontal),
     });
     curve.links = crate::records::SketchInputLinks::new(

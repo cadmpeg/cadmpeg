@@ -3675,6 +3675,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             } else if let Some(bound_sketch) = &bound_sketch {
                 sketch_entities.retain(|entity| entity.sketch != *bound_sketch);
                 sketches.retain(|sketch| sketch.id != *bound_sketch);
+                forget_sketch_notes(losses, bound_sketch);
                 // The texts placed in the replaced sketch, from any lane,
                 // move to this one, anchored in its frame.
                 for text in texts.iter_mut().filter(|text| text.sketch == *bound_sketch) {
@@ -3857,6 +3858,12 @@ fn final_definition<'a>(
         .then(|| entity.native_ref.as_deref().and_then(&listed))
         .flatten()
         .map_or_else(|| entity.geometry.definition(), SketchGeometry::definition)
+}
+
+/// Removes the notes that name `sketch`, whose reading another reading of the
+/// same feature replaces.
+fn forget_sketch_notes(losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>, sketch: &SketchId) {
+    losses.retain(|loss| !loss.message.contains(sketch.as_str()));
 }
 
 /// Removes the losses charged from index `from` on that name `sketch`, a

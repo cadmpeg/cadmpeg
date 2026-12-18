@@ -124,6 +124,26 @@ fn compact_cycle_projection_keeps_a_crossing_profile_and_notes_it() {
     );
 }
 
+/// DI-112: a crossing charge names the sketch the document keeps. The reading
+/// that replaces a sketch clears the notes that name it, so a crossing loop of
+/// a replaced reading is not reported.
+#[test]
+fn a_replaced_sketch_takes_its_crossing_charge_with_it() {
+    let compact =
+        cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#compact:1:30").unwrap();
+    let marker =
+        cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#markers:1:30").unwrap();
+    let crossing = |sketch: &cadmpeg_ir::design::ids::SketchId| {
+        crate::loss::SldprtLossCode::SketchProfileCrossingKept.note(format!(
+            "Sketch {sketch} profile crosses itself and is kept"
+        ))
+    };
+    let mut losses = vec![crossing(&compact), crossing(&marker)];
+    super::forget_sketch_notes(&mut losses, &compact);
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].message.contains(marker.as_str()));
+}
+
 #[test]
 fn compact_cycle_projection_admits_a_simple_closed_trapezoid() {
     let (history, mut lane, feature) =
