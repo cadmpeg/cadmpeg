@@ -6,10 +6,13 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 
 use crate::bytes::take_reference;
 use crate::container::ContainerScan;
+use crate::layout::new_component_group_prefix_flagged as flagged;
 use crate::layout::{indexed_design_record_header, new_component_group_prefix};
+use crate::loss::F3dLossCode;
 use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 use crate::records::feature::assembly_features::{
     DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
@@ -30,16 +33,32 @@ fn supported(row: &SegmentTypeData, guid: &str, base: &str, version: u32) -> boo
         && row.module == DESIGN_MODULE_FUSION
 }
 
-fn step_reference(group: &[u8]) -> Option<u64> {
-    if !group
-        .get(indexed_design_record_header::LEN..new_component_group_prefix::STEP_REFERENCE)
+fn zeros(bytes: &[u8], range: std::ops::Range<usize>) -> bool {
+    bytes
+        .get(range)
         .is_some_and(|reserved| reserved.iter().all(|byte| *byte == 0))
+}
+
+/// The step of a plain group, or of a flagged group whose empty property block
+/// moves the reference four bytes on.
+fn step_reference(group: &[u8]) -> Option<u64> {
+    let header = indexed_design_record_header::LEN;
+    let (at, len) = if zeros(group, header..new_component_group_prefix::STEP_REFERENCE) {
+        (
+            new_component_group_prefix::STEP_REFERENCE,
+            new_component_group_prefix::LEN,
+        )
+    } else if zeros(group, header..flagged::EXTENSION_FLAG)
+        && group.get(flagged::EXTENSION_FLAG) == Some(&1)
+        && zeros(group, flagged::EXTENSION_FLAG + 1..flagged::STEP_REFERENCE)
     {
+        (flagged::STEP_REFERENCE, flagged::LEN)
+    } else {
         return None;
-    }
-    let mut at = new_component_group_prefix::STEP_REFERENCE;
+    };
+    let mut at = at;
     let (step, inline) = take_reference(group, &mut at)?.into_local()?;
-    (inline.is_none() && at == new_component_group_prefix::LEN).then_some(step)
+    (inline.is_none() && at == len).then_some(step)
 }
 
 /// Read the group and its step only when both primary records and their
@@ -47,8 +66,10 @@ fn step_reference(group: &[u8]) -> Option<u64> {
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<DesignNewComponent>, CodecError> {
     let mut out = Vec::new();
+    let mut flagged_steps = 0_usize;
     for entry in scan
         .entries
         .iter()
@@ -136,7 +157,7 @@ pub(crate) fn decode(
             let Some(group_index) = u32::try_from(entity).ok() else {
                 continue;
             };
-            let Some(relation) =
+            let Some((relation, flagged_step)) =
                 super::scopes::group_relation(ctx, step_bytes, group_index, GROUP_TYPE)?
             else {
                 continue;
@@ -185,8 +206,14 @@ pub(crate) fn decode(
                 continue;
             };
             ctx.charge_entities(1, "F3D new-component group")?;
+            flagged_steps += usize::from(flagged_step);
             out.push(record);
         }
+    }
+    if flagged_steps != 0 {
+        losses.push(F3dLossCode::HistoryNewComponentStepFlagAssumed.note(format!(
+            "{flagged_steps} new-component creation step(s) store the flagged relation form; the flag byte is not interpreted and the carrier reference names the component's occurrence."
+        )));
     }
     Ok(out)
 }
@@ -207,5 +234,23 @@ mod tests {
         assert_eq!(step_reference(&bytes), None);
         bytes[group::STEP_REFERENCE - 1] = 0;
         assert_eq!(step_reference(&bytes[..bytes.len() - 1]), None);
+    }
+
+    #[test]
+    fn a_flagged_group_reference_starts_four_bytes_on() {
+        use crate::layout::new_component_group_prefix_flagged as flagged;
+        let mut bytes = vec![0; flagged::LEN];
+        bytes[flagged::EXTENSION_FLAG] = 1;
+        bytes[flagged::STEP_REFERENCE] = 1;
+        bytes[flagged::STEP_REFERENCE + 1..flagged::STEP_REFERENCE + 9]
+            .copy_from_slice(&456_u64.to_le_bytes());
+        assert_eq!(step_reference(&bytes), Some(456));
+        bytes[flagged::STEP_REFERENCE - 1] = 1;
+        assert_eq!(step_reference(&bytes), None);
+        bytes[flagged::STEP_REFERENCE - 1] = 0;
+        bytes[flagged::EXTENSION_FLAG] = 2;
+        assert_eq!(step_reference(&bytes), None);
+        bytes[flagged::EXTENSION_FLAG] = 1;
+        assert_eq!(step_reference(&bytes[..flagged::LEN - 1]), None);
     }
 }

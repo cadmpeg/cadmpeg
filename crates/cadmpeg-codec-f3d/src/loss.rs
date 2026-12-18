@@ -629,6 +629,8 @@ pub(crate) enum F3dLossCode {
     HistoryTimelineGroupUnread,
     /// A timeline group that no timeline item names is stated as a folder nested in the folder of the group that contains its members.
     HistoryTimelineGroupNestingAssumed,
+    /// A new-component creation step stores a flag byte that this reader does not interpret; the occurrence its carrier reference names is the component's occurrence.
+    HistoryNewComponentStepFlagAssumed,
     /// The stored state after a timeline item has no evaluation.
     HistoryStateUnread,
     /// The stored states after the items of a timeline have no evaluations.
@@ -1806,6 +1808,7 @@ impl F3dLossCode {
             Self::HistoryRollbackBoundUnread => "history.rollback-bound-unread",
             Self::HistoryTimelineGroupUnread => "history.timeline-group-unread",
             Self::HistoryTimelineGroupNestingAssumed => "history.timeline-group-nesting-assumed",
+            Self::HistoryNewComponentStepFlagAssumed => "history.new-component-step-flag-assumed",
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStatesUnread => "history.states-unread",
             Self::HistoryStateBodyOmitted => "history.state-body-omitted",
@@ -2690,6 +2693,7 @@ impl F3dLossCode {
             | Self::HistoryRollbackBoundUnread
             | Self::HistoryTimelineGroupUnread
             | Self::HistoryTimelineGroupNestingAssumed
+            | Self::HistoryNewComponentStepFlagAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
@@ -3317,6 +3321,7 @@ impl F3dLossCode {
             | Self::HistoryRollbackBoundUnread
             | Self::HistoryTimelineGroupUnread
             | Self::HistoryTimelineGroupNestingAssumed
+            | Self::HistoryNewComponentStepFlagAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
@@ -4093,6 +4098,7 @@ mod tests {
                 "history.rollback-bound-unread",
                 "history.timeline-group-unread",
                 "history.timeline-group-nesting-assumed",
+                "history.new-component-step-flag-assumed",
                 "history.state-unread",
                 "history.states-unread",
                 "history.state-body-omitted",
