@@ -21578,6 +21578,7 @@ type = "u32"
 source = "spec"
 anchor = "the count of identity reps at +62"
 
+[[record]]
 name = "feature_object_block_tail_words"
 kind = "byte"
 section = "2.3"
