@@ -1260,6 +1260,7 @@ fn value_text(
 
 /// The decimal counts a displayed value tries before it falls back to the
 /// shortest decimal of its quotient.
+// resource-cap: MAX_DISPLAYED_DECIMALS = N
 const MAX_DISPLAYED_DECIMALS: usize = 15;
 
 /// The value in its display unit at the shortest decimal count that converts
@@ -1557,12 +1558,16 @@ fn base_unit(type_id: [u8; 16]) -> Option<(PmDcUnitDimension, BaseUnitScale)> {
     }
 }
 
+/// How near a metre magnitude must come to a display unit's size in metres to
+/// name that unit.
+const METRE_MAGNITUDE_TOLERANCE: f64 = 1e-9;
+
 /// The symbol and internal value of one displayed unit of a metre base-unit
 /// record, from the magnitude that states the unit in metres.
 fn metre_unit(magnitude: f64) -> Option<(&'static str, f64)> {
     [(0.001, "mm", 0.1), (0.01, "cm", 1.0), (1.0, "m", 100.0)]
         .into_iter()
-        .find(|(metres, _, _)| (magnitude / metres - 1.0).abs() < 1e-9)
+        .find(|(metres, _, _)| (magnitude / metres - 1.0).abs() < METRE_MAGNITUDE_TOLERANCE)
         .map(|(_, symbol, scale)| (symbol, scale))
 }
 

@@ -564,7 +564,7 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Need.** Save a body with a work-plane split of one selected face in each segment version. Change each Boolean separately with the face selection and plane held constant. Compare the selected face regions and result-body wrapper.
 
-### DE-48. `value_type` word of a numeric expression record
+### DE-49. `value_type` word of a numeric expression record
 
 **Question.** What does the `value_type:u16` word of a numeric expression record state?
 
