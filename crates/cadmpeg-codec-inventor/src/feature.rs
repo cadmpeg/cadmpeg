@@ -37,6 +37,7 @@ pub(crate) mod base;
 mod bend_part;
 pub(crate) mod body_selection;
 pub(crate) mod chamfer;
+pub(crate) mod circpat;
 pub(crate) mod coil;
 pub(crate) mod combine;
 pub(crate) mod delete_face;
@@ -152,6 +153,13 @@ pub(crate) const RECTANGULAR_PATTERN_FEATURE_TYPE: [u8; 16] = [
 pub(crate) const MIRROR_FEATURE_TYPE: [u8; 16] = [
     0xb5, 0xa9, 0xd9, 0xfa, 0xd2, 0x11, 0x05, 0x33, 0x60, 0x00, 0x2c, 0xab, 0x01, 0xf3, 0x1b, 0xb0,
 ];
+pub(crate) const CIRCULAR_PATTERN_FEATURE_TYPE: [u8; 16] = [
+    0x31, 0x71, 0x97, 0x06, 0xd2, 0x11, 0x32, 0x32, 0x60, 0x00, 0x2c, 0xab, 0x01, 0xf3, 0x1b, 0xb0,
+];
+/// Mode enumeration of a circular pattern, which its tail names.
+const CIRCULAR_PATTERN_MODE_TYPE: [u8; 16] = [
+    0x2e, 0xe6, 0x2b, 0x8b, 0xd2, 0x11, 0xdc, 0xdb, 0x60, 0x00, 0xa6, 0xab, 0xc8, 0x43, 0x3c, 0xb0,
+];
 pub(crate) const PROFILE_SELECTION_TYPE: [u8; 16] = [
     0x3b, 0x24, 0x77, 0xa4, 0xd1, 0x11, 0x8f, 0x96, 0x00, 0x08, 0x26, 0xbd, 0x06, 0x63, 0xdc, 0x09,
 ];
@@ -203,6 +211,9 @@ pub(crate) struct FeatureInventory {
     pub(crate) features: Vec<PmDcFeature>,
     pub(crate) pattern_features: Vec<PmDcPatternFeature>,
     pub(crate) pattern_operands: pattern::Operands,
+    /// The left-out copies that a circular pattern's suppression record lists,
+    /// by segment and record ordinal.
+    pub(crate) circular_suppressions: HashMap<(String, u32), Vec<[u32; 2]>>,
     pub(crate) terminators: Vec<PmDcFeatureTerminator>,
     pub(crate) properties: Vec<PmDcFeatureProperty>,
     pub(crate) sheet_metal_unfold_rules: Vec<sheet_metal::unfold::Rule>,
@@ -279,6 +290,13 @@ pub(crate) enum PmDcFeaturePropertyKind {
     WideEnumeration {
         type_value: u32,
         value: u32,
+    },
+    /// The mode enumeration of a circular pattern: the value and the u32
+    /// values that follow it.
+    CircularPatternMode {
+        type_value: i16,
+        value: u16,
+        values: Vec<u32>,
     },
     Boolean {
         name: String,
@@ -417,6 +435,7 @@ pub(crate) enum PmDcFeatureEnumFamily {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum PmDcPatternFamily {
     Rectangular,
+    Circular,
     Mirror,
 }
 
@@ -745,6 +764,10 @@ pub(crate) fn inventory(
             .records
             .iter()
             .any(|record| record.type_id == RECTANGULAR_PATTERN_FEATURE_TYPE);
+        let has_circular_pattern = table
+            .records
+            .iter()
+            .any(|record| record.type_id == CIRCULAR_PATTERN_FEATURE_TYPE);
         for record in &table.records {
             record_types
                 .entry(record.ordinal)
@@ -814,9 +837,13 @@ pub(crate) fn inventory(
                         "admit Inventor PmDc feature record",
                     )
                 }),
-                RECTANGULAR_PATTERN_FEATURE_TYPE | MIRROR_FEATURE_TYPE => {
+                RECTANGULAR_PATTERN_FEATURE_TYPE
+                | MIRROR_FEATURE_TYPE
+                | CIRCULAR_PATTERN_FEATURE_TYPE => {
                     let family = if record.type_id == RECTANGULAR_PATTERN_FEATURE_TYPE {
                         PmDcPatternFamily::Rectangular
+                    } else if record.type_id == CIRCULAR_PATTERN_FEATURE_TYPE {
+                        PmDcPatternFamily::Circular
                     } else {
                         PmDcPatternFamily::Mirror
                     };
@@ -951,6 +978,49 @@ pub(crate) fn inventory(
                 });
             }
         }
+        if has_circular_pattern {
+            let mut listed = HashSet::new();
+            for pattern in inventory.pattern_features.iter().filter(|pattern| {
+                pattern.identity.segment_token.as_str() == segment.pair.token.as_str()
+                    && pattern.family == PmDcPatternFamily::Circular
+            }) {
+                if let Some(ordinal) = pattern
+                    .property_slots
+                    .get(circpat::SUPPRESSION_SLOT)
+                    .and_then(|reference| reference.record_ordinal())
+                {
+                    listed.insert(ordinal);
+                }
+            }
+            for record in &table.records {
+                if !listed.contains(&record.ordinal) || record.type_id != pattern::SUPPRESSION_TYPE
+                {
+                    continue;
+                }
+                let pairs = circpat::read_suppression(ctx, record.payload, version).map(|pairs| {
+                    inventory.circular_suppressions.insert(
+                        (segment.pair.token.as_str().to_owned(), record.ordinal),
+                        pairs,
+                    );
+                });
+                if let Err(error) = pairs {
+                    if matches!(error, CodecError::ResourceLimit(_)) {
+                        return Err(error);
+                    }
+                    ctx.charge_entities(1, "admit Inventor PmDc feature issue")?;
+                    inventory.issues.push(RecordIssue {
+                        family: RecordIssueFamily::Feature {
+                            type_id: crate::record_identity::RecordTypeId::from_bytes(
+                                record.type_id,
+                            ),
+                        },
+                        segment_token: segment.pair.token.key().clone(),
+                        record_ordinal: record.ordinal,
+                        detail: crate::issue_detail(error)?,
+                    });
+                }
+            }
+        }
         if !has_rectangular_pattern {
             continue;
         }
@@ -1083,6 +1153,10 @@ fn parse_pattern_feature(
             let remaining = if version > 20 { 26 } else { 20 };
             pattern_slots(&mut cursor, remaining, &mut property_slots)?;
         }
+        PmDcPatternFamily::Circular => {
+            let slots = cursor.remaining() / 4;
+            pattern_slots(&mut cursor, slots, &mut property_slots)?;
+        }
         PmDcPatternFamily::Mirror => {
             pattern_slots(&mut cursor, 5, &mut property_slots)?;
             if version > 20 {
@@ -1190,6 +1264,7 @@ fn feature_property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
         TERMINATION_FLAG_TYPE => Some(parse_termination_flag),
         WORK_AXIS_TYPE => Some(parse_work_axis),
         WORK_POINT_TYPE => Some(parse_work_point),
+        CIRCULAR_PATTERN_MODE_TYPE => Some(parse_circular_pattern_mode),
         revolve::CONTROL_TYPE => Some(parse_auxiliary_enum),
         _ => sheet_metal::property_parser(type_id)
             .or_else(|| split::property_parser(type_id))
@@ -1257,6 +1332,33 @@ enum_parser!(parse_hole, Hole);
 enum_parser!(parse_fillet, Fillet);
 enum_parser!(parse_auxiliary_enum, Auxiliary);
 enum_parser!(parse_plate_side, PlateSide);
+
+/// A circular pattern's mode enumeration: an enumeration followed by up to
+/// three u32 values that the releases add.
+fn parse_circular_pattern_mode(
+    _: &DecodeContext<'_>,
+    source: View<'_>,
+    version: u8,
+) -> Result<PmDcFeaturePropertyPayload, CodecError> {
+    let mut cursor = Cursor::new(source);
+    let header = content_header(&mut cursor, version)?;
+    let type_value = cursor.i16("circular-pattern mode type value")?;
+    let value = cursor.u16("circular-pattern mode value")?;
+    let mut values = Vec::new();
+    for _ in 0..cursor.remaining() / 4 {
+        values.push(cursor.u32("circular-pattern mode extension value")?);
+    }
+    cursor.finish("circular-pattern mode")?;
+    Ok(property(
+        version,
+        header,
+        PmDcFeaturePropertyKind::CircularPatternMode {
+            type_value,
+            value,
+            values,
+        },
+    ))
+}
 
 fn parse_chamfer(
     _: &DecodeContext<'_>,
@@ -2867,6 +2969,13 @@ pub(crate) fn project(
             PmDcPatternFamily::Rectangular => {
                 pattern::project(ctx, pattern, &index, &inventory.pattern_operands, &history)
             }
+            PmDcPatternFamily::Circular => circpat::project(
+                ctx,
+                pattern,
+                &index,
+                &history,
+                &inventory.circular_suppressions,
+            ),
         }
         .transpose()?;
         match value {
@@ -5887,6 +5996,9 @@ pub(crate) mod tests {
             }
             PmDcPatternFamily::Rectangular => {
                 slots(&mut bytes, 0x8000_0040, if version > 20 { 26 } else { 20 });
+            }
+            PmDcPatternFamily::Circular => {
+                slots(&mut bytes, 0x8000_0040, 3);
             }
             PmDcPatternFamily::Mirror => {
                 slots(&mut bytes, 0x8000_0040, 5);

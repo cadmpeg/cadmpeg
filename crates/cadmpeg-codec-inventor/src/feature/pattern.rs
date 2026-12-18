@@ -25,7 +25,7 @@ use cadmpeg_ir::units::NonzeroVector3;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
-const SUPPRESSION_TYPE: [u8; 16] = [
+pub(super) const SUPPRESSION_TYPE: [u8; 16] = [
     0xbe, 0xf0, 0x6e, 0x8d, 0x35, 0x4c, 0xc7, 0xaa, 0xd7, 0xc8, 0x8d, 0xb7, 0xea, 0x9b, 0x0f, 0xfb,
 ];
 const SELECTION_CONTROL_TYPE: [u8; 16] = [

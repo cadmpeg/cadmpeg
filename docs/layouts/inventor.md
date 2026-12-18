@@ -1740,6 +1740,20 @@ Parsed by:
 | 0 | 4 | `first` | `u32` | little | spec | pairs of u32 coordinates |
 | 4 | 4 | `second` | `u32` | little | spec | pairs of u32 coordinates |
 
+## `pm_dc_circular_pattern_mode`
+
+Spec §13.6 · layout: byte offsets · size: 4 B
+
+Offsets are relative to the end of the versioned content header. From zero to three u32 values follow this record.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `type_value` | `i16` | little | spec | and from zero to three u32 values after offset 4 · value `3` |
+| 2 | 2 | `value` | `u16` | little | spec | and from zero to three u32 values after offset 4 |
+
 ## `pm_dc_sheet_metal_face_plate_body_v29`
 
 Spec §13 · layout: byte offsets · size: 28 B

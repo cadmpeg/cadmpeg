@@ -148,6 +148,18 @@ pub(crate) enum PatternLaw {
         origin: FinitePoint3,
         normal: NonzeroVector3,
     },
+    Circular {
+        origin: FinitePoint3,
+        direction: NonzeroVector3,
+        /// The angle the record states: the whole angle of the run, or the
+        /// step from one instance to the next when `step` is set.
+        angle: Angle,
+        count: u32,
+        step: bool,
+        /// The copies the pattern does not make, counted from zero along the
+        /// ring.
+        omitted: Vec<u32>,
+    },
 }
 
 /// A sweep path the record names.
@@ -664,6 +676,10 @@ impl Operation {
                 ..
             }
             | Self::MirrorBodies { .. } => "mirror",
+            Self::Pattern {
+                law: PatternLaw::Circular { .. },
+                ..
+            } => "circular_pattern",
             Self::Stitch { .. } => super::stitch::TAG,
             Self::Extrude { .. } => "extrude",
             Self::Coil { .. } => "helical_sweep",
