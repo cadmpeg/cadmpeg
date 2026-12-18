@@ -2182,35 +2182,23 @@ pub(crate) fn emit_topology(
     }
     for pending in pending_faces {
         let boundary_failed = if let Some(failure) = face_loop_failures.remove(&pending.xmt) {
-            let separate = match failure {
-                FaceLoopFailure::LoopChainCut { loop_xmt, .. } => {
-                    left_out.get(NodeKind::Loop, loop_xmt).is_some()
-                }
-                _ => false,
-            };
-            if !separate {
-                projection_issues.push(XtProjectIssue::FaceLoopUnresolved {
-                    stream: stream_index,
-                    face_xmt: pending.xmt,
-                    face: pending.id.clone(),
-                    failure,
-                });
-            }
+            projection_issues.push(XtProjectIssue::FaceLoopUnresolved {
+                stream: stream_index,
+                face_xmt: pending.xmt,
+                face: pending.id.clone(),
+                failure,
+            });
             true
         } else {
             false
         };
-        if let Some(cut @ FaceLoopFailure::LoopChainCut { loop_xmt, .. }) =
-            later_cuts.remove(&pending.xmt)
-        {
-            if left_out.get(NodeKind::Loop, loop_xmt).is_none() {
-                projection_issues.push(XtProjectIssue::FaceLoopUnresolved {
-                    stream: stream_index,
-                    face_xmt: pending.xmt,
-                    face: pending.id.clone(),
-                    failure: cut,
-                });
-            }
+        if let Some(cut @ FaceLoopFailure::LoopChainCut { .. }) = later_cuts.remove(&pending.xmt) {
+            projection_issues.push(XtProjectIssue::FaceLoopUnresolved {
+                stream: stream_index,
+                face_xmt: pending.xmt,
+                face: pending.id.clone(),
+                failure: cut,
+            });
         }
         let mut loops = face_loops.remove(&pending.id).unwrap_or_default();
         let face_node = graph.get(NodeKind::Face, pending.xmt);
@@ -2401,8 +2389,8 @@ pub(crate) fn emit_topology(
 }
 
 /// The LOOP a face's chain names that is missing, that names no FACE, or that
-/// another FACE owns. A `face` pointer of node `0` or of a record that is no
-/// FACE keeps the chain unresolved.
+/// another FACE owns. The null reference and node `0` both name no FACE. A
+/// pointer that names a record which is no FACE keeps the chain unresolved.
 fn chain_cut(graph: &Graph, face_xmt: u32, failure: FaceLoopFailure) -> Option<u32> {
     let FaceLoopFailure::InvalidLoopChain { loop_xmt } = failure else {
         return None;
@@ -2410,7 +2398,11 @@ fn chain_cut(graph: &Graph, face_xmt: u32, failure: FaceLoopFailure) -> Option<u
     let Some(node) = graph.get(NodeKind::Loop, loop_xmt) else {
         return Some(loop_xmt);
     };
-    let cuts = match node.loop_fields()?.face {
+    let owner = node
+        .loop_fields()?
+        .face
+        .filter(|owner| u32::from(*owner) > 1);
+    let cuts = match owner {
         None => true,
         Some(owner) => graph
             .get(NodeKind::Face, u32::from(owner))
