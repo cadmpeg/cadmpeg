@@ -81,6 +81,7 @@ pub(super) struct Out {
     /// The circular patterns whose stored copies contradict the axis that
     /// their objects state.
     contradicted_axes: Vec<FeatureId>,
+    placed_axes: Vec<FeatureId>,
     /// The scales whose center word `0` is read as the centroid.
     centroid_centers: Vec<FeatureId>,
     /// The scales whose center word `1` is read as the model origin.
@@ -175,6 +176,14 @@ impl Out {
             notes.push(SldprtLossCode::DesignPatternSeedsPartlyNamed.note(format!(
                 "{feature}: a copy face names a producer that no single earlier history record \
                  carries; the roster omits that entry (DI-41)"
+            )));
+        }
+        for feature in &self.placed_axes {
+            notes.push(SldprtLossCode::DesignPatternAxisFromCopies.note(format!(
+                "{feature}: the copies in the stored solid do not stand about the axis that the \
+                 objects of the circular pattern state; the axis keeps its reference and its \
+                 direction and runs through the centre about which the copies stand, and the \
+                 stored point and direction stay native options"
             )));
         }
         for feature in &self.contradicted_axes {

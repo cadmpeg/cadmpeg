@@ -398,9 +398,17 @@ impl Reader<'_> {
             .or_else(|| one(&operands.axes));
         let (axis, segment) = match axis {
             Some(stored) if self.copies_contradict(&stored) => {
-                self.out.contradicted_axes.push(self.feature.id.clone());
                 options.extend(stored_axis(&stored));
-                (None, None)
+                match self.copies_place(&stored) {
+                    Some(placed) => {
+                        self.out.placed_axes.push(self.feature.id.clone());
+                        (Some(placed), None)
+                    }
+                    None => {
+                        self.out.contradicted_axes.push(self.feature.id.clone());
+                        (None, None)
+                    }
+                }
             }
             axis => (axis, segment),
         };
@@ -485,6 +493,20 @@ impl Reader<'_> {
     /// Whether the stored copies of the pattern contradict `axis`
     /// ([`copies::contradicted`]). The copies of a part with a feature that
     /// moves bodies or faces do not test it.
+    /// The axis along the direction of `axis` about which the stored copies
+    /// of the pattern stand (`copies::placed_axis`).
+    fn copies_place(&self, axis: &AxisValue) -> Option<AxisValue> {
+        let source = self.record.source_value()?;
+        copies::placed_axis(
+            axis,
+            source,
+            self.context.names.wrapped(),
+            self.context.names.identities(),
+            self.context.faces,
+            self.context.surfaces,
+        )
+    }
+
     fn copies_contradict(&self, axis: &AxisValue) -> bool {
         let Some(source) = self.record.source_value() else {
             return false;
