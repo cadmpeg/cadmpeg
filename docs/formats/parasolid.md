@@ -1150,7 +1150,7 @@ or plain transmit stream and reference/status pairs in a Deltas stream. A
 later unrelated `5a` byte is not an instance of that declaration. Subsequent
 instances begin with the ordinary two-byte nodetype `0026`.
 
-`cache_fit_tolerance` belongs to a separately solved 3D curve cache. An intersection represented directly by its procedural construction has no cache-fit tolerance; its incident edge tolerance bounds support-chart completion and transfers to each derived pcurve fit contract.
+`cache_fit_tolerance` belongs to a separately solved 3D curve cache, and states the largest distance between that cache and the exact curve. An intersection represented directly by its procedural construction has no cache-fit tolerance; its incident edge tolerance bounds support-chart completion and transfers to each derived pcurve fit contract. A cache whose tolerance does not exceed the linear resolution `1e-8` m states the exact curve at that resolution.
 
 CHART_s, term-use, support-UV, and blend-bound XMT identities are unique within one physical stream. A duplicate identity rejects that auxiliary relation. A second chart record may supply native parameters and support-UV lanes only when its point count and model-space points agree with the geometric chart within the larger chordal tolerance. Unselected Deltas CHART_s records do not replace primary charts or supply auxiliary geometry inputs.
 
@@ -1486,7 +1486,8 @@ each section in `v`, from the contact on the first serialized support at
 `v = 0` to the contact on the second at `v = 1`. At each `t`, its rails are the two contacts of the
 section at that `t`. Where `∂u × ∂v` points toward the ball centre, the cache states a
 reversed normal, so that its oriented normal points away from the centre. Its fit
-tolerance covers its largest distance from the FACE vertices. A cache
+tolerance covers its largest distance from the FACE vertices, and a cache fitted
+at the linear resolution `1e-8` m states the solved surface at that resolution. A cache
 whose distance from a FACE vertex is more than a quarter of the radius lies on
 another branch of the ball. A blend whose support is another constant-radius
 blend solves after that support, and the solved cache of the support is its
