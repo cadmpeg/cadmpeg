@@ -100,6 +100,7 @@ impl Circles {
                 name: None,
                 visible: None,
                 frame: crate::design::test_support::sketch_frame(),
+                origin: None,
                 profiles,
                 native_ref: None,
             });

@@ -1275,14 +1275,16 @@ fn explicit_replay_pair_before_suffix(
     }
     let edges = arrays.pop()?;
     let geometry = arrays.pop()?;
+    // Array ends can pass the next opener (an id byte may itself be an opener),
+    // so opener order does not order the ranges: reject an inverted range.
     let pair_prefix = if let Some(preceding) = arrays.last() {
-        replay_array_separator(&row.body[preceding.2..geometry.0])
+        replay_array_separator(row.body.get(preceding.2..geometry.0)?)
     } else {
         geometry.0 > 0 && row.body[geometry.0 - 1] == psb::token::COMPOUND_CLOSE
     };
     pair_prefix.then_some(())?;
-    replay_array_separator(&row.body[geometry.2..edges.0]).then_some(())?;
-    replay_array_trailer(&row.body[edges.2..suffix]).then_some(())?;
+    replay_array_separator(row.body.get(geometry.2..edges.0)?).then_some(())?;
+    replay_array_trailer(row.body.get(edges.2..suffix)?).then_some(())?;
     Some(Ok((
         ReplayAffectedPair {
             geometry_ids: geometry.1,
