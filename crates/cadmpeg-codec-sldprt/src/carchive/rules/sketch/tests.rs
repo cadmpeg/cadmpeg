@@ -1303,6 +1303,8 @@ mod spatial_sketch;
 
 mod block_map;
 
+mod region_tail;
+
 mod named_edge_tail;
 
 mod external_names;
