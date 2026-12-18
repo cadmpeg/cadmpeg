@@ -465,6 +465,17 @@ fn walk<'d>(
     kinds: Vec<Kind>,
     stored: &[Stored],
 ) -> (Vec<Entry<'d>>, Vec<(usize, String)>) {
+    walk_deleting(design, kinds, &[], stored)
+}
+
+/// `walk`, where the item at position `n` deletes bodies of the history
+/// `deleted[n]`.
+fn walk_deleting<'d>(
+    design: &'d Design,
+    kinds: Vec<Kind>,
+    deleted: &[Option<usize>],
+    stored: &[Stored],
+) -> (Vec<Entry<'d>>, Vec<(usize, String)>) {
     let mut entries = design
         .scope
         .members
@@ -492,6 +503,7 @@ fn walk<'d>(
                 moves: role.moves(&kind),
                 role,
                 current: false,
+                deleted_in: deleted.get(position).copied().flatten(),
                 kind,
             }
         })
@@ -1474,7 +1486,7 @@ fn the_states_a_history_stores_above_its_last_item_put_the_current_position_at_t
             .collect::<Vec<_>>(),
         [2, 1, 0]
     );
-    assert_eq!(planned[0].targets, [Some(2), Some(5)]);
+    assert_eq!(planned[0].targets, [Some(3), Some(5)]);
 }
 
 #[test]
@@ -1828,10 +1840,7 @@ fn the_walk_of_each_history_starts_at_the_state_after_its_last_item() {
             Ok(read(
                 5,
                 in_x(5.0),
-                vec![
-                    (want(4, &[]), Ok(records(in_x(4.0)))),
-                    (want(3, &[]), Ok(records(in_x(3.0)))),
-                ],
+                vec![(want(3, &[]), Ok(records(in_x(3.0))))],
             )),
             Ok(read(
                 4,
@@ -1850,10 +1859,7 @@ fn the_walk_of_each_history_starts_at_the_state_after_its_last_item() {
         [&c.of, &b.of, &a.of],
         [&after("c"), &after("b"), &after("a")]
     );
-    assert_eq!(
-        content(c).1.records.points,
-        [point("x", 4.0), point("y", 2.0)]
-    );
+    assert_eq!(content(c).1.records.points, [point("y", 2.0)]);
     assert_eq!(content(b).1.records.points, [point("x", 3.0)]);
     assert!(content(a).1.records.points.is_empty());
     assert_eq!(content(a).1.removed, [RecordRef::Point(point("y", 0.0).id)]);

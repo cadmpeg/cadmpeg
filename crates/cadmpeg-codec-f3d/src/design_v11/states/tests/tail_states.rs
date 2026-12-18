@@ -3,9 +3,10 @@ use super::*;
 #[test]
 fn the_one_body_removal_that_stores_no_state_id_after_the_last_item_of_a_history_takes_its_head() {
     let design = design(&["a", "b", "remove"], "remove", Vec::new());
-    let (entries, inferred) = walk(
+    let (entries, inferred) = walk_deleting(
         &design,
         vec![bound(0, 3, Some(2)), bound(1, 4, Some(3)), Kind::NoState],
+        &[None, None, Some(1)],
         &[
             Stored {
                 name: "BREP.x",
@@ -25,6 +26,27 @@ fn the_one_body_removal_that_stores_no_state_id_after_the_last_item_of_a_history
         why.contains("a scope tail that stores no state id") && why.contains("is the head"),
         "{why}"
     );
+}
+
+#[test]
+fn a_body_removal_binds_only_to_the_history_of_its_deleted_bodies() {
+    let design = design(&["a", "b", "remove"], "remove", Vec::new());
+    let stored = [
+        Stored {
+            name: "BREP.x",
+            states: &[2, 3, 4],
+        },
+        Stored {
+            name: "BREP.y",
+            states: &[3, 4, 5],
+        },
+    ];
+    let kinds = || vec![bound(0, 3, Some(2)), bound(1, 4, Some(3)), Kind::NoState];
+    let (entries, _) = walk_deleting(&design, kinds(), &[None, None, Some(0)], &stored);
+    assert_eq!(entries[2].kind, bound(0, 4, Some(3)));
+    let (entries, inferred) = walk_deleting(&design, kinds(), &[None, None, None], &stored);
+    assert_eq!(entries[2].kind, Kind::NoState);
+    assert!(inferred.is_empty());
 }
 
 #[test]

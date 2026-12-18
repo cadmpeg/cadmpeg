@@ -457,6 +457,9 @@ struct Entry<'a> {
     /// The state after the item is the current state: it is at or after the
     /// current position.
     current: bool,
+    /// The history whose bodies the item deletes, where its parameter scope
+    /// binds one and the item stores no state id.
+    deleted_in: Option<usize>,
     kind: Kind,
 }
 
@@ -638,8 +641,8 @@ fn resolve(
         let entry = &entries[index];
         let shared = match &entry.kind {
             Kind::NoState if entry.deletes() && !entry.stateless => {
-                for found in &mut tailless {
-                    found.push(index);
+                if let Some(history) = entry.deleted_in {
+                    tailless[history].push(index);
                 }
                 None
             }
@@ -783,10 +786,15 @@ fn resolve(
 /// earlier item's state. It stops where the state before the later item is
 /// below the earlier item's state, or is none.
 fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
+    let assumed = assumed_tails(entries, heads);
     let mut at = last_items(entries, heads)
         .into_iter()
         .zip(heads)
-        .map(|(last, head)| last.map(|(state, _)| state).or(*head))
+        .zip(&assumed)
+        .map(|((last, head), assumed)| match assumed {
+            Some(_) => *head,
+            None => last.map(|(state, _)| state).or(*head),
+        })
         .collect::<Vec<_>>();
     let mut set = vec![0_usize; heads.len()];
     let mut later = vec![None::<&FeatureId>; heads.len()];
@@ -817,7 +825,7 @@ fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
             }
             at[history] = Some(state);
         }
-        if at[history] != Some(state) {
+        if at[history] != Some(state) && assumed[history] != Some(index) {
             let reason = format!(
                 "feature {} stores state {state} of {}, and the items after it leave that history at {}",
                 entry.feature,
@@ -1187,6 +1195,37 @@ fn poses_assumed(
     )))
 }
 
+/// Whether an item after `entries[last]` that changes a state lies unplaced.
+fn open_after(entries: &[Entry<'_>], last: usize) -> bool {
+    entries[last + 1..].iter().any(|entry| {
+        !entry.stateless
+            && matches!(
+                entry.kind,
+                Kind::NoState | Kind::Tailless | Kind::Unresolved(_) | Kind::Ambiguous { .. }
+            )
+    })
+}
+
+/// The index in `entries` of the last item of each history whose head `heads`
+/// is above its state, where no later item that changes a state lies
+/// unplaced: no timeline item can hold the states above, so the head is the
+/// state after that item.
+fn assumed_tails(entries: &[Entry<'_>], heads: &[Option<i64>]) -> Vec<Option<usize>> {
+    let mut last = vec![None::<(usize, i64)>; heads.len()];
+    for (index, entry) in entries.iter().enumerate() {
+        if let Kind::Bound { history, state, .. } = entry.kind {
+            last[history] = Some((index, state));
+        }
+    }
+    last.into_iter()
+        .zip(heads)
+        .map(|(last, head)| {
+            let (index, state) = last?;
+            (head.is_some_and(|head| head > state) && !open_after(entries, index)).then_some(index)
+        })
+        .collect()
+}
+
 /// The loss of the states that each of `histories` stores after the state
 /// of its last item in `entries`, which the walk takes the current state to
 /// hold, with the index of the history. Where no later item that changes a
@@ -1215,17 +1254,7 @@ fn tails_assumed(
                 return None;
             }
             let last_at = entries.iter().position(|entry| entry.feature == feature)?;
-            let open = entries[last_at + 1..].iter().any(|entry| {
-                !entry.stateless
-                    && matches!(
-                        entry.kind,
-                        Kind::NoState
-                            | Kind::Tailless
-                            | Kind::Unresolved(_)
-                            | Kind::Ambiguous { .. }
-                    )
-            });
-            if !open && held(index) {
+            if !open_after(entries, last_at) && held(index) {
                 return None;
             }
             Some(F3dLossCode::HistoryStateTailAssumed.note(format!(
@@ -1727,6 +1756,9 @@ impl<'r> Reader<'r, '_> {
         };
         let (stateless, role) = eligibility(self.ir, feature, configuration)?;
         let tail = self.tails.get(&(stream.as_str(), *record)).copied();
+        let deleted_in = tail
+            .filter(|tail| role == Role::Delete && tail.state.is_none())
+            .and_then(|tail| scope_history(histories, &tail, 0..histories.len()));
         let kind = match tail.map(|tail| (tail, tail.state)) {
             _ if document_prefix(stream) != history_prefix(self.scope.definition.as_str()) => {
                 Kind::Unresolved("its timeline item lies in another document".to_owned())
@@ -1750,6 +1782,7 @@ impl<'r> Reader<'r, '_> {
             moves: role.moves(&kind),
             role,
             current: false,
+            deleted_in,
             kind,
         }))
     }
@@ -2729,6 +2762,30 @@ fn same_bytes(retained: &RetainedSourceRecord, unknown: &UnknownRecord) -> bool 
 
 /// Where the state `state` after the item with scope tail `tail` lies among
 /// `histories`.
+/// The one of `candidates` that the parameter scope of `tail` binds.
+fn scope_history(
+    histories: &[History<'_>],
+    tail: &Tail<'_>,
+    candidates: impl Iterator<Item = usize> + Clone,
+) -> Option<usize> {
+    let source = tail.history.and_then(historical_brep_source)?;
+    candidates
+        .clone()
+        .find(|index| histories[*index].name.strip_prefix("BREP.") == Some(source))
+        .or_else(|| {
+            let mut matching = candidates.filter(|index| {
+                histories[*index]
+                    .name
+                    .strip_prefix("BREP.")
+                    .is_some_and(|name| {
+                        crate::ids::encoded_identity_key_component_matches(source, name)
+                    })
+            });
+            let first = matching.next()?;
+            matching.next().is_none().then_some(first)
+        })
+}
+
 fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
     let stored = histories
         .iter()
@@ -2739,27 +2796,7 @@ fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
     let history = match stored.as_slice() {
         [] => return Kind::Unresolved(format!("the file stores no state {state}")),
         [one] => Some(*one),
-        _ => tail
-            .history
-            .and_then(historical_brep_source)
-            .and_then(|source| {
-                stored
-                    .iter()
-                    .copied()
-                    .find(|index| histories[*index].name.strip_prefix("BREP.") == Some(source))
-                    .or_else(|| {
-                        let mut matching = stored.iter().copied().filter(|index| {
-                            histories[*index]
-                                .name
-                                .strip_prefix("BREP.")
-                                .is_some_and(|name| {
-                                    crate::ids::encoded_identity_key_component_matches(source, name)
-                                })
-                        });
-                        let first = matching.next()?;
-                        matching.next().is_none().then_some(first)
-                    })
-            }),
+        _ => scope_history(histories, tail, stored.iter().copied()),
     };
     let Some(history) = history else {
         return Kind::Ambiguous {
