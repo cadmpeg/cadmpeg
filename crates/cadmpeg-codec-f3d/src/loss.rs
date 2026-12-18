@@ -71,6 +71,9 @@ pub(crate) enum F3dLossCode {
     /// The registered `AssetSettings` record names no unit system whose
     /// display length unit the decoder reads, and record 0 supplies it.
     SettingsLengthUnitRecordZeroAssumed,
+    /// The preset unit-system record that record 0 names does not hold ten
+    /// zero bytes after its header, and its key supplies the unit.
+    SettingsLengthUnitPrefixAssumed,
     ContourInlineThicknessAssumed,
     ContourDistanceDatabaseUnitAssumed,
     ContourCachedOwnerDistanceAssumed,
@@ -1455,6 +1458,7 @@ impl F3dLossCode {
             }
             Self::SettingsLengthUnitCustomAssumed => "settings.length-unit-custom-assumed",
             Self::SettingsLengthUnitRecordZeroAssumed => "settings.length-unit-record-zero-assumed",
+            Self::SettingsLengthUnitPrefixAssumed => "settings.length-unit-prefix-assumed",
             Self::ContourInlineThicknessAssumed => "feature.contour-inline-thickness-assumed",
             Self::ContourDistanceDatabaseUnitAssumed => {
                 "feature.contour-distance-database-unit-assumed"
@@ -2432,6 +2436,7 @@ impl F3dLossCode {
             | Self::UnfoldSettingsRuleReferenceAssumed => Severity::Warning,
             Self::SettingsLengthUnitCustomAssumed => Severity::Warning,
             Self::SettingsLengthUnitRecordZeroAssumed => Severity::Warning,
+            Self::SettingsLengthUnitPrefixAssumed => Severity::Warning,
             Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => Severity::Info,
             Self::ScopeOutputOwnerMismatch | Self::ScopeSketchOwnerMismatch => Severity::Warning,
             Self::WriterAppearancePropertiesOmitted => Severity::Warning,
@@ -3110,6 +3115,7 @@ impl F3dLossCode {
             | Self::UnfoldSettingsRuleReferenceAssumed => LossTaxonomy::FeatureHistoryRetained,
             Self::SettingsLengthUnitCustomAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SettingsLengthUnitRecordZeroAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::SettingsLengthUnitPrefixAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => {
                 LossTaxonomy::FeatureHistoryRetained
             }
@@ -3868,6 +3874,7 @@ mod tests {
                 "feature.contour-material-scalar-factor-assumed",
                 "settings.length-unit-custom-assumed",
                 "settings.length-unit-record-zero-assumed",
+                "settings.length-unit-prefix-assumed",
                 "feature.contour-inline-thickness-assumed",
                 "feature.contour-distance-database-unit-assumed",
                 "feature.contour-cached-owner-distance-assumed",
