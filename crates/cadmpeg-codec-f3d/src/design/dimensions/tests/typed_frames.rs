@@ -1,21 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::num::NonZeroU32;
-
-use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 
 use super::project_dimension_constraints;
 use crate::design::dimensions::DimensionConstraintInputs;
+use crate::design::sketches::SketchConstraint;
 use crate::design::sketches::{SketchConstraintDefinition, SketchEntity, SketchGeometry};
-use crate::layout::dimension_annotation_absent_metadata as absent_metadata;
+use crate::design::test_support::{annotation_frame, AnnotationFrameSpec};
 use crate::record_ids::neutral_sketch_id;
-use crate::records::dimensions::{
-    DesignDimensionAnnotationFrame, DesignDimensionAnnotationFrameDraft,
-    DesignDimensionAnnotationOperand,
-};
+use crate::records::dimensions::DesignDimensionAnnotationFrame;
 use crate::records::identity::Located;
 use crate::records::parameters::{
     DesignParameter, DesignParameterCompanion, DesignParameterDiscriminator, DesignParameterDraft,
@@ -36,8 +31,8 @@ const OWNER: u32 = 21;
 const COMPANION: u32 = 22;
 const CONTAINER: u32 = 30;
 const POINT: u32 = 40;
-/// The length of a typed local reference.
-const TYPED_REFERENCE: u64 = 51;
+/// A companion with no parameter.
+const OTHER_COMPANION: u32 = 99;
 
 fn class_tag(tag: &str) -> DesignClassTag {
     DesignClassTag::try_from(tag.to_owned()).unwrap()
@@ -145,100 +140,115 @@ fn point() -> SketchPoint {
     .unwrap()
 }
 
-/// A typed-reference diameter frame in the payload of companion `CONTAINER`
-/// that names the point `POINT`, which no diameter measures.
-fn typed_frame() -> DesignDimensionAnnotationFrame {
-    let base = 100;
-    let operand = |ordinal: u64| base + 24 + ordinal * (TYPED_REFERENCE + 4);
-    let annotation_byte_offset = operand(2) + u64_from_index(absent_metadata::LEN);
-    let governing_owner_reference_offset = annotation_byte_offset + 2 + 1;
-    let draft = DesignDimensionAnnotationFrameDraft {
-        id: format!("{STREAM}:design-dimension-annotation-frame#{base}"),
-        companion_record_index: Some(CONTAINER),
-        governing_companion_record_index: COMPANION,
-        byte_offset: base,
-        class_tag: class_tag("263"),
-        record_index: 3,
-        frame_length: 400,
-        operands: [None, NonZeroU32::new(POINT)]
-            .into_iter()
-            .zip(0..)
-            .map(
-                |(geometry_record_index, ordinal)| DesignDimensionAnnotationOperand {
-                    geometry_record_index,
-                    geometry_reference_offset: operand(ordinal) + 1,
-                    role: 1,
-                    role_offset: operand(ordinal) + TYPED_REFERENCE,
-                },
-            )
-            .collect(),
-        entity_genesis: None,
-        metadata_absent: true,
-        annotation_bytes: vec![7, 8],
-        annotation_byte_offset,
-        governing_owner_record_index: OWNER,
-        governing_owner_reference_offset,
-        return_members: vec![Located {
-            value: NonZeroU32::new(POINT).unwrap(),
-            offset: governing_owner_reference_offset + TYPED_REFERENCE + 4,
-        }],
-        paired_class_tag: class_tag("259"),
-        paired_byte_offset: base + 400,
-        owner_reference: SKETCH_ENTITY,
-        owner_reference_offset: base + 420,
-    };
-    DesignDimensionAnnotationFrame::try_new_typed(draft, 0).unwrap()
+/// The diameter frame in the payload of companion `container` that governs
+/// `governed` and names the point `POINT`, which no diameter measures.
+fn frame(typed: bool, container: u32, governed: u32) -> DesignDimensionAnnotationFrame {
+    annotation_frame(&AnnotationFrameSpec {
+        stream: STREAM,
+        typed,
+        container,
+        governed_companion: governed,
+        governing_owner: OWNER,
+        sketch: SKETCH_ENTITY,
+        member: POINT,
+    })
 }
 
-#[test]
-fn a_typed_frame_without_an_exact_definition_keeps_the_companion_relation() {
-    let placement = placement();
-    let parameter = parameter();
-    let owner = owner();
-    let companion = companion();
-    let points = [point()];
-    let sketch = neutral_sketch_id(&placement);
-    let circle = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#circle").unwrap(),
-        sketch.clone(),
-        SketchGeometry::circle(Point2::new(3.0, 0.0), Length::new(5.0).unwrap()).unwrap(),
-    );
-    let entities = [
-        SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#point").unwrap(),
-            sketch,
-            SketchGeometry::point(points[0].coordinates()).unwrap(),
-        )
-        .with_native_ref(Some(points[0].id.clone())),
-        circle.clone(),
-    ];
-    let frames = [typed_frame()];
-    let project = |annotation_frames: &[DesignDimensionAnnotationFrame]| {
+/// The dimension `d2`, the point `POINT`, and a circle of radius `radius` mm
+/// in one sketch.
+struct Sketch {
+    placement: DesignSketchPlacement,
+    parameter: DesignParameter,
+    owner: DesignParameterOwner,
+    companion: DesignParameterCompanion,
+    points: [SketchPoint; 1],
+    circle: SketchEntity,
+    entities: Vec<SketchEntity>,
+}
+
+impl Sketch {
+    fn new(radius: f64) -> Self {
+        let placement = placement();
+        let points = [point()];
+        let sketch = neutral_sketch_id(&placement);
+        let circle = SketchEntity::new(
+            SketchEntityId::mint("synthetic:test:id#circle").unwrap(),
+            sketch.clone(),
+            SketchGeometry::circle(Point2::new(3.0, 0.0), Length::new(radius).unwrap()).unwrap(),
+        );
+        let entities = vec![
+            SketchEntity::new(
+                SketchEntityId::mint("synthetic:test:id#point").unwrap(),
+                sketch,
+                SketchGeometry::point(points[0].coordinates()).unwrap(),
+            )
+            .with_native_ref(Some(points[0].id.clone())),
+            circle.clone(),
+        ];
+        Self {
+            placement,
+            parameter: parameter(),
+            owner: owner(),
+            companion: companion(),
+            points,
+            circle,
+            entities,
+        }
+    }
+
+    fn project(
+        &self,
+        annotation_frames: &[DesignDimensionAnnotationFrame],
+    ) -> Vec<SketchConstraint> {
         project_dimension_constraints(
             &DimensionConstraintInputs {
-                placements: std::slice::from_ref(&placement),
-                parameters: std::slice::from_ref(&parameter),
-                owners: std::slice::from_ref(&owner),
+                placements: std::slice::from_ref(&self.placement),
+                parameters: std::slice::from_ref(&self.parameter),
+                owners: std::slice::from_ref(&self.owner),
                 pairs: &[],
                 groups: &[],
                 annotation_frames,
                 null_pairs: &[],
-                companions: std::slice::from_ref(&companion),
+                companions: std::slice::from_ref(&self.companion),
                 recipe_records: &[],
-                points: &points,
+                points: &self.points,
                 curves: &[],
-                entities: &entities,
+                entities: &self.entities,
             },
             &[],
         )
-    };
-    let main = project(&[]);
-    let [constraint] = main.as_slice() else {
-        panic!("one companion relation: {main:?}");
+    }
+}
+
+#[test]
+fn a_typed_frame_without_an_exact_definition_keeps_the_companion_relation() {
+    let sketch = Sketch::new(5.0);
+    let unread = sketch.project(&[]);
+    let [constraint] = unread.as_slice() else {
+        panic!("one companion relation: {unread:?}");
     };
     assert!(matches!(
         &constraint.definition,
-        SketchConstraintDefinition::Diameter { entity, .. } if entity == circle.id()
+        SketchConstraintDefinition::Diameter { entity, .. } if entity == sketch.circle.id()
     ));
-    assert_eq!(project(&frames), main);
+    assert_eq!(sketch.project(&[frame(true, CONTAINER, COMPANION)]), unread);
+}
+
+#[test]
+fn a_typed_frame_without_an_exact_definition_projects_as_an_unread_frame() {
+    let sketch = Sketch::new(6.0);
+    assert_eq!(
+        sketch.project(&[frame(true, CONTAINER, COMPANION)]),
+        sketch.project(&[])
+    );
+}
+
+#[test]
+fn a_typed_frame_without_an_exact_definition_keeps_a_container_only_companion() {
+    let sketch = Sketch::new(5.0);
+    let container = frame(false, COMPANION, OTHER_COMPANION);
+    assert_eq!(
+        sketch.project(&[container.clone(), frame(true, CONTAINER, COMPANION)]),
+        sketch.project(&[container])
+    );
 }

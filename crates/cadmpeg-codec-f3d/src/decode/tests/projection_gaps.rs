@@ -1022,6 +1022,58 @@ fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
         0
     );
 
+    let framed = |typed: bool| {
+        let mut framed = native.clone();
+        framed.design_dimension_annotation_frames.push(
+            crate::design::test_support::annotation_frame(
+                &crate::design::test_support::AnnotationFrameSpec {
+                    stream,
+                    typed,
+                    container: 99,
+                    governed_companion: 30,
+                    governing_owner: 29,
+                    sketch: 1,
+                    member: 40,
+                },
+            ),
+        );
+        framed
+    };
+    let count = |native: &F3dNative, sketches: &Sketches| {
+        unresolved_dimension_companion_count(
+            &DimensionCompanionSources::from_native(native),
+            sketches,
+        )
+    };
+    assert_eq!(count(&framed(false), &sketches), 0);
+    let typed = framed(true);
+    assert_eq!(count(&typed, &sketches), 1);
+    sketches
+        .constraints
+        .push(crate::design::sketches::SketchConstraint {
+            id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
+                "f3d:model:sketch-constraint#annotation",
+            )
+            .unwrap(),
+            sketch: cadmpeg_ir::design::ids::SketchId::mint("f3d:model:sketch#1").unwrap(),
+            definition: crate::design::sketches::SketchConstraintDefinition::Distance {
+                entities: ["first", "second"]
+                    .map(|name| {
+                        cadmpeg_ir::design::ids::SketchEntityId::mint(format!(
+                            "f3d:model:sketch-entity#{name}"
+                        ))
+                        .unwrap()
+                    })
+                    .to_vec(),
+                parameter: cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#1")
+                    .unwrap(),
+            },
+            driving: None,
+            native_ref: Some(typed.design_dimension_annotation_frames[0].id.clone()),
+        });
+    assert_eq!(count(&typed, &sketches), 0);
+    sketches.constraints.clear();
+
     native.design_dimension_locus_pairs = vec![DesignDimensionLocusPair::try_new(
         crate::records::dimensions::DesignDimensionLocusPairDraft {
             id: format!("{stream}:design-dimension-locus-pair#278"),

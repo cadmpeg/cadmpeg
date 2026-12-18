@@ -235,8 +235,44 @@ pub(crate) fn project_dimension_constraints(
     linear_tolerance: f64,
 ) -> Vec<crate::design::sketches::SketchConstraint> {
     let constraints =
-        project_all_dimension_constraints(inputs, presentation_frames, linear_tolerance);
+        project_read_dimension_constraints(inputs, presentation_frames, linear_tolerance);
     retain_planar_dimension_constraints(inputs.placements, spatial_sketches, constraints)
+}
+
+/// Project the dimension constraints of `inputs`. A typed-reference frame
+/// that yields no constraint is left out, so that its dimension projects as
+/// in a document whose typed frames are not read.
+fn project_read_dimension_constraints(
+    inputs: &DimensionConstraintInputs<'_>,
+    presentation_frames: &[crate::records::dimensions::DesignDimensionPresentationFrame],
+    linear_tolerance: f64,
+) -> Vec<crate::design::sketches::SketchConstraint> {
+    let constraints =
+        project_all_dimension_constraints(inputs, presentation_frames, linear_tolerance);
+    let projected = constraints
+        .iter()
+        .filter_map(|constraint| constraint.native_ref.as_deref())
+        .collect::<HashSet<_>>();
+    let read = |frame: &&DesignDimensionAnnotationFrame| {
+        frame.typed_paired_flag().is_none() || projected.contains(frame.id.as_str())
+    };
+    if inputs.annotation_frames.iter().all(|frame| read(&frame)) {
+        return constraints;
+    }
+    let annotation_frames = inputs
+        .annotation_frames
+        .iter()
+        .filter(read)
+        .cloned()
+        .collect::<Vec<_>>();
+    project_all_dimension_constraints(
+        &DimensionConstraintInputs {
+            annotation_frames: &annotation_frames,
+            ..*inputs
+        },
+        presentation_frames,
+        linear_tolerance,
+    )
 }
 
 fn retain_planar_dimension_constraints(
@@ -2767,7 +2803,7 @@ pub(crate) fn project_spatial_dimension_constraints(
             parameter,
         );
     }
-    let source_constraints = project_all_dimension_constraints(inputs, &[], linear_tolerance);
+    let source_constraints = project_read_dimension_constraints(inputs, &[], linear_tolerance);
     let mut parameter_constraint_counts = HashMap::new();
     for parameter in source_constraints
         .iter()
