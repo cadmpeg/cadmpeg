@@ -53,6 +53,7 @@ pub(crate) fn combine_deletes_solid(
 pub(crate) struct SourceOutputs {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) placements: Vec<Option<PlacedState>>,
+    pub(crate) intervals: Vec<Vec<PlacedState>>,
     pub(crate) bodies: HashMap<String, Vec<cadmpeg_ir::ids::BodyId>>,
 }
 
@@ -272,6 +273,7 @@ pub(crate) fn bind_source_outputs(
                 .and_modify(|outputs| *outputs = None)
                 .or_insert_with(|| Some(outputs));
         }
+        history.clear_topologies();
         state_outputs
     })
     .into_iter()
@@ -340,6 +342,25 @@ pub(crate) fn bind_source_outputs(
             bodies.insert(producer.scope.id.clone(), bound.bodies.as_slice().to_vec());
         }
     }
+    let intervals = output_chains
+        .iter()
+        .map(|chain| {
+            chain
+                .as_ref()
+                .filter(|chain| chain.outputs(&state_outputs).is_some())
+                .map(|chain| {
+                    chain
+                        .states
+                        .iter()
+                        .map(|&state_id| PlacedState {
+                            history: chain.history,
+                            state_id,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .collect();
     let placements = placements
         .iter()
         .zip(&feature_sources)
@@ -358,6 +379,7 @@ pub(crate) fn bind_source_outputs(
     Ok(SourceOutputs {
         losses,
         placements,
+        intervals,
         bodies,
     })
 }

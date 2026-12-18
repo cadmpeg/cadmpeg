@@ -24,7 +24,7 @@ impl TailRecord {
     pub(crate) fn same_content(&self, other: &Self) -> bool {
         match (&self.content, &other.content) {
             (Content::Class(left), Content::Class(right)) => left == right,
-            (Content::Original(left), Content::Original(right)) => same_content(left, right),
+            (Content::Original(left), Content::Original(right)) => same_tail_content(left, right),
             _ => false,
         }
     }
@@ -89,13 +89,13 @@ pub(crate) fn compact(archive: HistoricalRecordArchive) -> FastMap<i64, TailReco
                     continue;
                 };
                 Content::Original(Box::new(record))
-            } else if !same_content(record, record) {
+            } else if !same_tail_content(record, record) {
                 Content::Unordered
             } else {
                 let equal = group[..at].iter().find(|(_, id)| {
                     archive
                         .get(*id)
-                        .is_some_and(|other| same_content(record, other))
+                        .is_some_and(|other| same_tail_content(record, other))
                 });
                 Content::Class(equal.map_or(revision, |(_, id)| *id))
             };
@@ -111,6 +111,21 @@ pub(crate) fn compact(archive: HistoricalRecordArchive) -> FastMap<i64, TailReco
         }
     }
     out
+}
+
+fn same_tail_content(before: &Record, after: &Record) -> bool {
+    if before.name != after.name {
+        return false;
+    }
+    let fields = |record: &Record| {
+        let tokens = payload(record);
+        match tokens {
+            [Token::Ref(_), Token::Long(_), ..] if record.name == "face" => 2,
+            [Token::Ref(_), ..] => 1,
+            _ => 0,
+        }
+    };
+    payload(before)[fields(before)..] == payload(after)[fields(after)..]
 }
 
 fn shape(record: &Record) -> Option<[i64; 5]> {

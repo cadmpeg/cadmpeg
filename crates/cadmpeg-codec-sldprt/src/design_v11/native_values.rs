@@ -38,6 +38,16 @@ pub(super) fn project(
     instances: &BlockInstances<'_>,
     losses: &mut Vec<LossNote>,
 ) {
+    for history in histories {
+        for record in &history.features {
+            if crate::history::classify::scene_role_is_assumed(record, &history.features) {
+                losses.push(SldprtLossCode::FeatureSceneRoleAssumed.note(format!(
+                    "record {}: history type {:?} is read as a non-geometric light; its native record is retained.",
+                    record.id, record.kind
+                )));
+            }
+        }
+    }
     let mut records = BTreeMap::new();
     for record in histories.iter().flat_map(|history| &history.features) {
         records
@@ -108,8 +118,8 @@ pub(super) fn project(
             && classify(record).is_none()
         {
             losses.push(SldprtLossCode::FeatureClasslessRoleUnresolved.note(format!(
-                "feature {}: the classless native record has no resolved tree role.",
-                feature.id
+                "feature {}: native history type {:?} has no bound input class, decoded operands or resolved tree role.",
+                feature.id, record.kind
             )));
         }
         if record.input_class.as_deref() == Some("moSplitBody_c") {

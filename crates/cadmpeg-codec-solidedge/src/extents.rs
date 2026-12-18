@@ -63,6 +63,8 @@ pub(crate) const KIND_THROUGH_ALL: f64 = 16.0;
 pub(crate) const SIDE_AGAINST: f64 = 1.0;
 pub(crate) const SIDE_ALONG: f64 = 2.0;
 const SIDE_BOTH: f64 = 3.0;
+/// Both sides of an extent that ends at faces or runs through all material.
+const SIDE_BOTH_THROUGH: f64 = 6.0;
 
 /// A stored enumeration value equals its code within this distance.
 pub(crate) const EPS_CODE: f64 = 1e-9;
@@ -195,7 +197,7 @@ pub(crate) fn measure_slot(
 
 /// A sweep boolean: a protrusion joins, a cutout cuts. The document does
 /// not name the bodies the boolean applies to, so its targets are unread.
-fn output(cut: bool) -> SolidOutput {
+pub(crate) fn output(cut: bool) -> SolidOutput {
     SolidOutput {
         body: Some(BodyForm::Solid),
         boolean: Some(Boolean::Apply {
@@ -251,7 +253,8 @@ fn extrude(
         );
     }
     let side = double_slot(cluster, types, object, end, SIDE_AFTER_NAME, "side")?;
-    let both = is(side, SIDE_BOTH);
+    let through = is(kind, KIND_THROUGH_ALL) || is(kind, KIND_THROUGH_NEXT);
+    let both = is(side, SIDE_BOTH) || (through && is(side, SIDE_BOTH_THROUGH));
     let against = is(side, SIDE_AGAINST);
     if !both && !against && !is(side, SIDE_ALONG) {
         return Err(format!("the side value {side} is not 1, 2 or 3"));
@@ -275,7 +278,7 @@ fn extrude(
                 end: Box::new(Limit::Amount(amount)),
             }
         }
-    } else if is(kind, KIND_THROUGH_ALL) || is(kind, KIND_THROUGH_NEXT) {
+    } else if through {
         let limit = || {
             if is(kind, KIND_THROUGH_ALL) {
                 Limit::ThroughAll
@@ -535,9 +538,6 @@ fn profile_of(ir: &CadIr, owner: &FeatureId) -> Option<Profile> {
     })
 }
 
-/// State the extent of each extrude and revolve feature whose profile is a
-/// stated sketch. A feature that does not read keeps its unresolved operation
-/// and adds `feature.extent-unread`.
 /// The object of the first listed feature that can make or change a body:
 /// a function or a pattern group. Sketches, planes and folders precede it.
 fn first_feature(listed: &[Listed]) -> Option<u32> {
@@ -552,6 +552,8 @@ fn create_body(operation: &mut FeatureOperation) {
     let output = match operation {
         FeatureOperation::Extrude(extrude) => &mut extrude.output,
         FeatureOperation::Revolve(revolve) => &mut revolve.output,
+        FeatureOperation::Sweep(sweep) => &mut sweep.output,
+        FeatureOperation::Loft(loft) => &mut loft.output,
         _ => return,
     };
     if matches!(
@@ -565,6 +567,20 @@ fn create_body(operation: &mut FeatureOperation) {
     }
 }
 
+/// Let the first listed feature create the part's body where it is a
+/// protrusion of any kind (§6.1).
+pub(crate) fn create_first_body(listed: &[Listed], ir: &mut CadIr) {
+    let Some(id) = first_feature(listed).map(feature_id) else {
+        return;
+    };
+    if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+        create_body(&mut feature.definition.operation);
+    }
+}
+
+/// State the extent of each extrude and revolve feature whose profile is a
+/// stated sketch. A feature that does not read keeps its unresolved operation
+/// and adds `feature.extent-unread`.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -572,9 +588,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let first = first_feature(listed);
     for entry in listed {
-        let base = first == Some(entry.object);
         let Kind::Function(Some(function)) = &entry.kind else {
             continue;
         };
@@ -599,10 +613,7 @@ pub(crate) fn project(
             Shape::Revolve => revolve(cluster, types, &object, end, &profile),
         };
         match read {
-            Ok(mut operation) => {
-                if base {
-                    create_body(&mut operation);
-                }
+            Ok(operation) => {
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
                     feature.definition.operation = operation;
                 }

@@ -1047,3 +1047,40 @@ fn a_derived_lane_on_an_analytic_support_unwraps_its_angles() {
     assert!((lane[1].u - (2. * PI - 3.1)).abs() < 1e-12);
     assert_eq!(lane[1].v, -PI);
 }
+
+#[test]
+fn a_cached_procedural_periodic_nurbs_reports_its_parameter_periods() {
+    let poles = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0), (1.0, 0.0)]
+        .into_iter()
+        .map(|(x, y)| vec![Point3::new(x, y, 0.0), Point3::new(x, y, 1.0)])
+        .collect::<Vec<_>>();
+    let nurbs = NurbsSurface::from_lanes(
+        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
+            1,
+            vec![0.5, 0.5, 1.5, 2.5, 3.5, 4.5, 4.5],
+            true,
+        ),
+        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(poles, None),
+        false,
+    )
+    .expect("periodic surface");
+    let surface = SurfaceId::mint("xt:s0:blend-surf#0").expect("id");
+    let construction =
+        cadmpeg_ir::ids::ProceduralSurfaceId::mint("xt:s0:blend#0").expect("procedural id");
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
+        id: surface.clone(),
+        geometry: SurfaceGeometry::Procedural {
+            construction,
+            cache: Some(SolvedSurfaceGeometry::Nurbs(nurbs)),
+        },
+        source_object: None,
+    });
+    let lane = continued_lane(
+        &ir,
+        &surface,
+        vec![Point2::new(0.6, 0.5), Point2::new(4.4, 0.5)],
+    );
+    assert_lane_near(&lane, &[Point2::new(0.6, 0.5), Point2::new(0.4, 0.5)]);
+}

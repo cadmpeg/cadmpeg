@@ -452,3 +452,71 @@ fn parallel_container_display_and_native_store_matches_serial() {
         }
     }
 }
+
+#[test]
+fn overlapped_prefix_matches_serial_on_normal_and_refusal_budgets() {
+    use std::collections::BTreeSet;
+
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let mut source = crate::test_support::tessellation::sldprt_with_body_and_display_list(
+        &crate::test_support::parasolid::triangle_body(),
+    );
+    source.extend(crate::test_support::container::make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords Name="Bracket"><Configuration Name="Default" SourceIndex="0" Material="Steel" DisplayState="Shaded"/><Extrusion Name="Boss" Type="BossExtrude" id="7" Scope="Body1"><Dimension Name="Depth">12.5mm</Dimension></Extrusion></Keywords>"#,
+    ));
+    source.extend(crate::test_support::container::make_block(
+        0x42,
+        "Contents/Config-0-ResolvedFeatures",
+        &crate::test_support::history::resolved_features_payload(&[1, 2, 3]),
+    ));
+    source = crate::test_support::container::native_envelope_fixture(&source);
+
+    let run = |policy: &DecodePolicy,
+               workers: usize|
+     -> Result<(Vec<u8>, cadmpeg_ir::codec::DecodeBody), String> {
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&source, &arena, policy).map_err(|e| e.to_string())?;
+        let mut scan = crate::container::scan(&ctx, root).map_err(|e| e.to_string())?;
+        let (decoded, _) = super::decode_scan_with_workers(
+            &ctx,
+            super::ScannedPart::Owned(&mut scan),
+            &BTreeSet::new(),
+            true,
+            workers,
+        )
+        .map_err(|e| e.to_string())?;
+        ctx.finish_session().map_err(|e| e.to_string())?;
+        let ir_json = serde_json::to_vec(&decoded.ir).unwrap();
+        Ok((ir_json, decoded.body))
+    };
+
+    let service = DecodePolicy::service();
+    let serial = run(&service, 1).expect("serial service decode");
+    let parallel = run(&service, 4).expect("parallel service decode");
+    assert_eq!(serial, parallel);
+
+    // Tight limits that trigger refusals across retained bytes and entity counts
+    // must fall back cleanly and match serial refusals identically.
+    for max_retained in [0_u64, 512, 2048, 4096, 8192, 16384] {
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_retained_bytes = max_retained;
+        assert_eq!(
+            run(&policy, 1),
+            run(&policy, 4),
+            "max_retained={max_retained}"
+        );
+    }
+    for max_entities in [0_u64, 1, 2, 5, 10, 20, 50] {
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_entities = max_entities;
+        assert_eq!(
+            run(&policy, 1),
+            run(&policy, 4),
+            "max_entities={max_entities}"
+        );
+    }
+}

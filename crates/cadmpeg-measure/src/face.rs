@@ -241,6 +241,15 @@ struct Boundary<'ir> {
     shapes: Vec<Option<LoopShape>>,
 }
 
+/// Inputs bundled for [`FaceSession::boundary`].
+#[derive(Clone, Copy)]
+struct BoundaryOptions {
+    placement: Placement,
+    alpha: f64,
+    needs: FaceNeeds,
+    implicit_outer: bool,
+}
+
 fn unavailable<T>(reason: UnavailableReason, entity: &str, message: &str) -> Quantity<T> {
     Quantity::missing(reason, Some(entity), message.to_owned())
 }
@@ -389,7 +398,18 @@ impl<'ir> FaceInput<'_, 'ir> {
         };
         let boundary: Outcome<Boundary<'ir>> = match (&chart, &self.placement) {
             (Ok(chart), Ok(placement)) => {
-                settle(self.boundary(eval, face, chart, *placement, alpha, needs))?
+                let implicit_outer = carrier.as_ref().is_ok_and(|carrier| carrier.implicit_outer);
+                settle(self.boundary(
+                    eval,
+                    face,
+                    chart,
+                    BoundaryOptions {
+                        placement: *placement,
+                        alpha,
+                        needs,
+                        implicit_outer,
+                    },
+                ))?
             }
             (Err(missing), _) | (_, Err(missing)) => Err(missing.clone()),
         };
@@ -860,10 +880,14 @@ impl<'ir> FaceInput<'_, 'ir> {
         eval: &Eval<'_, '_>,
         face: &'ir Face,
         chart: &Chart<'ir>,
-        placement: Placement,
-        alpha: f64,
-        needs: FaceNeeds,
+        options: BoundaryOptions,
     ) -> Measure<Boundary<'ir>> {
+        let BoundaryOptions {
+            placement,
+            alpha,
+            needs,
+            implicit_outer,
+        } = options;
         let frame = FaceFrame {
             owners: self.owners,
             edges: self.edges,
@@ -873,11 +897,13 @@ impl<'ir> FaceInput<'_, 'ir> {
             alpha,
         };
         let resolved = frame.resolve(eval)?;
-        // On a NURBS periodic only in v, finite::classify rejects a ring
-        // region before reading its shapes. Findings still need the resolved
-        // coedges and their order, but only a face report reads the winding.
+        // On a NURBS with an unsupported periodic ring region (implicit outer
+        // on a singly periodic surface, or doubly periodic), finite::classify
+        // rejects a ring region before reading its shapes. Findings still need
+        // the resolved coedges and their order, but only a face report reads
+        // the winding.
         if self.work == Work::Orientation
-            && matches!(chart, Chart::Nurbs(nurbs) if matches!(nurbs.periods, [None, Some(_)]))
+            && matches!(chart, Chart::Nurbs(nurbs) if matches!(nurbs.periods, [Some(_), Some(_)]) || (implicit_outer && nurbs.periods.iter().any(Option::is_some)))
         {
             return Ok(Boundary {
                 resolved,

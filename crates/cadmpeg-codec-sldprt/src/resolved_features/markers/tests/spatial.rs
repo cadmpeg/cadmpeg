@@ -1435,3 +1435,268 @@ fn reference_cells_index_classes_by_parent_and_offset() {
         .iter()
         .all(|reference| reference.class_ref.as_deref() == Some("declared")));
 }
+
+#[test]
+fn spatial_curves_preserve_ordinary_construction_and_unread_states() {
+    use crate::layout::{
+        sketch_record_head as head, wide_spatial_marker_coordinate_prefix as wide,
+    };
+    use crate::records::FeatureInputName;
+
+    let framed_ref = "sldprt:history:feature#framed-spatial";
+    let vertex_ref = "sldprt:history:feature#vertex-spatial";
+    let planar_ref = "sldprt:history:feature#planar-control";
+    let lane_id = "sldprt:feature-input:resolved-features#spatial-curves";
+
+    let wide_point_record = |coords: [f64; 3], next_object_index: u32| -> Vec<u8> {
+        let mut rec = vec![0u8; 94];
+        rec[..SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
+        rec[5..13].fill(0xff);
+        rec[13..17].copy_from_slice(&(-1.0f32).to_le_bytes());
+        rec[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
+        rec[27..29].copy_from_slice(&1u16.to_le_bytes());
+        rec[head::MINUS_ONE..head::MINUS_ONE + 4].copy_from_slice(&(-1.0f32).to_le_bytes());
+        rec[head::SELECTOR..head::SELECTOR + 2].copy_from_slice(&4u16.to_le_bytes());
+        rec[48..56].copy_from_slice(&1.0f64.to_le_bytes());
+        rec[wide::COORDINATE_TAG..wide::COORDINATES].copy_from_slice(&[0x0e, 0x00]);
+        for (index, value) in coords.into_iter().enumerate() {
+            let at = wide::COORDINATES + index * 8;
+            rec[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        rec[90..94].copy_from_slice(&next_object_index.to_le_bytes());
+        rec
+    };
+
+    let curve_line_record =
+        |role: u16, selector: u16, start: u16, end: u16, next_object_index: u32| -> Vec<u8> {
+            let mut rec = vec![0u8; 92];
+            rec[..SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
+            rec[5..13].fill(0xff);
+            rec[13..17].copy_from_slice(&(-1.0f32).to_le_bytes());
+            rec[17..21].copy_from_slice(&1u32.to_le_bytes());
+            rec[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
+            rec[27..29].copy_from_slice(&role.to_le_bytes());
+            rec[head::MINUS_ONE..head::MINUS_ONE + 4].copy_from_slice(&(-1.0f32).to_le_bytes());
+            rec[head::SELECTOR..head::SELECTOR + 2].copy_from_slice(&selector.to_le_bytes());
+            rec[48..56].copy_from_slice(&1.0f64.to_le_bytes());
+            rec[64..66].copy_from_slice(&start.to_le_bytes());
+            rec[66..68].copy_from_slice(&end.to_le_bytes());
+            rec[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
+            rec[88..92].copy_from_slice(&next_object_index.to_le_bytes());
+            rec
+        };
+
+    let planar_point_record = |coords: [f64; 2], next_object_index: u32| -> Vec<u8> {
+        let mut rec = vec![0u8; 86];
+        rec[..SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
+        rec[5..13].fill(0xff);
+        rec[13..17].copy_from_slice(&(-1.0f32).to_le_bytes());
+        rec[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
+        rec[27..29].copy_from_slice(&1u16.to_le_bytes());
+        rec[head::MINUS_ONE..head::MINUS_ONE + 4].copy_from_slice(&(-1.0f32).to_le_bytes());
+        rec[head::SELECTOR..head::SELECTOR + 2].copy_from_slice(&4u16.to_le_bytes());
+        rec[48..56].copy_from_slice(&1.0f64.to_le_bytes());
+        rec[wide::COORDINATE_TAG..wide::COORDINATES].copy_from_slice(&[0x1e, 0x00]);
+        for (index, value) in coords.into_iter().enumerate() {
+            let at = wide::COORDINATES + index * 8;
+            rec[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        rec[82..86].copy_from_slice(&next_object_index.to_le_bytes());
+        rec
+    };
+
+    let push_sketch = |payload: &mut Vec<u8>, planar: bool| -> (usize, usize) {
+        let start = payload.len();
+        payload.extend_from_slice(&3u32.to_le_bytes());
+        payload.extend_from_slice(&0u16.to_le_bytes());
+        payload.extend_from_slice(&[0u8; 4]);
+        payload.extend_from_slice(&1u32.to_le_bytes());
+        if planar {
+            payload.extend(planar_point_record([0.0, 0.0], 2));
+            payload.extend(planar_point_record([0.01, 0.0], 3));
+            payload.extend(planar_point_record([0.01, 0.02], 0));
+        } else {
+            payload.extend(wide_point_record([0.0, 0.0, 0.0], 2));
+            payload.extend(wide_point_record([0.01, 0.0, 0.0], 3));
+            payload.extend(wide_point_record([0.01, 0.02, 0.0], 0));
+        }
+        // Replace trailing 4 bytes of point 2 with the 14-byte curve-list header.
+        let hdr_start = payload.len() - 4;
+        payload.truncate(hdr_start);
+        payload.extend_from_slice(&2u32.to_le_bytes());
+        payload.extend_from_slice(&2u16.to_le_bytes());
+        payload.extend_from_slice(&[0u8; 4]);
+        payload.extend_from_slice(&4u32.to_le_bytes());
+        payload.extend(curve_line_record(1, 4, 0, 1, 5));
+        payload.extend(curve_line_record(2, 12, 1, 2, 0));
+        (start, payload.len())
+    };
+
+    let mut payload = Vec::new();
+    let (framed_start, framed_end) = push_sketch(&mut payload, false);
+    let vertex_start = payload.len();
+    for coords in [[0.0f64, 0.0, 0.005], [0.02, 0.0, 0.005]] {
+        payload.extend_from_slice(&[
+            0xff, 0xfe, 0xff, 0x06, b'V', 0x00, b'e', 0x00, b'r', 0x00, b't', 0x00, b'e', 0x00,
+            b'x', 0x00,
+        ]);
+        payload.extend_from_slice(&[0u8; 27]);
+        payload.extend_from_slice(&[0x0e, 0x00]);
+        for value in coords {
+            payload.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    let vertex_end = payload.len();
+    let (planar_start, _planar_end) = push_sketch(&mut payload, true);
+
+    let mut sketch_entities = sketch_input_entities(&payload, lane_id);
+    for entity in &mut sketch_entities {
+        let offset = usize::try_from(entity.offset()).unwrap();
+        if offset >= framed_start && offset < framed_end {
+            entity.feature_ref = Some(framed_ref.into());
+        } else if offset >= planar_start {
+            entity.feature_ref = Some(planar_ref.into());
+        }
+    }
+
+    let names = vec![
+        FeatureInputName {
+            id: "name-framed".into(),
+            parent: lane_id.into(),
+            ordinal: 0,
+            offset: u64::try_from(framed_start).unwrap(),
+            object_id: crate::records::ObjectId::from_value(1),
+            value: "3DSketch1".into(),
+        },
+        FeatureInputName {
+            id: "name-vertex".into(),
+            parent: lane_id.into(),
+            ordinal: 1,
+            offset: u64::try_from(vertex_start).unwrap(),
+            object_id: crate::records::ObjectId::from_value(2),
+            value: "3DSketch2".into(),
+        },
+        FeatureInputName {
+            id: "name-planar".into(),
+            parent: lane_id.into(),
+            ordinal: 2,
+            offset: u64::try_from(planar_start).unwrap(),
+            object_id: crate::records::ObjectId::from_value(3),
+            value: "Sketch1".into(),
+        },
+    ];
+    let lane = FeatureInputLane {
+        id: lane_id.into(),
+        configuration: None,
+        native_payload: payload.into(),
+        classes: Vec::new(),
+        names,
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities,
+    };
+    let history = FeatureHistory {
+        id: "sldprt:history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: [
+            (framed_ref, 1u32, "3DSketch1", Some("mo3DProfileFeature_c")),
+            (vertex_ref, 2u32, "3DSketch2", Some("mo3DProfileFeature_c")),
+            (planar_ref, 3u32, "Sketch1", Some("moProfileFeature_c")),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(ordinal, (id, source, name, input_class))| NativeFeature {
+            id: id.into(),
+            parent: "sldprt:history".into(),
+            xml_tag: "Feature".into(),
+            tree_parent: None,
+            source_id: FeatureSource::from_value(source),
+            ordinal: u32::try_from(ordinal).unwrap(),
+            name: name.into(),
+            kind: name.into(),
+            input_class: input_class.map(str::to_owned),
+            suppressed: false,
+            parameters: BTreeMap::new(),
+            dimension_properties: BTreeMap::new(),
+            properties: BTreeMap::new(),
+            text: None,
+            content: Vec::new(),
+        })
+        .collect(),
+    };
+    let mut nodes = vec![
+        Node {
+            id: FeatureId::mint("sldprt:model:feature#framed").expect("identity grammar"),
+            name: Some("3DSketch1".into()),
+            suppressed: false,
+            native_ref: framed_ref.into(),
+            role: Role::SpatialSketch(None),
+            component: None,
+            references: Vec::new(),
+            repeats: None,
+        },
+        Node {
+            id: FeatureId::mint("sldprt:model:feature#vertex").expect("identity grammar"),
+            name: Some("3DSketch2".into()),
+            suppressed: false,
+            native_ref: vertex_ref.into(),
+            role: Role::SpatialSketch(None),
+            component: None,
+            references: Vec::new(),
+            repeats: None,
+        },
+        Node {
+            id: FeatureId::mint("sldprt:model:feature#planar").expect("identity grammar"),
+            name: Some("Sketch1".into()),
+            suppressed: false,
+            native_ref: planar_ref.into(),
+            role: Role::Sketch(None),
+            component: None,
+            references: Vec::new(),
+            repeats: None,
+        },
+    ];
+    let _ = vertex_end;
+
+    let (sketches, entities) =
+        spatial_sketches(&mut nodes, &[history], std::slice::from_ref(&lane));
+
+    assert_eq!(sketches.len(), 2);
+    assert!(matches!(nodes[2].role, Role::Sketch(None)));
+
+    let line_constructions = entities
+        .iter()
+        .filter(|entity| {
+            matches!(
+                entity.geometry.definition(),
+                SpatialSketchGeometryDefinition::Line { .. }
+            )
+        })
+        .map(|entity| entity.construction)
+        .collect::<Vec<_>>();
+    assert_eq!(line_constructions, vec![Some(false), Some(true), None]);
+
+    let framed_lines = entities
+        .iter()
+        .filter(|entity| {
+            entity.sketch.as_str() == "sldprt:model:spatial-sketch#framed"
+                && matches!(
+                    entity.geometry.definition(),
+                    SpatialSketchGeometryDefinition::Line { .. }
+                )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(framed_lines.len(), 2);
+    assert!(framed_lines
+        .iter()
+        .all(|entity| entity.native_ref.is_some() && entity.endpoint_refs.len() == 2));
+}

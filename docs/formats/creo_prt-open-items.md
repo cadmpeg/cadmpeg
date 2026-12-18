@@ -970,7 +970,25 @@ vectors.
 
 **Known.** A `created_features` row binds its `feat_id`, `ft_type`, and `icon_name`. A group event can contain distinct child recipes with distinct owners. Class 916 removes material and class 917 adds material; neither class selects extrusion versus revolution. An incompatible creation recipe does not define current form, Boolean effect, or regeneration ancestry. Current parent tables and prototype references remain independent of creation history. Display names, previous-feature identifiers, and pattern membership do not select the current recipe.
 
+A class-917 row can store a feature form other than the linear and
+rotational forms. An owned section can contain a complete section-location
+frame while another section of the same feature has no such frame. The frame
+places that section; it does not select a sweep family or an end condition.
+An operation-state record can also retain a material display name without a
+current `AllFeatur` row, a schema-class prefix, or a resolved recipe. The
+display name alone does not establish suppression or the current operation.
+
 **Need.** Establish complete named and positional creation-array and event ownership, including repeated feature identifiers in separate events. Bind the current form independently of first or last audit occurrence, display text, and other child rows. Keep historical fields distinct from current recipe and dependency authority.
+
+Save separate models with one linear sweep, one rotational sweep,
+one trajectory sweep, and one blend. Keep the section profile and placement
+fixed. Change only the feature family, then only its end condition. Compare
+`feat_type_ptr.form`, section ownership, section-location frames, procedural
+choices, and parent arrays. Save the same feature active, suppressed, resumed,
+and deleted. Compare its operation-state records with current `AllFeatur`
+rows and definition ownership to distinguish retained history from an active
+feature. These saves must establish the current family and operands without
+selecting a section or a history state by order.
 
 ### SP-39. Complete outer-entry ownership for simple-drilled dimensions
 

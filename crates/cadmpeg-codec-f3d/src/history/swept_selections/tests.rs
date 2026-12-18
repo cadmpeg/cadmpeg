@@ -377,3 +377,135 @@ fn review_sole_square_accepts_document_join_gap() {
     assert_eq!(result.regions[0].outer, boundary(&[0, 1, 2, 3]));
     assert!(result.regions[0].holes.is_empty());
 }
+
+#[test]
+fn trimmed_nurbs_region_resolves_via_fallback() {
+    use crate::design::profiles::SketchProfileBoundaryUse;
+    use cadmpeg_ir::design::selection::BoundaryUse;
+    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+
+    let mut sk = sketch(1);
+    sk.profiles.clear();
+    let arch = SketchEntity::new(
+        curve(0),
+        sk.id.clone(),
+        SketchGeometry::Curve(PlanarCurve::Nurbs(
+            PcurveNurbs::from_lanes(
+                3,
+                vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                vec![
+                    Point2::new(0.0, 0.0),
+                    Point2::new(0.0, 4.0),
+                    Point2::new(4.0, 4.0),
+                    Point2::new(4.0, 0.0),
+                ],
+                None,
+                false,
+            )
+            .unwrap(),
+        )),
+    );
+    // Extending bottom chord cut by the arch at (0,0) and (4,0) -> fragment 1 of 3.
+    let base = SketchEntity::new(
+        curve(1),
+        sk.id.clone(),
+        SketchGeometry::line(Point2::new(-1.0, 0.0), Point2::new(5.0, 0.0)).unwrap(),
+    );
+    let mut hole = circle(2);
+    hole.geometry = SketchGeometry::circle(
+        Point2::new(2.0, 1.5),
+        cadmpeg_ir::scalar::Length::new(0.4).unwrap(),
+    )
+    .unwrap();
+    let region = SketchProfileRegion::trimmed(
+        vec![
+            SketchProfileBoundaryUse {
+                entity: curve(0),
+                parameter_range: DirectedParameterRange::new([0.0, 1.0]).unwrap(),
+                reversed: false,
+            },
+            SketchProfileBoundaryUse {
+                entity: curve(1),
+                parameter_range: DirectedParameterRange::new([1.0 / 6.0, 5.0 / 6.0]).unwrap(),
+                reversed: true,
+            },
+        ],
+        vec![vec![SketchProfileBoundaryUse {
+            entity: curve(2),
+            parameter_range: DirectedParameterRange::new([0.0, std::f64::consts::TAU]).unwrap(),
+            reversed: false,
+        }]],
+    )
+    .unwrap();
+    let profile = PlanarProfileRef::SketchRegions {
+        sketch: sk.id.clone(),
+        regions: vec![region].try_into().unwrap(),
+    };
+    let Some(DesignSelectedProfile::Regions(result)) =
+        bound(profile, None, sk, &[arch, base, hole]).profile
+    else {
+        panic!("expected NURBS trimmed region via fallback");
+    };
+    assert_eq!(result.regions.len(), 1);
+    assert_eq!(result.regions[0].outer.len(), 2);
+    let base_use = result.regions[0]
+        .outer
+        .iter()
+        .find(|u| u.entity == curve(1))
+        .expect("base chord use");
+    let frag = base_use.fragment.expect("base chord split into 3 pieces");
+    assert_eq!((frag.index, frag.count), (1, 3));
+    assert_eq!(
+        result.regions[0].holes,
+        vec![vec![BoundaryUse::whole(curve(2))]]
+    );
+}
+
+#[test]
+fn leaf_loop_sketch_profiles_resolve_without_exterior_flags_while_enclosing_loops_stay_unresolved()
+{
+    let mut left = circle(0);
+    left.geometry = SketchGeometry::circle(
+        Point2::new(0.0, 0.0),
+        cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
+    )
+    .unwrap();
+    let mut inner = circle(1);
+    inner.geometry = SketchGeometry::circle(
+        Point2::new(0.0, 0.0),
+        cadmpeg_ir::scalar::Length::new(0.5).unwrap(),
+    )
+    .unwrap();
+    let mut disjoint = circle(2);
+    disjoint.geometry = SketchGeometry::circle(
+        Point2::new(10.0, 0.0),
+        cadmpeg_ir::scalar::Length::new(1.0).unwrap(),
+    )
+    .unwrap();
+    let sk = sketch(3);
+    let entities = [left, inner, disjoint];
+
+    // Loops 1 and 2 contain zero inner loops: both resolve cleanly with holes: [].
+    let leaf_pair = PlanarProfileRef::SketchProfiles {
+        sketch: sk.id.clone(),
+        profiles: vec![1, 2].try_into().unwrap(),
+    };
+    let Some(DesignSelectedProfile::Regions(resolved)) =
+        bound(leaf_pair, None, sk.clone(), &entities).profile
+    else {
+        panic!("expected leaf SketchProfiles [1, 2] to resolve");
+    };
+    assert_eq!(resolved.regions.len(), 2);
+    assert!(resolved
+        .regions
+        .iter()
+        .all(|region| region.holes.is_empty()));
+
+    // Loop 0 encloses loop 1 with no exterior flags: MUST remain unresolved.
+    let enclosing = PlanarProfileRef::SketchProfiles {
+        sketch: sk.id.clone(),
+        profiles: vec![0].try_into().unwrap(),
+    };
+    assert_eq!(bound(enclosing, None, sk, &entities).profile, None);
+}

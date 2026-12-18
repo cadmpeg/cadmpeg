@@ -22,9 +22,9 @@ permissions:
 # running push run and replaces the push run already queued, and the `changes`
 # job widens the queued run to every commit since the last successful push run.
 # The nightly and dispatched runs use the ref group, so a merge does not cancel
-# the nightly full gate. A re-run of a push run gets its own group: Cut release
-# re-runs a cancelled bump-commit run, and that re-run must not cancel the run
-# of the newer main head, or be cancelled by it.
+# the nightly full gate. A re-run of a push run gets its own group: a re-run of
+# an older commit's run must not cancel the run of the newer main head, or be
+# cancelled by it.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name != 'push' && github.ref || github.run_attempt == '1' && 'push' || format('push-{0}-{1}', github.sha, github.run_attempt) }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
@@ -489,25 +489,25 @@ jobs:
         if: github.event_name != 'pull_request'
         run: cargo test -q --manifest-path crates/cadmpeg-fuzz/Cargo.toml
 
-  # Verifies the declared MSRV floor (Cargo.toml rust-version). RUSTUP_TOOLCHAIN
-  # overrides the repo's rust-toolchain.toml pin so the floor is actually tested.
-  # Clippy's `incompatible_msrv` rejects newer standard library items in every
-  # Rust change. This job runs for manifest, lockfile, and toolchain changes,
-  # and the nightly full gate catches newer language syntax.
+  # Verifies the declared MSRV floor (Cargo.toml rust-version). The toolchain
+  # is that field, and RUSTUP_TOOLCHAIN overrides the repo's rust-toolchain.toml
+  # pin so the floor is actually tested. Clippy's `incompatible_msrv` rejects
+  # newer standard library items in every Rust change. This job runs for
+  # manifest, lockfile, and toolchain changes, and the nightly full gate
+  # catches newer language syntax.
   msrv:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result != 'cancelled' && (needs.changes.result != 'success' || ((needs.changes.outputs.full == 'true' || needs.changes.outputs.audit == 'true') && github.event.pull_request.draft != true)) }}
-    name: MSRV check (1.88)
+    name: MSRV check
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       CI_PACKAGES: ${{ needs.changes.outputs.packages }}
       CI_FULL: ${{ needs.changes.outputs.full }}
       CI_CODEC_FEATURES: ${{ needs.changes.outputs.codec_scope }}
-      RUSTUP_TOOLCHAIN: "1.88"
-      # `[workspace.lints]` denies warnings on every toolchain, and 1.88's lint
-      # set differs from the pinned one's. This job checks compilation, not
-      # lints; deny-by-default lints stay hard errors.
+      # `[workspace.lints]` denies warnings on every toolchain, and the MSRV
+      # lint set differs from the pinned one's. This job checks compilation,
+      # not lints; deny-by-default lints stay hard errors.
       RUSTFLAGS: "-A warnings"
     steps:
       - name: Require valid gate selection
@@ -516,10 +516,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7.0.1
 
+      - name: Read the declared MSRV
+        id: msrv
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["rust-version"])')"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "RUSTUP_TOOLCHAIN=${version}" >> "$GITHUB_ENV"
+
       - name: Install MSRV toolchain
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.88"
+          toolchain: ${{ steps.msrv.outputs.version }}
 
       - name: Hash the Cargo profiles
         id: profiles
@@ -581,8 +590,8 @@ jobs:
 
   # Byte-level codecs are the code most likely to break across platforms.
   # Temporarily restricted to the nightly run and manual dispatch so macOS
-  # and Windows test runners do not sit on the push-to-main / Cut release
-  # critical path while GitHub's hosted macOS pool is capacity-constrained.
+  # and Windows test runners do not sit on the push-to-main critical path
+  # while GitHub's hosted macOS pool is capacity-constrained.
   cross-platform:
     needs: changes
     if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !cancelled() && needs.changes.result != 'cancelled' && (needs.changes.result != 'success' || needs.changes.outputs.full == 'true') }}

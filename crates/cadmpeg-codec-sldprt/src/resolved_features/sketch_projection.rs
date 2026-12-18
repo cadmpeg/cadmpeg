@@ -78,15 +78,15 @@ pub(crate) fn sketches(
         let streams = source.ps_streams();
         let decode = |ctx: &cadmpeg_core::decode::DecodeContext<'_>,
                       stream: &crate::parasolid::ExtractedStream| {
-            crate::brep::xt_host::decode_bodies(
+            crate::brep::xt_host::decode_bodies_for_sketch(
                 ctx,
-                &[crate::brep::xt_host::BodyStream::new(
+                &crate::brep::xt_host::BodyStream::new(
                     stream.payload.as_slice(),
                     &stream.header,
                     source_stream
                         .clone()
                         .with_suffix(format_args!("@{}", stream.offset)),
-                )],
+                ),
                 source_stream,
             )
         };
