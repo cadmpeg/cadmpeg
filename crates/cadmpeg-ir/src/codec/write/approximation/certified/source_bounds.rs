@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Convex hull bounds for homogeneous spline derivatives.
+
+use crate::geometry::nurbs::NurbsCurve;
+use crate::math::Vector3;
+
+pub(super) fn on_span(curve: &NurbsCurve, range: [f64; 2]) -> Option<[f64; 3]> {
+    if curve.degree() == 0 {
+        return None;
+    }
+    let points = curve.pole_rows().raw_points();
+    let origin = *points.first()?;
+    let weights = curve
+        .pole_rows()
+        .weights()
+        .unwrap_or_else(|| vec![1.0; points.len()]);
+    let maximum = weights.iter().copied().fold(0.0_f64, f64::max);
+    if weights.iter().any(|w| *w <= 0.0) || maximum <= 0.0 {
+        return None;
+    }
+    let degree_index = usize::try_from(curve.degree()).ok()?;
+    let active =
+        |i: usize| curve.knots()[i] < range[1] && curve.knots()[i + degree_index + 1] > range[0];
+    let minimum = weights
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| active(*i))
+        .map(|(_, w)| w / maximum)
+        .fold(1.0_f64, f64::min);
+    if minimum <= 0.0 {
+        return None;
+    }
+    let mut net: Vec<[f64; 4]> = points
+        .iter()
+        .zip(&weights)
+        .map(|(p, w)| {
+            let w = w / maximum;
+            [
+                (p.x - origin.x) * w,
+                (p.y - origin.y) * w,
+                (p.z - origin.z) * w,
+                w,
+            ]
+        })
+        .collect();
+    let mut knots = curve.knots().as_slice();
+    let mut degree = curve.degree();
+    let mut numerator = [0.0_f64; 4];
+    let mut denominator = [0.0_f64; 4];
+    for order in 0..4 {
+        if net.iter().flatten().any(|value| !value.is_finite()) {
+            return None;
+        }
+        let d = usize::try_from(degree).ok()?;
+        let active = |i: usize| knots[i] < range[1] && knots[i + d + 1] > range[0];
+        numerator[order] = net
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| active(*i))
+            .map(|(_, p)| Vector3::new(p[0], p[1], p[2]).norm())
+            .fold(0.0, f64::max);
+        denominator[order] = net
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| active(*i))
+            .map(|(_, p)| p[3].abs())
+            .fold(0.0, f64::max);
+        if degree == 0 {
+            break;
+        }
+        if !knots.windows(2).any(|p| p[0] < p[1]) {
+            return None;
+        }
+        if order == 0
+            && knots[d + 1..knots.len() - d - 1]
+                .windows(d + 1)
+                .any(|p| p[0] == p[d])
+        {
+            return None;
+        }
+        net = net
+            .windows(2)
+            .enumerate()
+            .map(|(i, p)| {
+                let span = knots[i + d + 1] - knots[i + 1];
+                let factor = if span > 0.0 {
+                    f64::from(degree) / span
+                } else {
+                    0.0
+                };
+                std::array::from_fn(|j| (p[1][j] - p[0][j]) * factor)
+            })
+            .collect();
+        knots = &knots[1..knots.len() - 1];
+        degree -= 1;
+    }
+    let position = numerator[0] / minimum;
+    let speed = (numerator[1] + denominator[1] * position) / minimum;
+    let acceleration =
+        (numerator[2] + 2.0 * denominator[1] * speed + denominator[2] * position) / minimum;
+    let jerk = (numerator[3]
+        + 3.0 * denominator[1] * acceleration
+        + 3.0 * denominator[2] * speed
+        + denominator[3] * position)
+        / minimum;
+    let result = [speed, acceleration, jerk];
+    result.iter().all(|v| v.is_finite()).then_some(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Point3;
+
+    fn bounds(curve: &NurbsCurve) -> Option<[f64; 3]> {
+        on_span(
+            curve,
+            crate::eval::nurbs_curve_parameter_domain(curve)?.endpoints(),
+        )
+    }
+
+    #[test]
+    fn quadratic_derivative_hulls_bound_known_polynomial() {
+        let curve = NurbsCurve::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(0.5, 0.0, 0.0),
+                Point3::new(1.0, 1.0, 0.0),
+            ],
+            None,
+            false,
+        )
+        .unwrap();
+        let [speed, acceleration, jerk] = bounds(&curve).unwrap();
+        assert!((speed - 5.0_f64.sqrt()).abs() < 1.0e-12);
+        assert!((acceleration - 2.0).abs() < 1.0e-12);
+        assert_eq!(jerk, 0.0);
+    }
+
+    #[test]
+    fn rational_bounds_cover_quotient_derivatives_and_weight_scale() {
+        let make = |scale| {
+            NurbsCurve::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+                Some(vec![scale, 2.0 * scale]),
+                false,
+            )
+            .unwrap()
+        };
+        let result = bounds(&make(1.0)).unwrap();
+        assert_eq!(result, bounds(&make(1.0e100)).unwrap());
+        assert!(result[0] >= 2.0);
+        assert!(result[1] >= 4.0);
+        assert!(result[2] >= 12.0);
+    }
+
+    #[test]
+    fn discontinuities_and_nonpositive_weights_have_no_bound() {
+        let points = vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(2.0, 0.0, 0.0),
+            Point3::new(3.0, 0.0, 0.0),
+        ];
+        let discontinuous =
+            NurbsCurve::from_lanes(1, vec![0.0, 0.0, 0.5, 0.5, 1.0, 1.0], points, None, false)
+                .unwrap();
+        assert!(bounds(&discontinuous).is_none());
+        let signed = NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+            Some(vec![1.0, -1.0]),
+            false,
+        )
+        .unwrap();
+        assert!(bounds(&signed).is_none());
+    }
+}
