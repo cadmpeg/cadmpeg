@@ -61,6 +61,7 @@ fn every_curve_arrangement_joins_collinear_runs_and_t_junctions() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: vec![outline],
         native_ref: None,
     };
