@@ -504,7 +504,10 @@ pub(super) fn hole_profile<'a>(
 /// placement sketch is kept only when its hop list is a stored face
 /// identity, it is not the off-plane hop `rejected`, and it holds the
 /// placement of that sketch. Any other unfinished face yields to the
-/// plane-face marker.
+/// plane-face marker. The decoder tests no bore, so a face it measures against
+/// the placement is the start under the untested-input clause of Rule H1
+/// (`cadir-v11.md` §3.1) and charges no loss, and a face it cannot measure
+/// keeps `design.hole-start-assumed`.
 fn sketch_hole_start(
     reader: &mut Reader<'_>,
     position: &records::Feature,
@@ -531,10 +534,8 @@ fn sketch_hole_start(
                         .iter()
                         .any(|identity| identity.values == *list)
             });
-            if !rejected_hop
-                && (!stopped_inside || stored_identity)
-                && on_placement(reader, position, &hops)
-            {
+            let holds = on_placement(reader, position, &hops);
+            if !rejected_hop && (!stopped_inside || stored_identity) && holds != Some(false) {
                 let stored = Stored {
                     hops: &hops,
                     path: String::new(),
@@ -542,6 +543,12 @@ fn sketch_hole_start(
                     producers: &[],
                 };
                 if let Some(start) = reader.faces(std::iter::once(&stored)) {
+                    if holds.is_none() {
+                        reader
+                            .out
+                            .unmeasured_hole_starts
+                            .push(reader.feature.id.clone());
+                    }
                     return Some(start);
                 }
             }
@@ -553,6 +560,7 @@ fn sketch_hole_start(
         }
         HoleStartCandidate::Datum(datum_id) => {
             let datum = crate::history::project::neutral_feature_id(&datum_id).ok()?;
+            reader.out.datum_hole_starts.push(reader.feature.id.clone());
             Some(super::Reader::picked(
                 cadmpeg_ir::design::selection::PickTarget::Datum {
                     feature: datum,
@@ -565,15 +573,17 @@ fn sketch_hole_start(
 
 /// Whether the face that the first hop list of `hops` names holds the
 /// placement of `position`: a plane is a plane of that sketch, and any other
-/// surface holds every point the sketch states. The reading stands where the
-/// decoder cannot measure the face: a hop list that names no face of the part
-/// or more than one, the surface of a face the part does not hold, a surface it
-/// does not solve a distance for, an unread frame, and a sketch with no point.
-fn on_placement(reader: &Reader<'_>, position: &records::Feature, hops: &[Vec<u32>]) -> bool {
+/// surface holds every point the sketch states. `None` where the decoder cannot
+/// measure the face: a hop list that names no face of the part or more than
+/// one, the surface of a face the part does not hold, a surface it does not
+/// solve a distance for, an unread frame, and a sketch with no point.
+fn on_placement(
+    reader: &Reader<'_>,
+    position: &records::Feature,
+    hops: &[Vec<u32>],
+) -> Option<bool> {
     let context = reader.context;
-    let Some(list) = hops.first() else {
-        return true;
-    };
+    let list = hops.first()?;
     let mut named = context
         .names
         .identities()
@@ -581,13 +591,11 @@ fn on_placement(reader: &Reader<'_>, position: &records::Feature, hops: &[Vec<u3
         .chain(context.names.wrapped())
         .filter(|identity| &identity.values == list)
         .map(|identity| &identity.target);
-    let Some(face) = named.next() else {
-        return true;
-    };
+    let face = named.next()?;
     if !named.all(|other| other == face) {
-        return true;
+        return None;
     }
-    let Some(surface) = context
+    let surface = context
         .faces
         .iter()
         .find(|held| &held.id == face)
@@ -596,32 +604,23 @@ fn on_placement(reader: &Reader<'_>, position: &records::Feature, hops: &[Vec<u3
                 .surfaces
                 .iter()
                 .find(|surface| surface.id == held.surface)
-        })
-    else {
-        return true;
-    };
-    let Some(sketch) = reader.sketch_of(&position.id) else {
-        return true;
-    };
-    let Some(frame) = context.stored.get(&sketch).and_then(|stored| stored.frame) else {
-        return true;
-    };
+        })?;
+    let sketch = reader.sketch_of(&position.id)?;
+    let frame = context
+        .stored
+        .get(&sketch)
+        .and_then(|stored| stored.frame)?;
     match surface.geometry.solved() {
-        Some(SolvedSurfaceGeometry::Plane(_)) => !off_plane(surface, frame),
+        Some(SolvedSurfaceGeometry::Plane(_)) => Some(!off_plane(surface, frame)),
         Some(geometry) => {
             let points = placement_points(context, &sketch, frame);
-            let Some(first) = points.first() else {
-                return true;
-            };
-            if surface_distance(geometry, *first).is_none() {
-                return true;
-            }
-            points.iter().all(|at| {
+            surface_distance(geometry, *points.first()?)?;
+            Some(points.iter().all(|at| {
                 surface_distance(geometry, *at)
                     .is_some_and(|distance| distance <= LINEAR_RESOLUTION_MM)
-            })
+            }))
         }
-        None => true,
+        None => None,
     }
 }
 
@@ -1072,10 +1071,12 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
                         }
                         _ => false,
                     };
+                    // The single surface selection states the start face, which the
+                    // decoder tests no bore for: the reading stands under the
+                    // untested-input clause of Rule H1 (`cadir-v11.md` §3.1).
                     if !off_plane {
                         let start = reader.faces(std::iter::once(face))?;
                         reader.inferred("definition.operation.value.start");
-                        reader.out.hole_starts.push(reader.feature.id.clone());
                         return Some(start);
                     }
                     face.hops.first().cloned()
@@ -1091,10 +1092,7 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
                     sketch_hole_start(&mut reader, position, candidate, rejected.as_deref())
                 });
             let start = match start {
-                Some(start) => {
-                    reader.out.hole_starts.push(reader.feature.id.clone());
-                    start
-                }
+                Some(start) => start,
                 None => {
                     let start = plane_start(&mut reader, position).inspect(|_| {
                         reader.out.plane_starts.push(reader.feature.id.clone());
