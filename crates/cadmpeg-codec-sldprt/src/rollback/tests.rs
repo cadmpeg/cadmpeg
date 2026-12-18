@@ -7,8 +7,8 @@ use cadmpeg_parasolid::records::DeltasRecords;
 use cadmpeg_parasolid::test_support::test_pmarks;
 
 use super::{
-    join, mark_chain, mark_class_index, mark_records, token_naming_marks, MarkChain, MarkClass,
-    MarkRecord, Reading, Unread,
+    join, mark_chain, mark_class_index, mark_records, token_naming_marks, walked_marks, MarkChain,
+    MarkClass, MarkRecord, Reading, Unread,
 };
 use crate::carchive::reader::MarkOwner;
 use crate::layout::pmark_record_head as head;
@@ -334,5 +334,42 @@ fn a_class_map_a_scan_ended_early_declared_gives_the_token_scans_index() {
     assert_eq!(
         mark_class_index(None, None, Some(0x40), &stream, &marks),
         Ok(MarkClass::Scanned(0x2b))
+    );
+}
+
+#[test]
+fn a_walked_record_gives_the_mark_at_the_start_of_its_body() {
+    let bodies = [record_head(21, 0, 0), record_head(24, 1, 0), vec![0x11; 12]];
+    let mut stream = vec![0x11; 9];
+    let mut at = Vec::new();
+    for body in &bodies {
+        at.push(stream.len());
+        stream.extend_from_slice(body);
+    }
+    let held = at
+        .iter()
+        .enumerate()
+        .map(|(index, &body)| MarkOwner {
+            at: body,
+            end: body + head::LEN,
+            owner: Some(format!("Feature{}", index + 1)),
+            holder: None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        walked_marks(&stream, &held),
+        [
+            MarkRecord {
+                at: held[0].at,
+                mark: 21,
+                valid: true
+            },
+            MarkRecord {
+                at: held[1].at,
+                mark: 24,
+                valid: true
+            },
+        ],
+        "the walk's positions give the records; a body without the record form gives none"
     );
 }

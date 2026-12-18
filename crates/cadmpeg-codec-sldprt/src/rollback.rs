@@ -35,7 +35,15 @@ const DECLARATION_TAG: u16 = 0xffff;
 
 /// The archive walk's `moPMarkRecord_c` holders of each configuration, keyed
 /// by its lower-case `Contents/Config-<N>` name.
-pub(crate) type MarkOwners = HashMap<String, Vec<MarkOwner>>;
+pub(crate) type MarkOwners = HashMap<String, HeldMarks>;
+
+/// The mark records one walk read and whether it read its stream to the end,
+/// where it read every record of that stream.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct HeldMarks {
+    pub(crate) owners: Vec<MarkOwner>,
+    pub(crate) complete: bool,
+}
 
 /// What the stored marks state of the rollback position.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,6 +214,7 @@ pub(crate) fn stored_marks<'a>(
     ctx: &DecodeContext<'_>,
     scan: &'a ContainerScan<'_>,
     lanes: &[FeatureInputLane],
+    owners: &MarkOwners,
     active_only: bool,
 ) -> Result<StoredMarks<'a>, CodecError> {
     let active = crate::container::select_active_parasolid_site(scan).map(|site| site.site_key());
@@ -232,7 +241,7 @@ pub(crate) fn stored_marks<'a>(
         let chain = mark_chain(&frame);
         let marks = match (&chain, name) {
             (Some(chain), Some(name)) => {
-                site_marks(ctx, scan, name, chain)?.map(|marks| SiteRecords {
+                site_marks(ctx, scan, name, chain, owners)?.map(|marks| SiteRecords {
                     lane: lanes
                         .iter()
                         .find(|lane| lane.native_payload.as_slice() == marks.resolved)
@@ -294,7 +303,7 @@ pub(crate) fn read(
     }
     let owners = owners
         .get(&marks.configuration.to_ascii_lowercase())
-        .map(Vec::as_slice)
+        .map(|held| held.owners.as_slice())
         .unwrap_or_default();
     join(chain, &marks.records, owners)
 }
@@ -313,12 +322,15 @@ struct SiteMarks<'s> {
 
 /// The `moPMarkRecord_c` records of the configuration whose partition
 /// section is named `partition`, and whose deltas transmit has the main line
-/// `chain`.
+/// `chain`. A walk that read the configuration's feature stream to its end
+/// read every record of that stream with the object that holds it, so its
+/// records stand in place of the class token and no class index is read.
 fn site_marks<'s>(
     ctx: &DecodeContext<'_>,
     scan: &'s ContainerScan<'_>,
     partition: &str,
     chain: &MarkChain,
+    owners: &MarkOwners,
 ) -> Result<Result<SiteMarks<'s>, Unread>, CodecError> {
     let Some(configuration) = configuration_stream(partition) else {
         return Ok(Err(Unread::NoFeatureStreams));
@@ -338,6 +350,20 @@ fn site_marks<'s>(
     ) else {
         return Ok(Err(Unread::NoFeatureStreams));
     };
+    if let Some(held) = owners
+        .get(&configuration.to_ascii_lowercase())
+        .filter(|held| held.complete)
+    {
+        let records = walked_marks(resolved, &held.owners);
+        if !records.is_empty() {
+            return Ok(Ok(SiteMarks {
+                configuration,
+                resolved,
+                records,
+                inferred: false,
+            }));
+        }
+    }
     let count = crate::archive::resolved_count(resolved);
     let (map, early) = match count {
         Some(count) => match crate::archive::scan_class_index(config, count, resolved, ctx)? {
@@ -509,6 +535,21 @@ fn record_mark(stream: &[u8], body: usize) -> Option<u32> {
     let form = View::u32_le_at(record, head::FORM)?;
     let form_word = View::u32_le_at(record, head::FORM_WORD)?;
     (form <= 1 || form_word == RANGE_FORM_WORD).then_some(mark)
+}
+
+/// The records a walk of a configuration's feature stream read, in stream
+/// order. The walk gives where each body starts; the mark is the u32 there.
+fn walked_marks(stream: &[u8], owners: &[MarkOwner]) -> Vec<MarkRecord> {
+    owners
+        .iter()
+        .filter_map(|owner| {
+            record_mark(stream, owner.at).map(|mark| MarkRecord {
+                at: owner.at,
+                mark,
+                valid: true,
+            })
+        })
+        .collect()
 }
 
 /// Every `moPMarkRecord_c` of a `ResolvedFeatures` stream whose class has map

@@ -35,8 +35,9 @@ pub(crate) type AssembledLanes = (
 
 /// A lane's walked mark records, its `Config-N` class map, its walked
 /// feature patterns, its imported base bodies, its sheet allowances, its
-/// detail cabinet tails, and the tag of a chamfer the walk stopped in after
-/// a short-form fillet end, when it did.
+/// detail cabinet tails, the tag of a chamfer the walk stopped in after
+/// a short-form fillet end, when it did, and whether the walk read its
+/// stream to its end.
 type ArchiveReadings = (
     Vec<crate::carchive::reader::MarkOwner>,
     Option<ConfigurationMap>,
@@ -45,6 +46,7 @@ type ArchiveReadings = (
     Vec<(String, [u8; 5])>,
     ArchiveTails,
     Option<usize>,
+    bool,
 );
 
 /// The detail cabinet tails and the scale factors a lane's archive walk read.
@@ -165,7 +167,7 @@ pub(crate) fn lanes(
         }
         let mut lane = feature_input_lane(ctx, source, section, "resolved-features", annotations)?;
         if has_explicit_lanes {
-            let (marks, configuration, patterns, bodies, allowances, tails, stopped_in) =
+            let (marks, configuration, patterns, bodies, allowances, tails, stopped_in, ended) =
                 type_scalars_from_archive(
                     ctx,
                     scan,
@@ -254,7 +256,13 @@ pub(crate) fn lanes(
             }
             mark_spans.insert(lane.id.clone(), edge_mark_spans(&marks, stopped_in));
             if let Some(name) = configuration_name(section) {
-                mark_owners.insert(name.to_ascii_lowercase(), marks);
+                mark_owners.insert(
+                    name.to_ascii_lowercase(),
+                    crate::rollback::HeldMarks {
+                        owners: marks,
+                        complete: ended,
+                    },
+                );
             }
             if let Some(configuration) = configuration {
                 configuration_maps.insert(lane.id.clone(), configuration);
@@ -308,6 +316,7 @@ fn type_scalars_from_archive(
             Vec::new(),
             ArchiveTails::default(),
             None,
+            false,
         ));
     };
     let Some(config) = scan.sections().find_map(|other| {
@@ -324,6 +333,7 @@ fn type_scalars_from_archive(
             Vec::new(),
             ArchiveTails::default(),
             None,
+            false,
         ));
     };
     let version =
@@ -353,6 +363,7 @@ fn type_scalars_from_archive(
                         Vec::new(),
                         ArchiveTails::default(),
                         None,
+                        false,
                     ));
                 }
                 None => {
@@ -364,6 +375,7 @@ fn type_scalars_from_archive(
                         Vec::new(),
                         ArchiveTails::default(),
                         None,
+                        false,
                     ))
                 }
             }
@@ -390,6 +402,7 @@ fn type_scalars_from_archive(
                     Vec::new(),
                     ArchiveTails::default(),
                     None,
+                    false,
                 ));
             };
             (
@@ -410,6 +423,7 @@ fn type_scalars_from_archive(
             Vec::new(),
             ArchiveTails::default(),
             None,
+            false,
         ));
     };
     let walked = match compound {
@@ -462,6 +476,7 @@ fn type_scalars_from_archive(
             Vec::new(),
             ArchiveTails::default(),
             None,
+            false,
         ));
     };
     if compound.is_some() && !confirmed && ended(&walk) {
@@ -541,6 +556,7 @@ fn type_scalars_from_archive(
             allowances,
             tails,
             stopped_in,
+            false,
         ));
     }
     let classes = scalar_archive_classes(&walk);
@@ -555,6 +571,7 @@ fn type_scalars_from_archive(
         allowances,
         tails,
         stopped_in,
+        true,
     ))
 }
 

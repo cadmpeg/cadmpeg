@@ -2851,7 +2851,7 @@ fn build_ir(
         &mut histories,
     )?;
     let stored_marks = if part && modeling {
-        crate::rollback::stored_marks(ctx, scan, &lanes, !solid)?
+        crate::rollback::stored_marks(ctx, scan, &lanes, &mark_owners, !solid)?
     } else {
         crate::rollback::StoredMarks::new()
     };

@@ -185,6 +185,16 @@ fn cstring(text: &str) -> Vec<u8> {
 /// `feature` (its `moNodeName_c` header at class index 4) that holds one
 /// record in its flag-1 form naming `mark`.
 pub(crate) fn held_mark_record_stream(mark: u32, feature: &str) -> Vec<u8> {
+    mark_record_stream(mark, feature, &tag(7))
+}
+
+/// [`held_mark_record_stream`] whose record the stream declares in place, so
+/// the configuration's class map names the class at no index.
+pub(crate) fn declared_held_mark_record_stream(mark: u32, feature: &str) -> Vec<u8> {
+    mark_record_stream(mark, feature, &declaration("moPMarkRecord_c"))
+}
+
+fn mark_record_stream(mark: u32, feature: &str, opening: &[u8]) -> Vec<u8> {
     let mut stream = CONFIGURATION_MAP_COUNT.to_le_bytes().to_vec();
     stream.extend_from_slice(&[0, 0]);
     stream.extend(declaration("moBaseBody_c"));
@@ -202,7 +212,7 @@ pub(crate) fn held_mark_record_stream(mark: u32, feature: &str) -> Vec<u8> {
     stream.extend_from_slice(&[0; 8 + 4]);
     stream.extend_from_slice(&[0; 32]);
     stream.extend_from_slice(&[0x01, 0x00]);
-    stream.extend_from_slice(&tag(7));
+    stream.extend_from_slice(opening);
     for word in [mark, 1, 0] {
         stream.extend_from_slice(&word.to_le_bytes());
     }
