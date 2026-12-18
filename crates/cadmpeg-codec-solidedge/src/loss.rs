@@ -311,7 +311,7 @@ impl SolidEdgeLossCode {
             ),
             Self::SurfaceTorusSheetAssumed => (
                 "surface.torus-sheet-assumed",
-                LossTaxonomy::GeometryNotTransferred,
+                LossTaxonomy::DecodeDiagnostic,
             ),
             Self::SurfaceUnsupported => {
                 ("surface.unsupported", LossTaxonomy::GeometryNotTransferred)
