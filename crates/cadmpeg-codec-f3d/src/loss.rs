@@ -172,6 +172,7 @@ pub(crate) enum F3dLossCode {
     /// A Coil's Boolean target group whose member count is not one is read as one body selection.
     CoilTargetMembersAssumed,
     CoilShortControlsAssumed,
+    CoilSupportSelectionAssumed,
     /// Design configuration JSON members have no assigned neutral semantics.
     ConfigurationMemberUnassigned,
     /// Design configuration rules have no unambiguous activation target.
@@ -349,6 +350,12 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeLimitFaceUnresolved,
     /// A Shell removed-face pick names no unique face of its input state.
     FeatureShellRemovedFaceUnresolved,
+    /// A datum element input names no unique entity of its entering state.
+    FeatureDatumElementUnresolved,
+    /// A datum reference selects the sole entity of its decoded topology recipe.
+    FeatureDatumRecipeAssumed,
+    /// A simple datum face recipe selects its sole referenced candidate.
+    FeatureDatumReferencedFaceAssumed,
     /// Ordering one owner scope's Design parameters exceeded its local work cap.
     ParameterOrderBudgetExceeded,
     /// An ASM history span stays opaque because record framing failed.
@@ -385,7 +392,7 @@ pub(crate) enum F3dLossCode {
     /// An extended Thread prefix stores no face entries for a thread whose
     /// modeled flag is `1`; the thread is read as modeled.
     ThreadModeledEntriesAbsent,
-    /// Thread side, flank angle, exact groove profile, and hand outside the extended prefix stay native.
+    /// A Thread scope does not state its side or its hand; the missing value stays unread.
     ThreadDetailNative,
     /// The stored radius of the face an external Thread names exceeds half its
     /// major diameter; it is read as the radius before the operation resizes the
@@ -432,6 +439,9 @@ pub(crate) enum F3dLossCode {
     /// A rectangular-pattern direction record of distance type 10 without a
     /// readable distribution block is read as a seed-to-final-instance extent.
     FeatureRectangularPatternDistanceFormAssumed,
+    /// A rectangular pattern of features with the Optimized Compute option is
+    /// read as the Adjust method.
+    FeaturePatternOptimizedComputeAssumed,
     /// The record that a rectangular-pattern payload names as its
     /// U-direction record is read as the record of an inactive direction one.
     FeatureRectangularPatternDirectionOneRecordAssumed,
@@ -517,6 +527,8 @@ pub(crate) enum F3dLossCode {
     FeatureFilletPaddingAssumed,
     /// Stored variable Fillet midpoint pairs are read in increasing edge position.
     FeatureFilletMidpointOrderAssumed,
+    /// The support face of each offset of a two-offset Fillet set, and the byte that reverses them, are read under an assumption.
+    FeatureFilletOffsetSideAssumed,
     /// Equal-radius blend edges fill unresolved members in stable-slot order.
     FeatureFilletMemberEdgeOrderAssumed,
     /// A Fillet set uses an inferred input assignment or retains an unresolved input.
@@ -628,6 +640,8 @@ pub(crate) enum F3dLossCode {
     HistoryTimelineGroupUnread,
     /// A timeline group that no timeline item names is stated as a folder nested in the folder of the group that contains its members.
     HistoryTimelineGroupNestingAssumed,
+    /// A new-component creation step stores a flag byte that this reader does not interpret; the occurrence its carrier reference names is the component's occurrence.
+    HistoryNewComponentStepFlagAssumed,
     /// The stored state after a timeline item has no evaluation.
     HistoryStateUnread,
     /// The stored states after the items of a timeline have no evaluations.
@@ -1274,6 +1288,9 @@ pub(crate) enum F3dLossCode {
     /// A helix curve record stores the zero vector as its axis; the axis is
     /// stated as the unit normal of the radial plane.
     HelixAxisAssumed,
+    /// A Design body map names a body twice when its selectors are read as
+    /// ASM body keys; its selectors are read as zero-based body ordinals.
+    BodyMapSelectorsOrdinalAssumed,
     /// Solved-record application or refinement records were not transferred.
     SolvedRecordUntyped,
     /// Materials and appearances were not transferred.
@@ -1359,6 +1376,9 @@ pub(crate) enum F3dLossCode {
     KernelHeaderMetadataUnresolved,
     /// A bounded descriptive manifest payload is unreadable.
     ManifestMetadataUnresolved,
+    /// A listed asset base resolves to its plain and its `[Active]` archive
+    /// folder; the folder that holds `Manifest.dat` is the asset folder.
+    ManifestAssetFolderInferred,
     /// A Design `BulkStream` stores a record run after its last indexed
     /// record; the run is not decoded and its bytes are retained natively.
     UnindexedRecordsRetained,
@@ -1502,6 +1522,7 @@ impl F3dLossCode {
             Self::ChamferParameterUnitAssumed => "feature.chamfer-parameter-unit-assumed",
             Self::CoilTargetMembersAssumed => "feature.coil-target-members-assumed",
             Self::CoilShortControlsAssumed => "feature.coil-short-controls-assumed",
+            Self::CoilSupportSelectionAssumed => "feature.coil-support-selection-assumed",
             Self::ConfigurationMemberUnassigned => "configuration.member-unassigned",
             Self::ConfigurationRuleUnbound => "configuration.rule-unbound",
             Self::ConfigurationActiveRowUnbound => "configuration.active-row-unbound",
@@ -1604,6 +1625,9 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeLimitFaceUnresolved => "feature.extrude-limit-face-unresolved",
             Self::FeatureShellRemovedFaceUnresolved => "feature.shell-removed-face-unresolved",
+            Self::FeatureDatumElementUnresolved => "feature.datum-element-unresolved",
+            Self::FeatureDatumRecipeAssumed => "feature.datum-recipe-assumed",
+            Self::FeatureDatumReferencedFaceAssumed => "feature.datum-referenced-face-assumed",
             Self::FaceRecipeMatchWorkExceeded => "feature.face-recipe-work-exceeded",
             Self::ParameterOrderBudgetExceeded => "parameter.order-budget-exceeded",
             Self::HistoryRecordFramingFailed => "history.record-framing-failed",
@@ -1670,6 +1694,9 @@ impl F3dLossCode {
             }
             Self::FeatureRectangularPatternDistanceFormAssumed => {
                 "feature.rectangular-pattern-distance-form-assumed"
+            }
+            Self::FeaturePatternOptimizedComputeAssumed => {
+                "feature.pattern-optimized-compute-assumed"
             }
             Self::FeatureRectangularPatternDirectionOneRecordAssumed => {
                 "feature.rectangular-pattern-direction-one-record-assumed"
@@ -1755,6 +1782,7 @@ impl F3dLossCode {
             }
             Self::FeatureFilletPaddingAssumed => "feature.fillet-padding-assumed",
             Self::FeatureFilletMidpointOrderAssumed => "feature.fillet-midpoint-order-assumed",
+            Self::FeatureFilletOffsetSideAssumed => "feature.fillet-offset-side-assumed",
             Self::FeatureFilletMemberEdgeOrderAssumed => "feature.fillet-member-edge-order-assumed",
             Self::FeatureFilletSetInputUnresolved => "feature.fillet-set-input-unresolved",
             Self::HoleStandardSizingAssumed => "feature.hole-standard-sizing-assumed",
@@ -1801,6 +1829,7 @@ impl F3dLossCode {
             Self::HistoryRollbackBoundUnread => "history.rollback-bound-unread",
             Self::HistoryTimelineGroupUnread => "history.timeline-group-unread",
             Self::HistoryTimelineGroupNestingAssumed => "history.timeline-group-nesting-assumed",
+            Self::HistoryNewComponentStepFlagAssumed => "history.new-component-step-flag-assumed",
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStatesUnread => "history.states-unread",
             Self::HistoryStateBodyOmitted => "history.state-body-omitted",
@@ -2280,6 +2309,7 @@ impl F3dLossCode {
             Self::PcurveUndecoded => "geometry.pcurve-undecoded",
             Self::BlendSupportPartial => "geometry.blend-support-partial",
             Self::HelixAxisAssumed => "geometry.helix-axis-assumed",
+            Self::BodyMapSelectorsOrdinalAssumed => "geometry.body-map-selectors-ordinal-assumed",
             Self::SolvedRecordUntyped => "geometry.solved-record-untyped",
             Self::MaterialNotTransferred => "material.not-transferred",
             Self::GeometryNotTransferred => "geometry.not-transferred",
@@ -2321,6 +2351,7 @@ impl F3dLossCode {
             Self::KernelHeaderToleranceUnresolved => "brep.header-tolerance-unresolved",
             Self::KernelHeaderMetadataUnresolved => "brep.header-metadata-unresolved",
             Self::ManifestMetadataUnresolved => "source.manifest-metadata-unresolved",
+            Self::ManifestAssetFolderInferred => "source.manifest-asset-folder-inferred",
             Self::UnindexedRecordsRetained => "source.unindexed-records-retained",
             Self::DesignIntentUndecoded => "design.intent-undecoded",
             Self::DesignIntentUnreadable => "design.intent-unreadable",
@@ -2384,6 +2415,9 @@ impl F3dLossCode {
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
             | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
+            | Self::FeatureDatumReferencedFaceAssumed
+            | Self::FeatureDatumRecipeAssumed
+            | Self::FeatureDatumElementUnresolved
             | Self::FeatureShellRemovedFaceUnresolved
             | Self::FeatureFaceRecipePriorFeatureAssumed
             | Self::UnfoldSettingsRuleReferenceAssumed => Severity::Warning,
@@ -2442,6 +2476,7 @@ impl F3dLossCode {
             | Self::SketchCurveRegionBoundary
             | Self::SketchCurveUnprofiledSelected
             | Self::ReferenceImageFlagAssumed
+            | Self::FeaturePatternOptimizedComputeAssumed
             | Self::VertexToleranceWidened => Severity::Info,
             Self::HistoryBindingBudgetExceeded
             | Self::HistoryBindingWorkExceeded
@@ -2496,6 +2531,7 @@ impl F3dLossCode {
             | Self::ChamferParameterUnitAssumed
             | Self::CoilTargetMembersAssumed
             | Self::CoilShortControlsAssumed
+            | Self::CoilSupportSelectionAssumed
             | Self::ConfigurationMemberUnassigned
             | Self::ConfigurationRuleUnbound
             | Self::ConfigurationActiveRowUnbound
@@ -2635,6 +2671,7 @@ impl F3dLossCode {
             | Self::FeatureFilletPaddingAssumed
             | Self::FeatureFilletMemberEdgeOrderAssumed
             | Self::FeatureFilletMidpointOrderAssumed
+            | Self::FeatureFilletOffsetSideAssumed
             | Self::FeatureFilletSetInputUnresolved
             | Self::ThreadModeledFlagAssumed
             | Self::ThreadModeledEntriesAbsent
@@ -2683,6 +2720,7 @@ impl F3dLossCode {
             | Self::HistoryRollbackBoundUnread
             | Self::HistoryTimelineGroupUnread
             | Self::HistoryTimelineGroupNestingAssumed
+            | Self::HistoryNewComponentStepFlagAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
@@ -2974,6 +3012,7 @@ impl F3dLossCode {
             | Self::PcurveUndecoded
             | Self::BlendSupportPartial
             | Self::HelixAxisAssumed
+            | Self::BodyMapSelectorsOrdinalAssumed
             | Self::SolvedRecordUntyped
             | Self::MaterialNotTransferred
             | Self::TsplineRecordUntyped
@@ -2986,6 +3025,7 @@ impl F3dLossCode {
             | Self::KernelHeaderToleranceUnresolved
             | Self::KernelHeaderMetadataUnresolved
             | Self::ManifestMetadataUnresolved
+            | Self::ManifestAssetFolderInferred
             | Self::UnindexedRecordsRetained
             | Self::BodyDisplayNameAmbiguous
             | Self::WorkPlaneDisplayNameAmbiguous
@@ -3111,6 +3151,7 @@ impl F3dLossCode {
             | Self::ChamferParameterUnitAssumed
             | Self::CoilTargetMembersAssumed
             | Self::CoilShortControlsAssumed
+            | Self::CoilSupportSelectionAssumed
             | Self::OperationPoseApplied
             | Self::OperationPosePathOrdinalAssumed
             | Self::OperationPoseVersionAssumed
@@ -3185,6 +3226,9 @@ impl F3dLossCode {
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
             | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
+            | Self::FeatureDatumReferencedFaceAssumed
+            | Self::FeatureDatumRecipeAssumed
+            | Self::FeatureDatumElementUnresolved
             | Self::FeatureShellRemovedFaceUnresolved
             | Self::FeatureFaceRecipePriorFeatureAssumed
             | Self::ParameterOrderBudgetExceeded
@@ -3211,6 +3255,7 @@ impl F3dLossCode {
             | Self::FeatureCircularPatternControlsAssumed
             | Self::FeaturePatternPayloadSeedUnconfirmed
             | Self::FeatureRectangularPatternDistanceFormAssumed
+            | Self::FeaturePatternOptimizedComputeAssumed
             | Self::FeatureRectangularPatternDirectionOneRecordAssumed
             | Self::FeatureCircularPatternAxisLinksNative
             | Self::FeatureRectangularPatternDirectionLinksNative
@@ -3265,6 +3310,7 @@ impl F3dLossCode {
             | Self::FeatureFilletPaddingAssumed
             | Self::FeatureFilletMemberEdgeOrderAssumed
             | Self::FeatureFilletMidpointOrderAssumed
+            | Self::FeatureFilletOffsetSideAssumed
             | Self::FeatureFilletSetInputUnresolved
             | Self::ThreadModeledFlagAssumed
             | Self::ThreadModeledEntriesAbsent
@@ -3308,6 +3354,7 @@ impl F3dLossCode {
             | Self::HistoryRollbackBoundUnread
             | Self::HistoryTimelineGroupUnread
             | Self::HistoryTimelineGroupNestingAssumed
+            | Self::HistoryNewComponentStepFlagAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
@@ -3666,6 +3713,7 @@ impl F3dLossCode {
             | Self::MeshSurfaceSentinel => LossTaxonomy::CarrierSummary,
             Self::VertexToleranceWidened
             | Self::HelixAxisAssumed
+            | Self::BodyMapSelectorsOrdinalAssumed
             | Self::SketchRegionBodyOmitted
             | Self::SketchCurveRegionBoundary
             | Self::SketchCurveUnprofiledSelected => LossTaxonomy::DecodeDiagnostic,
@@ -3686,6 +3734,7 @@ impl F3dLossCode {
             Self::KernelHeaderToleranceUnresolved => LossTaxonomy::GeometryNotTransferred,
             Self::KernelHeaderMetadataUnresolved => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::ManifestMetadataUnresolved => LossTaxonomy::NoncanonicalSourceSyntax,
+            Self::ManifestAssetFolderInferred => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::UnindexedRecordsRetained => LossTaxonomy::RecordNotTyped,
         }
     }
@@ -3867,6 +3916,7 @@ mod tests {
                 "feature.chamfer-parameter-unit-assumed",
                 "feature.coil-target-members-assumed",
                 "feature.coil-short-controls-assumed",
+                "feature.coil-support-selection-assumed",
                 "configuration.member-unassigned",
                 "configuration.rule-unbound",
                 "configuration.active-row-unbound",
@@ -3945,6 +3995,9 @@ mod tests {
                 "feature.extrude-face-recipe-every-name-assumed",
                 "feature.extrude-limit-face-unresolved",
                 "feature.shell-removed-face-unresolved",
+                "feature.datum-element-unresolved",
+                "feature.datum-recipe-assumed",
+                "feature.datum-referenced-face-assumed",
                 "parameter.order-budget-exceeded",
                 "history.record-framing-failed",
                 "design.body-binding-unresolved",
@@ -3991,6 +4044,7 @@ mod tests {
                 "feature.circular-pattern-controls-assumed",
                 "feature.pattern-payload-seed-unconfirmed",
                 "feature.rectangular-pattern-distance-form-assumed",
+                "feature.pattern-optimized-compute-assumed",
                 "feature.rectangular-pattern-direction-one-record-assumed",
                 "feature.rectangular-pattern-direction-links-native",
                 "feature.circular-pattern-axis-links-native",
@@ -4031,6 +4085,7 @@ mod tests {
                 "feature.base-feature-suffix-run-order-assumed",
                 "feature.fillet-padding-assumed",
                 "feature.fillet-midpoint-order-assumed",
+                "feature.fillet-offset-side-assumed",
                 "feature.fillet-member-edge-order-assumed",
                 "feature.fillet-set-input-unresolved",
                 "feature.hole-standard-sizing-assumed",
@@ -4082,6 +4137,7 @@ mod tests {
                 "history.rollback-bound-unread",
                 "history.timeline-group-unread",
                 "history.timeline-group-nesting-assumed",
+                "history.new-component-step-flag-assumed",
                 "history.state-unread",
                 "history.states-unread",
                 "history.state-body-omitted",
@@ -4400,6 +4456,7 @@ mod tests {
                 "geometry.pcurve-undecoded",
                 "geometry.blend-support-partial",
                 "geometry.helix-axis-assumed",
+                "geometry.body-map-selectors-ordinal-assumed",
                 "geometry.solved-record-untyped",
                 "material.not-transferred",
                 "geometry.not-transferred",
@@ -4439,6 +4496,7 @@ mod tests {
                 "brep.header-tolerance-unresolved",
                 "brep.header-metadata-unresolved",
                 "source.manifest-metadata-unresolved",
+                "source.manifest-asset-folder-inferred",
                 "source.unindexed-records-retained",
                 "design.intent-undecoded",
                 "design.intent-unreadable",

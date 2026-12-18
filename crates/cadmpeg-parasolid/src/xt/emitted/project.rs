@@ -1796,12 +1796,31 @@ pub(crate) struct RevolvedCirclePcurves {
 /// or torus.
 ///
 /// A circle coaxial with the surface becomes a line in the surface's `uv`
-/// parameters, at the azimuth of its frame and at its axial station.
+/// parameters, at the azimuth of its frame and at its axial station. A
+/// self-intersecting torus has two sheets, and the station is the latitude of
+/// the sheet the circle lies on.
 ///
 /// # Errors
 ///
 /// Returns [`CodecError::Malformed`] when a minted pcurve identity does not
 /// admit.
+#[cfg(test)]
+pub(crate) fn derive_revolved_circle_pcurves(
+    arenas: BrepArenas<'_>,
+    policy: &dyn EmittedProjectionHost,
+    scope_role: XtScopeRole,
+    key_prefix: &'static str,
+) -> Result<RevolvedCirclePcurves, CodecError> {
+    let lookup = BrepLookup::new(arenas);
+    derive_revolved_circle_pcurves_with_lookup(
+        &lookup,
+        arenas.coedges,
+        policy,
+        scope_role,
+        key_prefix,
+    )
+}
+
 pub(crate) fn derive_revolved_circle_pcurves_with_lookup(
     lookup: &BrepLookup<'_>,
     coedges: &[IrCoedge],
@@ -1842,7 +1861,7 @@ pub(crate) fn derive_revolved_circle_pcurves_with_lookup(
         let circle_axis = circle_curve.frame().axis().as_raw();
         let circle_reference = circle_curve.frame().reference().as_raw();
         let circle_radius = circle_curve.radius().get();
-        let (surface_axis, surface_reference, v) = match &surface.geometry {
+        let (surface_axis, surface_reference, v, phase_shift) = match &surface.geometry {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface))
                 if {
                     let ratio = cone_surface.ratio().get();
@@ -1872,7 +1891,7 @@ pub(crate) fn derive_revolved_circle_pcurves_with_lookup(
                 {
                     continue;
                 }
-                (*axis, *ref_direction, v)
+                (*axis, *ref_direction, v, 0.0)
             }
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) => {
                 let center = torus_surface.center().get();
@@ -1897,17 +1916,31 @@ pub(crate) fn derive_revolved_circle_pcurves_with_lookup(
                 )
                 .sqrt()
                     > EPS_PLANAR_DISTANCE
-                    || ((circle_radius.abs() - major_radius).hypot(height) - minor_radius.abs())
-                        .abs()
-                        > EPS_RADIUS_ABSOLUTE.max(minor_radius.abs() * EPS_RADIUS_RELATIVE)
                 {
                     continue;
                 }
-                (
-                    *axis,
-                    *ref_direction,
-                    height.atan2(circle_radius.abs() - major_radius),
-                )
+                // A torus whose minor radius is at least its major radius is
+                // self-intersecting, and its point set is two sheets: the
+                // outer `(d - R)^2 + h^2 = r^2` and the inner
+                // `(d + R)^2 + h^2 = r^2`, for a point `d` from the axis and
+                // `h` along it. A coaxial circle lies on one sheet, and its
+                // latitude is that sheet's. A negative ring radius states the
+                // inner sheet's point at the opposite azimuth, so the inner
+                // sheet shifts the phase by half a turn.
+                let circle_radius = circle_radius.abs();
+                let radius = minor_radius.abs();
+                let tolerance = EPS_RADIUS_ABSOLUTE.max(radius * EPS_RADIUS_RELATIVE);
+                let outer = (circle_radius - major_radius).hypot(height);
+                let (offset, shift) = if (outer - radius).abs() <= tolerance {
+                    (circle_radius - major_radius, 0.0)
+                } else if ((-circle_radius - major_radius).hypot(height) - radius).abs()
+                    <= tolerance
+                {
+                    (-circle_radius - major_radius, std::f64::consts::PI)
+                } else {
+                    continue;
+                };
+                (*axis, *ref_direction, height.atan2(offset), shift)
             }
             _ => continue,
         };
@@ -1936,7 +1969,7 @@ pub(crate) fn derive_revolved_circle_pcurves_with_lookup(
                 id,
                 geometry: PcurveGeometry::Line(
                     match cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                        cadmpeg_ir::math::Point2::new(phase, v),
+                        cadmpeg_ir::math::Point2::new(phase + phase_shift, v),
                         cadmpeg_ir::math::Point2::new(sense, 0.0),
                     ) {
                         Ok(payload) => payload,

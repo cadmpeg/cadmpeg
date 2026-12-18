@@ -490,6 +490,7 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
         component_owner: None,
         component_owner_unresolved: false,
         history_only: false,
+        selector_ordinal: false,
     })
     .unwrap();
     let scopes = [scope];

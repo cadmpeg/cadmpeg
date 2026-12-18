@@ -132,6 +132,7 @@ fn site_keys_use_outer_container_identity() {
         decoded_payload: None,
         ps_streams: Vec::new(),
         ps_probe_capped: false,
+        count_mismatch: None,
     };
     assert_eq!(Section::Compound(&compound).site_key(), "compound@300");
 }
@@ -977,6 +978,27 @@ fn stock_body_section_role_requires_a_configuration_suffix() {
         "Contents/StockBodies",
     ] {
         assert!(!container::is_stock_bodies_section(name));
+    }
+}
+
+#[test]
+fn configuration_body_section_requires_a_configuration_index() {
+    for name in [
+        "Contents/Config-0-Body",
+        "Contents\\Config-12-Body",
+        "contents/config-3-body",
+    ] {
+        assert!(container::is_configuration_body_section(name));
+    }
+    for name in [
+        "Contents/Config-0-Partition",
+        "Contents/Config-0-FeatureBodies",
+        "Contents/Config-0-StockBodies",
+        "Contents/Config--Body",
+        "Contents/Config-a-Body",
+        "Contents/Body",
+    ] {
+        assert!(!container::is_configuration_body_section(name));
     }
 }
 
