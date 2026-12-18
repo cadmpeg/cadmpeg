@@ -21448,3 +21448,49 @@ offset = 0
 type = "bytes[22]"
 source = "spec"
 anchor = "can write 22 zero bytes, the last bytes of the stream"
+
+[[record]]
+name = "chamfer_surface_identity_lead"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "The offsets from the tail's first word are u32 `1` at +4"
+size = 66
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/chamfer.rs"
+note = "The lead of a chamfer's surface-identity tail, and the count of identity reps that follows its zero run. The identity reps start at +66."
+
+[[record.field]]
+name = "first_word"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "a little-endian u32, u32 `1`, the same u32 again"
+
+[[record.field]]
+name = "one"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "a little-endian u32, u32 `1`, the same u32 again"
+value = 1
+
+[[record.field]]
+name = "second_word"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "a little-endian u32, u32 `1`, the same u32 again"
+
+[[record.field]]
+name = "zero_run"
+offset = 12
+type = "bytes[50]"
+source = "spec"
+anchor = "fifty zero bytes at +12"
+
+[[record.field]]
+name = "rep_count"
+offset = 62
+type = "u32"
+source = "spec"
+anchor = "the count of identity reps at +62"

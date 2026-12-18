@@ -6530,6 +6530,23 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 22 | `zeros` | `bytes[22]` | little | spec | can write 22 zero bytes, the last bytes of the stream |
 
+## `chamfer_surface_identity_lead`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 66 B
+
+The lead of a chamfer's surface-identity tail, and the count of identity reps that follows its zero run. The identity reps start at +66.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/chamfer.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `first_word` | `u32` | little | spec | a little-endian u32, u32 `1`, the same u32 again |
+| 4 | 4 | `one` | `u32` | little | spec | a little-endian u32, u32 `1`, the same u32 again · value `1` |
+| 8 | 4 | `second_word` | `u32` | little | spec | a little-endian u32, u32 `1`, the same u32 again |
+| 12 | 50 | `zero_run` | `bytes[50]` | little | spec | fifty zero bytes at +12 |
+| 62 | 4 | `rep_count` | `u32` | little | spec | the count of identity reps at +62 |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

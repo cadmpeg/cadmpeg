@@ -5499,7 +5499,7 @@ const FILLET_REP_LIMIT: u16 = 64;
 
 /// Whether an identity object (a declaration or tag of a `*IdRep_c` class)
 /// stands at `at`.
-fn rep_declared_at(r: &Reader<'_>, at: usize) -> bool {
+pub(crate) fn rep_declared_at(r: &Reader<'_>, at: usize) -> bool {
     if r.eq(at, &[0xff, 0xff]) {
         let Ok(n) = r.pu16(at + 4) else {
             return false;

@@ -3,6 +3,7 @@
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::dimension::{displays, DISPLAY};
 use super::feature::{feature, isclass, lists_lead, objat, EF, FILLET_END, PMARK, SUOBLIST};
+use crate::layout::chamfer_surface_identity_lead as identity;
 
 /// The bytes before a chamfer's edge: `00 00`, a flag byte and `0a 01`; a zero byte and `0a 01`;
 /// [`CHAMFER_EDGE_LEAD`], with or without a leading u16 `0`; or none.
@@ -43,6 +44,58 @@ const CHAMFER_SHORT_TAIL: usize = 5;
 /// The largest u32 a chamfer writes before its end block.
 const CHAMFER_END_WORD_MAX: u32 = 2;
 
+/// The most identity reps or edge references a chamfer's surface-identity tail lists.
+const CHAMFER_IDENTITY_ITEMS: u32 = 64;
+
+/// Whether a chamfer's surface-identity lead stands at `p`: a u32, u32 `1` and the same u32, the
+/// zero run, the count of identity reps and the first rep's declaration.
+fn identity_lead(r: &Reader<'_>) -> Res<Option<u32>> {
+    let Ok(first) = r.pu32(r.p) else {
+        return Ok(None);
+    };
+    let Ok(second) = r.pu32(r.p + identity::SECOND_WORD) else {
+        return Ok(None);
+    };
+    let Ok(count) = r.pu32(r.p + identity::REP_COUNT) else {
+        return Ok(None);
+    };
+    let lead = r.pu32(r.p + identity::ONE)? == identity::ONE_VALUE
+        && first == second
+        && r.zeros(
+            r.p + identity::ZERO_RUN,
+            identity::REP_COUNT - identity::ZERO_RUN,
+        )
+        && (1..=CHAMFER_IDENTITY_ITEMS).contains(&count)
+        && super::feature::rep_declared_at(r, r.p + identity::LEN);
+    Ok(lead.then_some(count))
+}
+
+/// Read a chamfer's surface-identity tail: the identity reps and the edge references that its two
+/// counts list. Returns whether the tail stands at `p`.
+fn identity_tail(r: &mut Reader<'_>) -> Res<bool> {
+    let Some(count) = identity_lead(r)? else {
+        return Ok(false);
+    };
+    r.skip(identity::LEN);
+    for _ in 0..count {
+        r.ptr(None)?;
+    }
+    let refs = r.u16()?;
+    if u32::from(refs) > CHAMFER_IDENTITY_ITEMS {
+        return Err(bad(format!(
+            "chamfer identity references {refs} at +{}",
+            r.p
+        )));
+    }
+    for _ in 0..refs {
+        r.ptr(None)?;
+    }
+    r.layout_assumptions.push(format!(
+        "chamfer: assume the surface-identity tail (identity reps {count}, edge references {refs})"
+    ));
+    Ok(true)
+}
+
 /// `Chamfer_c`.
 pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
     let mut n = feature(r, "Fillet_c")?;
@@ -70,6 +123,12 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
         // u16 `0` and further display objects.
         r.skip(2);
         displays(r, &mut dims)?;
+    }
+    if identity_tail(r)? {
+        while isclass(r, r.p, SUOBLIST)? {
+            r.ptr(None)?;
+            displays(r, &mut dims)?;
+        }
     }
     if let Some(mut pre) = chamfer_edge_lead(r)? {
         loop {

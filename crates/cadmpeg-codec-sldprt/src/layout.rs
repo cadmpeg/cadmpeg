@@ -5983,3 +5983,25 @@ pub(crate) mod fillet_stream_end_zeros {
     /// Record length in bytes. Spec §In-context references.
     pub(crate) const LEN: usize = 22;
 }
+
+/// Byte offsets for the `chamfer_surface_identity_lead` record.
+///
+/// Spec §Extrusion feature objects. Record length 66 B.
+///
+/// ```text
+/// The lead of a chamfer's surface-identity tail, and the count of identity reps that follows its zero run. The identity reps start at +66.
+/// ```
+pub(crate) mod chamfer_surface_identity_lead {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 66;
+    /// Offset of `one` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const ONE: usize = 4;
+    /// Stated value of `one` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const ONE_VALUE: u32 = 0x0000_0001;
+    /// Offset of `second_word` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const SECOND_WORD: usize = 8;
+    /// Offset of `zero_run` (`bytes[50]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_RUN: usize = 12;
+    /// Offset of `rep_count` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const REP_COUNT: usize = 62;
+}
