@@ -315,12 +315,33 @@ pub(crate) struct HeadBodies<'a> {
     /// The keys of `keys` whose consumed bodies no timeline item consumes,
     /// which the states keep.
     pub(crate) unconsumed: &'a BTreeSet<u64>,
+    /// The keys are zero-based body ordinals of the head's blob.
+    pub(crate) ordinal_keys: bool,
 }
 
 impl HeadBodies<'_> {
     /// The states keep bodies of the head that its records omit.
     pub(crate) fn projected(&self) -> bool {
         self.unnamed || !self.unconsumed.is_empty()
+    }
+
+    /// The head body that each key selects among `body_keys`, or why a key
+    /// selects no single body.
+    pub(crate) fn key_bodies<'b>(
+        &self,
+        body_keys: &'b [cadmpeg_asm::brep::records::BodyNativeKey],
+    ) -> Result<BTreeMap<u64, &'b BodyId>, String> {
+        let mut bodies = BTreeMap::new();
+        for key in self.keys {
+            match crate::brep::resolve_map_selector(body_keys.iter(), *key, self.ordinal_keys) {
+                Ok(Some(body)) => {
+                    bodies.insert(*key, body);
+                }
+                Ok(None) => {}
+                Err(error) => return Err(format!("its head does not select key {key}: {error}")),
+            }
+        }
+        Ok(bodies)
     }
 }
 
@@ -1478,16 +1499,13 @@ impl StateDecoder<'_> {
             .map(|body| self.qualified(body))
             .collect::<Result<BTreeSet<_>, _>>()?;
         let mut keyed = BTreeMap::new();
-        for key in held.keys {
-            match crate::brep::resolve_body_selector(asm.body_native_keys.iter(), *key) {
-                Ok(Some(body)) => {
-                    keyed.insert(*key, self.qualified(body)?);
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    return Ok(Err(format!("its head does not select key {key}: {error}")))
+        match held.key_bodies(&asm.body_native_keys) {
+            Ok(bodies) => {
+                for (key, body) in bodies {
+                    keyed.insert(key, self.qualified(body)?);
                 }
             }
+            Err(reason) => return Ok(Err(reason)),
         }
         let selected = keyed.values().collect::<BTreeSet<_>>();
         let unnamed = bodies

@@ -1,19 +1,20 @@
 //! Tests for the `terminations` module.
 
 mod body_path_boundary;
+mod vertex_positions;
 
 use super::super::selections::COMPACT_EDGE_VECTOR_MARKER;
 use super::super::selections::{compact_surface_selections, selection_vector_tail};
 use super::{
-    compact_body_component_path_at, compact_body_path_at, compact_combine_operation_at,
-    compact_extrusion_blind_at, compact_extrusion_dimension_child_at,
-    compact_extrusion_mid_plane_at, compact_extrusion_offset_from_face_at,
-    compact_extrusion_through_all_at, compact_extrusion_through_all_both_at,
-    compact_extrusion_through_next_at, compact_extrusion_to_face_at,
-    compact_extrusion_to_vertex_at, compact_extrusion_two_direction_blind_at,
-    compact_single_face_reference_path_at, compact_single_face_reference_record_at,
-    enrich_history_combine_selections, enrich_history_extrusion_terminations,
-    legacy_single_face_reference_path_at, CompactPointReferenceKind,
+    compact_body_component_path_at, compact_body_path_at, compact_extrusion_blind_at,
+    compact_extrusion_dimension_child_at, compact_extrusion_mid_plane_at,
+    compact_extrusion_offset_from_face_at, compact_extrusion_through_all_at,
+    compact_extrusion_through_all_both_at, compact_extrusion_through_next_at,
+    compact_extrusion_to_face_at, compact_extrusion_to_vertex_at,
+    compact_extrusion_two_direction_blind_at, compact_single_face_reference_path_at,
+    compact_single_face_reference_record_at, enrich_history_combine_selections,
+    enrich_history_extrusion_terminations, legacy_single_face_reference_path_at,
+    CompactPointReferenceKind,
 };
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
@@ -526,8 +527,13 @@ fn extrusion_termination_stops_before_the_following_profile_object() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    enrich_history_extrusion_terminations(&ctx, &mut histories, std::slice::from_ref(&lane))
-        .unwrap();
+    enrich_history_extrusion_terminations(
+        &ctx,
+        &mut histories,
+        std::slice::from_ref(&lane),
+        &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+    )
+    .unwrap();
 
     assert_eq!(
         histories[0].features[0].properties.get("EndCondition"),
@@ -630,8 +636,13 @@ fn extrusion_termination_includes_cosmetic_children_before_the_end_spec() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    enrich_history_extrusion_terminations(&ctx, &mut histories, std::slice::from_ref(&lane))
-        .unwrap();
+    enrich_history_extrusion_terminations(
+        &ctx,
+        &mut histories,
+        std::slice::from_ref(&lane),
+        &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+    )
+    .unwrap();
 
     assert_eq!(
         histories[0].features[0].properties.get("EndCondition"),
@@ -716,8 +727,13 @@ fn extrusion_termination_admits_retained_dimension_with_an_existing_depth() {
             &cadmpeg_core::decode::DecodePolicy::service(),
         )
         .unwrap();
-        enrich_history_extrusion_terminations(&ctx, &mut histories, std::slice::from_ref(&lane))
-            .unwrap();
+        enrich_history_extrusion_terminations(
+            &ctx,
+            &mut histories,
+            std::slice::from_ref(&lane),
+            &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+        )
+        .unwrap();
         (
             histories[0].features[0]
                 .properties
@@ -1219,8 +1235,13 @@ fn two_direction_blind_end_spec_sets_the_second_termination() {
             &cadmpeg_core::decode::DecodePolicy::service(),
         )
         .unwrap();
-        enrich_history_extrusion_terminations(&ctx, &mut histories, std::slice::from_ref(&lane))
-            .unwrap();
+        enrich_history_extrusion_terminations(
+            &ctx,
+            &mut histories,
+            std::slice::from_ref(&lane),
+            &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+        )
+        .unwrap();
         assert_eq!(histories[0].features[0].parameters["D1"], "5mm");
         let properties = &histories[0].features[0].properties;
         (
@@ -1275,8 +1296,13 @@ fn the_boolean_word_states_a_cut_of_the_outside() {
             &cadmpeg_core::decode::DecodePolicy::service(),
         )
         .unwrap();
-        let specs =
-            super::extrusion_end_specs(&ctx, &histories, std::slice::from_ref(&lane)).unwrap();
+        let specs = super::extrusion_end_specs(
+            &ctx,
+            &histories,
+            std::slice::from_ref(&lane),
+            &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+        )
+        .unwrap();
         let spec = &specs["extrusion"];
         assert!(matches!(
             spec.termination,
@@ -1492,7 +1518,7 @@ fn compact_extrusion_to_vertex_accepts_both_point_reference_forms() {
     payload.extend_from_slice(&[0x82, 0x92, 0x2b, 0x80, 2, 0, 0, 0, 0, 0, 0]);
     payload.extend_from_slice(&[0; 12]);
     let marker = selection_vector_tail(&mut payload, &[4, 7]);
-    let (found, kind) = compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
+    let (found, kind, _) = compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
         .expect("parse the compact extrusion termination at a vertex")
         .expect("required invariant");
     assert_eq!(found, marker);
@@ -1529,7 +1555,7 @@ fn compact_extrusion_to_vertex_accepts_both_point_reference_forms() {
     payload.extend_from_slice(&[0xcb, 0x80, 2, 0, 0, 0, 0x40, 0, 0]);
     payload.extend_from_slice(&[0; 12]);
     let marker = selection_vector_tail(&mut payload, &[2]);
-    let (found, kind) = compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
+    let (found, kind, _) = compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
         .expect("parse the compact extrusion termination at a vertex")
         .expect("required invariant");
     assert_eq!(found, marker);
@@ -1541,7 +1567,7 @@ fn compact_extrusion_to_vertex_accepts_both_point_reference_forms() {
 
     let endpoint_selector_value: u32 = 0x0012_3456;
     payload[marker - 4..marker].copy_from_slice(&endpoint_selector_value.to_le_bytes());
-    let (_, kind) = compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
+    let (_, kind, _) = compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
         .expect("parse the compact extrusion termination at a vertex")
         .expect("required invariant");
     assert_eq!(kind.endpoint_selector(), Some(endpoint_selector_value));
@@ -1569,7 +1595,7 @@ fn compact_extrusion_to_vertex_requires_one_reference_in_the_feature_interval() 
     assert_eq!(
         compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
             .expect("parse the compact extrusion termination at a vertex")
-            .map(|(found, _)| found),
+            .map(|(found, _, _)| found),
         Some(marker)
     );
 
@@ -1579,7 +1605,7 @@ fn compact_extrusion_to_vertex_requires_one_reference_in_the_feature_interval() 
     assert_eq!(
         compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, boundary)
             .expect("parse the compact extrusion termination at a vertex")
-            .map(|(found, _)| found),
+            .map(|(found, _, _)| found),
         Some(marker)
     );
     assert_eq!(
@@ -1857,36 +1883,6 @@ fn enrich_combine_uses_outermost_body_paths() {
 }
 
 #[test]
-fn compact_combine_operation_is_name_length_relative() {
-    let offset = 7;
-    let mut payload = vec![0; 180];
-    payload[offset..offset + 5].copy_from_slice(&[0x04, 0x80, 0xff, 0xfe, 0xff]);
-    payload[offset + 5] = 8;
-    let operation = offset + 117 + 16;
-    payload[operation..operation + 4].copy_from_slice(&2u32.to_le_bytes());
-    payload[operation + 10..operation + 14].copy_from_slice(&[0xff; 4]);
-    assert_eq!(
-        compact_combine_operation_at(&payload, offset),
-        Some(cadmpeg_ir::design::options::BooleanOp::Intersect)
-    );
-    payload[operation - 1] = 1;
-    assert_eq!(compact_combine_operation_at(&payload, offset), None);
-
-    let offset = 11;
-    let mut tokenized = vec![0; 180];
-    tokenized[offset..offset + 5].copy_from_slice(&[0xe3, 0x85, 0xff, 0xfe, 0xff]);
-    tokenized[offset + 5] = 8;
-    let operation = offset + 117 + 16;
-    tokenized[operation + 4..operation + 10].copy_from_slice(&[0, 0, 0xff, 0xff, 0xff, 0xff]);
-    assert_eq!(
-        compact_combine_operation_at(&tokenized, offset),
-        Some(cadmpeg_ir::design::options::BooleanOp::Join)
-    );
-    tokenized[operation + 9] = 0;
-    assert_eq!(compact_combine_operation_at(&tokenized, offset), None);
-}
-
-#[test]
 fn sweep_section_enrichment_retains_the_general_curve_carrier() {
     let histories = [FeatureHistory {
         id: "history".into(),
@@ -1961,6 +1957,7 @@ mod combine_projection;
 mod depth_dimension_travel;
 mod end_spec_reversal;
 mod route_limits;
+mod sketch_point_vertex;
 mod surface_sweep_projection;
 mod sweep_operands;
 mod through_next;

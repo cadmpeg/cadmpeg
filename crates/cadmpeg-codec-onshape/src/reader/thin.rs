@@ -118,7 +118,7 @@ pub(super) fn feature(
         "startOffsetEntity",
     ]);
     if features::value(source, "operationType") != Some("NEW") {
-        features::load(inputs, ordinal, source)?.whole_body_scope(source)?;
+        features::load(inputs, ordinal, source)?.body_scope(source)?;
     }
     let Entities { entities, .. } = profile(
         features::profile(source, "wallShape", inputs)?,
@@ -135,7 +135,7 @@ pub(super) fn feature(
         if source_query
             .get("queryString")
             .and_then(Value::as_str)
-            .is_some_and(|query| query.contains("qCompressed("))
+            .is_some_and(super::query::is_expression)
         {
             let query = super::query::resolved(source_query)?;
             let [operation] = rows(&query, "operationId")? else {
