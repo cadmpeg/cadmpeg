@@ -149,7 +149,6 @@ fn own_principal_component_record_names_the_profile_plane() {
                 QUANTUM,
             );
             let transform = crate::resolved_features::holes::feature_input_sketch_marker_transform(
-                &payload,
                 &frames,
                 &index,
                 [context, start, payload.len()],
@@ -269,7 +268,6 @@ fn serialized_offset_component_uses_model_plane_and_local_markers() {
             native_ref: None,
         };
         let transform = feature_input_sketch_marker_transform(
-            &payload,
             &frames,
             &index,
             [0, 0, payload.len()],
@@ -293,7 +291,6 @@ fn serialized_offset_component_uses_model_plane_and_local_markers() {
             Some(opposite)
         );
         let rejected = feature_input_sketch_marker_transform(
-            &payload,
             &opposite_frames,
             &index,
             [0, 0, payload.len()],
@@ -561,7 +558,14 @@ fn table_top_frame_reads_marker_pairs_by_the_same_decision() {
         )),
         Some((origin, normal, u_axis))
     );
-    assert_eq!(features[0].component, Some(PrincipalPlane::Top));
+    assert_eq!(
+        features[0].component,
+        Some(
+            crate::resolved_features::compact_reference_planes::PlaneBinding::Principal(
+                PrincipalPlane::Top
+            )
+        )
+    );
     let [entity] = entities.as_slice() else {
         panic!("one point entity: {entities:?}");
     };
@@ -651,6 +655,62 @@ fn profile_face_frame_overrides_inherited_front_reference() {
     ));
 }
 
+/// A lane whose profile object `[start, end)`, after the object from
+/// `context`, holds a class-referenced `moFaceRefPlnData_c` frame of the face
+/// at `z = -30` with outward normal `-Z`: u-axis `-X`, stored v-axis `+Y`.
+/// An earlier profile's record declares the class. The offsets of the
+/// class-reference word and the frame body follow the interval.
+fn class_referenced_face_payload() -> (Vec<u8>, [usize; 3], usize, usize) {
+    let mut payload = super::profile_reference_plane_payload(false);
+    let context = payload.len();
+    payload.extend(b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c");
+    payload.resize(payload.len() + 97, 0);
+    let start = payload.len();
+    payload.extend([0u8; 16]);
+    let tag = payload.len();
+    payload.extend(0x826c_u16.to_le_bytes());
+    let body = payload.len();
+    payload.resize(body + 97, 0);
+    for (offset, value) in [(16, -0.03_f64), (40, -1.0), (49, -1.0), (81, 1.0)] {
+        payload[body + offset..body + offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    payload[body + 48] = 1;
+    payload.extend([0u8; 16]);
+    let end = payload.len();
+    (payload, [context, start, end], tag, body)
+}
+
+/// The Front plane that the lane's declared reference names, by feature
+/// number `2`.
+fn front_plane_frames(
+) -> std::collections::HashMap<u32, crate::resolved_features::curves::SketchPlaneFrame> {
+    use crate::classification::PrincipalPlane;
+    use crate::resolved_features::compact_reference_planes::principal_sketch_frame;
+    use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
+    std::collections::HashMap::from([(
+        2,
+        SketchPlaneFrame::from_frame(
+            principal_sketch_frame(PrincipalPlane::Front),
+            SketchPlaneUAxisSource::Native,
+        ),
+    )])
+}
+
+/// The model-space frame of the face that [`class_referenced_face_payload`]
+/// stores.
+fn class_referenced_face() -> (
+    cadmpeg_ir::math::Point3,
+    cadmpeg_ir::math::Vector3,
+    cadmpeg_ir::math::Vector3,
+) {
+    use cadmpeg_ir::math::{Point3, Vector3};
+    (
+        Point3::new(0.0, 0.0, -30.0),
+        Vector3::new(0.0, 0.0, -1.0),
+        Vector3::new(-1.0, 0.0, 0.0),
+    )
+}
+
 /// A profile that would borrow the lane's plane takes the face frame of its
 /// own class-referenced `moFaceRefPlnData_c` record, and reads its marker
 /// pairs as local sketch coordinates on it.
@@ -661,59 +721,26 @@ fn class_referenced_face_frame_replaces_a_borrowed_plane_and_reads_markers_local
     use crate::resolved_features::compact_reference_planes::{
         principal_sketch_frame, CompactReferencePlaneIndex, PlaneBinding,
     };
-    use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
     use crate::resolved_features::grid::quantize;
     use crate::resolved_features::holes::{
         feature_input_sketch_marker_transform, feature_input_support_frame_with_cache,
     };
     use cadmpeg_ir::design::ids::SketchId;
-    use cadmpeg_ir::math::{Point2, Point3, Vector3};
-    use std::collections::HashMap;
+    use cadmpeg_ir::math::Point2;
 
     const QUANTUM: f64 = 1.0e-8;
-    let mut payload = super::profile_reference_plane_payload(false);
-    let context = payload.len();
-    // An earlier profile's record declares the class.
-    payload.extend(b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c");
-    payload.resize(payload.len() + 97, 0);
-    let start = payload.len();
-    payload.extend([0u8; 16]);
-    let tag = payload.len();
-    payload.extend(0x826c_u16.to_le_bytes());
-    let body = payload.len();
-    payload.resize(body + 97, 0);
-    // The face at z = -30 with outward normal -Z: u = -X, v = +Y.
-    for (offset, value) in [(16, -0.03_f64), (40, -1.0), (49, -1.0), (81, 1.0)] {
-        payload[body + offset..body + offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    payload[body + 48] = 1;
-    payload.extend([0u8; 16]);
-    let end = payload.len();
-    let frames = HashMap::from([(
-        2,
-        SketchPlaneFrame::from_frame(
-            principal_sketch_frame(PrincipalPlane::Front),
-            SketchPlaneUAxisSource::Native,
-        ),
-    )]);
-    let face = (
-        Point3::new(0.0, 0.0, -30.0),
-        Vector3::new(0.0, 0.0, -1.0),
-        Vector3::new(-1.0, 0.0, 0.0),
-    );
+    let (payload, interval, tag, body) = class_referenced_face_payload();
+    let frames = front_plane_frames();
+    let face = class_referenced_face();
     let support = |payload: &[u8]| {
         let index = CompactReferencePlaneIndex::new(payload);
-        feature_input_support_frame_with_cache(
-            None,
-            payload,
-            &frames,
-            &index,
-            &[],
-            [context, start, end],
-        )
-        .map(|support| (support.frame, support.binding))
+        feature_input_support_frame_with_cache(None, payload, &frames, &index, &[], interval)
+            .map(|support| (support.frame, support.binding))
     };
-    assert_eq!(support(&payload), Some((face, PlaneBinding::Stored)));
+    assert_eq!(
+        support(&payload),
+        Some((face, PlaneBinding::ClassReferencedFace { local: true }))
+    );
     let mut untagged = payload.clone();
     untagged[tag + 1] = 0x02;
     assert_eq!(
@@ -734,14 +761,14 @@ fn class_referenced_face_frame_replaces_a_borrowed_plane_and_reads_markers_local
     };
     let transform = |payload: &[u8]| {
         let index = CompactReferencePlaneIndex::new(payload);
+        let (_, binding) = support(payload).unwrap();
         feature_input_sketch_marker_transform(
-            payload,
             &frames,
             &index,
-            [context, start, end],
+            interval,
             &sketch,
             QUANTUM,
-            false,
+            binding.local_markers(),
         )
         .unwrap()
     };
@@ -752,8 +779,109 @@ fn class_referenced_face_frame_replaces_a_borrowed_plane_and_reads_markers_local
     // not the local reading of the marker pairs.
     let mut left_handed = payload.clone();
     left_handed[body + 81..body + 89].copy_from_slice(&(-1.0_f64).to_le_bytes());
-    assert_eq!(support(&left_handed), Some((face, PlaneBinding::Stored)));
+    assert_eq!(
+        support(&left_handed),
+        Some((face, PlaneBinding::ClassReferencedFace { local: false }))
+    );
     assert_ne!(transform(&left_handed).apply(point), point.cells());
+}
+
+/// The readers that place marker pairs outside the profile projection, the
+/// revolution axis by the sketch's recorded binding and the relation points
+/// by the binding its feature records, read the pairs of a sketch on a
+/// class-referenced face frame as the projection reads them: on the `-Z`
+/// face with u-axis `-X`, as local sketch coordinates.
+#[test]
+fn class_referenced_face_marker_reading_reaches_every_marker_reader() {
+    use crate::design_read::nodes::{Node, Role};
+    use crate::design_read::sketches::{Sketch, SketchPlacement, SketchProfiles};
+    use crate::resolved_features::compact_reference_planes::{
+        CompactReferencePlaneIndex, PlaneBindings,
+    };
+    use crate::resolved_features::grid::quantize;
+    use crate::resolved_features::holes::{
+        feature_input_sketch_marker_transform, feature_input_support_frame_with_cache,
+    };
+    use crate::resolved_features::transforms::{
+        feature_sketch_marker_transform, frame_marker_transform,
+        record_component_marker_coordinates,
+    };
+    use cadmpeg_ir::design::ids::{FeatureId, SketchId};
+    use cadmpeg_ir::math::Point2;
+
+    const QUANTUM: f64 = 1.0e-8;
+    let (payload, interval, _, _) = class_referenced_face_payload();
+    let frames = front_plane_frames();
+    let index = CompactReferencePlaneIndex::new(&payload);
+    let support =
+        feature_input_support_frame_with_cache(None, &payload, &frames, &index, &[], interval)
+            .unwrap();
+    assert_eq!(support.frame, class_referenced_face());
+    let (origin, normal, u_axis) = support.frame;
+    let sketch = Sketch {
+        id: SketchId::mint("sldprt:model:sketch#markers:1:2").unwrap(),
+        name: None,
+        configuration: None,
+        placement: SketchPlacement::try_resolved(origin, normal, u_axis).unwrap(),
+        profiles: SketchProfiles::default(),
+        native_ref: None,
+    };
+    let point = quantize(Point2::new(-193.2, 100.4), QUANTUM);
+    let projected = feature_input_sketch_marker_transform(
+        &frames,
+        &index,
+        interval,
+        &sketch,
+        QUANTUM,
+        support.binding.local_markers(),
+    )
+    .unwrap()
+    .apply(point);
+    assert_eq!(projected, point.cells());
+
+    let mut bindings = PlaneBindings::default();
+    bindings.record(&sketch.id, support.binding);
+    let placed_frame = sketch.resolved_placement().unwrap();
+    let axis = frame_marker_transform(
+        &sketch.id,
+        placed_frame,
+        QUANTUM,
+        bindings.local_markers(&sketch.id),
+    )
+    .unwrap();
+    assert_eq!(axis.apply(point), projected);
+    let unbound = frame_marker_transform(&sketch.id, placed_frame, QUANTUM, false).unwrap();
+    assert_ne!(unbound.apply(point), projected);
+    let note = bindings
+        .note(std::slice::from_ref(&sketch))
+        .expect("one note");
+    assert_eq!(
+        note.code,
+        crate::loss::SldprtLossCode::SketchPlaneBindingAssumed.kind()
+    );
+    assert!(
+        note.message.contains("open item EV-130"),
+        "{}",
+        note.message
+    );
+
+    let mut node = Node {
+        id: FeatureId::mint("synthetic:test:id#face-sketch").unwrap(),
+        name: None,
+        suppressed: false,
+        native_ref: "native-face-sketch".into(),
+        role: Role::Sketch(Some(sketch.id.clone())),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
+    };
+    record_component_marker_coordinates(&mut node, support.binding);
+    assert_eq!(
+        feature_sketch_marker_transform(&sketch, QUANTUM, &[node])
+            .unwrap()
+            .apply(point),
+        projected
+    );
 }
 
 #[test]

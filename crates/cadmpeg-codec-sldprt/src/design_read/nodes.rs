@@ -26,6 +26,7 @@ use crate::history::project::{
     source_lookup_key, unique_source_bindings,
 };
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureSource};
+use crate::resolved_features::compact_reference_planes::PlaneBinding;
 use crate::resolved_features::component_paths::{adjacent_extrusion_profiles, sketch_block_hosts};
 use crate::resolved_features::datums::{Datums, OffsetReference};
 use crate::resolved_features::terminations::sweep_reference_paths;
@@ -39,10 +40,10 @@ pub(crate) struct Node {
     /// The id of the record.
     pub(crate) native_ref: String,
     pub(crate) role: Role,
-    /// The principal plane that the component record of the node's profile
-    /// names, where the marker pairs of its sketch are coordinates in that
-    /// plane's frame.
-    pub(crate) component: Option<PrincipalPlane>,
+    /// The binding of the node's profile, where that binding makes the marker
+    /// pairs of its sketch local sketch coordinates
+    /// (`PlaneBinding::local_markers`).
+    pub(crate) component: Option<PlaneBinding>,
     /// The features that the record's reference properties name.
     pub(crate) references: Vec<FeatureId>,
     /// The sketch feature that binds a sketch, which a sketch feature that

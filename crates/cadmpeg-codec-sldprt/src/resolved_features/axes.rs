@@ -1297,8 +1297,8 @@ pub(crate) struct PlacedProfile<'a> {
     pub(crate) record: &'a str,
     pub(crate) sketch: &'a SketchId,
     pub(crate) frame: Frame,
-    /// Whether its marker pairs are sketch coordinates in the frame of the
-    /// principal plane that its own component record names.
+    /// Whether the binding that gave `frame` makes its marker pairs local
+    /// sketch coordinates (`PlaneBinding::local_markers`).
     pub(crate) local: bool,
 }
 

@@ -551,14 +551,24 @@ pub(crate) enum PlaneBinding {
     /// profile's principal-plane component records `principal_profile_frame`
     /// does not bind, or that a sketch block definition holds.
     FrontFallback,
+    /// A `moFaceRefPlnData_c` frame of the profile's own object that opens
+    /// with a class-reference word gives the face frame (open item EV-130).
+    /// `local` is whether its stored v-axis is `normal × u-axis`.
+    ClassReferencedFace { local: bool },
 }
 
 impl PlaneBinding {
-    /// The principal plane whose own component record gave the frame.
-    pub(crate) fn principal(self) -> Option<crate::classification::PrincipalPlane> {
+    /// Whether the feature-input marker pairs of the profile are local sketch
+    /// coordinates in the frame this binding gave: the frame of the Top or
+    /// Right plane that its own principal-plane component record names, or a
+    /// class-referenced face frame whose stored v-axis is `normal × u-axis`.
+    pub(crate) fn local_markers(self) -> bool {
         match self {
-            Self::Principal(plane) => Some(plane),
-            _ => None,
+            Self::Principal(plane) => super::transforms::PRINCIPAL_COMPONENTS
+                .into_iter()
+                .any(|(component, _)| component == plane),
+            Self::ClassReferencedFace { local } => local,
+            _ => false,
         }
     }
 }
@@ -633,13 +643,12 @@ impl PlaneBindings {
         self.0.extend(other.0);
     }
 
-    /// The principal plane that the component record of `sketch`'s own profile
-    /// names.
-    pub(crate) fn principal(
-        &self,
-        sketch: &cadmpeg_ir::design::ids::SketchId,
-    ) -> Option<crate::classification::PrincipalPlane> {
-        self.0.get(sketch)?.principal()
+    /// Whether the marker pairs of `sketch` are local sketch coordinates in
+    /// the frame its binding gave ([`PlaneBinding::local_markers`]).
+    pub(crate) fn local_markers(&self, sketch: &cadmpeg_ir::design::ids::SketchId) -> bool {
+        self.0
+            .get(sketch)
+            .is_some_and(|binding| binding.local_markers())
     }
 
     /// The loss naming the recorded sketches by the route that gave each its
@@ -654,6 +663,7 @@ impl PlaneBindings {
         let mut borrowed_over_own = PlaneGroups::default();
         let mut lane_frame = PlaneGroups::default();
         let mut front_fallback = crate::loss::NamedCount::default();
+        let mut class_referenced_face = crate::loss::NamedCount::default();
         for sketch in sketches {
             let Some(placement) = sketch
                 .resolved_placement()
@@ -672,6 +682,9 @@ impl PlaneBindings {
                 }
                 Some(PlaneBinding::LaneFrame) => lane_frame.push(placement, name),
                 Some(PlaneBinding::FrontFallback) => front_fallback.push(name),
+                Some(PlaneBinding::ClassReferencedFace { .. }) => {
+                    class_referenced_face.push(name);
+                }
                 _ => {}
             }
         }
@@ -723,11 +736,21 @@ impl PlaneBindings {
                 front_fallback.count(),
             ));
         }
+        if !class_referenced_face.is_empty() {
+            routes.push(format!(
+                "{} lie on the face frame that a moFaceRefPlnData_c frame of their own object \
+                 gives, which follows a class-reference word that the decoder does not compare \
+                 with the class index of the declaration, open item EV-130 \
+                 ({class_referenced_face})",
+                class_referenced_face.count(),
+            ));
+        }
         let total = borrowed.count()
             + borrowed_over_own.count()
             + top_reference.count()
             + lane_frame.count()
-            + front_fallback.count();
+            + front_fallback.count()
+            + class_referenced_face.count();
         (total > 0).then(|| {
             crate::loss::SldprtLossCode::SketchPlaneBindingAssumed.note(format!(
                 "{total} profile sketch(es) lie on a plane the decoder assumes \

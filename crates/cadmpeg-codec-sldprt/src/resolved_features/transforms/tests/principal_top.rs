@@ -1,6 +1,6 @@
 use crate::classification::PrincipalPlane;
 use crate::design_read::sketches::{Sketch, SketchPlacement};
-use crate::resolved_features::compact_reference_planes::principal_sketch_frame;
+use crate::resolved_features::compact_reference_planes::{principal_sketch_frame, PlaneBinding};
 use crate::resolved_features::transforms::{
     component_sketch_marker_transform, feature_sketch_marker_transform,
     record_component_marker_coordinates,
@@ -69,7 +69,7 @@ fn custom_top_frame_keeps_ascending_model_axis_projection() {
 fn top_coordinate_provenance_follows_the_sketch_binding() {
     let sketch = sketch();
     let mut node = super::sketch_node(Some(sketch.id.clone()), "");
-    record_component_marker_coordinates(&mut node, Some(PrincipalPlane::Top));
+    record_component_marker_coordinates(&mut node, PlaneBinding::Principal(PrincipalPlane::Top));
     assert_eq!(
         feature_sketch_marker_transform(&sketch, 1.0, &[node])
             .unwrap()
@@ -251,7 +251,7 @@ fn right_component_markers_are_sketch_coordinates_on_the_right_plane() {
         Some((-3, 2))
     );
     let mut node = super::sketch_node(Some(sketch.id.clone()), "");
-    record_component_marker_coordinates(&mut node, Some(PrincipalPlane::Right));
+    record_component_marker_coordinates(&mut node, PlaneBinding::Principal(PrincipalPlane::Right));
     assert_eq!(
         feature_sketch_marker_transform(&sketch, 1.0, &[node])
             .unwrap()

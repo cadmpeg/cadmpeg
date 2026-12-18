@@ -1,5 +1,6 @@
 //! Marker-to-sketch transform selection.
 
+use super::compact_reference_planes::PlaneBinding;
 use super::grid::{quantize, GridCoordinate, GridPoint};
 
 use crate::design_read::nodes::Node;
@@ -150,27 +151,12 @@ pub(crate) const PRINCIPAL_COMPONENTS: [(crate::classification::PrincipalPlane, 
     ),
 ];
 
-/// Whether `frame` is a principal component frame.
-fn principal_component_frame(frame: (Point3, Vector3, Vector3)) -> bool {
-    PRINCIPAL_COMPONENTS
-        .into_iter()
-        .any(|(plane, _)| super::compact_reference_planes::principal_sketch_frame(plane) == frame)
-}
-
-/// Records on `node` that its sketch's marker pairs are sketch coordinates in
-/// the frame of the principal plane `component`, which the profile's own
-/// principal-plane component record names (`PlaneBinding::Principal`).
-pub(super) fn record_component_marker_coordinates(
-    node: &mut Node,
-    component: Option<crate::classification::PrincipalPlane>,
-) {
-    if let Some(component) = component {
-        if PRINCIPAL_COMPONENTS
-            .into_iter()
-            .any(|(plane, _)| plane == component)
-        {
-            node.component = Some(component);
-        }
+/// Records on `node` the binding of its profile where that binding makes the
+/// marker pairs of its sketch local sketch coordinates
+/// ([`PlaneBinding::local_markers`]).
+pub(super) fn record_component_marker_coordinates(node: &mut Node, binding: PlaneBinding) {
+    if binding.local_markers() {
+        node.component = Some(binding);
     }
 }
 
@@ -186,8 +172,8 @@ pub(super) fn component_sketch_marker_transform(
 }
 
 /// The transform that `frame` gives the feature-input marker pair of
-/// `sketch`, whose own principal-plane component record gave the frame where
-/// the pair is `local`.
+/// `sketch`. `local` is whether the binding that gave the frame makes the pair
+/// a local sketch coordinate ([`PlaneBinding::local_markers`]).
 pub(super) fn frame_marker_transform(
     sketch: &cadmpeg_ir::design::ids::SketchId,
     frame: Frame,
@@ -196,9 +182,7 @@ pub(super) fn frame_marker_transform(
 ) -> Option<MarkerTransform> {
     let (origin, normal, u_axis) = frame;
     let (origin, normal, u_axis) = (origin.get(), normal.get(), u_axis.get());
-    if local && principal_component_frame((origin, normal, u_axis))
-        || support_plane_sketch_kind(sketch) && local_pair_frame(origin, normal, u_axis)
-    {
+    if local || support_plane_sketch_kind(sketch) && local_pair_frame(origin, normal, u_axis) {
         return Some(MarkerTransform::identity());
     }
     if support_plane_sketch_kind(sketch) && turned_right_frame(origin, normal, u_axis) {
@@ -216,8 +200,8 @@ pub(super) fn feature_sketch_marker_transform(
     component_sketch_marker_transform(sketch, quantum, local_markers(&sketch.id, nodes))
 }
 
-/// Whether the marker pairs of `sketch` are sketch coordinates in the frame
-/// of the principal plane that its feature names.
+/// Whether the marker pairs of `sketch` are local sketch coordinates by the
+/// binding that its feature records.
 pub(super) fn local_markers(sketch: &cadmpeg_ir::design::ids::SketchId, nodes: &[Node]) -> bool {
     nodes
         .iter()

@@ -278,7 +278,7 @@ impl<'a> Reader<'a> {
             record: profile,
             sketch,
             frame: context.stored.get(sketch)?.frame?,
-            local: read.objects.witnessed.planes.principal(sketch).is_some(),
+            local: read.objects.witnessed.planes.local_markers(sketch),
         };
         let full = self.angle().is_some_and(|(_, angle)| full_turn(angle));
         let surfaces = if full { context.surfaces } else { &[] };

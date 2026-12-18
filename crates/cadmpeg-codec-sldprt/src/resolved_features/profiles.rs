@@ -793,7 +793,6 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
             else {
                 continue;
             };
-            let component = binding.principal();
             let lane_key = lane
                 .id
                 .rsplit_once('#')
@@ -829,13 +828,12 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 native_ref: Some(lane.id.clone()),
             };
             let Some(transform) = feature_input_sketch_marker_transform(
-                &lane.native_payload,
                 plane_frames,
                 plane_index,
                 [context_start, start, end],
                 &sketch,
                 QUANTUM,
-                component.is_some(),
+                binding.local_markers(),
             ) else {
                 continue;
             };
@@ -913,7 +911,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 let profiles = vec![profile];
                 sketch.profiles = profiles.try_into().map_err(CodecError::malformed)?;
                 sketches.push(sketch);
-                record_component_marker_coordinates(&mut nodes[feature_index], component);
+                record_component_marker_coordinates(&mut nodes[feature_index], binding);
                 plane_bindings.record(&sketch_id, binding);
                 nodes[feature_index].role = Role::Sketch(Some(sketch_id));
                 continue;
@@ -1073,7 +1071,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                     sketch.profiles = vec![profile].try_into().map_err(CodecError::malformed)?;
                 }
                 sketches.push(sketch);
-                record_component_marker_coordinates(&mut nodes[feature_index], component);
+                record_component_marker_coordinates(&mut nodes[feature_index], binding);
                 plane_bindings.record(&sketch_id, binding);
                 nodes[feature_index].role = Role::Sketch(Some(sketch_id));
                 continue;
@@ -1149,7 +1147,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 sketch.profiles = vec![profile].try_into().map_err(CodecError::malformed)?;
             }
             sketches.push(sketch);
-            record_component_marker_coordinates(&mut nodes[feature_index], component);
+            record_component_marker_coordinates(&mut nodes[feature_index], binding);
             plane_bindings.record(&sketch_id, binding);
             nodes[feature_index].role = Role::Sketch(Some(sketch_id));
         }
@@ -1886,7 +1884,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             }
             .or_else(|| feature_frames.get(native_feature.id.as_str()).copied());
             let binding = support.map_or(PlaneBinding::Stored, |support| support.binding);
-            let component = binding.principal();
             let frame = support.map(|support| support.frame).or_else(|| {
                 block_definition.then_some((
                     Point3::new(0.0, 0.0, 0.0),
@@ -1956,7 +1953,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             native_ref: Some(lane.id.clone()),
                         };
                         sketches.push(sketch);
-                        record_component_marker_coordinates(&mut nodes[feature_index], component);
+                        record_component_marker_coordinates(&mut nodes[feature_index], binding);
                         plane_bindings.record(&sketch_id, binding);
                     }
                     nodes[feature_index].role = Role::Sketch(Some(sketch_id));
@@ -2023,13 +2020,12 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 native_ref: Some(lane.id.clone()),
             };
             let Some(transform) = feature_input_sketch_marker_transform(
-                &lane.native_payload,
                 plane_frames,
                 plane_index,
                 [context_start, start, end],
                 &sketch,
                 QUANTUM,
-                component.is_some(),
+                binding.local_markers(),
             ) else {
                 continue;
             };
@@ -3357,7 +3353,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 held_geometry.unbound_readings.push(unbound);
                 continue;
             }
-            record_component_marker_coordinates(&mut nodes[feature_index], component);
+            record_component_marker_coordinates(&mut nodes[feature_index], binding);
             nodes[feature_index].role = bound_role(sketch_id);
         }
     }
@@ -4230,11 +4226,10 @@ fn project_detached_legacy_config_sketches_with_cache(
                     profiles: crate::design_read::sketches::SketchProfiles::default(),
                     native_ref: Some(lane.id.clone()),
                 };
-                // The principal record that named the frame also names the
-                // reading of the marker pairs (`sldprt.md` §3.3).
-                let component = binding.principal();
+                // The record that named the frame also names the reading of
+                // the marker pairs (`sldprt.md` §3.3).
                 let Some(transform) =
-                    component_sketch_marker_transform(&sketch, QUANTUM, component.is_some())
+                    component_sketch_marker_transform(&sketch, QUANTUM, binding.local_markers())
                 else {
                     break 'feature_edit;
                 };
@@ -4276,7 +4271,7 @@ fn project_detached_legacy_config_sketches_with_cache(
                 sketch_entities.append(&mut entities);
                 sketches.push(sketch);
                 plane_bindings.record(&sketch_id, binding);
-                record_component_marker_coordinates(node, component);
+                record_component_marker_coordinates(node, binding);
                 node.role = Role::Sketch(Some(sketch_id));
             }
         }

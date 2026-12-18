@@ -2737,7 +2737,7 @@ pub(super) fn profile_face_plane_frame(payload: &[u8]) -> Option<PlaneFrame> {
 /// The face support frame that the profile object `start..end` of the lane
 /// `payload` stores in a `moFaceRefPlnData_c` record that opens with a
 /// class-reference word, where the lane declares the class before the object
-/// (`sldprt.md` §2.3), and whether its stored v-axis is `normal × u-axis`.
+/// (open item EV-130), and whether its stored v-axis is `normal × u-axis`.
 /// Equal repeated frames give one frame; conflicting frames give none.
 pub(super) fn class_referenced_face_plane_frame(
     payload: &[u8],
@@ -2776,7 +2776,7 @@ fn unique_frame(bodies: impl Iterator<Item = usize>, payload: &[u8]) -> Option<P
 /// little-endian u16 with its high bit set: the records of a class the lane
 /// declared earlier. Only a valid 97-byte frame counts.
 fn class_referenced_face_frames(object: &[u8]) -> impl Iterator<Item = usize> + '_ {
-    (CLASS_REFERENCE_LEN..object.len().saturating_sub(fixed_plane::LEN - 1)).filter(move |&body| {
+    (CLASS_REFERENCE_LEN..object.len()).filter(move |&body| {
         object.get(body + fixed_plane::FRAME_MARKER) == Some(&1)
             && View::u16_le_at(object, body - CLASS_REFERENCE_LEN).is_some_and(is_class_token)
             && object
