@@ -1033,12 +1033,12 @@ pub(super) fn record_selector(payload: &[u8], offset: usize) -> Option<u16> {
 /// a point record whose selector has bit 0 set, listed or after a 48-byte or
 /// 42-byte head, where every such record is a marker; a line, arc or circle
 /// record ([`line_or_arc_record`]), listed or after those heads, whose
-/// selector has bit 0 set and no bit but 0, 2 and 3; or a listed point record
-/// of type 2 or 19, or of type 6 or 8 under [`Helper::PointType`], or of
-/// selector 0 and point type 0 under [`Helper::SelectorZero`]. Another
-/// curve record, such as a spline, is none. An external record (an
-/// `sgExtEnt_c` at its object pointer) is none. `classes` names the classes
-/// of the lane's archive by index.
+/// selector has bit 0 set and no bit but 0, 2 and 3, or whose selector is the
+/// construction bit alone, listed or not; or a listed point record of type 2
+/// or 19, or of type 6 or 8 under [`Helper::PointType`], or of selector 0 and
+/// point type 0 under [`Helper::SelectorZero`]. Another curve record, such as a spline, is
+/// none. An external record (an `sgExtEnt_c` at its object pointer) is none.
+/// `classes` names the classes of the lane's archive by index.
 pub(crate) fn helper_record(
     payload: &[u8],
     lists: &SketchRecordLists,
@@ -1054,11 +1054,14 @@ pub(crate) fn helper_record(
     let selector = record_selector(payload, offset)?;
     let open = selector & SELECTOR_OPEN_BIT != 0;
     if curve_fields(payload, offset).is_some() {
-        let helper = open
+        let listed = shorter_head_record(payload, offset) || lists.record(offset).is_some();
+        let open_helper = open
             && selector & !HELPER_CURVE_SELECTOR_BITS == 0
             && line_or_arc_record(payload, offset)
-            && (shorter_head_record(payload, offset) || lists.record(offset).is_some());
-        return helper.then_some(Helper::Stated);
+            && listed;
+        let construction_helper =
+            selector == SELECTOR_CONSTRUCTION_BIT && line_or_arc_record(payload, offset);
+        return (open_helper || construction_helper).then_some(Helper::Stated);
     }
     if open && point_fields(payload, offset).is_some() && shorter_head_record(payload, offset) {
         return Some(Helper::Stated);

@@ -1135,10 +1135,9 @@ fn a_non_planar_open_marker_sketch_beside_an_unread_stream_is_a_dropped_reading(
     assert!(notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingUnbound).is_empty());
 }
 
-/// A construction line that only its curve record gives charges
-/// `sketch.listed-line-construction-assumed` in each lane's projection.
-/// The second lane's marker sketch repeats the first's and does not join
-/// the model, so no loss names it.
+/// A construction line that only its curve record gives is construction
+/// from the record's selector, with no loss. The second lane's marker sketch
+/// repeats the first's and does not join the model, so no loss names it.
 #[test]
 fn a_repeated_marker_sketch_leaves_no_loss_that_names_it() {
     let box_id = stream_id(0);
@@ -1155,14 +1154,6 @@ fn a_repeated_marker_sketch_leaves_no_loss_that_names_it() {
         &SolidEdges::default(),
     );
     assert_eq!(marker_sketches(&decoded).len(), 1);
-    let assumed = notes(
-        &decoded.losses,
-        SldprtLossCode::SketchListedLineConstructionAssumed,
-    );
-    let [note] = assumed.as_slice() else {
-        panic!("one assumed construction line: {assumed:?}");
-    };
-    assert!(note.contains(marker_sketch_id().as_str()));
     assert!(decoded
         .losses
         .iter()

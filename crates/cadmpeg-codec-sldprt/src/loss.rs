@@ -221,8 +221,6 @@ pub(crate) enum SldprtLossCode {
     /// A closed compact line profile whose stored coordinates cross is kept as
     /// the record states it (DI-112).
     SketchProfileCrossingKept,
-    /// A list line with profile role 1 is marked construction from selector bit 3 (DI-77).
-    SketchListedLineConstructionAssumed,
     /// Sketch geometry uses the feature interval across a picture object (EV-165).
     SketchBitmapOwnershipAssumed,
     /// A framed list curve drops a constraint-owning reading of +17 (DI-77).
@@ -969,6 +967,10 @@ pub(crate) enum SldprtLossCode {
     /// it together with an entity that stays, or a feature that picks its
     /// sketch as a whole keeps its point type.
     DesignSketchHelperPointStated,
+    /// A helper curve that stays a curve of its sketch, which holds no
+    /// separate curve for such a record: a relation names it, or a feature
+    /// that takes open curves picks its sketch as a whole.
+    DesignSketchHelperCurveStated,
     /// A line that the decoder builds for a relation leaves the design for a
     /// line record of the sketch that runs between the same points, and the
     /// relations that name the built line name the line record.
@@ -1100,7 +1102,6 @@ impl SldprtLossCode {
             Self::HistorySummaryIgnored => "history.summary-ignored",
             Self::SketchProfileRejected => "sketch.profile-rejected",
             Self::SketchProfileCrossingKept => "sketch.profile-crossing-kept",
-            Self::SketchListedLineConstructionAssumed => "sketch.listed-line-construction-assumed",
             Self::SketchBitmapOwnershipAssumed => "sketch.bitmap-ownership-assumed",
             Self::SketchListedCurveRelationDropped => "sketch.listed-curve-relation-dropped",
             Self::SketchSplineRecordUnread => "sketch.spline-record-unread",
@@ -1424,6 +1425,7 @@ impl SldprtLossCode {
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
             Self::DesignSketchHelperLeftOut => "design.sketch-helper-left-out",
             Self::DesignSketchHelperPointStated => "design.sketch-helper-point-stated",
+            Self::DesignSketchHelperCurveStated => "design.sketch-helper-curve-stated",
             Self::DesignSketchBuiltLineFolded => "design.sketch-built-line-folded",
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
@@ -1546,7 +1548,6 @@ impl SldprtLossCode {
             | Self::SketchPlaneBindingAssumed
             | Self::SketchProfileRejected
             | Self::SketchProfileCrossingKept
-            | Self::SketchListedLineConstructionAssumed
             | Self::SketchBitmapOwnershipAssumed
             | Self::SketchListedCurveRelationDropped
             | Self::SketchSplineRecordUnread
@@ -1758,6 +1759,7 @@ impl SldprtLossCode {
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
+            | Self::DesignSketchHelperCurveStated
             | Self::DesignSketchBuiltLineFolded
             | Self::DesignSketchRelationNative
             | Self::DesignSketchBlockInstanceNative
@@ -1956,6 +1958,7 @@ impl SldprtLossCode {
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
+            | Self::DesignSketchHelperCurveStated
             | Self::DesignSketchBuiltLineFolded
             | Self::DesignSketchRelationNative
             | Self::DesignSketchBlockInstanceNative
@@ -2083,7 +2086,6 @@ impl SldprtLossCode {
             | Self::SketchPlaneBindingAssumed
             | Self::SketchProfileRejected
             | Self::SketchProfileCrossingKept
-            | Self::SketchListedLineConstructionAssumed
             | Self::SketchBitmapOwnershipAssumed
             | Self::SketchListedCurveRelationDropped
             | Self::SketchSplineRecordUnread
@@ -2397,7 +2399,6 @@ mod tests {
                 "sketch.arc-record-off-chord",
                 "sketch.profile-rejected",
                 "sketch.profile-crossing-kept",
-                "sketch.listed-line-construction-assumed",
                 "sketch.bitmap-ownership-assumed",
                 "sketch.listed-curve-relation-dropped",
                 "sketch.spline-record-unread",
@@ -2660,6 +2661,7 @@ mod tests {
                 "design.sketch-relation-single-point",
                 "design.sketch-helper-left-out",
                 "design.sketch-helper-point-stated",
+                "design.sketch-helper-curve-stated",
                 "design.sketch-built-line-folded",
                 "design.sketch-relation-native",
                 "design.sketch-entity-native",

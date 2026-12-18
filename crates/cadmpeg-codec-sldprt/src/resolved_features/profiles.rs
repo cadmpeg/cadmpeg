@@ -1729,8 +1729,7 @@ impl<'a> TerminalRelationCarriers<'a> {
 }
 
 /// Whether the sketch marker or record at `offset` with `geometry` is
-/// construction geometry, and whether that reading is the selector-bit-3
-/// assumption for a list line with profile role `1` (DI-77).
+/// construction geometry.
 /// `record_construction` is the selector-bit-3 reading of the `sgSketch`
 /// record that gave the geometry ([`listed_entity`]), `None` when another
 /// reading gave it. A record's geometry is construction when its selector
@@ -1744,7 +1743,7 @@ fn marker_is_construction(
     offset: usize,
     geometry: &SketchGeometry,
     record_construction: Option<bool>,
-) -> (bool, bool) {
+) -> bool {
     let listed_kind = record_lists.listed_curve_kind(payload, offset);
     let role_one = marker_profile_curve_role(payload, offset) == Some(1);
     let role_one_circle = role_one
@@ -1752,22 +1751,16 @@ fn marker_is_construction(
             geometry.definition(),
             SketchGeometryDefinition::Circle { .. }
         ) || listed_kind == Some(FramedCurve::Circle));
-    let (construction, listed_construction) = match record_construction {
-        Some(bit) => (bit && !role_one_circle, bit),
+    match record_construction {
+        Some(bit) => bit && !role_one_circle,
         None => {
             let listed = listed_kind.is_some() && construction_record(payload, offset);
-            let construction = !role_one_circle
+            !role_one_circle
                 && (marker_is_selected_construction_line(payload, offset)
                     || current_compact_roster_selected_axis(payload, offset)
-                    || listed);
-            (construction, listed)
+                    || listed)
         }
-    };
-    let line = listed_kind == Some(FramedCurve::Line)
-        || (record_construction.is_some()
-            && matches!(geometry.definition(), SketchGeometryDefinition::Line { .. }));
-    let assumed = construction && listed_construction && line && role_one;
-    (construction, assumed)
+    }
 }
 
 pub(crate) struct MarkerSketchEntities<'a> {
@@ -2447,7 +2440,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 let entity = (|| -> Result<_, MarkerGeometryFailure> {
                     if let Some(listed) = &listed {
                         let construction = listed.construction.map(|bit| {
-                            index_from_u64(marker.offset()).map_or((bit, false), |offset| {
+                            index_from_u64(marker.offset()).map_or(bit, |offset| {
                                 marker_is_construction(
                                     &lane.native_payload,
                                     record_lists,
@@ -3134,7 +3127,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                     &read.geometry,
                                     Some(bit),
                                 )
-                                .0
                             });
                             let mut charges = Vec::from_iter(read.index_basis_loss.clone());
                             if off_chord {
@@ -3165,7 +3157,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                         }
                     }
                     let construction =
-                        index_from_u64(marker.offset()).map_or(((false, false), false), |offset| {
+                        index_from_u64(marker.offset()).map_or((false, false), |offset| {
                             (
                                 marker_is_construction(
                                     &lane.native_payload,
@@ -3186,7 +3178,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     Err(MarkerGeometryFailure::Absent) => None,
                     Err(MarkerGeometryFailure::Codec(error)) => return Err(error),
                 };
-                if let Some((geometry, ((construction, assumed), read))) = entity {
+                if let Some((geometry, (construction, read))) = entity {
                     if matches!(
                         geometry.definition(),
                         SketchGeometryDefinition::Native { .. }
@@ -3237,17 +3229,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                         SketchGeometryDefinition::Native { native_kind }
                             if native_kind.as_str() == ARC_POINTS_PLACEHOLDER
                     );
-                    if assumed {
-                        losses.push(
-                            crate::loss::SldprtLossCode::SketchListedLineConstructionAssumed.note(
-                                format!(
-                                    "Sketch {sketch_id} (feature {}) marker {} is marked construction from selector bit 3 with profile role 1 (DI-77)",
-                                    native_feature.name,
-                                    marker.id()
-                                ),
-                            ),
-                        );
-                    }
                     let center_ref = listed
                         .as_ref()
                         .and_then(|listed| listed.center)
@@ -3338,23 +3319,13 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     .center
                     .and_then(|at| object_marker_ids.get(&u64_from_index(at)))
                     .map(|id| (*id).to_owned());
-                let (construction, assumed) = marker_is_construction(
+                let construction = marker_is_construction(
                     &lane.native_payload,
                     record_lists,
                     offset,
                     &listed.geometry,
                     Some(bit),
                 );
-                if assumed {
-                    losses.push(
-                        crate::loss::SldprtLossCode::SketchListedLineConstructionAssumed.note(
-                            format!(
-                                "Sketch {sketch_id} (feature {}) curve record at {offset} is marked construction from selector bit 3 with profile role 1 (DI-77)",
-                                native_feature.name,
-                            ),
-                        ),
-                    );
-                }
                 let entity = SketchEntity::new(entity_id, sketch_id.clone(), listed.geometry)
                     .with_read_construction(construction)
                     .with_endpoint_refs(endpoint_refs)
