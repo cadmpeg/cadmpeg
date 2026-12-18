@@ -1614,7 +1614,11 @@ height of the box in metres.
 A `CLSID_JBalloon` object is a balloon.
 The `u16` at offset 65 is its count of UTF-16LE code units
 in the form that has one; the text starts at offset 67, and the count
-includes a terminal NUL. Other balloon forms are not read.
+includes a terminal NUL. No field that names this form is known. The decoder
+applies offsets 65 and 67 to every balloon and reads a text only when the
+counted units end at a NUL and hold no other NUL. It charges
+`drawing.annotation-assumed` for the form. A balloon whose units do not end
+in this way is not stated, and `drawing.balloon-unread` counts it.
 
 A working sheet names its text boxes and balloons in its reference sequence
 (section 14.2). The decoder states each of them as a note or a balloon on that

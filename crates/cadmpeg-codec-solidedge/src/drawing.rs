@@ -1798,9 +1798,12 @@ fn annotation_text(class: &str, bytes: &[u8]) -> Option<String> {
         _ => return None,
     };
     let count = bounded_len(u64::from(count), 2, bytes.get(start..)?.len())?;
-    let units = (0..count)
+    let mut units = (0..count)
         .map(|index| View::u16_le_at(bytes, start + 2 * index))
         .collect::<Option<Vec<_>>>()?;
+    if class == BALLOON_CLASS && (units.pop() != Some(0) || units.contains(&0)) {
+        return None;
+    }
     let text = String::from_utf16(&units)
         .ok()?
         .trim_end_matches('\0')
@@ -1909,9 +1912,14 @@ fn annotations(
             continue;
         };
         losses.push(Loss::DrawingAnnotationAssumed.note(format!(
-            "object {:#x}: the counted text is read as the displayed text{}{}; the rotation, \
+            "object {:#x}: the counted text is read as the displayed text{}{}{}; the rotation, \
              text height and leader are unread",
             object.id,
+            if class == BALLOON_CLASS {
+                " of the balloon form whose count at offset 65 ends at a terminal NUL"
+            } else {
+                ""
+            },
             if at.is_some() {
                 " and the stored point as its sheet position"
             } else {

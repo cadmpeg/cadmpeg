@@ -1852,6 +1852,26 @@ fn truncated_annotation_count_cannot_read_past_object() {
 }
 
 #[test]
+fn balloon_of_another_form_is_not_text() {
+    use crate::layout::drawing_balloon_text as balloon;
+    let mut bytes = vec![0_u8; balloon::LEN];
+    bytes[balloon::COUNT..balloon::COUNT + 2].copy_from_slice(&3_u16.to_le_bytes());
+    for unit in "abc".encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    assert!(annotation_text("CLSID_JBalloon", &bytes).is_none());
+    bytes[balloon::COUNT..balloon::COUNT + 2].copy_from_slice(&4_u16.to_le_bytes());
+    bytes.extend_from_slice(&[0, 0]);
+    assert_eq!(
+        annotation_text("CLSID_JBalloon", &bytes).as_deref(),
+        Some("abc")
+    );
+    let nul = balloon::LEN + 2;
+    bytes[nul..nul + 2].copy_from_slice(&[0, 0]);
+    assert!(annotation_text("CLSID_JBalloon", &bytes).is_none());
+}
+
+#[test]
 fn wrong_annotation_class_is_not_text() {
     assert!(annotation_text("CLSID_JDim", &synthetic_annotation(false)).is_none());
 }
