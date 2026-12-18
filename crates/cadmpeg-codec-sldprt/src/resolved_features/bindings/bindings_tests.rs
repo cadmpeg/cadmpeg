@@ -267,6 +267,44 @@ fn circular_pattern_seed_binds_from_generated_identity_path() {
         ["seed-native"]
     );
     assert!(pattern.axes.is_empty());
+    let mut history = history;
+    let mut lane = lane;
+    let mut second = history.features[1].clone();
+    second.id = "second-seed".into();
+    second.source_id = FeatureSource::from_value(220);
+    second.name = "Seed2".into();
+    history.features.push(second);
+    let mut identity = lane.generated_surface_identities[0].clone();
+    identity.feature_source_id = 220_u32.try_into().unwrap();
+    identity.components[1].type_signature = signature(220, 2).into();
+    lane.generated_surface_identities.push(identity);
+    let operands = crate::resolved_features::patterns::pattern_operands(
+        std::slice::from_ref(&history),
+        std::slice::from_ref(&lane),
+    )
+    .unwrap();
+    assert_eq!(
+        operands["pattern-native"]
+            .seeds
+            .iter()
+            .map(|seed| seed.id.as_str())
+            .collect::<Vec<_>>(),
+        ["seed-native", "second-seed"]
+    );
+    let mut other_history = history.clone();
+    other_history.id = "other-history".into();
+    other_history.features.remove(0);
+    for feature in &mut other_history.features {
+        feature.parent = other_history.id.clone();
+        feature.id.push_str("-other");
+    }
+    let histories = [history, other_history];
+    let operands = crate::resolved_features::patterns::pattern_operands(
+        &histories,
+        std::slice::from_ref(&lane),
+    )
+    .unwrap();
+    assert_eq!(operands["pattern-native"].seeds[0].id, "seed-native");
 }
 
 #[test]

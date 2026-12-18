@@ -1808,3 +1808,35 @@ fn inherited_revolution_axis_keeps_its_turn_sense() {
         assert_eq!(explicit.turned_axis(), Some(axis.clone()));
     }
 }
+
+#[test]
+fn circular_axis_tail_accepts_only_boolean_flags_before_an_object() {
+    for (flag, padding) in [0, 1, 2]
+        .into_iter()
+        .flat_map(|flag| [0, 8, 24].map(|padding| (flag, padding)))
+    {
+        let mut payload = Vec::new();
+        for _ in 0..3 {
+            payload.extend([0xc7, 0xcf, 0xff, 0xff]);
+        }
+        payload.extend([0; 8]);
+        for value in [1.0_f64, 1.0, 2.0, 3.0, 0.0, 0.0, 1.0] {
+            payload.extend(value.to_le_bytes());
+        }
+        payload.extend([0, flag]);
+        payload.extend(std::iter::repeat_n(0, padding));
+        payload.extend(0x8001_u16.to_le_bytes());
+        let axes = super::circular_pattern_axes(&payload, 0, payload.len());
+        if flag <= 1 {
+            assert_eq!(axes.len(), 1);
+            assert_eq!(
+                axes[0].origin,
+                FinitePoint3::new(Point3::new(1000.0, 2000.0, 3000.0)).unwrap()
+            );
+            assert_eq!(axes[0].direction, UnitVector3::Z_AXIS);
+        } else {
+            assert!(axes.is_empty());
+        }
+        assert!(super::line_reference_tail_axes(&payload, 0, payload.len(), false).is_empty());
+    }
+}

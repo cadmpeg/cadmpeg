@@ -130,15 +130,25 @@ impl Reader<'_> {
                 seed.or_else(|| native_seed(&lane.id, list.at, slot, name.as_deref()))
             });
             picks::named(seeds)
-        } else if let Some(seed) = one(&operands.seeds) {
+        } else if !operands.seeds.is_empty() {
             if let Some(sources) = self.record.properties.get("Seeds") {
-                let selected = sources.trim().parse::<u32>().ok();
-                if !matches!((selected, seed.source_value()), (Some(stated), Some(selected)) if stated == selected)
+                let stated = sources
+                    .split(',')
+                    .map(str::trim)
+                    .map(str::parse::<u32>)
+                    .collect::<Result<Vec<_>, _>>()
+                    .ok();
+                let selected = operands
+                    .seeds
+                    .iter()
+                    .map(|seed| seed.source_value())
+                    .collect::<Option<Vec<_>>>();
+                if !matches!((stated, selected), (Some(stated), Some(selected)) if stated == selected)
                 {
                     self.configuration_conflict();
                 }
             }
-            picks::named(std::iter::once(result(seed)))
+            picks::named(operands.seeds.iter().map(|seed| result(seed)))
         } else if let Some(sources) = self.record.properties.get("Seeds") {
             let seeds = sources.split(',').map(str::trim).map(|source| {
                 let record = source.parse::<u32>().ok().and_then(|id| {
@@ -256,6 +266,9 @@ impl Reader<'_> {
             construction.resolved = axis;
             construction
         } else {
+            if axis.is_none() {
+                self.unread("the axis of a circular pattern");
+            }
             self.placed("the axis reference of a circular pattern", axis)
         };
         let dimensions = self.dimensions();
@@ -274,6 +287,16 @@ impl Reader<'_> {
         let spacing = if turn.is_some_and(|turn| (turn.get() - TAU).abs() <= EPS_FULL_TURN_RAD) {
             Spacing::Fit {
                 count: self.count(count),
+            }
+        } else if turn.is_some_and(|turn| turn.get() > 0.0)
+            && self
+                .value(count, &ValueKind::Integer, self::count)
+                .and_then(|value| value.0)
+                == Some(2)
+        {
+            Spacing::Pitch {
+                count: self.count(count),
+                pitch: angle.and_then(|name| self.named_size(name, &ANGLE, Angle::new)),
             }
         } else {
             let count = self
@@ -297,6 +320,7 @@ impl Reader<'_> {
                     option,
                 ))
             }));
+            self.unread("the spacing interpretation of a circular pattern");
             Spacing::Native(cadmpeg_core::nonblank_literal!("sldprt:circular_angle"))
         };
         PatternLayout::Circular(CircularLayout {

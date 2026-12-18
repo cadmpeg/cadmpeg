@@ -117,6 +117,22 @@ impl Out {
                 None => operands.push((operand, vec![feature])),
             }
         }
+        for (operand, features) in &operands {
+            let code = match *operand {
+                "the seeds of a pattern" => SldprtLossCode::DesignPatternSeedsUnread,
+                "the axis of a circular pattern" => SldprtLossCode::DesignPatternAxisUnread,
+                "the count of a pattern" => SldprtLossCode::DesignPatternCountUnread,
+                "the angle of a circular pattern" => SldprtLossCode::DesignPatternAngleUnread,
+                "the spacing interpretation of a circular pattern" => {
+                    SldprtLossCode::DesignPatternSpacingNative
+                }
+                _ => continue,
+            };
+            notes.push(code.note(format!(
+                "{operand}: {}",
+                listed(features.iter().map(|feature| feature.as_str().to_owned()))
+            )));
+        }
         if !operands.is_empty() {
             let operands = operands
                 .iter()
@@ -318,6 +334,39 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
 #[cfg(test)]
 mod tests {
     use super::{Out, SldprtLossCode};
+
+    #[test]
+    fn missing_pattern_operands_have_distinct_loss_codes() {
+        for (operand, code) in [
+            (
+                "the seeds of a pattern",
+                SldprtLossCode::DesignPatternSeedsUnread,
+            ),
+            (
+                "the axis of a circular pattern",
+                SldprtLossCode::DesignPatternAxisUnread,
+            ),
+            (
+                "the count of a pattern",
+                SldprtLossCode::DesignPatternCountUnread,
+            ),
+            (
+                "the angle of a circular pattern",
+                SldprtLossCode::DesignPatternAngleUnread,
+            ),
+            (
+                "the spacing interpretation of a circular pattern",
+                SldprtLossCode::DesignPatternSpacingNative,
+            ),
+        ] {
+            let mut out = Out::default();
+            out.unread.push((
+                "sldprt:model:feature#1:1".to_owned().try_into().unwrap(),
+                operand,
+            ));
+            assert!(out.notes().iter().any(|note| note.code == code.kind()));
+        }
+    }
 
     #[test]
     fn unresolved_extrude_profile_has_a_specific_loss() {

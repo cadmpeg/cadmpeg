@@ -23,7 +23,7 @@ fn addressed_axis() -> Vec<u8> {
 #[test]
 fn addressed_axis_tail_preserves_point_and_direction() {
     let payload = addressed_axis();
-    let axes = line_reference_tail_axes(&payload, 0, payload.len());
+    let axes = line_reference_tail_axes(&payload, 0, payload.len(), false);
     assert_eq!(axes.len(), 1);
     assert_eq!(axes[0].0.get().z, 30.0);
     assert_eq!(axes[0].1.as_raw().z, -1.0);
@@ -34,7 +34,7 @@ fn addressed_axis_tail_requires_sentinel_and_zero_padding() {
     for offset in [20, 32, 36] {
         let mut payload = addressed_axis();
         payload[offset] ^= 1;
-        assert!(line_reference_tail_axes(&payload, 0, payload.len()).is_empty());
+        assert!(line_reference_tail_axes(&payload, 0, payload.len(), false).is_empty());
     }
 }
 
@@ -42,6 +42,6 @@ fn addressed_axis_tail_requires_sentinel_and_zero_padding() {
 fn addressed_axis_tail_requires_complete_boundary() {
     let payload = addressed_axis();
     for end in 0..payload.len() {
-        assert!(line_reference_tail_axes(&payload[..end], 0, end).is_empty());
+        assert!(line_reference_tail_axes(&payload[..end], 0, end, false).is_empty());
     }
 }
