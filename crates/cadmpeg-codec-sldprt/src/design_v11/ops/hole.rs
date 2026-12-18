@@ -1191,19 +1191,40 @@ const UNREAD_THREAD: ThreadSpec = ThreadSpec {
     modeled: None,
 };
 
-/// The one hole whose face `faces` name (`sldprt.md` §2).
+/// The holes whose records lie on the path of `faces`, each once, in path
+/// order (`sldprt.md` §2).
+fn holes_on_path<'a>(context: &Context<'a>, faces: &[Stored<'a>]) -> Vec<&'a records::Feature> {
+    let mut holes = Vec::new();
+    for face in faces {
+        let named = face
+            .owner
+            .into_iter()
+            .chain(face.producers.iter().map(String::as_str));
+        for owner in named {
+            let Some(record) = context.read.record_of_id(owner) else {
+                continue;
+            };
+            if classify(record) != Some(FeatureClass::Hole) {
+                continue;
+            }
+            if !holes
+                .iter()
+                .any(|hole: &&records::Feature| hole.id == record.id)
+            {
+                holes.push(record);
+            }
+        }
+    }
+    holes
+}
+
+/// The one hole that the path of `faces` names (`sldprt.md` §2).
 fn producing_hole<'a>(context: &Context<'a>, faces: &[Stored<'a>]) -> Option<&'a records::Feature> {
-    let mut owners = faces
-        .iter()
-        .filter_map(|face| face.owner)
-        .collect::<Vec<_>>();
-    owners.sort_unstable();
-    owners.dedup();
-    let [owner] = owners[..] else {
+    let holes = holes_on_path(context, faces);
+    let [hole] = holes[..] else {
         return None;
     };
-    let record = context.read.record_of_id(owner)?;
-    (classify(record) == Some(FeatureClass::Hole)).then_some(record)
+    Some(hole)
 }
 
 /// The length that the dimension `name` of `record` states, as the parameter
@@ -1269,27 +1290,36 @@ fn thread_dimensions(record: &records::Feature) -> (Option<&str>, Option<&str>) 
     (diameter, blind)
 }
 
-/// The thread that the one cosmetic thread on a face that the hole `hole`
-/// made states: its nominal diameter and its thread length (`sldprt.md` §2).
+/// The thread of the hole `hole`: its nominal diameter and its thread length
+/// (`sldprt.md` §2). The thread whose face component terminates at the hole
+/// is the hole's thread; where no thread's face component does, the hole takes
+/// the one thread whose face path traverses it.
 fn attached_thread(reader: &mut Reader<'_>, hole: &str) -> Option<ThreadSpec> {
     let thread = {
         let context = reader.context;
-        let owns = |record: &&records::Feature| {
-            context
-                .read
-                .faces(record)
-                .iter()
-                .any(|face| face.owner == Some(hole))
-        };
-        let mut attached = context
+        let mut terminated = Vec::new();
+        let mut traversed = Vec::new();
+        for record in context
             .read
             .histories
             .iter()
             .flat_map(|history| &history.features)
             .filter(|record| classify(record) == Some(FeatureClass::CosmeticThread))
-            .filter(owns);
-        match (attached.next(), attached.next()) {
-            (Some(thread), None) => Some(thread.id.clone()),
+        {
+            let mut terminates = false;
+            let mut names = false;
+            for face in context.read.faces(record) {
+                terminates |= face.owner == Some(hole);
+                names |= face.producers.iter().any(|producer| producer == hole);
+            }
+            if terminates {
+                terminated.push(record.id.clone());
+            } else if names {
+                traversed.push(record.id.clone());
+            }
+        }
+        match (terminated.as_slice(), traversed.as_slice()) {
+            ([thread], _) | ([], [thread]) => Some(thread.clone()),
             _ => None,
         }
     }?;
@@ -1314,8 +1344,9 @@ fn attached_thread(reader: &mut Reader<'_>, hole: &str) -> Option<ThreadSpec> {
 }
 
 /// A cosmetic thread: its diameter is the dimension shown as one, else that
-/// of the one thread of the holes that made its faces, a value where several
-/// holes show it; its length is its other dimension, else that of its face.
+/// of the one thread of the holes on the path of its face, a value where
+/// several holes show it; its length is its other dimension, else that of its
+/// face.
 pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     let mut major_diameter = None;
     let mut length = Some(ThreadLength::Full);
@@ -1330,11 +1361,8 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
     let faces = context.read.faces(reader.record);
     if major_diameter.is_none() {
-        let holes = faces.iter().filter_map(|face| {
-            let record = context.read.record_of_id(face.owner?)?;
-            (classify(record) == Some(FeatureClass::Hole)).then_some(record)
-        });
-        let mut threads = holes
+        let mut threads = holes_on_path(context, &faces)
+            .into_iter()
             .filter_map(|hole| {
                 let [_, sketch] = reader.hole_sketches(hole);
                 let (major, _) = hole_profile(reader.context, sketch?)?.into_hole().thread?;
