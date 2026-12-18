@@ -100,7 +100,7 @@ fn occurrence_id(object: u32) -> OccurrenceId {
     )
 }
 
-fn site_definition(site: u32) -> ProductDefinitionId {
+pub(crate) fn site_definition(site: u32) -> ProductDefinitionId {
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "external-document"),
         site,
@@ -354,7 +354,7 @@ fn unicode_path(bytes: &[u8], at: usize) -> Option<(NonBlankString, usize)> {
 /// The document path of a site's link stream: the first moniker's path, or
 /// the second's where the first does not read. The second moniker is the next
 /// occurrence of the moniker CLSID after the first one's end.
-fn link_path(bytes: &[u8]) -> Option<NonBlankString> {
+pub(crate) fn link_path(bytes: &[u8]) -> Option<NonBlankString> {
     let from = match moniker(bytes, FIRST_MONIKER_AT, ABSOLUTE_UP_LEVEL) {
         Some((path, _)) => return Some(path),
         None => FIRST_MONIKER_AT.checked_add(file_moniker::CLSID_VALUE.len())?,
@@ -418,7 +418,7 @@ fn structure_flags(bytes: &[u8]) -> Option<BTreeMap<u32, u32>> {
     Some(flags)
 }
 
-fn site_stream(site: u32) -> String {
+pub(crate) fn site_stream(site: u32) -> String {
     format!("JSite{site}/\u{1}Ole")
 }
 
