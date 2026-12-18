@@ -1426,6 +1426,11 @@ fn helper_records_are_open_records_and_helper_point_types() {
     assert_eq!(helper(&sample.payload, sample.line), None);
     sample.payload[sample.line + 37] = 69;
     assert_eq!(helper(&sample.payload, sample.line), None);
+    sample.payload[sample.line + 37] = 8;
+    assert_eq!(helper(&sample.payload, sample.line), Some(Helper::Stated));
+    sample.payload[sample.line + 37] = 12;
+    sample.payload[sample.arc + 37] = 8;
+    assert_eq!(helper(&sample.payload, sample.arc), Some(Helper::Stated));
     sample.payload[sample.arc + 37] = 5;
     assert_eq!(helper(&sample.payload, sample.arc), Some(Helper::Stated));
     sample.payload[sample.circle + 37] = 1;

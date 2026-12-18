@@ -477,7 +477,7 @@ fn selector_twelve_role_one_circle_construction_agrees_between_projection_paths(
     for geometry in [&entity.geometry, &held] {
         assert_eq!(
             marker_is_construction(&payload, &lists, curve, geometry, None),
-            (entity.construction, false)
+            entity.construction
         );
     }
 }
@@ -500,10 +500,13 @@ fn selector_twelve_roster_line_is_construction() {
         losses[0].code,
         SldprtLossCode::SketchListedCurveRelationDropped.kind()
     );
-    assert_eq!(
-        marker_is_construction(&payload, &lists, curve, &entity.geometry, None),
-        (true, false)
-    );
+    assert!(marker_is_construction(
+        &payload,
+        &lists,
+        curve,
+        &entity.geometry,
+        None
+    ));
 }
 
 #[test]
@@ -519,32 +522,17 @@ fn selector_twelve_role_one_line_is_construction_on_both_paths() {
             let (_, entity, losses) = projected_curve(payload.clone(), curve);
             let entity = entity.expect("the listed line keeps an entity");
             assert!(entity.construction);
-            assert_eq!(
-                marker_is_construction(&payload, &lists, curve, &entity.geometry, None),
-                (true, true)
-            );
-            assert_eq!(losses.len(), if code == CODE_FOUR { 2 } else { 1 });
-            assert_eq!(
-                losses
-                    .iter()
-                    .filter(
-                        |loss| loss.code == SldprtLossCode::SketchListedCurveRelationDropped.kind()
-                    )
-                    .count(),
-                usize::from(code == CODE_FOUR)
-            );
-            let loss = losses
+            assert!(marker_is_construction(
+                &payload,
+                &lists,
+                curve,
+                &entity.geometry,
+                None
+            ));
+            assert_eq!(losses.len(), usize::from(code == CODE_FOUR));
+            assert!(losses
                 .iter()
-                .find(|loss| {
-                    loss.code == SldprtLossCode::SketchListedLineConstructionAssumed.kind()
-                })
-                .expect("construction assumption is reported");
-            assert!(loss.message.contains(entity.sketch.as_str()));
-            assert!(loss.message.contains("generated-profile"));
-            assert!(loss
-                .message
-                .contains(entity.native_ref.as_deref().expect("marker reference")));
-            assert!(loss.message.contains("selector bit 3"));
+                .all(|loss| loss.code == SldprtLossCode::SketchListedCurveRelationDropped.kind()));
         }
     }
 }
@@ -561,18 +549,23 @@ fn a_record_read_curve_takes_construction_from_its_selector_alone() {
     payload[role..role + 2].copy_from_slice(&2u16.to_le_bytes());
     let lists = SketchRecordLists::new(&payload);
     let geometry = SketchGeometry::native(cadmpeg_core::nonblank_const!("sldprt:synthetic-line"));
-    assert_eq!(
-        marker_is_construction(&payload, &lists, curve, &geometry, None),
-        (true, false)
-    );
-    assert_eq!(
-        marker_is_construction(&payload, &lists, curve, &geometry, Some(false)),
-        (false, false)
-    );
-    assert_eq!(
-        marker_is_construction(&payload, &lists, curve, &geometry, Some(true)),
-        (true, false)
-    );
+    assert!(marker_is_construction(
+        &payload, &lists, curve, &geometry, None
+    ));
+    assert!(!marker_is_construction(
+        &payload,
+        &lists,
+        curve,
+        &geometry,
+        Some(false)
+    ));
+    assert!(marker_is_construction(
+        &payload,
+        &lists,
+        curve,
+        &geometry,
+        Some(true)
+    ));
 }
 
 /// The losses of `losses` with code `sketch.curve-record-unread`.

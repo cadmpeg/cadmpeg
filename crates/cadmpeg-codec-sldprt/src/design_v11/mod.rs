@@ -175,8 +175,8 @@ fn sketch_helper_left_out_note(left: &sketch::LeftOut) -> Option<LossNote> {
     }
     Some(SldprtLossCode::DesignSketchHelperLeftOut.note(format!(
         "{} helper records leave the design with the value they state: a text record, a line, \
-         arc or circle record of selector 1, 5 or 13, a point record of type 2, 6, 8 or 19, or \
-         a point record of selector 0 and point type 0. No profile loop, feature or name and \
+         arc or circle record of selector 1, 5, 8 or 13, a point record of type 2, 6, 8 or 19, \
+         or a point record of selector 0 and point type 0. No profile loop, feature or name and \
          no relation with a value names them, and no relation without a value names one of \
          them together with an entity that stays. The {} relations without a value that name \
          only records that left leave with them: {}",
@@ -199,6 +199,38 @@ fn sketch_helper_point_stated_note(stated: &[SketchEntityId]) -> Option<LossNote
          that picks their sketch as a whole keeps their point type: {}",
         stated.len(),
         typed::listed(stated.iter().map(|id| id.as_str().to_owned())),
+    )))
+}
+
+/// The loss for helper curves that stay curves of the sketch: the entity list
+/// holds no curve for them. `held` says which of them the design still states.
+fn sketch_helper_curve_stated_note(
+    entities: &[crate::design_read::sketches::SketchEntity],
+    held: impl Fn(&SketchEntityId) -> bool,
+) -> Option<LossNote> {
+    let mut stated = entities
+        .iter()
+        .filter(|entity| entity.helper.is_some() && held(entity.id()))
+        .filter(|entity| {
+            matches!(
+                entity.geometry.definition(),
+                crate::design_read::sketches::SketchGeometryDefinition::Line { .. }
+                    | crate::design_read::sketches::SketchGeometryDefinition::Arc { .. }
+                    | crate::design_read::sketches::SketchGeometryDefinition::Circle { .. }
+            )
+        })
+        .map(|entity| entity.id().as_str())
+        .collect::<Vec<_>>();
+    if stated.is_empty() {
+        return None;
+    }
+    stated.sort_unstable();
+    Some(SldprtLossCode::DesignSketchHelperCurveStated.note(format!(
+        "{} helper curves stay curves of their sketch, which holds no separate sketch curve for \
+         them: a line, arc or circle record of selector 1, 5, 8 or 13 that a relation names, or \
+         that a feature which takes open curves picks with its sketch as a whole: {}",
+        stated.len(),
+        typed::listed(stated.into_iter().map(str::to_owned)),
     )))
 }
 
@@ -1020,6 +1052,11 @@ pub(crate) fn project(
         losses.push(note);
     }
     if let Some(note) = sketch_helper_point_stated_note(&left_out.stated) {
+        losses.push(note);
+    }
+    if let Some(note) = sketch_helper_curve_stated_note(&read.sketch_entities, |id| {
+        design.sketch_entities.iter().any(|entity| entity.id == *id)
+    }) {
         losses.push(note);
     }
     let gone = left_out

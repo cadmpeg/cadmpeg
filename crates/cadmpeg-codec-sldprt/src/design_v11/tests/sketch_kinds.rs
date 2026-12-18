@@ -885,3 +885,44 @@ fn an_arc_angle_a_coradial_pair_and_a_repeated_diameter_state_their_operands_and
     );
     super::assert_no_design_findings(&ir);
 }
+
+/// A helper curve that the design still states is a curve the sketch's
+/// entity list holds nothing for, and the loss names it and no curve that
+/// left.
+#[test]
+fn a_helper_curve_that_stays_is_charged() {
+    use crate::design_read::sketches::{
+        Helper, SketchEntity, SketchGeometry, SketchGeometryDefinition as Geometry,
+    };
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+
+    let sketch = SketchId::mint("sldprt:model:sketch#test:helper-curves").unwrap();
+    let stated = SketchEntityId::mint("sldprt:model:sketch-entity#test:stated-curve").unwrap();
+    let left = SketchEntityId::mint("sldprt:model:sketch-entity#test:left-curve").unwrap();
+    let mut entities = [&stated, &left]
+        .into_iter()
+        .map(|id| {
+            let mut entity = SketchEntity::new(
+                id.clone(),
+                sketch.clone(),
+                SketchGeometry::try_from(Geometry::Line {
+                    start: cadmpeg_ir::math::Point2::new(0.0, 0.0),
+                    end: cadmpeg_ir::math::Point2::new(10.0, 0.0),
+                })
+                .expect("a finite line"),
+            );
+            entity.helper = Some(Helper::Stated);
+            entity
+        })
+        .collect::<Vec<_>>();
+    assert!(super::super::sketch_helper_curve_stated_note(&entities, |_| false).is_none());
+    entities[1].helper = None;
+    let note = super::super::sketch_helper_curve_stated_note(&entities, |id| *id == stated)
+        .expect("a helper curve stays");
+    assert_eq!(
+        note.code,
+        crate::loss::SldprtLossCode::DesignSketchHelperCurveStated.kind()
+    );
+    assert!(note.message.contains(stated.as_str()));
+    assert!(!note.message.contains("left-curve"));
+}
