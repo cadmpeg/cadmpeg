@@ -9,9 +9,9 @@ use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 
 use super::{
-    dimension_companion_keys, dimension_geometry_indices, dimension_parameter_index,
-    sketch_entity_indices, CompanionBounds, DimensionDecodeInputs, NullLocus,
-    DIMENSION_PRESENTATION_V3_PAIR_TYPE_GUID, DIMENSION_PRESENTATION_V3_TYPE_GUID,
+    annotation_property_block, dimension_companion_keys, dimension_geometry_indices,
+    dimension_parameter_index, sketch_entity_indices, CompanionBounds, DimensionDecodeInputs,
+    NullLocus, DIMENSION_PRESENTATION_V3_PAIR_TYPE_GUID, DIMENSION_PRESENTATION_V3_TYPE_GUID,
 };
 use crate::bytes::{lp_ascii_filtered_view, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::design::decode::meta::{
@@ -21,9 +21,6 @@ use crate::design::decode::parameters::PARAMETER_OWNER_TYPE_GUID;
 use crate::design::decode::sketch::SKETCH_CONTAINER_TYPE_GUID;
 use crate::design::decode::text::design_record_id;
 use crate::ids::native_stream;
-use crate::layout::dimension_annotation_absent_metadata as annotation_absent_metadata;
-use crate::layout::dimension_annotation_genesis_metadata as annotation_genesis;
-use crate::layout::dimension_annotation_metadata_header as annotation_metadata;
 use crate::layout::sketch_item_dimension_frame_head_typed as head;
 use crate::layout::sketch_item_dimension_frame_paired_typed as paired;
 use crate::loss::F3dLossCode;
@@ -226,42 +223,6 @@ pub(crate) fn decode_typed_dimension_frames(
     Ok(out)
 }
 
-/// The property block after the operands at `at`: the `EntityGenesis` value,
-/// whether the block is absent, and the offset after it.
-fn property_block(bytes: &[u8], at: usize) -> Option<(Option<u64>, bool, usize)> {
-    if bytes.get(at + annotation_absent_metadata::PRESENT)
-        == Some(&annotation_absent_metadata::PRESENT_VALUE)
-    {
-        return Some((None, true, at.checked_add(annotation_absent_metadata::LEN)?));
-    }
-    if bytes.get(at + annotation_metadata::PRESENT) != Some(&annotation_metadata::PRESENT_VALUE) {
-        return None;
-    }
-    match View::u32_le_at(bytes, at + annotation_metadata::ENTRY_COUNT)? {
-        0 => Some((None, false, at.checked_add(annotation_metadata::LEN)?)),
-        annotation_genesis::ENTRY_COUNT_VALUE => {
-            let (key, after_key) = lp_ascii_filtered_view(
-                bytes,
-                at.checked_add(annotation_metadata::LEN)?,
-                0..=2000,
-                u8::is_ascii_graphic,
-            )?;
-            let (meta_type, after_type) =
-                lp_ascii_filtered_view(bytes, after_key, 0..=2000, u8::is_ascii_graphic)?;
-            (key.as_bytes() == annotation_genesis::KEY_VALUE.as_slice()
-                && meta_type.as_bytes() == annotation_genesis::META_TYPE_VALUE.as_slice()
-                && after_type == at.checked_add(annotation_genesis::ENTITY_GENESIS)?)
-            .then_some(())?;
-            Some((
-                Some(View::u64_le_at(bytes, after_type)?),
-                false,
-                at.checked_add(annotation_genesis::LEN)?,
-            ))
-        }
-        _ => None,
-    }
-}
-
 /// Parse the typed-reference dimension frame at `start`, inside a companion
 /// interval that ends at `end`.
 fn parse_typed_dimension_frame(
@@ -281,7 +242,7 @@ fn parse_typed_dimension_frame(
     }
     let record_index = View::u32_le_at(bytes, after_tag)?;
     let count = usize::try_from(View::u32_le_at(bytes, start + head::OPERAND_COUNT)?).ok()?;
-    if !(2..=64).contains(&count) {
+    if !(2..=3).contains(&count) {
         return None;
     }
     let mut operands = Vec::with_capacity(count);
@@ -305,7 +266,7 @@ fn parse_typed_dimension_frame(
         .checked_add(head::NULL_LOCUS)?
         .checked_add(count.checked_mul(OPERAND_LEN)?)?;
     let (entity_genesis, metadata_absent, annotation_byte_offset) =
-        property_block(bytes, after_operands)?;
+        annotation_property_block(bytes, after_operands)?;
 
     let scan_bytes = &bytes[..end
         .checked_add(11)

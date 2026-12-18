@@ -7,6 +7,8 @@ use crate::design::decode::dimension_frames::{
     decode_dimension_annotation_frames, DimensionDecodeInputs,
 };
 use crate::design::test_support::parameter_record;
+use crate::layout::sketch_item_dimension_frame_linear as linear_measurement;
+use crate::layout::sketch_item_dimension_frame_text as text_frame;
 use crate::records::dimensions::DesignDimensionAnnotationFrame;
 use crate::records::entity_header::{DesignEntityHeader, DesignEntityRegistration};
 use crate::records::parameters::{
@@ -16,7 +18,8 @@ use crate::records::references::DesignClassTag;
 use crate::records::sketch_geometry::{
     SketchPoint, SketchPointClosure, SketchPointCompanion, SketchPointDraft, SketchPointRecordForm,
 };
-use crate::test_support::{indexed_header, lp_ascii, typed_local_reference};
+use crate::test_support::{indexed_header, lp_ascii, lp_utf16, typed_local_reference};
+use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::Point2;
 
 const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
@@ -65,7 +68,6 @@ struct Frame {
     primary_class: [u8; 3],
     head_fill: u8,
     marker: u8,
-    stored_operand_count: Option<u32>,
     null_target: u32,
     null_type: &'static str,
     asset_settings: Option<u32>,
@@ -97,7 +99,6 @@ impl Default for Frame {
             primary_class: LINEAR_CLASS,
             head_fill: 0,
             marker: 1,
-            stored_operand_count: None,
             null_target: 0,
             null_type: ASSET_SETTINGS,
             asset_settings: Some(ASSET_SETTINGS_RECORD),
@@ -134,9 +135,7 @@ impl Frame {
         indexed_header(&mut bytes, self.primary_class, FRAME);
         bytes.extend_from_slice(&[self.head_fill, 0, 0, 0, 0, 0, 0, 0]);
         bytes.push(self.marker);
-        let operand_count = self
-            .stored_operand_count
-            .unwrap_or_else(|| u32::try_from(self.members.len() + 1).unwrap());
+        let operand_count = u32::try_from(self.members.len() + 1).unwrap();
         bytes.extend_from_slice(&operand_count.to_le_bytes());
         typed_local_reference(&mut bytes, u64::from(self.null_target), self.null_type);
         bytes.extend_from_slice(&3u32.to_le_bytes());
@@ -159,7 +158,7 @@ impl Frame {
             }
         }
         if self.primary_tail {
-            bytes.extend_from_slice(&[0xab; 40]);
+            bytes.extend_from_slice(&annotation());
             typed_local_reference(&mut bytes, u64::from(self.owner), self.owner_type);
             let count = self
                 .stored_member_count
@@ -358,6 +357,43 @@ fn companion() -> DesignParameterCompanion {
     )
 }
 
+/// The annotation part of a horizontal 1 cm dimension from `FIRST` at the
+/// origin to `SECOND` at `(1, 0)`: the linear measurement, the 18-byte text
+/// frame, the LP-UTF16 prefix and text, and the linear kind block.
+fn annotation() -> Vec<u8> {
+    const SECOND_FOOT: [f64; 3] = [0.0, -1.0, 0.0];
+    const FIRST_FOOT: [f64; 3] = [1.0, -1.0, 0.0];
+    const SECOND_ANCHOR: [f64; 3] = [0.0, 0.0, 0.0];
+    const FIRST_ANCHOR: [f64; 3] = [1.0, 0.0, 0.0];
+    const TEXT_POSITION: [f64; 3] = [0.5, -1.0, 0.0];
+    const HORIZONTAL: u64 = 0x40_0000;
+    let mut bytes = Vec::new();
+    for point in [SECOND_FOOT, FIRST_FOOT, SECOND_ANCHOR, FIRST_FOOT] {
+        for value in point {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    bytes.push(0);
+    bytes.extend_from_slice(&1.0f64.to_le_bytes());
+    for value in FIRST_ANCHOR {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.push(0);
+    for value in [0.0f32, 0.0, 0.0, 1.0] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.push(0);
+    lp_utf16(&mut bytes, "");
+    lp_utf16(&mut bytes, "10.00 mm");
+    for value in TEXT_POSITION {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 16]);
+    bytes.extend_from_slice(&HORIZONTAL.to_le_bytes());
+    bytes
+}
+
 fn point(record_index: u32) -> SketchPoint {
     SketchPoint::try_from(SketchPointDraft {
         id: format!(
@@ -380,7 +416,11 @@ fn point(record_index: u32) -> SketchPoint {
             0.0,
         ),
         paired_reference: 0,
-        coordinates: Point2::new(0.0, 0.0),
+        coordinates: if record_index == SECOND {
+            Point2::new(1.0, 0.0)
+        } else {
+            Point2::new(0.0, 0.0)
+        },
     })
     .unwrap()
 }
@@ -428,7 +468,15 @@ fn a_typed_reference_frame_reads_its_operands_owner_and_sketch() {
     assert_eq!(frame.companion_record_index, Some(COMPANION));
     assert_eq!(frame.owner_reference, SKETCH);
     assert_eq!(frame.typed_paired_flag(), Some(0));
-    assert_eq!(frame.annotation_bytes(), [0xab; 40]);
+    assert_eq!(frame.annotation_bytes(), annotation());
+    assert_eq!(
+        View::f64_le_at(frame.annotation_bytes(), linear_measurement::VALUE),
+        Some(1.0)
+    );
+    assert_eq!(
+        frame.annotation_bytes()[linear_measurement::LEN + text_frame::STYLE_BYTE],
+        0
+    );
     assert_eq!(frame.byte_offset(), 16);
 }
 
@@ -573,7 +621,17 @@ fn an_operand_count_out_of_range_keeps_the_native_dimension() {
     }
     .is_refused());
     assert!(Frame {
-        stored_operand_count: Some(65),
+        members: vec![FIRST, SECOND, FIRST],
+        returns: vec![SECOND, FIRST, FIRST],
+        ..Frame::default()
+    }
+    .is_refused());
+}
+
+#[test]
+fn a_return_run_other_than_the_measured_members_keeps_the_native_dimension() {
+    assert!(Frame {
+        returns: vec![SECOND, SECOND],
         ..Frame::default()
     }
     .is_refused());

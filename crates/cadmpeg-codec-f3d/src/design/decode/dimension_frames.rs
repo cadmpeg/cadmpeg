@@ -1620,6 +1620,46 @@ pub(crate) fn decode_dimension_annotation_frames(
     Ok(out)
 }
 
+/// The property block of a dimension frame after its operands at `at`: the
+/// `EntityGenesis` value, whether the block is absent, and the offset of the
+/// measurement after it.
+pub(super) fn annotation_property_block(
+    bytes: &[u8],
+    at: usize,
+) -> Option<(Option<u64>, bool, usize)> {
+    if bytes.get(at + annotation_absent_metadata::PRESENT)
+        == Some(&annotation_absent_metadata::PRESENT_VALUE)
+    {
+        return Some((None, true, at.checked_add(annotation_absent_metadata::LEN)?));
+    }
+    if bytes.get(at + annotation_metadata::PRESENT) != Some(&annotation_metadata::PRESENT_VALUE) {
+        return None;
+    }
+    match View::u32_le_at(bytes, at + annotation_metadata::ENTRY_COUNT)? {
+        0 => Some((None, false, at.checked_add(annotation_metadata::LEN)?)),
+        annotation_genesis::ENTRY_COUNT_VALUE => {
+            let (key, after_key) = lp_ascii_filtered_view(
+                bytes,
+                at.checked_add(annotation_metadata::LEN)?,
+                0..=2000,
+                u8::is_ascii_graphic,
+            )?;
+            let (meta_type, after_type) =
+                lp_ascii_filtered_view(bytes, after_key, 0..=2000, u8::is_ascii_graphic)?;
+            (key.as_bytes() == annotation_genesis::KEY_VALUE.as_slice()
+                && meta_type.as_bytes() == annotation_genesis::META_TYPE_VALUE.as_slice()
+                && after_type == at.checked_add(annotation_genesis::ENTITY_GENESIS)?)
+            .then_some(())?;
+            Some((
+                Some(View::u64_le_at(bytes, after_type)?),
+                false,
+                at.checked_add(annotation_genesis::LEN)?,
+            ))
+        }
+        _ => None,
+    }
+}
+
 fn parse_dimension_annotation_frame(
     bytes: &[u8],
     start: usize,
@@ -1672,41 +1712,8 @@ fn parse_dimension_annotation_frame(
         });
         position = position.checked_add(15)?;
     }
-    let metadata_absent = bytes.get(position + annotation_absent_metadata::PRESENT)
-        == Some(&annotation_absent_metadata::PRESENT_VALUE);
-    let (entity_genesis, annotation_byte_offset) = if metadata_absent {
-        (None, position.checked_add(annotation_absent_metadata::LEN)?)
-    } else {
-        if bytes.get(position + annotation_metadata::PRESENT)
-            != Some(&annotation_metadata::PRESENT_VALUE)
-        {
-            return None;
-        }
-        match View::u32_le_at(bytes, position + annotation_metadata::ENTRY_COUNT)? {
-            0 => (None, position.checked_add(annotation_metadata::LEN)?),
-            annotation_genesis::ENTRY_COUNT_VALUE => {
-                let (key, after_key) = lp_ascii_filtered_view(
-                    bytes,
-                    position.checked_add(annotation_metadata::LEN)?,
-                    0..=2000,
-                    u8::is_ascii_graphic,
-                )?;
-                let (meta_type, after_type) =
-                    lp_ascii_filtered_view(bytes, after_key, 0..=2000, u8::is_ascii_graphic)?;
-                if key.as_bytes() != annotation_genesis::KEY_VALUE.as_slice()
-                    || meta_type.as_bytes() != annotation_genesis::META_TYPE_VALUE.as_slice()
-                    || after_type != position.checked_add(annotation_genesis::ENTITY_GENESIS)?
-                {
-                    return None;
-                }
-                (
-                    Some(View::u64_le_at(bytes, after_type)?),
-                    position.checked_add(annotation_genesis::LEN)?,
-                )
-            }
-            _ => return None,
-        }
-    };
+    let (entity_genesis, metadata_absent, annotation_byte_offset) =
+        annotation_property_block(bytes, position)?;
     let scan_end = end
         .checked_add(11)
         .map_or(bytes.len(), |limit| limit.min(bytes.len()));
