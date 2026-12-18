@@ -128,8 +128,7 @@ fn walked_hole<'a>(
         persistent_faces,
         witnessed,
         std::collections::HashMap::new(),
-        placement,
-        points,
+        Position::Planar { placement, points },
     )
 }
 
@@ -147,14 +146,28 @@ pub(super) fn project_hole_with_witnessed<'a>(
         persistent_faces,
         witnessed,
         std::collections::HashMap::new(),
-        crate::design_read::sketches::SketchPlacement::Unresolved {},
-        &[],
+        Position::Unstated,
     )
 }
 
-/// [`project_hole_with_witnessed`] whose lane's plane table is `plane_frames`,
-/// whose placement sketch `Sketch1` is placed `placement` and which states the
-/// point entities `points`.
+/// The position sketch of a hole fixture.
+#[derive(Clone, Copy)]
+enum Position<'p> {
+    /// A planar sketch placed `placement` that states the points `points`, in
+    /// its own coordinates.
+    Planar {
+        placement: crate::design_read::sketches::SketchPlacement,
+        points: &'p [[f64; 2]],
+    },
+    /// A 3D sketch that states the points `points`, in model space, and no
+    /// placement plane.
+    Spatial { points: &'p [[f64; 3]] },
+    /// A sketch that states no point.
+    Unstated,
+}
+
+/// [`project_hole_with_witnessed`] whose lane's plane table is `plane_frames`
+/// and whose placement sketch `Sketch1` is `position`.
 #[allow(clippy::too_many_arguments)]
 fn project_hole<'a>(
     ir: &cadmpeg_ir::document::CadIr,
@@ -166,8 +179,7 @@ fn project_hole<'a>(
         u32,
         crate::resolved_features::curves::SketchPlaneFrame,
     >,
-    placement: crate::design_read::sketches::SketchPlacement,
-    points: &[[f64; 2]],
+    position: Position<'_>,
 ) -> (super::super::tree::Timeline, super::super::typed::Typed<'a>) {
     use crate::design_read::sketches::{
         Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchProfiles,
@@ -175,6 +187,18 @@ fn project_hole<'a>(
     use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::math::Point2;
 
+    let mut lane = lane;
+    let mut spatial_id = None;
+    let mut spatial_points: &[[f64; 3]] = &[];
+    let mut planar = None;
+    match position {
+        Position::Spatial { points } => {
+            spatial_points = points;
+            spatial_id = Some(spatial_position_sketch(&mut lane, histories, points));
+        }
+        Position::Planar { placement, points } => planar = Some((placement, points)),
+        Position::Unstated => {}
+    }
     let lanes = [lane];
     let persistent = crate::design_v11::Persistent {
         faces: persistent_faces,
@@ -193,25 +217,47 @@ fn project_hole<'a>(
         .iter_mut()
         .find(|node| node.name.as_deref() == Some("Sketch1"))
     {
-        let sketch_id = SketchId::mint("sldprt:model:sketch#test:Sketch1").unwrap();
-        node.role = crate::design_read::nodes::Role::Sketch(Some(sketch_id.clone()));
-        stated.sketches.push(Sketch {
-            id: sketch_id.clone(),
-            name: Some("Sketch1".into()),
-            configuration: Some("0".into()),
-            placement,
-            profiles: SketchProfiles::default(),
-            native_ref: None,
-        });
-        for (ordinal, at) in points.iter().enumerate() {
-            stated.sketch_entities.push(SketchEntity::new(
-                SketchEntityId::mint(format!("sldprt:model:sketch-entity#test:{ordinal}")).unwrap(),
-                sketch_id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                    position: Point2::new(at[0], at[1]),
-                })
-                .unwrap(),
-            ));
+        if let Some(spatial_id) = spatial_id {
+            node.role = crate::design_read::nodes::Role::SpatialSketch(Some(spatial_id.clone()));
+            stated
+                .spatial_sketches
+                .push(crate::design_read::spatial_sketches::SpatialSketch {
+                    id: spatial_id.clone(),
+                    name: Some("Sketch1".into()),
+                    configuration: Some("0".into()),
+                    native_ref: None,
+                });
+            for (ordinal, at) in spatial_points.iter().enumerate() {
+                let marker = spatial_position_marker(ordinal);
+                stated.spatial_sketch_entities.push(spatial_position_entity(
+                    &spatial_id,
+                    ordinal,
+                    *at,
+                    &marker,
+                ));
+            }
+        } else if let Some((placement, points)) = planar {
+            let sketch_id = SketchId::mint("sldprt:model:sketch#test:Sketch1").unwrap();
+            node.role = crate::design_read::nodes::Role::Sketch(Some(sketch_id.clone()));
+            stated.sketches.push(Sketch {
+                id: sketch_id.clone(),
+                name: Some("Sketch1".into()),
+                configuration: Some("0".into()),
+                placement,
+                profiles: SketchProfiles::default(),
+                native_ref: None,
+            });
+            for (ordinal, at) in points.iter().enumerate() {
+                stated.sketch_entities.push(SketchEntity::new(
+                    SketchEntityId::mint(format!("sldprt:model:sketch-entity#test:{ordinal}"))
+                        .unwrap(),
+                    sketch_id.clone(),
+                    SketchGeometry::try_from(SketchGeometryDefinition::Point {
+                        position: Point2::new(at[0], at[1]),
+                    })
+                    .unwrap(),
+                ));
+            }
         }
     }
     let mut timeline = super::super::tree::timeline(histories).unwrap();
@@ -537,8 +583,7 @@ fn hole_start_resolves_a_padded_principal_plane_record_through_the_plane_table()
             &[],
             witnessed,
             plane_frames,
-            crate::design_read::sketches::SketchPlacement::Unresolved {},
-            &[],
+            Position::Unstated,
         );
         let feature = timeline_feature(&timeline, "Hole1");
         let FeatureOperation::Hole(hole) = &feature.definition.operation else {
@@ -786,8 +831,7 @@ fn plane_hole<'a>(
         persistent_faces,
         witnessed,
         std::collections::HashMap::new(),
-        placement,
-        points,
+        Position::Planar { placement, points },
     )
 }
 
@@ -872,6 +916,219 @@ fn hole_start_keeps_no_face_off_the_placement_plane() {
     let (ir, native) = hole_case_setup(HOLE_KEYWORDS, HOLE_CLASSES);
     let faces = walked_face_identities(&ir);
     let (timeline, typed) = plane_hole(&ir, &native, &faces, frame_at(25.0), &[[0.0, 0.0]]);
+    let feature = timeline_feature(&timeline, "Hole1");
+    assert!(hole1(&timeline).start.is_none());
+    assert!(unread(feature, &typed).contains("the start face of a hole"));
+}
+
+/// The marker id of the 3D position sketch's point `ordinal`.
+fn spatial_position_marker(ordinal: usize) -> String {
+    format!("synthetic:test:marker#point:{ordinal}")
+}
+
+/// Push one object-indexed point marker of the 3D position sketch of `Sketch1`
+/// into `lane` for each of `points`, and answer the sketch's id.
+fn spatial_position_sketch(
+    lane: &mut crate::records::FeatureInputLane,
+    histories: &[crate::records::FeatureHistory],
+    points: &[[f64; 3]],
+) -> cadmpeg_ir::design::ids::SpatialSketchId {
+    use crate::records::{SketchInputEntity, SketchInputKind};
+
+    let position = histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .find(|feature| feature.name == "Sketch1")
+        .expect("the fixture states Sketch1");
+    lane.configuration = Some("0".into());
+    for (ordinal, _) in points.iter().enumerate() {
+        let mut marker = SketchInputEntity::new(
+            spatial_position_marker(ordinal),
+            "lane",
+            u32::try_from(ordinal).unwrap(),
+            u64::try_from(ordinal).unwrap(),
+            SketchInputKind::Point,
+        )
+        .with_test_identity(Some(u32::try_from(ordinal).unwrap() + 1), None);
+        marker.feature_ref = Some(position.id.clone());
+        lane.sketch_entities.push(marker);
+    }
+    cadmpeg_ir::design::ids::SpatialSketchId::mint("sldprt:model:spatial-sketch#test:Sketch1")
+        .unwrap()
+}
+
+/// The 3D sketch entity of point `ordinal` at `at`, which the marker `marker`
+/// states.
+fn spatial_position_entity(
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
+    ordinal: usize,
+    at: [f64; 3],
+    marker: &str,
+) -> crate::design_read::spatial_sketches::SpatialSketchEntity {
+    use crate::design_read::spatial_sketches::{
+        SpatialSketchEntity, SpatialSketchGeometry, SpatialSketchGeometryDefinition,
+    };
+
+    SpatialSketchEntity::new(
+        cadmpeg_ir::design::ids::SpatialSketchEntityId::mint(format!(
+            "sldprt:model:spatial-sketch-entity#test:{ordinal}"
+        ))
+        .unwrap(),
+        sketch.clone(),
+        SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Point {
+            position: cadmpeg_ir::math::Point3::new(at[0], at[1], at[2]),
+        })
+        .unwrap(),
+    )
+    .with_native_ref(Some(marker.to_owned()))
+}
+
+/// [`HOLE_CLASSES`] whose position sketch `Sketch1` is a 3D sketch.
+const POINT_HOLE_CLASSES: &[(&str, &str, u32)] = &[
+    ("moRefPlane_c", "Front", 2),
+    ("moExtrusion_c", "Boss", 5),
+    ("mo3DProfileFeature_c", "Sketch1", 10),
+    ("moHoleWzd_c", "Hole1", 11),
+];
+
+/// `Hole1` of the fixture whose position sketch `Sketch1` is a 3D sketch that
+/// states the points `points` in model space.
+fn point_hole<'a>(
+    ir: &cadmpeg_ir::document::CadIr,
+    native: &'a crate::native::SldprtNative,
+    persistent_faces: &'a [crate::brep::attrib::NativeIdentity<cadmpeg_ir::ids::FaceId>],
+    points: &[[f64; 3]],
+) -> (super::super::tree::Timeline, super::super::typed::Typed<'a>) {
+    let mut lane = EdgeLane::new().lane();
+    lane.configuration = Some("0".into());
+    lane.native_payload = vec![0; 512].into();
+    lane.names = vec![
+        hole_name_record(&lane.id, 0, 100, "Sketch1", 10),
+        hole_name_record(&lane.id, 1, 300, "Hole1", 11),
+    ];
+    let exact = crate::resolved_features::profiles::ExactProfiles::default();
+    let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
+    let witnessed = crate::design_v11::Witnessed {
+        patterns: &patterns,
+        exact_profiles: &exact,
+    };
+    project_hole(
+        ir,
+        &native.feature_histories,
+        lane,
+        persistent_faces,
+        witnessed,
+        std::collections::HashMap::new(),
+        Position::Spatial { points },
+    )
+}
+
+/// A hole placed by the points of a 3D sketch takes its start face from the one
+/// planar face of the stored body that holds every point: that face supplies
+/// the start and the decoder charges the reading.
+#[test]
+fn hole_start_names_the_one_face_that_holds_every_point_of_a_3d_sketch() {
+    use cadmpeg_ir::design::names::{NameKind, NativeNameValue, TopoName};
+    use cadmpeg_ir::design::refs::EntityRef;
+
+    let (ir, native) = hole_case_setup(HOLE_KEYWORDS, POINT_HOLE_CLASSES);
+    let faces = walked_face_identities(&ir);
+    let (timeline, typed) = point_hole(&ir, &native, &faces, &[[0.0, 0.0, 0.0]]);
+    let feature = timeline_feature(&timeline, "Hole1");
+    let Picks::Named(picks) = &hole1(&timeline)
+        .start
+        .as_ref()
+        .expect("the face that holds the point supplies the start")
+        .picks
+    else {
+        panic!("named pick")
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("one pick")
+    };
+    assert!(matches!(
+        &pick.target,
+        PickTarget::Entity(TopoName::Generated {
+            kind: NameKind::Face,
+            ..
+        })
+    ));
+    let Some(native_name) = &pick.native else {
+        panic!("the face's stored list names the pick")
+    };
+    let NativeNameValue::Integers(values) = &native_name.value else {
+        panic!("integer hop")
+    };
+    assert_eq!(
+        values,
+        &faces[0]
+            .values
+            .iter()
+            .copied()
+            .map(i64::from)
+            .collect::<Vec<_>>()
+    );
+    let face = EntityRef::Face(ir.geometry.faces[0].id.clone());
+    assert_eq!(pick.resolved.as_deref(), Some(std::slice::from_ref(&face)));
+    let note = noted(
+        &typed.operations,
+        crate::loss::SldprtLossCode::DesignHoleStartPointFace,
+    )
+    .expect("the point face is charged");
+    assert!(note.message.contains(feature.id.as_str()));
+}
+
+/// Two faces of the stored body hold the points of the 3D sketch, and the
+/// decoder names neither.
+#[test]
+fn hole_start_keeps_no_face_where_two_hold_the_points_of_a_3d_sketch() {
+    use crate::test_support::parasolid::{triangle_sheet, Triangle};
+
+    let body = triangle_sheet(&[
+        Triangle::at(10, [0.0, 0.0, 0.0]),
+        Triangle::at(120, [0.5, 0.5, 0.0]),
+    ])
+    .stream_body();
+    let (ir, native) = hole_case_setup_on_body(HOLE_KEYWORDS, POINT_HOLE_CLASSES, &body);
+    let faces = walked_face_identities(&ir);
+    let (timeline, typed) = point_hole(&ir, &native, &faces, &[[0.0, 0.0, 0.0]]);
+    let feature = timeline_feature(&timeline, "Hole1");
+    assert!(hole1(&timeline).start.is_none());
+    assert!(unread(feature, &typed).contains("the start face of a hole"));
+}
+
+/// The one face of the stored body lies off the point of the 3D sketch.
+#[test]
+fn hole_start_keeps_no_face_off_the_points_of_a_3d_sketch() {
+    let (ir, native) = hole_case_setup(HOLE_KEYWORDS, POINT_HOLE_CLASSES);
+    let faces = walked_face_identities(&ir);
+    let (timeline, typed) = point_hole(&ir, &native, &faces, &[[0.0, 0.0, 25.0]]);
+    let feature = timeline_feature(&timeline, "Hole1");
+    assert!(hole1(&timeline).start.is_none());
+    assert!(unread(feature, &typed).contains("the start face of a hole"));
+}
+
+/// A 3D sketch that states two points on one face names that face, and a second
+/// point off it leaves the start unread.
+#[test]
+fn hole_start_reads_every_point_of_the_3d_sketch() {
+    let (ir, native) = hole_case_setup(HOLE_KEYWORDS, POINT_HOLE_CLASSES);
+    let faces = walked_face_identities(&ir);
+    let (timeline, _) = point_hole(&ir, &native, &faces, &[[0.0, 0.0, 0.0], [0.4, 0.4, 0.0]]);
+    assert!(hole1(&timeline).start.is_some());
+    let (timeline, _) = point_hole(&ir, &native, &faces, &[[0.0, 0.0, 0.0], [0.0, 0.0, 25.0]]);
+    assert!(hole1(&timeline).start.is_none());
+}
+
+/// The one face that holds the points is named by a feature after the hole.
+#[test]
+fn hole_start_keeps_no_face_a_feature_after_the_hole_made() {
+    let (ir, native) = hole_case_setup(HOLE_KEYWORDS, POINT_HOLE_CLASSES);
+    let faces = vec![crate::brep::attrib::NativeIdentity {
+        target: ir.geometry.faces[0].id.clone(),
+        values: vec![74, 11, 1_500_000_000, 0, 3],
+    }];
+    let (timeline, typed) = point_hole(&ir, &native, &faces, &[[0.0, 0.0, 0.0]]);
     let feature = timeline_feature(&timeline, "Hole1");
     assert!(hole1(&timeline).start.is_none());
     assert!(unread(feature, &typed).contains("the start face of a hole"));
