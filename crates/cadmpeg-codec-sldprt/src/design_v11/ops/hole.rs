@@ -20,13 +20,14 @@ use cadmpeg_ir::scalar::{InteriorAngle, PositiveLength, SlopeAngle};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
+use super::super::read::selections::Stored;
 use super::super::swept::Context;
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::classification::{classify, FeatureClass};
 use crate::design_v11::sketch::{model_point, off_plane, surface_distance};
 use crate::history::literals::{
-    parse_point3_mm, parse_vector3, strip_diameter_modifier, valid_direction,
+    parse_length_mm, parse_point3_mm, parse_vector3, strip_diameter_modifier, valid_direction,
 };
 use crate::records;
 use crate::resolved_features::hole_profile::{
@@ -139,15 +140,17 @@ impl Sizes<'_, '_> {
 impl<'a> Reader<'a> {
     /// The data records of the hole in every lane, merged field by field.
     fn hole_data(&self) -> HoleData {
+        self.hole_data_of(self.record)
+    }
+
+    /// The data record of `record`.
+    fn hole_data_of(&self, record: &records::Feature) -> HoleData {
         let read = self.context.read;
         read.lanes
             .iter()
             .filter_map(|lane| {
-                let (start, end) = crate::resolved_features::holes::hole_data_block(
-                    read.histories,
-                    lane,
-                    self.record,
-                )?;
+                let (start, end) =
+                    crate::resolved_features::holes::hole_data_block(read.histories, lane, record)?;
                 lane.native_payload.get(start..end).map(catalog::read)
             })
             .fold(HoleData::UNSTATED, HoleData::merge)
@@ -910,8 +913,12 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         reader.unread("the length and the direction of a slot");
     }
     if family == Some(Family::Tapped) && thread.is_none() {
-        reader.unread("the sizes of the thread of a hole");
-        thread = Some(UNREAD_THREAD);
+        let hole = reader.record.id.clone();
+        thread = attached_thread(&mut reader, &hole);
+        if thread.is_none() {
+            reader.unread("the sizes of the thread of a hole");
+            thread = Some(UNREAD_THREAD);
+        }
     }
     let mut standard = designation.value();
     if standard.is_none() {
@@ -980,6 +987,120 @@ const UNREAD_THREAD: ThreadSpec = ThreadSpec {
     modeled: None,
 };
 
+/// The one hole whose face `faces` name (`sldprt.md` §2).
+fn producing_hole<'a>(context: &Context<'a>, faces: &[Stored<'a>]) -> Option<&'a records::Feature> {
+    let mut owners = faces
+        .iter()
+        .filter_map(|face| face.owner)
+        .collect::<Vec<_>>();
+    owners.sort_unstable();
+    owners.dedup();
+    let [owner] = owners[..] else {
+        return None;
+    };
+    let record = context.read.record_of_id(owner)?;
+    (classify(record) == Some(FeatureClass::Hole)).then_some(record)
+}
+
+/// The length that the dimension `name` of `record` states, as the parameter
+/// of that record where the lane states one.
+fn other_length(
+    reader: &mut Reader<'_>,
+    record: &records::Feature,
+    name: &str,
+) -> Option<Dimension<PositiveLength>> {
+    let text = record.parameters.get(name)?;
+    let owner = reader.context.features.get(&record.id).cloned();
+    let parameter = owner.and_then(|owner| {
+        let entries = reader.context.entries;
+        entries.owned(&owner, name).cloned()
+    });
+    if let Some(parameter) = parameter {
+        let entries = reader.context.entries;
+        match entries.held(&parameter) {
+            Some((kind, _)) if *kind == LENGTH => {
+                reader.out.bound.push((parameter.clone(), LENGTH));
+                return Some(Dimension::Parameter(parameter));
+            }
+            Some((kind, _)) if !matches!(kind, ValueKind::Native(_)) => return None,
+            _ => {}
+        }
+    }
+    let text = strip_diameter_modifier(text).unwrap_or(text);
+    if let Some(value) =
+        parse_length_mm(text).and_then(|value| PositiveLength::try_from(value).ok())
+    {
+        return Some(Dimension::Literal(value));
+    }
+    let factor = match reader.context.entries.length_unit {
+        Some(unit) => {
+            let (factor, quantity) = unit.canonical();
+            (quantity == cadmpeg_ir::design::units::Quantity::LENGTH).then_some(factor)?
+        }
+        None => 1.0,
+    };
+    let number = super::super::parameters::bare_display_number(text)?;
+    PositiveLength::new(number * factor).map(Dimension::Literal)
+}
+
+/// The names of the dimensions that a cosmetic-thread record states as its
+/// nominal diameter and as its blind length, the later one of each winning
+/// (`sldprt.md` §2).
+fn thread_dimensions(record: &records::Feature) -> (Option<&str>, Option<&str>) {
+    let mut diameter = None;
+    let mut blind = None;
+    for content in &record.content {
+        let records::FeatureContent::Dimension(name) = content else {
+            continue;
+        };
+        let Some(text) = record.parameters.get(name.as_str()) else {
+            continue;
+        };
+        if strip_diameter_modifier(text).is_some() {
+            diameter = Some(name.as_str());
+        } else {
+            blind = Some(name.as_str());
+        }
+    }
+    (diameter, blind)
+}
+
+/// The thread that the one cosmetic thread on a face that the hole `hole`
+/// made states: its nominal diameter and its blind length (`sldprt.md` §2).
+fn attached_thread(reader: &mut Reader<'_>, hole: &str) -> Option<ThreadSpec> {
+    let thread = {
+        let context = reader.context;
+        let owns = |record: &&records::Feature| {
+            context
+                .read
+                .faces(record)
+                .iter()
+                .any(|face| face.owner == Some(hole))
+        };
+        let mut attached = context
+            .read
+            .histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .filter(|record| classify(record) == Some(FeatureClass::CosmeticThread))
+            .filter(owns);
+        match (attached.next(), attached.next()) {
+            (Some(thread), None) => Some(thread.id.clone()),
+            _ => None,
+        }
+    }?;
+    let context = reader.context;
+    let record = context.read.record_of_id(&thread)?;
+    let (diameter, blind) = thread_dimensions(record);
+    let major_diameter = other_length(reader, record, diameter?)?;
+    let length = blind.and_then(|name| other_length(reader, record, name));
+    Some(ThreadSpec {
+        major_diameter: Some(major_diameter),
+        length: length.map(ThreadLength::Blind),
+        ..UNREAD_THREAD
+    })
+}
+
 /// A cosmetic thread: its diameter is the dimension shown as one, else that
 /// of the one thread of the holes that made its faces, a value where several
 /// holes show it; its length is its other dimension, else that of its face.
@@ -1026,7 +1147,15 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     if major_diameter.is_none() {
         reader.unread("the diameter of a thread");
     }
-    reader.unread("the standard, the pitch and the hand of a thread");
+    let hole = producing_hole(context, &faces);
+    let standard = hole.and_then(|hole| reader.hole_data_of(hole).designation.value());
+    let pitch = hole.and_then(|hole| other_length(&mut reader, hole, "ThreadPitch"));
+    reader.unread(match (standard.is_some(), pitch.is_some()) {
+        (false, false) => "the standard, the pitch and the hand of a thread",
+        (false, true) => "the standard and the hand of a thread",
+        (true, false) => "the pitch and the hand of a thread",
+        (true, true) => "the hand of a thread",
+    });
     let one = faces.first().filter(|first| {
         faces.iter().all(|face| {
             face.hops == first.hops
@@ -1042,8 +1171,10 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
         face,
         start: None,
         spec: ThreadSpec {
+            standard,
             major_diameter,
             length,
+            pitch,
             modeled: Some(Dimension::Literal(false)),
             ..UNREAD_THREAD
         },

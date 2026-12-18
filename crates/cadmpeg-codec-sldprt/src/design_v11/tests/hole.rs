@@ -605,6 +605,133 @@ fn a_hole_follows_the_sketches_of_its_positions_and_its_profile() {
     assert!(position("Sketch2") < position("Hole1"));
 }
 
+/// A hole of `family` whose data record states the designation of `hole_record`
+/// and the cosmetic thread of `dimensions` on a face that the hole made.
+fn hole_and_thread(family: u32, dimensions: &[(&str, &str)]) -> (Hole, Thread) {
+    use std::fmt::Write as _;
+    let mut thread_dimensions = String::new();
+    for (name, text) in dimensions {
+        write!(
+            thread_dimensions,
+            r#"<Dimension Name="{name}">{text}</Dimension>"#
+        )
+        .expect("a string takes the text");
+    }
+    let keywords = format!(
+        r#"<Keywords Name="Part">
+        <Sketch Name="Sketch1" Type="ProfileFeature" id="10"/>
+        <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="10"/>
+        <Feature Name="Thread1" id="12">{thread_dimensions}</Feature>
+    </Keywords>"#
+    );
+    let classes = &[
+        ("moProfileFeature_c", "Sketch1", 10),
+        ("moHoleWzd_c", "Hole1", 11),
+        ("moCosmeticThread_c", "Thread1", 12),
+    ];
+    let (ir, native) = hole_case_setup(&keywords, classes);
+    let record = |name: &str| {
+        native
+            .feature_histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .find(|record| record.name == name)
+            .unwrap()
+            .id
+            .clone()
+    };
+    let mut payload = vec![0; 320];
+    payload.extend_from_slice(&hole_record(&data_header(0), 220, family));
+    payload.resize(payload.len() + 64, 0);
+    let mut lane = EdgeLane::new().lane();
+    lane.configuration = Some("0".into());
+    lane.native_payload = payload.into();
+    lane.names = vec![
+        hole_name_record(&lane.id, 0, 100, "Sketch1", 10),
+        hole_name_record(&lane.id, 1, 300, "Hole1", 11),
+        hole_name_record(&lane.id, 2, 400, "Thread1", 12),
+    ];
+    lane.surface_selections.push(FeatureInputSurfaceSelection {
+        id: "face:0".into(),
+        parent: lane.id.clone(),
+        ordinal: 0,
+        offset: 0,
+        selector: 0,
+        kind: FeatureInputSurfaceSelectionKind::Component,
+        object_name_ref: "name".into(),
+        feature_ref: record("Thread1"),
+        producer_feature_refs: Vec::new(),
+        terminal_feature_ref: Some(record("Hole1")),
+        components: vec![FeatureInputComponentPathEntry {
+            instance: Some(1),
+            type_signature: [0; 12].into(),
+            local_id: Some(0),
+        }],
+    });
+    let exact = crate::resolved_features::profiles::ExactProfiles::default();
+    let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
+    let witnessed = crate::design_v11::Witnessed {
+        patterns: &patterns,
+        exact_profiles: &exact,
+    };
+    let (timeline, _) =
+        project_hole_with_witnessed(&ir, &native.feature_histories, lane, &[], witnessed);
+    let hole = match &timeline_feature(&timeline, "Hole1").definition.operation {
+        FeatureOperation::Hole(hole) => (**hole).clone(),
+        _ => panic!("expected hole"),
+    };
+    let thread = match &timeline_feature(&timeline, "Thread1").definition.operation {
+        FeatureOperation::Thread(thread) => (**thread).clone(),
+        _ => panic!("expected thread"),
+    };
+    (hole, thread)
+}
+
+/// The one hole whose face a cosmetic thread names states its catalogue
+/// designation and its pitch (`sldprt.md` §2).
+#[test]
+fn a_cosmetic_thread_states_the_standard_of_its_hole() {
+    let (hole, thread) = hole_and_thread(3, &[("D1", "12"), ("D2", "&lt;MOD-DIAM&gt;6")]);
+    let standard = thread.spec.standard.as_ref().expect("a standard");
+    assert_eq!(standard.standard.as_str(), "ISO");
+    assert_eq!(standard.kind.as_ref().unwrap().as_str(), "Kind A");
+    assert!(matches!(
+        &standard.size,
+        Some(Dimension::Literal(size)) if size.as_str() == "M6x1.0"
+    ));
+    assert!(thread.spec.pitch.is_none());
+    assert!(hole.thread.is_some());
+}
+
+/// A tapped hole that states no thread sizes takes those of the one cosmetic
+/// thread on a face it made (`sldprt.md` §2).
+#[test]
+fn a_tapped_hole_states_the_sizes_of_its_cosmetic_thread() {
+    let (hole, _) = hole_and_thread(3, &[("D1", "12"), ("D2", "&lt;MOD-DIAM&gt;6")]);
+    let thread = hole.thread.as_ref().expect("a thread");
+    assert!(thread.major_diameter.is_some());
+    assert!(matches!(thread.length, Some(ThreadLength::Blind(_))));
+    assert!(thread.standard.is_some());
+}
+
+/// A thread that names no face takes no standard of a hole.
+#[test]
+fn a_cosmetic_thread_that_names_no_hole_leaves_its_standard_unread() {
+    dressed(
+        ("Feature", "moCosmeticThread_c"),
+        &[("D2", "&lt;MOD-DIAM&gt;6")],
+        |_| Vec::new(),
+        |feature, _, typed| {
+            let message = unread(feature, typed);
+            assert!(message.contains("the standard, the pitch and the hand of a thread"));
+            let FeatureOperation::Thread(thread) = &feature.definition.operation else {
+                panic!("expected thread")
+            };
+            assert!(thread.spec.standard.is_none());
+        },
+    );
+}
+
 fn thread(dimensions: &[(&str, &str)], check: impl FnOnce(&Thread, &dyn Fn(&str) -> ParameterId)) {
     dressed(
         ("Feature", "moCosmeticThread_c"),
