@@ -85,6 +85,40 @@ fn approximation_losses_count_no_zero_error_chart() {
 }
 
 #[test]
+fn approximation_losses_count_no_cache_within_the_linear_resolution() {
+    let mut counts = ApproximationCounts::default();
+    counts.record(chart(Some(LINEAR_RESOLUTION_MM)));
+    counts.record(ApproximationEvent::SurfaceCurve(FIT_TOLERANCE_MM));
+    counts.record(ApproximationEvent::Blend(FIT_TOLERANCE_MM));
+    counts.record(ApproximationEvent::TiltedCircleLine(LINEAR_RESOLUTION_MM));
+    counts.surface_curve(LINEAR_RESOLUTION_MM);
+    counts.blend(LINEAR_RESOLUTION_MM);
+    assert!(counts.take_notes().is_empty());
+}
+
+#[test]
+fn approximation_losses_count_a_cache_coarser_than_the_linear_resolution() {
+    let coarse = 2.0 * LINEAR_RESOLUTION_MM;
+    let mut counts = ApproximationCounts::default();
+    counts.record(chart(Some(coarse)));
+    counts.record(ApproximationEvent::Blend(coarse));
+    assert_eq!(
+        counts
+            .take_notes()
+            .into_iter()
+            .map(|note| note.message)
+            .collect::<Vec<_>>(),
+        [
+            format!(
+                "1 intersection chart curve(s) use approximate carriers; largest fit tolerance \
+                 {coarse} mm."
+            ),
+            format!("1 fitted blend surface(s) use approximate carriers; largest fit tolerance {coarse} mm."),
+        ]
+    );
+}
+
+#[test]
 fn a_chart_seam_crossing_charges_the_seam_crossing_assumption() {
     let mut counts = ApproximationCounts::default();
     counts.record(ApproximationEvent::ChartSeamCrossing);
@@ -452,14 +486,18 @@ fn rising_departure() -> f64 {
     f64::from(SIDE_PCURVE_STEPS - 1) / f64::from(SIDE_PCURVE_STEPS)
 }
 
-/// The note that states `count` departed support lanes, the largest of them
-/// `largest` mm from the model-space curve.
-fn departure_note(count: usize, largest: f64) -> String {
+/// The note that states `count` departed support lanes, `above_stated` of them
+/// above the fit tolerance their construction states and the rest above the
+/// linear resolution alone, the largest of them `largest` mm from the
+/// model-space curve.
+fn departure_note(count: usize, above_stated: usize, largest: f64) -> String {
+    let resolution_alone = count - above_stated;
     format!(
         "{count} intersection support pcurve(s) depart from the model-space curve between chart \
-         parameters by more than the fit tolerance their chart states, and not less than the \
-         {LINEAR_RESOLUTION_MM} mm linear resolution; largest sampled departure \
-         {largest} mm; the support surfaces and lanes are retained."
+         parameters above the bound they carry: {above_stated} above the fit tolerance that \
+         their construction states, {resolution_alone} above the {LINEAR_RESOLUTION_MM} mm linear \
+         resolution alone; largest sampled departure {largest} mm; the support surfaces and lanes \
+         are retained."
     )
 }
 
@@ -504,7 +542,7 @@ fn an_intersection_support_pcurve_measures_its_departure_from_the_chart() {
         ],
         Some(FIT_TOLERANCE_MM),
     );
-    assert_eq!(measured_messages(&model), [departure_note(1, 0.5)]);
+    assert_eq!(measured_messages(&model), [departure_note(1, 0, 0.5)]);
 }
 
 #[test]
@@ -526,7 +564,7 @@ fn a_support_lane_above_the_stated_tolerance_states_the_departure_of_the_curved_
     );
     assert_eq!(
         measured_messages(&model),
-        [departure_note(1, DOMED_DEPARTURE)]
+        [departure_note(1, 1, DOMED_DEPARTURE)]
     );
 }
 
@@ -535,7 +573,7 @@ fn a_chart_without_a_stated_tolerance_states_the_departure_against_the_linear_re
     let model = measured_model(domed_chart(0.5), one_measured_side(), None);
     assert_eq!(
         measured_messages(&model),
-        [departure_note(1, DOMED_DEPARTURE)]
+        [departure_note(1, 0, DOMED_DEPARTURE)]
     );
 }
 
@@ -560,7 +598,7 @@ fn a_refused_sample_keeps_the_departure_of_the_samples_that_evaluated() {
     );
     assert_eq!(
         measured_messages(&model),
-        [departure_note(1, rising_departure()), unresolved_note(1)]
+        [departure_note(1, 0, rising_departure()), unresolved_note(1)]
     );
 }
 
@@ -603,7 +641,7 @@ fn a_side_without_a_support_pcurve_adds_no_departure() {
     );
     assert_eq!(
         measured_messages(&model),
-        [departure_note(1, DOMED_DEPARTURE)]
+        [departure_note(1, 0, DOMED_DEPARTURE)]
     );
 }
 
@@ -619,7 +657,7 @@ fn two_curve_records_of_one_construction_count_their_lane_once() {
     model.curves.push(second);
     assert_eq!(
         measured_messages(&model),
-        [departure_note(1, DOMED_DEPARTURE)]
+        [departure_note(1, 1, DOMED_DEPARTURE)]
     );
 }
 
@@ -658,13 +696,15 @@ fn support_messages(model: &Topology) -> Vec<String> {
 }
 
 /// The note that states `count` curves whose chart stands `largest` mm from a
-/// support surface.
-fn support_note(count: usize, largest: f64) -> String {
+/// support surface, `above_stated` of them above the fit tolerance their
+/// construction states and the rest above the linear resolution alone.
+fn support_note(count: usize, above_stated: usize, largest: f64) -> String {
+    let resolution_alone = count - above_stated;
     format!(
         "{count} intersection chart curve(s) have sampled support projection distances above the \
-         fit tolerance their chart states, and not less than the {LINEAR_RESOLUTION_MM} mm \
-         linear resolution; largest sampled deviation {largest} mm; the stored support \
-         surfaces are retained."
+         bound they carry: {above_stated} above the fit tolerance that their construction states, \
+         {resolution_alone} above the {LINEAR_RESOLUTION_MM} mm linear resolution alone; largest \
+         sampled deviation {largest} mm; the stored support surfaces are retained."
     )
 }
 
@@ -682,7 +722,23 @@ fn a_support_surface_distance_inside_the_stated_tolerance_adds_no_note() {
 }
 
 #[test]
+fn a_support_surface_distance_over_a_stated_tolerance_states_it_as_the_bound() {
+    let model = measured_model(
+        levelled_chart(LEVELLED_HEIGHT),
+        one_surface_side(),
+        Some(LEVELLED_HEIGHT / 2.0),
+    );
+    assert_eq!(
+        support_messages(&model),
+        [support_note(1, 1, LEVELLED_HEIGHT)]
+    );
+}
+
+#[test]
 fn a_support_surface_distance_over_the_linear_resolution_states_the_deviation() {
     let model = measured_model(levelled_chart(LEVELLED_HEIGHT), one_surface_side(), None);
-    assert_eq!(support_messages(&model), [support_note(1, LEVELLED_HEIGHT)]);
+    assert_eq!(
+        support_messages(&model),
+        [support_note(1, 0, LEVELLED_HEIGHT)]
+    );
 }
