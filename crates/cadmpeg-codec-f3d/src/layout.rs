@@ -13617,7 +13617,7 @@ pub(crate) mod base_feature_visual_analyses {
 /// Spec §Records of a Base Feature design. Record length 21 B.
 ///
 /// ```text
-/// The fixed start of a unit-system record and of a unit entry; the LP-ASCII key follows at offset 21.
+/// The fixed start of a unit-system record and of a ModelingLength or ModelingMass entry; the LP-ASCII key follows at offset 21.
 /// ```
 pub(crate) mod unit_record_prefix {
     /// Offset of `zero` (`bytes[10]`). Spec §Records of a Base Feature design.

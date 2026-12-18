@@ -16213,7 +16213,7 @@ Record 45.
 
 Spec §Records of a Base Feature design · layout: byte offsets · size: 21 B
 
-The fixed start of a unit-system record and of a unit entry; the LP-ASCII key follows at offset 21.
+The fixed start of a unit-system record and of a ModelingLength or ModelingMass entry; the LP-ASCII key follows at offset 21.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
