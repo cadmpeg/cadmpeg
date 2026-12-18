@@ -15,6 +15,8 @@ use super::{id, Mapping};
 pub(super) struct OffsetPlane {
     pub(super) support: SketchFrame,
     pub(super) distance: Length,
+    /// The in-plane axis is taken from a sketch on the plane, not from the support.
+    pub(super) axis_assumed: bool,
 }
 
 /// The bodies a feature makes, by the identities of the stored states.
