@@ -82,6 +82,7 @@ pub(super) struct Out {
     /// their objects state.
     contradicted_axes: Vec<FeatureId>,
     placed_axes: Vec<FeatureId>,
+    unstated_axes: Vec<FeatureId>,
     /// The scales whose center word `0` is read as the centroid.
     centroid_centers: Vec<FeatureId>,
     /// The scales whose center word `1` is read as the model origin.
@@ -176,6 +177,13 @@ impl Out {
             notes.push(SldprtLossCode::DesignPatternSeedsPartlyNamed.note(format!(
                 "{feature}: a copy face names a producer that no single earlier history record \
                  carries; the roster omits that entry (DI-41)"
+            )));
+        }
+        for feature in &self.unstated_axes {
+            notes.push(SldprtLossCode::DesignPatternAxisFromCopies.note(format!(
+                "{feature}: the objects of the circular pattern state no axis; the axis runs \
+                 through the centre about which the copies in the stored solid stand, directed \
+                 so that a right-hand turn carries the seed towards its first copy"
             )));
         }
         for feature in &self.placed_axes {

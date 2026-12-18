@@ -9,7 +9,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, ShellId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Face;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 use crate::brep::attrib::NativeIdentity;
@@ -47,6 +47,8 @@ const MIN_PLANE_SINE: f64 = 1e-3;
 struct Groups<'a> {
     members: Vec<Vec<&'a FaceId>>,
     surface_of: HashMap<&'a FaceId, &'a SolvedSurfaceGeometry>,
+    /// The instance that the copy hop of each copy names.
+    instance_of: HashMap<&'a FaceId, u32>,
 }
 
 impl<'a> Groups<'a> {
@@ -73,11 +75,13 @@ impl<'a> Groups<'a> {
             .map(|face| (&face.id, &face.shell))
             .collect::<HashMap<_, _>>();
         let mut groups = HashMap::<(&[u32], &ShellId), Vec<&FaceId>>::new();
+        let mut instance_of = HashMap::new();
         for identity in wrapped {
             if let (Some(seed), Some(shell)) = (
                 copied(&identity.values, source),
                 shell_of.get(&identity.target),
             ) {
+                instance_of.insert(&identity.target, identity.values[HOP_HEAD]);
                 groups
                     .entry((seed, *shell))
                     .or_default()
@@ -106,6 +110,7 @@ impl<'a> Groups<'a> {
         Self {
             members,
             surface_of,
+            instance_of,
         }
     }
 }
@@ -192,6 +197,112 @@ pub(super) fn placed_axis(
         direction: axis.direction,
     };
     (!contradicted(&placed, source, wrapped, identities, faces, surfaces)).then_some(placed)
+}
+
+/// The axis about which the copies of the circular pattern whose source id
+/// is `source` stand, for a pattern whose objects state no axis. A group
+/// whose faces are cylinders, cones or tori with parallel axes places it
+/// where their axis points, seen along that direction, are at least three
+/// distinct points on one circle within the linear resolution: the axis runs
+/// along that direction through the circle's centre, directed so that a
+/// right-hand turn about it carries the seed face towards the copy of least
+/// instance. Groups that place the axis agree, and the copies hold it.
+pub(super) fn unstated_axis(
+    source: u32,
+    wrapped: &[NativeIdentity<FaceId>],
+    identities: &[NativeIdentity<FaceId>],
+    faces: &[Face],
+    surfaces: &[Surface],
+) -> Option<AxisValue> {
+    let groups = Groups::new(source, wrapped, identities, faces, surfaces);
+    let mut found: Option<(Point3, Vector3)> = None;
+    for members in &groups.members {
+        let Some(lines) = members
+            .iter()
+            .map(|face| axis_line(groups.surface_of.get(face)?))
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        let Some(&(start, along)) = lines.first() else {
+            continue;
+        };
+        if lines
+            .iter()
+            .any(|(_, axis)| axis.cross(along).norm() >= EPS_PARALLEL_SINE)
+        {
+            continue;
+        }
+        let points = lines.iter().map(|(point, _)| *point).collect::<Vec<_>>();
+        let Some(centre) = circle_centre(&points, start, along) else {
+            continue;
+        };
+        let Some(direction) = turn_sense(&groups, members, &lines, centre, along) else {
+            continue;
+        };
+        match found {
+            Some((point, earlier))
+                if earlier.dot(direction) < 1.0 - EPS_PARALLEL_SINE
+                    || point_distance(point, earlier, centre) > LINEAR_RESOLUTION_MM =>
+            {
+                return None;
+            }
+            Some(_) => {}
+            None => found = Some((centre, direction)),
+        }
+    }
+    let (point, direction) = found?;
+    let axis = AxisValue {
+        origin: FinitePoint3::new(point)?,
+        direction: UnitVector3::normalized(direction)?,
+    };
+    (!contradicted(&axis, source, wrapped, identities, faces, surfaces)).then_some(axis)
+}
+
+/// The axis point and unit axis direction of a cylinder, cone or torus.
+fn axis_line(surface: &SolvedSurfaceGeometry) -> Option<(Point3, Vector3)> {
+    match surface {
+        SolvedSurfaceGeometry::Cylinder(cylinder) => {
+            Some((cylinder.origin().get(), *cylinder.frame().axis().as_raw()))
+        }
+        SolvedSurfaceGeometry::Cone(cone) => {
+            Some((cone.origin().get(), *cone.frame().axis().as_raw()))
+        }
+        SolvedSurfaceGeometry::Torus(torus) => {
+            Some((torus.center().get(), *torus.frame().axis().as_raw()))
+        }
+        _ => None,
+    }
+}
+
+/// `along` or its opposite: the direction about which a right-hand turn
+/// carries the seed face of the group `members`, whose faces have the axis
+/// points `lines`, towards its copy of least instance about the line through
+/// `centre`. `None` where the group holds no seed face or no copy, or where
+/// the two lie opposite each other.
+fn turn_sense(
+    groups: &Groups<'_>,
+    members: &[&FaceId],
+    lines: &[(Point3, Vector3)],
+    centre: Point3,
+    along: Vector3,
+) -> Option<Vector3> {
+    let seed = members
+        .iter()
+        .position(|face| !groups.instance_of.contains_key(face))?;
+    let copy = members
+        .iter()
+        .enumerate()
+        .filter_map(|(at, face)| Some((*groups.instance_of.get(face)?, at)))
+        .min()
+        .map(|(_, at)| at)?;
+    let from = lines[seed].0.vector_from(centre);
+    let to = lines[copy].0.vector_from(centre);
+    let sine = from.cross(to).dot(along);
+    if sine.abs() <= LINEAR_RESOLUTION_MM * LINEAR_RESOLUTION_MM {
+        return None;
+    }
+    Some(if sine > 0.0 { along } else { along.scale(-1.0) })
 }
 
 /// The point that a turn about a line along the unit `direction` carries

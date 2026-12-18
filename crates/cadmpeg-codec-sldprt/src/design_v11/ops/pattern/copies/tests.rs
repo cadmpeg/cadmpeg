@@ -10,7 +10,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-use super::{contradicted, placed_axis};
+use super::{contradicted, placed_axis, unstated_axis};
 use crate::brep::attrib::NativeIdentity;
 
 /// The source id of the pattern.
@@ -85,6 +85,18 @@ impl Solid {
             &self.surfaces,
         )
         .map(|axis| axis.origin.get())
+    }
+
+    /// The axis that the copies state for a pattern whose objects state
+    /// none: its point nearest the origin and its direction.
+    fn state(&self) -> Option<(Point3, Vector3)> {
+        let (wrapped, native) = self.lists();
+        unstated_axis(PATTERN, &wrapped, &native, &self.faces, &self.surfaces).map(|axis| {
+            let point = axis.origin.get();
+            let direction = *axis.direction.as_raw();
+            let along = Vector3::new(point.x, point.y, point.z).dot(direction);
+            (point.translated(direction, -along), direction)
+        })
     }
 
     /// The wrapped lists, then the native lists.
@@ -257,4 +269,48 @@ fn centres_off_one_circle_place_no_axis() {
     solid.face(hole(2.0, -7.1), copy(52, 4));
     assert_eq!(solid.faces.len(), moved + 1);
     assert_eq!(solid.place([2.0, 3.005, 0.0]), None);
+}
+
+#[test]
+fn copies_state_the_axis_of_a_pattern_that_states_none() {
+    let (point, direction) = holes(52).state().expect("the four holes state the axis");
+    assert!(
+        point.distance(Point3::new(2.0, 3.0, 0.0)) <= 1e-9,
+        "{point:?}"
+    );
+    assert!((direction - Vector3::new(0.0, 0.0, 1.0)).norm() <= 1e-12);
+}
+
+#[test]
+fn the_first_copy_directs_the_stated_axis() {
+    let mut solid = Solid::default();
+    for instance in 0..4u32 {
+        let turn = -TAU * f64::from(instance) / 4.0;
+        let list = if instance == 0 {
+            SEED.to_vec()
+        } else {
+            copy(52, instance)
+        };
+        solid.face(hole(2.0 + 10.0 * turn.cos(), 3.0 + 10.0 * turn.sin()), list);
+    }
+    let (_, direction) = solid.state().expect("the four holes state the axis");
+    assert!((direction - Vector3::new(0.0, 0.0, -1.0)).norm() <= 1e-12);
+}
+
+#[test]
+fn copies_of_unparallel_axes_state_no_axis() {
+    let mut solid = holes(52);
+    solid.face(
+        SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(2.0, -7.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                1.0,
+            )
+            .unwrap(),
+        ),
+        copy(52, 4),
+    );
+    assert_eq!(solid.state(), None);
 }
