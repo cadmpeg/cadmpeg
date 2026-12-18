@@ -234,6 +234,14 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save offset, angled, coincident and tangent planes, with a second unchanged save of each baseline. Change one parent or one construction parameter per save. Change each parent in turn. Reopen and rebuild each variant. Compare the selector, parent identifiers and resolved placement to establish the parent constraint and its response to edits.
 
+### DR-3808. Construction offset direction and face membership
+
+**Question.** Which fields select offset direction, face membership and output closure?
+
+**Known.** Section 12.1 states the counted offset function and its source, topology proxy and distance slots. The reader checks operand classes. It assumes a copy offset along surface normals and charges `feature.construction-offset-assumed`.
+
+**Need.** Save a base part with one construction offset and an unchanged second save. Save one variant per change: reverse direction, select a different face, change distance, enable closure, and use a construction surface as the source. Reopen and rebuild each variant. Compare the function slots and proxy payloads.
+
 ### DR-3809. Revolve sense for a profile across the axis
 
 **Question.** Which operand selects rotation direction when the profile has points on both sides of the axis?

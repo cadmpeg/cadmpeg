@@ -14,6 +14,7 @@ mod assembly;
 mod brep;
 mod chart;
 mod construction;
+mod construction_features;
 mod container;
 mod decode;
 mod dialect;
