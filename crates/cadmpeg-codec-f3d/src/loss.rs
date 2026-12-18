@@ -172,6 +172,7 @@ pub(crate) enum F3dLossCode {
     /// A Coil's Boolean target group whose member count is not one is read as one body selection.
     CoilTargetMembersAssumed,
     CoilShortControlsAssumed,
+    CoilSupportSelectionAssumed,
     /// Design configuration JSON members have no assigned neutral semantics.
     ConfigurationMemberUnassigned,
     /// Design configuration rules have no unambiguous activation target.
@@ -349,6 +350,12 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeLimitFaceUnresolved,
     /// A Shell removed-face pick names no unique face of its input state.
     FeatureShellRemovedFaceUnresolved,
+    /// A datum element input names no unique entity of its entering state.
+    FeatureDatumElementUnresolved,
+    /// A datum reference selects the sole entity of its decoded topology recipe.
+    FeatureDatumRecipeAssumed,
+    /// A simple datum face recipe selects its sole referenced candidate.
+    FeatureDatumReferencedFaceAssumed,
     /// Ordering one owner scope's Design parameters exceeded its local work cap.
     ParameterOrderBudgetExceeded,
     /// An ASM history span stays opaque because record framing failed.
@@ -628,6 +635,8 @@ pub(crate) enum F3dLossCode {
     HistoryTimelineGroupUnread,
     /// A timeline group that no timeline item names is stated as a folder nested in the folder of the group that contains its members.
     HistoryTimelineGroupNestingAssumed,
+    /// A new-component creation step stores a flag byte that this reader does not interpret; the occurrence its carrier reference names is the component's occurrence.
+    HistoryNewComponentStepFlagAssumed,
     /// The stored state after a timeline item has no evaluation.
     HistoryStateUnread,
     /// The stored states after the items of a timeline have no evaluations.
@@ -1359,6 +1368,9 @@ pub(crate) enum F3dLossCode {
     KernelHeaderMetadataUnresolved,
     /// A bounded descriptive manifest payload is unreadable.
     ManifestMetadataUnresolved,
+    /// A listed asset base resolves to its plain and its `[Active]` archive
+    /// folder; the folder that holds `Manifest.dat` is the asset folder.
+    ManifestAssetFolderInferred,
     /// A Design `BulkStream` stores a record run after its last indexed
     /// record; the run is not decoded and its bytes are retained natively.
     UnindexedRecordsRetained,
@@ -1502,6 +1514,7 @@ impl F3dLossCode {
             Self::ChamferParameterUnitAssumed => "feature.chamfer-parameter-unit-assumed",
             Self::CoilTargetMembersAssumed => "feature.coil-target-members-assumed",
             Self::CoilShortControlsAssumed => "feature.coil-short-controls-assumed",
+            Self::CoilSupportSelectionAssumed => "feature.coil-support-selection-assumed",
             Self::ConfigurationMemberUnassigned => "configuration.member-unassigned",
             Self::ConfigurationRuleUnbound => "configuration.rule-unbound",
             Self::ConfigurationActiveRowUnbound => "configuration.active-row-unbound",
@@ -1604,6 +1617,9 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeLimitFaceUnresolved => "feature.extrude-limit-face-unresolved",
             Self::FeatureShellRemovedFaceUnresolved => "feature.shell-removed-face-unresolved",
+            Self::FeatureDatumElementUnresolved => "feature.datum-element-unresolved",
+            Self::FeatureDatumRecipeAssumed => "feature.datum-recipe-assumed",
+            Self::FeatureDatumReferencedFaceAssumed => "feature.datum-referenced-face-assumed",
             Self::FaceRecipeMatchWorkExceeded => "feature.face-recipe-work-exceeded",
             Self::ParameterOrderBudgetExceeded => "parameter.order-budget-exceeded",
             Self::HistoryRecordFramingFailed => "history.record-framing-failed",
@@ -1801,6 +1817,7 @@ impl F3dLossCode {
             Self::HistoryRollbackBoundUnread => "history.rollback-bound-unread",
             Self::HistoryTimelineGroupUnread => "history.timeline-group-unread",
             Self::HistoryTimelineGroupNestingAssumed => "history.timeline-group-nesting-assumed",
+            Self::HistoryNewComponentStepFlagAssumed => "history.new-component-step-flag-assumed",
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStatesUnread => "history.states-unread",
             Self::HistoryStateBodyOmitted => "history.state-body-omitted",
@@ -2321,6 +2338,7 @@ impl F3dLossCode {
             Self::KernelHeaderToleranceUnresolved => "brep.header-tolerance-unresolved",
             Self::KernelHeaderMetadataUnresolved => "brep.header-metadata-unresolved",
             Self::ManifestMetadataUnresolved => "source.manifest-metadata-unresolved",
+            Self::ManifestAssetFolderInferred => "source.manifest-asset-folder-inferred",
             Self::UnindexedRecordsRetained => "source.unindexed-records-retained",
             Self::DesignIntentUndecoded => "design.intent-undecoded",
             Self::DesignIntentUnreadable => "design.intent-unreadable",
@@ -2384,6 +2402,9 @@ impl F3dLossCode {
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
             | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
+            | Self::FeatureDatumReferencedFaceAssumed
+            | Self::FeatureDatumRecipeAssumed
+            | Self::FeatureDatumElementUnresolved
             | Self::FeatureShellRemovedFaceUnresolved
             | Self::FeatureFaceRecipePriorFeatureAssumed
             | Self::UnfoldSettingsRuleReferenceAssumed => Severity::Warning,
@@ -2496,6 +2517,7 @@ impl F3dLossCode {
             | Self::ChamferParameterUnitAssumed
             | Self::CoilTargetMembersAssumed
             | Self::CoilShortControlsAssumed
+            | Self::CoilSupportSelectionAssumed
             | Self::ConfigurationMemberUnassigned
             | Self::ConfigurationRuleUnbound
             | Self::ConfigurationActiveRowUnbound
@@ -2683,6 +2705,7 @@ impl F3dLossCode {
             | Self::HistoryRollbackBoundUnread
             | Self::HistoryTimelineGroupUnread
             | Self::HistoryTimelineGroupNestingAssumed
+            | Self::HistoryNewComponentStepFlagAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
@@ -2986,6 +3009,7 @@ impl F3dLossCode {
             | Self::KernelHeaderToleranceUnresolved
             | Self::KernelHeaderMetadataUnresolved
             | Self::ManifestMetadataUnresolved
+            | Self::ManifestAssetFolderInferred
             | Self::UnindexedRecordsRetained
             | Self::BodyDisplayNameAmbiguous
             | Self::WorkPlaneDisplayNameAmbiguous
@@ -3111,6 +3135,7 @@ impl F3dLossCode {
             | Self::ChamferParameterUnitAssumed
             | Self::CoilTargetMembersAssumed
             | Self::CoilShortControlsAssumed
+            | Self::CoilSupportSelectionAssumed
             | Self::OperationPoseApplied
             | Self::OperationPosePathOrdinalAssumed
             | Self::OperationPoseVersionAssumed
@@ -3185,6 +3210,9 @@ impl F3dLossCode {
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
             | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
+            | Self::FeatureDatumReferencedFaceAssumed
+            | Self::FeatureDatumRecipeAssumed
+            | Self::FeatureDatumElementUnresolved
             | Self::FeatureShellRemovedFaceUnresolved
             | Self::FeatureFaceRecipePriorFeatureAssumed
             | Self::ParameterOrderBudgetExceeded
@@ -3308,6 +3336,7 @@ impl F3dLossCode {
             | Self::HistoryRollbackBoundUnread
             | Self::HistoryTimelineGroupUnread
             | Self::HistoryTimelineGroupNestingAssumed
+            | Self::HistoryNewComponentStepFlagAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
@@ -3686,6 +3715,7 @@ impl F3dLossCode {
             Self::KernelHeaderToleranceUnresolved => LossTaxonomy::GeometryNotTransferred,
             Self::KernelHeaderMetadataUnresolved => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::ManifestMetadataUnresolved => LossTaxonomy::NoncanonicalSourceSyntax,
+            Self::ManifestAssetFolderInferred => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::UnindexedRecordsRetained => LossTaxonomy::RecordNotTyped,
         }
     }
@@ -3867,6 +3897,7 @@ mod tests {
                 "feature.chamfer-parameter-unit-assumed",
                 "feature.coil-target-members-assumed",
                 "feature.coil-short-controls-assumed",
+                "feature.coil-support-selection-assumed",
                 "configuration.member-unassigned",
                 "configuration.rule-unbound",
                 "configuration.active-row-unbound",
@@ -3945,6 +3976,9 @@ mod tests {
                 "feature.extrude-face-recipe-every-name-assumed",
                 "feature.extrude-limit-face-unresolved",
                 "feature.shell-removed-face-unresolved",
+                "feature.datum-element-unresolved",
+                "feature.datum-recipe-assumed",
+                "feature.datum-referenced-face-assumed",
                 "parameter.order-budget-exceeded",
                 "history.record-framing-failed",
                 "design.body-binding-unresolved",
@@ -4082,6 +4116,7 @@ mod tests {
                 "history.rollback-bound-unread",
                 "history.timeline-group-unread",
                 "history.timeline-group-nesting-assumed",
+                "history.new-component-step-flag-assumed",
                 "history.state-unread",
                 "history.states-unread",
                 "history.state-body-omitted",
@@ -4439,6 +4474,7 @@ mod tests {
                 "brep.header-tolerance-unresolved",
                 "brep.header-metadata-unresolved",
                 "source.manifest-metadata-unresolved",
+                "source.manifest-asset-folder-inferred",
                 "source.unindexed-records-retained",
                 "design.intent-undecoded",
                 "design.intent-unreadable",

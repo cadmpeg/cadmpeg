@@ -562,6 +562,15 @@ store tap drill diameter, major diameter, and tapped depth. The
 `standardTappedOrClearance` or `isoHoleTableEx` parameter carries the resolved
 table entry.
 
+A hole can carry more than one lookup row whose id starts with `standard`, for
+example `standardTappedOrClearance` and `standardBlindInLast`. The reader resolves
+the hole from `standardTappedOrClearance` when it holds a value, and otherwise from
+the first other such row. The reader builds no hole table. It keeps the standard,
+size, and pitch as native text and takes diameters and depths from the stated
+dimension rows. Another lookup row whose standard, size, type, or pitch differs from
+the row in use charges `record.malformed`. A missing dimension row that the hole
+needs leaves the operation unresolved with `history.not-supported`.
+
 A V3 marker with V2 rows uses the V2 dimensions. A V3 dimension row leaves the
 operation unresolved with `hole.version-unsupported`.
 
