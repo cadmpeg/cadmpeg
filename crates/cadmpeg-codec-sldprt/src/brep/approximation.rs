@@ -2,7 +2,6 @@
 
 use cadmpeg_ir::report::loss::LossNote;
 
-use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use cadmpeg_parasolid::xt::emitted::project::ApproximationEvent;
 use cadmpeg_parasolid::xt::emitted::replay_solves::{ReplaySolves, SupportStamp};
 
@@ -13,6 +12,19 @@ const SUPPORT_PROJECTION_WORK: usize = 1_000_000;
 /// Steps across a support pcurve's parameter domain. The measurement samples
 /// the 31 interior parameters between the domain ends.
 const SIDE_PCURVE_STEPS: u32 = 32;
+
+/// The sampled departure, in mm, above which the decoder states that a stored
+/// support representation departs from the model-space curve.
+const SAMPLED_DEVIATION_MM: f64 = 1.0e-4;
+
+/// The departure above which the decoder states a sampled support distance:
+/// the fit tolerance the construction states, and not less than
+/// [`SAMPLED_DEVIATION_MM`].
+fn sampled_threshold(stated: Option<f64>) -> f64 {
+    stated.map_or(SAMPLED_DEVIATION_MM, |stated| {
+        stated.max(SAMPLED_DEVIATION_MM)
+    })
+}
 
 #[derive(Default)]
 struct SupportDeviation {
@@ -68,6 +80,7 @@ impl ApproximationCounts {
                 &'a cadmpeg_ir::geometry::SurfaceGeometry,
                 Option<SupportStamp>,
             )>; 2],
+            f64,
         );
 
         let procedural_curves: HashMap<_, _, FastBuildHasher> =
@@ -93,6 +106,12 @@ impl ApproximationCounts {
                 continue;
             };
             let curve_stamp = solves.and_then(|solves| solves.support_curve_stamp(&curve.geometry));
+            let threshold = sampled_threshold(
+                procedural
+                    .definition()
+                    .stated_cache_fit_tolerance()
+                    .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+            );
             let [first, second] = context.sides();
             let sides = [first, second].map(|side| {
                 side.surface.as_ref().and_then(|id| {
@@ -105,12 +124,12 @@ impl ApproximationCounts {
                     Some((&surface.geometry, stamp))
                 })
             });
-            checks.push((&curve.geometry, curve_stamp, sides));
+            checks.push((&curve.geometry, curve_stamp, sides, threshold));
         }
         if checks.is_empty() {
             return Ok(());
         }
-        let check_one = |(curve, curve_stamp, sides): SupportCheck<'_>| {
+        let check_one = |(curve, curve_stamp, sides, threshold): SupportCheck<'_>| {
             let mut maximum: f64 = 0.0;
             let mut complete = true;
             for (surface, surface_stamp) in sides.into_iter().flatten() {
@@ -127,7 +146,7 @@ impl ApproximationCounts {
                 maximum = maximum.max(side_max);
                 complete &= side_complete;
             }
-            Ok::<_, cadmpeg_core::decode::ResourceLimit>((maximum, complete))
+            Ok::<_, cadmpeg_core::decode::ResourceLimit>((maximum, complete, threshold))
         };
         let requested = cadmpeg_core::parallelism().min(checks.len());
         let permit = solves.map(|solves| solves.fit_workers(requested));
@@ -150,8 +169,8 @@ impl ApproximationCounts {
         );
         drop(permit);
         for outcome in ordered.serial.into_iter().chain(ordered.parallel) {
-            let (maximum, complete) = outcome?;
-            if maximum > 1.0e-4 {
+            let (maximum, complete, threshold) = outcome?;
+            if maximum > threshold {
                 self.support_deviation.add(maximum);
             }
             if !complete {
@@ -171,9 +190,10 @@ impl ApproximationCounts {
     /// model-space chord and not to the curve between the chord's ends.
     ///
     /// Each lane is one support side of one construction, measured over every
-    /// curve record of that construction. Its departure is compared against the
-    /// fit tolerance the construction states, or against the linear resolution
-    /// when it states none.
+    /// curve record of that construction. Its departure is compared against
+    /// [`sampled_threshold`]. One pass runs its measurements on one schedule,
+    /// repeats an exact one from the site's solve memo, and charges one work
+    /// budget.
     ///
     /// # Errors
     ///
@@ -181,12 +201,22 @@ impl ApproximationCounts {
     pub(super) fn intersection_side_pcurves(
         &mut self,
         model: &cadmpeg_ir::document::Topology,
+        solves: Option<&ReplaySolves>,
     ) -> Result<(), cadmpeg_core::CodecError> {
         use std::collections::HashMap;
+        use std::sync::Arc;
 
-        use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-        use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+        use cadmpeg_core::decode::{AtomicWorkPool, WorkBudget};
+        use cadmpeg_core::parallelism::Schedule;
+        use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide;
+        use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+        use cadmpeg_ir::geometry::procedural_curves::{
+            DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
+        };
+        use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
         use cadmpeg_ir::index::FastBuildHasher;
+        use cadmpeg_ir::topology::ParameterInterval;
+        use cadmpeg_parasolid::xt::emitted::replay_solves::FitWorkers;
 
         /// The measurement of one support lane, over the curve records of its
         /// construction.
@@ -195,6 +225,21 @@ impl ApproximationCounts {
             largest: f64,
             exceeds: bool,
             unresolved: bool,
+        }
+
+        /// One curve record measured against one support pcurve of its
+        /// construction.
+        struct Check<'a> {
+            construction: &'a str,
+            side: usize,
+            chart: &'a NurbsCurve,
+            pcurve: &'a SupportPcurve,
+            support: &'a IntcurveSupportSide,
+            surface: &'a SurfaceGeometry,
+            solved: ParameterInterval,
+            /// The exact stamps of the chart, the surface, and the pcurve.
+            stamps: [Option<SupportStamp>; 3],
+            threshold: f64,
         }
 
         let procedural_curves: HashMap<_, _, FastBuildHasher> = model
@@ -207,7 +252,9 @@ impl ApproximationCounts {
             .iter()
             .map(|surface| (&surface.id, surface))
             .collect();
-        let mut lanes: HashMap<(&str, usize), Lane, FastBuildHasher> = HashMap::default();
+        let mut surface_stamps: HashMap<_, Option<SupportStamp>, FastBuildHasher> =
+            HashMap::default();
+        let mut checks = Vec::new();
         for curve in &model.curves {
             let CurveGeometry::Procedural {
                 construction,
@@ -223,29 +270,96 @@ impl ApproximationCounts {
             else {
                 continue;
             };
-            let tolerance = procedural.definition().stated_cache_fit_tolerance().map_or(
-                LINEAR_RESOLUTION_MM,
-                cadmpeg_ir::geometry::legacy_cache::FitTolerance::get,
+            let threshold = sampled_threshold(
+                procedural
+                    .definition()
+                    .stated_cache_fit_tolerance()
+                    .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
             );
-            for (index, side) in context.sides().iter().enumerate() {
-                let Some(pcurve) = side.pcurve.as_ref() else {
+            let chart_stamp = solves.and_then(|solves| solves.support_curve_stamp(&curve.geometry));
+            let solved = context.parameter_range();
+            for (side, support) in context.sides().iter().enumerate() {
+                let Some(pcurve) = support.pcurve.as_ref() else {
                     continue;
                 };
-                let Some(surface) = side
-                    .surface
-                    .as_ref()
-                    .and_then(|id| surfaces.get(id))
-                    .map(|surface| &surface.geometry)
-                else {
+                let Some(surface) = support.surface.as_ref().and_then(|id| surfaces.get(id)) else {
                     continue;
                 };
-                let measured =
-                    side_pcurve_departure(chart, pcurve, side, surface, context.parameter_range())?;
-                let lane = lanes.entry((construction.as_str(), index)).or_default();
-                lane.largest = lane.largest.max(measured.maximum);
-                lane.exceeds |= measured.maximum > tolerance;
-                lane.unresolved |= !measured.complete;
+                let surface_stamp = solves.and_then(|solves| {
+                    *surface_stamps
+                        .entry(&surface.id)
+                        .or_insert_with(|| solves.support_surface_stamp(&surface.geometry))
+                });
+                let pcurve_stamp = solves.and_then(|solves| {
+                    solves.support_pcurve_stamp(
+                        &pcurve.geometry,
+                        solved.endpoints(),
+                        support
+                            .pcurve_parameter_range()
+                            .map(DirectedParameterRange::endpoints),
+                    )
+                });
+                checks.push(Check {
+                    construction: construction.as_str(),
+                    side,
+                    chart,
+                    pcurve,
+                    support,
+                    surface: &surface.geometry,
+                    solved,
+                    stamps: [chart_stamp, surface_stamp, pcurve_stamp],
+                    threshold,
+                });
             }
+        }
+        if checks.is_empty() {
+            return Ok(());
+        }
+        let requested = cadmpeg_core::parallelism().min(checks.len());
+        let permit = solves.map(|solves| solves.fit_workers(requested));
+        let workers = permit.as_ref().map_or(requested, FitWorkers::count).max(1);
+        let pool = Arc::new(AtomicWorkPool::new(SUPPORT_PROJECTION_WORK, workers));
+        let check_one = |check: &Check<'_>| {
+            let budget = WorkBudget::drawing_from(&pool, SUPPORT_PROJECTION_WORK);
+            let run = || {
+                side_pcurve_departure(
+                    check.chart,
+                    check.pcurve,
+                    check.support,
+                    check.surface,
+                    check.solved,
+                    &budget,
+                )
+                .map(|measured| (measured.maximum, measured.complete))
+            };
+            let [chart, surface, pcurve] = check.stamps;
+            let measured = match solves {
+                Some(solves) => solves.support_side_departure(chart, surface, pcurve, run)?,
+                None => run()?,
+            };
+            Ok::<_, cadmpeg_core::decode::ResourceLimit>(measured)
+        };
+        let ordered = Schedule {
+            workers,
+            ..Schedule::default()
+        }
+        .ordered(
+            checks.len(),
+            |index| check_one(&checks[index]),
+            || Some(()),
+            |(), index| check_one(&checks[index]),
+        );
+        drop(permit);
+        let mut lanes: HashMap<(&str, usize), Lane, FastBuildHasher> = HashMap::default();
+        for (check, outcome) in checks
+            .iter()
+            .zip(ordered.serial.into_iter().chain(ordered.parallel))
+        {
+            let (maximum, complete) = outcome?;
+            let lane = lanes.entry((check.construction, check.side)).or_default();
+            lane.largest = lane.largest.max(maximum);
+            lane.exceeds |= maximum > check.threshold;
+            lane.unresolved |= !complete;
         }
         for lane in lanes.values() {
             if lane.exceeds {
@@ -433,14 +547,14 @@ impl ApproximationCounts {
         }
         if counts.support_deviation.count > 0 {
             notes.push(SldprtLossCode::GeometryCarrierApproximated.note(format!(
-                "{} intersection chart curve(s) have sampled support projection distances above 0.0001 mm; largest sampled deviation {} mm; the stored support surfaces are retained.",
-                counts.support_deviation.count, counts.support_deviation.largest,
+                "{} intersection chart curve(s) have sampled support projection distances above the fit tolerance their chart states, and above the {} mm sampled-deviation threshold; largest sampled deviation {} mm; the stored support surfaces are retained.",
+                counts.support_deviation.count, SAMPLED_DEVIATION_MM, counts.support_deviation.largest,
             )));
         }
         if counts.side_pcurve.count > 0 {
             notes.push(SldprtLossCode::GeometryCarrierApproximated.note(format!(
-                "{} intersection support pcurve(s) depart from the model-space curve between chart parameters by more than the fit tolerance their chart states, or the {} mm linear resolution where it states none; largest sampled departure {} mm; the support surfaces and lanes are retained.",
-                counts.side_pcurve.count, LINEAR_RESOLUTION_MM, counts.side_pcurve.largest,
+                "{} intersection support pcurve(s) depart from the model-space curve between chart parameters by more than the fit tolerance their chart states, and above the {} mm sampled-deviation threshold; largest sampled departure {} mm; the support surfaces and lanes are retained.",
+                counts.side_pcurve.count, SAMPLED_DEVIATION_MM, counts.side_pcurve.largest,
             )));
         }
         if counts.side_pcurve_unresolved > 0 {
@@ -478,6 +592,7 @@ fn side_pcurve_departure(
     side: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide,
     surface: &cadmpeg_ir::geometry::SurfaceGeometry,
     solved: cadmpeg_ir::topology::ParameterInterval,
+    budget: &cadmpeg_core::decode::WorkBudget,
 ) -> Result<SupportDeviation, cadmpeg_core::decode::ResourceLimit> {
     use cadmpeg_ir::eval::{self, admission::EvaluationAdmission, EvaluationFailure};
     use cadmpeg_ir::math::{Point2, Point3};
@@ -490,7 +605,6 @@ fn side_pcurve_departure(
         return Ok(SupportDeviation::default());
     };
     let [low, high] = domain.endpoints();
-    let budget = cadmpeg_core::decode::WorkBudget::new(SUPPORT_PROJECTION_WORK);
     // A parameter-space query reaches a surface parameter, not a point.
     let without_point = |failure: EvaluationFailure<Point2>| match failure {
         EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_) => EvaluationFailure::NoValue,
@@ -498,7 +612,7 @@ fn side_pcurve_departure(
         EvaluationFailure::ResourceLimit(limit) => EvaluationFailure::ResourceLimit(limit),
     };
     let result: Result<(), EvaluationFailure<Point3>> = EvaluationAdmission::Standard
-        .within_work_slice(&budget, |admission| {
+        .within_work_slice(budget, |admission| {
             let distance_at = |parameter: f64| -> Result<f64, EvaluationFailure<Point3>> {
                 let Some(pcurve_parameter) = side.pcurve_parameter(solved, parameter) else {
                     return Err(EvaluationFailure::NoValue);

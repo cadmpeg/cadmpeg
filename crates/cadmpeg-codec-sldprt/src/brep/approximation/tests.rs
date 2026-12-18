@@ -446,6 +446,30 @@ fn domed_chart(height: f64) -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
 /// from a lane that spans that chord: the sampled maximum at parameter `0.5`.
 const DOMED_DEPARTURE: f64 = 0.25;
 
+/// The departure of the rising lane at its last interior sample.
+fn rising_departure() -> f64 {
+    f64::from(SIDE_PCURVE_STEPS - 1) / f64::from(SIDE_PCURVE_STEPS)
+}
+
+/// The note that states `count` departed support lanes, the largest of them
+/// `largest` mm from the model-space curve.
+fn departure_note(count: usize, largest: f64) -> String {
+    format!(
+        "{count} intersection support pcurve(s) depart from the model-space curve between chart \
+         parameters by more than the fit tolerance their chart states, and above the \
+         {SAMPLED_DEVIATION_MM} mm sampled-deviation threshold; largest sampled departure \
+         {largest} mm; the support surfaces and lanes are retained."
+    )
+}
+
+/// The note that states `count` support lanes whose sampling is incomplete.
+fn unresolved_note(count: usize) -> String {
+    format!(
+        "{count} intersection support pcurve(s) have unresolved samples; their complete departure \
+         from the model-space curve is not measured."
+    )
+}
+
 fn one_measured_side() -> [(Option<SurfaceId>, Option<SupportPcurve>); 2] {
     [
         (
@@ -458,7 +482,7 @@ fn one_measured_side() -> [(Option<SurfaceId>, Option<SupportPcurve>); 2] {
 
 fn measured_messages(model: &Topology) -> Vec<String> {
     let mut counts = ApproximationCounts::default();
-    counts.intersection_side_pcurves(model).unwrap();
+    counts.intersection_side_pcurves(model, None).unwrap();
     counts
         .take_notes()
         .into_iter()
@@ -479,15 +503,7 @@ fn an_intersection_support_pcurve_measures_its_departure_from_the_chart() {
         ],
         Some(FIT_TOLERANCE_MM),
     );
-    assert_eq!(
-        measured_messages(&model),
-        [
-            "1 intersection support pcurve(s) depart from the model-space curve between chart \
-         parameters by more than the fit tolerance their chart states, or the 0.00001 mm \
-         linear resolution where it states none; largest sampled departure 0.5 mm; the \
-         support surfaces and lanes are retained."
-        ]
-    );
+    assert_eq!(measured_messages(&model), [departure_note(1, 0.5)]);
 }
 
 #[test]
@@ -509,27 +525,23 @@ fn a_support_lane_above_the_stated_tolerance_states_the_departure_of_the_curved_
     );
     assert_eq!(
         measured_messages(&model),
-        [
-            "1 intersection support pcurve(s) depart from the model-space curve between chart \
-         parameters by more than the fit tolerance their chart states, or the 0.00001 mm \
-         linear resolution where it states none; largest sampled departure 0.25 mm; the \
-         support surfaces and lanes are retained."
-        ]
+        [departure_note(1, DOMED_DEPARTURE)]
     );
 }
 
 #[test]
-fn a_chart_without_a_stated_tolerance_states_the_departure_against_the_linear_resolution() {
+fn a_chart_without_a_stated_tolerance_states_the_departure_against_the_sampled_threshold() {
     let model = measured_model(domed_chart(0.5), one_measured_side(), None);
     assert_eq!(
         measured_messages(&model),
-        [
-            "1 intersection support pcurve(s) depart from the model-space curve between chart \
-         parameters by more than the fit tolerance their chart states, or the 0.00001 mm \
-         linear resolution where it states none; largest sampled departure 0.25 mm; the \
-         support surfaces and lanes are retained."
-        ]
+        [departure_note(1, DOMED_DEPARTURE)]
     );
+}
+
+#[test]
+fn a_departure_under_the_sampled_threshold_adds_no_note_without_a_stated_tolerance() {
+    let model = measured_model(domed_chart(SAMPLED_DEVIATION_MM), one_measured_side(), None);
+    assert!(measured_messages(&model).is_empty());
 }
 
 #[test]
@@ -547,14 +559,7 @@ fn a_refused_sample_keeps_the_departure_of_the_samples_that_evaluated() {
     );
     assert_eq!(
         measured_messages(&model),
-        [
-            "1 intersection support pcurve(s) depart from the model-space curve between chart \
-         parameters by more than the fit tolerance their chart states, or the 0.00001 mm \
-         linear resolution where it states none; largest sampled departure 0.96875 mm; the \
-         support surfaces and lanes are retained.",
-            "1 intersection support pcurve(s) have unresolved samples; their complete departure \
-         from the model-space curve is not measured.",
-        ]
+        [departure_note(1, rising_departure()), unresolved_note(1)]
     );
 }
 
@@ -579,13 +584,7 @@ fn a_side_whose_support_surface_has_no_value_keeps_its_lane_unresolved() {
         },
         source_object: None,
     });
-    assert_eq!(
-        measured_messages(&model),
-        [
-            "1 intersection support pcurve(s) have unresolved samples; their complete departure \
-         from the model-space curve is not measured."
-        ]
-    );
+    assert_eq!(measured_messages(&model), [unresolved_note(1)]);
 }
 
 #[test]
@@ -603,12 +602,7 @@ fn a_side_without_a_support_pcurve_adds_no_departure() {
     );
     assert_eq!(
         measured_messages(&model),
-        [
-            "1 intersection support pcurve(s) depart from the model-space curve between chart \
-         parameters by more than the fit tolerance their chart states, or the 0.00001 mm \
-         linear resolution where it states none; largest sampled departure 0.25 mm; the \
-         support surfaces and lanes are retained."
-        ]
+        [departure_note(1, DOMED_DEPARTURE)]
     );
 }
 
@@ -624,11 +618,70 @@ fn two_curve_records_of_one_construction_count_their_lane_once() {
     model.curves.push(second);
     assert_eq!(
         measured_messages(&model),
-        [
-            "1 intersection support pcurve(s) depart from the model-space curve between chart \
-         parameters by more than the fit tolerance their chart states, or the 0.00001 mm \
-         linear resolution where it states none; largest sampled departure 0.25 mm; the \
-         support surfaces and lanes are retained."
-        ]
+        [departure_note(1, DOMED_DEPARTURE)]
     );
+}
+
+/// A chart of one line at `height` above the plane supports, over `[0, 1]`.
+fn levelled_chart(height: f64) -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
+    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+    NurbsCurve::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        NurbsPoles3::Polynomial {
+            points: vec![Point3::new(0.0, 0.0, height), Point3::new(1.0, 0.0, height)],
+        },
+        false,
+    )
+    .unwrap()
+}
+
+/// One support surface and no support pcurve, so that only the sampled
+/// support-surface distance of its curve is measured.
+fn one_surface_side() -> [(Option<SurfaceId>, Option<SupportPcurve>); 2] {
+    [
+        (Some(SurfaceId::mint(PLANE_SUPPORTS[0]).unwrap()), None),
+        (None, None),
+    ]
+}
+
+/// The support-surface distances the model states.
+fn support_messages(model: &Topology) -> Vec<String> {
+    let mut counts = ApproximationCounts::default();
+    counts.intersection_supports(model, None).unwrap();
+    counts
+        .take_notes()
+        .into_iter()
+        .map(|note| note.message)
+        .collect::<Vec<_>>()
+}
+
+/// The note that states `count` curves whose chart stands `largest` mm from a
+/// support surface.
+fn support_note(count: usize, largest: f64) -> String {
+    format!(
+        "{count} intersection chart curve(s) have sampled support projection distances above the \
+         fit tolerance their chart states, and above the {SAMPLED_DEVIATION_MM} mm \
+         sampled-deviation threshold; largest sampled deviation {largest} mm; the stored support \
+         surfaces are retained."
+    )
+}
+
+/// The height of a chart above the plane supports that the tests measure.
+const LEVELLED_HEIGHT: f64 = 0.25;
+
+#[test]
+fn a_support_surface_distance_inside_the_stated_tolerance_adds_no_note() {
+    let model = measured_model(
+        levelled_chart(LEVELLED_HEIGHT),
+        one_surface_side(),
+        Some(2.0 * LEVELLED_HEIGHT),
+    );
+    assert!(support_messages(&model).is_empty());
+}
+
+#[test]
+fn a_support_surface_distance_over_the_sampled_threshold_states_the_deviation() {
+    let model = measured_model(levelled_chart(LEVELLED_HEIGHT), one_surface_side(), None);
+    assert_eq!(support_messages(&model), [support_note(1, LEVELLED_HEIGHT)]);
 }
