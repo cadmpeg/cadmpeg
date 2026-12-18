@@ -267,6 +267,115 @@ fn subtype_e_uses_shared_canal_and_unknown_subtype_is_refused() {
 }
 
 #[test]
+fn subtype_e_rolls_on_the_zero_radius_canal_of_an_edge() {
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+    let mut builder = XtNodes::new();
+    builder
+        .plane(20, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+        .plane(21, [0.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0])
+        .line(24, [0.0; 3], [1.0, 0.0, 0.0])
+        .blend_surface(25, [20, 21], 24, 0.0)
+        .plane(26, [0.0, 1.5, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0])
+        .line(22, [0.0, 0.5, 0.75_f64.sqrt()], [1.0, 0.0, 0.0])
+        .blend_surface(23, [26, 25], 22, 1.0);
+    let mut bytes = carrier_partition(builder.stream_body());
+    let field = {
+        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+        let blend = records.nodes().find(|node| node.index() == 23).unwrap();
+        blend.field_range("blend_type").unwrap()
+    };
+    bytes[field.start] = b'E';
+    let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    assert!(super::construction_surface(
+        &ctx,
+        CarrierSource {
+            nodes: &nodes,
+            stream: 0,
+        },
+        &mut ir,
+        &mut Emitted::default(),
+        23,
+        0,
+        &mut losses,
+    )
+    .unwrap());
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::SolidEdgeLossCode::SurfaceBlendSubtypeAssumed
+            .note("")
+            .code
+    );
+    let canal = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == super::surface_id(0, 25))
+        .unwrap();
+    assert!(canal.geometry.procedural_construction().is_some());
+    for v in [0.0, 0.5, 1.0] {
+        let point = cadmpeg_parasolid::xt::carrier::blend::decoded_surface_point(
+            &ctx,
+            &ir,
+            &super::surface_id(0, 23),
+            0.0,
+            v,
+        )
+        .unwrap()
+        .unwrap();
+        let centre = [
+            0.5 * super::MM_PER_METRE,
+            0.75_f64.sqrt() * super::MM_PER_METRE,
+        ];
+        let distance = (point.y - centre[0]).hypot(point.z - centre[1]);
+        assert!((distance - super::MM_PER_METRE).abs() < 1.0e-6);
+    }
+}
+
+#[test]
+fn a_blend_with_one_zero_range_is_refused() {
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+    let mut builder = XtNodes::new();
+    builder
+        .plane(20, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+        .plane(21, [0.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0])
+        .line(22, [0.0, 2.0, 2.0], [1.0, 0.0, 0.0])
+        .blend_surface(23, [20, 21], 22, 2.0);
+    let mut bytes = carrier_partition(builder.stream_body());
+    let field = {
+        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+        let blend = records.nodes().find(|node| node.index() == 23).unwrap();
+        blend.field_range("range").unwrap()
+    };
+    bytes[field.start + 8..field.start + 16].copy_from_slice(&0.0_f64.to_be_bytes());
+    let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let mut ir = CadIr::empty();
+    assert!(!super::construction_surface(
+        &ctx,
+        CarrierSource {
+            nodes: &nodes,
+            stream: 0,
+        },
+        &mut ir,
+        &mut Emitted::default(),
+        23,
+        0,
+        &mut Vec::new(),
+    )
+    .unwrap());
+}
+
+#[test]
 fn offset_resolves_swept_support_before_face_emission() {
     use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
     let mut builder = XtNodes::new();
@@ -457,5 +566,78 @@ fn a_spun_surface_with_revolution_limits_reports_the_full_revolution() {
             })
             .count();
         assert_eq!(limits, usize::from(limit.is_some()));
+    }
+}
+
+#[test]
+fn an_offset_follows_the_sense_of_its_b_surface_support() {
+    use cadmpeg_parasolid::records::node_type as kind;
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+    for (sense, side) in [(b'+', 1.0), (b'-', -1.0)] {
+        let mut builder = XtNodes::new();
+        builder
+            .nurbs_surface(
+                30,
+                31,
+                ([1, 1], [2, 2]),
+                &[
+                    [0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [1.0, 1.0, 0.0],
+                ],
+                [&[0.0, 1.0], &[0.0, 1.0]],
+                [&[2, 2], &[2, 2]],
+            )
+            .offset_surface(40, 30, 1.0);
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"PS");
+        for text in [
+            b": TRANSMIT FILE (partition) node sequence".as_slice(),
+            b"SCH_999_999_13006",
+        ] {
+            bytes.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
+            bytes.extend_from_slice(text);
+        }
+        bytes.extend(builder.stream_body());
+        let at = {
+            let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+            let surface = records
+                .nodes()
+                .find(|node| node.kind() == kind::B_SURFACE)
+                .unwrap();
+            surface.field_range("sense").unwrap().start
+        };
+        bytes[at] = sense;
+        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+        let nodes: Nodes<'_> = records.nodes().map(|n| (n.index(), n)).collect();
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+        let mut ir = CadIr::empty();
+        let mut emitted = Emitted::default();
+        assert!(super::construction_surface(
+            &ctx,
+            CarrierSource {
+                nodes: &nodes,
+                stream: 0
+            },
+            &mut ir,
+            &mut emitted,
+            40,
+            0,
+            &mut Vec::new()
+        )
+        .unwrap());
+        let point = cadmpeg_parasolid::xt::carrier::blend::decoded_surface_point(
+            &ctx,
+            &ir,
+            &super::surface_id(0, 40),
+            0.5,
+            0.5,
+        )
+        .unwrap()
+        .unwrap();
+        assert!((point.z - side * super::MM_PER_METRE).abs() < 1.0e-9);
     }
 }

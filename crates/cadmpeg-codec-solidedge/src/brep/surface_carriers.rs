@@ -279,8 +279,12 @@ fn construction_surface_inner(
             ) else {
                 return Ok(false);
             };
-            if !matches!(node.char("blend_type"), Some(b'R' | b'E'))
-                || radii.iter().any(|r| !r.is_finite() || *r == 0.0)
+            let subtype = node.char("blend_type");
+            let canal = radii.iter().all(|r| *r == 0.0);
+            if !matches!(subtype, Some(b'R' | b'E'))
+                || radii.iter().any(|r| !r.is_finite())
+                || (!canal && radii.contains(&0.0))
+                || (canal && subtype != Some(b'R'))
                 || (radii[0].abs() - radii[1].abs()).abs() > EPS_EQUAL_RADII
             {
                 return Ok(false);
@@ -376,12 +380,20 @@ fn construction_surface_inner(
             if !dependency(support, ir, emitted, losses)? {
                 return Ok(false);
             }
+            let b_surface = nodes
+                .get(&support)
+                .and_then(|support| offset_terminal(nodes, *support))
+                .filter(|terminal| terminal.kind() == kind::B_SURFACE);
             let support = resolved_surface(nodes, stream, support);
-            let factor = cadmpeg_parasolid::xt::carrier::offset::offset_distance_factor(
-                ir,
-                &support,
-                node.char("sense") == Some(b'-'),
-            );
+            let factor = match b_surface {
+                Some(terminal) if terminal.char("sense") == Some(b'-') => -1.0,
+                Some(_) => 1.0,
+                None => cadmpeg_parasolid::xt::carrier::offset::offset_distance_factor(
+                    ir,
+                    &support,
+                    node.char("sense") == Some(b'-'),
+                ),
+            };
             let Some(distance) =
                 cadmpeg_ir::scalar::FiniteReal::new(distance * MM_PER_METRE * factor)
             else {
@@ -427,8 +439,12 @@ fn construction_surface_inner(
         .and_then(|spine| emitted.curve(ir, &curve_id(stream, spine)))
         .and_then(spine_stations)
         .unwrap_or([0.0, 0.0]);
-    let mut evaluated = false;
-    if admitted.is_ok() {
+    let canal = node.kind() == kind::BLEND_SURF
+        && node
+            .real_array::<2>("range")
+            .is_some_and(|radii| radii.iter().all(|radius| *radius == 0.0));
+    let mut evaluated = canal && admitted.is_ok();
+    if admitted.is_ok() && !canal {
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         for station in stations {
             evaluated =
@@ -458,20 +474,22 @@ fn construction_surface_inner(
 /// model parameters transpose the serialized parameters, which reverses the
 /// model normal.
 pub(super) fn spun_lineage(nodes: &Nodes<'_>, surface: Node<'_>) -> bool {
+    offset_terminal(nodes, surface).is_some_and(|terminal| terminal.kind() == kind::SPUN_SURF)
+}
+
+/// The first surface along the `OFFSET_SURF` support chain from `surface`
+/// that is not an `OFFSET_SURF`.
+fn offset_terminal<'a>(nodes: &Nodes<'a>, surface: Node<'a>) -> Option<Node<'a>> {
     let mut node = surface;
     for _ in 0..=MAX_OFFSET_LINKS {
-        if node.kind() == kind::SPUN_SURF {
-            return true;
-        }
         if node.kind() != kind::OFFSET_SURF {
-            return false;
+            return Some(node);
         }
-        let Some(support) = node.pointer("surface").and_then(|index| nodes.get(&index)) else {
-            return false;
-        };
-        node = *support;
+        node = *node
+            .pointer("surface")
+            .and_then(|index| nodes.get(&index))?;
     }
-    false
+    None
 }
 
 pub(super) fn spun_surface(
@@ -589,7 +607,7 @@ pub(super) fn spun_surface(
 }
 
 /// Whether the `start`, `end`, `start_param` and `end_param` limits of a
-/// SPUN_SURF are null, which selects a full revolution. A vector limit is
+/// `SPUN_SURF` are null, which selects a full revolution. A vector limit is
 /// null when its first component holds the null real.
 fn spun_full_revolution(node: Node<'_>) -> bool {
     let null = cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE.to_bits();

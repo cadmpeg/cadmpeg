@@ -1134,9 +1134,18 @@ and B-surfaces through the shared Parasolid geometry reader. It also transfers
 constant-radius circular BLEND_SURF (56) and OFFSET_SURF (60) constructions
 when their dependencies resolve and their carriers evaluate. BLEND_BOUND (59)
 references resolve to the owning blend surface; they create no surface.
+An OFFSET_SURF distance follows the sense-oriented normal of its support. The
+B-surface carrier does not encode the B_SURFACE header sense, so where the
+offset chain ends at a B_SURFACE, a sense `-` reverses the distance.
 Support sides compose the signed range, thumb weight and support node sense.
 The construction lists its supports in rail order, so that its normal points
 away from the ball centre ([`parasolid.md`](parasolid.md) §6.5).
+A subtype R record whose two ranges are zero is the zero-radius canal of the
+edge between its supports; its spine is that edge. The canal has no surface
+points of its own, so the decoder admits it without the evaluation check that
+other constructions pass; a blend that rolls on it evaluates its contact on
+the edge. A record with one zero
+range, or a subtype E record with zero ranges, is refused.
 Subtype E uses the shared constant circular canal reading and charges
 `surface.blend-subtype-assumed`, as the shared Parasolid driver does
 ([`parasolid.md`](parasolid.md) §6.5). Other blend subtypes and support pairs
