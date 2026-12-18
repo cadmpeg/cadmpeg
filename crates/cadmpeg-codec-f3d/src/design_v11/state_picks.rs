@@ -205,6 +205,9 @@ fn resolve_inner(
             stream,
             scope_record_index,
             asm_move_face_slots: bound_move_faces.contains(&feature.id),
+            datum_element: false,
+            assumed_datum: std::cell::Cell::new(false),
+            assumed_datum_face: std::cell::Cell::new(false),
             changed: false,
             unstored: 0,
             marks,
@@ -217,6 +220,18 @@ fn resolve_inner(
         }
         for (code, reason) in std::mem::take(&mut walker.loft_losses) {
             losses.push(code.note(format!("feature {}: {reason}.", feature.id)));
+        }
+        if walker.assumed_datum_face.get() {
+            losses.push(F3dLossCode::FeatureDatumReferencedFaceAssumed.note(format!(
+                "feature {}: its simple datum face recipe is assumed to select the one explicitly referenced face candidate that is unique in every stored input state",
+                feature.id
+            )));
+        }
+        if walker.assumed_datum.get() {
+            losses.push(F3dLossCode::FeatureDatumRecipeAssumed.note(format!(
+                "feature {}: its datum element reference is assumed to select the one entity that its decoded topology recipe names in every stored input state",
+                feature.id
+            )));
         }
         if walker.unstored > 0 {
             losses.push(F3dLossCode::FeaturePickStateUnstored.note(format!(
@@ -385,6 +400,7 @@ struct BodyRecipeSlots {
 
 /// Resolved ASM historical slots indexed by `(stream, scope_record, operand_record)`.
 struct OperandSlots<'a> {
+    datum_face_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
     bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots>>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
@@ -429,6 +445,51 @@ impl<'a> OperandSlots<'a> {
                     (operand.resolved_face_slots.clone(), false),
                 ))
             }));
+
+        let datum_scopes = records
+            .design_parameter_scopes
+            .iter()
+            .filter(|scope| {
+                matches!(
+                    scope.kind(),
+                    crate::records::feature::scope::DesignFeatureKind::WorkPlane
+                        | crate::records::feature::scope::DesignFeatureKind::WorkAxis
+                )
+            })
+            .filter_map(|scope| Some((native_stream(&scope.id)?, scope.record_index)))
+            .collect::<HashSet<_>>();
+        let mut datum_face_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>> = HashMap::new();
+        for operand in &records.design_face_operands {
+            let Some(stream) = native_stream(&operand.id) else {
+                continue;
+            };
+            if !datum_scopes.contains(&(stream, operand.scope_record_index))
+                || operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::Face
+                || !operand.historical_support_contexts.is_empty()
+                || operand.group_record_index().is_some()
+            {
+                continue;
+            }
+            let key = (stream, operand.scope_record_index, operand.record_index());
+            if faces.contains_key(&key) {
+                continue;
+            }
+            if let Some(slots) = crate::history::face_resolution::datum_referenced_face_slots(
+                &operand.recipe_program,
+                &operand.candidate_faces,
+                &operand.unreferenced_candidate_faces,
+                &operand.alternate_selector_candidate_faces,
+            ) {
+                datum_face_candidates
+                    .entry(key)
+                    .and_modify(|held| {
+                        if held.as_ref() != Some(&slots) {
+                            *held = None;
+                        }
+                    })
+                    .or_insert(Some(slots));
+            }
+        }
 
         for scope in &records.design_parameter_scopes {
             let (Some(stream), Some(selection)) = (
@@ -629,6 +690,7 @@ impl<'a> OperandSlots<'a> {
             .collect();
 
         Self {
+            datum_face_candidates,
             bodies,
             faces,
             edges,
@@ -639,6 +701,48 @@ impl<'a> OperandSlots<'a> {
             face_operands,
             vertex_operands,
         }
+    }
+
+    fn resolve_datum(&self, key: OperandKey<'_>) -> Option<(EntityKind, Vec<i64>, bool)> {
+        if [&self.faces, &self.edges, &self.vertices]
+            .iter()
+            .any(|map| map.get(&key).is_some_and(Option::is_none))
+            || self.bodies.get(&key).is_some_and(Option::is_none)
+            || self
+                .datum_face_candidates
+                .get(&key)
+                .is_some_and(Option::is_none)
+        {
+            return None;
+        }
+        let vertex = self.vertices.get(&key).and_then(|value| {
+            value
+                .as_ref()
+                .map(|(slots, inferred)| (EntityKind::Vertex, slots.clone(), *inferred))
+        });
+        let mut found = None;
+        for candidate in [
+            self.resolve(key, ExpectedKind::Face).or_else(|| {
+                self.datum_face_candidates
+                    .get(&key)?
+                    .as_ref()
+                    .map(|slots| (EntityKind::Face, slots.clone(), true))
+            }),
+            self.resolve(key, ExpectedKind::Edge),
+            self.resolve(key, ExpectedKind::Body),
+            vertex,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if (candidate.1.len() != 1 && !self.datum_face_candidates.contains_key(&key))
+                || found.is_some()
+            {
+                return None;
+            }
+            found = Some(candidate);
+        }
+        found
     }
 
     fn resolve(
@@ -2543,6 +2647,9 @@ struct FeatureWalker<'a, 'b> {
     stream: &'a str,
     scope_record_index: u32,
     asm_move_face_slots: bool,
+    datum_element: bool,
+    assumed_datum: std::cell::Cell<bool>,
+    assumed_datum_face: std::cell::Cell<bool>,
     changed: bool,
     /// The picks whose resolved entities a selection anchored at an unstored
     /// state gives up.
@@ -2566,34 +2673,47 @@ impl FeatureWalker<'_, '_> {
     ) {
         let stored = self.states.anchored_states(self.feature, &selection.at);
         let mut seen = HashSet::new();
-        let record_pick =
-            |pick: &Picked, seen: &mut HashSet<u32>, out: &mut Vec<(F3dLossCode, String)>| {
-                if pick.resolved.is_some()
-                    || pick.context.is_some()
-                    || pick.target != (PickTarget::Native { within: None })
-                {
-                    return;
-                }
-                let Some(NativeNameValue::Integers(values)) =
-                    pick.native.as_ref().map(|native| &native.value)
-                else {
-                    return;
-                };
-                let Some(record) = (match values.as_slice() {
-                    &[value] => u32::try_from(value).ok(),
-                    _ => None,
-                }) else {
-                    return;
-                };
-                if !seen.insert(record) {
-                    return;
-                }
-                let reason = self.unresolved_reason(&stored, record, expected);
-                out.push((
-                    code,
-                    format!("its {role} pick {record} keeps its native identity: {reason}"),
-                ));
+        let record_pick = |pick: &Picked,
+                           seen: &mut HashSet<u32>,
+                           out: &mut Vec<(F3dLossCode, String)>| {
+            if pick.resolved.is_some()
+                || pick.context.is_some()
+                || pick.target != (PickTarget::Native { within: None })
+            {
+                return;
+            }
+            let Some(NativeNameValue::Integers(values)) =
+                pick.native.as_ref().map(|native| &native.value)
+            else {
+                return;
             };
+            let Some(record) = (match values.as_slice() {
+                &[value] => u32::try_from(value).ok(),
+                _ => None,
+            }) else {
+                return;
+            };
+            if !seen.insert(record) {
+                return;
+            }
+            let key = (self.stream, self.scope_record_index, record);
+            let reason = if code == F3dLossCode::FeatureDatumElementUnresolved
+                && !stored.is_empty()
+                && self.slots.resolve_datum(key).is_none()
+                && self
+                    .slots
+                    .resolve(key, expected)
+                    .is_some_and(|(_, slots, _)| slots.len() == 1)
+            {
+                "its decoded operands do not identify one unambiguous entity kind and slot of the input state".to_owned()
+            } else {
+                self.unresolved_reason(&stored, record, expected)
+            };
+            out.push((
+                code,
+                format!("its {role} pick {record} keeps its native identity: {reason}"),
+            ));
+        };
         let mut out = Vec::new();
         match &selection.picks {
             Picks::Unread => {}
@@ -2626,7 +2746,13 @@ impl FeatureWalker<'_, '_> {
             return "the decoded design holds no input state for the feature".to_owned();
         }
         let key = (self.stream, self.scope_record_index, record);
-        if let Some((kind, slots, _)) = self.slots.resolve(key, expected) {
+        if let Some((kind, slots, _)) = self.slots.resolve(key, expected).or_else(|| {
+            self.slots
+                .datum_face_candidates
+                .get(&key)?
+                .as_ref()
+                .map(|slots| (EntityKind::Face, slots.clone(), true))
+        }) {
             let entity = match kind {
                 EntityKind::Body => "body",
                 EntityKind::Face => "face",
@@ -2666,7 +2792,7 @@ impl FeatureWalker<'_, '_> {
             None if self.slots.vertex_operands.contains(&key) => {
                 "its vertex recipe selects no vertex of the state before the feature".to_owned()
             }
-            None => "its native record is no face operand that the decoder reads".to_owned(),
+            None => "its native record has no decoded operand-slot binding".to_owned(),
         }
     }
 
@@ -2707,8 +2833,12 @@ impl FeatureWalker<'_, '_> {
             Some((EntityKind::Face, vec![value], false))
         } else {
             u32::try_from(value).ok().and_then(|record| {
-                self.slots
-                    .resolve((self.stream, self.scope_record_index, record), expected)
+                let key = (self.stream, self.scope_record_index, record);
+                if self.datum_element {
+                    self.slots.resolve_datum(key)
+                } else {
+                    self.slots.resolve(key, expected)
+                }
             })
         };
         if let Some(tail) = tail.filter(|tail| !tail.assumed || slot_resolution.is_none()) {
@@ -2720,8 +2850,29 @@ impl FeatureWalker<'_, '_> {
             }
         }
         let (kind, slots, inferred) = slot_resolution?;
+        let datum_candidates = self.datum_element
+            && u32::try_from(value).ok().is_some_and(|record| {
+                self.slots.datum_face_candidates.contains_key(&(
+                    self.stream,
+                    self.scope_record_index,
+                    record,
+                ))
+            });
+        if self.datum_element && !datum_candidates && slots.len() != 1 {
+            return None;
+        }
         let mut resolved = Vec::with_capacity(slots.len());
         for slot in slots {
+            if self.datum_element {
+                match self
+                    .states
+                    .slot_entities(stored, self.prefix, self.brep_source, kind, slot)
+                {
+                    0 if datum_candidates => continue,
+                    1 => {}
+                    _ => return None,
+                }
+            }
             let entity =
                 self.states
                     .match_slot(stored, self.prefix, self.brep_source, kind, slot)?;
@@ -2729,10 +2880,23 @@ impl FeatureWalker<'_, '_> {
                 resolved.push(entity);
             }
         }
-        if resolved.is_empty() {
+        if resolved.is_empty() || (self.datum_element && resolved.len() != 1) {
             return None;
         }
-        let exactness = if inferred {
+        if self.datum_element {
+            if u32::try_from(value).ok().is_some_and(|record| {
+                self.slots.datum_face_candidates.contains_key(&(
+                    self.stream,
+                    self.scope_record_index,
+                    record,
+                ))
+            }) {
+                self.assumed_datum_face.set(true);
+            } else {
+                self.assumed_datum.set(true);
+            }
+        }
+        let exactness = if inferred || self.datum_element {
             Exactness::Inferred
         } else {
             Exactness::Derived
@@ -3177,11 +3341,21 @@ impl FeatureWalker<'_, '_> {
     ) {
         for (index, input) in construction.inputs.iter_mut().enumerate() {
             if let Some(InputReference::Picks(picks)) = &mut input.reference {
+                self.datum_element = at == "element.value";
                 self.selection(
                     &format!("{at}.inputs.{index}.reference.value"),
                     picks,
                     expected,
                 );
+                self.datum_element = false;
+                if at == "element.value" {
+                    self.unresolved_picks(
+                        F3dLossCode::FeatureDatumElementUnresolved,
+                        &format!("{at}.inputs.{index}"),
+                        expected,
+                        picks,
+                    );
+                }
             }
         }
     }

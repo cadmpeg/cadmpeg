@@ -1940,3 +1940,5 @@ fn sweep_path_keeps_its_native_seed_when_the_input_edge_resolves() {
         )])
     );
 }
+
+mod datum_elements;
