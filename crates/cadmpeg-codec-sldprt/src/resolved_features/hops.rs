@@ -54,6 +54,14 @@ pub(crate) struct SelectionHops<'c> {
     pub(crate) classes: HashMap<u16, &'c str>,
 }
 
+/// The own words one identity class writes (`sldprt.md` §2.3).
+pub(crate) fn own_words(class: &str) -> Option<usize> {
+    CLASSES
+        .iter()
+        .find(|(name, _, _)| *name == class)
+        .map(|(_, _, words)| *words)
+}
+
 /// `FACE_ID_2001` list words for one `*IdRep_c` hop (`[code, fid, ts, 0, own...]`).
 pub(crate) fn face_id_list(
     class: &str,
@@ -126,17 +134,31 @@ pub(crate) fn selection_hops_with<'a>(
 
 /// The `FACE_ID_2001` lists that `values` holds end to end, each of a class
 /// that wraps no other.
-pub(crate) fn face_lists(mut values: &[i64]) -> Option<Vec<&[i64]>> {
+pub(crate) fn face_lists(values: &[i64]) -> Option<Vec<&[i64]>> {
+    let lists = face_list_prefix(values);
+    let read = lists.iter().map(|list| list.len()).sum::<usize>();
+    (read == values.len()).then_some(lists)
+}
+
+/// The `FACE_ID_2001` lists that `values` holds end to end, up to the first
+/// word that no class of established own-word count delimits: a wrapping
+/// class, whose hop follows its own words, ends them.
+pub(crate) fn face_list_prefix(mut values: &[i64]) -> Vec<&[i64]> {
     let mut lists = Vec::new();
     while let [code, _, _, 0, ..] = values {
-        let (_, _, words) = CLASSES
+        let Some(&(_, _, words)) = CLASSES
             .iter()
-            .find(|(_, class, _)| i64::from(*class) == *code)?;
-        let (list, rest) = values.split_at_checked(words.checked_add(4)?)?;
+            .find(|(_, class, _)| i64::from(*class) == *code)
+        else {
+            break;
+        };
+        let Some((list, rest)) = values.split_at_checked(words + 4) else {
+            break;
+        };
         lists.push(list);
         values = rest;
     }
-    values.is_empty().then_some(lists)
+    lists
 }
 
 /// The offset of the vector of each edge and surface selection of `lane`.

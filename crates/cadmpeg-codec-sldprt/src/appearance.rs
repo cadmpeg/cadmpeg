@@ -65,6 +65,17 @@ pub(crate) struct UnresolvedAppearanceBinding {
     pub(crate) packed_hex: Option<String>,
 }
 
+/// One face-scope appearance record whose target face stores no colour, so the
+/// stored colour does not confirm the join (`sldprt.md` §8). The plan binds the
+/// record to that face and the diagnostic charges the assumption.
+#[derive(Debug, Clone)]
+pub(crate) struct AssumedFaceTarget {
+    pub(crate) owner_class: String,
+    pub(crate) identity: String,
+    pub(crate) source_offset: usize,
+    pub(crate) packed_hex: String,
+}
+
 pub(crate) struct ResolvedDisplayDefinition {
     pub(crate) definition: AppearanceDefinition,
 }
