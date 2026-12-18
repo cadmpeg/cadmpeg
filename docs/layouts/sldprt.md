@@ -2547,7 +2547,7 @@ Unstated regions:
 
 Spec §Sketch objects · layout: byte offsets · size: 89 B
 
-The bytes a box-form plane writes after the f64 `1` of its frame. No field of the plane states how many values follow, so a decoder that reads the record asserts the count.
+The bytes a box-form plane writes after the f64 `1` of its frame. No field of the plane states how many values follow, so a decoder that reads the record asserts the count and reports `feature.archive-layout-assumed`.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
@@ -6543,10 +6543,10 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `zeros_lead` | `bytes[4]` | little | spec | an f64, four zero bytes, a little-endian u32 flag |
-| 4 | 4 | `first_flag` | `u32` | little | spec | a little-endian u32 flag that is `0` or `1` (open item EV-150), 40 zero bytes |
-| 8 | 40 | `zeros` | `bytes[40]` | little | spec | 40 zero bytes, a little-endian u32 that is `0` or `1` |
-| 48 | 4 | `flag` | `u32` | little | spec | a little-endian u32 that is `0` or `1` (open item EV-150), a `CString` |
+| 0 | 4 | `zeros_lead` | `bytes[4]` | little | spec | four zero bytes |
+| 4 | 4 | `first_flag` | `u32` | little | spec | a little-endian u32 flag that is `0` or `1` (open item EV-150) |
+| 8 | 40 | `zeros` | `bytes[40]` | little | spec | 40 zero bytes |
+| 48 | 4 | `flag` | `u32` | little | spec | a little-endian u32 that is `0` or `1` (open item EV-150) |
 
 ## `extrusion_drafted_second_slot_tail`
 

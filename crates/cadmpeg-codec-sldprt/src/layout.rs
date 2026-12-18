@@ -2372,7 +2372,7 @@ pub(crate) mod compact_plane_box_lead_before_9000 {
 /// Spec §Sketch objects. Record length 89 B.
 ///
 /// ```text
-/// The bytes a box-form plane writes after the f64 `1` of its frame. No field of the plane states how many values follow, so a decoder that reads the record asserts the count.
+/// The bytes a box-form plane writes after the f64 `1` of its frame. No field of the plane states how many values follow, so a decoder that reads the record asserts the count and reports `feature.archive-layout-assumed`.
 /// ```
 pub(crate) mod box_plane_value_tail {
     /// Record length in bytes. Spec §Sketch objects.
