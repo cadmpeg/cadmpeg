@@ -612,6 +612,8 @@ struct ThreadedHole {
     thread: Thread,
     thread_id: FeatureId,
     inferred: Vec<(FeatureId, &'static str)>,
+    /// The operands that the projection leaves unread.
+    operand_note: String,
 }
 
 impl ThreadedHole {
@@ -623,13 +625,34 @@ impl ThreadedHole {
     }
 }
 
+/// Which record the face component of a cosmetic thread terminates at.
+#[derive(Clone, Copy)]
+enum FacePath {
+    /// The face component terminates at the hole.
+    Terminal,
+    /// The face path traverses the hole and terminates at the profile sketch.
+    Traversed,
+}
+
 /// A hole of `family` whose data record states the designation of `hole_record`
 /// and the dimensions `hole_dimensions`, with the cosmetic thread of
-/// `thread_dimensions` on a face that the hole made.
+/// `thread_dimensions` on a face whose path `path` gives.
 fn hole_and_thread(
     family: u32,
     hole_dimensions: &[(&str, &str)],
     thread_dimensions: &[(&str, &str)],
+    path: FacePath,
+) -> ThreadedHole {
+    hole_and_threads(family, hole_dimensions, &[thread_dimensions], path)
+}
+
+/// A hole of `family` with one cosmetic thread per entry of `threads`, each on
+/// a face whose path `path` gives.
+fn hole_and_threads(
+    family: u32,
+    hole_dimensions: &[(&str, &str)],
+    threads: &[&[(&str, &str)]],
+    path: FacePath,
 ) -> ThreadedHole {
     use std::fmt::Write as _;
     let dimensions = |dimensions: &[(&str, &str)]| {
@@ -641,20 +664,34 @@ fn hole_and_thread(
         text
     };
     let hole_dimensions = dimensions(hole_dimensions);
-    let thread_dimensions = dimensions(thread_dimensions);
+    let mut features = String::new();
+    let mut classes = vec![
+        ("moProfileFeature_c", "Sketch1".to_owned(), 10),
+        ("moHoleWzd_c", "Hole1".to_owned(), 11),
+    ];
+    for (ordinal, thread) in threads.iter().enumerate() {
+        let name = format!("Thread{}", ordinal + 1);
+        let text = dimensions(thread);
+        let id = 12 + u32::try_from(ordinal).expect("a thread index fits a u32");
+        write!(
+            features,
+            r#"<Feature Name="{name}" id="{id}">{text}</Feature>"#
+        )
+        .expect("a string takes the text");
+        classes.push(("moCosmeticThread_c", name, id));
+    }
     let keywords = format!(
         r#"<Keywords Name="Part">
         <Sketch Name="Sketch1" Type="ProfileFeature" id="10"/>
         <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="10">{hole_dimensions}</HoleWizard>
-        <Feature Name="Thread1" id="12">{thread_dimensions}</Feature>
+        {features}
     </Keywords>"#
     );
-    let classes = &[
-        ("moProfileFeature_c", "Sketch1", 10),
-        ("moHoleWzd_c", "Hole1", 11),
-        ("moCosmeticThread_c", "Thread1", 12),
-    ];
-    let (ir, native) = hole_case_setup(&keywords, classes);
+    let classes = classes
+        .iter()
+        .map(|(class, name, id)| (*class, name.as_str(), *id))
+        .collect::<Vec<_>>();
+    let (ir, native) = hole_case_setup(&keywords, &classes);
     let record = |name: &str| {
         native
             .feature_histories
@@ -667,32 +704,62 @@ fn hole_and_thread(
     };
     let mut payload = vec![0; 320];
     payload.extend_from_slice(&hole_record(&data_header(0), 220, family));
-    payload.resize(payload.len() + 64, 0);
+    payload.resize(
+        payload.len() + 64 + 160 * threads.len().saturating_sub(1),
+        0,
+    );
     let mut lane = EdgeLane::new().lane();
     lane.configuration = Some("0".into());
     lane.native_payload = payload.into();
     lane.names = vec![
         hole_name_record(&lane.id, 0, 100, "Sketch1", 10),
         hole_name_record(&lane.id, 1, 300, "Hole1", 11),
-        hole_name_record(&lane.id, 2, 400, "Thread1", 12),
     ];
-    lane.surface_selections.push(FeatureInputSurfaceSelection {
-        id: "face:0".into(),
-        parent: lane.id.clone(),
-        ordinal: 0,
-        offset: 0,
-        selector: 0,
-        kind: FeatureInputSurfaceSelectionKind::Component,
-        object_name_ref: "name".into(),
-        feature_ref: record("Thread1"),
-        producer_feature_refs: Vec::new(),
-        terminal_feature_ref: Some(record("Hole1")),
-        components: vec![FeatureInputComponentPathEntry {
-            instance: Some(1),
-            type_signature: [0; 12].into(),
-            local_id: Some(0),
-        }],
-    });
+    for ordinal in 0..threads.len() {
+        let id = u32::try_from(ordinal).expect("a thread index fits a u32");
+        lane.names.push(hole_name_record(
+            &lane.id,
+            2 + id,
+            400 + 100 * u64::from(id),
+            &format!("Thread{}", ordinal + 1),
+            12 + id,
+        ));
+    }
+    let (terminal, producers) = match path {
+        FacePath::Terminal => (Some(record("Hole1")), Vec::new()),
+        FacePath::Traversed => (
+            Some(record("Sketch1")),
+            vec![record("Hole1"), record("Sketch1")],
+        ),
+    };
+    for ordinal in 0..threads.len() {
+        lane.surface_selections.push(FeatureInputSurfaceSelection {
+            id: format!("face:{ordinal}"),
+            parent: lane.id.clone(),
+            ordinal: u32::try_from(ordinal).expect("a thread index fits a u32"),
+            offset: 0,
+            selector: 0,
+            kind: FeatureInputSurfaceSelectionKind::Component,
+            object_name_ref: "name".into(),
+            feature_ref: record(&format!("Thread{}", ordinal + 1)),
+            producer_feature_refs: producers.clone(),
+            terminal_feature_ref: terminal.clone(),
+            components: vec![FeatureInputComponentPathEntry {
+                instance: Some(1),
+                type_signature: [0; 12].into(),
+                local_id: Some(0),
+            }],
+        });
+    }
+    project_hole_and_thread(&ir, &native, lane)
+}
+
+/// The hole and the thread of the lane `lane` of a projection of `ir`.
+fn project_hole_and_thread(
+    ir: &cadmpeg_ir::document::CadIr,
+    native: &crate::native::SldprtNative,
+    lane: crate::records::FeatureInputLane,
+) -> ThreadedHole {
     let exact = crate::resolved_features::profiles::ExactProfiles::default();
     let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
     let witnessed = crate::design_v11::Witnessed {
@@ -700,7 +767,7 @@ fn hole_and_thread(
         exact_profiles: &exact,
     };
     let (timeline, typed) =
-        project_hole_with_witnessed(&ir, &native.feature_histories, lane, &[], witnessed);
+        project_hole_with_witnessed(ir, &native.feature_histories, lane, &[], witnessed);
     let hole_feature = timeline_feature(&timeline, "Hole1");
     let hole = match &hole_feature.definition.operation {
         FeatureOperation::Hole(hole) => (**hole).clone(),
@@ -711,12 +778,19 @@ fn hole_and_thread(
         FeatureOperation::Thread(thread) => (**thread).clone(),
         _ => panic!("expected thread"),
     };
+    let operand_note = noted(
+        &typed.operations,
+        crate::loss::SldprtLossCode::DesignOperandUnread,
+    )
+    .map(|note| note.message.clone())
+    .unwrap_or_default();
     ThreadedHole {
         hole,
         hole_id: hole_feature.id.clone(),
         thread,
         thread_id: thread_feature.id.clone(),
         inferred: typed.inferred.clone(),
+        operand_note,
     }
 }
 
@@ -725,7 +799,12 @@ fn hole_and_thread(
 /// neither value, so the decoder marks both inferred.
 #[test]
 fn a_cosmetic_thread_states_the_standard_of_its_hole() {
-    let pair = hole_and_thread(3, &[], &[("D1", "12"), ("D2", "&lt;MOD-DIAM&gt;6")]);
+    let pair = hole_and_thread(
+        3,
+        &[],
+        &[("D1", "12"), ("D2", "&lt;MOD-DIAM&gt;6")],
+        FacePath::Terminal,
+    );
     let standard = pair.thread.spec.standard.as_ref().expect("a standard");
     assert_eq!(standard.standard.as_str(), "ISO");
     assert_eq!(standard.kind.as_ref().unwrap().as_str(), "Kind A");
@@ -739,12 +818,70 @@ fn a_cosmetic_thread_states_the_standard_of_its_hole() {
     assert!(!pair.marked(&pair.thread_id, "definition.operation.value.spec.pitch"));
 }
 
+/// The hole whose record lies on the path of a cosmetic thread's face states
+/// that thread's catalogue designation, and a feature that is no hole on the
+/// same path does not block the join (`sldprt.md` §2). The tapped hole takes
+/// the sizes of that one thread, whose face component terminates elsewhere.
+#[test]
+fn a_cosmetic_thread_states_the_standard_of_the_hole_on_its_face_path() {
+    let pair = hole_and_thread(
+        3,
+        &[],
+        &[("D1", "12"), ("D2", "&lt;MOD-DIAM&gt;6")],
+        FacePath::Traversed,
+    );
+    let standard = pair.thread.spec.standard.as_ref().expect("a standard");
+    assert_eq!(standard.standard.as_str(), "ISO");
+    assert_eq!(standard.kind.as_ref().unwrap().as_str(), "Kind A");
+    assert!(matches!(
+        &standard.size,
+        Some(Dimension::Literal(size)) if size.as_str() == "M6x1.0"
+    ));
+    assert!(pair.marked(&pair.thread_id, "definition.operation.value.spec.standard"));
+    let thread = pair.hole.thread.as_ref().expect("a thread");
+    assert!(thread.major_diameter.is_some());
+    assert!(pair.marked(
+        &pair.hole_id,
+        "definition.operation.value.thread.major_diameter"
+    ));
+    assert!(!pair
+        .operand_note
+        .contains("the sizes of the thread of a hole"));
+}
+
+/// A tapped hole that two cosmetic threads name and that neither thread's face
+/// component terminates at leaves its thread sizes unread (`sldprt.md` §2).
+#[test]
+fn a_tapped_hole_of_two_threads_on_its_path_leaves_its_sizes_unread() {
+    let pair = hole_and_threads(
+        3,
+        &[],
+        &[
+            &[("D1", "12"), ("D2", "&lt;MOD-DIAM&gt;6")],
+            &[("D2", "&lt;MOD-DIAM&gt;6")],
+        ],
+        FacePath::Traversed,
+    );
+    let thread = pair.hole.thread.as_ref().expect("a thread");
+    assert!(thread.major_diameter.is_none());
+    assert!(thread.length.is_none());
+    assert!(pair
+        .operand_note
+        .contains("the sizes of the thread of a hole"));
+    assert!(pair.thread.spec.standard.is_some());
+}
+
 /// A tapped hole that states no thread sizes takes those of the one cosmetic
 /// thread on a face it made (`sldprt.md` §2), and marks the two sizes that
 /// thread's record states as inferred.
 #[test]
 fn a_tapped_hole_states_the_sizes_of_its_cosmetic_thread() {
-    let pair = hole_and_thread(3, &[], &[("D1", "12"), ("D2", "&lt;MOD-DIAM&gt;6")]);
+    let pair = hole_and_thread(
+        3,
+        &[],
+        &[("D1", "12"), ("D2", "&lt;MOD-DIAM&gt;6")],
+        FacePath::Terminal,
+    );
     let thread = pair.hole.thread.as_ref().expect("a thread");
     assert!(thread.major_diameter.is_some());
     assert!(matches!(thread.length, Some(ThreadLength::Blind(_))));
@@ -761,7 +898,7 @@ fn a_tapped_hole_states_the_sizes_of_its_cosmetic_thread() {
 /// so the tapped hole states a full thread length (`sldprt.md` §2).
 #[test]
 fn a_tapped_hole_of_a_through_cosmetic_thread_states_a_full_thread() {
-    let pair = hole_and_thread(3, &[], &[("D2", "&lt;MOD-DIAM&gt;6")]);
+    let pair = hole_and_thread(3, &[], &[("D2", "&lt;MOD-DIAM&gt;6")], FacePath::Terminal);
     let thread = pair.hole.thread.as_ref().expect("a thread");
     assert!(thread.major_diameter.is_some());
     assert_eq!(thread.length, Some(ThreadLength::Full));
@@ -771,7 +908,12 @@ fn a_tapped_hole_of_a_through_cosmetic_thread_states_a_full_thread() {
 /// of its cosmetic thread (`sldprt.md` §2).
 #[test]
 fn a_tapped_hole_states_the_pitch_of_its_own_record() {
-    let pair = hole_and_thread(3, &[("ThreadPitch", "1mm")], &[("D2", "&lt;MOD-DIAM&gt;6")]);
+    let pair = hole_and_thread(
+        3,
+        &[("ThreadPitch", "1mm")],
+        &[("D2", "&lt;MOD-DIAM&gt;6")],
+        FacePath::Terminal,
+    );
     let thread = pair.hole.thread.as_ref().expect("a thread");
     assert!(thread.pitch.is_some());
     assert!(!pair.marked(&pair.hole_id, "definition.operation.value.thread.pitch"));
