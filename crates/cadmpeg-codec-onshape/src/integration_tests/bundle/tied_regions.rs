@@ -44,6 +44,14 @@ fn tied_source_loops_with_one_id_per_bounded_face_select_the_sketch() {
     let (model, report) = read(&bytes).unwrap();
     assert_eq!(tied_target(&report, &model), "sketch");
     assert!(!filtered_refusal(&report, "tied source-loop"));
+    assert!(
+        report
+            .losses()
+            .iter()
+            .any(|loss| loss.code.as_deref() == Some("onshape/sketch.region-tied-loops-assumed")),
+        "{:?}",
+        report.losses()
+    );
 }
 
 #[test]

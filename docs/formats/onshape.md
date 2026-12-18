@@ -1300,7 +1300,8 @@ region and the filter removes none. The query selects the whole sketch when the
 count of stored ids equals the count of bounded faces, `edges - vertices + 1`. A
 different count, a curve other than a line, a free line end, several separate
 nets, or no stored ids keep the feature native. The count is the only check of
-the reading. The decoder does not map a single id to a face.
+the reading, so the decoder charges `sketch.region-tied-loops-assumed`. The
+decoder does not map a single id to a face.
 
 A revolve axis can be any solved sketch line, including a line a sketch mirror
 produced; a construction flag is not required.

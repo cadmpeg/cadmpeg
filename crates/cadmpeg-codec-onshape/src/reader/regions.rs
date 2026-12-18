@@ -441,6 +441,11 @@ pub(super) fn filtered_profile(
                     .into(),
             );
         }
+        inputs.sampling_report.borrow_mut().push_coded(
+            sketch.as_str(),
+            crate::loss::OnshapeLossCode::RegionTiedLoopsAssumed,
+            "the sketch-region query over tied source loops selects the whole sketch because it lists one id per bounded face; no id is matched to a face",
+        );
         return Ok(Profile::Sketch(sketch.clone()));
     }
     let topology = cached.as_ref().map_err(Clone::clone)?;
