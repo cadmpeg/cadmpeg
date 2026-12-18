@@ -897,6 +897,10 @@ pub(crate) enum SldprtLossCode {
     /// face supplies the start. The input state can carry the list on more
     /// than one face, and the current body can keep one of them.
     DesignHoleStartStateFace,
+    /// A hole start read from the plane of the placement sketch, which states
+    /// no surface selection and no walked face: the one face of the stored body
+    /// that lies on that plane supplies the start.
+    DesignHoleStartPlaneFace,
     /// Hole positions at which the stored solid shows no face of the hole.
     /// Every point of the position sketch stays a position.
     DesignHolePositionsWitnessed,
@@ -1400,6 +1404,7 @@ impl SldprtLossCode {
             Self::DesignHoleStartLeastFace => "design.hole-start-least-face",
             Self::DesignHoleStartCurrentFace => "design.hole-start-current-face",
             Self::DesignHoleStartStateFace => "design.hole-start-state-face",
+            Self::DesignHoleStartPlaneFace => "design.hole-start-plane-face",
             Self::DesignHolePositionsWitnessed => "design.hole-positions-witnessed",
             Self::DesignHolePointTypeAssumed => "design.hole-point-type-assumed",
             Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
@@ -1741,6 +1746,7 @@ impl SldprtLossCode {
             | Self::DesignHoleStartLeastFace
             | Self::DesignHoleStartCurrentFace
             | Self::DesignHoleStartStateFace
+            | Self::DesignHoleStartPlaneFace
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
@@ -1942,6 +1948,7 @@ impl SldprtLossCode {
             | Self::DesignHoleStartLeastFace
             | Self::DesignHoleStartCurrentFace
             | Self::DesignHoleStartStateFace
+            | Self::DesignHoleStartPlaneFace
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
@@ -2645,6 +2652,7 @@ mod tests {
                 "design.hole-start-least-face",
                 "design.hole-start-current-face",
                 "design.hole-start-state-face",
+                "design.hole-start-plane-face",
                 "design.hole-positions-witnessed",
                 "design.hole-point-type-assumed",
                 "design.pattern-seeds-from-copies",
