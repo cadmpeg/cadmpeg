@@ -852,6 +852,75 @@ fn a_cylinder_spline_intersection_is_fitted_within_the_document_tolerance() {
 }
 
 #[test]
+fn an_offset_refuses_a_source_corner_at_the_end_of_its_range() {
+    use crate::geometry::curve_offsets::{CurveOffsetRange, OffsetSide};
+    use crate::geometry::curve_payloads::OffsetCurveConstruction;
+    use crate::geometry::{Curve, CurveGeometry, ProceduralCurve};
+    use crate::math::Vector3;
+
+    let fit = |range: [f64; 2]| {
+        let source = CurveId::mint("test:offset:curve#source").unwrap();
+        let owner = CurveId::mint("test:offset:curve#offset").unwrap();
+        let construction = ProceduralCurveId::mint("test:offset:construction#offset").unwrap();
+        // Two straight spans meet at a right angle at the double knot.
+        let corner = NurbsCurve::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(2.0, 0.0, 0.0),
+                Point3::new(2.0, 1.0, 0.0),
+                Point3::new(2.0, 2.0, 0.0),
+            ],
+            None,
+            false,
+        )
+        .unwrap();
+        let mut ir = crate::examples::unit_cube().unwrap();
+        let curve = |id: &CurveId, geometry| Curve {
+            id: id.clone(),
+            geometry,
+            parameter_range: None,
+            source_object: None,
+        };
+        ir.geometry.curves.push(curve(
+            &source,
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(corner)),
+        ));
+        ir.geometry.curves.push(curve(
+            &owner,
+            CurveGeometry::Procedural {
+                construction: construction.clone(),
+                cache: None,
+            },
+        ));
+        ir.geometry.procedural_curves.push(ProceduralCurve::new(
+            construction,
+            ProceduralCurveDefinition::Offset(
+                OffsetCurveConstruction::try_new(
+                    source,
+                    0.25,
+                    OffsetSide::PlaneNormal {
+                        normal: Vector3::new(0.0, 0.0, 1.0),
+                    },
+                    Some(CurveOffsetRange::uniform(range).unwrap()),
+                )
+                .unwrap(),
+            ),
+        ));
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let context = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+        Approximator::new(&ir, &context).curve(owner.as_str())
+    };
+
+    assert!(fit([0.0, 0.5]).is_none());
+    assert!(fit([0.0, 0.25]).is_some());
+    assert!(fit([0.5, 1.0]).is_some());
+}
+
+#[test]
 fn plane_projection_retains_conic_carriers() {
     use crate::geometry::analytic::PlaneSurface;
     use crate::geometry::SolvedSurfaceGeometry;

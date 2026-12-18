@@ -208,6 +208,25 @@ pub(crate) fn header_losses(
                 )),
         );
     }
+    if let crate::container::F3dContainerKind::Document {
+        design_asset_folder,
+        shadowed_asset_folder: Some(shadowed),
+        ..
+    } = &scan.kind
+    {
+        losses.push(
+            crate::loss::F3dLossCode::ManifestAssetFolderInferred
+                .note(format!(
+                    "listed base resolves to {design_asset_folder:?} and {shadowed:?}; \
+                     the folder holding Manifest.dat is the asset folder"
+                ))
+                .with_provenance(cadmpeg_ir::SourceProvenance::in_stream(
+                    "f3d",
+                    cadmpeg_ir::stream_name!("Manifest.dat"),
+                    0,
+                )),
+        );
+    }
 
     for brep in &scan.breps {
         let Some(header) = brep

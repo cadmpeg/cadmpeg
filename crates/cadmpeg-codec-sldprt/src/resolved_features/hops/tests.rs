@@ -325,3 +325,29 @@ fn tags_that_join_only_the_same_class_take_their_declaration_order() {
         Some(vec![vec![40, 9, 100, 0, 1, 100_000], side.to_vec()])
     );
 }
+
+/// The own-word counts of the classes the table holds, and none for a class
+/// that wraps another hop.
+#[test]
+fn own_words_states_the_count_of_a_class_that_wraps_nothing() {
+    assert_eq!(super::own_words(SIDE), Some(1));
+    assert_eq!(super::own_words(END), Some(2));
+    assert_eq!(super::own_words("moMirPatternSurfIdRep_c"), None);
+}
+
+/// A run of `FACE_ID_2001` lists ends at the first word that no class of
+/// established own-word count delimits: `face_list_prefix` keeps the lists
+/// before it, and `face_lists` states the run only when they fill it.
+#[test]
+fn a_face_list_prefix_ends_at_a_class_whose_own_words_the_table_does_not_hold() {
+    let side: &[i64] = &[74, 9, 100, 0, 4];
+    let end: &[i64] = &[40, 9, 100, 0, 1, 0];
+    let wrapping: &[i64] = &[59, 9, 100, 0, 7, 8];
+    let known = [side, end].concat();
+    let with_wrapping = [side, end, wrapping].concat();
+    let prefix = super::face_list_prefix(&with_wrapping);
+    assert_eq!(prefix, vec![side, end]);
+    assert_eq!(super::face_list_prefix(&known), vec![side, end]);
+    assert_eq!(super::face_lists(&known), Some(vec![side, end]));
+    assert_eq!(super::face_lists(&with_wrapping), None);
+}
