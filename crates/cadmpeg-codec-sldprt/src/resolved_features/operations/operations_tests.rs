@@ -723,6 +723,53 @@ fn boundary_trailers_end_at_the_next_object() {
 }
 
 #[test]
+fn zero_continuation_compact_trailer_states_the_family_operation() {
+    let compact = |family: u16, operation: u8| {
+        let mut trailer = vec![0; 40];
+        trailer[4..6].copy_from_slice(&family.to_le_bytes());
+        trailer[6] = operation;
+        trailer[7] = 0xc0;
+        trailer[8..12].copy_from_slice(&7u32.to_le_bytes());
+        trailer[18] = 1;
+        trailer[20..22].copy_from_slice(&0x0274u16.to_le_bytes());
+        trailer[34..36].copy_from_slice(&0x00d2u16.to_le_bytes());
+        trailer
+    };
+    let (lane, name) = trailer_lane(7, &compact(0x0140, 0));
+    assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Join));
+    let (lane, name) = trailer_lane(7, &compact(0x01ca, 0));
+    assert_eq!(
+        feature_inline_operation_fields(&lane, &name),
+        Some((0x01ca, 0))
+    );
+    assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Cut));
+    let mut nonzero_continuation = compact(0x01ca, 2);
+    nonzero_continuation[16..18].copy_from_slice(&3u16.to_le_bytes());
+    let (lane, name) = trailer_lane(7, &nonzero_continuation);
+    assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Cut));
+    let mut unbounded = compact(0x01ca, 0);
+    unbounded[20..22].copy_from_slice(&0x8000u16.to_le_bytes());
+    let (lane, name) = trailer_lane(7, &unbounded);
+    assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Cut));
+    for (index, value) in [(18, 2), (22, 1), (34, 0), (36, 1)] {
+        let mut broken = compact(0x01ca, 0);
+        broken[index] = value;
+        let (lane, name) = trailer_lane(7, &broken);
+        assert_eq!(
+            feature_inline_operation_fields(&lane, &name),
+            None,
+            "byte {index} of the compact form"
+        );
+    }
+    let mut no_reference = compact(0x01ca, 0);
+    no_reference[20..22].copy_from_slice(&0u16.to_le_bytes());
+    let (lane, name) = trailer_lane(7, &no_reference);
+    assert_eq!(feature_inline_operation_fields(&lane, &name), None);
+    let (lane, name) = trailer_lane(7, &compact(0x01ca, 0)[..39]);
+    assert_eq!(feature_inline_operation_fields(&lane, &name), None);
+}
+
+#[test]
 fn inline_trailer_states_a_classless_extrusion_operation() {
     let sparse = |family: u16, operation: u8| {
         let mut trailer = vec![0; 40];
