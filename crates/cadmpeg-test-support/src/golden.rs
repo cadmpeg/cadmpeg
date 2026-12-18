@@ -281,15 +281,28 @@ impl Harness {
     }
 
     fn finish_check(&self, inputs: &[(String, Vec<u8>)], branches: &[Branch], from_files: bool) {
+        let update = std::env::var_os("UPDATE_GOLDEN").is_some();
+        let strict = std::env::var_os("GOLDEN_STRICT").is_some();
+        self.finish_check_with(inputs, branches, from_files, update, strict);
+    }
+
+    fn finish_check_with(
+        &self,
+        inputs: &[(String, Vec<u8>)],
+        branches: &[Branch],
+        from_files: bool,
+        update: bool,
+        strict: bool,
+    ) {
         assert!(
             !branches.is_empty(),
             "no golden branches; the harness would pass vacuously"
         );
-        let update = std::env::var_os("UPDATE_GOLDEN").is_some();
         let names: Vec<String> = inputs.iter().map(|(name, _)| name.clone()).collect();
         let mut failures: Vec<String> = Vec::new();
         for branch in branches {
-            failures.extend(self.compare_branch(branch, inputs, &names, update, from_files));
+            failures
+                .extend(self.compare_branch(branch, inputs, &names, update, from_files, strict));
         }
         assert!(
             failures.is_empty(),
@@ -372,6 +385,7 @@ impl Harness {
         names: &[String],
         update: bool,
         from_files: bool,
+        strict: bool,
     ) -> Vec<String> {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Mutex;
@@ -389,7 +403,7 @@ impl Harness {
                     let compared = if branch.exact {
                         texts_identical(&expected, &actual)
                     } else {
-                        compare_branch_snapshot(&expected, &actual)
+                        compare_branch_snapshot(&expected, &actual, strict)
                     };
                     compared.err().map(|mismatch| {
                         format!(
@@ -494,10 +508,10 @@ fn read_golden(path: &Path) -> std::io::Result<String> {
 
 /// Compares one branch golden to a fresh snapshot.
 ///
-/// When `GOLDEN_STRICT` is set, comparison is byte-exact and reports the first
-/// differing line. Otherwise delegates to [`snapshots_agree`].
-fn compare_branch_snapshot(expected: &str, actual: &str) -> Result<(), String> {
-    if std::env::var_os("GOLDEN_STRICT").is_some() {
+/// When `strict` is set (`GOLDEN_STRICT`), comparison is byte-exact and reports
+/// the first differing line. Otherwise delegates to [`snapshots_agree`].
+fn compare_branch_snapshot(expected: &str, actual: &str, strict: bool) -> Result<(), String> {
+    if strict {
         return texts_identical(expected, actual);
     }
     snapshots_agree(expected, actual)
@@ -639,70 +653,12 @@ pub fn snapshot_text(value: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::serde_erase::json;
-    use std::cell::Cell;
     use std::path::PathBuf;
-    use std::sync::{Mutex, MutexGuard};
 
     use super::{
         compare_branch_snapshot, first_line_diff, snapshot_text, snapshots_agree, Branch, Harness,
     };
     use cadmpeg_ir::compare::FLOAT_TOLERANCE;
-
-    /// Serializes tests that mutate an environment key this harness reads, so
-    /// parallel workers cannot observe a half-applied environment.
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
-    thread_local! {
-        static ENV_HOLDERS: Cell<usize> = const { Cell::new(0) };
-    }
-
-    /// Sets or clears one environment key for the duration of a test scope.
-    struct EnvGuard {
-        _lock: Option<MutexGuard<'static, ()>>,
-        key: &'static str,
-        previous: Option<std::ffi::OsString>,
-    }
-
-    impl EnvGuard {
-        fn set(key: &'static str, value: Option<&str>) -> Self {
-            let lock = if ENV_HOLDERS.get() == 0 {
-                Some(
-                    ENV_LOCK
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner),
-                )
-            } else {
-                None
-            };
-            ENV_HOLDERS.set(ENV_HOLDERS.get() + 1);
-            let previous = std::env::var_os(key);
-            // SAFETY: exclusive access to this process env key is held via
-            // `ENV_LOCK` for the guard lifetime.
-            unsafe {
-                match value {
-                    Some(value) => std::env::set_var(key, value),
-                    None => std::env::remove_var(key),
-                }
-            }
-            Self {
-                _lock: lock,
-                key,
-                previous,
-            }
-        }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            // SAFETY: same exclusive lock as `set`; restores prior value.
-            unsafe {
-                match &self.previous {
-                    Some(value) => std::env::set_var(self.key, value),
-                    None => std::env::remove_var(self.key),
-                }
-            }
-            ENV_HOLDERS.set(ENV_HOLDERS.get() - 1);
-        }
-    }
 
     /// A crate-shaped golden tree in the temporary directory, removed when the
     /// scope ends. [`Harness::new`] takes the manifest directory as text, so a
@@ -804,16 +760,12 @@ mod tests {
             "the texts must differ, or this test proves nothing"
         );
 
-        {
-            let _unset = EnvGuard::set("GOLDEN_STRICT", None);
-            assert!(
-                compare_branch_snapshot(&golden, &snapshot).is_ok(),
-                "default path must tolerate sub-tolerance float drift"
-            );
-        }
+        assert!(
+            compare_branch_snapshot(&golden, &snapshot, false).is_ok(),
+            "default path must tolerate sub-tolerance float drift"
+        );
 
-        let _strict = EnvGuard::set("GOLDEN_STRICT", Some("1"));
-        let error = compare_branch_snapshot(&golden, &snapshot)
+        let error = compare_branch_snapshot(&golden, &snapshot, true)
             .expect_err("GOLDEN_STRICT must reject byte-unequal text");
         assert!(error.contains("at line 1"), "{error}");
         assert!(error.contains("golden:"), "{error}");
@@ -826,12 +778,12 @@ mod tests {
         std::fs::write(tree.golden("fixture"), committed_text()).expect("write the golden");
         let harness = Harness::new(tree.manifest_dir(), "bin", "regenerate");
         let names = ["fixture".to_owned()];
-        let _unset = EnvGuard::set("GOLDEN_STRICT", None);
 
         let tolerant = harness.compare_branch(
             &Branch::named("decode", last_place_snapshot),
             &one_input(),
             &names,
+            false,
             false,
             false,
         );
@@ -841,6 +793,7 @@ mod tests {
             &Branch::exact("decode", last_place_snapshot),
             &one_input(),
             &names,
+            false,
             false,
             false,
         );
@@ -931,11 +884,12 @@ mod tests {
             "the texts must differ, or this test proves nothing"
         );
 
-        let _strict = EnvGuard::set("GOLDEN_STRICT", None);
-        let _update = EnvGuard::set("UPDATE_GOLDEN", Some("1"));
-        Harness::new(tree.manifest_dir(), "bin", "regenerate").check_inputs(
+        Harness::new(tree.manifest_dir(), "bin", "regenerate").finish_check_with(
             &one_input(),
             &[Branch::named("decode", last_place_snapshot)],
+            false,
+            true,
+            false,
         );
 
         assert_eq!(
@@ -951,9 +905,13 @@ mod tests {
         std::fs::write(tree.golden("fixture"), committed_text())
             .expect("write the committed golden");
 
-        let _update = EnvGuard::set("UPDATE_GOLDEN", Some("1"));
-        Harness::new(tree.manifest_dir(), "bin", "regenerate")
-            .check_inputs(&one_input(), &[Branch::named("decode", drifted_snapshot)]);
+        Harness::new(tree.manifest_dir(), "bin", "regenerate").finish_check_with(
+            &one_input(),
+            &[Branch::named("decode", drifted_snapshot)],
+            false,
+            true,
+            false,
+        );
 
         assert_eq!(
             std::fs::read_to_string(tree.golden("fixture")).expect("read the golden back"),
@@ -969,8 +927,12 @@ mod tests {
         std::fs::write(tree.golden("fixture"), committed_text())
             .expect("write the committed golden");
 
-        let _update = EnvGuard::set("UPDATE_GOLDEN", None);
-        Harness::new(tree.manifest_dir(), "bin", "regenerate")
-            .check_inputs(&one_input(), &[Branch::named("decode", drifted_snapshot)]);
+        Harness::new(tree.manifest_dir(), "bin", "regenerate").finish_check_with(
+            &one_input(),
+            &[Branch::named("decode", drifted_snapshot)],
+            false,
+            false,
+            false,
+        );
     }
 }
