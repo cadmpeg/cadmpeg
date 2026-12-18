@@ -1644,7 +1644,7 @@ fn find_mesh_surface_owner(
     let quantization_tolerance =
         coordinate_scale * f64::from(f32::EPSILON) * DISPLAY_QUANTIZATION_ULPS
             + EPS_DISPLAY_QUANTIZATION;
-    let mut owners = Vec::new();
+    let mut fitted_on_support = Vec::new();
     for (candidate_index, candidate) in candidates.iter().enumerate() {
         if !work.charge() {
             break;
@@ -1686,18 +1686,20 @@ fn find_mesh_surface_owner(
                 break;
             }
         }
-        if fits
-            && candidate
-                .trim
-                .as_ref()
-                .is_none_or(|trim| trim.contains_mesh(&samples, candidate.inverse, tolerance, work))
-        {
-            owners.push(candidate_index);
+        if fits {
+            fitted_on_support.push(candidate_index);
         }
     }
     if work.exhausted() {
         return Ok(MeshOwnerMatch::Unmatched);
     }
+    let owners = narrow_by_boundary(
+        &samples,
+        candidates,
+        &fitted_on_support,
+        quantization_tolerance,
+        work,
+    );
     match owners.as_slice() {
         [owner_idx] => Ok(MeshOwnerMatch::Matched {
             candidate_index: *owner_idx,
@@ -1801,12 +1803,11 @@ fn approximate_surface_owner(
     fits.sort_by(|left, right| left.1.total_cmp(&right.1));
     let best_deflection = fits[0].1;
     fits.retain(|(_, deflection)| *deflection <= best_deflection + quantization_tolerance);
-    fits.retain(|(index, _)| {
-        let candidate = &candidates[*index];
-        candidate.trim.as_ref().is_none_or(|trim| {
-            trim.contains_mesh(mesh, candidate.inverse, quantization_tolerance, work)
-        })
-    });
+    if fits.len() > 1 {
+        let tied = fits.iter().map(|(index, _)| *index).collect::<Vec<_>>();
+        let narrowed = narrow_by_boundary(mesh, candidates, &tied, quantization_tolerance, work);
+        fits.retain(|(index, _)| narrowed.contains(index));
+    }
     let [(index, deflection), rest @ ..] = fits.as_slice() else {
         return Ok(None);
     };
@@ -1876,6 +1877,38 @@ fn approximate_trimmed_surface_owner(
         return Ok(None);
     };
     Ok(Some((*index, *deflection)))
+}
+
+/// The candidates whose stored bounded-face relation holds every mesh
+/// position, where that relation separates candidates a shared support leaves
+/// open.
+///
+/// A table is a cache of one support. A rebuild that moved the boundary of the
+/// face it belongs to leaves the cache outside that boundary, so a candidate
+/// that alone carries every position keeps it and the relation decides only
+/// among candidates the same support cannot separate (spec §8).
+fn narrow_by_boundary(
+    mesh: &MeshSamples,
+    candidates: &[SurfaceCandidate<'_>],
+    fitted: &[usize],
+    quantization_tolerance: f64,
+    work: &WorkBudget,
+) -> Vec<usize> {
+    if fitted.len() < 2 {
+        return fitted.to_vec();
+    }
+    fitted
+        .iter()
+        .copied()
+        .filter(|index| {
+            let candidate = &candidates[*index];
+            let tolerance = candidate.tolerance.max(quantization_tolerance);
+            candidate
+                .trim
+                .as_ref()
+                .is_none_or(|trim| trim.contains_mesh(mesh, candidate.inverse, tolerance, work))
+        })
+        .collect()
 }
 
 fn is_planar_surface(surface: &SolvedSurfaceGeometry) -> bool {
