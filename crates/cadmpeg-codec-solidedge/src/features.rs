@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_container::compound::CompoundSnapshot;
+use crate::container::DocStreams;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback, UnorderedKind};
@@ -820,7 +820,7 @@ fn copy_header(bytes: &[u8]) -> Option<(String, u32, u32)> {
 /// assembly, adds nothing. Features state their family and no operands.
 pub(crate) fn project<'a>(
     ctx: &DecodeContext<'a>,
-    snapshot: &CompoundSnapshot<'a>,
+    snapshot: &DocStreams<'_, 'a>,
     cluster: View<'a>,
     definition: &ProductDefinitionId,
     body_keys: &BTreeMap<u32, cadmpeg_ir::ids::BodyId>,

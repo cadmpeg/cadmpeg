@@ -11,9 +11,10 @@ use super::link_path;
 use crate::layout::file_moniker;
 use crate::test_support::{
     assembly_document, assembly_document_unprefixed, assembly_document_with_structure,
-    assembly_document_with_table, assembly_document_with_visibility, break_stream, link_stream,
-    mirror_document, structure_entry, structure_items, structure_node, structure_stream,
-    visibility_stream, MirrorSpec, OccurrenceSpec, SiteSpec,
+    assembly_document_with_table, assembly_document_with_visibility, break_stream, family_document,
+    family_info, link_stream, member_table, member_table_of, mirror_document, structure_entry,
+    structure_items, structure_node, structure_stream, visibility_stream, MemberSpec, MirrorSpec,
+    OccurrenceSpec, RecordSpec, SiteSpec,
 };
 use crate::SolidEdgeCodec;
 
@@ -412,6 +413,220 @@ fn document_without_a_collection_adds_nothing() {
     assert!(codes(&result)
         .iter()
         .all(|code| !code.starts_with("assembly.")));
+}
+
+fn member<'a>(name: &'a str, listed: &'a [u32], ids: &[u32]) -> MemberSpec<'a> {
+    MemberSpec {
+        name,
+        listed,
+        occurrences: ids
+            .iter()
+            .map(|&id| OccurrenceSpec::at_identity(id, SITE))
+            .collect(),
+    }
+}
+
+fn ids(result: &DecodeResult) -> Vec<String> {
+    occurrences(result)
+        .iter()
+        .map(|occurrence| occurrence.id.to_string())
+        .collect()
+}
+
+#[test]
+fn family_places_the_occurrences_the_active_member_lists() {
+    let members = [
+        member("alpha", &[20], &[20, 21]),
+        member("beta", &[20, 21], &[20]),
+    ];
+    let result = decode(family_document(
+        family_info("alpha"),
+        None,
+        &members,
+        &[site()],
+    ));
+    assert_eq!(ids(&result), ["solidedge:model:occurrence#20"]);
+    assert_eq!(count(&result, "family.member-unread"), 0);
+    let result = decode(family_document(
+        family_info("BETA"),
+        None,
+        &members,
+        &[site()],
+    ));
+    assert_eq!(ids(&result), ["solidedge:model:occurrence#20"]);
+    let all = [member("alpha", &[20, 21], &[20, 21])];
+    let result = decode(family_document(family_info("alpha"), None, &all, &[site()]));
+    assert_eq!(occurrences(&result).len(), 2);
+}
+
+/// The notes of the occurrences on which the member record and the member
+/// storage disagree.
+fn mismatches(result: &DecodeResult) -> Vec<String> {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "family.occurrence-mismatch")
+        .map(|loss| loss.message.clone())
+        .collect()
+}
+
+#[test]
+fn family_record_and_storage_that_agree_add_no_mismatch() {
+    let members = [member("alpha", &[20, 21], &[20, 21])];
+    let result = decode(family_document(
+        family_info("alpha"),
+        None,
+        &members,
+        &[site()],
+    ));
+    assert!(mismatches(&result).is_empty());
+}
+
+#[test]
+fn stored_occurrence_the_member_record_does_not_list_is_named() {
+    let members = [member("alpha", &[20], &[20, 21])];
+    let result = decode(family_document(
+        family_info("alpha"),
+        None,
+        &members,
+        &[site()],
+    ));
+    assert_eq!(ids(&result), ["solidedge:model:occurrence#20"]);
+    let notes = mismatches(&result);
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("0x15"), "{notes:?}");
+}
+
+#[test]
+fn listed_occurrence_the_member_storage_does_not_reference_is_named() {
+    // The record lists 20 and 21; the storage holds 21 only.
+    for (excluded, state) in [(&[20][..], "excludes"), (&[], "places")] {
+        let table = member_table_of(&[RecordSpec {
+            name: "alpha",
+            excluded,
+            listed: &[20, 21],
+            word: 3,
+        }]);
+        let members = [member("alpha", &[20, 21], &[21])];
+        let result = decode(family_document(
+            family_info("alpha"),
+            Some(table),
+            &members,
+            &[site()],
+        ));
+        assert_eq!(ids(&result), ["solidedge:model:occurrence#21"]);
+        let notes = mismatches(&result);
+        assert_eq!(notes.len(), 1);
+        assert!(
+            notes[0].contains("0x14") && notes[0].contains(state),
+            "{notes:?}"
+        );
+    }
+}
+
+#[test]
+fn family_without_a_member_record_keeps_every_occurrence() {
+    let members = [member("alpha", &[20], &[20, 21])];
+    let table = member_table(&[("other", &[20])]);
+    let result = decode(family_document(
+        family_info("alpha"),
+        Some(table),
+        &members,
+        &[site()],
+    ));
+    assert_eq!(occurrences(&result).len(), 2);
+    assert_eq!(count(&result, "family.member-unread"), 1);
+}
+
+#[test]
+fn unreadable_family_streams_add_a_loss_and_keep_the_decode() {
+    let members = [member("alpha", &[20], &[20, 21])];
+    for (stream, placed) in [("FamilyInfo", 0), ("Family of Assemblies Members", 2)] {
+        let file = family_document(family_info("alpha"), None, &members, &[site()]);
+        let result = decode(break_stream(file, stream));
+        assert_eq!(occurrences(&result).len(), placed, "{stream}");
+        assert_eq!(count(&result, "family.member-unread"), 1, "{stream}");
+    }
+}
+
+#[test]
+fn family_member_whose_cluster_does_not_open_charges_its_sites() {
+    let members = [member("alpha", &[20], &[20])];
+    let file = family_document(family_info("alpha"), None, &members, &[site()]);
+    let result = decode(break_stream(file, "PSMcluster0"));
+    assert!(occurrences(&result).is_empty());
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+}
+
+#[test]
+fn family_name_in_another_case_counts_the_sites_of_its_storage() {
+    let members = [member("alpha", &[20], &[20])];
+    let file = family_document(family_info("ALPHA"), None, &members, &[site()]);
+    let result = decode(break_stream(file, "PSMcluster0"));
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+}
+
+#[test]
+fn family_naming_no_member_storage_places_nothing() {
+    let members = [member("alpha", &[20], &[20])];
+    let result = decode(family_document(
+        family_info("gone"),
+        None,
+        &members,
+        &[site()],
+    ));
+    assert!(occurrences(&result).is_empty());
+    assert_eq!(count(&result, "family.member-unread"), 1);
+}
+
+/// Occurrence identifiers of a family of four, in insertion order.
+const FOUR: [u32; 4] = [20, 21, 22, 23];
+
+/// The suppression of each occurrence of a family of four whose second member
+/// excludes `excluded`, with the first record's last word `word`.
+fn suppression(word: u32, excluded: &[u32]) -> Vec<Option<bool>> {
+    let table = member_table_of(&[
+        RecordSpec {
+            name: "alpha",
+            excluded: &[],
+            listed: &FOUR,
+            word,
+        },
+        RecordSpec {
+            name: "beta",
+            excluded,
+            listed: &FOUR,
+            word: 3,
+        },
+    ]);
+    let members = [member("alpha", &FOUR, &FOUR)];
+    let result = decode(family_document(
+        family_info("alpha"),
+        Some(table),
+        &members,
+        &[site()],
+    ));
+    assert_eq!(count(&result, "family.member-unread"), 0);
+    occurrences(&result)
+        .iter()
+        .map(|occurrence| occurrence.suppressed)
+        .collect()
+}
+
+#[test]
+fn family_member_state_suppresses_the_excluded_occurrences_it_keeps() {
+    // The family documents hold no structure list, so only an excluded
+    // occurrence states its suppression.
+    let off = None;
+    let on = Some(true);
+    // The first member is active: nothing is excluded.
+    assert_eq!(suppression(3, &[21]), [off; 4]);
+    // The second member is active.
+    assert_eq!(suppression(1, &[]), [off; 4]);
+    assert_eq!(suppression(1, &[20]), [on, off, off, off]);
+    assert_eq!(suppression(1, &[23]), [off, off, off, on]);
+    assert_eq!(suppression(1, &[21, 23]), [off, on, off, on]);
 }
 
 /// Four occurrences, objects 20 to 23, of the site, with a visibility table

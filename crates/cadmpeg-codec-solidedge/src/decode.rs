@@ -41,10 +41,11 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         crate::drawing::project(ctx, &snapshot, &mut ir, &mut body.losses)?;
     }
     if !ctx.container_only() && !drawing {
+        let member = container::DocStreams::select(ctx, &snapshot, &mut body.losses)?;
         let definition = root_definition();
         let mut product = ProductDefinition::root(definition.clone(), ExternalDocument::default());
-        let cluster = match snapshot.stream(settings::CLUSTER_STREAM) {
-            Some(entry) => match snapshot.open(ctx, entry) {
+        let cluster = match member.stream(settings::CLUSTER_STREAM) {
+            Some(entry) => match member.open(ctx, entry) {
                 Ok(cluster) => Ok(cluster),
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => Err(format!(
@@ -73,15 +74,15 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         ir.model.product_definitions.push(product);
         let design = ctx.depth() >= DecodeDepth::Design;
         if design {
-            sheet_metal::project_rule(ctx, &snapshot, &definition, &mut ir, &mut body.losses)?;
+            sheet_metal::project_rule(ctx, &member, &definition, &mut ir, &mut body.losses)?;
         }
         if let Err(reason) = &cluster {
-            assembly::cluster_unread(&snapshot, reason, &mut body.losses);
+            assembly::cluster_unread(&member, reason, &mut body.losses);
         }
         if let Ok(cluster) = cluster {
             assembly::project(
                 ctx,
-                &snapshot,
+                &member,
                 cluster,
                 &definition,
                 &mut ir,
@@ -89,8 +90,8 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             )?;
         }
         sheet_metal::complete_scope(&mut ir);
-        let displays = match snapshot.stream(parts_lite::STREAM) {
-            Some(entry) => match snapshot.open(ctx, entry) {
+        let displays = match member.stream(parts_lite::STREAM) {
+            Some(entry) => match member.open(ctx, entry) {
                 Ok(stream) => {
                     if stream.window().is_empty() {
                         body.losses.push(SolidEdgeLossCode::BodyDisplayUnread.note(
@@ -116,7 +117,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             let CompoundEntry::Stream(entry) = entry else {
                 continue;
             };
-            if !partition::is_primary(entry.path()) {
+            if !member
+                .relative(entry.path())
+                .is_some_and(partition::is_primary)
+            {
                 continue;
             }
             found = true;
@@ -261,7 +265,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             if design {
                 features::project(
                     ctx,
-                    &snapshot,
+                    &member,
                     cluster,
                     &definition,
                     &body_keys,

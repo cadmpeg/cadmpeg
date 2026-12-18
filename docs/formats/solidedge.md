@@ -1092,6 +1092,88 @@ occurrence has `m` `0`. Hiding an occurrence leaves its
 `CLSID_JAsmReference` object, `JAsmRefAttr`, `JSitesList` and `PSMroots`
 unchanged. The stream `JVisibleData` states no visibility.
 
+### 9.13 Family of assemblies
+
+A family-of-assemblies document has none of the ordinary root streams.
+Its root holds the streams `FamilyInfo`, `FamilyPropertyFlags` and
+`FOAPublishData`, a master storage named `Master` followed by U+0001, and one
+storage per family member. A member storage is named by the member name. The
+master storage and each member storage hold the streams of an ordinary
+document (`JSitesList`, `PSMroots`, `PSMcluster0`, `PSMtypetable`,
+`PSMspacemap/...`, `JSite<N>/\x01Ole` and the others); every stream path of
+this specification is relative to the storage of the selected member.
+
+A name is a `u32` count of UTF-16LE units that includes the terminating zero
+unit, followed by the units. `FamilyInfo` holds the name of a member. The
+document is read from the member storage with that name. Activating another
+member leaves `FamilyInfo` unchanged.
+
+`FOAPublishData` lists the members as records of the identifier `0xa000 + k`
+(`k` from 1) and the member name.
+
+The stream `Family of Assemblies Members` of the master storage holds the
+member table. It starts with a header, then one record per member. A record
+starts with the bytes `51 51 51 00`, the `u32` member identifier and the member
+name, followed by:
+
+| Field | Size |
+| --- | ---: |
+| `u32` count `c` | 4 |
+| `c` entries, each a `u32` object identifier | 4 `c` |
+| `u32` replacement count `r` | 4 |
+| `r` replacement entries, each three `u32` words | 12 `r` |
+| two `u32` zero words | 8 |
+| two blocks, each a `u32` `1`, a 16-byte class identifier and a `u32` `0` | 48 |
+| `u32` count `n` | 4 |
+| `n` entries | 111 `n` |
+| further bytes to the end of the record | |
+
+An entry of the second list is the `u32` identifier of a `CLSID_JAsmReference`
+object, the 13 `f64` words of the placement of §9.2 (rotation, translation and
+the word `1`) and 3 bytes. A record ends before the next record tag or at the
+end of the stream. The last `u32` of a record is its state word.
+
+The first list of a record names the occurrences that the member excludes; it
+is empty for a member that excludes none. Where a record and its member storage
+agree, the second list names every occurrence of the family, and the references
+collection (§9.1) of the member storage lists the `CLSID_JAsmReference` objects
+of the same occurrences. The two can disagree: a storage can omit an occurrence
+that the record lists, and a storage can hold an occurrence that the record does
+not list. What each disagreement states is not settled (DR-1102). The placement of an occurrence is equal
+in every member storage that holds its object.
+
+A replacement entry starts with an occurrence identifier, followed by two
+`u32` words. The occurrence list follows the replacement entries and
+the two zero words. The member storage supplies the reference objects for
+that member.
+
+For state words 1 and 3, the first record has state 3 while the first
+member is active and state 1 while another member is active. The other
+records have state 3. In a family of two members the active member is therefore the
+first member when bit 1 (`2`) of the state word of the first record is set and
+the second member otherwise. For three or more members, a cleared bit states
+that the first member is inactive; the other records can all have state 3.
+This state identifies the group of later members. Selection within that group
+requires another selector.
+The state word can also be 5. The data after the occurrence list has a variable
+length; the state word remains the last word of the record.
+
+The state word of the first record determines the active member. The decoder
+applies the record of the member that `FamilyInfo` names, and reports
+`family.member-unread`, in three cases: the first record does not read, bit 1 is
+clear and the table does not hold two records, or bit 1 is set and `FamilyInfo`
+names another member. Where the record that the decoder applies does not read, it
+keeps every occurrence of the member storage, excludes none and reports the
+same code.
+
+The active member places the occurrences of its record's second list, taken
+from the references collection of the storage that `FamilyInfo` names. An
+occurrence in the first list of the active member's record is excluded. Where
+the member storage holds its object, it keeps its object and placement and is
+suppressed in the active state. The decoder transfers the occurrences that both
+the record and the storage list, and reports each other occurrence with
+`family.occurrence-mismatch`.
+
 ### 9.14 Assembly patterns
 
 A pattern of an occurrence along a layout sketch is a `CLSID_JAsmPattern`
