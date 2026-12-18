@@ -129,3 +129,196 @@ fn a_body_folder_block_tail_without_an_object_after_its_zero_bytes_charges_the_l
         assert_eq!(assumptions, 1, "{version}");
     }
 }
+
+/// Whether the bytes after a feature block confirm that its tail ends at `at`, for `class` and
+/// `version` (§2.3).
+fn confirmed(own: &[u8], version: u32, class: &str, at: usize) -> bool {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(own, &arena, &DecodePolicy::desktop()).expect("context");
+    let known = HashMap::from([(1, Arc::<str>::from("moNodeName_c"))]);
+    let mut reader = Reader::new(&ctx, own, at, known, 2, Some(version));
+    super::super::own_tail_at(&mut reader, class, at)
+}
+
+/// A feature body head with no bodies: twelve zero bytes, five u32 `0` and u16 `1` (§2.3).
+fn body_head() -> Vec<u8> {
+    let mut head = vec![0_u8; 32];
+    head.extend([1, 0]);
+    head
+}
+
+/// An empty `CString`: `ff fe ff`, a count of zero (§2.2).
+fn empty_cstring() -> Vec<u8> {
+    vec![0xff, 0xfe, 0xff, 0x00]
+}
+
+/// The u32 `0` a folder writes after its block tail from `swVersion` 11000 (§2.3).
+fn folder_own_word() -> Vec<u8> {
+    vec![0_u8; 4]
+}
+
+#[test]
+fn a_feature_body_block_tail_is_confirmed_by_its_body_head() {
+    for class in [
+        "moExtrusion_c",
+        "moHoleWzd_c",
+        "moLPattern_c",
+        "moMirrorPattern_c",
+    ] {
+        for version in [9000, 10000] {
+            let own = body_head();
+            let bytes = feature_with_own(version, &own);
+            let (result, _, assumptions) = read_block_tail(&bytes, Some(version), class);
+            assert!(result.is_ok(), "{class} {version}");
+            assert_eq!(assumptions, 0, "{class} {version}");
+        }
+    }
+}
+
+#[test]
+fn a_feature_body_block_tail_without_its_body_head_charges_the_layout() {
+    for class in ["moExtrusion_c", "moHoleWzd_c", "moLPattern_c"] {
+        for version in [9000, 10000] {
+            let own = vec![0_u8; 16];
+            let bytes = feature_with_own(version, &own);
+            let (result, _, assumptions) = read_block_tail(&bytes, Some(version), class);
+            assert!(result.is_ok(), "{class} {version}");
+            assert_eq!(assumptions, 1, "{class} {version}");
+        }
+    }
+}
+
+#[test]
+fn a_material_folder_block_tail_is_confirmed_by_its_cstring_u32_and_object() {
+    for version in [9000, 10000] {
+        let mut own = empty_cstring();
+        own.extend(0_u32.to_le_bytes());
+        own.extend(next_object());
+        assert!(
+            confirmed(&own, version, "moMaterialFolder_c", 0),
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn a_material_folder_block_tail_from_11000_is_confirmed_after_its_u32_zero() {
+    let mut own = folder_own_word();
+    own.extend(empty_cstring());
+    own.extend(0_u32.to_le_bytes());
+    own.extend(next_object());
+    assert!(confirmed(&own, 15000, "moMaterialFolder_c", 0));
+    assert!(confirmed(&own, 10000, "moMaterialFolder_c", 4));
+}
+
+#[test]
+fn a_material_folder_block_tail_without_its_object_charges_the_layout() {
+    for version in [9000, 10000] {
+        let mut own = empty_cstring();
+        own.extend(0_u32.to_le_bytes());
+        own.extend([0_u8; 8]);
+        let bytes = feature_with_own(version, &own);
+        let (result, _, assumptions) = read_block_tail(&bytes, Some(version), "moMaterialFolder_c");
+        assert!(result.is_ok(), "{version}");
+        assert_eq!(assumptions, 1, "{version}");
+    }
+}
+
+#[test]
+fn a_material_folder_block_tail_before_10000_whose_object_stands_one_word_later_charges() {
+    let object = next_object();
+    let mut own = empty_cstring();
+    own.extend(object.clone());
+    let bytes = feature_with_own(9000, &own);
+    let end = bytes.len() - object.len();
+    let (result, at, assumptions) = read_block_tail(&bytes, Some(9000), "moMaterialFolder_c");
+    assert!(result.is_ok());
+    assert_eq!(at, end);
+    assert_eq!(assumptions, 1);
+}
+
+#[test]
+fn a_favourite_folder_block_tail_is_confirmed_by_its_two_words() {
+    let mut own = vec![0_u8; 4];
+    own.extend(1_u32.to_le_bytes());
+    for version in [10000, 15000] {
+        assert!(
+            confirmed(&own, version, "moFavoriteFolder_c", 0),
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn a_favourite_folder_block_tail_is_confirmed_by_its_empty_count() {
+    let mut own = vec![0_u8; 2];
+    own.extend(next_object());
+    let bytes = feature_with_own(9000, &own);
+    let end = bytes.len() - own.len();
+    let (result, at, assumptions) = read_block_tail(&bytes, Some(9000), "moFavoriteFolder_c");
+    assert!(result.is_ok());
+    assert_eq!(at, end);
+    assert_eq!(assumptions, 0);
+}
+
+#[test]
+fn a_favourite_folder_block_tail_with_one_word_charges_the_layout() {
+    let own = vec![0_u8; 4];
+    let bytes = feature_with_own(10000, &own);
+    let (result, _, assumptions) = read_block_tail(&bytes, Some(10000), "moFavoriteFolder_c");
+    assert!(result.is_ok());
+    assert_eq!(assumptions, 1);
+}
+
+#[test]
+fn a_history_folder_block_tail_is_confirmed_by_its_count_and_first_item() {
+    let mut own = vec![1_u8, 0];
+    own.extend(next_object());
+    let bytes = feature_with_own(9000, &own);
+    let end = bytes.len() - own.len();
+    let (result, at, assumptions) = read_block_tail(&bytes, Some(9000), "moHistoryFolder_c");
+    assert!(result.is_ok());
+    assert_eq!(at, end);
+    assert_eq!(assumptions, 0);
+}
+
+#[test]
+fn a_history_folder_block_tail_from_11000_is_confirmed_after_its_u32_zero() {
+    let mut own = folder_own_word();
+    own.extend([1_u8, 0]);
+    own.extend(next_object());
+    assert!(confirmed(&own, 15000, "moHistoryFolder_c", 0));
+}
+
+#[test]
+fn a_docs_folder_block_tail_is_confirmed_by_its_u32_and_next_object() {
+    for class in [
+        "moDocsFolder_c",
+        "moCommentsFolder_c",
+        "moEqnFolder_c",
+        "moSensorFolder_c",
+    ] {
+        let mut own = folder_own_word();
+        own.extend(next_object());
+        assert!(confirmed(&own, 15000, class, 0), "{class}");
+        assert!(confirmed(&own, 12000, class, 0), "{class}");
+    }
+}
+
+#[test]
+fn a_docs_folder_block_tail_without_the_next_object_charges_the_layout() {
+    let mut own = folder_own_word();
+    own.extend([0_u8; 8]);
+    let bytes = feature_with_own(15000, &own);
+    let (result, _, assumptions) = read_block_tail(&bytes, Some(15000), "moDocsFolder_c");
+    assert!(result.is_ok());
+    assert_eq!(assumptions, 1);
+}
+
+#[test]
+fn a_folder_block_tail_before_11000_has_no_u32_zero_to_confirm_it() {
+    let mut own = next_object();
+    own.extend([0_u8; 4]);
+    assert!(!confirmed(&own, 10000, "moDocsFolder_c", 0));
+}

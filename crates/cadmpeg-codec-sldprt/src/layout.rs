@@ -6050,3 +6050,17 @@ pub(crate) mod chamfer_surface_identity_lead {
     /// Offset of `rep_count` (`u32`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const REP_COUNT: usize = 62;
 }
+
+/// Byte offsets for the `folder_block_own_word` record.
+///
+/// Spec §2.3. Record length 4 B.
+///
+/// ```text
+/// The u32 `0` that a folder class writes after its block tail, before its own bytes, in a file whose `swVersion` is 11000 or above.
+/// ```
+pub(crate) mod folder_block_own_word {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 4;
+    /// Stated value of `word` (`u32`). Spec §2.3.
+    pub(crate) const WORD_VALUE: u32 = 0x0000_0000;
+}
