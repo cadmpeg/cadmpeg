@@ -499,7 +499,8 @@ pub(super) fn hole_profile<'a>(
 
 /// A hole start from `candidate`. A face whose walk stopped inside the
 /// placement sketch is kept only when its hop list is a stored face
-/// identity and it is not the off-plane hop `rejected`. Any other
+/// identity and it is not the off-plane hop `rejected`. A walked face that
+/// lies on no plane of the placement sketch supplies no start. Any other
 /// unfinished face yields to the plane-face marker.
 fn sketch_hole_start(
     reader: &mut Reader<'_>,
@@ -527,7 +528,10 @@ fn sketch_hole_start(
                         .iter()
                         .any(|identity| identity.values == *list)
             });
-            if !rejected_hop && (!stopped_inside || stored_identity) {
+            if !rejected_hop
+                && (!stopped_inside || stored_identity)
+                && on_sketch_plane(reader, position, &hops)
+            {
                 let stored = Stored {
                     hops: &hops,
                     path: String::new(),
@@ -554,6 +558,51 @@ fn sketch_hole_start(
             ))
         }
     }
+}
+
+/// Whether the face that the first hop list of `hops` names lies on the plane
+/// of the placement sketch of `position`. A sketch plane is planar, so a face
+/// of another surface is no start face, and neither is a plane that is not the
+/// plane of that sketch. A list that names no face of the part keeps the
+/// reading, as does a surface the decoder does not solve.
+fn on_sketch_plane(reader: &Reader<'_>, position: &records::Feature, hops: &[Vec<u32>]) -> bool {
+    let context = reader.context;
+    let face = hops.first().and_then(|list| {
+        context
+            .names
+            .identities()
+            .iter()
+            .chain(context.names.wrapped())
+            .find(|identity| &identity.values == list)
+            .map(|identity| &identity.target)
+    });
+    let Some(face) = face else {
+        return true;
+    };
+    let Some(surface) = context
+        .faces
+        .iter()
+        .find(|held| &held.id == face)
+        .and_then(|held| {
+            context
+                .surfaces
+                .iter()
+                .find(|surface| surface.id == held.surface)
+        })
+    else {
+        return true;
+    };
+    let frame = reader
+        .sketch_of(&position.id)
+        .and_then(|sketch| context.stored.get(&sketch)?.frame);
+    let Some(frame) = frame else {
+        // The frame of the sketch is unread: only the kind of its surface is known.
+        return match surface.geometry.solved() {
+            Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(_)) | None => true,
+            Some(_) => false,
+        };
+    };
+    !crate::design_v11::sketch::off_plane(surface, frame)
 }
 
 pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {

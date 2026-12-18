@@ -270,6 +270,108 @@ fn hole_start_resolves_walked_plane_face_without_datum_fallback() {
     ));
 }
 
+/// [`hole_case_setup`] whose body holds one cylindrical face.
+pub(super) fn hole_case_setup_on_cylinder(
+    keywords: &str,
+    classes: &[(&str, &str, u32)],
+) -> (cadmpeg_ir::document::CadIr, crate::native::SldprtNative) {
+    let ir = super::decode(&super::with_history(
+        crate::test_support::container::sldprt_with_body(
+            &crate::test_support::parasolid::closed_cylinder_body(),
+        ),
+        keywords.as_bytes(),
+        classes,
+    ));
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    (ir, native)
+}
+
+/// A walked face of the placement sketch's plane supplies the start only when
+/// it is a plane of that sketch: a face of a cylinder supplies none.
+#[test]
+fn hole_start_keeps_no_walked_plane_face_of_another_surface() {
+    use crate::brep::attrib::NativeIdentity;
+    use crate::carchive::reader::{
+        PlaneObject, SketchPlanePointer, WalkedFaceHop, WalkedFaceReference,
+    };
+
+    let keywords = r#"<Keywords Name="Part">
+        <Feature Name="Front" id="2"/>
+        <Extrusion Name="Boss" Type="BossExtrude" id="5"/>
+        <Sketch Name="Sketch1" Type="ProfileFeature" id="10"/>
+        <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="10"/>
+    </Keywords>"#;
+    let classes = &[
+        ("moRefPlane_c", "Front", 2),
+        ("moExtrusion_c", "Boss", 5),
+        ("moProfileFeature_c", "Sketch1", 10),
+        ("moHoleWzd_c", "Hole1", 11),
+    ];
+    let (ir, native) = hole_case_setup_on_cylinder(keywords, classes);
+    let mut lane = EdgeLane::new().lane();
+    lane.configuration = Some("0".into());
+    lane.native_payload = vec![0; 512].into();
+    lane.names = vec![
+        hole_name_record(&lane.id, 0, 100, "Sketch1", 10),
+        hole_name_record(&lane.id, 1, 300, "Hole1", 11),
+    ];
+    let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+    exact.insert_planes(
+        &lane.id,
+        vec![SketchPlanePointer {
+            site: 260,
+            plane: Some(PlaneObject {
+                start: 150,
+                end: 250,
+                feature: Some(2),
+            }),
+        }],
+    );
+    exact.insert_face_details(
+        &lane.id,
+        vec![WalkedFaceReference {
+            start: 180,
+            end: 245,
+            marker: 202,
+            hops: vec![WalkedFaceHop {
+                class: "moFromSktEntSurfIdRep_c".into(),
+                fid: 5,
+                ts: 1_500_000_000,
+                own: vec![3, 0, 0, 0],
+            }],
+        }],
+        std::collections::HashMap::from([(150, vec![0])]),
+        std::collections::HashMap::new(),
+    );
+    let persistent_faces = vec![NativeIdentity {
+        target: ir.geometry.faces[0].id.clone(),
+        values: vec![74, 5, 1_500_000_000, 0, 3],
+    }];
+    let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
+    let witnessed = crate::design_v11::Witnessed {
+        patterns: &patterns,
+        exact_profiles: &exact,
+    };
+    let (timeline, typed) = project_hole_with_witnessed(
+        &ir,
+        &native.feature_histories,
+        lane,
+        &persistent_faces,
+        witnessed,
+    );
+    let feature = timeline_feature(&timeline, "Hole1");
+    let FeatureOperation::Hole(hole) = &feature.definition.operation else {
+        panic!("hole");
+    };
+    assert!(hole.start.is_none());
+    assert!(unread(feature, &typed).contains("the start face of a hole"));
+}
+
 #[test]
 fn hole_start_resolves_explicit_datum_plane_without_face_reference() {
     use crate::carchive::reader::{PlaneObject, SketchPlanePointer};
