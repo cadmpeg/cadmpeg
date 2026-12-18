@@ -200,13 +200,13 @@ references to sheet rank and tab position. Compare the collection header
 across view-section counts. Change each sheet property separately to assign
 the opaque prefix and name-extension fields.
 
-### DR-1055. Bend relief length and shape
+### DR-1034. Flange constants and options
 
-**Question.** Which dimension of a bend relief does the relief length (§15.1) set, and where is the relief shape stored?
+**Question.** Which options set the flange object slots that hold the same value in every stored flange, and which values can the offset kind, the dimension side and the corner relief take?
 
-**Known.** The relief width and relief length variables hold the values set as the document defaults. A document with no flange has no bend relief to measure.
+**Known.** The `Double Value Object` slots at offsets 268, 352 and 460 of §15.3, the constants that follow the relief type, and the zero-valued `CLSID_JDim` that follows them hold the same value in every stored flange. The field that selects the 8-byte header extension of a 563-byte edge proxy (§7.6) is not established.
 
-**Need.** A flange with a bend relief at two relief lengths, and a copy with each relief shape.
+**Need.** A flange with each offset type, the dimension side, the corner relief option, and a flange of each kind created by the Flange command.
 
 ### DR-1260. Drawing view frame and document reference
 

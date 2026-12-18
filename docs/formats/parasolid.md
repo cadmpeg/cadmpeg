@@ -755,6 +755,39 @@ A system attribute definition uses the §7 attribute nodes. It states a name, a
 type identifier, action codes, legal-owner flags, and field codes; its
 instances state the §7 value lanes.
 
+The primary framing of §2 reports each framed node family that no consumer
+reads, except the four families whose records name nodes and state no values of
+their own. A LIST (70) states a list header: its owner, its neighbours, its
+lengths, and its blocks. A POINTER_LIS_BLOCK (74) states the entries of one
+list. A WORLD (101) states the model roots and the identity counters. A
+GEOMETRIC_OWNER (141) states the owner, the two ring neighbours, and the shared
+geometry of one carrier. Every node these records name keeps the record of its
+own type, and none of the four holds a coordinate, a name, or a count of model
+content, so the framing reports no fact for them. The family column names
+GEOMETRIC_OWNER as geometry because a geometry node names it: the `owner`,
+`next`, `previous`, and `shared_geometry` fields of §4.3 are references, and no
+face or edge borrows a value from the ring. A carrier that no emitted face,
+edge, or construction references keeps whatever its own family charges. The other unread families state model content, and each reports one fact
+per stream and node type: ASSEMBLY (10) and INSTANCE (11) state part structure,
+KEY (102) states the name of a procedural form, PE_SURF (120), INT_PE_DATA
+(121), EXT_PE_DATA (122), and PE_CURVE (130) state a procedural surface or
+curve, and HELIX_CU_FORM (163) and HELIX_SU_FORM (184) state a helix by its
+axis, hand, turns, and pitch. §2.1 gives the fields of the LIST,
+POINTER_LIS_BLOCK, and WORLD records. These are the fields of the other
+families: types 163 and 184 take their lists from schema 13006, and every other
+row holds in both base lists.
+
+| Type | Name | Effective fields in wire order |
+| ---: | --- | --- |
+| 102 | KEY | variable character `string` |
+| 120 | PE_SURF | u32 `node_id`; pointers `attributes_features` 1019, `owner` 1007, `next` 1006, `previous` 1006, `geometric_owner` 141; bytes `sense`, `type`; pointers `data` 1027, `tf` 100, variable pointer array `internal_geom` 1028 |
+| 121 | INT_PE_DATA | u32 `geom_type`; pointers `real_array` 83, `int_array` 82 |
+| 122 | EXT_PE_DATA | pointers `key` 102, `real_array` 83, `int_array` 82 |
+| 130 | PE_CURVE | u32 `node_id`; pointers `attributes_features` 1019, `owner` 1010, `next` 1008, `previous` 1008, `geometric_owner` 141; bytes `sense`, `type`; pointers `data` 1027, `tf` 100, variable pointer array `internal_geom` 1028 |
+| 141 | GEOMETRIC_OWNER | pointers `owner` 1003, `next` 141, `previous` 141, `shared_geometry` 1003 |
+| 163 | HELIX_CU_FORM | vectors `axis_pt`, `axis_dir`; byte `hand`; interval `turns`; reals `pitch`, `gap`, `tol` |
+| 184 | HELIX_SU_FORM | vectors `axis_pt`, `axis_dir`, `point`; byte `hand`; interval `turns`; reals `pitch`, `tol` |
+
 ### 4.4 Layout-table scope
 
 The layout table in `docs/layouts/parasolid.toml` holds fixed numbers: the
@@ -1050,6 +1083,8 @@ Each extended reference in the five-reference common header shifts the analytic 
 
 Validity gates: CIRCLE, ELLIPSE, CYLINDER, and SPHERE radii are positive. ELLIPSE has `major >= minor`. CONE reference radius is nonnegative. Each of `sin_half` and `cos_half` is in the open interval (0, 1), and `|sin_half² + cos_half² − 1| ≤ 1e-9`. The half-angle is `atan2(sin_half, cos_half)`. SPHERE has a unit axis. TORUS minor radii are positive, the minor radius can equal or exceed the major radius, and the major radius is nonzero. A TORUS major radius can be negative; that sign selects the opposite parameter handedness. The surface is the torus at the magnitude of the major radius, and the stored parameters `(u, v)` map to it by `(u + π, π − v)`. The face sense is relative to the resulting normal. A negative major radius therefore reverses the neutral face sense and the parameter handedness. A LINE direction is a unit vector.
 
+**Self-intersecting TORUS.** A TORUS whose minor radius is at least its major radius is self-intersecting. Let `d` be the distance of a point from the axis and `h` its signed distance along the axis. The point set is the outer sheet `(d − R)² + h² = r²` and the inner sheet `(d + R)² + h² = r²`, for the major radius `R` and the minor radius `r`. The parameterization covers both sheets: where `R + r·cos v` is negative, `u` names the point at `u + π` on the inner sheet. A point of the surface lies on one sheet, except on the axis, where the sheets meet. A circle coaxial with the torus lies on one sheet, and its constant-minor-angle pcurve states that sheet's latitude and its half-turn phase.
+
 **SWEPT_SURF (67):** `section` ref `+19`, `sweep:v` at `+21` in meters, and `scale:f64 +45`. The surface translates the section curve along the unit `sweep` direction. A parameter-space curve on a SWEPT_SURF states `u` as the section curve parameter and `v` as the distance along `sweep` in metres; a LINE section parameter is a distance in metres. The surface normal is `∂P/∂u × ∂P/∂v` in this parameter order. The header sense orients this normal, and the owning FACE's sense composes with it.
 
 **SPUN_SURF (68):** `profile` ref `+19`, `base:v` at `+21`, `axis:v` at `+45`, `start:v` at `+69`, `end:v` at `+93`, `start_param:f64 +117`, `end_param:f64 +125`, `x_axis:v` at `+133`, and `scale:f64 +157`, in meters. The surface revolves the profile curve about the axis through `base`. Null `start`, `end`, `start_param`, and `end_param` values select a full revolution. A parameter-space curve on a SPUN_SURF states `u` as the profile curve parameter and `v` as the revolution angle in radians, with angle zero at the profile; a LINE profile parameter is a distance in metres. The surface normal is `∂P/∂u × ∂P/∂v` in this parameter order. The header sense orients this normal, and the owning FACE's sense composes with it.
@@ -1119,7 +1154,7 @@ or plain transmit stream and reference/status pairs in a Deltas stream. A
 later unrelated `5a` byte is not an instance of that declaration. Subsequent
 instances begin with the ordinary two-byte nodetype `0026`.
 
-`cache_fit_tolerance` belongs to a separately solved 3D curve cache. An intersection represented directly by its procedural construction has no cache-fit tolerance; its incident edge tolerance bounds support-chart completion and transfers to each derived pcurve fit contract.
+`cache_fit_tolerance` belongs to a separately solved 3D curve cache, and states the largest distance between that cache and the exact curve. An intersection represented directly by its procedural construction has no cache-fit tolerance; its incident edge tolerance bounds support-chart completion and transfers to each derived pcurve fit contract. A cache whose tolerance does not exceed the linear resolution `1e-8` m states the exact curve at that resolution.
 
 CHART_s, term-use, support-UV, and blend-bound XMT identities are unique within one physical stream. A duplicate identity rejects that auxiliary relation. A second chart record may supply native parameters and support-UV lanes only when its point count and model-space points agree with the geometric chart within the larger chordal tolerance. Unselected Deltas CHART_s records do not replace primary charts or supply auxiliary geometry inputs.
 
@@ -1457,7 +1492,8 @@ each section in `v`, from the contact on the first serialized support at
 `v = 0` to the contact on the second at `v = 1`. At each `t`, its rails are the two contacts of the
 section at that `t`. Where `∂u × ∂v` points toward the ball centre, the cache states a
 reversed normal, so that its oriented normal points away from the centre. Its fit
-tolerance covers its largest distance from the FACE vertices. A cache
+tolerance covers its largest distance from the FACE vertices, and a cache fitted
+at the linear resolution `1e-8` m states the solved surface at that resolution. A cache
 whose distance from a FACE vertex is more than a quarter of the radius lies on
 another branch of the ball. A blend whose support is another constant-radius
 blend solves after that support, and the solved cache of the support is its

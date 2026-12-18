@@ -149,6 +149,7 @@ fn a_configuration_state_is_not_after_its_suppressed_feature() {
     let names = super::super::names::Names::new(
         super::super::Persistent {
             faces: &[],
+            wrapped: &[],
             bodies: &[],
         },
         &[],

@@ -1533,6 +1533,96 @@ Unstated regions:
 
 - `0..100` (100 B): Other feature fields.
 
+## `standard_relation`
+
+Spec §15.3 · layout: byte offsets · size: 161 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 99 | 4 | `own_object` | `u32` | little | spec | Relation implementation` object of 161 bytes. The `u32` at object offset 99 |
+| 127 | 4 | `variable_object` | `u32` | little | spec | is the identifier of the flange object. The `u32` at object offset 127 is |
+
+Unstated regions:
+
+- `0..99` (99 B): §15.3 states no field before the flange object identifier.
+- `103..127` (24 B): §15.3 states no field between the flange object identifier and the document variable identifier.
+- `131..161` (30 B): §15.3 states no field after the document variable identifier.
+
+## `flange_slots`
+
+Spec §15.3 · layout: byte offsets · size: 892 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/flange.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 72 | 4 | `edge` | `u32` | little | spec | \| 72 \| the `CLSID_JMTopologyProxy` edge selection (§7.6) \| |
+| 100 | 4 | `length` | `u32` | little | spec | \| 100 \| `CLSID_JDim` flange length \| |
+| 128 | 4 | `angle` | `u32` | little | spec | \| 128 \| `CLSID_JDim` entered angle \| |
+| 184 | 4 | `extent` | `u32` | little | spec | \| 184 \| `Double Value Object` extent kind \| |
+| 212 | 4 | `material_side` | `u32` | little | spec | \| 212 \| `Double Value Object` material side \| |
+| 240 | 4 | `side` | `u32` | little | spec | \| 240 \| `Double Value Object` side \| |
+| 296 | 4 | `radius` | `u32` | little | spec | \| 296 \| `Double Value Object` inside bend radius \| |
+| 324 | 4 | `neutral_factor` | `u32` | little | spec | \| 324 \| `Double Value Object` neutral factor \| |
+| 380 | 4 | `relief_width` | `u32` | little | spec | \| 380 \| `Double Value Object` relief width \| |
+| 408 | 4 | `relief_length` | `u32` | little | spec | \| 408 \| `Double Value Object` relief length \| |
+| 492 | 4 | `partial_width` | `u32` | little | spec | \| 492 \| `CLSID_JDim` partial width where the extent kind is `135`; offset where the extent kind is `138` or `139`; setback from the start of the edge where the extent kind is `140` \| |
+| 496 | 4 | `relief_type` | `u32` | little | spec | \| 496 \| `Double Value Object` relief type, where the extent kind is `134` \| |
+| 512 | 4 | `width` | `u32` | little | spec | \| 512 \| `CLSID_JDim` width where the extent kind is `138` or `139`; setback from the end of the edge where the extent kind is `140` \| |
+| 832 | 4 | `bend_method` | `u32` | little | spec | \| 832 \| `Double Value Object` bend method, the document variable of §15.1 index 13 \| |
+| 860 | 4 | `bend_deduction` | `u32` | little | spec | \| 860 \| `Double Value Object` bend deduction, the document variable of §15.1 index 11 \| |
+| 888 | 4 | `bend_allowance` | `u32` | little | spec | \| 888 \| `Double Value Object` bend allowance, the document variable of §15.1 index 12 \| |
+
+Unstated regions:
+
+- `0..72` (72 B): Other feature fields.
+- `76..100` (24 B): Other feature fields.
+- `104..128` (24 B): Other feature fields.
+- `132..184` (52 B): Other feature fields.
+- `188..212` (24 B): Other feature fields.
+- `216..240` (24 B): Other feature fields.
+- `244..296` (52 B): Other feature fields.
+- `300..324` (24 B): Other feature fields.
+- `328..380` (52 B): Other feature fields.
+- `384..408` (24 B): Other feature fields.
+- `412..492` (80 B): Other feature fields.
+- `500..512` (12 B): Other feature fields.
+- `516..832` (316 B): Other feature fields.
+- `836..860` (24 B): Other feature fields.
+- `864..888` (24 B): Other feature fields.
+
+## `flange_centred_extension`
+
+Spec §15.3 · layout: byte offsets · size: 24 B
+
+Bytes that a centred partial width inserts before the slot at offset 492.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/flange.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 24 | `inserted` | `bytes[24]` | little | spec | The slots from offset 492 on are 24 bytes later |
+
+## `flange_offset_extension`
+
+Spec §15.3 · layout: byte offsets · size: 44 B
+
+Bytes that an offset and a width insert before the slots from offset 492 on.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/flange.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 44 | `inserted` | `bytes[44]` | little | spec | and 44 bytes later where the extent kind is |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

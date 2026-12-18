@@ -24,12 +24,14 @@ use super::parameters::Entries;
 use super::swept::Context;
 use super::tree::Timeline;
 use super::{base_flange, convert, edge_flange};
+use crate::history::parameters::sheet_thickness_name;
 use crate::loss::SldprtLossCode;
-use crate::records::{Feature as Record, FeatureHistory, FeatureInputLane};
+use crate::records::{Feature as Record, FeatureHistory};
 use crate::resolved_features::base_flanges::BaseFlange;
 use crate::resolved_features::conversions::Conversion;
 use crate::resolved_features::edge_flanges::EdgeFlange;
-use crate::resolved_features::template_dimensions;
+use crate::resolved_features::sheet_classes::{BODY_CLASS, TEMPLATE_CLASS};
+use crate::resolved_features::template_dimensions::{same_length, TemplateDimensions};
 
 /// What the sheet-metal features are typed from besides the timeline.
 #[derive(Default)]
@@ -38,6 +40,9 @@ pub(super) struct Inputs<'a> {
     pub(super) edge_flanges: &'a [EdgeFlange],
     pub(super) rules: &'a [SheetMetalRule],
     pub(super) conversions: &'a [Conversion],
+    /// The history records of the templates whose thickness a body's
+    /// sheet-metal feature restates as another value ([`overridden_templates`]).
+    pub(super) overridden: &'a [String],
 }
 
 /// What typing the base flanges states.
@@ -104,30 +109,48 @@ fn project_templates(features: &mut [Feature], rules: &[SheetMetalRule]) -> Vec<
     notes
 }
 
-/// The length in metres that the object stream states for the `Thickness`
-/// and `D1` parameters of each sheet-metal template whose records state one,
-/// by parameter. The parameter's Keywords text rounds that length.
+/// The length in metres that the object stream states for the thickness and
+/// `D1` parameters of each sheet-metal template whose records state one, by
+/// parameter. The parameter's Keywords text rounds that length.
 pub(super) fn exact_lengths(
     histories: &[FeatureHistory],
-    lanes: &[FeatureInputLane],
+    templates: &[TemplateDimensions],
     timeline: &Timeline,
     entries: &Entries<'_>,
 ) -> HashMap<ParameterId, f64> {
-    let mut exact = HashMap::new();
-    for template in template_dimensions::read(histories, lanes) {
-        let Some(owner) = timeline.features_by_record.get(&template.feature) else {
+    template_lengths(histories, templates)
+        .into_iter()
+        .filter_map(|(record, name, metres)| {
+            let owner = timeline.features_by_record.get(record)?;
+            Some((entries.owned(owner, name)?.clone(), metres))
+        })
+        .collect()
+}
+
+/// The history record, the parameter name and the length in metres of the
+/// thickness and of the bend radius `D1` that the object stream states for
+/// each template of `templates`.
+fn template_lengths<'a>(
+    histories: &'a [FeatureHistory],
+    templates: &[TemplateDimensions],
+) -> Vec<(&'a str, &'a str, f64)> {
+    let records = histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .map(|record| (record.id.as_str(), record))
+        .collect::<HashMap<_, _>>();
+    let mut lengths = Vec::new();
+    for template in templates {
+        let Some(record) = records.get(template.feature.as_str()) else {
             continue;
         };
-        for (id, metres) in [
-            (thickness_parameter(entries, owner).0, template.thickness),
-            (entries.owned(owner, "D1"), template.radius),
-        ] {
-            if let (Some(id), Some(metres)) = (id, metres) {
-                exact.insert(id.clone(), metres);
-            }
+        let thickness = sheet_thickness_name(record).zip(template.thickness);
+        let radius = template.radius.map(|metres| ("D1", metres));
+        for (name, metres) in thickness.into_iter().chain(radius) {
+            lengths.push((record.id.as_str(), name, metres));
         }
     }
-    exact
+    lengths
 }
 
 /// The template's thickness parameter: `Thickness`, else `Dicke`. A
@@ -156,17 +179,31 @@ pub(super) fn rules(
     histories
         .iter()
         .flat_map(|history| &history.features)
-        .filter(|feature| feature.input_class.as_deref() == Some("moTemplateSheetMetal_c"))
+        .filter(|feature| match feature.input_class.as_deref() {
+            Some(TEMPLATE_CLASS) => true,
+            // A body's sheet-metal feature after a template holds numbered
+            // copies only; one that names its own thickness holds the
+            // defaults of a part without a template.
+            Some(BODY_CLASS) => sheet_thickness_name(feature).is_some(),
+            _ => false,
+        })
         .filter_map(|feature| {
             let owner = timeline.features_by_record.get(&feature.id)?;
-            let (thickness, unused) = thickness_parameter(entries, owner);
-            let thickness = thickness.cloned();
-            if let Some(unused) = unused {
-                losses.push(SldprtLossCode::DesignSheetThicknessNameConflict.note(format!(
-                    "{}: the template states both Thickness and Dicke; Thickness is bound and the Dicke parameter {} is not",
-                    feature.id, unused
-                )));
-            }
+            let thickness = match sheet_thickness_name(feature)
+                .and_then(|name| entries.owned(owner, name))
+            {
+                Some(named) => Some(named.clone()),
+                None => {
+                    let (bound, unused) = thickness_parameter(entries, owner);
+                    if let Some(unused) = unused {
+                        losses.push(SldprtLossCode::DesignSheetThicknessNameConflict.note(format!(
+                            "{}: the template states both Thickness and Dicke; Thickness is bound and the Dicke parameter {} is not",
+                            feature.id, unused
+                        )));
+                    }
+                    bound.cloned()
+                }
+            };
             let radius = entries.owned(owner, "D1").cloned();
             if thickness.is_none() && radius.is_none() {
                 return None;
@@ -203,6 +240,53 @@ pub(super) fn rules(
         })
         .collect()
 }
+
+/// The history records of the templates whose thickness a body's sheet-metal
+/// feature in the same history states as another value: a feature whose
+/// Keywords record lists `D7` and whose `D7` scalar differs from the
+/// thickness the template's cells state. Both values are metres of the
+/// object stream. A body feature whose Keywords record lists no `D7` can
+/// hold a `D7` scalar that is not the sheet's thickness, and a suppressed
+/// one states nothing. The stream does not tie a body's feature to the base
+/// flange that starts the body (open item DR-1261), so one disagreeing body
+/// marks the template.
+pub(super) fn overridden_templates(
+    histories: &[FeatureHistory],
+    templates: &[TemplateDimensions],
+    bodies: &HashMap<String, f64>,
+) -> Vec<String> {
+    let mut overridden = Vec::new();
+    for history in histories {
+        let stated = history
+            .features
+            .iter()
+            .filter(|record| record.input_class.as_deref() == Some(BODY_CLASS))
+            .filter(|record| !record.suppressed && record.parameters.contains_key(BODY_THICKNESS))
+            .filter_map(|record| bodies.get(&record.id).copied())
+            .collect::<Vec<_>>();
+        for template in history
+            .features
+            .iter()
+            .filter(|record| record.input_class.as_deref() == Some(TEMPLATE_CLASS))
+        {
+            let Some(thickness) = templates
+                .iter()
+                .find(|item| item.feature == template.id)
+                .and_then(|item| item.thickness)
+            else {
+                continue;
+            };
+            if stated.iter().any(|body| !same_length(*body, thickness)) {
+                overridden.push(template.id.clone());
+            }
+        }
+    }
+    overridden
+}
+
+/// The Keywords name of the thickness that a body's sheet-metal feature
+/// states.
+const BODY_THICKNESS: &str = "D7";
 
 /// The native class of the profile feature records that a flat pattern's
 /// bend-lines and bounding-box sketches have.
@@ -421,9 +505,13 @@ fn k_factor_form(allowances: &[(String, [u8; 5])], name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{flat_sketches, k_factor_form, mark_flat_sketches};
+    use super::{
+        flat_sketches, k_factor_form, mark_flat_sketches, overridden_templates, template_lengths,
+    };
     use crate::history::project::neutral_feature_id;
     use crate::records::{Feature as Record, FeatureHistory, FeatureSource};
+    use crate::resolved_features::template_dimensions::TemplateDimensions;
+    use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::design::feature::{
         Feature, FeatureDefinition, FeatureOperation, OperationFamily,
     };
@@ -580,6 +668,85 @@ mod tests {
         assert_eq!(settings(&features[0]), 1);
         assert_eq!(settings(&features[1]), 0);
         assert_eq!(settings(&features[2]), 0);
+    }
+
+    const TEMPLATE: Option<&str> = Some("moTemplateSheetMetal_c");
+    const BODY: Option<&str> = Some("moSheetMetal_c");
+
+    fn marked(body: f64, suppressed: bool) -> Vec<String> {
+        marked_with(body, suppressed, true)
+    }
+
+    fn marked_with(body: f64, suppressed: bool, listed: bool) -> Vec<String> {
+        let mut body_record = record(2, 11, "Label A", BODY);
+        body_record.suppressed = suppressed;
+        if listed {
+            body_record
+                .parameters
+                .insert(NonBlankString::new("D7").expect("a name"), "2".to_owned());
+        }
+        let histories = history(vec![record(1, 10, "Label A", TEMPLATE), body_record]);
+        let templates = [TemplateDimensions {
+            feature: "sldprt:history:feature#1".into(),
+            thickness: Some(0.0015),
+            radius: None,
+        }];
+        let bodies = HashMap::from([("sldprt:history:feature#2".to_owned(), body)]);
+        overridden_templates(&histories, &templates, &bodies)
+    }
+
+    #[test]
+    fn a_body_thickness_other_than_the_templates_marks_the_template() {
+        assert_eq!(
+            marked(0.002, false),
+            vec!["sldprt:history:feature#1".to_owned()]
+        );
+        assert!(marked(0.0015, false).is_empty());
+        assert!(marked(0.0015 * (1.0 + 1.0e-12), false).is_empty());
+        assert!(marked(0.002, true).is_empty());
+        assert!(marked_with(0.002, false, false).is_empty());
+    }
+
+    #[test]
+    fn no_template_thickness_or_no_body_thickness_marks_nothing() {
+        let mut body = record(2, 11, "Label A", BODY);
+        body.parameters
+            .insert(NonBlankString::new("D7").expect("a name"), "2".to_owned());
+        let histories = history(vec![record(1, 10, "Label A", TEMPLATE), body]);
+        let unread = [TemplateDimensions {
+            feature: "sldprt:history:feature#1".into(),
+            thickness: None,
+            radius: None,
+        }];
+        let bodies = HashMap::from([("sldprt:history:feature#2".to_owned(), 0.002)]);
+        assert!(overridden_templates(&histories, &unread, &bodies).is_empty());
+        let read = [TemplateDimensions {
+            thickness: Some(0.0015),
+            ..unread[0].clone()
+        }];
+        assert!(overridden_templates(&histories, &read, &HashMap::new()).is_empty());
+    }
+
+    #[test]
+    fn a_templates_exact_thickness_goes_to_its_dimension_of_any_name() {
+        let mut template = record(1, 10, "Label A", TEMPLATE);
+        template.parameters = [("Label B", "1.3"), ("D1", "R3.7"), ("D2", "0.5")]
+            .into_iter()
+            .map(|(name, text)| (NonBlankString::new(name).expect("a name"), text.to_owned()))
+            .collect();
+        let histories = history(vec![template]);
+        let templates = [TemplateDimensions {
+            feature: "sldprt:history:feature#1".into(),
+            thickness: Some(0.0013),
+            radius: Some(0.0037),
+        }];
+        assert_eq!(
+            template_lengths(&histories, &templates),
+            vec![
+                ("sldprt:history:feature#1", "Label B", 0.0013),
+                ("sldprt:history:feature#1", "D1", 0.0037),
+            ]
+        );
     }
 
     #[test]
