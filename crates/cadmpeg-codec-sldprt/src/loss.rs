@@ -232,6 +232,11 @@ pub(crate) enum SldprtLossCode {
     /// read as a NURBS curve, or the curve does not match its fit and
     /// endpoint point records.
     SketchSplineRecordUnread,
+    /// A spline record of curve type `1` states its fit-point list as a class
+    /// reference that the lane's class map does not resolve: the decoder reads
+    /// the list as a spline list, which the reference does not confirm. The
+    /// note names the lane and the record offset.
+    SketchSplineListClassAssumed,
     /// A curve record of an `sgSketch` object that no sketch marker stands on
     /// and that writes no object and is no helper gives no sketch curve: its
     /// selector has bit 0 set (open item EV-27), its form does not read, or a
@@ -1082,6 +1087,7 @@ impl SldprtLossCode {
             Self::SketchBitmapOwnershipAssumed => "sketch.bitmap-ownership-assumed",
             Self::SketchListedCurveRelationDropped => "sketch.listed-curve-relation-dropped",
             Self::SketchSplineRecordUnread => "sketch.spline-record-unread",
+            Self::SketchSplineListClassAssumed => "sketch.spline-list-class-assumed",
             Self::SketchCurveRecordUnread => "sketch.curve-record-unread",
             Self::SketchRecordsUnread => "sketch.records-unread",
             Self::SketchRecordHeadUnread => "sketch.record-head-unread",
@@ -1520,6 +1526,7 @@ impl SldprtLossCode {
             | Self::SketchBitmapOwnershipAssumed
             | Self::SketchListedCurveRelationDropped
             | Self::SketchSplineRecordUnread
+            | Self::SketchSplineListClassAssumed
             | Self::SketchCurveRecordUnread
             | Self::SketchRecordsUnread
             | Self::SketchRecordHeadUnread
@@ -2050,6 +2057,7 @@ impl SldprtLossCode {
             | Self::SketchBitmapOwnershipAssumed
             | Self::SketchListedCurveRelationDropped
             | Self::SketchSplineRecordUnread
+            | Self::SketchSplineListClassAssumed
             | Self::SketchCurveRecordUnread
             | Self::SketchRecordsUnread
             | Self::SketchRecordHeadUnread
@@ -2359,6 +2367,7 @@ mod tests {
                 "sketch.bitmap-ownership-assumed",
                 "sketch.listed-curve-relation-dropped",
                 "sketch.spline-record-unread",
+                "sketch.spline-list-class-assumed",
                 "sketch.curve-record-unread",
                 "sketch.records-unread",
                 "sketch.record-head-unread",
