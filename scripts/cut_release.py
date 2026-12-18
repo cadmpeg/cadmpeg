@@ -17,6 +17,7 @@ A release never waits for CI and never races main:
    version. A race with a merge restarts this step; it never blocks the
    release, which the tag push has already started.
 
+Finish release (scripts/finish_release.py) then sees the Release run through.
 The script is idempotent. Run it again with the same version and it resumes:
 an existing tag is kept, a failed Release run is re-run, and a missing bump
 on main is landed. A version number is never spent on a failure of the
@@ -212,16 +213,24 @@ def redact(text: str) -> str:
     return re.sub(r"x-access-token:[^@]+@", "x-access-token:***@", text)
 
 
-def gh_api(path: str, method: str = "GET") -> object:
-    """A GitHub API call through gh, retried on transient failures."""
-    for attempt in range(1, 5):
+def gh_api(path: str, method: str = "GET", body: dict | None = None, retry: bool = True) -> object:
+    """A GitHub API call through gh. `body` is sent as JSON.
+
+    Transient failures are retried unless `retry` is false: a call that creates
+    something must not be repeated after a timeout that may hide its success.
+    """
+    args = ["gh", "api", "-X", method, path]
+    if body is not None:
+        args += ["--input", "-"]
+    for attempt in range(1, 5 if retry else 2):
         result = subprocess.run(
-            ["gh", "api", "-X", method, path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            args, input=None if body is None else json.dumps(body),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
         if result.returncode == 0:
             return json.loads(result.stdout) if result.stdout.strip() else None
         transient = re.search(r"HTTP (5\d\d|429)|timeout|connection", result.stderr, re.IGNORECASE)
-        if not transient or attempt == 4:
+        if not transient or not retry or attempt == 4:
             raise ReleaseError(f"gh api {path} failed: {result.stderr.strip()}")
         time.sleep(5 * attempt)
     raise AssertionError("unreachable")
@@ -447,6 +456,7 @@ def cut(repo: Repo, version_arg: str | None, commit_arg: str | None) -> list[str
         summary.append(f"- Bump commit: {tag_sha[:12]} ({repo.version_at(commit)} -> {version})")
     push_tag(repo, version, tag_sha)
     summary.append(f"- {'dry run: would push' if repo.dry_run else 'Pushed'} {tag}, which starts the Release workflow")
+    summary.append("- Finish release sees the Release run through, and opens an issue if it needs you")
     summary += land_on_main(repo, version, author)
     return summary
 
