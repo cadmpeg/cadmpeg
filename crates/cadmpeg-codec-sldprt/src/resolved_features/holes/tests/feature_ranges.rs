@@ -402,7 +402,11 @@ fn support_frame_from_the_preceding_object_or_the_lane_is_assumed() {
     assert_eq!(binding(0, 0), Some((front, PlaneBinding::Stored)));
     let borrowed = PlaneBinding::Borrowed { own_records: false };
     assert_eq!(binding(0, record_end), Some((front, borrowed)));
-    assert_eq!(binding(record_end, record_end), Some((front, borrowed)));
+    assert_eq!(
+        binding(record_end, record_end),
+        Some((front, PlaneBinding::LaneDefault { own_records: false })),
+        "the lane default is the plane the profile takes where no object before it states one"
+    );
 }
 
 /// A profile whose own object holds a declared Front record and a

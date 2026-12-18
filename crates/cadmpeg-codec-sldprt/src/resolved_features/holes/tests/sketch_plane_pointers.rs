@@ -204,7 +204,7 @@ fn in_place_plane_frame_binds_the_profile_over_the_lane_default() {
     let front = principal_sketch_frame(PrincipalPlane::Front);
     assert_eq!(
         bind(&payload, &frames, &[], interval),
-        Some((front, PlaneBinding::Borrowed { own_records: false })),
+        Some((front, PlaneBinding::LaneDefault { own_records: false })),
         "without a pointer the lane default is assumed"
     );
     let hole_frame = (

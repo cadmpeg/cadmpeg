@@ -1025,11 +1025,14 @@ pub(crate) enum PlaneBinding {
     /// The frame is the principal Top plane that the profile's feature-input
     /// plane reference names.
     TopReference,
-    /// The frame is the plane that the reference of the preceding object or
-    /// the lane's default reference names. `own_records` is whether the
-    /// profile's own object holds plane records, which then give no single
-    /// plane.
+    /// The frame is the plane that the plane reference of the object before
+    /// the profile in the lane names. `own_records` is whether the profile's
+    /// own object holds plane records, which then give no single plane.
     Borrowed { own_records: bool },
+    /// The frame is the plane that the lane's default reference names.
+    /// `own_records` is whether the profile's own object holds plane records,
+    /// which then give no single plane.
+    LaneDefault { own_records: bool },
     /// A legacy configuration sketch with no frame of its own takes the only
     /// frame of the other sketches of its lane.
     LaneFrame,
@@ -1127,6 +1130,8 @@ impl PlaneBindings {
         let mut top_reference = crate::loss::NamedCount::default();
         let mut borrowed = PlaneGroups::default();
         let mut borrowed_over_own = PlaneGroups::default();
+        let mut lane_default = PlaneGroups::default();
+        let mut lane_default_over_own = PlaneGroups::default();
         let mut lane_frame = PlaneGroups::default();
         let mut front_fallback = crate::loss::NamedCount::default();
         let mut face_class = PlaneGroups::default();
@@ -1149,6 +1154,12 @@ impl PlaneBindings {
                 Some(PlaneBinding::Borrowed { own_records: true }) => {
                     borrowed_over_own.push(placement, name);
                 }
+                Some(PlaneBinding::LaneDefault { own_records: false }) => {
+                    lane_default.push(placement, name);
+                }
+                Some(PlaneBinding::LaneDefault { own_records: true }) => {
+                    lane_default_over_own.push(placement, name);
+                }
                 Some(PlaneBinding::LaneFrame) => lane_frame.push(placement, name),
                 Some(PlaneBinding::FrontFallback) => front_fallback.push(name),
                 Some(PlaneBinding::FaceClassAssumed) => face_class.push(placement, name),
@@ -1161,20 +1172,35 @@ impl PlaneBindings {
         let mut routes = Vec::new();
         if borrowed.count() > 0 {
             routes.push(format!(
-                "{} take the plane that the plane reference of the preceding feature object or \
-                 the lane's default reference names, and neither their own object nor a plane \
-                 object that the plane pointer of their sketch names holds a plane record the \
-                 decoder reads ({borrowed})",
+                "{} take the plane that the plane reference of the object before them in the lane \
+                 names, and neither their own object nor a plane object that the plane pointer of \
+                 their sketch names holds a plane record the decoder reads ({borrowed})",
                 borrowed.count(),
             ));
         }
         if borrowed_over_own.count() > 0 {
             routes.push(format!(
-                "{} take the plane that the plane reference of the preceding feature object or \
-                 the lane's default reference names, because the plane records of their own \
-                 object give no single plane and no plane object that the plane pointer of \
-                 their sketch names gives one ({borrowed_over_own})",
+                "{} take the plane that the plane reference of the object before them in the lane \
+                 names, because the plane records of their own object give no single plane and no \
+                 plane object that the plane pointer of their sketch names gives one \
+                 ({borrowed_over_own})",
                 borrowed_over_own.count(),
+            ));
+        }
+        if lane_default.count() > 0 {
+            routes.push(format!(
+                "{} take the plane that the lane's default plane reference names, and neither their \
+                 own object nor a plane object that the plane pointer of their sketch names holds a \
+                 plane record the decoder reads ({lane_default})",
+                lane_default.count(),
+            ));
+        }
+        if lane_default_over_own.count() > 0 {
+            routes.push(format!(
+                "{} take the plane that the lane's default plane reference names, because the plane \
+                 records of their own object give no single plane and no plane object that the \
+                 plane pointer of their sketch names gives one ({lane_default_over_own})",
+                lane_default_over_own.count(),
             ));
         }
         if !top_reference.is_empty() {
@@ -1242,6 +1268,8 @@ impl PlaneBindings {
         }
         let total = borrowed.count()
             + borrowed_over_own.count()
+            + lane_default.count()
+            + lane_default_over_own.count()
             + top_reference.count()
             + lane_frame.count()
             + front_fallback.count()
