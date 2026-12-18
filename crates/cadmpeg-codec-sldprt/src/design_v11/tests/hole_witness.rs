@@ -295,7 +295,8 @@ fn points_with_no_face_of_the_last_hole_stay_positions_and_are_noted() {
 
 /// A helper point record and a point record of type 8 are no positions of
 /// the hole, so the solid drills every position; a point record of type 6 is
-/// a position that no face of the hole passes through.
+/// a position that no face of the hole passes through. No one of them leaves
+/// a position of the hole unread.
 #[test]
 fn a_helper_point_with_no_face_of_the_hole_is_no_position() {
     use crate::design_read::sketches::Helper;
@@ -312,11 +313,7 @@ fn a_helper_point_with_no_face_of_the_hole_is_no_position() {
         });
         assert!(whole_sketch(&seen.hole.positions), "{helper:?}");
         assert_eq!(seen.witnessed, position, "{helper:?}");
-        assert_eq!(
-            seen.point_type,
-            helper == Helper::PointType(8),
-            "{helper:?}"
-        );
+        assert!(!seen.point_type, "{helper:?}");
         assert!(!seen.unread.contains(UNSURE), "{helper:?}");
     }
 }

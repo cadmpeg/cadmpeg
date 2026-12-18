@@ -900,9 +900,9 @@ pub(crate) enum SldprtLossCode {
     /// Hole positions at which the stored solid shows no face of the hole.
     /// Every point of the position sketch stays a position.
     DesignHolePositionsWitnessed,
-    /// Holes whose position sketch holds point records of point type 8, or
-    /// point records of selector 0 and point type 0 that the design leaves
-    /// out, read as no positions of the hole.
+    /// Holes whose position sketch holds a point record of selector 0 and
+    /// point type 0 that the design leaves out, read as no position of the
+    /// hole.
     DesignHolePointTypeAssumed,
     /// Pattern seeds named by the copy identities of their faces. The roster
     /// can lack seeds and can name features that are not seeds.

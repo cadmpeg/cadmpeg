@@ -330,13 +330,11 @@ impl<'a> Reader<'a> {
 
     /// The explicitly owned points of a spatial position sketch, other than
     /// the points of its records that are no position
-    /// ([`crate::design_read::sketches::Helper::no_position`]), and whether a
-    /// point record of type 8 is among those.
+    /// ([`crate::design_read::sketches::Helper::no_position`]).
     fn spatial_hole_points(
         &self,
         position: &records::Feature,
-    ) -> Option<(cadmpeg_ir::design::selection::OrderedSelection, bool)> {
-        use crate::design_read::sketches::Helper;
+    ) -> Option<cadmpeg_ir::design::selection::OrderedSelection> {
         use crate::design_v11::sketch::pick;
         use crate::records::SketchInputKind;
         use cadmpeg_ir::design::ops::sketch::SpatialCurve;
@@ -365,10 +363,8 @@ impl<'a> Reader<'a> {
             .filter(|marker| marker.feature_ref.as_deref() == Some(position.id.as_str()));
         let mut points = HashMap::new();
         let mut helpers = HashSet::new();
-        let mut type_eight = false;
         for entity in &spatial.entities {
-            if let Some(helper) = spatial.helper_points.get(&entity.id) {
-                type_eight |= *helper == Helper::PointType(8);
+            if spatial.helper_points.contains_key(&entity.id) {
                 helpers.extend(
                     entity
                         .native_ref
@@ -428,7 +424,7 @@ impl<'a> Reader<'a> {
             picks: Picks::Named(Members::new(selected).ok()?),
             native: None,
         };
-        Some((selection, type_eight))
+        Some(selection)
     }
 }
 
@@ -687,35 +683,19 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
                 }
                 None => {}
             }
-            let type_eight = match (&sketched, position) {
-                (Some(_), Some(position)) => reader.sketch_of(&position.id).is_some_and(|sketch| {
-                    context.entities.iter().any(|entity| {
-                        entity.sketch == sketch
-                            && context.helper_points.get(&entity.id)
-                                == Some(&crate::design_read::sketches::Helper::PointType(8))
-                    })
-                }),
-                _ => false,
-            };
             let centers = sketched
                 .is_some()
                 .then(|| BTreeSet::from([CenterSource::Points]));
-            let (points, type_eight) = match sketched {
-                Some(sketched) => (sketched, type_eight),
+            let points = match sketched {
+                Some(sketched) => sketched,
                 None => match position.and_then(|position| reader.spatial_hole_points(position)) {
-                    Some((points, type_eight)) => (points, type_eight),
-                    None => (reader.unread_picks("the positions of a hole"), false),
+                    Some(points) => points,
+                    None => reader.unread_picks("the positions of a hole"),
                 },
             };
-            if type_eight {
-                reader.out.hole_point_types.push(reader.feature.id.clone());
-            }
             (HolePositions::Points { points, centers }, None)
         }
     };
-    if direction.is_none() {
-        reader.unread("the direction of a hole");
-    }
     let HoleData {
         end: stated_end,
         type_end,
