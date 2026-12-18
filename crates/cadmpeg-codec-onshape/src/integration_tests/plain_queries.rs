@@ -135,3 +135,32 @@ fn a_plain_dummy_query_names_a_built_in_sketch_plane() {
     }));
     assert_ne!(kinds, ["sketch", "revolve"]);
 }
+
+#[test]
+fn a_plain_sketch_entity_query_selects_a_thin_wall_curve_as_its_compressed_form_does() {
+    let thin = |plain: bool| {
+        decode(&changed(
+            &super::projection::stored_thin(true, false, false),
+            |path, value| {
+                if !plain || !path.ends_with("features.json") {
+                    return;
+                }
+                for parameter in value["features"][1]["parameters"].as_array_mut().unwrap() {
+                    if parameter["parameterId"] == "wallShape" {
+                        parameter["queries"][0] = json!({"queryString":
+                        "query=sketchEntityQuery(id+\"Base sketch.wireOp\",EntityType.EDGE,\"line0\");"});
+                    }
+                }
+            },
+        ))
+    };
+    let compressed = thin(false);
+    let plain = thin(true);
+    let operation = design_operation(plain.ir(), "Plate");
+    assert_eq!(operation["kind"], "extrude", "{:?}", plain.report().losses);
+    assert_eq!(
+        operation["value"]["profile"],
+        design_operation(compressed.ir(), "Plate")["value"]["profile"]
+    );
+    validate(plain);
+}

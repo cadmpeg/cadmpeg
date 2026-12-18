@@ -391,10 +391,10 @@ text holds `var` bindings and a last statement `query = <expression>;`, in
 braces or not. An expression is `sketchEntityQuery(id + "<operation>",
 EntityType.<type>, "<entity>")`, `makeQuery(id + "<operation>", "<query type>",
 EntityType.<type>, {<fields>})`, `topologyDisambiguation([[<query>, <side>],
-...])`, a bound name, a string, a number or an array or map of these. The
+...])`, `dummyQuery(id + "<operation>", EntityType.<type>)`, a bound name, a string, a number or an array or map of these. The
 reader gives the plain form the same reading as the compressed form of that
 object, and a whole number such as `1.0` reads as the integer `1`. An unbound
-name, a call outside these three, a repeated field, a field that repeats one
+name, a call outside these four, a repeated field, a field that repeats one
 that the call sets, or text after the last statement leaves the query unread.
 A plain query that the reader cannot state remains a selection by its
 deterministic ids. A feature parameter can hold several region queries of one
