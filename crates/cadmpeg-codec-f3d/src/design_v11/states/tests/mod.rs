@@ -489,13 +489,7 @@ fn walk<'d>(
                 record: *record,
                 position,
                 stateless: role == Role::Inert,
-                moves: match (role.moves(&kind), role) {
-                    (false, _) => Moves::No,
-                    (true, Role::Assembly) if kind == Kind::NoState && !stored.is_empty() => {
-                        Moves::Holds
-                    }
-                    (true, _) => Moves::Yes,
-                },
+                moves: Moves::of(role, &kind, !stored.is_empty()),
                 current: false,
                 kind,
             }

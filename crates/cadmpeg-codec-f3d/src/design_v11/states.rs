@@ -459,9 +459,23 @@ enum Moves {
     /// It moves, creates, or re-owns occurrences, and stores no history
     /// state.
     Yes,
-    /// As `Yes`, for an assembly item, in a scope with histories: it leaves
+    /// As `Yes`, for an item with no state id, in a scope with histories: it leaves
     /// each history at the state the walk stands at.
     Holds,
+}
+
+impl Moves {
+    /// What an item of `role` whose state lies at `kind` changes of the
+    /// occurrences, in a scope that has histories when `histories` holds.
+    fn of(role: Role, kind: &Kind, histories: bool) -> Self {
+        if !role.moves(kind) {
+            Moves::No
+        } else if *kind == Kind::NoState && histories {
+            Moves::Holds
+        } else {
+            Moves::Yes
+        }
+    }
 }
 
 impl Entry<'_> {
@@ -1750,15 +1764,7 @@ impl<'r> Reader<'r, '_> {
             record: *record,
             position,
             stateless,
-            moves: match (role.moves(&kind), role) {
-                (false, _) => Moves::No,
-                (true, Role::Assembly | Role::Move)
-                    if kind == Kind::NoState && !histories.is_empty() =>
-                {
-                    Moves::Holds
-                }
-                (true, _) => Moves::Yes,
-            },
+            moves: Moves::of(role, &kind, !histories.is_empty()),
             current: false,
             kind,
         }))
