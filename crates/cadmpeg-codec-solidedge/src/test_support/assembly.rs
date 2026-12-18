@@ -2,7 +2,10 @@
 //! Synthetic assembly documents (`docs/formats/solidedge.md` §9).
 
 use super::patterns::{pattern_class_names, pattern_profile_objects, PATTERN_2D_OBJECT};
-use super::{cluster_and_map, document, put_reals, put_words, type_table, Object, PatternSpec};
+use super::{
+    cluster_and_map, document, document_with_root, put_reals, put_words, type_table, Object,
+    PatternSpec, FAMILY,
+};
 
 /// The class names of an assembly document, by form.
 const ASSEMBLY_CLASSES: [&str; 17] = [
@@ -254,7 +257,13 @@ pub(crate) fn assembly_document_with_structure(
     sites: &[SiteSpec<'_>],
     structure: Option<Vec<u8>>,
 ) -> Vec<u8> {
-    assembly_document_with_streams(listed, occurrences, sites, structure, None)
+    document_of(&assembly_streams(
+        listed,
+        occurrences,
+        sites,
+        structure,
+        None,
+    ))
 }
 
 pub(crate) fn assembly_document_with_table(
@@ -263,17 +272,26 @@ pub(crate) fn assembly_document_with_table(
     sites: &[SiteSpec<'_>],
     table: Option<Vec<u8>>,
 ) -> Vec<u8> {
-    assembly_document_with_streams(listed, occurrences, sites, None, table)
+    document_of(&assembly_streams(listed, occurrences, sites, None, table))
 }
 
-fn assembly_document_with_streams(
+fn document_of(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let borrowed: Vec<(&str, Vec<u8>)> = files
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.clone()))
+        .collect();
+    document(&borrowed)
+}
+
+/// The streams of [`assembly_document`], by path.
+fn assembly_streams(
     listed: &[u32],
     occurrences: &[OccurrenceSpec],
     sites: &[SiteSpec<'_>],
     structure: Option<Vec<u8>>,
     table: Option<Vec<u8>>,
-) -> Vec<u8> {
-    assembly_document_with_classes(
+) -> Vec<(String, Vec<u8>)> {
+    assembly_streams_with_classes(
         listed,
         occurrences,
         sites,
@@ -624,7 +642,15 @@ pub(crate) fn assembly_document_with_relation_classes(
             *class = class.strip_prefix("CLSID_").unwrap_or(class);
         }
     }
-    assembly_document_with_classes(&ids, occurrences, sites, None, extra, None, &classes)
+    document_of(&assembly_streams_with_classes(
+        &ids,
+        occurrences,
+        sites,
+        None,
+        extra,
+        None,
+        &classes,
+    ))
 }
 
 pub(crate) fn assembly_document_unprefixed(
@@ -635,10 +661,18 @@ pub(crate) fn assembly_document_unprefixed(
     let mut classes = ASSEMBLY_CLASSES;
     classes[1] = "JAsmReference";
     classes[2] = "JSite";
-    assembly_document_with_classes(listed, occurrences, sites, None, Vec::new(), None, &classes)
+    document_of(&assembly_streams_with_classes(
+        listed,
+        occurrences,
+        sites,
+        None,
+        Vec::new(),
+        None,
+        &classes,
+    ))
 }
 
-fn assembly_document_with_classes(
+fn assembly_streams_with_classes(
     listed: &[u32],
     occurrences: &[OccurrenceSpec],
     sites: &[SiteSpec<'_>],
@@ -646,7 +680,7 @@ fn assembly_document_with_classes(
     extra: Vec<Object>,
     table: Option<Vec<u8>>,
     classes: &[&str],
-) -> Vec<u8> {
+) -> Vec<(String, Vec<u8>)> {
     let mut collection = vec![0_u8; 12];
     put_words(&mut collection, 16, &[u32::try_from(listed.len()).unwrap()]);
     collection.resize(12 + listed.len().div_ceil(8), 0);
@@ -697,11 +731,162 @@ fn assembly_document_with_classes(
     if let Some(table) = table {
         files.push(("IOT/Default".to_owned(), table));
     }
+    files
+}
+
+/// The `FamilyInfo` stream naming `active`.
+pub(crate) fn family_info(active: &str) -> Vec<u8> {
+    unit_string(active)
+}
+
+fn unit_string(name: &str) -> Vec<u8> {
+    let units: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let mut bytes = u32::try_from(units.len()).unwrap().to_le_bytes().to_vec();
+    for unit in units {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    bytes
+}
+
+/// One record of the member table.
+pub(crate) struct RecordSpec<'a> {
+    pub(crate) name: &'a str,
+    /// The first list: the occurrences the member excludes.
+    pub(crate) excluded: &'a [u32],
+    /// The second list: the occurrences of the family.
+    pub(crate) listed: &'a [u32],
+    /// The last word of the record.
+    pub(crate) word: u32,
+}
+
+/// The member table of `records`: a header, then per record the name, the
+/// first list, 12 bytes, two blocks, the second list and the trailing words.
+pub(crate) fn member_table_of(records: &[RecordSpec<'_>]) -> Vec<u8> {
+    let mut bytes = b"\x44\xf5\x90\x6c\x03\0\0\0QQP\0\0\xa0\0\0".to_vec();
+    bytes.extend_from_slice(&u32::try_from(records.len()).unwrap().to_le_bytes());
+    for (ordinal, record) in records.iter().enumerate() {
+        bytes.extend_from_slice(b"QQQ\0");
+        bytes.extend_from_slice(&(0xa001 + u32::try_from(ordinal).unwrap()).to_le_bytes());
+        bytes.extend_from_slice(&unit_string(record.name));
+        bytes.extend_from_slice(&u32::try_from(record.excluded.len()).unwrap().to_le_bytes());
+        for id in record.excluded {
+            bytes.extend_from_slice(&id.to_le_bytes());
+        }
+        bytes.extend_from_slice(&[0; 12]);
+        for _ in 0..2 {
+            bytes.extend_from_slice(&1_u32.to_le_bytes());
+            bytes.extend_from_slice(&[0x5a; 16]);
+            bytes.extend_from_slice(&0_u32.to_le_bytes());
+        }
+        bytes.extend_from_slice(&u32::try_from(record.listed.len()).unwrap().to_le_bytes());
+        for id in record.listed {
+            bytes.extend_from_slice(&id.to_le_bytes());
+            bytes.extend_from_slice(&[0; 13 * 8 + 3]);
+        }
+        bytes.extend_from_slice(&0_u32.to_le_bytes());
+        bytes.extend_from_slice(&record.word.to_le_bytes());
+    }
+    bytes
+}
+
+/// Insert replacement triples after the exclusion list of each record.
+pub(crate) fn member_table_with_replacements(
+    records: &[RecordSpec<'_>],
+    replacements: &[[u32; 3]],
+) -> Vec<u8> {
+    let mut bytes = member_table_of(records);
+    let starts: Vec<usize> = bytes
+        .windows(4)
+        .enumerate()
+        .filter_map(|(at, tag)| (tag == b"QQQ\0").then_some(at))
+        .collect();
+    for (&start, record) in starts.iter().zip(records).rev() {
+        let at = start + 8 + unit_string(record.name).len() + 4 + record.excluded.len() * 4;
+        bytes[at..at + 4]
+            .copy_from_slice(&u32::try_from(replacements.len()).unwrap().to_le_bytes());
+        let entries: Vec<u8> = replacements
+            .iter()
+            .flatten()
+            .flat_map(|word| word.to_le_bytes())
+            .collect();
+        bytes.splice(at + 4..at + 4, entries);
+    }
+    bytes
+}
+
+/// The member table with one record per `(name, listed)` member: no
+/// exclusion and the last word `3`.
+pub(crate) fn member_table(members: &[(&str, &[u32])]) -> Vec<u8> {
+    member_table_of(
+        &members
+            .iter()
+            .map(|&(name, listed)| RecordSpec {
+                name,
+                excluded: &[],
+                listed,
+                word: 3,
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// One member storage of a family document.
+pub(crate) struct MemberSpec<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) listed: &'a [u32],
+    pub(crate) occurrences: Vec<OccurrenceSpec>,
+}
+
+/// A family of assemblies: the root streams, the master storage holding the
+/// member table and one storage per member with the occurrences of its spec.
+/// `info` is the `FamilyInfo` stream; `table` replaces the member table when
+/// given.
+pub(crate) fn family_document(
+    info: Vec<u8>,
+    table: Option<Vec<u8>>,
+    members: &[MemberSpec<'_>],
+    sites: &[SiteSpec<'_>],
+) -> Vec<u8> {
+    family_document_with_streams(info, table, members, sites, Vec::new())
+}
+
+/// [`family_document`] with the further streams `extra`, by full path.
+pub(crate) fn family_document_with_streams(
+    info: Vec<u8>,
+    table: Option<Vec<u8>>,
+    members: &[MemberSpec<'_>],
+    sites: &[SiteSpec<'_>],
+    extra: Vec<(String, Vec<u8>)>,
+) -> Vec<u8> {
+    let mut files = vec![(
+        "Master\u{1}/Family of Assemblies Members".to_owned(),
+        table.unwrap_or_else(|| {
+            member_table(
+                &members
+                    .iter()
+                    .map(|member| (member.name, member.listed))
+                    .collect::<Vec<_>>(),
+            )
+        }),
+    )];
+    for member in members {
+        let listed: Vec<u32> = member.occurrences.iter().map(|spec| spec.id).collect();
+        for (path, bytes) in assembly_streams(&listed, &member.occurrences, sites, None, None) {
+            files.push((format!("{}/{path}", member.name), bytes));
+        }
+        files.push((format!("{}/PSMroots", member.name), Vec::new()));
+        files.push((format!("{}/JSitesList", member.name), Vec::new()));
+    }
+    files.extend(extra);
     let borrowed: Vec<(&str, Vec<u8>)> = files
         .iter()
         .map(|(name, bytes)| (name.as_str(), bytes.clone()))
         .collect();
-    document(&borrowed)
+    document_with_root(
+        FAMILY,
+        &[("FamilyInfo", info), ("FOAPublishData", vec![0; 8])],
+        &borrowed,
+    )
 }
 
 /// The copies of an assembly pattern: `(first index, second index, reference
