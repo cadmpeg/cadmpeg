@@ -1752,7 +1752,9 @@ impl<'r> Reader<'r, '_> {
             stateless,
             moves: match (role.moves(&kind), role) {
                 (false, _) => Moves::No,
-                (true, Role::Assembly) if kind == Kind::NoState && !histories.is_empty() => {
+                (true, Role::Assembly | Role::Move)
+                    if kind == Kind::NoState && !histories.is_empty() =>
+                {
                     Moves::Holds
                 }
                 (true, _) => Moves::Yes,
