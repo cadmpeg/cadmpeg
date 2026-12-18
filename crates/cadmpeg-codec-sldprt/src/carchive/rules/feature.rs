@@ -1894,7 +1894,8 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         selected = Some(BLOCK_END + folder_item_tail::LEN);
     }
     let length = selected.unwrap_or(preferred);
-    let confirmed = selected.is_none() && own_bytes::own_tail_at(reader, class, kind + length);
+    let confirmed = (selected.is_none() && own_bytes::own_tail_at(reader, class, kind + length))
+        || own_bytes::own_tail_spans_save_end(reader, class, kind, end, kind + length);
     if (length != preferred || selected.is_none()) && !confirmed {
         reader.layout_assumptions.push(format!(
             "{class}: assume feature block tail length {length}"

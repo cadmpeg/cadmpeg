@@ -17,9 +17,41 @@ const FOLDER_OWN_WORD_VERSION: u32 = 11000;
 /// file declares; below it that object is a `moCompEdge_c` edge (§2.3).
 const THREAD_FRAME_ANY_CLASS_VERSION: u32 = 11000;
 
+/// The longest own-bytes record a folder class writes between the end of the save version's tail
+/// and the object after it (§2.3): the folder's u32 `0`, twelve zero bytes and a u32 `0` of a body
+/// folder are the longest, at twenty bytes.
+const FOLDER_RECORD_MAX: usize = 20;
+
 /// Whether the bytes after a feature block confirm that its tail ends at `at`: the class's own
 /// bytes stand there and the object after them opens (§2.3).
 pub(super) fn own_tail_at(reader: &mut Reader<'_>, class: &str, at: usize) -> bool {
+    folder_record(reader, class, at).is_some() || own_bytes_at(reader, class, at)
+}
+
+/// Whether the class's own bytes stand at the end of the save version's tail, `kind` + `end`, and
+/// reach `at`, where an object opens: the end confirms `at` (§2.3).
+pub(super) fn own_tail_spans_save_end(
+    reader: &Reader<'_>,
+    class: &str,
+    kind: usize,
+    end: usize,
+    at: usize,
+) -> bool {
+    let Some(start) = kind.checked_add(end) else {
+        return false;
+    };
+    let Some(gap) = at
+        .checked_sub(start)
+        .filter(|gap| (1..=FOLDER_RECORD_MAX).contains(gap))
+    else {
+        return false;
+    };
+    folder_record(reader, class, start) == Some(gap) && objat(reader, at)
+}
+
+/// Whether the bytes of the classes that write no counted record stand at `at`: the own bytes of
+/// a sketch feature, a reference plane, a feature body, a fillet or a cosmetic thread (§2.3).
+fn own_bytes_at(reader: &mut Reader<'_>, class: &str, at: usize) -> bool {
     match class {
         "moProfileFeature_c" | "mo3DProfileFeature_c" => {
             reader.zeros(at, profile_own::LEN) && objat(reader, at + profile_own::LEN)
@@ -37,52 +69,35 @@ pub(super) fn own_tail_at(reader: &mut Reader<'_>, class: &str, at: usize) -> bo
                     .pu32(at + ref_plane_body::ONE_54)
                     .is_ok_and(|one| one == 1)
         }
-        "moSolidBodyFolder_c"
-        | "moSurfaceBodyFolder_c"
-        | "moFeatSolidBodyFolder_c"
-        | "moFeatSurfaceBodyFolder_c" => body_folder_tail(reader, at),
         "moExtrusion_c" | "moHoleWzd_c" | "moLPattern_c" | "moMirrorPattern_c" => {
             body_head_at(reader, class, at)
         }
-        "moMaterialFolder_c" => material_folder_tail(reader, at),
-        "moFavoriteFolder_c" => favourite_folder_tail(reader, at),
-        "moHistoryFolder_c" => history_folder_tail(reader, at),
-        "moDocsFolder_c"
-        | "moCommentsFolder_c"
-        | "moEqnFolder_c"
-        | "moSensorFolder_c"
-        | "moNotesAreaFtrFolder_c" => folder_word_then_object(reader, at),
-        "moSelectionSetFolder_c" => selection_set_folder_tail(reader, at),
         "Fillet_c" => fillet_tail(reader, at),
         _ if super::COSMETIC_THREADS.contains(&class) => thread_frame_tail(reader, at),
         _ => false,
     }
 }
 
-/// Whether a body folder's own bytes stand at `at`: ten zero bytes below `swVersion` 10000 and
-/// twelve from it, then a reference to an object already written, u32 `0`, or the object itself
-/// (§2.3).
-fn body_folder_tail(reader: &Reader<'_>, at: usize) -> bool {
-    let lead = folder_zeros(reader);
-    if !reader.zeros(at, lead) {
-        return false;
+/// The length of the own-bytes record of a folder class at `at`, where the object that the record
+/// ends at opens, or `None` where those bytes are no record of that class (§2.3). The record
+/// includes the u32 `0` that a file from [`FOLDER_OWN_WORD_VERSION`] writes at the end of the tail.
+fn folder_record(reader: &Reader<'_>, class: &str, at: usize) -> Option<usize> {
+    match class {
+        "moMaterialFolder_c" => material_folder_record(reader, at),
+        "moFavoriteFolder_c" => favourite_folder_record(reader, at),
+        "moHistoryFolder_c" => history_folder_record(reader, at),
+        "moDocsFolder_c"
+        | "moCommentsFolder_c"
+        | "moEqnFolder_c"
+        | "moSensorFolder_c"
+        | "moNotesAreaFtrFolder_c" => folder_word_record(reader, at),
+        "moSelectionSetFolder_c" => selection_set_folder_record(reader, at),
+        "moSolidBodyFolder_c"
+        | "moSurfaceBodyFolder_c"
+        | "moFeatSolidBodyFolder_c"
+        | "moFeatSurfaceBodyFolder_c" => body_folder_record(reader, at),
+        _ => None,
     }
-    let at = at + lead;
-    objat(reader, at)
-        || (reader.zeros(at, 4) && objat(reader, at + 4))
-        || reader
-            .pu16(at)
-            .is_ok_and(|index| index < 0x8000 && objat(reader, at + 2))
-}
-
-/// Whether the feature body head of `class` parses at `at` (§2.3). The reader keeps its position,
-/// its object map and its counters.
-fn body_head_at(reader: &mut Reader<'_>, class: &str, at: usize) -> bool {
-    let snapshot = reader.snapshot();
-    reader.p = at;
-    let parsed = bodyhead(reader, class).is_ok();
-    reader.restore(snapshot);
-    parsed
 }
 
 /// The offset of the own bytes of the folder whose block tail ends at `at`, after the u32 `0`
@@ -94,38 +109,111 @@ fn after_folder_own_word(reader: &Reader<'_>, at: usize) -> Option<usize> {
     (reader.pu32(at).ok()? == folder_own::WORD_VALUE).then_some(at + folder_own::LEN)
 }
 
-/// Whether a folder without own bytes writes its u32 `0` at `at` and then the next object (§2.3).
-fn folder_word_then_object(reader: &Reader<'_>, at: usize) -> bool {
-    after_folder_own_word(reader, at).is_some_and(|own| own != at && objat(reader, own))
+/// The offset of the own bytes of a folder that a file from [`FOLDER_OWN_WORD_VERSION`] writes
+/// the u32 `0` of, where that word stands at `at` (§2.3).
+fn after_written_folder_word(reader: &Reader<'_>, at: usize) -> Option<usize> {
+    after_folder_own_word(reader, at).filter(|&own| own != at)
 }
 
-/// Whether a material folder's own bytes stand at `at`: the folder's u32 `0`, a `CString`, a u32
-/// and the object that follows (§2.3).
-fn material_folder_tail(reader: &Reader<'_>, at: usize) -> bool {
-    let Some(own) = after_folder_own_word(reader, at) else {
-        return false;
+/// The own-bytes record of a body folder at `at`: the ten zero bytes of a file below `swVersion`
+/// 10000 or the twelve of a later file, then a reference to an object already written, u32 `0`
+/// or the object itself, and from [`FOLDER_OWN_WORD_VERSION`] the folder's u32 `0` before them
+/// (§2.3).
+fn body_folder_record(reader: &Reader<'_>, at: usize) -> Option<usize> {
+    body_folder_form(reader, at).or_else(|| {
+        let own = after_written_folder_word(reader, at)?;
+        body_folder_form(reader, own).map(|length| own - at + length)
+    })
+}
+
+/// The length of the zero bytes and the object of a body folder at `at` (§2.3).
+fn body_folder_form(reader: &Reader<'_>, at: usize) -> Option<usize> {
+    let lead = folder_zeros(reader);
+    if !reader.zeros(at, lead) {
+        return None;
+    }
+    let after = at + lead;
+    let tail = if objat(reader, after) {
+        0
+    } else if reader.zeros(after, 4) && objat(reader, after + 4) {
+        4
+    } else if reader
+        .pu16(after)
+        .is_ok_and(|index| index < 0x8000 && objat(reader, after + 2))
+    {
+        2
+    } else {
+        return None;
     };
-    let Some(length) = cstring_at(reader, own) else {
-        return false;
-    };
+    Some(lead + tail)
+}
+
+/// The own-bytes record of a favourite folder at `at`: u32 `0` and u32 `1`, or a u16 count from
+/// `0` and the object that follows it, and from [`FOLDER_OWN_WORD_VERSION`] the folder's u32 `0`
+/// before them (§2.3).
+fn favourite_folder_record(reader: &Reader<'_>, at: usize) -> Option<usize> {
+    favourite_folder_form(reader, at).or_else(|| {
+        let own = after_written_folder_word(reader, at)?;
+        favourite_folder_form(reader, own).map(|length| own - at + length)
+    })
+}
+
+/// The length of a favourite folder's two words or of its empty count and first item at `at`
+/// (§2.3).
+fn favourite_folder_form(reader: &Reader<'_>, at: usize) -> Option<usize> {
+    const TWO_WORDS: usize = 8;
+    const EMPTY_COUNT: usize = 2;
+    if reader.pu32(at).is_ok_and(|word| word == 0) && reader.pu32(at + 4).is_ok_and(|one| one == 1)
+    {
+        return Some(TWO_WORDS);
+    }
+    (reader.pu16(at).is_ok_and(|count| count == 0) && objat(reader, at + 2)).then_some(EMPTY_COUNT)
+}
+
+/// The own-bytes record of a history folder at `at`: the folder's u32 `0` from
+/// [`FOLDER_OWN_WORD_VERSION`] and a u16 count of history items, then the first item (§2.3).
+fn history_folder_record(reader: &Reader<'_>, at: usize) -> Option<usize> {
+    const COUNT: usize = 2;
+    let own = after_folder_own_word(reader, at)?;
+    (reader.pu16(own).is_ok() && objat(reader, own + COUNT)).then_some(own - at + COUNT)
+}
+
+/// The own-bytes record of a folder that writes no bytes of its own before the next object: the
+/// folder's u32 `0` of a file from [`FOLDER_OWN_WORD_VERSION`] at `at` (§2.3).
+fn folder_word_record(reader: &Reader<'_>, at: usize) -> Option<usize> {
+    let own = after_written_folder_word(reader, at)?;
+    objat(reader, own).then_some(own - at)
+}
+
+/// The own-bytes record of a selection-set folder at `at`: u16 `0` and u32 `1`, then the next
+/// object, and from [`FOLDER_OWN_WORD_VERSION`] the folder's u32 `0` before them (§2.3).
+fn selection_set_folder_record(reader: &Reader<'_>, at: usize) -> Option<usize> {
+    let own = after_folder_own_word(reader, at)?;
+    (reader
+        .pu16(own + selection::COUNT)
+        .is_ok_and(|count| count == selection::COUNT_VALUE)
+        && reader
+            .pu32(own + selection::ONE)
+            .is_ok_and(|one| one == selection::ONE_VALUE)
+        && objat(reader, own + selection::LEN))
+    .then_some(own - at + selection::LEN)
+}
+
+/// The own-bytes record of a material folder at `at`: the folder's u32 `0` from
+/// [`FOLDER_OWN_WORD_VERSION`], a `CString`, a u32 and the object that follows (§2.3). A file
+/// below `swVersion` 8000 writes no u32, so the object follows the `CString`.
+fn material_folder_record(reader: &Reader<'_>, at: usize) -> Option<usize> {
+    let own = after_folder_own_word(reader, at)?;
+    let length = cstring_at(reader, own)?;
     let after = own + length;
-    reader.pu32(after).is_ok() && objat(reader, after + 4)
-}
-
-/// Whether a favourite folder's own bytes stand at `at`: u32 `0` and u32 `1`, or a u16 count from
-/// `0` and the object that follows it (§2.3).
-fn favourite_folder_tail(reader: &Reader<'_>, at: usize) -> bool {
-    (reader.pu32(at).is_ok_and(|word| word == 0) && reader.pu32(at + 4).is_ok_and(|one| one == 1))
-        || (reader.pu16(at).is_ok_and(|count| count == 0) && objat(reader, at + 2))
-}
-
-/// Whether a history folder's own bytes stand at `at`: the folder's u32 `0` and a u16 count of
-/// history items, then the first item (§2.3).
-fn history_folder_tail(reader: &Reader<'_>, at: usize) -> bool {
-    let Some(own) = after_folder_own_word(reader, at) else {
-        return false;
+    let tail = if objat(reader, after) {
+        0
+    } else if reader.pu32(after).is_ok() && objat(reader, after + 4) {
+        4
+    } else {
+        return None;
     };
-    reader.pu16(own).is_ok() && objat(reader, own + 2)
+    Some(after + tail - at)
 }
 
 /// The length of the `CString` at `at`: `ff fe ff`, its count and two bytes for each unit (§2.2).
@@ -143,19 +231,14 @@ fn cstring_at(reader: &Reader<'_>, at: usize) -> Option<usize> {
     (at + length <= reader.len()).then_some(length)
 }
 
-/// Whether a selection-set folder's own bytes stand at `at`: u16 `0` and u32 `1`, then the next
-/// object; from `swVersion` 11000 the folder's u32 `0` precedes them (§2.3).
-fn selection_set_folder_tail(reader: &Reader<'_>, at: usize) -> bool {
-    let Some(own) = after_folder_own_word(reader, at) else {
-        return false;
-    };
-    reader
-        .pu16(own + selection::COUNT)
-        .is_ok_and(|count| count == selection::COUNT_VALUE)
-        && reader
-            .pu32(own + selection::ONE)
-            .is_ok_and(|one| one == selection::ONE_VALUE)
-        && objat(reader, own + selection::LEN)
+/// Whether the feature body head of `class` parses at `at` (§2.3). The reader keeps its position,
+/// its object map and its counters.
+fn body_head_at(reader: &mut Reader<'_>, class: &str, at: usize) -> bool {
+    let snapshot = reader.snapshot();
+    reader.p = at;
+    let parsed = bodyhead(reader, class).is_ok();
+    reader.restore(snapshot);
+    parsed
 }
 
 /// Whether a cosmetic thread's block end is followed by the u16 `0` of [`THREAD_FRAME_LEAD`] and
