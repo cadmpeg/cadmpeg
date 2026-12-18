@@ -532,6 +532,75 @@ fn plane_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static st
     )))
 }
 
+fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str>> {
+    let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
+        source.scope,
+        source.read.index.placements,
+    )?;
+    let members = source
+        .scope
+        .reference_members()
+        .values()
+        .copied()
+        .collect::<Vec<_>>();
+    let [owner, axis, lead] = members.as_slice() else {
+        return None;
+    };
+    if placement.fields.ref_type.value != ANGLE_REF_TYPE
+        || u64::from(*lead) != placement.record_index
+    {
+        return None;
+    }
+    Some((|| {
+        let fields = &placement.fields;
+        if crate::design::decode::placement_construction::checked_solved_frame(placement).is_none()
+        {
+            return Err("its placement has no checked solved frame");
+        }
+        if fields.plane_references.count.value != 0
+            || fields
+                .edge_references
+                .as_ref()
+                .is_none_or(|edges| edges.count.value != 0)
+            || source.scope.work_plane_reference().is_some()
+        {
+            return Err("its compact angle placement names unread references");
+        }
+        extra_offset_zero(source, placement)?;
+        let [rotate] = fields.values.members.as_slice() else {
+            return Err("its placement names no single RotateAngle owner");
+        };
+        if rotate.local_target() != Some(u64::from(*owner))
+            || fields
+                .extra_offset
+                .as_ref()
+                .is_some_and(|named| !named.is_null())
+        {
+            return Err(
+                "its compact angle table does not name its angle owner or has an offset owner",
+            );
+        }
+        let stream = design_stream(source)?;
+        if !sole_type(source, &stream, *axis)
+            .is_some_and(crate::records::feature::path_features::pipe::is_persistent)
+        {
+            return Err("its compact angle input is not one persistent entity selection");
+        }
+        let angle = source
+            .owner(*owner, &ValueKind::Quantity(Quantity::ANGLE))
+            .filter(|parameter| {
+                super::pattern::has_role(parameter, "RotateAngle") && evaluated(parameter).is_some()
+            })
+            .ok_or("its placement value names no evaluated RotateAngle parameter of the plane")?
+            .id
+            .clone();
+        Ok((ANGLE_REF_TYPE, vec![body::input(source.records([*axis], "the axis of the plane"), Some((Subject::Whole, Relation::Coincident))), ConstructionInput {
+            value: Some(ScalarDimension::Angle(Dimension::Parameter(angle))),
+            ..body::input(selections::unread(), Some((Subject::Whole, Relation::Angle)))
+        }], Some("the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, taken as the axis, and no parent-plane selection, so the parent remains unread and the relation is not checked against the solved frame".to_owned())))
+    })())
+}
+
 /// The read inputs of an angle rule.
 struct AngleInputs {
     /// The two inputs, each with the origin entity it selects, or `None` for
@@ -959,7 +1028,9 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
         None => {
             let rule = match plane_rule(source) {
                 Some(rule) => Some(rule),
-                None => angle_rule(source).or_else(|| path_rule(source)),
+                None => angle_with_one_selection(source)
+                    .or_else(|| angle_rule(source))
+                    .or_else(|| path_rule(source)),
             };
             let reading = match rule {
                 Some(Ok((_, inputs, unchecked))) => Ok((
