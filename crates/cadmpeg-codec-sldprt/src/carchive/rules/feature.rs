@@ -7946,9 +7946,7 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
         reader.cstring()?;
         reader.cstring()?;
         if !hole_data::ends_after_catalogue_names(reader) {
-            reader.expect_zeros(4, "hole u32 0")?;
-            reader.f64()?;
-            hole_data::read_record_end(reader)?;
+            hole_data::read_close(reader)?;
         }
         native.to_vec()
     };

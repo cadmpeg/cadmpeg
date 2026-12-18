@@ -6008,6 +6008,10 @@ pub(crate) mod favourite_drafted_block_lead {
 /// The bytes after a Hole Wizard data record's instance table, before its CString.
 /// ```
 pub(crate) mod hole_instance_tail {
+    /// Offset of `first_flag` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FIRST_FLAG: usize = 4;
+    /// Offset of `zeros` (`bytes[40]`). Spec §Extrusion feature objects.
+    pub(crate) const ZEROS: usize = 8;
     /// Offset of `flag` (`u32`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const FLAG: usize = 48;
 }

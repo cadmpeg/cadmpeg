@@ -21543,25 +21543,39 @@ value = [0, 0, 1, 0, 0, 1, 0, 0]
 name = "hole_instance_tail"
 kind = "byte"
 section = "Extrusion feature objects"
-anchor = "48 zero bytes, a little-endian u32 (`0` or `1`; open item EV-150)"
+anchor = "four zero bytes, a little-endian u32 flag that is `0` or `1`"
 size = 52
 endianness = "little"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/hole_data.rs"
 note = "The bytes after a Hole Wizard data record's instance table, before its CString."
 
 [[record.field]]
-name = "zeros"
+name = "zeros_lead"
 offset = 0
-type = "bytes[48]"
+type = "bytes[4]"
 source = "spec"
-anchor = "*n* entries of a u32 index and an f64, 48 zero bytes"
+anchor = "an f64, four zero bytes, a little-endian u32 flag"
+
+[[record.field]]
+name = "first_flag"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "a little-endian u32 flag that is `0` or `1` (open item EV-150), 40 zero bytes"
+
+[[record.field]]
+name = "zeros"
+offset = 8
+type = "bytes[40]"
+source = "spec"
+anchor = "40 zero bytes, a little-endian u32 that is `0` or `1`"
 
 [[record.field]]
 name = "flag"
 offset = 48
 type = "u32"
 source = "spec"
-anchor = "48 zero bytes, a little-endian u32 (`0` or `1`; open item EV-150)"
+anchor = "a little-endian u32 that is `0` or `1` (open item EV-150), a `CString`"
 
 [[record]]
 name = "extrusion_drafted_second_slot_tail"

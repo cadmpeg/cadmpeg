@@ -47,16 +47,36 @@ pub(super) fn read_face_form(reader: &mut Reader<'_>) -> Res<bool> {
 /// fields (§2).
 pub(super) fn read_header(reader: &mut Reader<'_>) -> Res<()> {
     if reader.pu32(reader.p + header::ONE)? != header::ONE_VALUE {
-        return Err(bad("hole data header"));
+        return Err(bad(format!("hole data header at +{}", reader.p)));
     }
     reader.skip(header::LEN);
     Ok(())
 }
 
-/// Reads the bytes after the instance table: 48 zero bytes and a little-endian u32, `0` or `1`
-/// (EV-150).
+/// The layout assumption a flag word among the zero bytes after the instance table.
+pub(super) const INSTANCE_TAIL_FLAG_ASSUMED: &str =
+    "hole instance tail: assume the u32 after the first four zero bytes is a flag of 0 or 1";
+
+/// Reads the bytes after the instance table: four zero bytes, a little-endian u32 flag, 40 zero
+/// bytes and a further little-endian u32 flag, each `0` or `1` (EV-150).
 pub(super) fn read_instance_tail(reader: &mut Reader<'_>) -> Res<()> {
-    reader.expect_zeros(instance_tail::FLAG, "hole instance tail zero bytes")?;
+    reader.expect_zeros(instance_tail::FIRST_FLAG, "hole instance tail zero bytes")?;
+    let first = reader.u32()?;
+    if first > 1 {
+        return Err(bad(format!(
+            "hole instance tail first flag at +{}",
+            reader.p
+        )));
+    }
+    if first == 1 {
+        reader
+            .layout_assumptions
+            .push(INSTANCE_TAIL_FLAG_ASSUMED.to_owned());
+    }
+    reader.expect_zeros(
+        instance_tail::FLAG - instance_tail::ZEROS,
+        "hole instance tail zero bytes",
+    )?;
     if reader.u32()? > 1 {
         return Err(bad(format!("hole instance tail flag at +{}", reader.p)));
     }
@@ -105,7 +125,7 @@ pub(super) fn read_catalog_tail(reader: &mut Reader<'_>) -> Res<[u8; CATALOG_CEL
         || reader.pu32(start + tail::SECOND_ONE)? != tail::SECOND_ONE_VALUE
         || reader.pu32(start + tail::SENTINEL)? != tail::SENTINEL_VALUE
     {
-        return Err(bad("hole catalogue tail"));
+        return Err(bad(format!("hole catalogue tail at +{start}")));
     }
     let mut native = [0; CATALOG_CELL_LEN];
     for (index, byte) in native.iter_mut().enumerate() {
@@ -143,7 +163,7 @@ const RECORD_END: [u8; 12] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 pub(super) fn read_zero_suffix(reader: &mut Reader<'_>, what: &str) -> Res<()> {
     while reader.p < reader.len() && !super::objat(reader, reader.p) {
         if reader.byte(reader.p)? != 0 {
-            return Err(bad(what));
+            return Err(bad(format!("{what} at +{}", reader.p)));
         }
         reader.skip(1);
     }
@@ -184,6 +204,31 @@ pub(super) fn read_record_end(reader: &mut Reader<'_>) -> Res<()> {
         return Err(bad(format!("hole record end at +{}", reader.p)));
     }
     read_zero_suffix(reader, "hole suffix")
+}
+
+/// The bytes that close a catalogue record after its two `CString` values: an f64, a u32 `1` and
+/// eight zero bytes.
+const CLOSE_LEN: usize = 20;
+
+/// The layout assumption a close that the end of the stream cuts short.
+pub(super) const CLOSE_TRUNCATED_ASSUMED: &str =
+    "hole catalogue: assume the record ends at the end of the stream inside its close";
+
+/// Reads the bytes that close a catalogue record after its two `CString` values: u32 `0` and the
+/// [`CLOSE_LEN`] bytes after it, or, where fewer than [`CLOSE_LEN`] zero bytes remain before the
+/// end of the stream, those zero bytes to that end.
+pub(super) fn read_close(reader: &mut Reader<'_>) -> Res<()> {
+    reader.expect_zeros(4, "hole u32 0")?;
+    let left = reader.len() - reader.p;
+    if left < CLOSE_LEN && reader.zeros(reader.p, left) {
+        reader
+            .layout_assumptions
+            .push(CLOSE_TRUNCATED_ASSUMED.to_owned());
+        reader.p = reader.len();
+        return Ok(());
+    }
+    reader.f64()?;
+    read_record_end(reader)
 }
 
 #[cfg(test)]

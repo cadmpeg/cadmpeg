@@ -378,7 +378,7 @@ fn instance_tail_bytes(zeros: usize, flag: u32) -> Vec<u8> {
 }
 
 #[test]
-fn an_instance_tail_is_48_zero_bytes_and_a_flag() {
+fn an_instance_tail_reads_a_flag_after_forty_eight_zero_bytes() {
     for flag in [0, 1] {
         assert_eq!(instance_tail_from(&instance_tail_bytes(48, flag)), Ok(52));
     }
@@ -392,6 +392,48 @@ fn an_instance_tail_refuses_another_flag_or_a_short_zero_run() {
     ));
     assert!(matches!(
         instance_tail_from(&instance_tail_bytes(44, 1)),
+        Err(crate::carchive::reader::Stop::Bad(_))
+    ));
+}
+
+/// Four zero bytes, the little-endian u32 `first`, 40 zero bytes, the little-endian u32 `flag` and
+/// an empty `CString`.
+fn instance_tail_words(first: u32, flag: u32) -> Vec<u8> {
+    let mut bytes = vec![0; 4];
+    bytes.extend(first.to_le_bytes());
+    bytes.resize(48, 0);
+    bytes.extend(flag.to_le_bytes());
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    bytes
+}
+
+#[test]
+fn an_instance_tail_reads_a_flag_word_among_its_zero_bytes() {
+    for (first, flag) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        assert_eq!(
+            instance_tail_from(&instance_tail_words(first, flag)),
+            Ok(52),
+            "{first} {flag}"
+        );
+    }
+}
+
+#[test]
+fn a_flag_word_among_the_instance_tail_zero_bytes_states_its_reading_as_an_assumption() {
+    let read = |first: u32| {
+        with_reader(&instance_tail_words(first, 0), |r| {
+            let result = read_instance_tail(r);
+            (result.is_ok(), r.layout_assumptions.len())
+        })
+    };
+    assert_eq!(read(0), (true, 0));
+    assert_eq!(read(1), (true, 1));
+}
+
+#[test]
+fn an_instance_tail_refuses_a_first_flag_above_one() {
+    assert!(matches!(
+        instance_tail_from(&instance_tail_words(2, 0)),
         Err(crate::carchive::reader::Stop::Bad(_))
     ));
 }
@@ -451,4 +493,50 @@ fn a_face_form_needs_its_word_face_reference_support_and_header_end() {
             "{support} {depth} {one}: {result:?}"
         );
     }
+}
+
+/// Reads `bytes` as the close after a record's two `CString` values: whether it read, where the
+/// reader stands and the layout assumptions it recorded.
+fn close_from(bytes: &[u8]) -> (bool, usize, Vec<String>) {
+    with_reader(bytes, |r| {
+        let result = read_close(r);
+        let at = r.p;
+        (
+            result.is_ok(),
+            at,
+            std::mem::take(&mut r.layout_assumptions),
+        )
+    })
+}
+
+#[test]
+fn a_close_cut_short_by_the_end_of_the_stream_ends_the_record_there() {
+    for zeros in 4..CLOSE_LEN {
+        let bytes = vec![0; zeros];
+        assert_eq!(
+            close_from(&bytes),
+            (true, zeros, [CLOSE_TRUNCATED_ASSUMED.to_owned()].to_vec()),
+            "{zeros}"
+        );
+    }
+}
+
+#[test]
+fn a_close_that_writes_its_words_is_read_whole() {
+    let declaration = [&[255, 255, 1, 0, 12, 0][..], b"moNodeName_c"].concat();
+    let mut bytes = 0_u32.to_le_bytes().to_vec();
+    bytes.extend(0.01_f64.to_le_bytes());
+    bytes.extend(RECORD_END);
+    let end = bytes.len();
+    bytes.extend(declaration);
+    assert_eq!(close_from(&bytes), (true, end, Vec::new()));
+}
+
+#[test]
+fn a_close_whose_remaining_bytes_are_not_zero_is_no_cut_close() {
+    let mut bytes = vec![0; 4];
+    bytes.extend([0, 0, 2, 0]);
+    let (read, _, assumptions) = close_from(&bytes);
+    assert!(!read);
+    assert!(assumptions.is_empty());
 }
