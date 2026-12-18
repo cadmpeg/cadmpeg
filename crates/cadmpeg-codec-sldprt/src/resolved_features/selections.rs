@@ -35,7 +35,7 @@ use cadmpeg_core::CodecError;
 use std::{
     collections::{hash_map::DefaultHasher, HashMap, HashSet},
     hash::{Hash, Hasher},
-    ops::Range,
+    ops::{Range, RangeInclusive},
 };
 
 use crate::layout::{
@@ -49,6 +49,7 @@ use crate::layout::{
     cosmetic_thread_component_edge_wrapper_prefix as component_edge,
     cosmetic_thread_repeated_edge_ref_prefix as repeated_edge_ref,
     sweep_component_profile_extended_prefix as sweep_profile,
+    sweep_section_source_prefix as section,
 };
 use crate::records::ObjectId;
 use cadmpeg_core::decode::u64_from_index;
@@ -3565,6 +3566,18 @@ pub(super) fn declared_general_curve_profile_prefix(
 }
 
 fn component_source_record_at(payload: &[u8], source: usize) -> Option<(u32, usize)> {
+    component_source_record_matching(payload, source, |reference| {
+        matches!(reference, 0 | u32::MAX)
+    })
+}
+
+/// The source ID and end of the complete component source record at `source`
+/// whose reference word `accepts` allows.
+fn component_source_record_matching(
+    payload: &[u8],
+    source: usize,
+    accepts: impl Fn(u32) -> bool,
+) -> Option<(u32, usize)> {
     const HANDLE: &[u8] = &[0xc7, 0xcf, 0xff, 0xff];
     let id = View::u32_le_at(payload, source + two::FEATURE_ID)?;
     let stamp = View::u32_le_at(payload, source + two::STAMP)?;
@@ -3576,7 +3589,7 @@ fn component_source_record_at(payload: &[u8], source: usize) -> Option<(u32, usi
         && stamp != 0
         && zero_at(two::ZERO_AFTER_STAMP_WORD)
         && zero_at(two::ZERO_AFTER_KIND)
-        && matches!(reference, 0 | u32::MAX)
+        && accepts(reference)
         && zero_at(two::ZERO_AFTER_REFERENCE)
         && handle_at(two::FIRST_HANDLE)
         && handle_at(two::SECOND_HANDLE);
@@ -3587,6 +3600,35 @@ fn component_source_record_at(payload: &[u8], source: usize) -> Option<(u32, usi
         && View::u32_le_at(payload, source + three::VERSION).is_some();
     let len = if three_handles { three::LEN } else { two::LEN };
     (header && (two_handles || three_handles)).then_some((id, source + len))
+}
+
+/// The source ID that a sweep cross-section states after its child prefix at
+/// `prefix`, and whether its reference word holds a feature identifier.
+pub(super) fn sweep_section_source_at(payload: &[u8], prefix: usize) -> Option<(u32, bool)> {
+    if let Some(source) = component_profile_source_at(payload, prefix) {
+        return Some((source, false));
+    }
+    identified_section_source(payload, prefix).map(|source| (source, true))
+}
+
+/// The source ID of a sweep cross-section whose child prefix at `prefix`
+/// stores the zero block and schema word of the feature-identifier form, and
+/// whose source record at prefix +45 holds a feature identifier in its
+/// reference word (open item DI-127).
+fn identified_section_source(payload: &[u8], prefix: usize) -> Option<u32> {
+    const SCHEMA_WORDS: RangeInclusive<u32> = 10002..=10028;
+    let frame = payload.get(prefix..prefix.checked_add(section::LEN)?)?;
+    if !component_child_prefix_at(payload, prefix)
+        || frame[section::ZERO_BLOCK..section::SCHEMA_WORD] != section::ZERO_BLOCK_VALUE
+        || frame[section::ZERO_RUN..] != section::ZERO_RUN_VALUE
+        || !SCHEMA_WORDS.contains(&View::u32_le_at(frame, section::SCHEMA_WORD)?)
+    {
+        return None;
+    }
+    component_source_record_matching(payload, prefix.checked_add(section::LEN)?, |reference| {
+        reference != 0 && reference != u32::MAX
+    })
+    .map(|(source, _)| source)
 }
 
 pub(super) fn component_profile_source_at(payload: &[u8], prefix: usize) -> Option<u32> {

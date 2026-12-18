@@ -340,6 +340,10 @@ pub(crate) enum SldprtLossCode {
     FeatureSurfaceClassCellAssumed,
     /// Sweep path geometry keeps its native reference after an unreadable record.
     FeatureSweepPathRetained,
+    /// A sweep path comes from the one wire-contact body in the sweep object
+    /// whose reference, child and complete source record follow it, where the
+    /// object stores no class name for that contact.
+    FeatureSweepPathContactAssumed,
     /// Sweep controls remain in the native feature record.
     FeatureSweepOptionsRetained,
     /// Unframed spatial sweep path lines with an identifier trailer use their
@@ -352,6 +356,10 @@ pub(crate) enum SldprtLossCode {
     FeatureSweepPathOrientationAssumed,
     /// A generated solid sweep uses the Merge reading of its Boolean operation.
     FeatureSweepMergeAssumed,
+    /// A sweep cross-section comes from the source ID of a section component
+    /// source record whose reference word at source +24 holds a feature
+    /// identifier, not zero and not `ff ff ff ff` (open item DI-127).
+    FeatureSweepSectionSourceAssumed,
     /// An addressed Draft takes its operand roles from the wrapper order
     /// alone.
     FeatureDraftAddressedRolesAssumed,
@@ -1115,11 +1123,13 @@ impl SldprtLossCode {
             Self::FeatureSurfaceClassCellAssumed => "feature.surface-class-cell-assumed",
             Self::FeatureBlendEdgeGeneratorUnstated => "feature.blend-edge-generator-unstated",
             Self::FeatureSweepPathRetained => "feature.sweep-path-retained",
+            Self::FeatureSweepPathContactAssumed => "feature.sweep-path-contact-assumed",
             Self::FeatureSweepOptionsRetained => "feature.sweep-options-retained",
             Self::FeatureSweepPathRosterAssumed => "feature.sweep-path-roster-assumed",
             Self::FeatureSweepPathHeaderAssumed => "feature.sweep-path-header-assumed",
             Self::FeatureSweepPathOrientationAssumed => "feature.sweep-path-orientation-assumed",
             Self::FeatureSweepMergeAssumed => "feature.sweep-merge-assumed",
+            Self::FeatureSweepSectionSourceAssumed => "feature.sweep-section-source-assumed",
             Self::FeatureDraftAddressedRolesAssumed => "feature.draft-addressed-roles-assumed",
             Self::FeatureLoftSectionsUnresolved => "feature.loft-sections-unresolved",
             Self::FeatureLoftSectionOrderAssumed => "feature.loft-section-order-assumed",
@@ -1530,10 +1540,12 @@ impl SldprtLossCode {
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureSweepOptionsRetained
             | Self::FeatureSweepPathRetained
+            | Self::FeatureSweepPathContactAssumed
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepPathOrientationAssumed
             | Self::FeatureSweepMergeAssumed
+            | Self::FeatureSweepSectionSourceAssumed
             | Self::FeatureDraftAddressedRolesAssumed
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
@@ -2050,10 +2062,12 @@ impl SldprtLossCode {
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureSweepOptionsRetained
             | Self::FeatureSweepPathRetained
+            | Self::FeatureSweepPathContactAssumed
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepPathOrientationAssumed
             | Self::FeatureSweepMergeAssumed
+            | Self::FeatureSweepSectionSourceAssumed
             | Self::FeatureDraftAddressedRolesAssumed
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
@@ -2355,11 +2369,13 @@ mod tests {
                 "feature.blend-edge-generator-unstated",
                 "feature.surface-class-cell-assumed",
                 "feature.sweep-path-retained",
+                "feature.sweep-path-contact-assumed",
                 "feature.sweep-options-retained",
                 "feature.sweep-path-roster-assumed",
                 "feature.sweep-path-header-assumed",
                 "feature.sweep-path-orientation-assumed",
                 "feature.sweep-merge-assumed",
+                "feature.sweep-section-source-assumed",
                 "feature.draft-addressed-roles-assumed",
                 "feature.loft-sections-unresolved",
                 "feature.loft-section-order-assumed",

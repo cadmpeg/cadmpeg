@@ -4945,6 +4945,21 @@ Unstated regions:
 - `10..45` (35 B): Child data before the sentinel.
 - `61..81` (20 B): Child data before the header word.
 
+## `sweep_section_source_prefix`
+
+Spec §2 · layout: byte offsets · size: 45 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `class_token` | `u16` | little | spec | a lane-local non-sentinel high-bit u16 class token |
+| 2 | 8 | `child_kind` | `bytes[8]` | little | spec | byte `02`, and seven zero bytes · value `[2, 0, 0, 0, 0, 0, 0, 0]` |
+| 10 | 8 | `zero_block` | `bytes[8]` | little | spec | eight zero bytes at prefix +10 · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+| 18 | 4 | `schema_word` | `u32` | little | spec | a u32 schema word of `10002` to `10028` at prefix +18 |
+| 22 | 23 | `zero_run` | `bytes[23]` | little | spec | zero bytes from prefix +22 through prefix +44 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+
 ## `profile_line_side_words`
 
 Spec §5 · layout: byte offsets · size: 92 B

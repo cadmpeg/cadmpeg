@@ -95,7 +95,8 @@ pub(crate) fn enrich_history_semantic(
         crate::resolved_features::terminations::enrich_history_combine_selections(
             histories, lanes,
         )?;
-    crate::resolved_features::terminations::enrich_history_sweep_profiles(histories, lanes);
+    let sweep_section_notes =
+        crate::resolved_features::terminations::enrich_history_sweep_profiles(histories, lanes);
     crate::resolved_features::reference_geometry::enrich_history_sketch_block_references(
         histories,
         lanes,
@@ -117,7 +118,7 @@ pub(crate) fn enrich_history_semantic(
     crate::pmi::enrich_history_parameters(histories, pmi_dimensions);
     apply_evaluated_parameters(ctx, histories)?;
     datums.place(histories, lanes)?;
-    let mut losses = Vec::new();
+    let mut losses = sweep_section_notes;
     if ambiguous_body_features > 0 {
         losses.push(crate::loss::SldprtLossCode::FeatureBodyPathAmbiguous.note(format!(
             "{ambiguous_body_features} feature(s) retain ambiguous compact body-path candidates because a local identifier also spells a complete tagged entry."

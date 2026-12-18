@@ -4715,6 +4715,27 @@ pub(crate) mod sweep_component_profile_extended_prefix {
     pub(crate) const HEADER_WORD: usize = 81;
 }
 
+/// Byte offsets for the `sweep_section_source_prefix` record.
+///
+/// Spec §2. Record length 45 B.
+pub(crate) mod sweep_section_source_prefix {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 45;
+    /// Offset of `zero_block` (`bytes[8]`). Spec §2.
+    pub(crate) const ZERO_BLOCK: usize = 10;
+    /// Stated value of `zero_block` (`bytes[8]`). Spec §2.
+    pub(crate) const ZERO_BLOCK_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `schema_word` (`u32`, little-endian). Spec §2.
+    pub(crate) const SCHEMA_WORD: usize = 18;
+    /// Offset of `zero_run` (`bytes[23]`). Spec §2.
+    pub(crate) const ZERO_RUN: usize = 22;
+    /// Stated value of `zero_run` (`bytes[23]`). Spec §2.
+    pub(crate) const ZERO_RUN_VALUE: [u8; 23] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+}
+
 /// Byte offsets for the `profile_line_side_words` record.
 ///
 /// Spec §5. Record length 92 B.

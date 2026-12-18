@@ -13,10 +13,11 @@ use super::selections::{
     compact_mixed_component_path, compact_profile_general_curve_ref_at,
     component_profile_source_at, component_reference_curve_path_at,
     declared_general_curve_profile_prefix, is_component_vector_selector,
-    is_component_vector_selector_for_role, COMPACT_EDGE_VECTOR_MARKER,
+    is_component_vector_selector_for_role, sweep_section_source_at, COMPACT_EDGE_VECTOR_MARKER,
 };
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::layout::extrusion_end_spec_header as end_spec;
+use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -1134,12 +1135,14 @@ pub(crate) fn combine_selections(
     (selections, ambiguous_features.len())
 }
 
-/// Add compact general-curve reference identities carried by solid sweeps.
+/// Add compact general-curve reference identities carried by solid sweeps,
+/// and name the ones a feature-identifier reference word places.
 pub(crate) fn enrich_history_sweep_profiles(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
-) {
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let mut profiles = HashMap::<String, Vec<Option<String>>>::new();
+    let mut identified = HashSet::<String>::new();
     for lane in lanes {
         let objects = history_object_offsets(histories, lane);
         for &(start, ref feature_id) in &objects {
@@ -1205,13 +1208,16 @@ pub(crate) fn enrich_history_sweep_profiles(
                     continue;
                 };
                 observe_offset(offset);
-                if let Some(value) =
+                let stated =
                     declared_general_curve_profile_prefix(&lane.native_payload[..end], offset)
                         .and_then(|prefix| {
-                            component_profile_source_at(&lane.native_payload[..end], prefix)
-                        })
-                {
+                            sweep_section_source_at(&lane.native_payload[..end], prefix)
+                        });
+                if let Some((value, identifier)) = stated {
                     observe_source(value);
+                    if identifier {
+                        identified.insert(feature_id.clone());
+                    }
                 }
             }
             if let Some(scan_end) = end.checked_sub(16) {
@@ -1221,10 +1227,13 @@ pub(crate) fn enrich_history_sweep_profiles(
                     }
                     if compact_profile_general_curve_ref_at(&lane.native_payload[..end], offset) {
                         observe_offset(offset);
-                        if let Some(value) =
-                            component_profile_source_at(&lane.native_payload[..end], offset + 6)
-                        {
+                        let stated =
+                            sweep_section_source_at(&lane.native_payload[..end], offset + 6);
+                        if let Some((value, identifier)) = stated {
                             observe_source(value);
+                            if identifier {
+                                identified.insert(feature_id.clone());
+                            }
                         }
                     }
                 }
@@ -1253,6 +1262,7 @@ pub(crate) fn enrich_history_sweep_profiles(
                 .push(profile);
         }
     }
+    let mut notes = Vec::new();
     for feature in histories
         .iter_mut()
         .flat_map(|history| &mut history.features)
@@ -1281,8 +1291,17 @@ pub(crate) fn enrich_history_sweep_profiles(
             feature
                 .properties
                 .insert(cadmpeg_core::nonblank_literal!("Profile"), profile);
+            if identified.contains(&feature.id) {
+                notes.push(
+                    SldprtLossCode::FeatureSweepSectionSourceAssumed.note(format!(
+                        "{} reads its cross-section from a component source record whose reference word holds a feature identifier.",
+                        feature.id
+                    )),
+                );
+            }
         }
     }
+    notes
 }
 
 fn sweep_object_end(

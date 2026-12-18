@@ -49,10 +49,31 @@ fn reference(payload: &mut [u8], prefix: usize, source: u32) {
     payload[at + 48..at + 52].copy_from_slice(&[0xf8, 0x2a, 0, 0]);
 }
 
+/// A sweep cross-section child prefix of the feature-identifier form: eight
+/// zero bytes at prefix +10, a schema word at prefix +18, zero bytes at
+/// prefix +22 through prefix +44, and a source record at prefix +45 whose
+/// reference word holds `identifier`.
+fn identified_reference(payload: &mut [u8], prefix: usize, source: u32, identifier: u32) {
+    payload[prefix..prefix + 10].copy_from_slice(&[0x2b, 0x80, 2, 0, 0, 0, 0, 0, 0, 0]);
+    payload[prefix + 10..prefix + 45].fill(0);
+    payload[prefix + 18..prefix + 22].copy_from_slice(&10018u32.to_le_bytes());
+    let at = prefix + 45;
+    payload[at..at + 52].fill(0);
+    payload[at..at + 4].copy_from_slice(&source.to_le_bytes());
+    payload[at + 4..at + 8].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+    payload[at + 16..at + 20].copy_from_slice(&0x65u32.to_le_bytes());
+    payload[at + 24..at + 28].copy_from_slice(&identifier.to_le_bytes());
+    for offset in [32, 36] {
+        payload[at + offset..at + offset + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+    }
+    payload[at + 44..at + 48].copy_from_slice(&[0xf8, 0x2a, 0, 0]);
+}
+
 struct Input {
     history: FeatureHistory,
     lane: FeatureInputLane,
     direct_prefix: usize,
+    section_prefix: usize,
 }
 
 fn input(solid: bool, direct: bool, generated: bool) -> Input {
@@ -154,6 +175,7 @@ fn input(solid: bool, direct: bool, generated: bool) -> Input {
         history,
         lane,
         direct_prefix,
+        section_prefix: section,
     }
 }
 
@@ -358,4 +380,53 @@ fn general_curve_after_wire_contact_supplies_no_cross_section() {
         std::slice::from_ref(&input.lane),
     );
     assert!(!input.history.features[2].properties.contains_key("Profile"));
+}
+
+/// `docs/formats/sldprt.md` §2: a cross-section whose component source record
+/// holds a feature identifier at source +24 states its sketch, and the sweep
+/// says that reading (open item DI-127).
+#[test]
+fn a_section_feature_identifier_states_the_sketch_and_the_loss() {
+    let mut input = input(false, false, false);
+    let prefix = input.section_prefix;
+    identified_reference(&mut input.lane.native_payload, prefix, 19, 0x1f);
+    let notes = enrich_history_sweep_profiles(
+        std::slice::from_mut(&mut input.history),
+        std::slice::from_ref(&input.lane),
+    );
+    assert_eq!(
+        input.history.features[2]
+            .properties
+            .get("Profile")
+            .map(String::as_str),
+        Some("section")
+    );
+    assert!(notes
+        .iter()
+        .any(|note| note.code
+            == crate::loss::SldprtLossCode::FeatureSweepSectionSourceAssumed.kind()));
+}
+
+/// The stated reference words read the same section without the loss.
+#[test]
+fn a_stated_section_reference_word_states_no_loss() {
+    for reference in [0u32, u32::MAX] {
+        let mut input = input(false, false, false);
+        let prefix = input.section_prefix;
+        identified_reference(&mut input.lane.native_payload, prefix, 19, reference);
+        let notes = enrich_history_sweep_profiles(
+            std::slice::from_mut(&mut input.history),
+            std::slice::from_ref(&input.lane),
+        );
+        assert_eq!(
+            input.history.features[2]
+                .properties
+                .get("Profile")
+                .map(String::as_str),
+            Some("section"),
+            "{reference}"
+        );
+        assert!(!notes.iter().any(|note| note.code
+            == crate::loss::SldprtLossCode::FeatureSweepSectionSourceAssumed.kind()));
+    }
 }
