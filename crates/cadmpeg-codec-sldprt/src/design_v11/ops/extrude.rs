@@ -45,7 +45,9 @@ pub(super) struct Losses {
     assumed: Vec<(FeatureId, ParameterId)>,
     draft_sense: Vec<FeatureId>,
     offset_sense: Vec<FeatureId>,
-    through_next: Vec<FeatureId>,
+    /// The extrudes whose depth dimension stores a first-direction travel on
+    /// the side opposite to the one their reversal flag states.
+    travel_flag_differs: Vec<FeatureId>,
     termination_unread: Vec<FeatureId>,
     /// The extrudes whose solid contradicts the reversal their record states.
     contradicted: Vec<String>,
@@ -86,11 +88,20 @@ impl Losses {
             &self.offset_sense,
             "face offset as a native option because its sense is not established",
         );
-        note(
-            SldprtLossCode::DesignExtrudeThroughNextUnmapped,
-            &self.through_next,
-            "through-next limit as a native kind because it has no equivalent neutral limit",
-        );
+        if !self.travel_flag_differs.is_empty() {
+            notes.push(
+                SldprtLossCode::DesignExtrudeReversalTravelDiffers.note(format!(
+                    "{} extrudes store a first-direction travel that states the side opposite to \
+                 their reversal flag; the decoder states the stored travel: {}",
+                    self.travel_flag_differs.len(),
+                    listed(
+                        self.travel_flag_differs
+                            .iter()
+                            .map(|id| id.as_str().to_owned())
+                    ),
+                )),
+            );
+        }
         if !self.termination_unread.is_empty() {
             notes.push(SldprtLossCode::DesignExtrudeTerminationUnread.note(format!(
                 "{} extrudes have no resolved end condition or terminating operand: {}",
@@ -313,6 +324,20 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         && sided
         && matches!(op, Some(BooleanOp::Cut))
         && matches!(&span, Span::Between { .. });
+    // The stored travel of the first direction outranks the reversal flag, so
+    // the two can state opposite sides. The decoder states the travel and
+    // charges the disagreement.
+    if let (Some(travel_side), Some(reversed)) = (stored, spec.and_then(|spec| spec.reversed)) {
+        let inward = sketch
+            .as_ref()
+            .and_then(|sketch| context.stored.get(sketch))
+            .is_some_and(|placed| placed.inward);
+        let flag_side = if cut { reversed == inward } else { reversed };
+        if flag_side != travel_side {
+            let feature = reader.feature.id.clone();
+            reader.out.extrudes.travel_flag_differs.push(feature);
+        }
+    }
     if stored.is_none()
         && spec.is_some_and(|spec| spec.reversed == Some(true))
         && !matches!(op, Some(BooleanOp::Join))
@@ -775,12 +800,7 @@ impl Reader<'_> {
                 .or_else(|| self.lane_depth(0, *depth_m))
                 .map(Limit::Amount),
             Some(Termination::ThroughAll) => Some(Limit::ThroughAll),
-            Some(Termination::ThroughNext) => {
-                self.out.extrudes.through_next.push(self.feature.id.clone());
-                Some(Limit::Native(cadmpeg_core::nonblank_literal!(
-                    "sldprt:ThroughNext"
-                )))
-            }
+            Some(Termination::ThroughNext) => Some(Limit::Next),
             Some(Termination::ToVertex { reference, point }) => self.vertex(reference, *point),
             Some(Termination::Face {
                 condition,
@@ -852,12 +872,7 @@ impl Reader<'_> {
                 .map(Limit::Amount),
             "TwoSided" => self.depth(0).map(Limit::Amount),
             "ThroughAll" => Some(Limit::ThroughAll),
-            "ThroughNext" => {
-                self.out.extrudes.through_next.push(self.feature.id.clone());
-                Some(Limit::Native(cadmpeg_core::nonblank_literal!(
-                    "sldprt:ThroughNext"
-                )))
-            }
+            "ThroughNext" => Some(Limit::Next),
             "ToVertex" => self
                 .record
                 .properties

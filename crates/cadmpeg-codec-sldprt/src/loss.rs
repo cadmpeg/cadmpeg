@@ -860,10 +860,11 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeProfileDiffers,
     /// Extrude draft angles whose taper sense is not established.
     DesignExtrudeDraftSenseUnread,
-    /// Extrude face offsets whose sense is not established.
+    /// Extrude face offsets whose sense is not established (open item DI-129).
     DesignExtrudeOffsetSenseUnread,
-    /// Extrude through-next limits without an equivalent neutral limit.
-    DesignExtrudeThroughNextUnmapped,
+    /// Extrudes whose depth dimension stores a first-direction travel that
+    /// states the side opposite to their reversal flag.
+    DesignExtrudeReversalTravelDiffers,
     /// Extrude end limits that no end condition, depth or compact end spec
     /// states.
     DesignExtrudeTerminationUnread,
@@ -1382,7 +1383,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeProfileDiffers => "design.extrude-profile-differs",
             Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
-            Self::DesignExtrudeThroughNextUnmapped => "design.extrude-through-next-unmapped",
+            Self::DesignExtrudeReversalTravelDiffers => "design.extrude-reversal-travel-differs",
             Self::DesignExtrudeTerminationUnread => "design.extrude-termination-unread",
             Self::DesignOperandUnread => "design.operand-unread",
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
@@ -1722,7 +1723,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileDiffers
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
-            | Self::DesignExtrudeThroughNextUnmapped
+            | Self::DesignExtrudeReversalTravelDiffers
             | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
             | Self::DesignExtrudeProfileUnresolved
@@ -1922,7 +1923,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileDiffers
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
-            | Self::DesignExtrudeThroughNextUnmapped
+            | Self::DesignExtrudeReversalTravelDiffers
             | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
             | Self::DesignExtrudeProfileUnresolved
@@ -2624,7 +2625,7 @@ mod tests {
                 "design.extrude-profile-differs",
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
-                "design.extrude-through-next-unmapped",
+                "design.extrude-reversal-travel-differs",
                 "design.extrude-termination-unread",
                 "design.operand-unread",
                 "design.extrude-profile-unresolved",

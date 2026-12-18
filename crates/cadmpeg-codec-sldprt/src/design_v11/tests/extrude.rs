@@ -415,10 +415,7 @@ fn each_termination_states_its_limit() {
     assert_eq!(ends(&boss), (&Limit::ThroughAll, &Limit::ThroughAll));
 
     let boss = ended(&[], Some(Termination::ThroughNext));
-    assert!(
-        matches!(ends(&boss), (Limit::AtOrigin, Limit::Native(name)) if name.as_str() == "sldprt:ThroughNext")
-    );
-    assert!(boss.noted(SldprtLossCode::DesignExtrudeThroughNextUnmapped));
+    assert_eq!(ends(&boss), (&Limit::AtOrigin, &Limit::Next));
 
     let boss = ended(&[("Depth", "10mm")], Some(Termination::Symmetric));
     let Some(Span::Symmetric {
@@ -1094,14 +1091,15 @@ fn the_stored_travel_sets_the_first_side_of_a_two_direction_extrude() {
 /// witness beside the solid, not a replacement of it: where the solid
 /// contradicts a travel against the normal, the side the solid shows holds and
 /// the contradiction is charged. Where the solid neither holds nor contradicts it,
-/// the stored travel stands without an assumption.
+/// the stored travel stands, and a travel that states the side opposite to the
+/// reversal flag is charged.
 #[test]
 fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
     let one = Termination::Blind { depth_m: None };
-    for (reversal, travel, start, expected, contradicted, assumed) in [
+    for (reversal, travel, start, expected, contradicted, assumed, differs) in [
         // The solid lies along the normal, against the stored travel.
-        (false, [0.0, 0.0, -1.0], Some(0.0), None, true, false),
-        (true, [0.0, 0.0, -1.0], Some(0.0), None, true, false),
+        (false, [0.0, 0.0, -1.0], Some(0.0), None, true, false, true),
+        (true, [0.0, 0.0, -1.0], Some(0.0), None, true, false, false),
         // The solid shows the side against the normal, over a stored travel along it.
         (
             false,
@@ -1109,6 +1107,7 @@ fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
             Some(10.0),
             Some(Dimension::Literal(true)),
             true,
+            false,
             false,
         ),
         // The solid agrees with the stored travel.
@@ -1119,9 +1118,10 @@ fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
             Some(Dimension::Literal(true)),
             false,
             false,
+            true,
         ),
         // The stored travel along the normal wins over flag 1 where the solid is silent.
-        (true, [0.0, 0.0, 1.0], Some(5.0), None, false, false),
+        (true, [0.0, 0.0, 1.0], Some(5.0), None, false, false, true),
     ] {
         let boss = boss(
             &[("D1", "10")],
@@ -1159,6 +1159,11 @@ fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
         assert_eq!(
             boss.noted(SldprtLossCode::FeatureExtrudeReversalAssumed),
             assumed,
+            "{reversal} {travel:?} {start:?}"
+        );
+        assert_eq!(
+            boss.noted(SldprtLossCode::DesignExtrudeReversalTravelDiffers),
+            differs,
             "{reversal} {travel:?} {start:?}"
         );
     }
