@@ -485,7 +485,14 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         return Err(bad(format!("lpattern end {zeros_}")));
     }
     if class == "moCirPattern_c" {
-        reader.expect_bytes(&[0, 0], "cirpattern u16 0")?;
+        // A favourite handle's zero bytes can take the u16 `0` before a
+        // temporary axis.
+        let taken = reader.p >= 2
+            && reader.zeros(reader.p - 2, 2)
+            && isclass(reader, reader.p, &["moTempAxisRef_w"])?;
+        if !taken {
+            reader.expect_bytes(&[0, 0], "cirpattern u16 0")?;
+        }
         if reader.zeros(reader.p, 4) && objat(reader, reader.p + 4) {
             reader.skip(4);
         }
@@ -497,7 +504,16 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
             z += 1;
         }
         if z < PATTERN_END_GAP && objat(reader, reader.p + z) {
-            // The pattern ends with its axis.
+            // The pattern ends with its axis. A temporary axis holds the
+            // axis values itself.
+            if let Some(V::List(read)) = ax.value() {
+                if let [_, values @ V::List(_)] = read.as_slice() {
+                    reader.note_pattern_axis(values, 0);
+                }
+            }
+            if !ax.is_null() {
+                reader.note_pattern_axis_reference(axis_at);
+            }
             reader.skip(z);
             return Ok(count);
         }

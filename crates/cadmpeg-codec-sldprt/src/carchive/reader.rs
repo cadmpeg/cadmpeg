@@ -965,13 +965,6 @@ impl<'b> Reader<'b> {
         let Some(&(_, at)) = self.open.last() else {
             return;
         };
-        let other_sources = self.objs.iter().any(|(index, class)| {
-            *index >= opened
-                && matches!(
-                    &**class,
-                    "moCirPatternSurfIdRep_c" | "moCirPatternSurfIdRep2_c" | "moTempAxisRef_w"
-                )
-        });
         let Some(list) = self
             .pattern_seeds
             .iter_mut()
@@ -980,6 +973,17 @@ impl<'b> Reader<'b> {
         else {
             return;
         };
+        // A temporary axis whose values the walk read as the pattern's axis
+        // is the pattern's own axis.
+        let axis_read = list.axis.is_some();
+        let other_sources = self.objs.iter().any(|(index, class)| {
+            *index >= opened
+                && match &**class {
+                    "moCirPatternSurfIdRep_c" | "moCirPatternSurfIdRep2_c" => true,
+                    "moTempAxisRef_w" => !axis_read,
+                    _ => false,
+                }
+        });
         list.parameters = self.parameters.get(from..).unwrap_or_default().to_vec();
         list.other_sources = other_sources;
     }
