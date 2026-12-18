@@ -11,6 +11,20 @@ pub(crate) fn standalone_profile_with_consumer(
     member_class: u16,
     consumer: bool,
 ) -> Vec<u8> {
+    standalone_profile_with_function(
+        list_class,
+        member_class,
+        consumer.then_some(("JMProtrusionFunction", 72)),
+    )
+}
+
+/// A listed profile (object 101) and, when given, a part (object 10) whose
+/// function names it at the given offset after the function name.
+pub(crate) fn standalone_profile_with_function(
+    list_class: u16,
+    member_class: u16,
+    consumer: Option<(&str, usize)>,
+) -> Vec<u8> {
     let frame = ProfileFrame {
         origin: [0.0, 0.0, 0.0],
         normal: [0.0, 0.0, 1.0],
@@ -39,13 +53,17 @@ pub(crate) fn standalone_profile_with_consumer(
         flags: 0,
         body: vec![0; 8],
     });
-    let listed = if consumer { vec![101, 10] } else { vec![101] };
-    if consumer {
+    let listed = if consumer.is_some() {
+        vec![101, 10]
+    } else {
+        vec![101]
+    };
+    if let Some((function, after)) = consumer {
         objects.push(Object {
             id: 10,
             form: 1,
             flags: 0,
-            body: part_body_with_profile("JMProtrusionFunction", 72, 101),
+            body: part_body_with_profile(function, after, 101),
         });
     }
     objects.push(Object {

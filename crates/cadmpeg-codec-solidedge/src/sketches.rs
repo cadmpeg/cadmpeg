@@ -272,6 +272,7 @@ fn spline(bytes: &[u8]) -> Option<PlanarCurve> {
     let values_at = multiplicities_at + WORD * knot_count;
     let mut knots = Vec::new();
     let mut order = 0;
+    let mut previous = None;
     for index in 0..knot_count {
         let multiplicity =
             usize::try_from(View::u32_le_at(bytes, multiplicities_at + WORD * index)?).ok()?;
@@ -282,6 +283,10 @@ fn spline(bytes: &[u8]) -> Option<PlanarCurve> {
             order = multiplicity;
         }
         let value = View::f64_le_at(bytes, values_at + REAL * index)?;
+        if previous.is_some_and(|previous| value <= previous) {
+            return None;
+        }
+        previous = Some(value);
         knots.extend(std::iter::repeat_n(value, multiplicity));
     }
     if knots.len() != pole_count.checked_add(order)? {
@@ -762,24 +767,41 @@ pub(crate) fn project(
 /// `Unresolved` or `Native` states its sketches as whole-sketch selections in
 /// the native options `profile`, `profile_2`, and so on. An `Unresolved`
 /// feature keeps its family; a `Native` feature states its function as the
-/// native kind. A feature that already names its sketch is left.
-pub(crate) fn name_untyped_profiles(listed: &[Listed], ir: &mut CadIr) {
-    let design = &mut ir.design;
+/// native kind. A standalone sketch that the feature's profile slot names
+/// counts as its sketch. A feature that already names its sketch is left.
+pub(crate) fn name_untyped_profiles(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    ir: &mut CadIr,
+) {
     for entry in listed {
         let Kind::Function(Some(function)) = &entry.kind else {
             continue;
         };
         let id = feature_id(entry.object);
-        let sketches: Vec<SketchId> = design
+        let mut sketches: Vec<SketchId> = cluster
+            .object(entry.object)
+            .filter(|object| types.class_name(object.form, object.flags) == Some(PART_CLASS))
+            .map(|object| profile_words(cluster, types, &object))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|word| stated_sketch(ir, &id, word.ok()?, "feature").ok())
+            .collect();
+        for sketch in ir
+            .design
             .sketches
             .iter()
             .filter(|sketch| sketch.owner == id)
-            .map(|sketch| sketch.id.clone())
-            .collect();
+        {
+            if !sketches.contains(&sketch.id) {
+                sketches.push(sketch.id.clone());
+            }
+        }
         if sketches.is_empty() {
             continue;
         }
-        let Some(feature) = design.features.iter_mut().find(|f| f.id == id) else {
+        let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) else {
             continue;
         };
         let mut profiles = NativeOptions::new();

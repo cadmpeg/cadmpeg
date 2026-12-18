@@ -828,7 +828,7 @@ pub(crate) fn project<'a>(
     crate::dressup::project(&cluster, &types, &listed, ir, losses);
     crate::reference_planes::project(&cluster, &types, &listed, ir, losses);
     crate::patterns::project(&cluster, &types, &listed, ir, losses);
-    crate::sketches::name_untyped_profiles(&listed, ir);
+    crate::sketches::name_untyped_profiles(&cluster, &types, &listed, ir);
     let pending = ir
         .design
         .features

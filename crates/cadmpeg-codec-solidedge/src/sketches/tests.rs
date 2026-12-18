@@ -420,6 +420,22 @@ fn a_spline_with_knots_that_do_not_fit_its_poles_is_unread() {
 }
 
 #[test]
+fn a_spline_with_two_equal_knot_values_is_unread() {
+    let result = spline_profile(&[(4, 0.0), (1, 0.25), (4, 0.25)]);
+    assert_eq!(messages(&result, "sketch.unread").len(), 1);
+    assert_eq!(result.ir().design.sketch_entities.len(), 1);
+    assert!(!result
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .any(|entity| matches!(
+            &entity.definition,
+            EntityDefinition::Free(PlanarCurve::Nurbs(_))
+        )));
+}
+
+#[test]
 fn a_truncated_spline_is_unread() {
     let mut group = profile_group(
         SET,

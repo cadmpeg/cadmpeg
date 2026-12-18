@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::standalone_profiles::{
-    standalone_profile_document, standalone_profile_with_consumer,
+    standalone_profile_document, standalone_profile_with_consumer, standalone_profile_with_function,
 };
 use crate::SolidEdgeCodec;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -143,4 +143,52 @@ fn a_navigator_profile_whose_member_list_does_not_read_is_incomplete() {
         .losses
         .iter()
         .any(|loss| loss.code.local_code() == "sketch.unread"));
+}
+
+#[test]
+fn a_hole_on_a_navigator_profile_reads_the_profile_frame() {
+    let result = SolidEdgeCodec
+        .decode(
+            &mut Cursor::new(standalone_profile_with_function(
+                7,
+                8,
+                Some(("JMHoleFunction", 68)),
+            )),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(result.ir().design.sketches.len(), 1);
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("its profile is not a stated sketch")));
+}
+
+#[test]
+fn a_base_tab_on_a_navigator_profile_names_the_profile() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    let result = SolidEdgeCodec
+        .decode(
+            &mut Cursor::new(standalone_profile_with_function(
+                7,
+                8,
+                Some(("JMBaseTabFunction", 72)),
+            )),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let design = &result.ir().design;
+    assert_eq!(design.sketches.len(), 1);
+    let tab = design
+        .features
+        .iter()
+        .find(|feature| feature.id == crate::features::feature_id(10))
+        .unwrap();
+    let options = match &tab.definition.operation {
+        FeatureOperation::Unresolved { native_options, .. }
+        | FeatureOperation::Native { native_options, .. } => native_options,
+        other => panic!("expected an untyped base tab, found {other:?}"),
+    };
+    assert!(options.keys().any(|key| key.as_str().ends_with(":profile")));
 }
