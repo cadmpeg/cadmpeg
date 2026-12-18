@@ -220,12 +220,10 @@ pub(crate) enum SldprtLossCode {
     /// A compact sketch profile failed neutral profile admission.
     SketchProfileRejected,
     /// A closed compact line profile whose stored coordinates cross is kept as
-    /// the record states it (DI-112).
+    /// the record states it, in a sketch the document keeps (DI-112).
     SketchProfileCrossingKept,
     /// Sketch geometry uses the feature interval across a picture object (EV-165).
     SketchBitmapOwnershipAssumed,
-    /// A framed list curve drops a constraint-owning reading of +17 (DI-77).
-    SketchListedCurveRelationDropped,
     /// A curve record of curve type `2` states a spline that gives no
     /// sketch curve: its layout, knots, control points or weights do not
     /// read as a NURBS curve, or the curve does not match its fit and
@@ -1111,7 +1109,6 @@ impl SldprtLossCode {
             Self::SketchProfileRejected => "sketch.profile-rejected",
             Self::SketchProfileCrossingKept => "sketch.profile-crossing-kept",
             Self::SketchBitmapOwnershipAssumed => "sketch.bitmap-ownership-assumed",
-            Self::SketchListedCurveRelationDropped => "sketch.listed-curve-relation-dropped",
             Self::SketchSplineRecordUnread => "sketch.spline-record-unread",
             Self::SketchSplineListClassAssumed => "sketch.spline-list-class-assumed",
             Self::SketchCurveRecordUnread => "sketch.curve-record-unread",
@@ -1558,7 +1555,6 @@ impl SldprtLossCode {
             | Self::SketchProfileRejected
             | Self::SketchProfileCrossingKept
             | Self::SketchBitmapOwnershipAssumed
-            | Self::SketchListedCurveRelationDropped
             | Self::SketchSplineRecordUnread
             | Self::SketchSplineListClassAssumed
             | Self::SketchCurveRecordUnread
@@ -2098,7 +2094,6 @@ impl SldprtLossCode {
             | Self::SketchProfileRejected
             | Self::SketchProfileCrossingKept
             | Self::SketchBitmapOwnershipAssumed
-            | Self::SketchListedCurveRelationDropped
             | Self::SketchSplineRecordUnread
             | Self::SketchSplineListClassAssumed
             | Self::SketchCurveRecordUnread
@@ -2411,7 +2406,6 @@ mod tests {
                 "sketch.profile-rejected",
                 "sketch.profile-crossing-kept",
                 "sketch.bitmap-ownership-assumed",
-                "sketch.listed-curve-relation-dropped",
                 "sketch.spline-record-unread",
                 "sketch.spline-list-class-assumed",
                 "sketch.curve-record-unread",

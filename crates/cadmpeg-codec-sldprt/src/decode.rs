@@ -3055,11 +3055,6 @@ fn build_ir(
     let (mut relation_points, unbound_readings, outside_profile) = if let Some(lane_cache) =
         &lane_cache
     {
-        crate::resolved_features::markers::report_listed_curve_relation_drops(
-            sketch_lanes,
-            &histories,
-            &mut pmi_losses,
-        );
         crate::resolved_features::sketch_lists::report_unread_splines(
             sketch_lanes,
             lane_cache,
