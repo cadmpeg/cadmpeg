@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::text::NonBlankString;
@@ -49,8 +49,8 @@ fn extrude(boolean: Boolean) -> FeatureOperation {
             body: None,
             boolean: Some(boolean),
         },
-        native_options: Default::default(),
-        source_settings: Default::default(),
+        native_options: BTreeMap::default(),
+        source_settings: BTreeMap::default(),
     }))
 }
 
