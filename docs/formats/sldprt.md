@@ -3870,7 +3870,13 @@ the end faces.
 Where the declarations and the cells do not pair, as in a lane whose cells
 include classes that `Config-N` declares or both the one-integer and the
 three-integer side-face classes, a cell takes the class that the hop join
-(§2.3) gives the tag `0x8000 | index` it carries. A cell whose tag no hop
+(§2.3) gives the tag `0x8000 | index` it carries. The join compares a hop's
+words with the face lists, so a hop whose words run on into zero fill or a
+following word can equal the list of a class with more words than the hop
+holds. A class of more own words than one hop of a tag holds before the next
+hop begins is not the class of that tag. One class takes one cell in a
+stream: where two or more tags each join only the same class, the join
+settles none of them, and the declarations pair them. A cell whose tag no hop
 names stays without a class, and the side identifiers of a producer are read
 only where every cell of its generated-surface identities has a class, so the
 first-record rule above never settles on a list that lacks a side face.
