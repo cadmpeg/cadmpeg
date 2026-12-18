@@ -11,7 +11,7 @@ use super::{
     profile_roster_construction_axis, profile_roster_origin_axis_endpoints,
     profile_roster_principal_axis_endpoints,
     revolution_line_reference_inputs as typed_revolution_line_reference_inputs,
-    temporary_axis_reference as typed_temporary_axis_reference, PlacedProfile,
+    temporary_axis_reference as typed_temporary_axis_reference, AxisSource, PlacedProfile,
 };
 use crate::design_read::sketches::Sketch;
 use crate::layout::temporary_axis_reference_nine_scalar as temporary_axis;
@@ -73,8 +73,24 @@ fn profile_roster_construction_axis_test(
         sketch: &sketch.id,
         frame: sketch.resolved_placement()?,
     };
-    let axis = profile_roster_construction_axis(lane, &profile, surfaces)?;
+    let (axis, _) = profile_roster_construction_axis(lane, &profile, surfaces)?;
     Some((axis.origin, axis.direction.into()))
+}
+
+/// The source of the axis that [`profile_roster_construction_axis`] takes from
+/// `lane`'s markers.
+fn profile_axis_source_test(
+    lane: &FeatureInputLane,
+    profile_native: &str,
+    sketch: &Sketch,
+    surfaces: &[Surface],
+) -> Option<AxisSource> {
+    let profile = PlacedProfile {
+        record: profile_native,
+        sketch: &sketch.id,
+        frame: sketch.resolved_placement()?,
+    };
+    profile_roster_construction_axis(lane, &profile, surfaces).map(|(_, source)| source)
 }
 
 fn temporary_axis_reference(
@@ -1010,6 +1026,10 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
             cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
         ))
     );
+    assert!(matches!(
+        profile_axis_source_test(&lane, "profile-native", &sketch, &[]),
+        Some(AxisSource::SelectedChord(_))
+    ));
     let markers = lane.sketch_entities.iter().collect::<Vec<_>>();
     assert_eq!(
         roster_curve_endpoint_markers(&lane.native_payload, &lane.sketch_entities[3], &markers)
@@ -1489,6 +1509,23 @@ fn omitted_origin_and_principal_axes_use_unique_maximum_incidence_support_lines(
     assert_eq!(
         profile_roster_principal_axis_endpoints(&lane, "profile-native", &markers),
         Some([[0.0, 0.0], [0.0, 1.0]])
+    );
+    let sketch = Sketch {
+        id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        name: None,
+        configuration: None,
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, -1.0, 0.0),
+            Vector3::new(0.0, 0.0, -1.0),
+        )
+        .unwrap(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
+        native_ref: None,
+    };
+    assert_eq!(
+        profile_axis_source_test(&lane, "profile-native", &sketch, &[]),
+        Some(AxisSource::Derived)
     );
 }
 

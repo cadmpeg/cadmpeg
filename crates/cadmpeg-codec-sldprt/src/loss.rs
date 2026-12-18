@@ -329,6 +329,8 @@ pub(crate) enum SldprtLossCode {
     /// lane does not run.
     FeatureInputArchiveVersionUnstated,
     FeatureBoundingBoxBodyListNative,
+    /// A detail cabinet's tail holds a count of display identifiers and two
+    /// reals of unread meaning (EV-105).
     FeatureDetailCabinetTailUnresolved,
     /// A scale tail states a body list the interval reader leaves unread.
     FeatureScaleBodiesUnread,
@@ -769,8 +771,9 @@ pub(crate) enum SldprtLossCode {
     /// User datums state neither what they follow nor their geometry: the
     /// decoder reads neither from their records.
     DesignDatumUnresolved,
-    /// A feature folder has no readable member run or its members do not
-    /// remain in one run in regeneration order.
+    /// A feature folder holds no timeline member, or its members do not
+    /// remain in one run in regeneration order. CADIR states a folder over a
+    /// run of members only (open item DI-134).
     DesignFolderDropped,
     /// A stored producer falls outside the shared CADIR timeline position.
     DesignStateNameNative,
@@ -814,7 +817,8 @@ pub(crate) enum SldprtLossCode {
     /// whose only lane is of such a configuration states its definitions.
     DesignConfigurationDefinitionUnstated,
     /// A body's last modifying feature (`LAST_BODY_MODIFYING_FEATURE_ID`),
-    /// which no name of the body's faces states, is not stated.
+    /// which no name of the body's faces states, is not stated: CADIR types
+    /// no last modifying feature of a body (open item DI-135).
     DesignBodyModifierUnstated,
     /// A configuration parameter sample lacks a stated expression or identity.
     DesignConfigurationParameterUnread,
@@ -1030,9 +1034,11 @@ pub(crate) enum SldprtLossCode {
     /// lies on the stored axis, where the line that the axis reference names
     /// by its position among the sketch's line records does not lie on it.
     DesignRevolveAxisLineIndexDisagrees,
-    /// Typed revolves whose axis no record stores: the decoder derived it
-    /// from the sketch's records or the solid's surfaces, and the axis states
-    /// the line of the profile sketch that lies on it.
+    /// Typed revolves whose axis is neither a reference record's nor the
+    /// chord of the sketch's selected construction line: the decoder derived
+    /// it from the sketch's origin, its profile's points or the solid's
+    /// surfaces, and the axis states the line of the profile sketch that lies
+    /// on it (open item DI-136).
     DesignRevolveAxisDerived,
     /// Typed revolves whose `Sketch` pick's closed regions differ from the
     /// profile loops read from the stored records.

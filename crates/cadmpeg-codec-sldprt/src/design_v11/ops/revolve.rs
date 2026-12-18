@@ -27,7 +27,9 @@ use super::swept::{source_boolean, Profiles, SourceBoolean};
 use super::Reader;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::assembly::is_supplemental_config_lane;
-use crate::resolved_features::axes::{axis_in_plane, profile_axis, PlacedProfile, RevolutionInput};
+use crate::resolved_features::axes::{
+    axis_in_plane, profile_axis, AxisSource, PlacedProfile, RevolutionInput,
+};
 use crate::resolved_features::component_paths::is_profile_feature_object;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
@@ -90,8 +92,8 @@ impl Losses {
         let derived = axis_lines(
             SldprtLossCode::DesignRevolveAxisDerived,
             "state, as their axis, a line of their profile sketch that lies on the axis the \
-             decoder derived from the sketch's records or the solid's surfaces; no record stores \
-             the axis",
+             decoder derived from the sketch's origin, the profile's points or the solid's \
+             surfaces; the sketch's markers mark no construction line as the axis",
             &self.derived,
         );
         let differs = profile_differs(
@@ -190,15 +192,20 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
         (None, Some(profile), Some(sketch)) => reader.derived_axis(profile, sketch),
         _ => None,
     };
+    let (derived_axis, derived_chord) = match derived {
+        Some((axis, chord)) => (Some(axis), chord),
+        None => (None, None),
+    };
     let solid = !reader.thin();
     let picks = sketch
         .as_ref()
         .and_then(|sketch| reader.profile(sketch, solid, |out| &mut out.revolves.profiles))
         .or_else(|| reader.profile_feature());
     let axis = reader.axis(
-        stored.as_ref().or(derived.as_ref()),
+        stored.as_ref().or(derived_axis.as_ref()),
         stored.is_some(),
         StoredLine { named, segment },
+        derived_chord,
         sketch.as_ref(),
     );
     let two_sided = record
@@ -312,8 +319,13 @@ impl<'a> Reader<'a> {
 
     /// The axis that the records of the profile `profile`, whose sketch is
     /// `sketch`, give, or that the surfaces of the solid share after a full
-    /// turn.
-    fn derived_axis(&self, profile: &str, sketch: &SketchId) -> Option<AxisValue> {
+    /// turn, and the chord of the sketch's selected construction line where
+    /// that line is the axis.
+    fn derived_axis(
+        &self,
+        profile: &str,
+        sketch: &SketchId,
+    ) -> Option<(AxisValue, Option<[Vector3; 2]>)> {
         let context = self.context;
         let read = context.read;
         read.record_of_id(profile)
@@ -327,7 +339,12 @@ impl<'a> Reader<'a> {
         let surfaces = if full { context.surfaces } else { &[] };
         let lanes = read.lanes.iter();
         let lanes = lanes.filter(|lane| !is_supplemental_config_lane(lane));
-        profile_axis(lanes, &placed, surfaces)
+        let (axis, source) = profile_axis(lanes, &placed, surfaces)?;
+        let chord = match source {
+            AxisSource::SelectedChord([start, end]) => Some([from_origin(start), from_origin(end)]),
+            AxisSource::Derived => None,
+        };
+        Some((axis, chord))
     }
 
     /// The axis `axis`, which a record stores where `stored`: its value, and a
@@ -337,12 +354,15 @@ impl<'a> Reader<'a> {
     /// whose ends are the ends of the segment `line` states, else a
     /// construction line before a profile line. A derived axis is stated only
     /// where such a line lies on it, and no axis is stated outside the plane
-    /// of `sketch`.
+    /// of `sketch`. A derived axis whose chord `derived_chord` states is the
+    /// axis of the sketch's selected construction line, and a pick of that
+    /// line states no assumption.
     fn axis(
         &mut self,
         axis: Option<&AxisValue>,
         stored: bool,
         line: StoredLine,
+        derived_chord: Option<[Vector3; 2]>,
         sketch: Option<&SketchId>,
     ) -> Option<Construction<kinds::Axis>> {
         let context = self.context;
@@ -378,6 +398,11 @@ impl<'a> Reader<'a> {
             (Some(_), _, _) => Some(&mut revolves.off_segment),
             (None, Some(_), Some(_)) => Some(&mut revolves.disagrees),
             (None, None, Some(_)) if sole_spanning.is_some() => None,
+            (None, None, Some(picked))
+                if derived_chord.is_some_and(|chord| picked.spans(chord)) =>
+            {
+                None
+            }
             (None, None, Some(_)) if stored => Some(&mut revolves.inferred),
             (None, None, Some(_)) => Some(&mut revolves.derived),
         };
