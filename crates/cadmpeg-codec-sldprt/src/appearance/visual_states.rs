@@ -95,6 +95,31 @@ fn framed_string(
     }
 }
 
+/// The configuration whose exact name prefixes `key`, where that name is the
+/// only one that does.
+fn named_configuration<'a>(
+    configurations: &'a [Configuration],
+    key: &str,
+) -> Option<&'a Configuration> {
+    let matches: Vec<_> = configurations
+        .iter()
+        .filter(|configuration| {
+            configuration.name.as_deref().is_some_and(|name| {
+                [format!("{name}_"), format!("<{name}>_")]
+                    .iter()
+                    .any(|prefix| {
+                        key.strip_prefix(prefix)
+                            .is_some_and(|display| !display.is_empty())
+                    })
+            })
+        })
+        .collect();
+    match matches.as_slice() {
+        [configuration] => Some(*configuration),
+        _ => None,
+    }
+}
+
 fn selected_bodies(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -118,31 +143,19 @@ fn selected_bodies(
             }
         }
     }
-    let [key] = keys.as_slice() else {
-        return Ok(None);
-    };
-    if !key
-        .split_once('_')
-        .is_some_and(|(configuration, display)| !configuration.is_empty() && !display.is_empty())
-    {
-        return Ok(None);
+    let mut selected: Option<&Configuration> = None;
+    for key in &keys {
+        let Some(configuration) = named_configuration(configurations, key) else {
+            continue;
+        };
+        match selected {
+            Some(previous) if previous.ordinal != configuration.ordinal => return Ok(None),
+            Some(_) => {}
+            None => selected = Some(configuration),
+        }
     }
-    let matches: Vec<_> = configurations
-        .iter()
-        .filter(|configuration| {
-            configuration.name.as_deref().is_some_and(|name| {
-                [format!("{name}_"), format!("<{name}>_")]
-                    .iter()
-                    .any(|prefix| {
-                        key.strip_prefix(prefix)
-                            .is_some_and(|display| !display.is_empty())
-                    })
-            })
-        })
-        .collect();
-    let configuration = match matches.as_slice() {
-        [configuration] => *configuration,
-        _ => return Ok(None),
+    let Some(configuration) = selected else {
+        return Ok(None);
     };
     if !configuration.active {
         return Ok(None);
@@ -288,6 +301,14 @@ fn faces_with_words(
         .collect()
 }
 
+/// The words of an identity object's own-word run, longest first. The object
+/// can end up to two words before the record it targets (`sldprt.md` §8).
+fn own_word_runs(own: &[u8]) -> impl Iterator<Item = &[u8]> {
+    (0..=own.len() / 4)
+        .rev()
+        .map(move |words| &own[..4 * words])
+}
+
 /// What a face-scope appearance record names.
 enum FaceScope {
     /// The one face its identity object names, the identity it carries, and
@@ -321,16 +342,29 @@ fn appearance_face(
         return FaceScope::Unresolved(identity, "the identity object runs past the record");
     };
     let named = match class {
-        Some(name) => match hops::face_id_list(name, producer, timestamp, own) {
-            Some(list) => faces_with_list(inputs.faces, &list),
-            None => {
+        Some(name) => {
+            let Some(run) = hops::own_words(name).and_then(|words| own.get(..4 * words)) else {
                 return FaceScope::Unresolved(
                     identity,
                     "the class of the identity object writes other own words",
                 );
+            };
+            match hops::face_id_list(name, producer, timestamp, run) {
+                Some(list) => faces_with_list(inputs.faces, &list),
+                None => {
+                    return FaceScope::Unresolved(
+                        identity,
+                        "the class of the identity object writes other own words",
+                    );
+                }
             }
-        },
-        None => faces_with_words(inputs.faces, producer, timestamp, own),
+        }
+        None => own_word_runs(own)
+            .find_map(|run| {
+                let faces = faces_with_words(inputs.faces, producer, timestamp, run);
+                (faces.len() == 1).then_some(faces)
+            })
+            .unwrap_or_default(),
     };
     let mut named = named.into_iter();
     let (Some(face), None) = (named.next(), named.next()) else {
