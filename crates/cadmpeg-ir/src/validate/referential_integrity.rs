@@ -541,8 +541,13 @@ mod tests {
         );
 
         findings.clear();
-        super::topology::check_references(&ctx, &ir, &ModelIndex::build(&ir), &mut findings)
-            .unwrap();
+        crate::validate::topology::check_references(
+            &ctx,
+            &ir,
+            &ModelIndex::build(&ir),
+            &mut findings,
+        )
+        .unwrap();
         assert!(
             !findings
                 .iter()
