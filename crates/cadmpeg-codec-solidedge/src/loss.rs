@@ -51,6 +51,8 @@ pub(crate) enum SolidEdgeLossCode {
     UnitCodeUnknown,
     UnitNotNeutral,
     FeatureStorageUnread,
+    AssemblyCopyHeaderUnread,
+    AssemblyCopyOperandsPending,
     FeatureTypeRelationUnread,
     FeatureNavigatorAbsent,
     FeatureNavigatorTailUnread,
@@ -69,6 +71,9 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureThreadDepthAssumed,
     FeatureSelectionUnread,
     FeaturePatternUnread,
+    FamilyMemberUnread,
+    FamilyReplacementAssumed,
+    FamilyOccurrenceMismatch,
     FeaturePatternSenseUnread,
     AssemblyGroundingUnread,
     AssemblyStorageUnread,
@@ -77,6 +82,7 @@ pub(crate) enum SolidEdgeLossCode {
     AssemblyOccurrenceOrderAssumed,
     AssemblyReferenceUnread,
     AssemblyVisibilityUnread,
+    AssemblyPatternUnread,
     SheetMetalRuleUnread,
     SheetMetalBendMethodUnread,
     SheetMetalBendValueUnstated,
@@ -250,6 +256,13 @@ impl SolidEdgeLossCode {
                 "container.noncanonical",
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
+            Self::FamilyReplacementAssumed => {
+                ("family.replacement-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::FamilyMemberUnread => ("family.member-unread", LossTaxonomy::DecodeDiagnostic),
+            Self::FamilyOccurrenceMismatch => {
+                ("family.occurrence-mismatch", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::SettingsNotTransferred => (
                 "settings.not-transferred",
                 LossTaxonomy::MetadataNotTransferred,
@@ -257,6 +270,14 @@ impl SolidEdgeLossCode {
             Self::UnitsUnread => ("units.unread", LossTaxonomy::MetadataNotTransferred),
             Self::UnitCodeUnknown => ("units.code-unknown", LossTaxonomy::MetadataNotTransferred),
             Self::UnitNotNeutral => ("units.not-neutral", LossTaxonomy::MetadataNotTransferred),
+            Self::AssemblyCopyHeaderUnread => (
+                "assembly.copy-header-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::AssemblyCopyOperandsPending => (
+                "assembly.copy-operands-pending",
+                LossTaxonomy::RecordNotTyped,
+            ),
             Self::FeatureStorageUnread => {
                 ("feature.storage-unread", LossTaxonomy::DecodeDiagnostic)
             }
@@ -328,6 +349,9 @@ impl SolidEdgeLossCode {
                 "assembly.visibility-unread",
                 LossTaxonomy::MetadataNotTransferred,
             ),
+            Self::AssemblyPatternUnread => {
+                ("assembly.pattern-unread", LossTaxonomy::RecordNotTyped)
+            }
             Self::SheetMetalRuleUnread => ("sheet-metal.rule-unread", LossTaxonomy::RecordNotTyped),
             Self::SheetMetalBendMethodUnread => (
                 "sheet-metal.bend-method-unread",

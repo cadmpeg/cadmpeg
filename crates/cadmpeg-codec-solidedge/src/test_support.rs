@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_container::compound::CompoundClassId;
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
 
 const SECTOR: usize = 512;
@@ -31,15 +32,29 @@ fn chunks(len: usize, size: usize) -> usize {
 /// in a storage). A stream under 4096 bytes lives in the mini stream, so its
 /// length is exact.
 pub(crate) fn document(streams: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    document_with_root(
+        PART,
+        &[("PSMroots", Vec::new()), ("JSitesList", Vec::new())],
+        streams,
+    )
+}
+
+/// As [`document`], with the root class `class` and the root streams `root`
+/// in place of the two that identify an ordinary document.
+pub(crate) fn document_with_root(
+    class: CompoundClassId,
+    root: &[(&str, Vec<u8>)],
+    streams: &[(&str, Vec<u8>)],
+) -> Vec<u8> {
     let mut nodes = vec![Node {
         name: "Root Entry".into(),
         stream: None,
         parent: 0,
     }];
-    for name in ["PSMroots", "JSitesList"] {
+    for (name, data) in root {
         nodes.push(Node {
-            name: name.into(),
-            stream: Some(Vec::new()),
+            name: (*name).into(),
+            stream: Some(data.clone()),
             parent: 0,
         });
     }
@@ -171,7 +186,7 @@ pub(crate) fn document(streams: &[(&str, Vec<u8>)]) -> Vec<u8> {
         siblings.sort_by_key(|&other| name_key(&nodes[other].name));
         if index == 0 {
             entry[66] = 5;
-            entry[80..96].copy_from_slice(&PART.to_bytes());
+            entry[80..96].copy_from_slice(&class.to_bytes());
             put_u32(
                 entry,
                 116,
@@ -307,12 +322,21 @@ fn section_header(count: usize) -> Vec<u8> {
 /// A type table whose named declarations are `names` in order and whose
 /// compact records carry the values `links`.
 pub(crate) fn type_table(names: &[&str], links: &[u16]) -> Vec<u8> {
+    type_table_with_declaration_words(names, links, &vec![0xffff; names.len()])
+}
+
+pub(crate) fn type_table_with_declaration_words(
+    names: &[&str],
+    links: &[u16],
+    words: &[u16],
+) -> Vec<u8> {
+    assert_eq!(names.len(), words.len());
     let mut table = section_header(names.len());
     for (index, name) in names.iter().enumerate() {
         table.extend_from_slice(&[u8::try_from(index).unwrap() ^ 0xa5; 16]);
         table.extend_from_slice(&u32::try_from(index).unwrap().to_le_bytes());
         table.extend_from_slice(&1_u16.to_le_bytes());
-        table.extend_from_slice(&0xffff_u16.to_le_bytes());
+        table.extend_from_slice(&words[index].to_le_bytes());
         table.extend_from_slice(&7_u32.to_le_bytes());
         table.extend_from_slice(&u16::try_from(name.len() + 1).unwrap().to_le_bytes());
         table.extend_from_slice(name.as_bytes());
@@ -979,9 +1003,12 @@ mod assembly;
 pub(crate) use assembly::{
     assembly_document, assembly_document_unprefixed, assembly_document_with_list,
     assembly_document_with_relations, assembly_document_with_structure,
-    assembly_document_with_table, assembly_document_with_visibility, link_stream, plane_pick_bytes,
-    relation_list_body, structure_stream, visibility_stream, OccurrenceSpec, RelationSpec,
-    SiteSpec,
+    assembly_document_with_table, assembly_document_with_visibility, assembly_pattern_document,
+    family_document, family_document_with_streams, family_info, link_stream, member_table,
+    member_table_of, member_table_with_replacements, plane_pick_bytes, relation_list_body,
+    structure_entry, structure_items, structure_node, structure_stream, visibility_stream,
+    AssemblyPatternSpec, MemberSpec, OccurrenceSpec, RecordSpec, RelationSpec, SiteSpec,
+    PATTERN_OBJECT, PATTERN_SITE,
 };
 
 mod flange;
@@ -1090,3 +1117,17 @@ pub(crate) use partitions::{
     uncarried_swept_ring_partition, wire_members_partition,
 };
 use partitions::{integer, node, pointer, real};
+
+/// The name and links of an assembly copy definition (§9.16).
+pub(crate) fn assembly_copy_body(name: &str, reference: u32, plane: u32) -> Vec<u8> {
+    let units: Vec<_> = name.encode_utf16().collect();
+    let mut body = vec![0; 4];
+    body.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
+    for unit in units {
+        body.extend_from_slice(&unit.to_le_bytes());
+    }
+    body.extend_from_slice(&2_u32.to_le_bytes());
+    body.extend_from_slice(&reference.to_le_bytes());
+    body.extend_from_slice(&plane.to_le_bytes());
+    body
+}

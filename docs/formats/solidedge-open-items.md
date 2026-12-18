@@ -186,6 +186,22 @@ references to sheet rank and tab position. Compare the collection header
 across view-section counts. Change each sheet property separately to assign
 the opaque prefix and name-extension fields.
 
+### DR-1100. Associative assembly mirror seed and reversal
+
+**Question.** Which objects store the seed selection and local reversal of an associative assembly mirror, and does an assembly mirror use the assembly copy definition?
+
+**Known.** A mirrored occurrence stores a proper rotation and translation. Its group stores the copy identifier at offset 17 (§9.15). An assembly mirror copy definition is a `CLSID_JAssemblyCopyFeature`. After its counted UTF-16LE name, the word at relative offset 4 links to `CLSID_JAssemblyCopyReference`; the word at relative offset 8 links to its `JAsmRefPlane` (§9.16). The plane link changes with the selected plane.
+
+**Need.** Retain an assembly mirror feature through save and reopen. Change only its seed selection, then only its reversal control. Compare the definition and reference objects. Compare an assembly mirror feature with an assembly mirror copy of the same source. Read both `AssemblyCopies.CountEx` and `AssemblyMirrors.Count` on reopen.
+
+### DR-1101. Declaration link word
+
+**Question.** What does the `u16` at offset 22 of a type table declaration state?
+
+**Known.** The declaration word at offset 22 is `0x000E` for `ReferencePlaneObject` and `JAsmRefPlane` in an assembly with user reference planes, including an assembly without a layout or mirror. It stays constant when plane count or distance changes. Both declarations carry `0xFFFF` with only base planes. The GUIDs and both text fields stay constant. The class rule (§3.3) does not use the declaration word.
+
+**Need.** Save an assembly with a user reference plane, delete that plane, and save again; compare both declaration words and compact records with a fresh base-plane assembly. Add a plane by a second construction method and compare the same fields. Determine whether the word identifies a compact record or another table.
+
 ### DR-1034. Flange constants and options
 
 **Question.** Which options set the flange object slots that hold the same value in every stored flange, and which values can the offset kind, the dimension side and the corner relief take?
@@ -193,6 +209,16 @@ the opaque prefix and name-extension fields.
 **Known.** The `Double Value Object` slots at offsets 268, 352 and 460 of §15.3, the constants that follow the relief type, and the zero-valued `CLSID_JDim` that follows them hold the same value in every stored flange. The field that selects the 8-byte header extension of a 563-byte edge proxy (§7.6) is not established.
 
 **Need.** A flange with each offset type, the dimension side, the corner relief option, and a flange of each kind created by the Flange command.
+
+### DR-1102. Member record fields and activation in larger families
+
+**Question.** What do the two words after the occurrence identifier of a replacement entry, the class identifiers of the two blocks, the bytes after the second list before the state word, and the last 3 bytes of a second-list entry state (§9.13)? What selects a later active member when the first record lacks state bit 1 and all later records have state 3? What do the other state bits state? What does a member storage state when it holds an occurrence object that the record of its member does not list, or omits one that the record lists?
+
+**Known.** A member storage can omit the object of an occurrence that its record excludes, and a storage can also keep the object and the placement of an excluded occurrence. A storage can hold an occurrence object that the second list of its record does not name. The decoder transfers the occurrences that both list and reports the others. After the exclusion list a count precedes replacement triples and two zero words. Each block starts with `u32` `1` and ends with `u32` `0`. The last 3 bytes of an occurrence entry are zero. The state of each record after the first can be 3 with different members active. State 5 accompanies variable-length data after the occurrence list. `FamilyInfo` and the member table header can retain the first member name across activation changes.
+
+**Need.** Two independent saves with component replacement in different members to check the replacement triples and resolve the two remaining words. Save a family with `FamilyInfo` naming a member other than the first. Vary member population and update controls separately, and compare the trailing data and state bits. Exclude an occurrence in one member, add an occurrence while another member is active, and compare the references of each member storage with the lists of its record after each save. Read the active member both before closing and after reopening.
+
+**Conflict.** Activation before save and activation after reopen can differ while `FamilyInfo` retains the first name. The first record's bit 1 alone does not select a unique member in a larger family.
 
 ### DR-1260. Drawing view frame and document reference
 
