@@ -303,34 +303,29 @@ fn used_section_prefix(lane: &FeatureInputLane, start: usize, end: usize) -> Opt
     (!ambiguous).then_some(seen_prefix).flatten()
 }
 
-/// The path operand each lane that holds `record` stores, and whether a lane
-/// holds one that does not read.
+/// The path operand each lane that holds `record` states, and whether a lane
+/// stores a wire contact that states no unique path.
 fn votes<'a>(
     record: &crate::records::Feature,
     histories: &[FeatureHistory],
     lanes: &'a [FeatureInputLane],
-) -> (Vec<(&'a FeatureInputLane, Option<read::Operand>)>, bool) {
+) -> (Vec<(&'a FeatureInputLane, read::Read)>, bool) {
     let mut votes = Vec::new();
-    let mut unreadable = false;
+    let mut retained = false;
     for lane in lanes {
         let names = FeatureObjectNames::new(&lane.names);
         if !names.has_candidate(record) {
             continue;
         }
         let Some((start, end)) = object_span(record, histories, lane, &names) else {
-            votes.push((lane, None));
+            votes.push((lane, read::Read::Absent));
             continue;
         };
         let operand = read::path(lane, start, end);
-        unreadable |= operand.is_none()
-            && lane.classes.iter().any(|class| {
-                class.name == "moWireContact_c"
-                    && usize::try_from(class.offset)
-                        .is_ok_and(|offset| (start..end).contains(&offset))
-            });
+        retained |= operand.retains_contact();
         votes.push((lane, operand));
     }
-    (votes, unreadable)
+    (votes, retained)
 }
 
 /// The operands of a sweep that its lanes store.
@@ -348,10 +343,11 @@ pub(crate) fn operands(
     lanes: &[FeatureInputLane],
 ) -> Option<SweepOperands> {
     let (votes, _) = votes(record, histories, lanes);
-    let operand = votes.first()?.1.as_ref()?;
+    let agreed = votes.first()?.1.clone();
+    let operand = agreed.operand()?;
     if votes
         .iter()
-        .any(|(_, candidate)| candidate.as_ref() != Some(operand))
+        .any(|(_, candidate)| !candidate.agrees(&agreed))
     {
         return None;
     }
@@ -403,9 +399,12 @@ pub(crate) fn sweeps<'map>(
         if !sweep_class {
             continue;
         }
-        let (votes, unreadable) = votes(record, histories, lanes);
-        let Some((lane, Some(operand))) = votes.first() else {
-            if unreadable {
+        let (votes, retained) = votes(record, histories, lanes);
+        let Some((lane, agreed)) = votes.first() else {
+            continue;
+        };
+        let Some(operand) = agreed.operand() else {
+            if retained {
                 losses.push(SldprtLossCode::FeatureSweepPathRetained.note(format!(
                     "{} retains its unreadable sweep path records.",
                     node.id
@@ -413,16 +412,16 @@ pub(crate) fn sweeps<'map>(
             }
             continue;
         };
-        if votes
-            .iter()
-            .any(|(_, candidate)| candidate.as_ref() != Some(operand))
-        {
+        if votes.iter().any(|(_, candidate)| !candidate.agrees(agreed)) {
             losses.push(SldprtLossCode::FeatureSweepPathRetained.note(format!(
                 "{} retains disagreeing sweep path records.",
                 node.id
             )));
             continue;
         }
+        let contact_assumed = votes
+            .iter()
+            .any(|(_, candidate)| candidate.stored_contact());
         let lane_key = lane
             .id
             .rsplit_once('#')
@@ -459,6 +458,12 @@ pub(crate) fn sweeps<'map>(
                 classes(lane.id.as_str()),
             )
         });
+        if resolved.is_some() && contact_assumed {
+            losses.push(SldprtLossCode::FeatureSweepPathContactAssumed.note(format!(
+                "{} reads its path from the wire-contact body that its object stores without a class name.",
+                node.id
+            )));
+        }
         let (path, assumed) = resolved.unwrap_or_else(|| {
             losses.push(
                 SldprtLossCode::FeatureSweepPathRetained

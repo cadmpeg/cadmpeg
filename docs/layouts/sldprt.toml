@@ -17442,6 +17442,55 @@ source = "spec"
 anchor = "a u32 header word before the complete component source record"
 
 [[record]]
+name = "sweep_section_source_prefix"
+kind = "byte"
+section = "2"
+anchor = "A sweep cross-section's child prefix can instead store eight zero bytes"
+size = 45
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs"
+
+[[record.field]]
+name = "class_token"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "a lane-local non-sentinel high-bit u16 class token"
+
+[[record.field]]
+name = "child_kind"
+offset = 2
+type = "bytes[8]"
+source = "spec"
+anchor = "byte `02`, and seven zero bytes"
+value = [2, 0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "zero_block"
+offset = 10
+type = "bytes[8]"
+source = "spec"
+anchor = "eight zero bytes at prefix +10"
+value = [0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "schema_word"
+offset = 18
+type = "u32"
+source = "spec"
+anchor = "a u32 schema word of `10002` to `10028` at prefix +18"
+
+[[record.field]]
+name = "zero_run"
+offset = 22
+type = "bytes[23]"
+source = "spec"
+anchor = "zero bytes from prefix +22 through prefix +44"
+value = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+
+[[record]]
 name = "profile_line_side_words"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/markers.rs"
 kind = "byte"

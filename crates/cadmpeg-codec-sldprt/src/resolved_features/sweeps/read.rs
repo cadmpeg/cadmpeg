@@ -109,23 +109,93 @@ pub(in crate::resolved_features) fn wire_contact_end(payload: &[u8], body: usize
     body.checked_add(wire::LEN)
 }
 
+/// What an object's bytes state about its sweep path.
+#[derive(Debug, Clone)]
+pub(super) enum Read {
+    /// The object names its wire contact by class, and the contact places the
+    /// path.
+    Named(Operand),
+    /// The object names no class for its wire contact, and its one stored body
+    /// places the path.
+    Stored(Operand),
+    /// Stored wire contacts do not state which one is the path.
+    Ambiguous,
+    /// A class-named wire contact has an incomplete child record.
+    Incomplete,
+    /// The object stores no wire contact.
+    Absent,
+}
+
+impl Read {
+    /// The operand this reading places, when it places one.
+    pub(super) fn operand(&self) -> Option<&Operand> {
+        match self {
+            Self::Named(operand) | Self::Stored(operand) => Some(operand),
+            Self::Ambiguous | Self::Incomplete | Self::Absent => None,
+        }
+    }
+
+    /// Whether two readings state the same operand, by whichever route.
+    pub(super) fn agrees(&self, other: &Self) -> bool {
+        self.operand() == other.operand()
+    }
+
+    /// Whether the path comes from a body the object stores without a class
+    /// name for it.
+    pub(super) fn stored_contact(&self) -> bool {
+        matches!(self, Self::Stored(_))
+    }
+
+    /// Whether the object stores a wire contact that states no unique path.
+    pub(super) fn retains_contact(&self) -> bool {
+        matches!(self, Self::Ambiguous | Self::Incomplete)
+    }
+}
+
+/// How the wire contacts of an object place its sweep path.
+enum Placement {
+    /// A class-named wire contact places the path.
+    Named { offset: usize, prefix: usize },
+    /// The one stored wire-contact body that carries the reference, the child
+    /// and a complete source record places the path.
+    Stored { offset: usize, prefix: usize },
+    /// Stored wire contacts do not state which one is the path.
+    Ambiguous,
+    /// A class-named wire contact has an incomplete child record.
+    Incomplete,
+    /// The object stores no wire contact.
+    Absent,
+}
+
 /// The wire-contact end and the component-profile or reference-curve prefix
 /// of the one wire contact in `start..end`.
-fn path_placement(lane: &FeatureInputLane, start: usize, end: usize) -> Option<(usize, usize)> {
-    let payload = lane.native_payload.get(..end)?;
+fn path_placement(lane: &FeatureInputLane, start: usize, end: usize) -> Placement {
+    let Some(payload) = lane.native_payload.get(..end) else {
+        return Placement::Absent;
+    };
     let mut contacts = lane.classes.iter().filter(|class| {
         class.name == "moWireContact_c"
             && usize::try_from(class.offset).is_ok_and(|offset| (start..end).contains(&offset))
     });
-    let contact = contacts.next()?;
-    if contacts.next().is_some() {
-        return None;
+    if let Some(contact) = contacts.next() {
+        if contacts.next().is_some() {
+            return Placement::Ambiguous;
+        }
+        let Some(body) = usize::try_from(contact.offset)
+            .ok()
+            .and_then(|offset| class_body(payload, offset, "moWireContact_c"))
+        else {
+            return Placement::Incomplete;
+        };
+        return placed(payload, body).map_or(Placement::Incomplete, |(offset, prefix)| {
+            Placement::Named { offset, prefix }
+        });
     }
-    let body = class_body(
-        payload,
-        usize::try_from(contact.offset).ok()?,
-        "moWireContact_c",
-    )?;
+    stored_contact(payload, start, end)
+}
+
+/// The wire-contact end and child prefix of the body at `body`.
+fn placed(payload: &[u8], body: usize) -> Option<(usize, usize)> {
     let offset = wire_contact_end(payload, body)?;
     let child = class_body(payload, offset, "moGeneralCurveRef_w")?;
     let prefix = class_body(payload, child, "moCompProfile_c")
@@ -133,25 +203,95 @@ fn path_placement(lane: &FeatureInputLane, start: usize, end: usize) -> Option<(
     Some((offset, prefix))
 }
 
-/// The component-profile or reference-curve prefix of the one wire contact in
-/// `start..end`.
-pub(super) fn path_prefix(lane: &FeatureInputLane, start: usize, end: usize) -> Option<usize> {
-    path_placement(lane, start, end).map(|(_, prefix)| prefix)
+/// The wire-contact end and child prefix of the one body in `start..end` whose
+/// reference, child and complete source record follow it, for an object that
+/// stores no class name for its contact.
+fn stored_contact(payload: &[u8], start: usize, end: usize) -> Placement {
+    let Some(last) = end.checked_sub(wire::LEN) else {
+        return Placement::Absent;
+    };
+    let marker = wire::SENTINEL_VALUE.to_le_bytes();
+    let region_end = last
+        .checked_add(wire::SENTINEL)
+        .and_then(|value| value.checked_add(marker.len()));
+    let Some(region) = region_end.and_then(|region_end| payload.get(start..region_end)) else {
+        return Placement::Absent;
+    };
+    let mut found = None;
+    let mut from = 0;
+    while let Some(offset) = region
+        .get(from..)
+        .and_then(|rest| rest.windows(marker.len()).position(|bytes| bytes == marker))
+    {
+        let Some(hit) = from.checked_add(offset) else {
+            break;
+        };
+        let Some(next) = hit.checked_add(1) else {
+            break;
+        };
+        from = next;
+        let body = hit
+            .checked_sub(wire::SENTINEL)
+            .and_then(|body| start.checked_add(body));
+        let Some(body) = body else {
+            continue;
+        };
+        if body > last {
+            continue;
+        }
+        let Some(placement) = placed(payload, body) else {
+            continue;
+        };
+        if component_profile_path_record_at(payload, placement.1).is_none() {
+            continue;
+        }
+        if found.is_some() {
+            return Placement::Ambiguous;
+        }
+        found = Some(placement);
+    }
+    found.map_or(Placement::Absent, |(offset, prefix)| Placement::Stored {
+        offset,
+        prefix,
+    })
 }
 
-pub(super) fn path(lane: &FeatureInputLane, start: usize, end: usize) -> Option<Operand> {
-    let payload = lane.native_payload.get(..end)?;
-    let (offset, prefix) = path_placement(lane, start, end)?;
+/// The component-profile or reference-curve prefix of the wire contact in
+/// `start..end`.
+pub(super) fn path_prefix(lane: &FeatureInputLane, start: usize, end: usize) -> Option<usize> {
+    match path_placement(lane, start, end) {
+        Placement::Named { prefix, .. } | Placement::Stored { prefix, .. } => Some(prefix),
+        Placement::Ambiguous | Placement::Incomplete | Placement::Absent => None,
+    }
+}
+
+/// The path operand that the wire contacts in `start..end` state.
+pub(super) fn path(lane: &FeatureInputLane, start: usize, end: usize) -> Read {
+    let Some(payload) = lane.native_payload.get(..end) else {
+        return Read::Absent;
+    };
+    let (stored, offset, prefix) = match path_placement(lane, start, end) {
+        Placement::Named { offset, prefix } => (false, offset, prefix),
+        Placement::Stored { offset, prefix } => (true, offset, prefix),
+        Placement::Ambiguous => return Read::Ambiguous,
+        Placement::Incomplete => return Read::Incomplete,
+        Placement::Absent => return Read::Absent,
+    };
     let record = component_profile_path_record_at(payload, prefix);
     let radius_mm = record
         .and_then(|(_, end, _)| component_end(payload, end))
         .and_then(|options| circular_radius(payload, options));
-    Some(Operand {
+    let operand = Operand {
         offset,
         source: record.map(|(source, _, _)| source),
         radius_mm,
         header_assumed: record.is_some_and(|(_, _, assumed)| assumed),
-    })
+    };
+    if stored {
+        Read::Stored(operand)
+    } else {
+        Read::Named(operand)
+    }
 }
 
 #[cfg(test)]

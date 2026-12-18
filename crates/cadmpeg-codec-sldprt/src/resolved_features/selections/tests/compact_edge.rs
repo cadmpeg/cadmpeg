@@ -33,6 +33,7 @@ use crate::resolved_features::selections::marker_local_links;
 use crate::resolved_features::selections::operation_surface_selection_candidates;
 use crate::resolved_features::selections::short_component_source_at;
 use crate::resolved_features::selections::surface_reference_matches_at;
+use crate::resolved_features::selections::sweep_section_source_at;
 use crate::resolved_features::selections::unique_marker_candidate;
 use crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER;
 use std::collections::BTreeMap;
@@ -225,6 +226,77 @@ fn component_source_after_ff_run_does_not_pin_the_version_word() {
     let mut short_only = payload.clone();
     short_only[prefix + 45..prefix + 61].fill(0);
     assert_eq!(component_profile_source_at(&short_only, prefix), None);
+}
+
+/// A sweep cross-section prefix of the feature-identifier form: eight zero
+/// bytes at prefix +10, a schema word at prefix +18, zero bytes at prefix +22
+/// through prefix +44, and a complete source record at prefix +45 whose
+/// reference word is `identifier`.
+fn identified_section(identifier: u32) -> (Vec<u8>, usize) {
+    let mut payload = vec![0; 200];
+    let prefix = 24;
+    payload[prefix..prefix + 2].copy_from_slice(&0x80f7u16.to_le_bytes());
+    payload[prefix + 2] = 0x02;
+    payload[prefix + 18..prefix + 22].copy_from_slice(&10018u32.to_le_bytes());
+    let source = prefix + 45;
+    payload[source..source + 4].copy_from_slice(&166u32.to_le_bytes());
+    payload[source + 4..source + 8].copy_from_slice(&0x52f8_dda9u32.to_le_bytes());
+    payload[source + 16..source + 20].copy_from_slice(&0x65u32.to_le_bytes());
+    payload[source + 24..source + 28].copy_from_slice(&identifier.to_le_bytes());
+    for at in [source + 32, source + 36] {
+        payload[at..at + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+    }
+    payload[source + 44..source + 48].copy_from_slice(&4400u32.to_le_bytes());
+    (payload, prefix)
+}
+
+/// `docs/formats/sldprt.md` §2: a sweep cross-section source record whose
+/// reference word holds a feature identifier states the cross-section by its
+/// source ID, and that reading states the assumption (open item DI-127).
+#[test]
+fn sweep_section_source_reads_a_feature_identifier_reference_word() {
+    let (payload, prefix) = identified_section(0x1f);
+    assert_eq!(sweep_section_source_at(&payload, prefix), Some((166, true)));
+    assert_eq!(component_profile_source_at(&payload, prefix), None);
+}
+
+/// The stated forms keep their reading: a zero and an all-ones reference word
+/// state the cross-section without the assumption.
+#[test]
+fn sweep_section_source_keeps_the_stated_reference_words() {
+    for reference in [0u32, u32::MAX] {
+        let (payload, prefix) = identified_section(reference);
+        assert_eq!(
+            sweep_section_source_at(&payload, prefix),
+            Some((166, false)),
+            "{reference}"
+        );
+    }
+}
+
+/// The feature-identifier form is the zero block, the schema word, the zero
+/// run, and a complete record: each of them is required.
+#[test]
+fn sweep_section_source_requires_the_feature_identifier_form() {
+    let (payload, prefix) = identified_section(0x1f);
+    for (at, bytes) in [
+        (prefix + 10, vec![1u8]),
+        (prefix + 18, 10001u32.to_le_bytes().to_vec()),
+        (prefix + 18, 10029u32.to_le_bytes().to_vec()),
+        (prefix + 22, vec![1u8]),
+        (prefix + 44, vec![1u8]),
+        (prefix + 45 + 4, 0u32.to_le_bytes().to_vec()),
+        (prefix + 45 + 40, 1u32.to_le_bytes().to_vec()),
+    ] {
+        let mut variant = payload.clone();
+        variant[at..at + bytes.len()].copy_from_slice(&bytes);
+        assert_eq!(
+            sweep_section_source_at(&variant, prefix),
+            None,
+            "{at} {}",
+            bytes.len()
+        );
+    }
 }
 
 #[test]

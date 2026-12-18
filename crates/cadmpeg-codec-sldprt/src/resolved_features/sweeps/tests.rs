@@ -444,6 +444,65 @@ fn an_unreadable_wire_contact_is_a_loss() {
     assert!(input.entities.is_empty());
 }
 
+/// A sweep object that the walk names no class for still stores the wire
+/// contact, its reference and its child: the stored body places the path, and
+/// the path states that reading.
+#[test]
+fn a_path_reads_by_its_stored_wire_contact_without_a_class_entry() {
+    let mut input = input(false, false);
+    input.lane.classes.clear();
+    let losses = apply(&mut input);
+    assert_eq!(input.entities.len(), 3);
+    assert!(!charged(&losses, SldprtLossCode::FeatureSweepPathRetained));
+    assert!(charged(
+        &losses,
+        SldprtLossCode::FeatureSweepPathContactAssumed
+    ));
+}
+
+/// A class-named wire contact places the path without the stored-contact
+/// reading, so the path states no assumed contact.
+#[test]
+fn a_named_wire_contact_states_no_assumed_contact() {
+    let mut input = input(false, false);
+    let losses = apply(&mut input);
+    assert_eq!(input.entities.len(), 3);
+    assert!(!charged(
+        &losses,
+        SldprtLossCode::FeatureSweepPathContactAssumed
+    ));
+}
+
+/// A run of `ff` bytes early in the span states no body: the scan skips that
+/// candidate and finds the contact further in.
+#[test]
+fn an_all_ones_run_before_the_contact_does_not_abort_the_stored_scan() {
+    let mut input = input(false, false);
+    input.lane.classes.clear();
+    let start = usize::try_from(input.lane.names[1].offset).unwrap();
+    let mut payload = input.lane.native_payload.to_vec();
+    payload[start + 4..start + 8].fill(0xff);
+    input.lane.native_payload = payload.into();
+    let losses = apply(&mut input);
+    assert_eq!(input.entities.len(), 3);
+    assert!(!charged(&losses, SldprtLossCode::FeatureSweepPathRetained));
+}
+
+/// Two stored wire contacts in one object do not state which one its path is:
+/// the sweep keeps the path native and says so.
+#[test]
+fn two_stored_wire_contacts_charge_the_retained_path() {
+    let mut input = input(false, false);
+    input.lane.classes.clear();
+    let mut payload = input.lane.native_payload.to_vec();
+    let (_, _, options) = operand(&mut payload, false, false);
+    payload.truncate(options + 105);
+    input.lane.native_payload = payload.into();
+    let losses = apply(&mut input);
+    assert!(charged(&losses, SldprtLossCode::FeatureSweepPathRetained));
+    assert!(input.entities.is_empty());
+}
+
 #[test]
 fn an_extended_path_header_has_a_pinned_loss() {
     let mut input = input(false, false);
