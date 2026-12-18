@@ -82,6 +82,8 @@ pub(crate) enum SolidEdgeLossCode {
     AssemblyGroundDisagrees,
     PartitionIncomplete,
     PrimaryStateAssumed,
+    SurfaceTorusSheetUnresolved,
+    SurfaceTorusSheetAssumed,
     SurfaceUnsupported,
     SurfaceSweptScaleAssumed,
     SurfaceSweptScaleUnsupported,
@@ -338,6 +340,14 @@ impl SolidEdgeLossCode {
             Self::PartitionIncomplete => {
                 ("partition.incomplete", LossTaxonomy::GeometryNotTransferred)
             }
+            Self::SurfaceTorusSheetUnresolved => (
+                "surface.torus-sheet-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::SurfaceTorusSheetAssumed => (
+                "surface.torus-sheet-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::SurfaceUnsupported => {
                 ("surface.unsupported", LossTaxonomy::GeometryNotTransferred)
             }

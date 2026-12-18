@@ -2070,6 +2070,7 @@ fn decode_container<'a>(
                 &mut state_unknowns,
                 losses,
             )?;
+            crate::design_v11::outputs::project(ir, &results, &joined);
             crate::design_v11::omissions::charge(
                 ir,
                 reads,

@@ -13,11 +13,13 @@ use cadmpeg_ir::design::ops::dressup::{
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::options::{NativeOptions, Targets};
-use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picks};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Members, PickTarget, Picks};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::scalar::{InteriorAngle, PositiveLength, SlopeAngle};
 use cadmpeg_ir::units::UnitVector3;
 
+use super::super::names::native;
+use super::super::sketch::pick;
 use super::super::swept::Context;
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
@@ -153,11 +155,29 @@ impl<'a> Reader<'a> {
                 .filter(|child| drawn(child));
             profile = drawn.next().copied().filter(|_| drawn.next().is_none());
         }
+        // A position reference that names the one sketch carrying the
+        // diameters of the hole names its generated profile.
+        let named = position
+            .filter(|named| drawn(named) && profile.is_none_or(|profile| profile.id == named.id))
+            .filter(|named| {
+                !children
+                    .iter()
+                    .any(|child| child.id != named.id && drawn(child))
+            });
+        if let Some(named) = named {
+            profile = Some(named);
+            position = None;
+        }
         if let (None, Some(profile)) = (position, profile) {
             let mut others = children.iter().filter(|child| child.id != profile.id);
             position = others.next().copied().filter(|_| others.next().is_none());
             if children.len() < 2 && position.is_none() {
-                position = read.beside(hole, profile);
+                let before = || read.before(hole, profile).filter(|sketch| !drawn(sketch));
+                position = if named.is_some() {
+                    before()
+                } else {
+                    read.beside(hole, profile).or_else(before)
+                };
             }
         }
         [position, profile]
@@ -220,7 +240,6 @@ impl<'a> Reader<'a> {
         &self,
         position: &records::Feature,
     ) -> Option<cadmpeg_ir::design::selection::OrderedSelection> {
-        use crate::design_v11::sketch::pick;
         use crate::records::SketchInputKind;
         use cadmpeg_ir::design::ops::sketch::SpatialCurve;
 
@@ -589,6 +608,16 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     if let Some(thread) = thread.as_mut() {
         thread.standard = standard.take();
     }
+    let targets = context
+        .read
+        .objects
+        .hole_bodies
+        .get(&reader.record.id)
+        .and_then(|ids| scope_bodies(ids))
+        .map_or_else(
+            || Targets::unread(Anchor::Input),
+            |picks| Targets::Selected(reader.selection(picks)),
+        );
     FeatureOperation::Hole(Box::new(Hole {
         positions,
         start,
@@ -597,10 +626,26 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         extent,
         standard,
         thread,
-        targets: Some(Targets::unread(Anchor::Input)),
+        targets: Some(targets),
         series: Vec::new(),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
+    }))
+}
+
+/// The bodies a hole's feature scope lists, each by the identifier it stores.
+/// The identifier names the body of the hole's input state, which the current
+/// partition can hold under another one.
+fn scope_bodies<O: MemberOrder>(ids: &[u32]) -> Option<Picks<O>> {
+    if ids.is_empty() {
+        return None;
+    }
+    super::picks::named(ids.iter().map(|&id| {
+        (!matches!(id, 0 | u32::MAX)).then(|| {
+            let mut picked = pick(PickTarget::Native { within: None });
+            picked.native = Some(native(&[id]));
+            picked
+        })
     }))
 }
 
@@ -685,4 +730,29 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_ir::design::selection::{PickTarget, Picks, Unordered};
+
+    use super::{native, scope_bodies};
+
+    #[test]
+    fn scope_bodies_names_each_stored_identifier_and_refuses_sentinels() {
+        let Some(Picks::Named(picks)) = scope_bodies::<Unordered>(&[101, 107]) else {
+            panic!("named picks")
+        };
+        let [first, second] = picks.as_slice() else {
+            panic!("two bodies")
+        };
+        for (picked, id) in [(first, 101), (second, 107)] {
+            assert_eq!(picked.target, PickTarget::Native { within: None });
+            assert_eq!(picked.native, Some(native(&[id])));
+        }
+
+        assert!(scope_bodies::<Unordered>(&[]).is_none());
+        assert!(scope_bodies::<Unordered>(&[101, 0]).is_none());
+        assert!(scope_bodies::<Unordered>(&[u32::MAX]).is_none());
+    }
 }
