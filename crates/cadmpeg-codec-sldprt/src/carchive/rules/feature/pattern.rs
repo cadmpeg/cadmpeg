@@ -511,6 +511,9 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
                     reader.note_pattern_axis(values, 0);
                 }
             }
+            if !ax.is_null() {
+                reader.note_pattern_axis_reference(axis_at);
+            }
             reader.skip(z);
             return Ok(count);
         }

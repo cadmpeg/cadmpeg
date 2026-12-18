@@ -120,6 +120,7 @@ fn a_circular_pattern_takes_its_axis_from_the_temporary_axis_it_holds() {
     // The pattern's zero run stands where its u16 `0` would, and the
     // temporary axis holds the axis values, zero bytes and no name.
     let mut bytes = pattern_head("moCirPattern_c");
+    let axis_at = bytes.len();
     bytes.extend([0xff, 0xff, 1, 0, 15, 0]);
     bytes.extend(b"moTempAxisRef_w");
     bytes.extend([0, 0, 0, 0, 1, 0, 0, 0]);
@@ -144,6 +145,7 @@ fn a_circular_pattern_takes_its_axis_from_the_temporary_axis_it_holds() {
         assert_eq!(reader.pattern_seeds.len(), 1);
         assert_eq!(reader.pattern_seeds[0].seeds, vec![Some(7), None]);
         assert_eq!(reader.pattern_seeds[0].axis, Some((axis, 0)));
+        assert_eq!(reader.pattern_seeds[0].axis_reference, Some(axis_at));
         assert!(!reader.pattern_seeds[0].other_sources);
     });
 }
