@@ -337,15 +337,15 @@ pub(super) fn valid_assembly_operand_path_link(
 }
 
 /// The number of typed path records that `path` joins after its locator:
-/// each stores four identity GUIDs. A path that is not typed, or that stores
-/// at most four identity GUIDs, counts as one record. Every record of a path
-/// over more than one record is a version-4 typed path record.
+/// each stores four identity GUIDs. A path that stores at most four identity
+/// GUIDs counts as one record. Every record of a path over more than one
+/// record is a version-4 typed path record.
 fn typed_path_record_count(
     path: &records::feature::assembly::DesignAssemblyOperandPath,
     stream_types: &std::collections::HashMap<u64, (&str, u32)>,
 ) -> Option<u32> {
     let identities = path.identity_guids().len();
-    if !path.admitted_by_type() || identities <= 4 {
+    if identities <= 4 {
         return Some(1);
     }
     let count = u32::try_from(identities / 4).ok()?;
