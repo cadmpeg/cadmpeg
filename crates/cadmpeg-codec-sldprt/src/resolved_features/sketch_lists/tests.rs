@@ -1361,7 +1361,10 @@ fn a_type_one_class_reference_is_a_spline_only_for_a_spline_list_class() {
     ));
     let other = HashMap::from([(1, "moOtherObject_c".to_owned())]);
     assert_eq!(read_with(Some(&other)), Some(Err(ChordConflict::Ellipse)));
-    assert_eq!(read_with(None), Some(Err(ChordConflict::Ellipse)));
+    let assumed = read_with(None)
+        .expect("listed record")
+        .expect("a reference the class map does not resolve reads as a spline list");
+    assert_eq!(assumed.endpoints, entity.endpoints);
 
     let mut null_tag = referenced.clone();
     null_tag[list..list + 2].copy_from_slice(&0u16.to_le_bytes());
@@ -1688,10 +1691,10 @@ fn a_curve_record_head_word_no_reader_reads_is_listed_apart() {
     assert!(lists.record(unread).is_none());
 }
 
-/// A helper curve record of an unread head word stays out of the list, and so
-/// does a curve record of an accepted word.
+/// A helper curve record of an unread head word is listed apart as well: no
+/// reader reads a curve of such a record, whatever its selector.
 #[test]
-fn only_a_profile_curve_record_of_an_unread_head_word_is_listed() {
+fn a_helper_curve_record_of_an_unread_head_word_is_listed_apart() {
     let mut payload = vec![0; 7];
     point_list(&mut payload);
     let read = curve(&mut payload, 0, 1, 0, None);
@@ -1699,8 +1702,9 @@ fn only_a_profile_curve_record_of_an_unread_head_word_is_listed() {
     head_word(&mut payload, helper, 0x1b);
     payload[helper + SELECTOR..helper + SELECTOR + 2].copy_from_slice(&1u16.to_le_bytes());
     let lists = SketchRecordLists::new(&payload);
-    assert!(lists.unread_heads().is_empty());
+    assert_eq!(lists.unread_heads(), [(helper, 0x1b)]);
     assert!(lists.record(read).is_some());
+    assert!(lists.record(helper).is_none());
 }
 
 /// The lane that holds such a record charges the loss naming the record and
@@ -1728,6 +1732,47 @@ fn a_lane_whose_curve_record_heads_19_00_charges_the_unread_head_loss() {
         "{}",
         losses[0].message
     );
+}
+
+/// The lane that holds a spline record whose point list is a class reference
+/// that its class map does not resolve charges the assumed list class; the
+/// same record charges nothing where the map resolves the reference to
+/// another class.
+#[test]
+fn a_spline_list_class_that_does_not_resolve_charges_the_assumed_class() {
+    let (payload, _points, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 0);
+    let fields = record + CURRENT_FIELDS;
+    let mut referenced = payload;
+    referenced[fields + SENSE..fields + SENSE + 4].copy_from_slice(&1i32.to_le_bytes());
+    referenced[fields + SPLINE_LIST_MARK..fields + SPLINE_LIST_MARK + 2]
+        .copy_from_slice(&TYPE_ONE_SPLINE_MARK.to_le_bytes());
+    let list = fields + SPLINE_POINT_LIST;
+    let declaration = 2 + 2 + 2 + b"cptsSplineList_c".len();
+    let rest = referenced[list + declaration..].to_vec();
+    referenced.truncate(list);
+    referenced.extend_from_slice(&0x8001u16.to_le_bytes());
+    referenced.extend_from_slice(&rest);
+    let lane = lane_with_payload("sldprt:feature-input:synthetic#2", referenced);
+    let lanes = std::slice::from_ref(&lane);
+    let cache = LaneScanCache::new(&[], lanes);
+    let unresolved = |_: &str| -> Option<&HashMap<u16, String>> { None };
+    let mut losses = Vec::new();
+    report_assumed_spline_lists(lanes, &cache, &unresolved, &mut losses);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        SldprtLossCode::SketchSplineListClassAssumed.kind()
+    );
+    assert!(
+        losses[0].message.contains(&record.to_string()),
+        "{}",
+        losses[0].message
+    );
+    let other = HashMap::from([(1u16, "moOtherObject_c".to_owned())]);
+    let resolved = |_: &str| -> Option<&HashMap<u16, String>> { Some(&other) };
+    let mut losses = Vec::new();
+    report_assumed_spline_lists(lanes, &cache, &resolved, &mut losses);
+    assert!(losses.is_empty());
 }
 
 /// A lane that holds the payload, with no other record.

@@ -3055,6 +3055,12 @@ fn build_ir(
             &|lane| exact_profiles.known_tags(lane),
             &mut pmi_losses,
         );
+        crate::resolved_features::sketch_lists::report_assumed_spline_lists(
+            sketch_lanes,
+            lane_cache,
+            &|lane| exact_profiles.known_tags(lane),
+            &mut pmi_losses,
+        );
         crate::resolved_features::sketch_lists::report_unread_record_heads(
             sketch_lanes,
             lane_cache,

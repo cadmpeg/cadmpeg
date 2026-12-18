@@ -716,19 +716,17 @@ fn unread_head_records(payload: &[u8]) -> Vec<(usize, u16)> {
 
 /// The head word of the record at `offset` when no reader reads it
 /// ([`UNREAD_HEAD_WORDS`]) on a curve record of a sketch's profile: f32 `-1`
-/// at +13 and +31, a sketch locus at +23, selector bit 0 clear and f64 `-1`
-/// at +72.
+/// at +13 and +31, a sketch locus at +23 and f64 `-1` at +72.
 fn unread_head_record(payload: &[u8], offset: usize) -> Option<u16> {
     let at = |start: usize, len: usize| {
         let start = offset.checked_add(start)?;
         payload.get(start..start.checked_add(len)?)
     };
-    let field = |field: usize| View::u16_le_at(payload, offset.checked_add(field)?);
-    let word = field(head::SCHEMA).filter(|word| UNREAD_HEAD_WORDS.contains(word))?;
+    let word = View::u16_le_at(payload, offset.checked_add(head::SCHEMA)?)
+        .filter(|word| UNREAD_HEAD_WORDS.contains(word))?;
     (at(head::ATTRIBUTE_MINUS_ONE, 4) == Some(&F32_MINUS_ONE[..])
         && at(head::MINUS_ONE, 4) == Some(&F32_MINUS_ONE[..])
         && matches!(at(head::LOCUS, 4), Some(locus) if locus == PROFILE_LOCUS || locus == OBJECT_INDEX_LOCUS)
-        && field(SELECTOR).is_some_and(|selector| selector & SELECTOR_OPEN_BIT == 0)
         && at(arc::MINUS_ONE, 8) == Some(&F64_MINUS_ONE[..]))
     .then_some(word)
 }
@@ -1167,32 +1165,84 @@ fn spline_record(
 /// `fields` is a spline: u16 `0xffff` follows its u16 `0`, and a null
 /// pointer, a class declaration of `cptsSplineList_c` or
 /// `modifSplineList_c`, or a class reference that `classes` resolves to
-/// one of those names follows that. A reference with no resolved list
-/// class is not a spline.
+/// one of those names follows that, or a class reference that `classes`
+/// does not resolve ([`TypeOneList::Unresolved`]).
 fn type_one_spline(payload: &[u8], fields: usize, classes: Option<&HashMap<u16, String>>) -> bool {
-    let spline = || -> Option<bool> {
+    matches!(
+        type_one_list(payload, fields, classes),
+        TypeOneList::Spline | TypeOneList::Unresolved
+    )
+}
+
+/// What the point list object of a curve record of curve type `1` states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TypeOneList {
+    /// A null pointer, a class declaration of `cptsSplineList_c` or
+    /// `modifSplineList_c`, or a class reference that resolves to one of
+    /// those names.
+    Spline,
+    /// A class reference that the lane's class map does not resolve: read as
+    /// a spline list, the assumed reading ([`report_assumed_spline_lists`]).
+    Unresolved,
+    /// A class reference that resolves to another class, a mark that is not
+    /// `0xffff`, or a point list the record does not lay out.
+    Other,
+}
+
+/// What the point list of the curve record whose fields start at `fields`
+/// states ([`TypeOneList`]).
+fn type_one_list(
+    payload: &[u8],
+    fields: usize,
+    classes: Option<&HashMap<u16, String>>,
+) -> TypeOneList {
+    let state = || -> Option<TypeOneList> {
         if View::u16_le_at(payload, fields.checked_add(SPLINE_LIST_MARK)?)? != TYPE_ONE_SPLINE_MARK
         {
-            return Some(false);
+            return Some(TypeOneList::Other);
         }
         let list = fields.checked_add(SPLINE_POINT_LIST)?;
         if payload.get(list..list.checked_add(2)?)? == CLASS_DECLARATION {
             let length = usize::from(View::u16_le_at(payload, list.checked_add(4)?)?);
             let name = list.checked_add(6)?;
             let name = payload.get(name..name.checked_add(length)?)?;
-            return Some(SPLINE_LIST_CLASSES.contains(&name));
+            return Some(if SPLINE_LIST_CLASSES.contains(&name) {
+                TypeOneList::Spline
+            } else {
+                TypeOneList::Other
+            });
         }
         let tag = View::u16_le_at(payload, list)?;
         if tag == 0 {
-            return Some(true);
+            return Some(TypeOneList::Spline);
         }
         if tag & REFERENCE_BIT == 0 {
-            return Some(false);
+            return Some(TypeOneList::Other);
         }
-        let name = classes?.get(&(tag & !REFERENCE_BIT))?;
-        Some(SPLINE_LIST_CLASSES.contains(&name.as_bytes()))
+        Some(
+            match classes.and_then(|classes| classes.get(&(tag & !REFERENCE_BIT))) {
+                Some(name) if SPLINE_LIST_CLASSES.contains(&name.as_bytes()) => TypeOneList::Spline,
+                Some(_) => TypeOneList::Other,
+                None => TypeOneList::Unresolved,
+            },
+        )
     };
-    spline().unwrap_or(false)
+    state().unwrap_or(TypeOneList::Other)
+}
+
+/// Whether the listed curve record at `offset` states a spline whose point
+/// list is a class reference that the lane's class map does not resolve
+/// ([`TypeOneList::Unresolved`]).
+fn assumed_spline_list(
+    payload: &[u8],
+    offset: usize,
+    classes: Option<&HashMap<u16, String>>,
+) -> bool {
+    let Some(fields) = curve_fields(payload, offset) else {
+        return false;
+    };
+    sense_word(payload, offset, fields) == Some(COUNTERCLOCKWISE)
+        && type_one_list(payload, fields, classes) == TypeOneList::Unresolved
 }
 
 /// The class names of a spline's fit-point list object.
@@ -1435,6 +1485,32 @@ pub(crate) fn report_unread_splines<'map>(
             {
                 losses.push(SldprtLossCode::SketchSplineRecordUnread.note(format!(
                     "Sketch curve record at {offset} of lane {} states a spline that gives no sketch curve: {reason}",
+                    lane.id
+                )));
+            }
+        }
+    }
+}
+
+/// One loss for each listed curve record of `lanes` whose spline list is a
+/// class reference that the lane's class map does not resolve
+/// ([`assumed_spline_list`]): the decoder reads it as a spline list, and the
+/// curve is the one the record's spline states.
+pub(crate) fn report_assumed_spline_lists<'map>(
+    lanes: &[FeatureInputLane],
+    cache: &LaneScanCache<'_>,
+    classes: &impl Fn(&str) -> Option<&'map HashMap<u16, String>>,
+    losses: &mut Vec<LossNote>,
+) {
+    for lane in lanes {
+        let Some(cached) = cache.get(lane) else {
+            continue;
+        };
+        let lists = cached.record_lists();
+        for offset in lists.curves_in(0..usize::MAX) {
+            if assumed_spline_list(&lane.native_payload, offset, classes(&lane.id)) {
+                losses.push(SldprtLossCode::SketchSplineListClassAssumed.note(format!(
+                    "Sketch curve record at {offset} of lane {} states a spline whose point list is a class reference the lane's class map does not resolve; the decoder reads it as a spline list",
                     lane.id
                 )));
             }
