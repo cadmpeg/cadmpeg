@@ -1121,7 +1121,8 @@ mod tail_bodies {
 
         let history_b = "f3d:asset/Breps.BlobParts/BREP.b.smbh:asm-history#2";
         let first_history = history(&[], &[5, 6]);
-        let mut second_history = history(&[], &[5, 6]);
+        let second_created: &[i64] = if matches!(case, 5 | 6) { &[6] } else { &[5, 6] };
+        let mut second_history = history(&[], second_created);
         second_history.id = history_b.to_owned();
         let histories = [first_history, second_history];
         let creator = with_states(scope_at(DesignFeatureKind::Split, CREATOR), 1, 0);
