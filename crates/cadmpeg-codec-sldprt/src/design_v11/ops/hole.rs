@@ -731,6 +731,9 @@ fn plane_start(
         return None;
     }
     let id = face.id.clone();
+    if !made_before(context, &id, &reader.feature.id) {
+        return None;
+    }
     named_face_start(reader, &id)
 }
 
@@ -795,14 +798,14 @@ fn made_before(context: &Context<'_>, face: &cadmpeg_ir::ids::FaceId, hole: &Fea
 /// A hole start from the points of the 3D position sketch of `position`, which
 /// states no placement plane: the one planar face of the stored body that holds
 /// every point of that sketch, named by a stored list whose producer precedes
-/// the hole, supplies the start. A second face that holds them, a face that
-/// holds some but not all of them, a face that is no plane and a face that a
-/// later feature made leave the start unread: CADIR states the drilling
-/// direction as that face's normal, the stored points name no side of it, and a
-/// face that a later feature made is no surface the hole began on. The decoder
-/// tests no bore, so the reading is stated under the untested-input clause of
-/// Rule H1 (`cadir-v11.md` §3.1) and charges
-/// `design.hole-start-point-face`.
+/// the hole, supplies the start. A face that is no plane is no candidate,
+/// because CADIR states the drilling direction as the start face's normal and
+/// the stored points name no side of a curved surface. So is a face that holds
+/// only some of the points. A second planar face that holds every point leaves
+/// the start unread, and so does a face that a later feature made: a face that a
+/// later feature made is no surface the hole began on. The decoder tests no
+/// bore, so the reading is stated under the untested-input clause of Rule H1
+/// (`cadir-v11.md` §3.1) and charges `design.hole-start-point-face`.
 fn point_start(
     reader: &mut Reader<'_>,
     position: &records::Feature,
