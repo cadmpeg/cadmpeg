@@ -528,6 +528,7 @@ impl InventorLossCode {
             Self::FeatureCircularPatternModeUnread => "feature.circular-pattern-mode-unread",
             Self::FeatureCircularPatternOmissionsAssumed => {
                 "feature.circular-pattern-omissions-assumed"
+            }
             Self::FeatureRectangularPatternWholeLengthAssumed => {
                 "feature.rectangular-pattern-whole-length-assumed"
             }
