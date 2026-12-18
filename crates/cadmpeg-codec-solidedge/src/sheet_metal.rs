@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_container::compound::CompoundSnapshot;
+use crate::container::DocStreams;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -201,11 +201,6 @@ fn rule(
             unstated.push((name, index));
         }
     }
-    if depth.is_some() {
-        losses.push(SolidEdgeLossCode::SheetMetalReliefDepthAssumed.note(
-            "the relief length of the sheet-metal rule is assumed to be the depth of its bend relief",
-        ));
-    }
     let relief = (width.is_some() || depth.is_some()).then_some(Relief {
         shape: None,
         width,
@@ -298,7 +293,7 @@ fn rule(
 /// `sheet-metal.rule-unread`.
 pub(crate) fn project_rule<'a>(
     ctx: &DecodeContext<'a>,
-    snapshot: &CompoundSnapshot<'a>,
+    snapshot: &DocStreams<'_, 'a>,
     definition: &ProductDefinitionId,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
@@ -439,6 +434,8 @@ pub(crate) fn project_base_tabs(
         }
     }
 }
+
+pub(crate) mod flange;
 
 #[cfg(test)]
 mod tests;

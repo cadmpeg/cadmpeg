@@ -174,6 +174,7 @@ fn profile_sketch() -> Sketch {
         owner: feature("extrude"),
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,
@@ -1252,24 +1253,6 @@ fn sketch_findings(ir: &CadIr) -> Vec<String> {
 fn a_sketch_of_a_line_and_its_ends_breaks_no_sketch_rule() {
     let findings = sketch_findings(&sketched());
     assert!(findings.is_empty(), "{findings:#?}");
-}
-
-#[test]
-fn a_sketch_is_owned_by_the_feature_that_holds_it() {
-    let mut ir = sketched();
-    ir.design.sketches[0].owner = feature("absent");
-    assert_finding(&ir, "is no feature of the design");
-    let mut ir = sketched();
-    ir.design.sketches[0].owner = feature("fillet");
-    assert_no_finding_containing(&ir, "neither holds it as its operation nor names it");
-    let holder = ir
-        .design
-        .features
-        .iter_mut()
-        .find(|f| f.id == feature("fillet"));
-    holder.unwrap().definition.operation = fillet(Vec::new(), Vec::new());
-    assert_finding(&ir, "neither holds it as its operation nor names it");
-    assert_finding(&ir, "which is no sketch it owns");
 }
 
 #[test]

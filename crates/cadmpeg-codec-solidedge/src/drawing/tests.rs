@@ -499,6 +499,323 @@ fn dimension_types_units_and_reference_stride() {
     }
 }
 
+fn assert_non_linear_dimension(selector: u16, kind: &PmiDimensionKind, stored: f64, expected: f64) {
+    let shift = usize::from(selector == 258) * 4;
+    let base = dh::LEN - shift;
+    let mut body = vec![0; base + dv::LEN];
+    body[dh::KIND..dh::KIND + 2].copy_from_slice(&selector.to_le_bytes());
+    body[base..base + 8].copy_from_slice(&stored.to_le_bytes());
+    let (actual, value, at) = dimension(&body).expect("dimension");
+    assert_eq!(&actual, kind);
+    assert_eq!(
+        value.quantity,
+        if selector == 259 {
+            PmiQuantity::Angle
+        } else {
+            PmiQuantity::Length
+        }
+    );
+    assert_eq!(at, base);
+    assert!((value.value.get() - expected).abs() <= expected.abs() * 1e-9);
+    assert_eq!(dimension_members(&body), Some(vec![0]));
+    for length in [dh::KIND + 1, dh::REFERENCE_COUNT - shift + 3, base + 7] {
+        assert!(dimension(&body[..length]).is_none());
+    }
+}
+
+#[test]
+fn diameter_dimension_converts_metres_to_millimetres() {
+    assert_non_linear_dimension(261, &PmiDimensionKind::Diameter, 0.012, 12.0);
+}
+
+#[test]
+fn radius_dimension_uses_short_prefix() {
+    assert_non_linear_dimension(258, &PmiDimensionKind::Radius, 0.006, 6.0);
+}
+
+#[test]
+fn angular_dimension_retains_radians() {
+    assert_non_linear_dimension(
+        259,
+        &PmiDimensionKind::Angular,
+        std::f64::consts::FRAC_PI_3,
+        std::f64::consts::FRAC_PI_3,
+    );
+}
+
+#[test]
+fn linear_anchor_retains_sheet_coordinates() {
+    let at = dh::LEN + dr::LEN;
+    let mut body = vec![0; at + dv::LEN];
+    for (offset, value) in [(dv::ANCHOR_X, 0.375f64), (dv::ANCHOR_Y, -0.25)] {
+        body[at + offset..at + offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    let anchor = dimension_anchor(&body, at).expect("finite sheet anchor");
+    assert_eq!(
+        anchor.map(cadmpeg_ir::scalar::FiniteReal::get),
+        [0.375, -0.25]
+    );
+    assert!(dimension_anchor(&body[..at + dv::ANCHOR_Y + 7], at).is_none());
+    body[at + dv::ANCHOR_X..at + dv::ANCHOR_X + 8].copy_from_slice(&f64::INFINITY.to_le_bytes());
+    assert!(dimension_anchor(&body, at).is_none());
+    assert!(dimension_anchor(&body, usize::MAX).is_none());
+}
+
+fn charged(losses: &[LossNote], code: Loss) -> usize {
+    let expected = code.note("").code;
+    losses.iter().filter(|loss| loss.code == expected).count()
+}
+
+fn member_list(form: u8, entries: &[(u32, u32)]) -> Vec<u8> {
+    let mut list = vec![form];
+    list.extend_from_slice(&u32::try_from(entries.len()).expect("count").to_le_bytes());
+    list.push(0);
+    for (member, target) in entries {
+        list.extend_from_slice(&member.to_le_bytes());
+        list.push(member_entry::TAG_VALUE);
+        list.extend_from_slice(&target.to_le_bytes());
+    }
+    list
+}
+
+fn edge_broker(identifiers: &[u32]) -> Vec<u8> {
+    let mut body = vec![0; broker::LEN];
+    body[broker::COUNT..broker::COUNT + 4].copy_from_slice(
+        &u32::try_from(identifiers.len())
+            .expect("count")
+            .to_le_bytes(),
+    );
+    for identifier in identifiers {
+        body.extend_from_slice(&identifier.to_le_bytes());
+    }
+    body.push(0);
+    body
+}
+
+/// An angular dimension 20 whose header member 11 and entry member 13 are
+/// listed by view member association 10, which each view in `views` lists.
+fn transfer_attached_dimension(views: &[u32]) -> (CadIr, Vec<LossNote>) {
+    transfer_attached_dimension_kind(views, 259)
+}
+
+fn transfer_attached_dimension_kind(views: &[u32], selector: u16) -> (CadIr, Vec<LossNote>) {
+    transfer_attached_dimension_table(views, selector, None)
+}
+
+fn transfer_attached_dimension_table(
+    views: &[u32],
+    selector: u16,
+    table: Option<Vec<u8>>,
+) -> (CadIr, Vec<LossNote>) {
+    let mut sheet = drawing_sheet(1, 1, 0, "Sheet");
+    let mut references = Vec::new();
+    for reference in views.iter().chain(&[20]) {
+        references.extend_from_slice(&reference.to_le_bytes());
+    }
+    sheet.body.splice(..4, references);
+    let mut objects = vec![sheet, drawing_group(&[1])];
+    for &view in views {
+        let mut body = vec![0; 623];
+        body[34..38].copy_from_slice(&28_u32.to_le_bytes());
+        if table.is_some() {
+            body[link::TABLE..link::TABLE + 4].copy_from_slice(&5_u32.to_le_bytes());
+        }
+        for at in [70, 102, 134] {
+            body[at..at + 8].copy_from_slice(&1.0_f64.to_le_bytes());
+        }
+        let list = member_list(view_members::FORM_VALUE, &[(10, 5)]);
+        let start = 70 + view_members::FORM;
+        body[start..start + list.len()].copy_from_slice(&list);
+        objects.push(Object {
+            id: view,
+            form: 3,
+            flags: 0,
+            body,
+        });
+    }
+    let mut association = vec![0; association::FORM];
+    association.extend(member_list(association::FORM_VALUE, &[(11, 12), (13, 14)]));
+    for (object_id, form, body) in [
+        (5, 4, table.unwrap_or_else(|| vec![0; 8])),
+        (10, 5, association),
+        (11, 5, vec![0; 51]),
+        (13, 5, vec![0; 51]),
+        (12, 6, edge_broker(&[52])),
+        (14, 6, edge_broker(&[24])),
+    ] {
+        objects.push(Object {
+            id: object_id,
+            form,
+            flags: 0,
+            body,
+        });
+    }
+    let shift = usize::from(selector == 258) * 4;
+    let base = dh::LEN - shift + 2 * dr::LEN;
+    let mut body = vec![0; base + dv::LEN];
+    body[dh::KIND..dh::KIND + 2].copy_from_slice(&selector.to_le_bytes());
+    body[dh::REFERENCE_COUNT - shift..dh::REFERENCE_COUNT - shift + 4]
+        .copy_from_slice(&2_u32.to_le_bytes());
+    body[dh::MEMBER - shift..dh::MEMBER - shift + 4].copy_from_slice(&11_u32.to_le_bytes());
+    let entry = dh::LEN - shift + dr::MEMBER;
+    body[entry..entry + 4].copy_from_slice(&13_u32.to_le_bytes());
+    body[dh::TEXT_OFFSET_X..dh::TEXT_OFFSET_X + 4].copy_from_slice(&0.25_f32.to_le_bytes());
+    body[dh::TEXT_OFFSET_Y..dh::TEXT_OFFSET_Y + 4].copy_from_slice(&(-0.125_f32).to_le_bytes());
+    body[base..base + 8].copy_from_slice(&0.75_f64.to_le_bytes());
+    body[base + dv::ANCHOR_X..base + dv::ANCHOR_X + 8].copy_from_slice(&0.125_f64.to_le_bytes());
+    body[base + dv::ANCHOR_Y..base + dv::ANCHOR_Y + 8].copy_from_slice(&0.0625_f64.to_le_bytes());
+    objects.push(Object {
+        id: 20,
+        form: 7,
+        flags: 0,
+        body,
+    });
+    let (bytes, map) = cluster_and_map(&objects);
+    let map = SpaceMap::parse(&map).expect("space map");
+    let cluster = Cluster::parse(&bytes, &map).expect("cluster");
+    let table = type_table(
+        &[
+            "JSheets Object",
+            "JSheet Object",
+            "CLSID_JSheetGroup",
+            "CLSID_JDrawingView3d",
+            "CLSID_ViewTable",
+            "CLSID_JMembassy",
+            "CLSID_EdgeBroker",
+            "CLSID_JDim",
+        ],
+        &[],
+    );
+    let types = TypeTable::parse(&table).expect("type table");
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    transfer(&cluster, &types, &mut ir, &mut losses);
+    (ir, losses)
+}
+
+fn attached_dimension(ir: &CadIr) -> &PmiAnnotation {
+    ir.model
+        .pmi
+        .iter()
+        .find(|annotation| matches!(annotation.definition, PmiDefinition::Dimension(_)))
+        .expect("dimension annotation")
+}
+
+fn edge_target(view: u32, identifier: i64) -> InstanceTarget<PmiTarget> {
+    InstanceTarget::new(PmiTarget::ViewElement {
+        view: id(view),
+        element: Some(ViewElementRef::Native(NativeName {
+            codec: cadmpeg_ir::codec_id!("solidedge"),
+            value: NativeNameValue::Integers(vec![identifier]),
+        })),
+    })
+}
+
+#[test]
+fn member_associations_attach_dimension_to_view_and_edges() {
+    let (ir, losses) = transfer_attached_dimension(&[4]);
+    let annotation = attached_dimension(&ir);
+    let PmiDefinition::Dimension(dimension) = &annotation.definition else {
+        panic!("dimension");
+    };
+    assert_eq!(dimension.dimension, PmiDimensionKind::Angular);
+    assert_eq!(dimension.measured, Some(MeasuredIn::View(id(4))));
+    assert_eq!(annotation.targets, [edge_target(4, 52), edge_target(4, 24)]);
+    for (name, expected) in [
+        ("dimension-text-offset-x", 0.25),
+        ("dimension-text-offset-y", -0.125),
+    ] {
+        let key =
+            CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name).expect("native option key");
+        let Some(NativeOption::Real(Dimension::Literal(value))) =
+            annotation.native_options.get(&key)
+        else {
+            panic!("text offset option");
+        };
+        assert!((value.get() - expected).abs() < 1e-12);
+    }
+    assert_eq!(charged(&losses, Loss::DrawingDimensionTargetAssumed), 1);
+    assert_eq!(charged(&losses, Loss::DrawingDimensionTextOffsetAssumed), 1);
+    assert_eq!(charged(&losses, Loss::DrawingDimensionViewUnread), 0);
+    assert_eq!(charged(&losses, Loss::DrawingDimensionTargetUnread), 0);
+}
+
+#[test]
+fn ambiguous_view_member_association_keeps_dimension_unattached() {
+    let (ir, losses) = transfer_attached_dimension(&[4, 6]);
+    let annotation = attached_dimension(&ir);
+    let PmiDefinition::Dimension(dimension) = &annotation.definition else {
+        panic!("dimension");
+    };
+    assert!(dimension.measured.is_none());
+    assert!(annotation.targets.is_empty());
+    assert!(dimension.nominal.is_some());
+    assert_eq!(charged(&losses, Loss::DrawingDimensionViewUnread), 3);
+    assert_eq!(charged(&losses, Loss::DrawingDimensionTargetUnread), 0);
+    assert_eq!(loss_count(&losses, "no unique drawing view lists it"), 2);
+}
+
+#[test]
+fn member_lists_reject_form_and_keep_entries_around_an_unread_one() {
+    let mut losses = Vec::new();
+    let list = member_list(1, &[(7, 9), (8, 10)]);
+    assert_eq!(
+        member_entries(&list, 0, 1, 1, 6, &mut losses),
+        Some(vec![(7, 9), (8, 10)])
+    );
+    assert!(member_entries(&list, 0, 3, 1, 6, &mut losses).is_none());
+    assert_eq!(charged(&losses, Loss::DrawingMemberListUnread), 0);
+    assert_eq!(
+        member_entries(&list[..list.len() - 1], 0, 1, 1, 6, &mut losses),
+        Some(vec![(7, 9)])
+    );
+    assert_eq!(charged(&losses, Loss::DrawingMemberListUnread), 1);
+    let mut retagged = list.clone();
+    retagged[6 + member_entry::TAG] = 0;
+    assert_eq!(
+        member_entries(&retagged, 0, 1, 1, 6, &mut losses),
+        Some(vec![(8, 10)])
+    );
+    assert_eq!(charged(&losses, Loss::DrawingMemberListUnread), 2);
+    let mut association = vec![0; association::FORM];
+    association.extend(list);
+    assert_eq!(
+        association_entries(&association, &mut losses),
+        Some(vec![(7, 9), (8, 10)])
+    );
+}
+
+#[test]
+fn edge_broker_reads_counted_model_identifiers() {
+    assert_eq!(broker_identifiers(&edge_broker(&[52])), Some(vec![52]));
+    assert_eq!(
+        broker_identifiers(&edge_broker(&[18, 24])),
+        Some(vec![18, 24])
+    );
+    let mut truncated = edge_broker(&[18, 24]);
+    truncated.truncate(broker::LEN + 6);
+    assert!(broker_identifiers(&truncated).is_none());
+}
+
+#[test]
+fn radius_members_and_text_offset_follow_the_shorter_prefix() {
+    let shift = 4;
+    let mut body = vec![0; dh::LEN - shift + 2 * dr::LEN + dv::LEN];
+    body[dh::KIND..dh::KIND + 2].copy_from_slice(&258_u16.to_le_bytes());
+    let count = dh::REFERENCE_COUNT - shift;
+    body[count..count + 4].copy_from_slice(&2_u32.to_le_bytes());
+    let member = dh::MEMBER - shift;
+    body[member..member + 4].copy_from_slice(&31_u32.to_le_bytes());
+    let entry = dh::LEN - shift + dr::LEN + dr::MEMBER;
+    body[entry..entry + 4].copy_from_slice(&32_u32.to_le_bytes());
+    assert_eq!(dimension_members(&body), Some(vec![31, 32]));
+    assert!(text_offset(&body).is_none());
+    body[dh::KIND..dh::KIND + 2].copy_from_slice(&261_u16.to_le_bytes());
+    body[dh::TEXT_OFFSET_X..dh::TEXT_OFFSET_X + 4].copy_from_slice(&0.5_f32.to_le_bytes());
+    let offset = text_offset(&body).expect("text offset");
+    assert_eq!(offset.map(FiniteReal::get), [0.5, 0.0]);
+}
+
 #[test]
 fn view_table_lines_circle_and_unknown() {
     use crate::layout::{
@@ -883,6 +1200,102 @@ fn non_finite_position_is_reported_and_scale_is_kept() {
     assert!(sheet.items[0].position.is_none());
     assert_eq!(loss_count(&losses, "drawing.view-position-unread"), 1);
     assert_eq!(loss_count(&losses, "drawing.view-scale-unread"), 0);
+}
+
+#[test]
+fn non_linear_dimensions_keep_view_and_model_edge_targets() {
+    for (selector, kind) in [
+        (258, PmiDimensionKind::Radius),
+        (261, PmiDimensionKind::Diameter),
+        (259, PmiDimensionKind::Angular),
+    ] {
+        let (ir, losses) = transfer_attached_dimension_kind(&[4], selector);
+        let annotation = attached_dimension(&ir);
+        let PmiDefinition::Dimension(dimension) = &annotation.definition else {
+            panic!("dimension")
+        };
+        assert_eq!(dimension.dimension, kind);
+        assert_eq!(dimension.measured, Some(MeasuredIn::View(id(4))));
+        assert_eq!(annotation.targets.len(), 2);
+        for (name, expected) in [
+            ("dimension-anchor-x", 0.125),
+            ("dimension-anchor-y", 0.0625),
+        ] {
+            let key = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name).expect("key");
+            let Some(NativeOption::Real(Dimension::Literal(value))) =
+                annotation.native_options.get(&key)
+            else {
+                panic!("anchor")
+            };
+            assert_eq!(value.get(), expected);
+        }
+        assert_eq!(charged(&losses, Loss::DrawingDimensionTargetAssumed), 1);
+        assert_eq!(charged(&losses, Loss::DrawingDimensionTargetUnread), 0);
+    }
+}
+
+#[test]
+fn dimension_targets_use_unique_primary_curve_indices() {
+    use crate::layout::{drawing_curve_line as cl, drawing_curve_table as ct};
+    for edges in [vec![52_u32, 24], vec![52, 24, 52]] {
+        let mut table = vec![0; ct::LEN];
+        table[ct::COUNT..ct::COUNT + 4]
+            .copy_from_slice(&u32::try_from(edges.len()).expect("count").to_le_bytes());
+        for edge in &edges {
+            let mut line = vec![0; cl::LEN];
+            line[0] = 0x67;
+            line[cl::DX..cl::DX + 8].copy_from_slice(&1.0_f64.to_le_bytes());
+            line[cl::LENGTH..cl::LENGTH + 8].copy_from_slice(&0.125_f64.to_le_bytes());
+            line[cl::EDGE..cl::EDGE + 4].copy_from_slice(&edge.to_le_bytes());
+            table.extend(line);
+        }
+        let (ir, losses) = transfer_attached_dimension_table(&[4], 259, Some(table.clone()));
+        let annotation = attached_dimension(&ir);
+        let first = if edges.len() == 2 {
+            InstanceTarget::new(PmiTarget::ViewElement {
+                view: id(4),
+                element: Some(ViewElementRef::Curve(0)),
+            })
+        } else {
+            edge_target(4, 52)
+        };
+        assert_eq!(
+            annotation.targets,
+            [
+                first,
+                InstanceTarget::new(PmiTarget::ViewElement {
+                    view: id(4),
+                    element: Some(ViewElementRef::Curve(1)),
+                })
+            ]
+        );
+        assert_eq!(
+            charged(&losses, Loss::DrawingDimensionTargetAssumed),
+            usize::from(edges.len() != 2)
+        );
+        table.truncate(table.len() - 1);
+        assert!(table_curve_indices(&table).is_empty());
+    }
+}
+
+#[test]
+fn dimension_curve_indices_count_conic_segments() {
+    let mut segmented = synthetic_conic(0x73, 0.25, cs::LEN + 2 + 8 + 4);
+    segmented[cp::FORM] = 6;
+    segmented[cs::COUNT..cs::COUNT + 4].copy_from_slice(&2_u32.to_le_bytes());
+    segmented[cs::LEN + 2..cs::LEN + 10].copy_from_slice(&std::f64::consts::PI.to_le_bytes());
+    let edge = segmented.len() - 4;
+    segmented[edge..].copy_from_slice(&91_u32.to_le_bytes());
+    let mut circle = synthetic_conic(0x73, 1.0, cc::LEN);
+    circle[cc::EDGE..cc::EDGE + 4].copy_from_slice(&92_u32.to_le_bytes());
+    let mut table = vec![0; ct::LEN];
+    table[ct::COUNT..ct::COUNT + 4].copy_from_slice(&2_u32.to_le_bytes());
+    table.extend(segmented);
+    table.extend(circle);
+    assert_eq!(
+        table_curve_indices(&table),
+        BTreeMap::from([(91, vec![0, 1]), (92, vec![2])])
+    );
 }
 
 #[test]

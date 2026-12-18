@@ -172,6 +172,19 @@ Placed through the Fusion UI in Fusion `2706.1.17`, type `Revolution and Height`
 | `coil_face_rot_toggled.f3d` | as `coil_face_rot_default.f3d` | `Rotation` toggled (left-handed) | |
 | `coil_plane_offset.f3d` | root `XY` plane, axis through `(14.772, 9.861, 0)` | diameter `20`, `3` revolutions, height `15`, new body, default rotation | `592.1763` |
 
+### Sketch origins
+
+Built through the Fusion API in Fusion `2706.1.17`. A `40 × 30 × 10 mm` box from `(20, 10, 0)` and a cylinder of radius `5` at `(80, 0)` give planes whose own origins lie away from the projected design origin. Each sketch holds points at sketch `(0, 0)` and `(10, 0)`. Fusion reads back every sketch origin at the foot of the perpendicular from the design origin to its plane.
+
+| Sketch | Plane | Origin (mm) |
+| --- | --- | --- |
+| `S1` | `P1`, offset `15 mm` from root `XY` | `(0, 0, 15)` |
+| `S2`, `S2b` | `P2`, offset from the box top face, edited from `5` to `8 mm` | `(0, 0, 18)` |
+| `S3` | `P3`, `30°` through a box top edge | `(0, 14.330, 24.821)` |
+| `S4` | `P4`, midplane of the box's `x = 20` and `x = 60` faces | `(40, 0, 0)` |
+| `S5` | `P5`, tangent to the cylinder | `(0, 5, 0)` |
+| `S6` | box top face | `(0, 0, 10)` |
+
 ### Combine tools
 
 Built through the Fusion API in Fusion `2704.1.53`. A target box (`Extrude 1`) is joined with tool boxes created by separate Extrudes that partly overlap it (`Keep Tools` off).
