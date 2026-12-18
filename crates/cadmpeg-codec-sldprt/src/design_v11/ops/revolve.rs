@@ -144,6 +144,8 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
     let sensed = stored.is_some() && input.is_some_and(|input| input.sense.is_some());
     let profile = reader.profile_record();
     let sketch = reader.profile_sketch();
+    // An axis that the profile's records give and that no line of the
+    // sketch lies on yields to the one surface axis of the solid that does.
     let derived = match (&stored, profile, &sketch) {
         (None, Some(profile), Some(sketch)) => reader
             .derived_axis(profile, sketch)
