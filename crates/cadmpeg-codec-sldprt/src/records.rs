@@ -1542,14 +1542,10 @@ pub(crate) struct LineSides {
 cadmpeg_core::named_optional_field!(deserialize_next_side, u32, "next_side");
 
 /// A marker whose record a `sgSketch` curve list reads as a curve, and the
-/// kind its +17 code selects without that reading (DI-77).
+/// kind its +17 word selects without that reading (DI-77).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ListedCurveOverride {
-    /// Curve form the list reading gives the record: `line`, `circle` or `arc`.
-    pub(crate) form: &'static str,
-    /// The +17 code.
-    pub(crate) code: u32,
-    /// The kind the code selects without the list reading.
+    /// The kind the +17 word selects without the list reading.
     pub(crate) stored: SketchInputKind,
 }
 

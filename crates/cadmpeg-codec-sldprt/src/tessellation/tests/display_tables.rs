@@ -2,7 +2,6 @@
 //! Display-list descriptor probing: where a face header places its table,
 //! what ends a table sequence, and what a recognised table refuses.
 
-use super::class;
 use super::framed_surface_reference;
 use super::persistent_identity;
 use super::table;
@@ -22,6 +21,7 @@ use crate::tessellation::CLASS_MARKER;
 use crate::test_support::container::make_block;
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::parasolid::triangle_body;
+use crate::test_support::tessellation::class_with_sources;
 use crate::test_support::tessellation::descriptor;
 use crate::SldprtCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
@@ -32,11 +32,11 @@ use std::io::Cursor;
 #[test]
 fn scene_objects_carry_history_source_identity() {
     let mut payload = Vec::new();
-    class(&mut payload, "moAmbientLight_c", &[12]);
-    class(&mut payload, "moDirectionLight_c", &[30, 32]);
-    class(&mut payload, "moVisualProperties_c", &[99]);
-    class(&mut payload, "moPointLight_c", &[21]);
-    class(&mut payload, "moSpotLight_c", &[20]);
+    class_with_sources(&mut payload, "moAmbientLight_c", &[12]);
+    class_with_sources(&mut payload, "moDirectionLight_c", &[30, 32]);
+    class_with_sources(&mut payload, "moVisualProperties_c", &[99]);
+    class_with_sources(&mut payload, "moPointLight_c", &[21]);
+    class_with_sources(&mut payload, "moSpotLight_c", &[20]);
 
     assert_eq!(
         scene_classes(&payload),
@@ -104,12 +104,12 @@ fn extended_face_tessellation_header_places_table_at_plus_40() {
 #[test]
 fn body_property_class_does_not_end_face_table_sequence() {
     let mut payload = Vec::new();
-    class(&mut payload, "uoTempFaceTessData_c", &[]);
+    class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
     payload.extend(1_u32.to_le_bytes());
     payload.extend(1_u32.to_le_bytes());
     payload.extend(table());
 
-    class(&mut payload, "uoBodyPropInfo_c", &[]);
+    class_with_sources(&mut payload, "uoBodyPropInfo_c", &[]);
     payload.extend([0x37, 0x80]);
     payload.extend(1_u32.to_le_bytes());
     payload.extend(1_u32.to_le_bytes());
@@ -128,7 +128,7 @@ fn body_property_class_does_not_end_face_table_sequence() {
 fn next_face_class_ends_face_table_sequence() {
     let mut payload = Vec::new();
     for _ in 0..2 {
-        class(&mut payload, "uoTempFaceTessData_c", &[]);
+        class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
         payload.extend(1_u32.to_le_bytes());
         payload.extend(1_u32.to_le_bytes());
         payload.extend(table());
@@ -304,7 +304,7 @@ fn display_table_sequence_collects_consecutive_tables() {
 #[test]
 fn one_face_header_over_one_table_yields_one_display_face() {
     let mut payload = Vec::new();
-    class(&mut payload, "uoTempFaceTessData_c", &[]);
+    class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
     payload.extend(1_u32.to_le_bytes());
     payload.extend(1_u32.to_le_bytes());
     payload.extend(table());
@@ -336,7 +336,7 @@ fn a_zero_face_header_states_no_display_face_and_refuses_nothing() {
     // `body_display_list.sldprt` is one such document -- and the marker then
     // states no display face rather than contradicting the bytes below it.
     let mut payload = Vec::new();
-    class(&mut payload, "uoTempFaceTessData_c", &[]);
+    class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
     payload.extend(0_u32.to_le_bytes());
     payload.extend(0_u32.to_le_bytes());
     payload.extend(table());
@@ -355,7 +355,7 @@ fn a_declared_face_count_disagreement_refuses_the_display_face() {
     // follows. A header stating two triangles over the same table contradicts
     // bytes that are present, so the table is refused, not skipped.
     let mut payload = Vec::new();
-    class(&mut payload, "uoTempFaceTessData_c", &[]);
+    class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
     payload.extend(2_u32.to_le_bytes());
     payload.extend(1_u32.to_le_bytes());
     payload.extend(table());
@@ -416,12 +416,12 @@ fn reused_tag_block(tag: u16, triangles: u32, strips: u32) -> Vec<u8> {
 /// declaration and `second_metadata` bytes after the second table.
 fn two_face_payload(gap: &[u8], second_metadata: &[u8]) -> Vec<u8> {
     let mut payload = Vec::new();
-    class(&mut payload, "uoTempFaceTessData_c", &[]);
+    class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
     payload.extend(1_u32.to_le_bytes());
     payload.extend(1_u32.to_le_bytes());
     payload.extend(table());
     payload.extend_from_slice(gap);
-    class(&mut payload, "uoTempFaceTessData_c", &[]);
+    class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
     payload.extend(1_u32.to_le_bytes());
     payload.extend(1_u32.to_le_bytes());
     payload.extend(table());
