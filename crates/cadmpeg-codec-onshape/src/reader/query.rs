@@ -9,6 +9,8 @@ use super::refusal::{Reading, Refusal};
 
 const BYTES: usize = 1024 * 1024;
 const CACHE_BYTES: usize = 4 * BYTES;
+// resource-cap: MAX_PARTS = 2
+const MAX_PARTS: usize = 16;
 fn refused() -> Refusal {
     Refusal::form("the compressed query encoding is not supported yet")
 }
@@ -223,18 +225,26 @@ impl Reader<'_> {
     }
 
     fn string(&mut self) -> Reading<String> {
-        let first = self.integer()?;
-        let second = if let Some(rest) = self.rest.strip_prefix('.') {
+        let mut sizes = vec![self.integer()?];
+        while let Some(rest) = self.rest.strip_prefix('.') {
+            if sizes.len() >= MAX_PARTS {
+                return Err(Refusal::form(
+                    "a compressed query string joins more fragments than the limit",
+                ));
+            }
             self.rest = rest;
-            Some(self.integer()?)
-        } else {
-            None
-        };
+            sizes.push(self.integer()?);
+        }
         self.rest = self.rest.strip_prefix('$').ok_or_else(refused)?;
-        let mut string = self.fragment(first)?;
-        if let Some(second) = second {
+        let mut parts = sizes.into_iter();
+        let mut string = self.fragment(parts.next().ok_or_else(refused)?)?;
+        let mut joined = false;
+        for size in parts {
+            joined = true;
             string.push('.');
-            string.push_str(&self.fragment(second)?);
+            string.push_str(&self.fragment(size)?);
+        }
+        if joined {
             string = self.intern(string)?;
         }
         Ok(string)

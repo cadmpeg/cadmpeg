@@ -586,7 +586,7 @@ fields and uppercase tags. A signed field can start with `-`.
 
 | Tag | Payload | Meaning |
 | --- | --- | --- |
-| `S` | `<first>[.<second>]$<bytes>` | One string or a dotted pair of fragments |
+| `S` | `<size>[.<size>]*$<bytes>` | One string or up to 16 dotted fragments |
 | `D` | Signed hexadecimal integer | Integer value |
 | `T`, `F` | Empty | Boolean value |
 | `A` | Count followed by values | Ordered array |
@@ -597,9 +597,10 @@ fields and uppercase tags. A signed field can start with `-`.
 
 For a string fragment, a nonnegative size counts literal UTF-8 bytes after
 `$`. A negative size references the string dictionary at the size's
-absolute value. Two sizes select two fragments, joined with `.`. Each
-literal fragment enters the string dictionary. A dotted result also enters
-that dictionary. Type names share the string dictionary. Admitted type
+absolute value. Several sizes select fragments, joined with `.`; a string
+joins at most 16. Each literal fragment enters the string dictionary in stream
+order. A dotted result also enters that dictionary, once, after its last
+fragment. Type names share the string dictionary. Admitted type
 names are `Query`, `QueryType`, `EntityType` and `Id`.
 
 Each completed scalar, array or map enters the value dictionary after its
@@ -1215,6 +1216,27 @@ ambiguous intersections and overlapping interiors are refused. Repeated region
 deterministic IDs deduplicate when their resolved boundary loops agree and
 refuse when they conflict. Canonical circle-angle `ORDER` crossing selection
 records `sketch.region-crossing-order-assumed`.
+
+An `INTERSECT` vertex of a line boundary edge can name more than two sketch
+curves, as at a point where a mirrored copy and its source meet. The edge
+curve must appear once among the names. Every other named line must cross the
+edge at one common parameter; a named line parallel to the edge must touch the
+edge at that point. A mixed vertex with a conic keeps the `ORDER` rule over the
+points that all named curves share. Curves that share no point refuse.
+
+A region query can list only part of the region boundary. After the listed
+edges chain, the walk can leave exactly one open end and one open start. The
+vertices there name the sketch curves through them. The boundary closes along
+one line that both vertices name, along the two named lines that meet between
+the vertices, or along the two named lines and one further sketch line that
+crosses both. The closure applies only when exactly one such choice exists and
+no non-construction sketch curve crosses the interior of a closing segment. The
+reader records `sketch.region-boundary-inferred`. More than one gap, no choice,
+several choices and a crossing curve refuse. Regions from more than one sketch
+stay unsupported.
+
+A revolve axis can be any solved sketch line, including a line a sketch mirror
+produced; a construction flag is not required.
 
 ### Captured variable tables and references
 

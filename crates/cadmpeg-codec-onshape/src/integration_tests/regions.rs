@@ -6,6 +6,7 @@ use cadmpeg_ir::codec::DecodeResult;
 use serde_json::Value;
 
 use super::projection::replace_query;
+use crate::loss::OnshapeLossCode;
 use crate::reader::query;
 use crate::test_support::projection::{changed, selected};
 use crate::test_support::review;
@@ -463,5 +464,47 @@ fn one_query_that_unions_a_holed_region_and_its_island_selects_both() {
         1,
         "{pad}"
     );
+    review::validate(result);
+}
+
+#[test]
+fn a_region_query_that_omits_a_boundary_edge_closes_along_the_curve_its_vertices_name() {
+    let bytes = changed(|response| {
+        let [mut overlap, _] = overlap_faces(response, 0.004);
+        let entities = overlap["disambiguationData"][0]["entities"]
+            .as_array_mut()
+            .unwrap();
+        assert_eq!(entities.len(), 4);
+        entities.remove(2);
+        replace_query(selected(response), &overlap);
+    });
+    let result = review::decode(&bytes);
+    assert_region_picks(&result, &[4]);
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| OnshapeLossCode::RegionBoundaryInferred.matches(loss)),
+        "{:?}",
+        result.report().losses
+    );
+    let pad = review::design_operation(result.ir(), "raised-plate");
+    let region = &pad["value"]["profile"]["picks"]["value"][0]["target"]["value"]["region"];
+    let mut entities: Vec<_> = region["outer"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|usage| {
+            usage["entity"]
+                .as_str()
+                .unwrap()
+                .rsplit('/')
+                .next()
+                .unwrap()
+        })
+        .collect();
+    entities.sort_unstable();
+    assert_eq!(entities, ["a_right", "a_top", "b_bottom", "b_left"]);
     review::validate(result);
 }
