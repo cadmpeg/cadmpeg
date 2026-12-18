@@ -5330,10 +5330,17 @@ impl SelectedBreps {
                 .get(blob_name)
                 .map_or(0, std::collections::HashSet::len),
         )?;
-        if let Some(selectors) = map_selectors.get(blob_name) {
-            if crate::brep::body_map_reads_ordinals(part.asm.body_native_keys.iter(), selectors)? {
-                part.ordinal_blobs.insert(blob_name.to_owned());
+        let reads_ordinals = match (
+            selected_body_keys.get(blob_name),
+            map_selectors.get(blob_name),
+        ) {
+            (Some(live), Some(all)) => {
+                crate::brep::body_map_reads_ordinals(&part.asm.body_native_keys, live, all)
             }
+            _ => false,
+        };
+        if reads_ordinals {
+            part.ordinal_blobs.insert(blob_name.to_owned());
         }
         let no_bodies = part.sketch_region_bodies_omitted != 0 && part.asm.bodies.is_empty();
         let holds_geometry = !part.asm.surfaces.is_empty()
@@ -5343,7 +5350,7 @@ impl SelectedBreps {
             .get(blob_name)
             .filter(|_| !no_bodies && holds_geometry)
         {
-            part.retain_body_keys(ctx, keys)?;
+            part.retain_body_keys(ctx, keys, reads_ordinals)?;
         }
         // The give-up follows the body selection, so that each shell it
         // marks is a shell the document keeps.
@@ -5376,7 +5383,7 @@ impl SelectedBreps {
             });
         }
         let mut body_selectors = match selected_body_keys.get(blob_name) {
-            Some(keys) => part.body_selectors_for(keys)?,
+            Some(keys) => part.body_selectors_for(keys, reads_ordinals)?,
             None => part.body_selectors(),
         };
         for body in &mut part.asm.bodies {
@@ -5397,7 +5404,7 @@ impl SelectedBreps {
                 })?;
             part.qualify_ids(ctx, crate::ids::ID_FORMAT, namespace)?;
             body_selectors = match selected_body_keys.get(blob_name) {
-                Some(keys) => part.body_selectors_for(keys)?,
+                Some(keys) => part.body_selectors_for(keys, reads_ordinals)?,
                 None => part.body_selectors(),
             };
         }

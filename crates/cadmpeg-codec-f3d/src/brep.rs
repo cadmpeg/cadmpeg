@@ -111,21 +111,20 @@ impl Brep {
 
     /// Resolve the Design selectors present for this blob. An exact native
     /// body key has precedence. A selector absent from the native-key domain
-    /// selects the body with the same zero-based ordinal. A blob whose body
-    /// map reads as ordinals resolves each selector by ordinal alone.
+    /// selects the body with the same zero-based ordinal. When `ordinals`, the
+    /// blob's body map reads as ordinals and each selector resolves by ordinal
+    /// alone.
     pub(crate) fn body_selectors_for(
         &self,
         selectors: &HashSet<u64>,
+        ordinals: bool,
     ) -> Result<HashMap<BodyId, u64>, cadmpeg_core::CodecError> {
         let mut ordered: Vec<u64> = selectors.iter().copied().collect();
         ordered.sort_unstable();
         let mut resolved = HashMap::new();
         for selector in ordered {
-            let Some(body) = resolve_map_selector(
-                self.asm.body_native_keys.iter(),
-                selector,
-                !self.ordinal_blobs.is_empty(),
-            )?
+            let Some(body) =
+                resolve_map_selector(self.asm.body_native_keys.iter(), selector, ordinals)?
             else {
                 continue;
             };
@@ -384,34 +383,35 @@ pub(crate) fn decode_history_with_subtypes(
 }
 
 /// Whether the selectors of a blob's Design body maps name its bodies by
-/// ordinal: the key-first reading resolves every selector and names one body
-/// twice, and the selectors are exactly the zero-based ordinals of the blob's
-/// bodies.
-pub(crate) fn body_map_reads_ordinals<'a>(
-    body_keys: impl Iterator<Item = &'a BodyNativeKey> + Clone,
-    selectors: &BTreeSet<u64>,
-) -> Result<bool, CodecError> {
-    let mut named = HashSet::new();
-    let mut twice = false;
-    for selector in selectors {
-        match resolve_body_selector(body_keys.clone(), *selector) {
-            Ok(Some(body)) => twice |= !named.insert(body),
-            Ok(None) => {}
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => return Ok(false),
-        }
-    }
-    if !twice {
-        return Ok(false);
-    }
+/// ordinal: `all`, the selectors of every map that names the blob, are exactly
+/// the zero-based ordinals of the blob's bodies, and the key-first reading
+/// resolves every selector of `live`, the selectors whose bodies the document
+/// keeps, and names one body twice.
+pub(crate) fn body_map_reads_ordinals(
+    body_keys: &[BodyNativeKey],
+    live: &HashSet<u64>,
+    all: &BTreeSet<u64>,
+) -> bool {
     let mut ordinals = BTreeSet::new();
     for key in body_keys {
         if !ordinals.insert(u64::from(key.body_ordinal)) {
-            return Ok(false);
+            return false;
         }
     }
-    Ok(ordinals == *selectors
-        && u64::try_from(ordinals.len()).is_ok_and(|len| ordinals.iter().copied().eq(0..len)))
+    if ordinals != *all
+        || !u64::try_from(ordinals.len()).is_ok_and(|len| ordinals.iter().copied().eq(0..len))
+    {
+        return false;
+    }
+    let mut named = HashSet::new();
+    let mut twice = false;
+    for selector in live {
+        match resolve_body_selector(body_keys.iter(), *selector) {
+            Ok(Some(body)) => twice |= !named.insert(body),
+            _ => return false,
+        }
+    }
+    twice
 }
 
 /// Resolve one Design body selector of a body map that reads either key first

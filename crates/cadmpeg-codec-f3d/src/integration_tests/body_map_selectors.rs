@@ -114,10 +114,10 @@ fn a_history_only_pair_keeps_the_ordinal_reading_of_the_bodies_that_remain() {
     use crate::test_support::component_body_fixture::{
         history_only_pairs_design, HistoryOnlyContainer as Container,
     };
+    const HISTORY_BLOB: &str = "BREP.history.smbh";
     let bodies = [9, 2, 7]
         .map(|key| TriangleBody { key, ..MODEL_BODY })
         .to_vec();
-    const HISTORY_BLOB: &str = "BREP.history.smbh";
     let (bulk, meta) = history_only_pairs_design(
         HISTORY_BLOB,
         &[
@@ -163,5 +163,29 @@ fn the_validator_resolves_each_binding_under_its_recorded_reading() {
                 .any(|message| message.contains("body binding")),
             "{flipped:?}"
         );
+    }
+}
+
+#[test]
+fn the_validator_flags_every_binding_of_a_blob_read_two_ways() {
+    for flipped in [0, 2] {
+        let mut result = super::decode(archive(&[1, 5, 9], &[(0, 350), (1, 351), (2, 352)]));
+        crate::test_support::native_fixture::update_f3d_native(&mut result.ir_mut(), |native| {
+            native.design_body_bindings[flipped].selector_ordinal = false;
+        });
+        let flagged = crate::test_support::with_decode_context(|ctx| {
+            crate::validate::validate_native(ctx, result.ir())
+                .expect("validate the native namespace")
+        })
+        .into_iter()
+        .filter(|finding| finding.message.contains("body binding"))
+        .filter_map(|finding| finding.entity)
+        .collect::<std::collections::BTreeSet<_>>();
+        let bindings = f3d_native(result.ir())
+            .design_body_bindings
+            .iter()
+            .map(|binding| binding.id().to_owned())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(flagged, bindings, "{flipped}");
     }
 }

@@ -105,8 +105,11 @@ fn body_key_edit_does_not_rewrite_ordinal_design_selector() {
     assert!(edits.design.is_empty());
 }
 
-#[test]
-fn body_key_edit_in_a_blob_read_by_ordinal_is_refused() {
+fn ordinal_blob_body_key_edit(
+    source_brep: Option<&str>,
+    bound: bool,
+    selector_ordinal: bool,
+) -> Result<crate::writer::patch::edits::BodyNativeKeyEdits, cadmpeg_core::CodecError> {
     let body = cadmpeg_ir::ids::BodyId::mint("f3d:brep:entity#1").expect("identity grammar");
     let mut baseline = crate::native::F3dNative::default();
     baseline
@@ -118,7 +121,7 @@ fn body_key_edit_in_a_blob_read_by_ordinal_is_refused() {
             body: body.clone(),
             record_index: 1,
             body_ordinal: 0,
-            source_brep: Some("BREP.source.smb".into()),
+            source_brep: source_brep.map(Into::into),
             asm_body_key: Some(436),
         });
     baseline.design_body_bindings.push(
@@ -134,11 +137,11 @@ fn body_key_edit_in_a_blob_read_by_ordinal_is_refused() {
                 entity_suffix_offset: 48,
                 blob_name: "BREP.source.smb".into(),
                 blob_name_offset: 60,
-                body: Some(body),
+                body: bound.then_some(body),
                 component_owner: None,
                 component_owner_unresolved: false,
                 history_only: false,
-                selector_ordinal: true,
+                selector_ordinal,
                 consumers: Vec::new(),
             },
         )
@@ -146,22 +149,35 @@ fn body_key_edit_in_a_blob_read_by_ordinal_is_refused() {
     );
     let mut target = baseline.clone();
     target.body_native_keys[0].asm_body_key = Some(500);
-
-    let Err(error) = crate::writer::patch::edits::validate_body_native_key_edits(
+    crate::writer::patch::edits::validate_body_native_key_edits(
         crate::writer::patch::edits::PatchNatives {
             baseline: Some(&baseline),
             target: Some(&target),
         },
-    ) else {
-        panic!("a body-key edit in a blob read by ordinal is refused");
-    };
+    )
+}
 
-    assert!(
-        error
-            .to_string()
-            .contains("blob whose body maps are read as ordinals"),
-        "{error}"
-    );
+#[test]
+fn body_key_edit_in_a_blob_read_by_ordinal_is_refused() {
+    for (source_brep, bound) in [(Some("BREP.source.smb"), false), (None, true)] {
+        let Err(error) = ordinal_blob_body_key_edit(source_brep, bound, true) else {
+            panic!("a body-key edit in a blob read by ordinal is refused: {source_brep:?}");
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("blob whose body maps are read as ordinals"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn body_key_edit_in_a_blob_read_by_key_is_written() {
+    let Ok(edits) = ordinal_blob_body_key_edit(Some("BREP.source.smb"), true, false) else {
+        panic!("a body-key edit in a blob read by key is written");
+    };
+    assert_eq!(edits.asm.get(&1), Some(&500));
 }
 
 #[test]

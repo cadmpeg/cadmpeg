@@ -595,7 +595,13 @@ pub(super) fn validate_body_bindings(
     let mut binding_offsets = HashSet::new();
     let mut binding_groups =
         std::collections::HashMap::<(&str, u64), Vec<&records::bodies::DesignBodyBinding>>::new();
-    let mut blob_readings = std::collections::HashMap::<&str, bool>::new();
+    let mut blob_readings = HashMap::<&str, std::collections::BTreeSet<bool>>::new();
+    for binding in &native.design_body_bindings {
+        blob_readings
+            .entry(binding.blob_name())
+            .or_default()
+            .insert(binding.selector_ordinal);
+    }
     for binding in &native.design_body_bindings {
         let native_stream = design_stream(binding.id());
         let source_outside_fragment = ctx.ir.fragment
@@ -639,10 +645,7 @@ pub(super) fn validate_body_bindings(
         let valid = design_stream_contains_entry(native_stream, binding.stream())
             && ownership_types.matches(binding)
             && resolved_valid
-            && *blob_readings
-                .entry(binding.blob_name())
-                .or_insert(binding.selector_ordinal)
-                == binding.selector_ordinal
+            && blob_readings[binding.blob_name()].len() == 1
             && binding_offsets.insert((native_stream, binding.asm_body_key_offset()));
         if !valid {
             push_constant_finding(
