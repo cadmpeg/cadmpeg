@@ -3490,6 +3490,15 @@ primary framing of [`parasolid.md`](parasolid.md) §5.1, and deltas streams in
 its Deltas framing, with the status-framed pointers of
 [`parasolid.md`](parasolid.md) §1.
 
+The primary framing reports a framed node family that the decode reads no node
+of. The LIST (70), POINTER_LIS_BLOCK (74), WORLD (101), and GEOMETRIC_OWNER
+(141) families hold links and counts alone ([`parasolid.md`](parasolid.md)
+§4.3), so they add no count. Any other such family holds model content and
+adds the loss `geometry.family-not-transferred`, which names the family and the
+number of its nodes in the stream. A part stream that frames the ASSEMBLY (10) or INSTANCE
+(11) family states part structure, and which neutral form carries it is open
+item BC-09.
+
 The FACE `node_id` is the face identity that SWIFT `CadIdentifier` suffixes
 name (§2.1). It is unique within one partition stream.
 
@@ -3972,6 +3981,14 @@ dimensionless.
 Analytic curves and surfaces are the LINE, CIRCLE, ELLIPSE, PLANE, CYLINDER,
 CONE, SPHERE, TORUS, SWEPT_SURF, and SPUN_SURF nodes of
 [`parasolid.md`](parasolid.md) §6.1, with the validity gates stated there.
+
+The procedural families state a construction law that this specification does
+not transfer: KEY (102) names a procedural form, and PE_SURF (120), PE_CURVE
+(130), INT_PE_DATA (121), and EXT_PE_DATA (122) state a procedural surface or
+curve with its form. A stream that frames one of them adds the loss
+`geometry.family-not-transferred` (open item GC-52). HELIX_CU_FORM (163) and
+HELIX_SU_FORM (184) state a helix curve and a helix surface by axis point, axis
+direction, hand, turns, and pitch, and add the same loss (open item GC-53).
 
 ### 7.2 B-spline and list carriers
 

@@ -803,8 +803,8 @@ pub struct Graph {
     primary_header_unread: bool,
     /// The node ranges of a terminated primary sequence.
     primary_records: Option<Vec<std::ops::Range<usize>>>,
-    /// Framed primary node families with no typed or auxiliary consumer, by
-    /// node type.
+    /// Framed primary node families that state model content no consumer
+    /// reads, by node type.
     primary_family_counts: BTreeMap<u16, u32>,
     /// Whether the stream's LIMIT schema carries the inserted `term_use`
     /// field.

@@ -46,7 +46,8 @@ pub enum XtLoss {
         /// First byte of the unread suffix.
         offset: usize,
     },
-    /// A framed primary node family has no typed or auxiliary consumer.
+    /// A framed primary node family that states model content has no
+    /// consumer.
     PrimaryFamilyUnread {
         /// Ordinal of the stream in the caller's stream list.
         stream: usize,
