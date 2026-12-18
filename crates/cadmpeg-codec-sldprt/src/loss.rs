@@ -505,7 +505,10 @@ pub(crate) enum SldprtLossCode {
     /// A face-scope appearance states its colour on the one face its identity
     /// object names, and that face stores no colour to confirm the join.
     AppearanceFaceTargetAssumed,
-    /// `DisplayLists` tessellation does not resolve to its B-rep face owners.
+    /// `DisplayLists` tessellation does not resolve to its B-rep face owners:
+    /// the table's face key names no current FACE, or its keyed face is a
+    /// stored body's, and no incidence or bounded-trim join owns it either
+    /// (open item AL-12).
     TessellationFaceOwnershipUnresolved,
     /// Surface-owner assignment ran out of its local work cap.
     TessellationOwnerWorkCapped,

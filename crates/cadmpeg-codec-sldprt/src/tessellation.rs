@@ -1180,6 +1180,10 @@ fn bounded_metadata_end(payload: &[u8], face: &DisplayFace, next: Option<&Displa
 }
 
 /// The nonzero face key `K` at `M+0x64` of table `index`, in either header form (spec §8).
+///
+/// The Boolean word at `M+0x60` states no part of the join, so a table keeps
+/// its key under either value. A word outside the Boolean range says the
+/// interval is no supported metadata block.
 pub(crate) fn display_face_key(payload: &[u8], faces: &[DisplayFace], index: usize) -> Option<u32> {
     let face = faces.get(index)?;
     let start = face.metadata.start();
@@ -1189,7 +1193,7 @@ pub(crate) fn display_face_key(payload: &[u8], faces: &[DisplayFace], index: usi
     if key_end > bounded_metadata_end(payload, face, faces.get(index + 1)) {
         return None;
     }
-    if View::u32_le_at(payload, start + extended_meta::ONE) != Some(extended_meta::ONE_VALUE) {
+    if View::u32_le_at(payload, start + extended_meta::STATE)? > 1 {
         return None;
     }
     View::u32_le_at(payload, start + extended_meta::FACE_KEY).filter(|key| *key != 0)
@@ -1964,7 +1968,8 @@ pub(crate) fn assign_persistent_owners(
 ///
 /// A key binds only when exactly one table and exactly one emitted face carry
 /// it, so a repeated key on either side binds nothing. A face of `stored`
-/// is no owner (see [`assign_unique_surface_owners`]).
+/// is no owner (see [`assign_unique_surface_owners`]). The key states the join
+/// on its own: the Boolean word at `M+0x60` takes no part in it (spec §8).
 pub(crate) fn assign_face_key_owners(
     ir: &mut CadIr,
     face_keys: &[(FaceId, u32)],

@@ -53,6 +53,7 @@ use crate::test_support::tessellation::display_list_payload;
 use crate::test_support::tessellation::display_list_payload_with_positions;
 use crate::test_support::tessellation::extended_display_list_payload;
 use crate::test_support::tessellation::face_key_metadata;
+use crate::test_support::tessellation::face_key_metadata_with_state;
 use crate::test_support::tessellation::sldprt_with_body_and_display_list;
 use crate::test_support::tessellation::sldprt_with_body_and_display_payload;
 use cadmpeg_ir::geometry::{nurbs::NurbsSurface, Curve, Surface};
@@ -1026,10 +1027,10 @@ fn a_persistent_identity_repeated_on_a_stored_body_binds_the_active_face() {
 }
 
 #[test]
-fn display_face_key_reads_the_one_cell_and_the_key_inside_the_table_metadata() {
-    let key_table = |one: u32, key: u32| {
+fn display_face_key_reads_the_key_inside_the_table_metadata_under_either_state_word() {
+    let key_table = |state: u32, key: u32| {
         let mut payload = vec![0; 0x100];
-        payload[0x60..0x64].copy_from_slice(&one.to_le_bytes());
+        payload[0x60..0x64].copy_from_slice(&state.to_le_bytes());
         payload[0x64..0x68].copy_from_slice(&key.to_le_bytes());
         payload
     };
@@ -1044,7 +1045,12 @@ fn display_face_key_reads_the_one_cell_and_the_key_inside_the_table_metadata() {
         display_face_key(&key_table(1, 0x4173_00a6), &alone, 0),
         Some(0x4173_00a6)
     );
+    assert_eq!(
+        display_face_key(&key_table(0, 0x4173_00a6), &alone, 0),
+        Some(0x4173_00a6)
+    );
     assert_eq!(display_face_key(&key_table(1, 0), &alone, 0), None);
+    assert_eq!(display_face_key(&key_table(0, 0), &alone, 0), None);
     assert_eq!(
         display_face_key(&key_table(2, 0x4173_00a6), &alone, 0),
         None
@@ -1058,6 +1064,36 @@ fn display_face_key_reads_the_one_cell_and_the_key_inside_the_table_metadata() {
         display_face_key(&key_table(1, 0x4173_00a6), &[face(0, 0x100), next], 0),
         None
     );
+}
+
+#[test]
+fn a_table_whose_state_word_is_0_binds_its_face_through_the_key() {
+    let key = 0x4173_00a6;
+    let lifted = [0.0, 0.0, 0.5, 1.0, 0.0, 0.5, 0.0, 1.0, 0.5];
+    let mut keyed_display = display_list_payload_with_positions(lifted);
+    keyed_display.extend(face_key_metadata_with_state(0, key));
+    let mut nodes = triangle_nodes();
+    face_key_attribute(&mut nodes, 10, key);
+    let decoded = EditableDecodeResult::from(
+        SldprtCodec
+            .decode(
+                &mut Cursor::new(sldprt_with_body_and_display_payload(
+                    &nodes.stream_body(),
+                    &keyed_display,
+                )),
+                &DecodeOptions::default(),
+            )
+            .unwrap(),
+    );
+    let face = decoded.ir().geometry.faces[0].id.clone();
+    assert!(face.as_str().ends_with("face#10"));
+    assert_eq!(decoded.ir().model.tessellations[0].of.faces(), vec![face]);
+    assert!(decoded.ir().model.tessellations[0].of.body().is_some());
+    assert!(!decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "tessellation.face-ownership-unresolved"));
 }
 
 #[test]

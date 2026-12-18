@@ -39,12 +39,17 @@ pub(crate) fn display_list_payload_with_positions(positions: [f32; 9]) -> Vec<u8
     b
 }
 
-/// Table metadata after the sixth descriptor: `1` at `M+0x60` and `key` at `M+0x64`.
-pub(crate) fn face_key_metadata(key: u32) -> Vec<u8> {
+/// Table metadata after the sixth descriptor: `state` at `M+0x60` and `key` at `M+0x64`.
+pub(crate) fn face_key_metadata_with_state(state: u32, key: u32) -> Vec<u8> {
     let mut metadata = vec![0; 0x80];
-    metadata[0x60..0x64].copy_from_slice(&1_u32.to_le_bytes());
+    metadata[0x60..0x64].copy_from_slice(&state.to_le_bytes());
     metadata[0x64..0x68].copy_from_slice(&key.to_le_bytes());
     metadata
+}
+
+/// Table metadata after the sixth descriptor: `1` at `M+0x60` and `key` at `M+0x64`.
+pub(crate) fn face_key_metadata(key: u32) -> Vec<u8> {
+    face_key_metadata_with_state(1, key)
 }
 
 pub(crate) fn extended_display_list_payload() -> Vec<u8> {
