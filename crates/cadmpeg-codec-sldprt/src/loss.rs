@@ -470,7 +470,9 @@ pub(crate) enum SldprtLossCode {
     GeometrySurfaceSolverWorkCapped,
     /// A spline carrier's pole and weight lanes do not pair.
     GeometrySplineLanesUnpaired,
-    /// A framed Parasolid node family has no neutral transfer.
+    /// A framed Parasolid node family that holds model content and has no
+    /// neutral transfer: part structure (BC-09), a procedural carrier
+    /// (GC-52), or a helix form (GC-53).
     GeometryFamilyNotTransferred,
     /// A carrier record states values that construct no neutral carrier.
     GeometryCarrierNotTransferred,

@@ -3495,6 +3495,15 @@ primary framing of [`parasolid.md`](parasolid.md) §5.1, and deltas streams in
 its Deltas framing, with the status-framed pointers of
 [`parasolid.md`](parasolid.md) §1.
 
+The primary framing reports a framed node family that the decode reads no node
+of. The LIST (70), POINTER_LIS_BLOCK (74), WORLD (101), and GEOMETRIC_OWNER
+(141) families hold links and counts alone ([`parasolid.md`](parasolid.md)
+§4.3), so they add no count. Any other such family holds model content and
+adds the loss `geometry.family-not-transferred`, which names the family and the
+number of its nodes in the stream. A part stream that frames the ASSEMBLY (10) or INSTANCE
+(11) family states part structure, and which neutral form carries it is open
+item BC-09.
+
 The FACE `node_id` is the face identity that SWIFT `CadIdentifier` suffixes
 name (§2.1). It is unique within one partition stream.
 
@@ -3978,6 +3987,14 @@ Analytic curves and surfaces are the LINE, CIRCLE, ELLIPSE, PLANE, CYLINDER,
 CONE, SPHERE, TORUS, SWEPT_SURF, and SPUN_SURF nodes of
 [`parasolid.md`](parasolid.md) §6.1, with the validity gates stated there.
 
+The procedural families state a construction law that this specification does
+not transfer: KEY (102) names a procedural form, and PE_SURF (120), PE_CURVE
+(130), INT_PE_DATA (121), and EXT_PE_DATA (122) state a procedural surface or
+curve with its form. A stream that frames one of them adds the loss
+`geometry.family-not-transferred` (open item GC-52). HELIX_CU_FORM (163) and
+HELIX_SU_FORM (184) state a helix curve and a helix surface by axis point, axis
+direction, hand, turns, and pitch, and add the same loss (open item GC-53).
+
 ### 7.2 B-spline and list carriers
 
 B_SURFACE (124) and B_CURVE (134) nodes, their descriptor and data nodes, and
@@ -4068,7 +4085,7 @@ An EDGE whose curve is a type-38 construction with no TRIMMED_CURVE obtains its 
 
 A tolerant vertex (§7.6) whose VERTEX tolerance exceeds `chordal_error` admits that tolerance instead. The allowance is at least the linear resolution, 1e-5 mm. The edge's tolerance is the larger of `chordal_error` and the two vertex distances from the chart.
 
-When both supports of a degree-one chart are analytic surfaces, rolling-ball blend surfaces (§7.4) or blend-boundary contact tracks, its neutral curve is the exact intersection within the linear resolution. The curve keeps the chart's parameter domain. Each node is a chart point at its chart parameter, moved to the nearest point of the intersection, or kept where it is stored when it lies on both supports within the linear resolution where they touch. Between nodes the curve is a cubic Hermite piece. A chart that is the spine of a BLEND_SURF (§7.4) keeps its stored points. The curve of a closed chart has one closure point, and a closed spine's seam has two parameters that name one point. That curve replaces the chart when its ends lie within `chordal_error` of the chart's ends and it departs from the intersection by at most `chordal_error`. Its fit tolerance is that departure, at least the linear resolution. Its vertices invert with the stored `chordal_error` as their allowance, and the edge's tolerance is the larger of the fit tolerance and the vertex distances from the curve. A line or degree-one polynomial pcurve that one coedge on that edge uses moves onto the refined curve: its nodes are the face-surface parameters of the curve's points at 64 equal steps of the pcurve's range. The moved pcurve replaces the stored one when its departure from the curve is less than the stored pcurve's. Its fit tolerance is that departure plus the linear resolution, capped at the stored tolerance when the stored departure already obeyed that tolerance. A completed intersection pcurve (`parasolid.md` §6.3) spans the edge interval of its coedge where that interval lies inside its lane's range and an end of it lies inside by more than `1e-6` of that range, and the lane's range otherwise. It states the largest distance of its image over that span from its edge curve plus the linear resolution, the distance of the span's ends from the edge vertices, and the edge tolerance, whichever is largest, and at most the tolerance that admitted its lane.
+When both supports of a degree-one chart are analytic surfaces, rolling-ball blend surfaces (§7.4) or blend-boundary contact tracks, its neutral curve is the exact intersection within the linear resolution. The curve keeps the chart's parameter domain. Each node is a chart point at its chart parameter, moved to the nearest point of the intersection, or kept where it is stored when it lies on both supports within the linear resolution where they touch. Between nodes the curve is a cubic Hermite piece. A chart that is the spine of a BLEND_SURF (§7.4) keeps its stored points. The curve of a closed chart has one closure point, and a closed spine's seam has two parameters that name one point. That curve replaces the chart when its ends lie within `chordal_error` of the chart's ends and it departs from the intersection by at most `chordal_error`. Its fit tolerance is that departure, at least the linear resolution. The refined chart adds one count to the approximate-carrier loss, under that fit tolerance. Its vertices invert with the stored `chordal_error` as their allowance, and the edge's tolerance is the larger of the fit tolerance and the vertex distances from the curve. A line or degree-one polynomial pcurve that one coedge on that edge uses moves onto the refined curve: its nodes are the face-surface parameters of the curve's points at 64 equal steps of the pcurve's range. The moved pcurve replaces the stored one when its departure from the curve is less than the stored pcurve's. Its fit tolerance is that departure plus the linear resolution, capped at the stored tolerance when the stored departure already obeyed that tolerance. A completed intersection pcurve (`parasolid.md` §6.3) spans the edge interval of its coedge where that interval lies inside its lane's range and an end of it lies inside by more than `1e-6` of that range, and the lane's range otherwise. It states the largest distance of its image over that span from its edge curve plus the linear resolution, the distance of the span's ends from the edge vertices, and the edge tolerance, whichever is largest, and at most the tolerance that admitted its lane.
 
 A type-38 construction whose chart reference is null or names no CHART_s stores no curve. A TRIMMED_CURVE whose basis is such a construction bounds the intersection of the construction's two supports between `point_1` and `point_2`. The supports are analytic surfaces, BLEND_SURF rolling-ball surfaces, or BLEND_BOUND contact tracks. Its parameter is chord length in millimetres from `point_1`, and this parameter replaces `parm_1` and `parm_2`. Its fit tolerance is its departure from the intersection, at least the linear resolution, and its vertices invert with that allowance.
 

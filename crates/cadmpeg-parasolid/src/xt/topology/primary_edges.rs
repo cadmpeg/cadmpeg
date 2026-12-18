@@ -415,8 +415,8 @@ impl Graph {
         &self.body_types
     }
 
-    /// Framed primary node families with no typed or auxiliary consumer, by
-    /// node type.
+    /// Framed primary node families that state model content no consumer
+    /// reads, by node type.
     pub(crate) fn primary_family_counts(&self) -> &BTreeMap<u16, u32> {
         &self.primary_family_counts
     }
@@ -511,13 +511,13 @@ impl Graph {
     }
 }
 
-/// Framed primary node families with no typed or auxiliary consumer.
+/// Framed primary node families that state model content no consumer reads.
 ///
-/// The list follows `docs/formats/parasolid.md` §4.3: LIST, `POINTER_LIS_BLOCK`,
-/// the assembly and world families, and the unread PE, helix, and geometric
-/// owner families.
-const UNREAD_PRIMARY_FAMILIES: [u16; 13] =
-    [10, 11, 70, 74, 101, 102, 120, 121, 122, 130, 141, 163, 184];
+/// The list follows `docs/formats/parasolid.md` §4.3: the assembly, key,
+/// procedural surface, procedural curve, and helix families. The LIST,
+/// `POINTER_LIS_BLOCK`, WORLD, and `GEOMETRIC_OWNER` families hold links and
+/// counters alone, so they state no model content and report no fact.
+const UNREAD_PRIMARY_FAMILIES: [u16; 9] = [10, 11, 102, 120, 121, 122, 130, 163, 184];
 
 /// Counts the framed unread-family nodes of one stream by node type.
 ///

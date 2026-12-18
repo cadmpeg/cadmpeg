@@ -755,6 +755,35 @@ A system attribute definition uses the §7 attribute nodes. It states a name, a
 type identifier, action codes, legal-owner flags, and field codes; its
 instances state the §7 value lanes.
 
+The primary framing of §2 reports each framed node family that no consumer
+reads, except the four families whose records hold links and counts alone. A
+LIST (70) states a list header: its owner, its neighbours, its lengths, and its
+blocks. A POINTER_LIS_BLOCK (74) states the entries of one list. A WORLD (101)
+states the model roots and the identity counters. A GEOMETRIC_OWNER (141)
+states the owner, the two ring neighbours, and the shared geometry of one
+carrier. Every node these records name keeps the record of its own type, so
+these four families state no model content and the framing reports no fact for
+them. The other unread families state model content, and each reports one fact
+per stream and node type: ASSEMBLY (10) and INSTANCE (11) state part structure,
+KEY (102) states the name of a procedural form, PE_SURF (120), INT_PE_DATA
+(121), EXT_PE_DATA (122), and PE_CURVE (130) state a procedural surface or
+curve, and HELIX_CU_FORM (163) and HELIX_SU_FORM (184) state a helix by its
+axis, hand, turns, and pitch. §2.1 gives the fields of the LIST,
+POINTER_LIS_BLOCK, and WORLD records. These are the fields of the other
+families: types 163 and 184 take their lists from schema 13006, and every other
+row holds in both base lists.
+
+| Type | Name | Effective fields in wire order |
+| ---: | --- | --- |
+| 102 | KEY | variable character `string` |
+| 120 | PE_SURF | u32 `node_id`; pointers `attributes_features` 1019, `owner` 1007, `next` 1006, `previous` 1006, `geometric_owner` 141; bytes `sense`, `type`; pointers `data` 1027, `tf` 100, variable pointer array `internal_geom` 1028 |
+| 121 | INT_PE_DATA | u32 `geom_type`; pointers `real_array` 83, `int_array` 82 |
+| 122 | EXT_PE_DATA | pointers `key` 102, `real_array` 83, `int_array` 82 |
+| 130 | PE_CURVE | u32 `node_id`; pointers `attributes_features` 1019, `owner` 1010, `next` 1008, `previous` 1008, `geometric_owner` 141; bytes `sense`, `type`; pointers `data` 1027, `tf` 100, variable pointer array `internal_geom` 1028 |
+| 141 | GEOMETRIC_OWNER | pointers `owner` 1003, `next` 141, `previous` 141, `shared_geometry` 1003 |
+| 163 | HELIX_CU_FORM | vectors `axis_pt`, `axis_dir`; byte `hand`; interval `turns`; reals `pitch`, `gap`, `tol` |
+| 184 | HELIX_SU_FORM | vectors `axis_pt`, `axis_dir`, `point`; byte `hand`; interval `turns`; reals `pitch`, `tol` |
+
 ### 4.4 Layout-table scope
 
 The layout table in `docs/layouts/parasolid.toml` holds fixed numbers: the
