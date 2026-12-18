@@ -48,7 +48,7 @@ edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/cadmpeg/cadmpeg"
 homepage = "https://github.com/cadmpeg/cadmpeg"
-rust-version = "1.88"
+rust-version = "1.89"
 
 [workspace.dependencies]
 cadmpeg-asm = { path = "crates/cadmpeg-asm", version = "=0.7.9" }
@@ -109,6 +109,12 @@ anyhow = "1"
 # The `cadmpeg` binary's global allocator on x86-64 Linux with glibc; see `ALLOCATOR` in
 # `crates/cadmpeg/src/main.rs`.
 tikv-jemallocator = "0.8"
+# Persistent work-stealing thread pool behind `cadmpeg-core`'s `WorkerPool`.
+rayon-core = "1.13"
+# Restores default SIGPIPE handling on Unix in the `cadmpeg` CLI binary.
+sigpipe = "0.1.3"
+# Per-thread allocation and peak-heap observation in unit tests.
+allocation-counter = "0.8.1"
 # `zip`'s "zstd" feature is `dep:zstd`, a libzstd binding built from C (zstd-sys -> cc), so it
 # is off and Zstandard entries are decoded by the pure-Rust `ruzstd` in `cadmpeg-core`'s
 # `decode/zstd.rs`, reached through `cadmpeg-container`'s snapshot. Without the feature `zip`
@@ -232,6 +238,7 @@ strip = "symbols"
 # then force a full re-check on every alternation. Declaring the levels in the
 # manifest gives both one shared cache.
 [workspace.lints.rust]
+unsafe_code = "forbid"
 # Reproduces the `-D warnings` the gate used to pass on the command line.
 # `-D warnings` resolves after individual levels, so it promotes every
 # remaining warn-level lint to an error, `missing_docs` included. The gate

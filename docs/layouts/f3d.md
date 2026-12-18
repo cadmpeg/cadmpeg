@@ -8203,6 +8203,26 @@ Unstated regions:
 
 - `11..25` (14 B): The bytes before the occurrence-step reference are zero.
 
+## `new_component_group_prefix_flagged`
+
+Spec §3.1 · layout: byte offsets · size: 40 B
+
+The prefix ends after the local occurrence-step reference; the group continues.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/new_component.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A flagged group has nine zero bytes after its indexed header |
+| 20 | 1 | `extension_flag` | `u8` | little | spec | `u8 1` at offset 20 · value `1` |
+| 29 | 11 | `step_reference` | `bytes[11]` | little | spec | the marked step reference, which starts at offset 29 |
+
+Unstated regions:
+
+- `11..20` (9 B): Nine zero bytes follow the indexed header.
+- `21..29` (8 B): Eight zero bytes follow the extension flag.
+
 ## `derived_instance_relation_310_57`
 
 Spec §3.1 · layout: byte offsets · size: 57 B
