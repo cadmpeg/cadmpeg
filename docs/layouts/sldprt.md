@@ -6529,8 +6529,10 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 48 | `zeros` | `bytes[48]` | little | spec | *n* entries of a u32 index and an f64, 48 zero bytes |
-| 48 | 4 | `flag` | `u32` | little | spec | 48 zero bytes, a little-endian u32 (`0` or `1`; open item EV-150) |
+| 0 | 4 | `zeros_lead` | `bytes[4]` | little | spec | an f64, four zero bytes, a little-endian u32 flag |
+| 4 | 4 | `first_flag` | `u32` | little | spec | a little-endian u32 flag that is `0` or `1` (open item EV-150), 40 zero bytes |
+| 8 | 40 | `zeros` | `bytes[40]` | little | spec | 40 zero bytes, a little-endian u32 that is `0` or `1` |
+| 48 | 4 | `flag` | `u32` | little | spec | a little-endian u32 that is `0` or `1` (open item EV-150), a `CString` |
 
 ## `extrusion_drafted_second_slot_tail`
 
