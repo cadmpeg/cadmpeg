@@ -294,6 +294,13 @@ pub(super) fn rectangular(
                 (PatternSeeds::Features { method, .. }, 2) => {
                     *method = Some(PatternMethod::Adjust { against: None });
                 }
+                (PatternSeeds::Features { method, .. }, 0) => {
+                    *method = Some(PatternMethod::Adjust { against: None });
+                    source.assume(
+                        F3dLossCode::FeaturePatternOptimizedComputeAssumed,
+                        "the stored Compute option is Optimized, and the pattern is read as the Adjust method",
+                    );
+                }
                 _ => {
                     native_options.insert(
                         cadmpeg_ir::codec_name!("f3d:compute_option"),

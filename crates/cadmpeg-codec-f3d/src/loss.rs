@@ -432,6 +432,9 @@ pub(crate) enum F3dLossCode {
     /// A rectangular-pattern direction record of distance type 10 without a
     /// readable distribution block is read as a seed-to-final-instance extent.
     FeatureRectangularPatternDistanceFormAssumed,
+    /// A rectangular pattern of features with the Optimized Compute option is
+    /// read as the Adjust method.
+    FeaturePatternOptimizedComputeAssumed,
     /// The record that a rectangular-pattern payload names as its
     /// U-direction record is read as the record of an inactive direction one.
     FeatureRectangularPatternDirectionOneRecordAssumed,
@@ -1671,6 +1674,9 @@ impl F3dLossCode {
             Self::FeatureRectangularPatternDistanceFormAssumed => {
                 "feature.rectangular-pattern-distance-form-assumed"
             }
+            Self::FeaturePatternOptimizedComputeAssumed => {
+                "feature.pattern-optimized-compute-assumed"
+            }
             Self::FeatureRectangularPatternDirectionOneRecordAssumed => {
                 "feature.rectangular-pattern-direction-one-record-assumed"
             }
@@ -2442,6 +2448,7 @@ impl F3dLossCode {
             | Self::SketchCurveRegionBoundary
             | Self::SketchCurveUnprofiledSelected
             | Self::ReferenceImageFlagAssumed
+            | Self::FeaturePatternOptimizedComputeAssumed
             | Self::VertexToleranceWidened => Severity::Info,
             Self::HistoryBindingBudgetExceeded
             | Self::HistoryBindingWorkExceeded
@@ -3211,6 +3218,7 @@ impl F3dLossCode {
             | Self::FeatureCircularPatternControlsAssumed
             | Self::FeaturePatternPayloadSeedUnconfirmed
             | Self::FeatureRectangularPatternDistanceFormAssumed
+            | Self::FeaturePatternOptimizedComputeAssumed
             | Self::FeatureRectangularPatternDirectionOneRecordAssumed
             | Self::FeatureCircularPatternAxisLinksNative
             | Self::FeatureRectangularPatternDirectionLinksNative
@@ -3991,6 +3999,7 @@ mod tests {
                 "feature.circular-pattern-controls-assumed",
                 "feature.pattern-payload-seed-unconfirmed",
                 "feature.rectangular-pattern-distance-form-assumed",
+                "feature.pattern-optimized-compute-assumed",
                 "feature.rectangular-pattern-direction-one-record-assumed",
                 "feature.rectangular-pattern-direction-links-native",
                 "feature.circular-pattern-axis-links-native",
