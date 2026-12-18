@@ -819,3 +819,80 @@ fn surface_jets_that_pay_their_work_at_once_answer_and_charge_as_each_step() {
     }
     assert!(charged > 0);
 }
+
+#[test]
+fn periodic_nurbs_inversion_wraps_seed_across_the_seam() {
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
+    // Full-turn rational quadratic NURBS cylinder periodic along `v` over `[0, TAU]`.
+    let q = FRAC_PI_2;
+    let v_knots = vec![
+        0.0,
+        0.0,
+        0.0,
+        q,
+        q,
+        2.0 * q,
+        2.0 * q,
+        3.0 * q,
+        3.0 * q,
+        TAU,
+        TAU,
+        TAU,
+    ];
+    let w = FRAC_1_SQRT_2;
+    let ring = [
+        (10.0, 0.0, 1.0),
+        (10.0, 10.0, w),
+        (0.0, 10.0, 1.0),
+        (-10.0, 10.0, w),
+        (-10.0, 0.0, 1.0),
+        (-10.0, -10.0, w),
+        (0.0, -10.0, 1.0),
+        (10.0, -10.0, w),
+        (10.0, 0.0, 1.0),
+    ];
+    let rows = [0.0, 5.0]
+        .into_iter()
+        .map(|z| ring.iter().map(|&(x, y, _)| Point3::new(x, y, z)).collect())
+        .collect();
+    let weights = (0..2)
+        .map(|_| ring.iter().map(|&(_, _, wt)| wt).collect())
+        .collect();
+    let surface = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(2, v_knots, true),
+        NurbsSurfaceLanes::new(rows, Some(weights)),
+        false,
+    )
+    .unwrap();
+    let admission = crate::eval::admission::EvaluationAdmission::Standard;
+    let target = crate::eval::decode::nurbs_surface_point(admission, &surface, 0.5, TAU - 0.1)
+        .unwrap()
+        .get();
+    let solved = crate::eval::nurbs_surface_parameter_near_point(
+        admission,
+        &surface,
+        target,
+        Some(crate::math::Point2::new(0.5, 0.05)),
+    )
+    .unwrap()
+    .expect("wraps across v seam");
+    let image = crate::eval::decode::nurbs_surface_point(
+        admission,
+        &surface,
+        solved.get().u,
+        solved.get().v,
+    )
+    .unwrap()
+    .get();
+    assert!(
+        image.distance(target) < 1.0e-9,
+        "solved={:?} image={image:?} target={target:?}",
+        solved.get()
+    );
+    assert!(
+        solved.get().v > std::f64::consts::PI,
+        "expected wrapped v near TAU - 0.1, got {}",
+        solved.get().v
+    );
+}

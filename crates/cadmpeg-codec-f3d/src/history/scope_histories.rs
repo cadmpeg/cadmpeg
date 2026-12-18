@@ -83,7 +83,9 @@ pub(crate) fn bind_scope_histories(
         }
         let occurrence = crate::ids::member_key(&scope.id);
         let group = bindings.get(&occurrence).map_or(&[][..], Vec::as_slice);
-        if let Some(history_id) = stored_result_history(scope, group, candidates) {
+        if let Some(history_id) = stored_result_history(scope, group, candidates)
+            .or_else(|| combine_body_node_history(scope, group, candidates))
+        {
             insert_scope_history_binding(&mut resolved, &scope.id, history_id);
             continue;
         }
@@ -214,6 +216,28 @@ pub(crate) fn bind_scope_histories(
     resolved
 }
 
+/// The one candidate history whose BREP blob holds a body suffix binding.
+fn unique_suffix_history<'h>(
+    body_bindings: &[&crate::records::bodies::DesignBodyBinding],
+    suffix: u64,
+    candidates: &[&'h AsmHistory],
+) -> Option<&'h str> {
+    let start = body_bindings.partition_point(|binding| binding.entity_suffix < suffix);
+    let mut bindings = body_bindings[start..]
+        .iter()
+        .take_while(|binding| binding.entity_suffix == suffix);
+    let binding = bindings.next()?;
+    if bindings.next().is_some() {
+        return None;
+    }
+    let mut matching = candidates.iter().filter(|history| {
+        historical_brep_source(&history.id)
+            .is_some_and(|source| binding.blob_name().strip_prefix("BREP.") == Some(source))
+    });
+    let history = matching.next()?;
+    matching.next().is_none().then_some(history.id.as_str())
+}
+
 /// The one candidate history whose BREP blob holds every stored result body
 /// of a Base Feature scope.
 fn stored_result_history<'h>(
@@ -224,22 +248,40 @@ fn stored_result_history<'h>(
     let construction = scope.base_feature_construction()?;
     let referenced_histories = construction
         .body_entity_suffixes()
-        .map(|suffix| {
-            let start = body_bindings.partition_point(|binding| binding.entity_suffix < suffix);
-            let mut bindings = body_bindings[start..]
+        .map(|suffix| unique_suffix_history(body_bindings, suffix, candidates))
+        .collect::<Option<Vec<&str>>>()?;
+    let &history_id = referenced_histories.first()?;
+    referenced_histories
+        .iter()
+        .all(|&candidate| candidate == history_id)
+        .then_some(history_id)
+}
+
+/// The one candidate history whose BREP blob holds every body node referenced
+/// by a Combine scope.
+fn combine_body_node_history<'h>(
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    body_bindings: &[&crate::records::bodies::DesignBodyBinding],
+    candidates: &[&'h AsmHistory],
+) -> Option<&'h str> {
+    let operation = scope.combine_operation()?;
+    let suffixes = operation
+        .target_body_node
+        .iter()
+        .chain(
+            operation
+                .tools
                 .iter()
-                .take_while(|binding| binding.entity_suffix == suffix);
-            let binding = bindings.next()?;
-            if bindings.next().is_some() {
-                return None;
-            }
-            let mut matching = candidates.iter().filter(|history| {
-                historical_brep_source(&history.id)
-                    .is_some_and(|source| binding.blob_name().strip_prefix("BREP.") == Some(source))
-            });
-            let history = matching.next()?;
-            matching.next().is_none().then_some(history.id.as_str())
-        })
+                .filter_map(|tool| tool.body_node.as_ref()),
+        )
+        .map(|node| u64::from(node.body_entity_suffix))
+        .collect::<Vec<_>>();
+    if suffixes.is_empty() {
+        return None;
+    }
+    let referenced_histories = suffixes
+        .into_iter()
+        .map(|suffix| unique_suffix_history(body_bindings, suffix, candidates))
         .collect::<Option<Vec<&str>>>()?;
     let &history_id = referenced_histories.first()?;
     referenced_histories

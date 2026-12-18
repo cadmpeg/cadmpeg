@@ -249,7 +249,7 @@ fn make_body_binding(
 
 #[test]
 fn default_body_names_are_identified() {
-    use super::super::is_default_body_name;
+    use crate::design::decode::presentation::is_default_body_name;
     assert!(is_default_body_name("Body"));
     assert!(is_default_body_name("Body1"));
     assert!(is_default_body_name("Body2"));

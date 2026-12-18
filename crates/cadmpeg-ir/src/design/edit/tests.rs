@@ -53,6 +53,7 @@ mod dependencies;
 mod held_errors;
 mod product_members;
 mod rollback;
+mod symmetric_span;
 mod tessellations;
 
 fn id<T>(kind: &str, key: u32) -> T
