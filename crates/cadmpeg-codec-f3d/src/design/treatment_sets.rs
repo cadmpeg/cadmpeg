@@ -54,7 +54,12 @@ pub(crate) trait Records<'a> {
 pub(crate) enum Law<'a> {
     Radius(Scalar<'a>),
     Chord(Scalar<'a>),
-    Offsets([Scalar<'a>; 2]),
+    Offsets {
+        /// `EdgeOffset1`, then `EdgeOffset2`.
+        stored: [Scalar<'a>; 2],
+        /// Whether the set exchanges the support faces of the two offsets.
+        reversed: bool,
+    },
     /// The radii at the two ends, and the radius and the position of each
     /// station between them.
     Variable {
@@ -164,9 +169,12 @@ fn set_law<'a>(set: &DesignFilletSet) -> Law<'a> {
         DesignFilletSetLaw::Asymmetric {
             offset_one_owner_record_index,
             offset_two_owner_record_index,
-        } => Law::Offsets(
-            [offset_one_owner_record_index, offset_two_owner_record_index].map(Scalar::Owner),
-        ),
+            reversed,
+        } => Law::Offsets {
+            stored: [offset_one_owner_record_index, offset_two_owner_record_index]
+                .map(Scalar::Owner),
+            reversed,
+        },
         DesignFilletSetLaw::Variable {
             start_radius_owner_record_index,
             end_radius_owner_record_index,
@@ -206,10 +214,13 @@ fn assigned<'a>(
         DesignFilletRadiusLaw::Asymmetric {
             offset_one_parameter_record_index,
             offset_two_parameter_record_index,
-        } => Law::Offsets([
-            owner(*offset_one_parameter_record_index)?,
-            owner(*offset_two_parameter_record_index)?,
-        ]),
+        } => Law::Offsets {
+            stored: [
+                owner(*offset_one_parameter_record_index)?,
+                owner(*offset_two_parameter_record_index)?,
+            ],
+            reversed: false,
+        },
         DesignFilletRadiusLaw::Variable {
             start_radius_parameter_record_index,
             end_radius_parameter_record_index,
@@ -312,7 +323,10 @@ fn by_role<'a>(group: Option<&'a Group>, records: &impl Records<'a>) -> Round<'a
     ) {
         (&[radius], [], [[], []], [[], []]) => Law::Radius(radius),
         ([], &[chord], [[], []], [[], []]) => Law::Chord(chord),
-        ([], [], [&[first], &[second]], [[], []]) => Law::Offsets([first, second]),
+        ([], [], [&[first], &[second]], [[], []]) => Law::Offsets {
+            stored: [first, second],
+            reversed: false,
+        },
         ([], [], [[], []], [&[start], &[end]]) if radii.len() == positions.len() => Law::Variable {
             ends: [start, end],
             middle: radii

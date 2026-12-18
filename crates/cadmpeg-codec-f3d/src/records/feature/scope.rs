@@ -3879,6 +3879,9 @@ impl DesignParameterScope {
                                 second_tail_reference,
                             )
                         })
+                        .chain((kind == "Assemble").then(|| {
+                            crate::records::feature::scope_layout::assemble_short_closing_previous_history_offset(tail)
+                        }).flatten())
                         .collect()
                 };
                 if relatives.is_empty() {

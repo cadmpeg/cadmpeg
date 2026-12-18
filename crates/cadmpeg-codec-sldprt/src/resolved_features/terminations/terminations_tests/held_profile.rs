@@ -94,8 +94,13 @@ fn extrusion_termination_passes_the_held_profile_where_no_end_spec_precedes_it()
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    enrich_history_extrusion_terminations(&ctx, &mut histories, std::slice::from_ref(&lane))
-        .unwrap();
+    enrich_history_extrusion_terminations(
+        &ctx,
+        &mut histories,
+        std::slice::from_ref(&lane),
+        &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+    )
+    .unwrap();
 
     assert_eq!(
         histories[0].features[0].properties.get("EndCondition"),

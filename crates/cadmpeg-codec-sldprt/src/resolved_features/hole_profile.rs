@@ -87,6 +87,22 @@ impl<L, A> HoleProfile<L, A> {
     }
 }
 
+impl<L: Copy, A: Copy> HoleProfile<L, A> {
+    /// The counterbored reading of a straight threaded profile: its larger
+    /// diameter and shorter length are the counterbore's (§2).
+    pub(crate) fn counterbored(self) -> Option<Self> {
+        let (HoleHead::Plain, None, Some((diameter, depth))) = (self.head, self.taper, self.thread)
+        else {
+            return None;
+        };
+        Some(Self {
+            head: HoleHead::Counterbore { diameter, depth },
+            thread: None,
+            ..self
+        })
+    }
+}
+
 impl DrawnHole<'_> {
     /// The sizes alone.
     pub(crate) fn values(self) -> HoleProfile {
@@ -358,4 +374,31 @@ pub(crate) fn drawn_hole<'a>(
 
 pub(crate) fn is_hole_profile_construction(feature: &Feature) -> bool {
     hole_sketch_construction(feature).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HoleHead, HoleProfile, HoleTip};
+
+    #[test]
+    fn a_counterbore_takes_the_larger_diameter_and_the_shorter_length() {
+        let threaded = HoleProfile::<f64, f64> {
+            depth: Some(12.0),
+            tip: Some(HoleTip::Point(2.06)),
+            thread: Some((9.0, 5.7)),
+            ..HoleProfile::plain(5.5)
+        };
+        let counterbored = threaded.counterbored().unwrap();
+        assert_eq!(
+            counterbored.head,
+            HoleHead::Counterbore {
+                diameter: 9.0,
+                depth: 5.7
+            }
+        );
+        assert_eq!(counterbored.thread, None);
+        assert_eq!(counterbored.depth, Some(12.0));
+        assert_eq!(counterbored.diameter, 5.5);
+        assert_eq!(HoleProfile::<f64, f64>::plain(5.5).counterbored(), None);
+    }
 }
