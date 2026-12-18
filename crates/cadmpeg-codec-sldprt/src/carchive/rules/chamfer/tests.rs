@@ -3,6 +3,7 @@
 use super::*;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// The declaration of a class that follows a chamfer.
 const NEXT: &[u8] = b"\xff\xff\x01\x00\x0c\x00moNodeName_c";
@@ -171,4 +172,105 @@ fn a_surface_identity_tail_of_more_edge_references_than_it_lists_is_not_read() {
     bytes.extend_from_slice(&65_u16.to_le_bytes());
     // The lead stays a lead the edge form can follow: the reader is left at the tail's first word.
     assert_eq!(read_tail(&bytes), (false, 0, Vec::new()));
+}
+
+/// The declaration of a `moCompEdge_c` object.
+const EDGE: &[u8] = b"\xff\xff\x01\x00\x0c\x00moCompEdge_c";
+
+/// The lead of a chamfer's edge in `bytes` with the class map `known`: the lead, the zero runs it
+/// records and the assumptions it states.
+fn read_lead(
+    bytes: &[u8],
+    known: HashMap<u32, Arc<str>>,
+) -> (Option<usize>, Vec<usize>, Vec<String>) {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = Reader::new(&ctx, bytes, 0, known, 0, None);
+    let mut runs = Vec::new();
+    let lead = edge_lead(&reader, &mut runs).unwrap();
+    note_edge_zero_runs(&mut reader, 0, &runs);
+    (lead, runs, reader.layout_assumptions)
+}
+
+#[test]
+fn a_chamfered_edge_follows_the_zero_bytes_that_the_record_behind_it_leaves() {
+    for zeros in [1, 4, 44, 54, 64] {
+        let bytes = zeros_then(zeros, EDGE);
+        let (lead, runs, assumptions) = read_lead(&bytes, HashMap::new());
+        assert_eq!((lead, runs), (Some(zeros), vec![zeros]), "{zeros}");
+        let [assumption] = assumptions.as_slice() else {
+            panic!("one assumption at {zeros}: {assumptions:?}");
+        };
+        assert!(
+            assumption.contains(&format!(
+                "before 1 of its chamfered edges, in runs of {zeros} to {zeros}"
+            )),
+            "{assumption}"
+        );
+    }
+}
+
+#[test]
+fn a_chamfered_edge_can_follow_a_class_tag_after_the_zero_bytes() {
+    let bytes = zeros_then(4, &[0x46, 0x82, 0, 0]);
+    let known = HashMap::from([(0x246, Arc::from("moCompEdge_c"))]);
+    assert_eq!(read_lead(&bytes, known).0, Some(4));
+}
+
+#[test]
+fn the_zero_run_assumption_names_every_run_a_chamfer_records() {
+    let arena = DecodeArena::new();
+    let bytes = [0; 8];
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    note_edge_zero_runs(&mut reader, 40, &[54, 58]);
+    let [assumption] = reader.layout_assumptions.as_slice() else {
+        panic!("one assumption: {:?}", reader.layout_assumptions);
+    };
+    assert!(
+        assumption.starts_with("chamfer at 40: assume the zero bytes before 2 of its chamfered edges, in runs of 54 to 58 bytes"),
+        "{assumption}"
+    );
+}
+
+#[test]
+fn a_class_tag_of_no_chamfered_edge_after_a_zero_run_is_no_lead() {
+    let bytes = zeros_then(4, NEXT);
+    assert_eq!(
+        read_lead(&bytes, HashMap::new()),
+        (None, Vec::new(), Vec::new())
+    );
+}
+
+#[test]
+fn a_zero_run_of_more_than_64_bytes_is_no_lead() {
+    let bytes = zeros_then(65, EDGE);
+    assert_eq!(
+        read_lead(&bytes, HashMap::new()),
+        (None, Vec::new(), Vec::new())
+    );
+}
+
+#[test]
+fn a_stated_lead_stands_before_the_zero_run_form() {
+    // Form 1: `00 00`, a flag byte, `0a 01` and the edge.
+    let bytes = [&[0, 0, 0, 0x0a, 0x01][..], EDGE].concat();
+    assert_eq!(
+        read_lead(&bytes, HashMap::new()),
+        (Some(5), Vec::new(), Vec::new())
+    );
+    // No zero run and the edge at the read position.
+    assert_eq!(
+        read_lead(EDGE, HashMap::new()),
+        (Some(0), Vec::new(), Vec::new())
+    );
+}
+
+#[test]
+fn a_zero_run_that_ends_at_no_edge_is_no_lead() {
+    assert_eq!(
+        read_lead(&[0; 54], HashMap::new()),
+        (None, Vec::new(), Vec::new())
+    );
 }
