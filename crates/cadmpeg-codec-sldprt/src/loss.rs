@@ -962,16 +962,18 @@ pub(crate) enum SldprtLossCode {
     DesignSketchRelationSinglePoint,
     /// Sketch records that state a helper (a text's record, a line, arc or
     /// circle record of selector 1, 5 or 13, a point record of type 2, 6, 8
-    /// or 19, or a point record of selector 0 and point type 0), and the
-    /// points the decoder derived on such records, that the design leaves out
-    /// with the value they state. Such a record leaves where no profile loop
-    /// uses it, no feature or name names it, and every relation that names it
-    /// has no value and names only records that leave. A helper point record
-    /// whose place a curve that stays states as its start, end or center is no
-    /// such loss: that curve states the place. A point of type 6 or 8 stays
-    /// where an operation that keeps the type picks its whole sketch, and a
-    /// helper curve where a rib, a sweep, a sheet metal flange or an operation
-    /// with a thin-wall or sheet result does.
+    /// or 19, or a point record of selector 0 and point type 0) that the
+    /// design leaves out with the value they state. Such a record leaves
+    /// where no profile loop uses it, no feature or name names it, and every
+    /// relation that names it has no value and names only records that leave.
+    /// A point record whose place a curve that stays states as its start, end
+    /// or center is no such loss, and neither is one whose place a point
+    /// entity of the sketch states: that curve or that point states the
+    /// place. Nor is a point the decoder built on such a record, which the
+    /// source states no record of. A point of type 6 or 8 stays where an
+    /// operation that keeps the type picks its whole sketch, and a helper
+    /// curve where a rib, a sweep, a sheet metal flange or an operation with a
+    /// thin-wall or sheet result does.
     DesignSketchHelperLeftOut,
     /// A helper point record that stays a point of its sketch, which holds no
     /// separate sketch point for such a record: a relation with a value or
@@ -988,7 +990,11 @@ pub(crate) enum SldprtLossCode {
     /// relations that name the built line name the line record.
     DesignSketchBuiltLineFolded,
     /// Sketch relations with no typed relation of their operands and value:
-    /// they state their native kind.
+    /// the design states their native form, which keeps the type code or the
+    /// dimension class, the flag, each operand's class tag, slot and record,
+    /// and the stored value, and loses the typed relation. Open item EV-256
+    /// states what settles the type table, and open item EV-258 what makes an
+    /// operand resolve to no entity of its sketch.
     DesignSketchRelationNative,
     /// Sketch entities with no planar curve, stated by their native kind
     /// with no solved curve.
