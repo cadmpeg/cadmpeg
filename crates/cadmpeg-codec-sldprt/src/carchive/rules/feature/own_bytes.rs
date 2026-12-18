@@ -17,10 +17,8 @@ const FOLDER_OWN_WORD_VERSION: u32 = 11000;
 /// file declares; below it that object is a `moCompEdge_c` edge (§2.3).
 const THREAD_FRAME_ANY_CLASS_VERSION: u32 = 11000;
 
-/// The longest own-bytes record a folder class writes between the end of the save version's tail
-/// and the object after it (§2.3): the folder's u32 `0`, twelve zero bytes and a u32 `0` of a body
-/// folder are the longest, at twenty bytes.
-const FOLDER_RECORD_MAX: usize = 20;
+/// The first `swVersion` whose material folder writes a u32 after its `CString` (§2.3).
+const MATERIAL_FOLDER_WORD_VERSION: u32 = 8000;
 
 /// Whether the bytes after a feature block confirm that its tail ends at `at`: the class's own
 /// bytes stand there and the object after them opens (§2.3).
@@ -40,10 +38,7 @@ pub(super) fn own_tail_spans_save_end(
     let Some(start) = kind.checked_add(end) else {
         return false;
     };
-    let Some(gap) = at
-        .checked_sub(start)
-        .filter(|gap| (1..=FOLDER_RECORD_MAX).contains(gap))
-    else {
+    let Some(gap) = at.checked_sub(start).filter(|&gap| gap > 0) else {
         return false;
     };
     folder_record(reader, class, start) == Some(gap) && objat(reader, at)
@@ -90,7 +85,11 @@ fn folder_record(reader: &Reader<'_>, class: &str, at: usize) -> Option<usize> {
         | "moCommentsFolder_c"
         | "moEqnFolder_c"
         | "moSensorFolder_c"
-        | "moNotesAreaFtrFolder_c" => folder_word_record(reader, at),
+        | "moNotesAreaFtrFolder_c"
+        | "moConfigTableFolder_c"
+        | "moRefAxisFtrFolder_c"
+        | "moMateReferenceGroupFolder_c"
+        | "moFoldUpDownSketchFolder_c" => folder_word_record(reader, at),
         "moSelectionSetFolder_c" => selection_set_folder_record(reader, at),
         "moSolidBodyFolder_c"
         | "moSurfaceBodyFolder_c"
@@ -201,15 +200,15 @@ fn selection_set_folder_record(reader: &Reader<'_>, at: usize) -> Option<usize> 
 
 /// The own-bytes record of a material folder at `at`: the folder's u32 `0` from
 /// [`FOLDER_OWN_WORD_VERSION`], a `CString`, a u32 and the object that follows (§2.3). A file
-/// below `swVersion` 8000 writes no u32, so the object follows the `CString`.
+/// below [`MATERIAL_FOLDER_WORD_VERSION`] writes no u32, so the object follows the `CString`.
 fn material_folder_record(reader: &Reader<'_>, at: usize) -> Option<usize> {
     let own = after_folder_own_word(reader, at)?;
     let length = cstring_at(reader, own)?;
     let after = own + length;
-    let tail = if objat(reader, after) {
-        0
-    } else if reader.pu32(after).is_ok() && objat(reader, after + 4) {
+    let tail = if reader.pu32(after).is_ok() && objat(reader, after + 4) {
         4
+    } else if ver_or(reader, u32::MAX) < MATERIAL_FOLDER_WORD_VERSION && objat(reader, after) {
+        0
     } else {
         return None;
     };
