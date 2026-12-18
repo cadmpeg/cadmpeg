@@ -290,40 +290,81 @@ const CUT_PROPERTY_LEADING_STRINGS: usize = 3;
 /// The u32 words a cut-list property writes after its value.
 const CUT_PROPERTY_TRAILING_WORDS: usize = 3;
 
-/// Reads the lead and the property list of a cut-list item that holds a property list and leaves the reader at the
-/// item's component. The lead is as [`cut_item_lead`] reads it; zero bytes follow, then a u32 property count and,
-/// for each property, three `CString` values (name, type name, expression), an eight-byte word, a `CString` value
-/// and three u32 words. `false` when the bytes are not such a lead. A component that does not follow the list is
-/// refused.
-fn cut_item_properties(r: &mut Reader<'_>) -> Res<bool> {
+/// The part of a cut-list item's lead that stands before its property list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CutItemLead {
+    /// The whole lead: a u32 count *n*, *n* u32 identifiers and three u32 words, all before u32 `1`.
+    Counted,
+    /// The last word of the lead alone: u32 `1`.
+    LastWord,
+    /// The bytes are no cut-list item's lead and property list.
+    Absent,
+}
+
+/// Reads the lead and the property list of a cut-list item and leaves the reader at the item's
+/// component. For each property the list writes three `CString` values (name, type name,
+/// expression), an eight-byte word, a `CString` value and three u32 words. [`CutItemLead::Absent`]
+/// where the bytes are not such a lead or no component follows its last property.
+fn cut_item_properties(r: &mut Reader<'_>) -> Res<CutItemLead> {
+    let start = r.p;
+    for (short, form) in [(false, CutItemLead::Counted), (true, CutItemLead::LastWord)] {
+        r.p = start;
+        let Some((words, properties)) = cut_item_property_count(r, short)? else {
+            continue;
+        };
+        if cut_item_property_values(r, words, properties)? {
+            return Ok(form);
+        }
+    }
+    r.p = start;
+    Ok(CutItemLead::Absent)
+}
+
+/// The offset of the u32 property count of a cut-list item that stands at the reader's position,
+/// with the count it states. Without `short`, the whole lead stands before the count; with it, only
+/// the lead's u32 `1`.
+fn cut_item_property_count(r: &Reader<'_>, short: bool) -> Res<Option<(usize, u32)>> {
     let mut at = r.p;
-    while at < r.len() && r.byte(at)? == 0 {
-        at += 1;
+    if short {
+        if at + U32_LEN > r.len() || r.pu32(at)? != 1 {
+            return Ok(None);
+        }
+        at += U32_LEN;
+    } else {
+        while at < r.len() && r.byte(at)? == 0 {
+            at += 1;
+        }
+        if at + U32_LEN > r.len() {
+            return Ok(None);
+        }
+        let count = r.pu32(at)?;
+        if count == 0 || count > MAX_CUT_ITEM_IDS {
+            return Ok(None);
+        }
+        let count = usize::try_from(count).map_err(|_| bad("cut list item count exceeds usize"))?;
+        let one = at + U32_LEN + count * U32_LEN + CUT_ITEM_TRIPLE_LEN;
+        if one + U32_LEN > r.len() || r.pu32(one)? != 1 {
+            return Ok(None);
+        }
+        at = one + U32_LEN;
     }
-    if at + U32_LEN > r.len() {
-        return Ok(false);
-    }
-    let count = r.pu32(at)?;
-    if count == 0 || count > MAX_CUT_ITEM_IDS {
-        return Ok(false);
-    }
-    let count = usize::try_from(count).map_err(|_| bad("cut list item count exceeds usize"))?;
-    let one = at + U32_LEN + count * U32_LEN + CUT_ITEM_TRIPLE_LEN;
-    if one + U32_LEN > r.len() || r.pu32(one)? != 1 {
-        return Ok(false);
-    }
-    let zeros_from = one + U32_LEN;
-    let mut words = zeros_from;
-    while words < zeros_from + MAX_CUT_ITEM_LEAD_ZEROS && words < r.len() && r.byte(words)? == 0 {
+    let mut words = at;
+    while words < at + MAX_CUT_ITEM_LEAD_ZEROS && words < r.len() && r.byte(words)? == 0 {
         words += 1;
     }
     if words + U32_LEN + FFFEFF.len() > r.len() {
-        return Ok(false);
+        return Ok(None);
     }
     let properties = r.pu32(words)?;
     if properties == 0 || properties > MAX_CUT_ITEM_PROPERTIES || !r.eq(words + U32_LEN, &FFFEFF) {
-        return Ok(false);
+        return Ok(None);
     }
+    Ok(Some((words, properties)))
+}
+
+/// Reads `properties` properties of a cut-list item from the offset `words` of its count, and
+/// reports whether the item's component follows them.
+fn cut_item_property_values(r: &mut Reader<'_>, words: usize, properties: u32) -> Res<bool> {
     r.p = words + U32_LEN;
     for _ in 0..properties {
         for _ in 0..CUT_PROPERTY_LEADING_STRINGS {
@@ -335,10 +376,7 @@ fn cut_item_properties(r: &mut Reader<'_>) -> Res<bool> {
             r.u32()?;
         }
     }
-    if !isclass(r, r.p, &["moCompFeature_c", "moCompSolidBody_c"])? {
-        return Err(bad("cut list item component"));
-    }
-    Ok(true)
+    isclass(r, r.p, &["moCompFeature_c", "moCompSolidBody_c"])
 }
 
 /// Whether a group of a sheet-metal feature that a display object ends is left out: no display object lies within
@@ -6637,8 +6675,26 @@ pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
             }
         }
         let Some(k) = k else {
-            if items.len() > 64 || !cut_item_properties(r)? {
+            if items.len() > CUT_LIST_ITEMS {
                 return Err(bad("cut list item"));
+            }
+            let at = r.p;
+            match cut_item_properties(r)? {
+                CutItemLead::Counted => {}
+                CutItemLead::LastWord => r.layout_assumptions.push(format!(
+                    "cut list item at {at}: assume the item's lead writes u32 1 and its zero \
+                     bytes alone before its property count"
+                )),
+                CutItemLead::Absent => {
+                    if !cut_list_tail_of_count(r) {
+                        return Err(bad("cut list item"));
+                    }
+                    r.layout_assumptions.push(format!(
+                        "cut list folder tail at {at}: assume the u32 at offset 8 counts the \
+                         folder's entries"
+                    ));
+                    break;
+                }
             }
             items.push(r.ptr(None)?);
             continue;
@@ -6665,12 +6721,11 @@ pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// Whether the bytes at the reader's position are a cut-list folder's tail:
+/// Whether the bytes at the reader's position are the fixed part of a cut-list folder's tail:
 /// u32 `1`, i32 `-1`, a u32 word, 23 zero bytes, u32 `0` or `1` and u32 `1`.
-/// The word is `2` or `3`, or a body count when the next object follows the tail.
-fn at_cut_list_tail(r: &Reader<'_>) -> bool {
+fn cut_list_tail_fixed(r: &Reader<'_>) -> bool {
     let at = |offset| r.p + offset;
-    let fixed = r.eq(at(cut_tail::ONE), &cut_tail::ONE_VALUE.to_le_bytes())
+    r.eq(at(cut_tail::ONE), &cut_tail::ONE_VALUE.to_le_bytes())
         && r.eq(
             at(cut_tail::MINUS_ONE),
             &cut_tail::MINUS_ONE_VALUE.to_le_bytes(),
@@ -6680,13 +6735,26 @@ fn at_cut_list_tail(r: &Reader<'_>) -> bool {
         && r.eq(
             at(cut_tail::ONE_LAST),
             &cut_tail::ONE_LAST_VALUE.to_le_bytes(),
-        );
-    fixed
-        && match r.pu32(at(cut_tail::WORD)) {
+        )
+}
+
+/// Whether the bytes at the reader's position are a cut-list folder's tail: the fixed part, and a
+/// word of `2` or `3`, or a body count when the next object follows the tail.
+fn at_cut_list_tail(r: &Reader<'_>) -> bool {
+    cut_list_tail_fixed(r)
+        && match r.pu32(r.p + cut_tail::WORD) {
             Ok(2 | 3) => true,
-            Ok(count) => count <= CUT_LIST_IDS && objat(r, at(cut_tail::LEN)),
+            Ok(count) => count <= CUT_LIST_IDS && objat(r, r.p + cut_tail::LEN),
             Err(_) => false,
         }
+}
+
+/// Whether the bytes at the reader's position are a cut-list folder's tail whose word counts the
+/// folder's entries, no object following the tail.
+fn cut_list_tail_of_count(r: &Reader<'_>) -> bool {
+    cut_list_tail_fixed(r)
+        && r.pu32(r.p + cut_tail::WORD)
+            .is_ok_and(|word| word <= CUT_LIST_IDS)
 }
 
 /// `moCutListSortOptions_c`: a u32, a u16, an object pointer to a folder and
