@@ -630,10 +630,11 @@ fn a_planar_path_arc_on_the_geometry_locus_charges_nothing() {
 
 /// `docs/formats/sldprt.md` §2.3: the indices of a line record on locus
 /// `05 00 01 00` are point-record positions in a spatial sketch as in a planar
-/// one, so a spatial path that reads one so charges nothing. The word at +68
-/// is not `1`, so the line is not the object-index line that §2 reads.
+/// one, and no stored result tests that basis in a spatial sketch, so the path
+/// charges that reading. The word at +68 is not `1`, so the line is not the
+/// object-index line that §2 reads.
 #[test]
-fn a_spatial_path_line_on_the_geometry_locus_charges_nothing() {
+fn a_spatial_path_line_on_the_geometry_locus_charges_its_point_basis() {
     let mut input = input(true, false);
     set(
         &mut input,
@@ -644,6 +645,10 @@ fn a_spatial_path_line_on_the_geometry_locus_charges_nothing() {
     set(&mut input, 0, 68, &0u32.to_le_bytes());
     let losses = apply(&mut input);
     assert_eq!(input.spatial_entities.len(), 2);
+    assert!(charged(
+        &losses,
+        SldprtLossCode::FeatureSweepPathPointBasisAssumed
+    ));
     for code in [
         SldprtLossCode::FeatureSweepPathRetained,
         SldprtLossCode::FeatureSweepPathRosterAssumed,
