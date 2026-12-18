@@ -12,34 +12,27 @@ pub(super) struct Declared<'a> {
     pub(super) body: &'a [u8],
 }
 
-/// The lengths of the class names a declaration states.
-const NAME_LENGTHS: std::ops::RangeInclusive<usize> = 2..=64;
-
-/// The highest schema a declaration states. A class schema is below it in
-/// every save, so a mask word pair that a record body holds is no declaration.
-const SCHEMA_LIMIT: u16 = 0x100;
-
 /// The class a declaration at `at` states: its schema and its name.
 ///
-/// A class name holds letters, digits, and underscores, so a word pair inside a
-/// record body that a text run follows is no declaration.
+/// A mask word pair is the tag word and the schema word both `0xffff`, so a
+/// record body that holds one holds no declaration. A class name holds one or
+/// more letters, digits, and underscores, so a word pair inside a record body
+/// that a text run follows is no declaration either.
 fn declaration_at(bytes: &[u8], at: usize) -> Option<(u16, &str)> {
     if View::u16_le_at(bytes, at + declaration::TAG)? != u16::MAX {
         return None;
     }
     let schema = View::u16_le_at(bytes, at + declaration::SCHEMA)?;
-    if schema >= SCHEMA_LIMIT {
+    if schema == u16::MAX {
         return None;
     }
     let name_length = usize::from(View::u16_le_at(bytes, at + declaration::NAME_LENGTH)?);
-    if !NAME_LENGTHS.contains(&name_length) {
-        return None;
-    }
     let start = at + declaration::LEN;
     let name = bytes.get(start..start.checked_add(name_length)?)?;
-    if !name
-        .iter()
-        .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+    if name.is_empty()
+        || !name
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
     {
         return None;
     }
@@ -553,10 +546,20 @@ mod tests {
     }
 
     #[test]
-    fn a_name_shorter_than_two_bytes_is_no_class_declaration() {
-        let mut bytes = vec![0xff, 0xff, 0x00, 0x00, 0x01, 0x00, b'M'];
-        bytes.extend([0x11_u8; 4]);
-        assert!(Declarations::of(&bytes).declared("M").is_none());
+    fn a_class_declaration_reads_at_any_schema_word_and_name_length() {
+        for (name, schema) in [
+            ("M", 0_u16),
+            ("MWPost", 1),
+            ("MWPost", 0x100),
+            ("MWPost", 0x1234),
+        ] {
+            let bytes = declaration(name, schema, &[0x11; 4]);
+            let record = Declarations::of(&bytes)
+                .declared(name)
+                .unwrap_or_else(|| panic!("{name} schema {schema} reads"));
+            assert_eq!(record.schema, schema);
+            assert_eq!(record.body, [0x11_u8; 4].as_slice());
+        }
     }
 
     #[test]
@@ -565,5 +568,17 @@ mod tests {
         bytes.extend(b"Label");
         bytes.extend([0x11_u8; 4]);
         assert!(Declarations::of(&bytes).declared("Label").is_none());
+    }
+
+    #[test]
+    fn a_mask_word_pair_does_not_bound_the_record_above_it() {
+        let mut body = vec![0x11_u8; 4];
+        body.extend([0xff, 0xff, 0xff, 0xff]);
+        body.extend([0x22_u8; 4]);
+        let bytes = declaration("MWPost", 5, &body);
+        let record = Declarations::of(&bytes)
+            .declared("MWPost")
+            .expect("the declaration reads");
+        assert_eq!(record.body, body.as_slice());
     }
 }

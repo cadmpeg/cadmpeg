@@ -1886,7 +1886,10 @@ fn approximate_trimmed_surface_owner(
 /// A table is a cache of one support. A rebuild that moved the boundary of the
 /// face it belongs to leaves the cache outside that boundary, so a candidate
 /// that alone carries every position keeps it and the relation decides only
-/// among candidates the same support cannot separate (spec §8).
+/// among candidates the same support cannot separate (spec §8). The relation
+/// compares every distance with the display quantization tolerance: a stored
+/// face tolerance states how far the surface of the face may lie from a table
+/// position, and it extends no boundary.
 fn narrow_by_boundary(
     mesh: &MeshSamples,
     candidates: &[SurfaceCandidate<'_>],
@@ -1902,11 +1905,9 @@ fn narrow_by_boundary(
         .copied()
         .filter(|index| {
             let candidate = &candidates[*index];
-            let tolerance = candidate.tolerance.max(quantization_tolerance);
-            candidate
-                .trim
-                .as_ref()
-                .is_none_or(|trim| trim.contains_mesh(mesh, candidate.inverse, tolerance, work))
+            candidate.trim.as_ref().is_none_or(|trim| {
+                trim.contains_mesh(mesh, candidate.inverse, quantization_tolerance, work)
+            })
         })
         .collect()
 }

@@ -9977,7 +9977,7 @@ anchor = "A box form can instead write eleven f64 values and then a zero byte be
 size = 89
 endianness = "little"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
-note = "The bytes a box-form plane writes after the f64 `1` of its frame. No field of the plane states how many values follow, so a decoder that reads the record asserts the count."
+note = "The bytes a box-form plane writes after the f64 `1` of its frame. No field of the plane states how many values follow, so a decoder that reads the record asserts the count and reports `feature.archive-layout-assumed`."
 
 [[record.field]]
 name = "values"
@@ -21579,28 +21579,28 @@ name = "zeros_lead"
 offset = 0
 type = "bytes[4]"
 source = "spec"
-anchor = "an f64, four zero bytes, a little-endian u32 flag"
+anchor = "four zero bytes"
 
 [[record.field]]
 name = "first_flag"
 offset = 4
 type = "u32"
 source = "spec"
-anchor = "a little-endian u32 flag that is `0` or `1` (open item EV-150), 40 zero bytes"
+anchor = "a little-endian u32 flag that is `0` or `1` (open item EV-150)"
 
 [[record.field]]
 name = "zeros"
 offset = 8
 type = "bytes[40]"
 source = "spec"
-anchor = "40 zero bytes, a little-endian u32 that is `0` or `1`"
+anchor = "40 zero bytes"
 
 [[record.field]]
 name = "flag"
 offset = 48
 type = "u32"
 source = "spec"
-anchor = "a little-endian u32 that is `0` or `1` (open item EV-150), a `CString`"
+anchor = "a little-endian u32 that is `0` or `1` (open item EV-150)"
 
 [[record]]
 name = "extrusion_drafted_second_slot_tail"
