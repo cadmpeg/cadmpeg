@@ -56,6 +56,48 @@ fn flagged_pattern_list_at(r: &Reader<'_>, q: usize) -> bool {
         && (objat(r, at + 1) || (r.zeros(at + 1, 2) && objat(r, at + 3)))
 }
 
+/// The most bytes between a pattern's third `suObList` and the first object of
+/// the pattern's own fields.
+const PATTERN_FIELDS_REACH: usize = 512;
+
+/// The first `swVersion` whose feature pattern writes a fourth `suObList` and
+/// the fixed block that precedes it.
+const PATTERN_FOURTH_LIST_VERSION: u32 = 10000;
+
+/// Whether an object stands at `q` that opens a pattern's own fields: a display
+/// object, or the plane of a mirror pattern.
+fn pattern_field_object_at(r: &Reader<'_>, q: usize, class: &str) -> Res<bool> {
+    if isclass(r, q, DISPLAY)? {
+        return Ok(true);
+    }
+    Ok(class == "moMirrorPattern_c" && isclass(r, q, &["moCompRefPlane_c", "moCompFace_c"])?)
+}
+
+/// Where a pattern's own fields open, behind a third `suObList` that no fourth
+/// list and no fixed block follow: the first display object, or the first plane
+/// of a mirror pattern. `None` where the stream is of a version whose pattern
+/// writes a fourth list, where another object stands before the first of those,
+/// or where none stands within reach.
+pub(super) fn pattern_field_start(r: &Reader<'_>, class: &str) -> Res<Option<usize>> {
+    if r.ver.is_some_and(|ver| ver >= PATTERN_FOURTH_LIST_VERSION) {
+        return Ok(None);
+    }
+    let from = r.p;
+    let to = from
+        .checked_add(PATTERN_FIELDS_REACH)
+        .ok_or_else(|| bad("pattern fields reach"))?
+        .min(r.len());
+    for q in from..to {
+        if pattern_field_object_at(r, q, class)? {
+            return Ok(Some(q));
+        }
+        if objat(r, q) {
+            return Ok(None);
+        }
+    }
+    Ok(None)
+}
+
 /// The bytes of a linear pattern's single-flag block: u32 `1` and twelve
 /// zero bytes before the next object.
 const LPATTERN_SHORT_FLAGS: usize = 16;
@@ -405,6 +447,16 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     {
         later = true;
         reader.skip(length);
+    } else if let Some(at) = pattern_field_start(reader, class)? {
+        // No fourth list and no fixed block stand behind the third list: the
+        // pattern's own fields open at the first object behind that list.
+        reader.p = at;
+        reader.layout_assumptions.push(
+            "feature pattern: assume the pattern's own fields stand behind the first object \
+             that follows its third list, which no fourth list and no fixed block follow"
+                .to_owned(),
+        );
+        return pattern_fields(reader, class, count, later, body_ids.as_deref());
     } else {
         let block = if class == "moCirPattern_c" { 228 } else { 192 };
         let short = (reader.p..reader.p + block)
@@ -414,6 +466,14 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         reader.p = short.or(flagged).unwrap_or(reader.p + block);
     }
     reader.ptr(Some(&["suObList"]))?;
+    pattern_list_end(reader, class)?;
+    pattern_fields(reader, class, count, later, body_ids.as_deref())
+}
+
+/// The zero bytes behind a pattern's fourth `suObList`: eleven zero bytes, or
+/// the flag byte `1` after them, or the four zero bytes that a display object
+/// follows.
+fn pattern_list_end(reader: &mut Reader<'_>, class: &str) -> Res<()> {
     if reader.zeros(reader.p, PATTERN_FLAG_ZEROS)
         && reader.byte(reader.p + PATTERN_FLAG_ZEROS)? == 1
     {
@@ -435,6 +495,19 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         };
         reader.expect_zeros(run, "pattern zero run")?;
     }
+    Ok(())
+}
+
+/// The fields a pattern writes behind its lists: the display objects, the
+/// reverse flags and direction references of a linear pattern, the axis and
+/// instance block of a circular pattern, or the plane of a mirror pattern.
+fn pattern_fields(
+    reader: &mut Reader<'_>,
+    class: &str,
+    count: V,
+    later: bool,
+    body_ids: Option<&[V]>,
+) -> Res<V> {
     display_objects(reader)?;
     if class == "moLPattern_c" {
         let flags = linear_pattern_reverse(reader)?;
@@ -525,7 +598,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
                 display_objects(reader)?;
             }
         }
-        if let Some(ids) = body_ids.as_deref() {
+        if let Some(ids) = body_ids {
             if let Some(end) = pattern_body_end(reader, ids)? {
                 reader.note_pattern_body_end(end);
                 return Ok(count);
