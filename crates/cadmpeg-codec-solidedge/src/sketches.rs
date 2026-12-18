@@ -591,6 +591,7 @@ pub(crate) fn project(
                     resolved: Some(profile.frame),
                     ..construction::empty()
                 })),
+                origin: None,
                 solve: SketchSolve {
                     state: None,
                     status: EvaluationStatus::Current,

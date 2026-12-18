@@ -443,6 +443,7 @@ impl Walk<'_, '_> {
             // The owning feature has the name.
             name: None,
             plane: SketchPlane::Placed(Box::new(placed)),
+            origin: None,
             solve: SketchSolve {
                 state: None,
                 status: EvaluationStatus::Current,

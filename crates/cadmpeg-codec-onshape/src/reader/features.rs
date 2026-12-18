@@ -217,7 +217,11 @@ fn decode_profile(feature: &Value, key: &str, inputs: &topology::Inputs<'_>) -> 
         {
             return Err("filtered inner sketch regions are not supported yet".into());
         }
-        return Ok(super::regions::filtered_profile(&sketch, inputs)?);
+        let stored = query
+            .get("deterministicIds")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        return Ok(super::regions::filtered_profile(&sketch, stored, inputs)?);
     }
     Ok(Profile::Sketch(sketch))
 }
@@ -1406,7 +1410,9 @@ fn hole(
         };
         if (tip - std::f64::consts::PI).abs() < DRILL_TIP_ANGLE_TOLERANCE {
         } else if tip > 0.0 && tip < std::f64::consts::PI {
-            required_boolean(feature, "depthToTip")?;
+            if !tip_angle_omitted(feature) {
+                required_boolean(feature, "depthToTip")?;
+            }
         } else {
             return Err("this drill point angle is not supported yet".into());
         }
@@ -1513,15 +1519,11 @@ fn specification(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or("the hole standard is missing")?;
-    let hand = text(standard, "hand")?;
-    if !matches!(hand, "left" | "right") {
+    if standard.get("hand").is_some() && !matches!(text(standard, "hand")?, "left" | "right") {
         return Err("thread hand is unresolved".into());
     }
     super::boolean_field(standard, "modeled")?;
     super::boolean_field(standard, "cosmetic")?;
-    if standard.get("modeled").is_none() || standard.get("cosmetic").is_none() {
-        return Err("hole standard modeled and cosmetic facts are unresolved".into());
-    }
     if tapped {
         thread(feature, standard, history, report)?;
     }
@@ -1534,7 +1536,7 @@ fn thread(
     history: &History,
     report: &mut Report,
 ) -> Reading<()> {
-    if !enabled(feature, "isTappedThrough")? {
+    if !enabled(feature, "isTappedThrough")? && parameter(feature, "tappedDepth").is_ok() {
         length(feature, "tappedDepth", history)?;
     }
     if let Some(source_pitch) = standard.get("pitch") {
@@ -1556,11 +1558,29 @@ fn thread(
     Ok(())
 }
 
+/// Whether a hole record states no drill-point row at all: the reader takes
+/// the 118 degree Onshape default drill point, measured to the shoulder.
+pub(super) fn tip_angle_omitted(feature: &Value) -> bool {
+    let stated = |key| {
+        rows(feature, "parameters").is_ok_and(|rows| {
+            rows.iter()
+                .any(|row| row.get("parameterId").and_then(Value::as_str) == Some(key))
+        })
+    };
+    !["tipAngleStyle", "tipAngle", "tipAngleV2"]
+        .into_iter()
+        .any(stated)
+}
+
+/// The drill-point angle of a blind hole that states no tip row.
+pub(super) const DEFAULT_DRILL_POINT_DEGREES: f64 = 118.0;
+
 pub(super) fn tip_angle_preset(feature: &Value) -> Option<f64> {
     let degrees: f64 = match value(feature, "tipAngleStyle") {
         Some("FLAT") => 180.0,
         Some("DEGREE118") => 118.0,
         Some("DEGREE135") => 135.0,
+        None if tip_angle_omitted(feature) => DEFAULT_DRILL_POINT_DEGREES,
         _ => return None,
     };
     Some(degrees.to_radians())
