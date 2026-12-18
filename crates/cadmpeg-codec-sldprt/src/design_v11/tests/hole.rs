@@ -723,7 +723,7 @@ fn a_cosmetic_thread_that_names_no_hole_leaves_its_standard_unread() {
         |_| Vec::new(),
         |feature, _, typed| {
             let message = unread(feature, typed);
-            assert!(message.contains("the pitch and the hand of a thread"));
+            assert!(message.contains("the standard, the pitch and the hand of a thread"));
             let FeatureOperation::Thread(thread) = &feature.definition.operation else {
                 panic!("expected thread")
             };

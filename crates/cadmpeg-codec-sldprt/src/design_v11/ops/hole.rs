@@ -1170,11 +1170,12 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     let hole = producing_hole(context, &faces);
     let standard = hole.and_then(|hole| reader.hole_data_of(hole).designation.value());
     let pitch = hole.and_then(|hole| other_length(&mut reader, hole, "ThreadPitch"));
-    if pitch.is_none() {
-        reader.unread("the pitch and the hand of a thread");
-    } else {
-        reader.unread("the hand of a thread");
-    }
+    reader.unread(match (standard.is_some(), pitch.is_some()) {
+        (false, false) => "the standard, the pitch and the hand of a thread",
+        (false, true) => "the standard and the hand of a thread",
+        (true, false) => "the pitch and the hand of a thread",
+        (true, true) => "the hand of a thread",
+    });
     let one = faces.first().filter(|first| {
         faces.iter().all(|face| {
             face.hops == first.hops
