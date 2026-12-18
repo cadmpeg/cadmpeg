@@ -2,6 +2,19 @@
 
 use super::*;
 
+use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
+use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
+use cadmpeg_ir::geometry::{
+    Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+    SurfaceGeometry,
+};
+use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM;
+
 /// An intersection chart curve with the stored fit tolerance `tolerance`.
 fn chart(tolerance: Option<f64>) -> ApproximationEvent {
     ApproximationEvent::Intersection(tolerance)
@@ -91,21 +104,22 @@ fn a_chart_seam_crossing_charges_the_seam_crossing_assumption() {
     );
 }
 
-use cadmpeg_ir::math::Point3;
+fn chart_line() -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
+    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+    NurbsCurve::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        NurbsPoles3::Polynomial {
+            points: vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+        },
+        false,
+    )
+    .unwrap()
+}
 
 fn test_curve() -> cadmpeg_ir::geometry::CurveGeometry {
-    use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
-    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-        NurbsCurve::new(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial {
-                points: vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-            },
-            false,
-        )
-        .unwrap(),
-    ))
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart_line()))
 }
 
 #[test]
@@ -280,61 +294,53 @@ fn boundary_pcurves_report_fit_tolerance_beyond_chart_and_linear_resolution() {
     );
 }
 
-#[test]
-fn an_intersection_support_pcurve_measures_its_departure_from_the_chart() {
-    use cadmpeg_ir::document::Topology;
-    use cadmpeg_ir::geometry::analytic::PlaneSurface;
-    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-    use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
-    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
-    use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
-    use cadmpeg_ir::geometry::{
-        Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
-        SurfaceGeometry,
-    };
-    use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, SurfaceId};
-    use cadmpeg_ir::math::{Point2, Point3, Vector3};
-    use cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM;
+/// The two plane supports at `z = 0` that a measured model carries, in the
+/// order of the model's surface arena.
+const PLANE_SUPPORTS: [&str; 2] = ["sldprt:brep:surf#1", "sldprt:brep:surf#2"];
 
+/// A support surface that a measured model gains when a test needs one with no
+/// solved carrier.
+const UNSOLVED_SUPPORT: &str = "sldprt:brep:surf#unsolved";
+
+/// A model with two plane supports at `z = 0` and one charted intersection
+/// curve over the solved interval `[0, 1]`.
+///
+/// The curve's two support sides are `sides`, and its construction states the
+/// fit tolerance `tolerance`, or none.
+fn measured_model(
+    chart: cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    sides: [(Option<SurfaceId>, Option<SupportPcurve>); 2],
+    tolerance: Option<f64>,
+) -> Topology {
     let mut model = Topology::default();
-    let surface_id = SurfaceId::mint("sldprt:brep:surf#1").unwrap();
+    for id in PLANE_SUPPORTS {
+        model.surfaces.push(Surface {
+            id: SurfaceId::mint(id).unwrap(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+            )),
+            source_object: None,
+        });
+    }
     let procedural_id = ProceduralCurveId::mint("sldprt:brep:proc#1").unwrap();
-    let curve_id = CurveId::mint("sldprt:brep:crv#1").unwrap();
-    model.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
-    });
-    let lane = PcurveNurbs::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point2::new(0.0, 0.5), Point2::new(1.0, 0.5)],
-        None,
-        false,
-    )
-    .unwrap();
+    let [first, second] = sides;
     model.procedural_curves.push(ProceduralCurve::new(
         procedural_id.clone(),
         ProceduralCurveDefinition::Intersection {
             context: IntcurveSupportContext::try_new(
                 [
                     IntcurveSupportSide {
-                        surface: Some(surface_id),
-                        pcurve: Some(SupportPcurve::new(
-                            PcurveGeometry::Nurbs { nurbs: lane },
-                            None,
-                        )),
+                        surface: first.0,
+                        pcurve: first.1,
                     },
                     IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
+                        surface: second.0,
+                        pcurve: second.1,
                     },
                 ],
                 [0.0, 1.0],
@@ -342,34 +348,287 @@ fn an_intersection_support_pcurve_measures_its_departure_from_the_chart() {
             )
             .unwrap(),
             asm: None,
-            cache: Some(LegacyCache::try_new(FIT_TOLERANCE_MM).unwrap()),
+            cache: tolerance.map(|tolerance| LegacyCache::try_new(tolerance).unwrap()),
         },
     ));
-    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = test_curve() else {
-        panic!("test curve");
-    };
     model.curves.push(Curve {
-        id: curve_id,
+        id: CurveId::mint("sldprt:brep:crv#1").unwrap(),
         source_object: None,
         geometry: CurveGeometry::Procedural {
             construction: procedural_id,
-            cache: Some(SolvedCurveGeometry::Nurbs(nurbs)),
+            cache: Some(SolvedCurveGeometry::Nurbs(chart)),
         },
         parameter_range: None,
     });
+    model
+}
 
+/// The support lane `(t, offset)` on the plane support over the unit interval,
+/// which spans the chord between the chart's two ends when the chart lies in
+/// the plane.
+fn chord_lane(offset: f64) -> SupportPcurve {
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+    let nurbs = PcurveNurbs::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point2::new(0.0, offset), Point2::new(1.0, offset)],
+        None,
+        false,
+    )
+    .unwrap();
+    SupportPcurve::new(PcurveGeometry::Nurbs { nurbs }, None)
+}
+
+/// A chart that is the constant point `(0.5, 0, 0)` at every parameter except
+/// `1 / 32`, where its two weights cancel and the evaluation has no value.
+fn cancelling_chart() -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
+    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, WeightedPole3};
+    use cadmpeg_ir::scalar::NonZeroReal;
+    let pole = Point3::new(0.5, 0.0, 0.0);
+    NurbsCurve::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        NurbsPoles3::Rational {
+            points: vec![
+                WeightedPole3 {
+                    point: pole,
+                    weight: NonZeroReal::new(1.0).unwrap(),
+                },
+                WeightedPole3 {
+                    point: pole,
+                    weight: NonZeroReal::new(-31.0).unwrap(),
+                },
+            ],
+        },
+        false,
+    )
+    .unwrap()
+}
+
+/// The support lane `(0.5, t)`, whose image leaves the chart point by `t` at
+/// every parameter the chart evaluates.
+fn rising_lane() -> SupportPcurve {
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+    let nurbs = PcurveNurbs::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point2::new(0.5, 0.0), Point2::new(0.5, 1.0)],
+        None,
+        false,
+    )
+    .unwrap();
+    SupportPcurve::new(PcurveGeometry::Nurbs { nurbs }, None)
+}
+
+/// A chart of one plane segment whose middle pole stands `height` above the
+/// chord between its ends, with its parameter over `[0, 1]`.
+///
+/// The chart point at parameter `t` is `(t, 2·height·t·(1 − t), 0)`, so its
+/// distance from the chord peaks at `height / 2` at `t = 0.5`.
+fn domed_chart(height: f64) -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
+    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+    NurbsCurve::new(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        NurbsPoles3::Polynomial {
+            points: vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(0.5, height, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+            ],
+        },
+        false,
+    )
+    .unwrap()
+}
+
+/// The departure of a chart whose middle pole stands `0.5` above the chord
+/// from a lane that spans that chord: the sampled maximum at parameter `0.5`.
+const DOMED_DEPARTURE: f64 = 0.25;
+
+fn one_measured_side() -> [(Option<SurfaceId>, Option<SupportPcurve>); 2] {
+    [
+        (
+            Some(SurfaceId::mint(PLANE_SUPPORTS[0]).unwrap()),
+            Some(chord_lane(0.0)),
+        ),
+        (None, None),
+    ]
+}
+
+fn measured_messages(model: &Topology) -> Vec<String> {
     let mut counts = ApproximationCounts::default();
-    counts.intersection_side_pcurves(&model).unwrap();
-    let notes = counts.take_notes();
-    assert_eq!(notes.len(), 1);
-    assert_eq!(
-        notes[0].code,
-        SldprtLossCode::GeometryCarrierApproximated.kind()
+    counts.intersection_side_pcurves(model).unwrap();
+    counts
+        .take_notes()
+        .into_iter()
+        .map(|note| note.message)
+        .collect::<Vec<_>>()
+}
+
+#[test]
+fn an_intersection_support_pcurve_measures_its_departure_from_the_chart() {
+    let model = measured_model(
+        chart_line(),
+        [
+            (
+                Some(SurfaceId::mint(PLANE_SUPPORTS[0]).unwrap()),
+                Some(chord_lane(0.5)),
+            ),
+            (None, None),
+        ],
+        Some(FIT_TOLERANCE_MM),
     );
     assert_eq!(
-        notes[0].message,
-        "1 intersection support pcurve(s) depart from the model-space curve between chart \
-         parameters by more than the stated fit tolerance; largest sampled departure 0.5 mm; the \
-         stored support surfaces and lanes are retained."
+        measured_messages(&model),
+        [
+            "1 intersection support pcurve(s) depart from the model-space curve between chart \
+         parameters by more than the fit tolerance their chart states, or the 0.00001 mm \
+         linear resolution where it states none; largest sampled departure 0.5 mm; the \
+         support surfaces and lanes are retained."
+        ]
+    );
+}
+
+#[test]
+fn a_support_lane_inside_the_stated_tolerance_adds_no_departure() {
+    let model = measured_model(
+        domed_chart(0.5),
+        one_measured_side(),
+        Some(DOMED_DEPARTURE + 1.0e-6),
+    );
+    assert!(measured_messages(&model).is_empty());
+}
+
+#[test]
+fn a_support_lane_above_the_stated_tolerance_states_the_departure_of_the_curved_chart() {
+    let model = measured_model(
+        domed_chart(0.5),
+        one_measured_side(),
+        Some(DOMED_DEPARTURE - 1.0e-6),
+    );
+    assert_eq!(
+        measured_messages(&model),
+        [
+            "1 intersection support pcurve(s) depart from the model-space curve between chart \
+         parameters by more than the fit tolerance their chart states, or the 0.00001 mm \
+         linear resolution where it states none; largest sampled departure 0.25 mm; the \
+         support surfaces and lanes are retained."
+        ]
+    );
+}
+
+#[test]
+fn a_chart_without_a_stated_tolerance_states_the_departure_against_the_linear_resolution() {
+    let model = measured_model(domed_chart(0.5), one_measured_side(), None);
+    assert_eq!(
+        measured_messages(&model),
+        [
+            "1 intersection support pcurve(s) depart from the model-space curve between chart \
+         parameters by more than the fit tolerance their chart states, or the 0.00001 mm \
+         linear resolution where it states none; largest sampled departure 0.25 mm; the \
+         support surfaces and lanes are retained."
+        ]
+    );
+}
+
+#[test]
+fn a_refused_sample_keeps_the_departure_of_the_samples_that_evaluated() {
+    let model = measured_model(
+        cancelling_chart(),
+        [
+            (
+                Some(SurfaceId::mint(PLANE_SUPPORTS[0]).unwrap()),
+                Some(rising_lane()),
+            ),
+            (None, None),
+        ],
+        Some(FIT_TOLERANCE_MM),
+    );
+    assert_eq!(
+        measured_messages(&model),
+        [
+            "1 intersection support pcurve(s) depart from the model-space curve between chart \
+         parameters by more than the fit tolerance their chart states, or the 0.00001 mm \
+         linear resolution where it states none; largest sampled departure 0.96875 mm; the \
+         support surfaces and lanes are retained.",
+            "1 intersection support pcurve(s) have unresolved samples; their complete departure \
+         from the model-space curve is not measured.",
+        ]
+    );
+}
+
+#[test]
+fn a_side_whose_support_surface_has_no_value_keeps_its_lane_unresolved() {
+    let mut model = measured_model(
+        chart_line(),
+        [
+            (
+                Some(SurfaceId::mint(UNSOLVED_SUPPORT).unwrap()),
+                Some(chord_lane(0.5)),
+            ),
+            (None, None),
+        ],
+        Some(FIT_TOLERANCE_MM),
+    );
+    model.surfaces.push(Surface {
+        id: SurfaceId::mint(UNSOLVED_SUPPORT).unwrap(),
+        geometry: SurfaceGeometry::Procedural {
+            construction: ProceduralSurfaceId::mint("sldprt:brep:procsurf#1").unwrap(),
+            cache: None,
+        },
+        source_object: None,
+    });
+    assert_eq!(
+        measured_messages(&model),
+        [
+            "1 intersection support pcurve(s) have unresolved samples; their complete departure \
+         from the model-space curve is not measured."
+        ]
+    );
+}
+
+#[test]
+fn a_side_without_a_support_pcurve_adds_no_departure() {
+    let model = measured_model(
+        domed_chart(0.5),
+        [
+            (
+                Some(SurfaceId::mint(PLANE_SUPPORTS[0]).unwrap()),
+                Some(chord_lane(0.0)),
+            ),
+            (Some(SurfaceId::mint(PLANE_SUPPORTS[1]).unwrap()), None),
+        ],
+        Some(FIT_TOLERANCE_MM),
+    );
+    assert_eq!(
+        measured_messages(&model),
+        [
+            "1 intersection support pcurve(s) depart from the model-space curve between chart \
+         parameters by more than the fit tolerance their chart states, or the 0.00001 mm \
+         linear resolution where it states none; largest sampled departure 0.25 mm; the \
+         support surfaces and lanes are retained."
+        ]
+    );
+}
+
+#[test]
+fn two_curve_records_of_one_construction_count_their_lane_once() {
+    let mut model = measured_model(
+        domed_chart(0.5),
+        one_measured_side(),
+        Some(DOMED_DEPARTURE - 1.0e-6),
+    );
+    let mut second = model.curves[0].clone();
+    second.id = CurveId::mint("sldprt:brep:crv#2").unwrap();
+    model.curves.push(second);
+    assert_eq!(
+        measured_messages(&model),
+        [
+            "1 intersection support pcurve(s) depart from the model-space curve between chart \
+         parameters by more than the fit tolerance their chart states, or the 0.00001 mm \
+         linear resolution where it states none; largest sampled departure 0.25 mm; the \
+         support surfaces and lanes are retained."
+        ]
     );
 }
