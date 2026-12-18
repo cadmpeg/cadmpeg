@@ -46,21 +46,34 @@ fn plane(origin: FinitePoint3, normal: NonzeroVector3) -> Projected<Construction
     })
 }
 
+/// One run of a linear pattern. A whole-length run states the distance from its
+/// first instance to its last, so its instances split that distance evenly.
 fn run(
     spacing: cadmpeg_ir::scalar::PositiveLength,
     count: u32,
     symmetric: bool,
+    whole_length: bool,
 ) -> Projected<PatternRun<Length>> {
     if symmetric {
         return Err("the alternating symmetric pattern indices have no equivalent v11 run");
     }
+    let count = Some(Dimension::Literal(count));
+    let distance = Some(Dimension::Literal(
+        Length::new(spacing.get()).ok_or("the pattern spacing is invalid")?,
+    ));
+    let spacing = if whole_length {
+        Spacing::Span {
+            count,
+            span: distance,
+        }
+    } else {
+        Spacing::Pitch {
+            count,
+            pitch: distance,
+        }
+    };
     Ok(PatternRun {
-        spacing: Spacing::Pitch {
-            count: Some(Dimension::Literal(count)),
-            pitch: Some(Dimension::Literal(
-                Length::new(spacing.get()).ok_or("the pattern pitch is invalid")?,
-            )),
-        },
+        spacing,
         sides: Some(RunSides::One),
         seed: None,
         increments: Vec::new(),
@@ -95,15 +108,23 @@ pub(in crate::design_v11::operations) fn from_record(
         return Err("the pattern mixes seed kinds or has untyped seeds");
     };
     let mut overrides = Vec::new();
+    let mut bound_count = None;
+    let mut second_count = None;
     let layout = match law {
         PatternLaw::Linear {
             direction,
             spacing,
             count,
+            count_parameter,
             second,
             omitted,
             symmetric,
+            whole_length,
         } => {
+            bound_count = count_parameter.as_ref();
+            second_count = second
+                .as_ref()
+                .and_then(|axis| axis.count_parameter.as_ref());
             for index in omitted {
                 overrides.push(new::InstanceOverride {
                     index: InstanceIndex(
@@ -123,14 +144,19 @@ pub(in crate::design_v11::operations) fn from_record(
                     direction: swept::direction(
                         direction.ok_or("the pattern direction is absent")?,
                     )?,
-                    run: run(*spacing, *count, *symmetric)?,
+                    run: run(*spacing, *count, *symmetric, *whole_length)?,
                 },
                 second: second
                     .as_ref()
                     .map(|value| -> Projected<_> {
                         Ok(LinearRun {
                             direction: swept::direction(value.direction)?,
-                            run: run(value.spacing, value.count, value.symmetric)?,
+                            run: run(
+                                value.spacing,
+                                value.count,
+                                value.symmetric,
+                                value.whole_length,
+                            )?,
                         })
                     })
                     .transpose()?,
@@ -142,11 +168,32 @@ pub(in crate::design_v11::operations) fn from_record(
             stitch_tolerance: None,
         }),
     };
+    let mut native_options = BTreeMap::default();
+    for (key, parameter) in [
+        (
+            cadmpeg_ir::codec_name!("inventor:count-parameter"),
+            bound_count,
+        ),
+        (
+            cadmpeg_ir::codec_name!("inventor:count-parameter-2"),
+            second_count,
+        ),
+    ] {
+        if let Some(parameter) = parameter {
+            native_options.insert(
+                key,
+                cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(
+                    cadmpeg_core::text::NonBlankString::new(parameter.as_str())
+                        .ok_or("the count parameter has no identity")?,
+                )),
+            );
+        }
+    }
     Ok(new::Pattern {
         seeds,
         layout,
         instances: new::PatternInstances::Implicit(overrides),
-        native_options: BTreeMap::default(),
+        native_options,
         source_settings: BTreeMap::default(),
     })
 }

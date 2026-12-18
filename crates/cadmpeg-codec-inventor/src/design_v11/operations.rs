@@ -301,6 +301,10 @@ pub(super) fn project(
                     pattern,
                     property_records,
                 ));
+                losses.extend(crate::feature::pattern::whole_length_assumed_loss(
+                    pattern,
+                    property_records,
+                ));
             }
         }
         target.definition = definition;
@@ -521,11 +525,14 @@ fn bind_pattern_pitches(
         .zip(slots)
     {
         if let (Some(run), Some(id)) = (run, binding(slot)) {
-            if let Spacing::Pitch {
-                pitch: Some(pitch), ..
-            } = &mut run.run.spacing
-            {
-                *pitch = Dimension::Parameter(id);
+            match &mut run.run.spacing {
+                Spacing::Pitch {
+                    pitch: Some(pitch), ..
+                }
+                | Spacing::Span {
+                    span: Some(pitch), ..
+                } => *pitch = Dimension::Parameter(id),
+                _ => {}
             }
         }
     }

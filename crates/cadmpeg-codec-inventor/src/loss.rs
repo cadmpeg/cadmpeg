@@ -157,6 +157,8 @@ pub(crate) enum InventorLossCode {
     FeatureRectangularPatternOperandsNative,
     /// A rectangular pattern with the Adjust or Optimized option is read as translated copies of its seeds.
     FeatureRectangularPatternComputationAssumed,
+    /// A direction of a rectangular pattern stores the distance from its first instance to its last; the instances are assumed to split that distance evenly (DE-49).
+    FeatureRectangularPatternWholeLengthAssumed,
     /// Thread annotations retain class, handedness, termination, and unresolved sizing operands natively.
     FeatureThreadDefinitionPartial,
     /// Thicken selections, construction controls, or thickness side remain native.
@@ -503,6 +505,9 @@ impl InventorLossCode {
             Self::FeatureRectangularPatternComputationAssumed => {
                 "feature.rectangular-pattern-computation-assumed"
             }
+            Self::FeatureRectangularPatternWholeLengthAssumed => {
+                "feature.rectangular-pattern-whole-length-assumed"
+            }
             Self::FeatureExtrusionOperandsNative => "feature.extrusion-operands-native",
             Self::FeatureExtrusionProfileNative => "feature.extrusion-profile-native",
             Self::FeatureSheetMetalCutLayoutAssumed => "feature.sheet-metal-cut-layout-assumed",
@@ -784,6 +789,7 @@ impl InventorLossCode {
             | Self::FeatureExtrusionTargetFaceNative
             | Self::FeatureRectangularPatternOperandsNative
             | Self::FeatureRectangularPatternComputationAssumed
+            | Self::FeatureRectangularPatternWholeLengthAssumed
             | Self::FeatureThreadDefinitionPartial
             | Self::FeatureThickenOperandsNative
             | Self::FeatureThickenAutomaticBlendingNative
@@ -1039,6 +1045,7 @@ mod tests {
                 "feature.extrusion-target-face-native",
                 "feature.rectangular-pattern-operands-native",
                 "feature.rectangular-pattern-computation-assumed",
+                "feature.rectangular-pattern-whole-length-assumed",
                 "feature.thread-definition-partial",
                 "feature.thicken-operands-native",
                 "feature.thicken-construction-native",

@@ -124,13 +124,19 @@ pub(crate) enum Seed {
     Bodies(BodyOperand),
 }
 
-/// The second direction of a rectangular pattern.
+/// One direction of a rectangular pattern.
 #[derive(Clone)]
 pub(crate) struct LinearAxis {
     pub(crate) direction: NonzeroVector3,
+    /// The distance from one instance to the next, or the distance from the
+    /// first instance to the last where `whole_length` is true.
     pub(crate) spacing: PositiveLength,
     pub(crate) count: u32,
+    /// The parameter that drives `count`, where the record binds one.
+    pub(crate) count_parameter: Option<cadmpeg_ir::design::ids::ParameterId>,
     pub(crate) symmetric: bool,
+    /// The stored spacing is the distance from the first instance to the last.
+    pub(crate) whole_length: bool,
 }
 
 /// How a pattern repeats its seeds.
@@ -138,11 +144,20 @@ pub(crate) struct LinearAxis {
 pub(crate) enum PatternLaw {
     Linear {
         direction: Option<NonzeroVector3>,
+        /// The distance from one instance to the next along `direction`, or the
+        /// distance from the first instance to the last where `whole_length` is
+        /// true.
         spacing: PositiveLength,
         count: u32,
+        /// The parameter that drives `count` along `direction`, where the
+        /// record binds one.
+        count_parameter: Option<cadmpeg_ir::design::ids::ParameterId>,
         symmetric: bool,
         second: Option<LinearAxis>,
         omitted: Vec<[u32; 2]>,
+        /// The stored `spacing` is the distance from the first instance to the
+        /// last.
+        whole_length: bool,
     },
     Mirror {
         origin: FinitePoint3,

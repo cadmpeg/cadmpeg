@@ -1728,6 +1728,21 @@ Parsed by:
 | 2 | 2 | `marker_kind` | `u16` | little | spec | stores the u16 pair `4, 0x3000` and a u32 count · value `12288` |
 | 4 | 4 | `count` | `u32` | little | spec | stores the u16 pair `4, 0x3000` and a u32 count |
 
+## `pm_dc_pattern_count_binding_body`
+
+Spec §13.6 · layout: byte offsets · size: 12 B
+
+Offsets are relative to the end of the content header, which stores no stamps.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `marker` | `u32` | little | spec | binds an instance count to a parameter · value `4294967295` |
+| 4 | 4 | `parameter` | `u32` | little | spec | a reference to a parameter of type `264d8790d011f8d10008cabc0663dc09` |
+| 8 | 4 | `count` | `u32` | little | spec | a reference to the integer variable `dfd51dbbd1116e72000817bd0663dc09` |
+
 ## `pm_dc_pattern_suppression_pair`
 
 Spec §13.6 · layout: byte offsets · size: 8 B
