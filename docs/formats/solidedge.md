@@ -444,9 +444,18 @@ curve of the sweep. A sweep with a single trace curve and a single section has
 the section identifier 104 bytes after the end of the function name. The
 decoder states each listed profile as a sketch of the feature. It states the
 sweep of the first section along the first trace curve with the further
-trace curves as guides. A list that does not fit in the feature block adds
+trace curves as guides. Further sections add `feature.extent-unread` and mark
+the feature as incomplete. A list that does not fit in the feature block adds
 `sketch.unread`; a profile that is not a stated sketch adds
 `feature.extent-unread`.
+
+The sweep scale pair consists of two `Double Value Object` references.
+Relative to the end of the section list, the start reference is at byte 600
+and the end reference is at byte 628. Each value is a dimensionless scale.
+The decoder states a linear scale law from the path start to the path end.
+A pair of 1.0 states no scaling. An unread or non-finite pair adds
+`feature.sweep-scale-unread` and marks the feature as incomplete; the sweep
+retains its profiles and guides.
 
 ## 6. Feature extents
 
