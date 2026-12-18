@@ -773,13 +773,25 @@ pub(crate) fn project(
                     feature.definition.operation = resolved.operation;
                 }
             }
+            let makers = {
+                let order = timeline
+                    .features
+                    .iter()
+                    .enumerate()
+                    .map(|(at, feature)| (&feature.id, at))
+                    .collect::<HashMap<_, _>>();
+                names
+                    .makers(&ir.geometry.faces)
+                    .into_iter()
+                    .filter_map(|(face, maker)| Some((face, *order.get(maker)?)))
+                    .collect::<HashMap<_, _>>()
+            };
             losses.extend(states::between::apply_plane_starts(
                 &mut timeline.features,
-                &between.hole_plane_starts,
+                &between.hole_start_carriers,
+                &states::between::current_faces(names.identities(), &makers, &ir.geometry),
                 &sketches.records,
                 &sketches.entities,
-                &ir.geometry.faces,
-                &ir.geometry.surfaces,
             ));
             losses.extend(states::between::blend_edge_geometry_losses(
                 &timeline.features,

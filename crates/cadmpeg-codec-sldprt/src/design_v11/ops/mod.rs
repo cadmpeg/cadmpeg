@@ -15,7 +15,7 @@ mod swept;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
-use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -80,6 +80,18 @@ pub(super) struct Out {
 }
 
 impl Out {
+    /// The sketches that an extrude or a revolve picks, with the feature and
+    /// name of each pick.
+    pub(super) fn picked_sketches(&self) -> Vec<(FeatureId, Option<String>, SketchId)> {
+        self.extrudes
+            .profiles
+            .picked
+            .iter()
+            .chain(self.revolves.profiles.picked.iter())
+            .cloned()
+            .collect()
+    }
+
     pub(super) fn notes(&self) -> Vec<LossNote> {
         let mut notes = self.datums.notes();
         notes.extend(self.extrudes.notes());
