@@ -187,7 +187,6 @@ fn point_records_supply_points() {
             center: None,
             construction: None,
             outside_profile: false,
-            index_basis_loss: None,
         }))
     );
 }
@@ -712,7 +711,7 @@ fn an_arc_record_conflicts_with_a_line_no_chord_test_compared() {
 }
 
 #[test]
-fn geometry_locus_arcs_and_circles_keep_point_record_readings_with_a_loss() {
+fn geometry_locus_arcs_and_circles_keep_point_record_readings() {
     let mut sample = sample();
     for (offset, end) in [(sample.arc, 2), (sample.circle, 1)] {
         sample.payload[offset + head::LOCUS..offset + head::LOCUS + 4]
@@ -732,12 +731,9 @@ fn geometry_locus_arcs_and_circles_keep_point_record_readings_with_a_loss() {
             SldprtLossCode::SketchPointRecordIndexBasisAssumed.kind()
         );
         assert!(loss.message.contains("zero-based point-record positions"));
-        assert_eq!(
-            read(&sample.payload, offset, &millimetres)
-                .and_then(Result::ok)
-                .and_then(|entity| entity.index_basis_loss),
-            Some(loss)
-        );
+        assert!(read(&sample.payload, offset, &millimetres)
+            .and_then(Result::ok)
+            .is_some());
     }
     let (center, radius, start, end) = arc_parts(geometry(&sample, sample.arc));
     assert_eq!(center, Point2::new(0.0, 0.0));

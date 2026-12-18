@@ -992,7 +992,10 @@ fn object_index_locus(payload: &[u8], offset: usize) -> bool {
 }
 
 /// The loss of a curve record on locus `05 00 01 00` that [`curve_form`]
-/// reads: its indices are taken as zero-based point-record positions.
+/// reads, for a reader that takes its indices as zero-based point-record
+/// positions. The entity list of a planar sketch confirms that reading, which
+/// charges nothing there (`docs/formats/sldprt.md` §2.3); the spatial path of
+/// a sweep states no such list, so its reader charges this loss.
 pub(super) fn point_record_index_basis_loss(payload: &[u8], offset: usize) -> Option<LossNote> {
     curve_form(payload, offset)?;
     object_index_locus(payload, offset).then(|| {
@@ -1594,9 +1597,6 @@ pub(super) struct ListedEntity {
     /// The record is a curve record of state `0`: a curve outside the
     /// sketch's profile.
     pub(super) outside_profile: bool,
-    /// The record is a curve record on locus `05 00 01 00`
-    /// ([`point_record_index_basis_loss`]).
-    pub(super) index_basis_loss: Option<LossNote>,
 }
 
 /// Why the curve record of a marker gives it no entity, so that the marker
@@ -1747,7 +1747,6 @@ fn read_listed_entity(
             center: None,
             construction: None,
             outside_profile: false,
-            index_basis_loss: None,
         }));
     };
     let record_head = RecordHead::at(payload, offset);
@@ -1761,7 +1760,6 @@ fn read_listed_entity(
             center,
             construction,
             outside_profile,
-            index_basis_loss: point_record_index_basis_loss(payload, offset),
         }))
     };
     if let Some(spline) = spline_record(payload, offset, classes) {

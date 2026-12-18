@@ -96,7 +96,7 @@ fn the_curve_records_of_p01a_close_the_rectangle() {
 }
 
 #[test]
-fn the_position_reading_of_p01a_states_its_assumption_once_per_line() {
+fn the_position_reading_of_p01a_charges_nothing() {
     let result = decode_p01a();
     let charged = result
         .report()
@@ -104,7 +104,7 @@ fn the_position_reading_of_p01a_states_its_assumption_once_per_line() {
         .iter()
         .filter(|loss| loss.code == SldprtLossCode::SketchPointRecordIndexBasisAssumed.kind())
         .count();
-    assert_eq!(charged, 4, "one per line of the rectangle");
+    assert_eq!(charged, 0, "the entity list confirms the position reading");
 }
 
 #[test]

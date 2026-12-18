@@ -211,7 +211,8 @@ pub(crate) enum SldprtLossCode {
     /// feature-input reference names, the only frame of its legacy
     /// configuration lane, or the Front lane fallback frame (SF-01).
     SketchPlaneBindingAssumed,
-    /// A geometry-locus curve uses assumed zero-based sketch point-record indices.
+    /// A geometry-locus curve of a spatial sweep path uses zero-based
+    /// point-record indices that no entity list confirms.
     SketchPointRecordIndexBasisAssumed,
     /// A sketch handle takes the arc of its `sgSketch` curve record although
     /// the arc, placed in the sketch, ends off its endpoint point records.
