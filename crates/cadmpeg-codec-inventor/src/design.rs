@@ -1250,20 +1250,34 @@ fn value_text(
         return None;
     };
     let unit = resolve_unit(token, expression.unit.index(), units)?;
-    if unit.scale_to_internal.get() == 0.0 {
-        return None;
-    }
-    let scalar = FiniteReal::new(value.get() / unit.scale_to_internal.get())?;
-    let mut text = if scalar.get() == 0.0 {
-        "0".to_owned()
-    } else {
-        scalar.get().to_string()
-    };
+    let mut text = displayed_value(value.get(), unit.scale_to_internal.get())?;
     if !unit.symbol.is_empty() {
         text.push(' ');
         text.push_str(unit.symbol);
     }
     Some(text)
+}
+
+/// The decimal counts a displayed value tries before it falls back to the
+/// shortest decimal of its quotient.
+const MAX_DISPLAYED_DECIMALS: usize = 15;
+
+/// The value in its display unit at the shortest decimal count that converts
+/// back to `value` under `scale`. A value without such a count keeps its
+/// shortest decimal.
+fn displayed_value(value: f64, scale: f64) -> Option<String> {
+    let scalar = FiniteReal::new(value / scale)?;
+    if scalar.get() == 0.0 {
+        return Some("0".to_owned());
+    }
+    let shown = scalar.get();
+    let shortest = (0..=MAX_DISPLAYED_DECIMALS)
+        .map(|decimals| format!("{shown:.decimals$}"))
+        .find(|text| {
+            text.parse::<f64>()
+                .is_ok_and(|parsed| parsed * scale == value)
+        });
+    Some(shortest.unwrap_or_else(|| shown.to_string()))
 }
 
 const fn binary_symbol(operation: PmDcBinaryOperation) -> &'static str {
@@ -1761,6 +1775,20 @@ pub(crate) fn metre_parameter_records(magnitude: f64, number: f64) -> [([u8; 16]
     value_parameter_records(METRE_TYPE, magnitude, number)
 }
 
+/// The [`ratio_parameter_records`] records for a parameter whose base unit is
+/// the millimetre and whose value is `number` centimetres.
+#[cfg(test)]
+pub(crate) fn millimetre_parameter_records(number: f64) -> [([u8; 16], Vec<u8>); 6] {
+    value_parameter_records(MILLIMETRE_TYPE, 1.0, number)
+}
+
+/// The [`ratio_parameter_records`] records for a parameter whose base unit is
+/// the degree and whose value is `number` radians.
+#[cfg(test)]
+pub(crate) fn degree_parameter_records(number: f64) -> [([u8; 16], Vec<u8>); 6] {
+    value_parameter_records(DEGREE_TYPE, 1.0, number)
+}
+
 #[cfg(test)]
 mod tests {
     use super::ParameterValue;
@@ -1977,6 +2005,23 @@ mod tests {
                 BaseUnitScale::TypeId("ul", 1.0)
             ))
         );
+    }
+
+    #[test]
+    fn displayed_value_states_the_shortest_decimal_that_converts_back() {
+        assert_eq!(
+            super::displayed_value(std::f64::consts::FRAC_PI_2, std::f64::consts::PI / 180.0)
+                .as_deref(),
+            Some("90")
+        );
+        assert_eq!(
+            super::displayed_value(0.000_508, 2.54).as_deref(),
+            Some("0.0002")
+        );
+        assert_eq!(super::displayed_value(0.5, 0.1).as_deref(), Some("5"));
+        assert_eq!(super::displayed_value(0.0, 0.1).as_deref(), Some("0"));
+        let third = super::displayed_value(1.0 / 3.0, 1.0).expect("text");
+        assert_eq!(third.parse::<f64>(), Ok(1.0 / 3.0));
     }
 
     #[test]
