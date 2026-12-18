@@ -438,7 +438,7 @@ fn paired_point_operands_require_sketch_entities_in_the_same_carrier() -> TestRe
 #[test]
 fn native_validation_checks_point_tail_save_version() -> TestResult {
     let list = cadmpeg_core::json!({"marker": 2, "metadata": null, "references": []});
-    for version in [23, 25, 31] {
+    for version in [23, 24, 25, 31] {
         for (tail, valid) in [
             (
                 cadmpeg_core::json!({"state": null, "associations": null}),
@@ -446,17 +446,17 @@ fn native_validation_checks_point_tail_save_version() -> TestResult {
             ),
             (
                 cadmpeg_core::json!({"state": 0, "associations": list}),
-                version < 25,
+                version < 24,
             ),
             (
                 cadmpeg_core::json!({"state": 0, "associations": list, "links": list}),
-                version >= 25,
+                version >= 24,
             ),
             (
                 cadmpeg_core::json!({"state": 2, "associations": list}),
-                version < 25,
+                version < 24,
             ),
-            (paired_tail([1, 1]), version >= 25),
+            (paired_tail([1, 1]), version >= 24),
         ] {
             let mut data = empty_data();
             data.pm_dc_sketch_entities

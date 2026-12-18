@@ -9,6 +9,10 @@ use super::{PmDcSketchEntityKind, PmDcSketchEntityPayload, PointTail, SketchInve
 use crate::loss::InventorLossCode;
 use crate::pmdc::{reference_list, Cursor, PmDcContentHeader, PmDcReference};
 
+/// The segment major version whose point tails store the paired association
+/// form and the link-reference list.
+const LINKED_POINT_TAIL_FIRST_MAJOR: u8 = 24;
+
 #[derive(Deserialize)]
 pub(super) struct SketchEntityWire {
     save_version_major: u8,
@@ -43,10 +47,10 @@ impl PmDcSketchEntityPayload {
         };
         match tail {
             PointTail::Absent => true,
-            PointTail::Paired(_) => self.save_version_major >= 25,
+            PointTail::Paired(_) => self.save_version_major >= LINKED_POINT_TAIL_FIRST_MAJOR,
             PointTail::Present { state, links, .. } => {
-                links.is_some() == (self.save_version_major >= 25)
-                    && (*state != 2 || self.save_version_major < 25)
+                links.is_some() == (self.save_version_major >= LINKED_POINT_TAIL_FIRST_MAJOR)
+                    && (*state != 2 || self.save_version_major < LINKED_POINT_TAIL_FIRST_MAJOR)
             }
         }
     }
@@ -114,7 +118,7 @@ pub(super) fn parse_tail(cursor: &mut Cursor<'_>, version: u8) -> Result<PointTa
         return Ok(PointTail::Absent);
     }
     let state = cursor.u32("point tail state")?;
-    if state == 2 && version >= 25 {
+    if state == 2 && version >= LINKED_POINT_TAIL_FIRST_MAJOR {
         let scalar_metadata = pair_list_header(cursor)?;
         let scalars = [
             cursor.f64("point association scalar")?,
@@ -143,7 +147,7 @@ pub(super) fn parse_tail(cursor: &mut Cursor<'_>, version: u8) -> Result<PointTa
         }));
     }
     let associations = reference_list(cursor, 2, "point association list")?;
-    let links = if version >= 25 {
+    let links = if version >= LINKED_POINT_TAIL_FIRST_MAJOR {
         Some(reference_list(cursor, 2, "point link list")?)
     } else {
         None

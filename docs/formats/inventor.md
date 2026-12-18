@@ -503,7 +503,7 @@ Parameter ownership requires exactly one document model root in the segment, exa
 
 ## 12. Sketches
 
-PmDc records follow the grammar of this section and sections 11, 13, and 14 in segment major versions 15 through 23 and 25 through 31. Segment major versions 26 and 27 use the content header and record forms of version 25. In segment major versions 10 and 13, the record types in the class-offset table below follow the segment-major-15 grammar after their class-offset words are removed. A PmDc segment of any other segment major version has no record grammar. The decoder keeps its records as stored bytes and reports `rse.pmdc-version-unread` with the segment token and the version. In segment major versions 15 through 22, PmDc content records start with this 22-byte header:
+PmDc records follow the grammar of this section and sections 11, 13, and 14 in segment major versions 15 through 31. Segment major version 24 uses the content header of version 23 and the sketch point tail of version 25. Segment major versions 26 and 27 use the content header and record forms of version 25. In segment major versions 10 and 13, the record types in the class-offset table below follow the segment-major-15 grammar after their class-offset words are removed. A PmDc segment of any other segment major version has no record grammar. The decoder keeps its records as stored bytes and reports `rse.pmdc-version-unread` with the segment token and the version. In segment major versions 15 through 22, PmDc content records start with this 22-byte header:
 
 ```text
 header_value u32
@@ -514,7 +514,7 @@ context_reference u32
 source_index u32
 ```
 
-Later segment major versions extend the header. From version 23, i32 stamps follow `source_index`: one in version 23 and two from version 25. From segment major version 28, PmDc content records start with this 26-byte header, and the stamps follow it:
+Later segment major versions extend the header. From version 23, i32 stamps follow `source_index`: one in versions 23 and 24 and two from version 25. From segment major version 28, PmDc content records start with this 26-byte header, and the stamps follow it:
 
 ```text
 header_value u32
@@ -642,7 +642,7 @@ The planar entity types are:
 - `3bdf52ced011d0d20008ccbc0663dc09`: circle. It stores a type-2 point list, versioned auxiliary type-2 lists, a center-point reference, a positive f64 radius, and a u8 state.
 - `60d40745d111bee680006fb1e13554c7`: ellipse. It stores a type-2 point list, versioned auxiliary type-2 lists, a center-point reference, a two-f64 major-axis direction, positive f64 major and minor radii, and a u8 state.
 
-A point tail is absent or starts with `state:u32`. From segment major version 25, state 2 selects the paired association form. This form is:
+A point tail is absent or starts with `state:u32`. From segment major version 24, state 2 selects the paired association form. This form is:
 
 ```text
 state u32 = 2
@@ -661,7 +661,7 @@ second_auxiliary_count u32 = 0
 second_operand u32
 ```
 
-The metadata words are opaque u32 values. The scalar values are finite and have no interval restriction. The two operands are packed PmDc entity references with the index and qualifier fields of section 11. The paired association tail ends the point record. Before segment major version 25, each state value precedes a type-2 association-reference list that ends the record. From version 25, state values other than 2 precede a type-2 association-reference list and a type-2 link-reference list. The stored position defines the solved point coordinates.
+The metadata words are opaque u32 values. The scalar values are finite and have no interval restriction. The two operands are packed PmDc entity references with the index and qualifier fields of section 11. The paired association tail ends the point record. Before segment major version 24, each state value precedes a type-2 association-reference list that ends the record. From version 24, state values other than 2 precede a type-2 association-reference list and a type-2 link-reference list. The stored position defines the solved point coordinates.
 
 The auxiliary lists of a line, circle, or ellipse are one type-2 list, or a u32 gate pair followed by its lists. Gate `1, 0` precedes one or two type-2 lists. Gate `0, 0` stores no list.
 
