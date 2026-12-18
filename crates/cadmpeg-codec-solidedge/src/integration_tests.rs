@@ -4,6 +4,8 @@ mod part_copies;
 mod reference_planes;
 mod standalone_profiles;
 
+mod family_assemblies;
+
 use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, InspectOptions};
